@@ -8,13 +8,14 @@ import { Loader2, LocateFixed, X } from 'lucide-react'
 import { eventPath } from '@/lib/seo'
 import { CATEGORIES, knownCategories } from '@/lib/categories'
 import { cityDef } from '@/lib/cities'
-import { formatPrice } from '@/lib/board'
+import { formatPrice, sydneyNow } from '@/lib/board'
 import { boardClockLine } from '@/lib/listing-window'
 import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { DEFAULT_NEAR_ME_RADIUS_KM, NEAR_ME_RADII_KM, areaJumpTarget, filterPinsWithinRadius, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
+import { searchEmptyKind, searchEmptyMessage, searchFitDue, searchPinPoints, searchScopeLabel, type SearchFitArm } from '@/lib/map-search'
 import { isPaidListing } from '@/lib/quality'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { isBareNetworkFault } from '@/lib/network-fault'
@@ -117,6 +118,12 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   // can simply drop its answer — 'locating' never outlives the locate
   // that set it.
   const locateGenRef = useRef(0)
+  // The framing the map owes the current search (lib/map-search): armed
+  // when an applied query changes, discharged once its fetch lands and
+  // the results are framed — once per query, never on the visitor's own
+  // panning, and cancelled by any jump that moves the locate generation.
+  const searchFitRef = useRef<SearchFitArm | null>(null)
+  const prevSearchQueryRef = useRef(searchQuery)
   const [loc, setLoc] = useState<LocState>('idle')
   // The visitor's own position and the Near me radius. Session-only state:
   // coordinates are never persisted or sent anywhere (see lib/map-near-me).
@@ -191,6 +198,16 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       if (seq === fetchSeq.current) setLoading(false)
     }
   }, [searchQuery, city, categoryKey, filters.subTag, filters.suburb, filters.isFree, filters.isLGBTI, filters.dateFrom, filters.dateTo, nearMe])
+
+  // Arm the one-off search framing when the applied (debounced) query
+  // changes; clearing the query disarms it, so clearing never frames.
+  useEffect(() => {
+    if (prevSearchQueryRef.current === searchQuery) return
+    prevSearchQueryRef.current = searchQuery
+    searchFitRef.current = searchQuery
+      ? { query: searchQuery, gen: locateGenRef.current, before: events }
+      : null
+  }, [searchQuery, events])
 
   useEffect(() => { if (!locked) fetchEvents() }, [fetchEvents, locked])
 
@@ -520,6 +537,34 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     }
   }, [displayEvents, featured, ready, locked, nearMe, userPos, radiusKm])
 
+  const displayPoints = useMemo(() => searchPinPoints(displayEvents), [displayEvents])
+
+  // Frame a pin set the way locked mode frames its pins: the whole set in
+  // view with a margin, the zoom capped so a single match doesn't slam to
+  // street level. A single point (or several on one spot) has a zero-size
+  // bounds; the cap is what it zooms to.
+  const fitToPoints = useCallback((points: readonly { lat: number; lng: number }[]) => {
+    const map = mapInstanceRef.current
+    const L = Lref.current
+    if (!map || !L || !points.length) return
+    const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng]))
+    if (bounds?.isValid?.()) map.fitBounds(bounds.pad(0.25), { maxZoom: 14, animate: false })
+  }, [])
+
+  // Frame a search's results once, when the fetch for an applied query
+  // lands (lib/map-search): a search only replaces the pin set wherever
+  // it happens to sit, so without this its matches can all land outside
+  // the frame and the map reads as if the search did nothing.
+  useEffect(() => {
+    const arm = searchFitRef.current
+    if (!arm) return
+    if (arm.query !== searchQuery || arm.gen !== locateGenRef.current) { searchFitRef.current = null; return }
+    if (!ready) return
+    if (!searchFitDue(arm, { query: searchQuery, gen: locateGenRef.current, loading, locked, events })) return
+    searchFitRef.current = null
+    fitToPoints(displayPoints)
+  }, [displayPoints, events, loading, ready, searchQuery, locked, fitToPoints])
+
   const inView = (e: any) => {
     if (e?.latitude == null || e?.longitude == null) return false
     if (!box) return true
@@ -527,6 +572,27 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   }
   const visiblePins = displayEvents.filter(inView)
   const count = visiblePins.length
+  // While a search is applied the pill counts the matches the map holds,
+  // not just the ones in frame — the same total the empty card cites when
+  // the matches sit out of frame, so the two never contradict. The rail
+  // keeps the in-view count under its own "in view" label.
+  const pillCount = searchQuery ? displayPoints.length : count
+  // The honest search empty state (lib/map-search): which of the three
+  // ways "no pins here" is true, and the line that says exactly that —
+  // the day scope the search silently ran in included.
+  const emptyKind = searchQuery
+    ? searchEmptyKind({ fetchedPins: searchPinPoints(events).length, shownPins: displayPoints.length, inView: count })
+    : null
+  const emptyMessage = emptyKind
+    ? searchEmptyMessage(emptyKind, {
+        query: searchQuery,
+        cityName: city ? cityDef(city).name : '',
+        scope: searchScopeLabel({ from: filters.dateFrom, to: filters.dateTo }, sydneyNow().date),
+        shownPins: displayPoints.length,
+        countNoun,
+        radiusKm,
+      })
+    : null
   const pinned = visiblePins.slice(0, 40)
   const showCards = bleed && pinned.length > 0
   useEffect(() => {
@@ -586,7 +652,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
                 </button>
               )
             })}
-            {!loading && pinned.length === 0 && <p className="px-4 py-8 text-sm text-muted-foreground">No pins match these filters.</p>}
+            {!loading && pinned.length === 0 && <p className="px-4 py-8 text-sm text-muted-foreground">{searchQuery && displayPoints.length > 0 ? 'No pins in this part of the map.' : 'No pins match these filters.'}</p>}
           </div>
         </aside>
       )}
@@ -605,7 +671,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       )}
       <div ref={mapRef} className={bleed ? 'se-map absolute inset-0 overflow-hidden' : 'se-map absolute inset-0 overflow-hidden rounded-2xl'} />
       <div className={bleed ? 'vp-map-float vp-map-count absolute left-3 top-3 z-20 max-w-[calc(100%-4.75rem)] truncate rounded-full bg-white/80 px-3 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white lg:hidden' : 'vp-map-float absolute left-1/2 top-4 z-20 max-w-[calc(100%-7rem)] -translate-x-1/2 truncate rounded-full bg-white/80 px-4 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white sm:left-4 sm:max-w-none sm:translate-x-0'}>
-        {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{count}</span> {countNoun} on map{offline ? ' · last loaded' : ''}</>}
+        {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{pillCount}</span> {countNoun} on map{offline ? ' · last loaded' : ''}</>}
       </div>
       {!loading && offline && count === 0 && (
         <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-6">
@@ -621,7 +687,10 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           <div className="pointer-events-auto max-w-sm rounded-2xl bg-card/95 px-5 py-4 text-center text-card-foreground shadow-xl ring-1 ring-border">
             <VibePeepMascot className="mx-auto mb-2 w-20" alt="" />
             <p className="font-display text-lg font-bold">No pins from up here.</p>
-            <p className="mt-1 text-sm text-muted-foreground">{searchQuery ? `Nothing matches “${searchQuery}” here. Try another city, or clear the search.` : 'Nothing with a map pin matches these filters. Try another city or loosen the filters.'}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{searchQuery ? emptyMessage : 'Nothing with a map pin matches these filters. Try another city or loosen the filters.'}</p>
+            {emptyKind === 'out-of-frame' && (
+              <button type="button" onClick={() => fitToPoints(displayPoints)} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Zoom to them</button>
+            )}
           </div>
         </div>
       )}
