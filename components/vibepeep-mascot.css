@@ -95,6 +95,30 @@
   overflow: visible;
 }
 
+/* Bitmap art wrapper: block and positioned, so the halo span is sized and
+   placed against exactly the box the image paints into. */
+.vp-art {
+  display: block;
+  position: relative;
+}
+
+/* Dark-surface halo, painted as a background gradient behind the cutout.
+   A drop-shadow filter on the image used to do this job, but WebKit can
+   clip a filter's output at the element's own box under the stage's
+   animated transforms, leaving a hard rectangular edge around the mascot.
+   A background cannot be filter-clipped, and this gradient reaches fully
+   transparent at 72% — well inside the halo's own box — so its edge can
+   never show on any surface. Visibility is gated by the display classes
+   MascotArt puts on the span (always on dark surfaces, dark-theme only
+   elsewhere), so light theme renders no halo, exactly as before. */
+.vp-halo {
+  position: absolute;
+  inset: -22%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0) 72%);
+  pointer-events: none;
+}
+
 /* Lids, hearts and popped pupils sit on the measured eyes of vibepeep-mascot.png. */
 .vp-lid {
   position: absolute;
