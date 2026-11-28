@@ -369,10 +369,10 @@ export default function ItineraryPage() {
         ) : (
           <>
             <section className="mt-6 rounded-card border border-border bg-card p-4 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   {naming ? (
-                    <form className="flex min-w-0 flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); saveLabel(nameDraft); setNaming(false) }}>
+                    <form className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap" onSubmit={(e) => { e.preventDefault(); saveLabel(nameDraft); setNaming(false) }}>
                       <label className="min-w-0 flex-1">
                         <span className="sr-only">Itinerary name</span>
                         <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value.slice(0, ITINERARY_NAME_LIMIT))} maxLength={ITINERARY_NAME_LIMIT} aria-label="Itinerary name" className="h-11 w-full min-w-0 rounded-full border border-border bg-background px-4 text-base" />
