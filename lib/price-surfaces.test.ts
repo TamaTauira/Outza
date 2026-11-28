@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+// The booking-fee line ("Booking fees may apply at checkout") belongs on the
+// event page only. On listing surfaces it ate row space next to every paid
+// price, so the owner had it removed (2026-11-29): listings show the price
+// alone. These source pins hold that placement — the note must never travel
+// with a price on a listing component again, and it must stay on the event
+// detail path, where lib/quality's priceSummary carries it into the
+// event page (and its peek presentation) beside the price.
+
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+const LISTING_COMPONENTS = [
+  '../components/board-row.tsx',
+  '../components/event-card.tsx',
+  '../components/event-list.tsx',
+  '../components/listing-board-card.tsx',
+] as const
+
+test('the booking-fee note is absent from every listing component', () => {
+  for (const rel of LISTING_COMPONENTS) {
+    const src = read(rel)
+    assert.ok(!src.includes('priceFeeNote'), `${rel} must not render the fee note via priceFeeNote`)
+    assert.ok(!src.includes('Booking fees'), `${rel} must not hardcode the fee wording`)
+  }
+  // The board card took the note through a prop; the prop itself is gone,
+  // so no caller can pass the note back in.
+  const card = read('../components/listing-board-card.tsx')
+  assert.ok(!card.includes('priceNote'), 'listing-board-card must not accept or render a priceNote')
+})
+
+test('the fee-note styles are gone from the global stylesheet', () => {
+  const css = read('../app/globals.css')
+  assert.ok(!css.includes('vp-fee-note'), 'globals.css must not keep the .vp-fee-note rule for the removed row note')
+})
+
+test('the booking-fee note stays on the event detail path', () => {
+  // priceSummary (lib/quality) builds the price block the event page reads:
+  // it still resolves the fee line from the shared constant, and
+  // lib/event-detail still wires it into the event's price data.
+  const quality = read('./quality.ts')
+  assert.ok(quality.includes('BOOKING_FEES_NOTE'), 'lib/quality priceSummary still carries the booking-fee note')
+  const detail = read('./event-detail.ts')
+  assert.ok(detail.includes('price: priceSummary(event)'), 'lib/event-detail still builds the event price from priceSummary')
+  // And the event page client still hands its price notes to the details
+  // block beside the price.
+  const client = read('../app/events/[id]/_components/event-detail-client.tsx')
+  assert.ok(client.includes('priceNote={priceNotes.length'), 'the event page still renders its price notes beside the price')
+})
