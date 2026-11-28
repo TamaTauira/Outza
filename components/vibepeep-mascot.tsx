@@ -82,20 +82,27 @@ function Flower() {
 }
 
 function MascotArt({ priority, onDark, sizes }: { priority: boolean; onDark: boolean; sizes: string }) {
-  const rim = onDark
-    ? 'drop-shadow-[0_0_12px_rgba(255,255,255,0.42)]'
-    : 'dark:drop-shadow-[0_0_12px_rgba(255,255,255,0.42)]'
+  // The dark-surface glow is a background-gradient halo behind the cutout
+  // (.vp-halo in vibepeep-mascot.css), never a filter rim on the image:
+  // WebKit can clip a filter's output at the element's own box under
+  // the stage's animated transforms, which intermittently drew a hard
+  // rectangle around him. The gating matches the old rim exactly — always
+  // shown on dark surfaces (onDark), otherwise only under the dark theme —
+  // so light theme renders no halo, exactly as before.
   return (
-    <Image
-      src={BRAND_MASCOT_SRC}
-      alt=""
-      width={BRAND_MASCOT_WIDTH}
-      height={BRAND_MASCOT_HEIGHT}
-      sizes={sizes}
-      priority={priority}
-      draggable={false}
-      className={`pointer-events-none h-auto w-full select-none ${rim}`}
-    />
+    <span className="vp-art">
+      <span className={`vp-halo ${onDark ? 'block' : 'hidden dark:block'}`} aria-hidden="true" />
+      <Image
+        src={BRAND_MASCOT_SRC}
+        alt=""
+        width={BRAND_MASCOT_WIDTH}
+        height={BRAND_MASCOT_HEIGHT}
+        sizes={sizes}
+        priority={priority}
+        draggable={false}
+        className="pointer-events-none relative h-auto w-full select-none"
+      />
+    </span>
   )
 }
 
