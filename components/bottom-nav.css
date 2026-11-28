@@ -777,17 +777,23 @@ html[data-vp-fold='stack'] .vp-hinge {
   }
 }
 
-/* Desktop Ask is a centred panel, not a full-width drawer. */
+/* Desktop Ask is a large centred panel, not a full-width drawer. Option A
+   (owner-approved 2026-11-28): the old panel was a small dialog docked to
+   the bottom of the screen, and the plan it builds — stops, times, map
+   links — had no room to breathe. The panel now takes the stage: centred
+   on both axes, most of the viewport tall, and wide enough for the plan
+   to use the space. Phones keep the docked sheet below this breakpoint. */
 @media (min-width: 1024px) and (pointer: fine) {
   .vp-ask-sheet:not(.vp-menu-sheet) {
     left: 50% !important;
     right: auto !important;
-    width: min(40rem, calc(100vw - 3rem)) !important;
-    bottom: 1.5rem !important;
-    transform: translateX(-50%);
+    top: 50% !important;
+    bottom: auto !important;
+    width: min(64rem, calc(100vw - 3rem)) !important;
+    transform: translate(-50%, -50%);
     border-radius: 1.5rem;
     border-bottom: 0;
-    max-height: min(80dvh, 42rem);
+    max-height: min(90dvh, 64rem);
   }
 
   html.vp-ask-open:not(.vp-menu-open) .vp-sheet-overlay {
