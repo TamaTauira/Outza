@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+const railCard = readFileSync(new URL('../components/rail-card.tsx', import.meta.url), 'utf8')
+const homeRails = readFileSync(new URL('../components/home-rails.tsx', import.meta.url), 'utf8')
+const featured = readFileSync(new URL('../components/featured-turnstile.tsx', import.meta.url), 'utf8')
+const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8')
+
+test('the featured rail renders through the same card as the home rails', () => {
+  assert.match(railCard, /export function RailCard/)
+  assert.match(homeRails, /import \{ RailCard \} from '@\/components\/rail-card'/)
+  assert.match(featured, /import \{ RailCard \} from '@\/components\/rail-card'/)
+  assert.ok(!homeRails.includes('function RailCard'), 'home-rails must not keep a private rail card')
+  assert.ok(!featured.includes('function FeaturedCard'), 'the bespoke featured card is deleted')
+  assert.ok(!featured.includes('FeaturedCard'), 'no reference to the bespoke featured card remains')
+})
+
+test('featured cards carry the rail geometry and the card holding-art slot', () => {
+  // One geometry for every rail card: 200px on the phone, 4:3 media.
+  assert.match(railCard, /w-\[200px\]/)
+  assert.match(railCard, /aspect-\[4\/3\]/)
+  // The holding art comes from the `card` slot, drawn at 4:3, so it fits
+  // the frame exactly instead of the 16:9 `featured` banner being cropped
+  // into a portrait frame.
+  assert.match(railCard, /kind="card"/)
+  assert.match(railCard, /slot="card"/)
+  assert.match(railCard, /eventImageSizes\('rail'\)/)
+  assert.ok(!featured.includes('slot="featured"'), 'the featured rail no longer asks for the featured holding art')
+  assert.ok(!featured.includes('kind="featured"'), 'the featured rail no longer asks for featured image variants')
+  assert.ok(!featured.includes('aspect-[4/5]'), 'the portrait featured frame is gone')
+  assert.ok(!featured.includes('w-[78vw]'), 'the oversized featured width is gone')
+  // Both rails lay their cards out on the same track at desktop widths.
+  assert.match(homeRails, /lg:grid-cols-5/)
+  assert.match(featured, /lg:grid-cols-5/)
+  // The loading hold space matches the card it stands in for.
+  assert.match(css, /\.vp-rail-hold\s*\{[^}]*width:\s*200px/)
+  assert.match(css, /\.vp-rail-hold\s*\{[^}]*height:\s*13rem/)
+  assert.match(css, /\.vp-rail-track\s*\{[^}]*min-height:\s*13rem/)
+  // The promoter card is resized to the same card.
+  assert.match(featured, /<PromoteCard key="cta" \/>/)
+  assert.match(featured, /flex w-\[200px\] shrink-0 snap-start flex-col justify-center/)
+})
+
+test('the featured variant keeps the save button, the creative line and the tier badge', () => {
+  assert.match(featured, /<SaveButton tone="media"/)
+  assert.match(featured, /creative=\{it\.tier !== 'HOT' \? it\.creative : null\}/)
+  assert.match(featured, /categoryLabel=\{category\}/)
+  // The sponsored labelling is the tier badge it has always been, passed
+  // in place of the standard chip — the shared card only falls back to
+  // its own Sponsored chip when no badge is provided.
+  assert.match(featured, /it\.sponsored \? <span title=/)
+  assert.match(featured, />SPONSORED<\/span>/)
+  assert.match(railCard, /badge !== undefined \? badge : ev\.sponsored &&/)
+  assert.match(railCard, /creative && <p className="truncate text-xs text-primary">\{creative\}<\/p>/)
+})
+
+test('option B spotlight treatment: glow on the cards, wash behind the section, eyebrow over the header', () => {
+  assert.match(featured, /className="vp-spotlight relative mb-8"/)
+  assert.match(featured, /className="vp-spotlight-card h-full w-full lg:w-full"/)
+  assert.match(featured, /text-brand-gradient mb-1 text-xs font-bold uppercase tracking-\[0\.22em\]/)
+  assert.match(featured, /★ Spotlight/)
+  assert.match(css, /\.vp-spotlight\s*\{[^}]*radial-gradient/)
+  assert.match(css, /\.vp-spotlight-card\s*\{[^}]*box-shadow:/)
+  assert.match(css, /\.vp-spotlight-card\s*\{[^}]*border-color:\s*color-mix/)
+  assert.match(css, /\.dark \.vp-spotlight\s*\{[^}]*radial-gradient/)
+  assert.match(css, /\.dark \.vp-spotlight-card\s*\{[^}]*box-shadow:/)
+})
