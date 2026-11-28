@@ -30,9 +30,7 @@ with lib/cities.ts.
 
 Every kind has its own plate. A missing file stops the build.
 Tummer's hands stay rounded mittens, a single thumb lobe is fine. Do not
-add a plate with separate fingers. (Known exception, owner-flagged: the
-account plate as supplied has separated fingers; its mitten re-render is
-separate ART-stream work.)
+add a plate with separate fingers.
 
 Manrope is required. Set VIBEPEEP_MANROPE_FONT to a Manrope variable
 font if it is not in one of the candidate paths below.
