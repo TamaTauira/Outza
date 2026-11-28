@@ -92,7 +92,7 @@ export function ListingBoardCard({
         </div>
         <div className="vp-board-line">
           <p className="vp-board-venue">{venue}</p>
-          <span className="vp-board-slot"><ListClock when={when} part="end" /></span>
+          <span className="vp-board-slot"><ListClock when={when} part="end" supNote /></span>
         </div>
         <div className="vp-board-foot">
           <span className="vp-board-foot-main">

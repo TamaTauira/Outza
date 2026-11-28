@@ -9,7 +9,7 @@ import { eventPath } from '@/lib/seo'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcon, checkedAgo, formatPrice, latestIso } from '@/lib/board'
 import { listPriceLabel } from '@/lib/price'
-import { ListClock, listClockLabel, listPlaceLine } from '@/components/list-clock'
+import { ListClock, NextDayLabel, listClockLabel, listPlaceLine } from '@/components/list-clock'
 import { formatBoardRange, liveStatus, type BoardRange } from '@/lib/listing-window'
 import type { SavedEvent } from '@/lib/saved'
 import { cn } from '@/lib/utils'
@@ -76,9 +76,13 @@ function TimeStack({ when }: { when: BoardRange }) {
       </span>
       <span className="vp-time-start"><ClockFace hm={when.hm} ampm={when.ampm} /></span>
       {hasEnd ? (
+        <span className="vp-time-note">
+          {when.endNote === '+1' ? <NextDayLabel className="vp-time-nextday" /> : null}
+        </span>
+      ) : null}
+      {hasEnd ? (
         <span className="vp-time-end">
           <ClockFace hm={endHm} ampm={endAmpm} />
-          {when.endNote === '+1' ? <sup className="vp-time-next" title="Finishes the next day">+1</sup> : null}
         </span>
       ) : null}
       {when.endNote && when.endNote !== '+1' ? <span className="vp-time-day">{when.endNote}</span> : null}
@@ -139,6 +143,7 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
       <span className="vp-mrow-start" title={when.label}>
         <ListClock when={when} part="start" />
       </span>
+      {hasEnd && when.endNote === '+1' ? <NextDayLabel className="vp-mrow-nextday" /> : null}
       {hasEnd ? (
         <span className="vp-mrow-end" title={when.label}>
           <ListClock when={when} part="end" />
