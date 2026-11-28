@@ -17,6 +17,15 @@ export function listPlaceLine(place: string, endNote?: string | null): string {
 }
 
 /**
+ * Option D next-day marker. A small "+1 DAY" label that sits above the end
+ * time, flush right, inside the fixed right-aligned time column — never a
+ * superscript hanging off the end clock, where it bled into the next column.
+ */
+export function NextDayLabel({ className }: { className?: string }) {
+  return <span className={className}>+1 DAY</span>
+}
+
+/**
  * Start or finish, right-aligned on one edge.
  * The am/pm sits in a fixed column so 9:00 and 10:00 share that edge.
  */
@@ -30,10 +39,7 @@ export function ListClock({ when, part }: { when: BoardRange; part: 'start' | 'e
     return (
       <span className="vp-clock vp-clock-end" data-part="end">
         <span className="vp-clock-hm">{hm}</span>
-        <span className="vp-clock-ap">
-          {ampm}
-          {when.endNote === '+1' ? <sup className="vp-clock-note">+1</sup> : null}
-        </span>
+        <span className="vp-clock-ap">{ampm}</span>
       </span>
     )
   }
