@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { formatBoardRange } from './listing-window'
-import { listClockLabel, listPlaceLine } from '../components/list-clock'
+import { ListClock, listClockLabel, listPlaceLine } from '../components/list-clock'
 
 const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8')
 const row = readFileSync(new URL('../components/board-row.tsx', import.meta.url), 'utf8')
@@ -29,7 +29,7 @@ test('the mobile list row is one fixed height and each line is clamped', () => {
   assert.match(card, /data-vp-card="board"/)
 })
 
-test('a next-day finish wears the Option D label above the end time, never a superscript', () => {
+test('a next-day finish on a list row wears the Option D label above the end time, not a superscript', () => {
   // The label text lives in one shared component in the clock module.
   assert.match(clock, /export function NextDayLabel/)
   assert.match(clock, /\+1 DAY/)
@@ -39,13 +39,13 @@ test('a next-day finish wears the Option D label above the end time, never a sup
   assert.match(row, /vp-time-note/)
   assert.match(row, /<NextDayLabel className="vp-time-nextday" \/>/)
   assert.match(row, /<NextDayLabel className="vp-mrow-nextday" \/>/)
-  // The superscript treatments are gone: no sup beside the desktop finish
-  // and none hanging off the shared end clock (list rows and board cards).
-  assert.ok(!row.includes('"vp-time-next"'), 'board-row must not render the old vp-time-next superscript')
-  assert.ok(!clock.includes('vp-clock-note'), 'list-clock must not render the old vp-clock-note superscript')
-  assert.ok(!clock.includes('<sup'), 'list-clock must not render any superscript marker')
+  // The list rows themselves never wear a superscript: board-row renders
+  // none and does not opt into the one the shared end clock still carries
+  // for board cards (pinned separately below), and the old desktop
+  // superscript rule stays deleted.
+  assert.ok(!row.includes('<sup'), 'board-row must not render a superscript marker')
+  assert.ok(!row.includes('supNote'), 'board-row must not opt into the card superscript')
   assert.ok(!css.includes('.vp-time-next {'), 'globals.css must not keep the .vp-time-next rule')
-  assert.ok(!css.includes('.vp-clock-note'), 'globals.css must not keep the .vp-clock-note rule')
   // The desktop time column is three fixed lines — start, label, finish —
   // so finishes share one baseline whether or not the label is showing,
   // and the finish ring tracks the finish line past the label line.
@@ -70,4 +70,54 @@ test('a finish is spoken with to, and the place line stays one field', () => {
   assert.equal(listPlaceLine('The Hall · Newtown', null), 'The Hall · Newtown')
   assert.equal(listPlaceLine('The Hall · Newtown', '+1'), 'The Hall · Newtown')
   assert.equal(listPlaceLine('The Hall · Newtown', '2 Nov'), 'The Hall · Newtown · 2 Nov')
+})
+
+/** Class names in a rendered element tree, without a DOM. */
+function renderedClasses(node: unknown, out: string[] = []): string[] {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) {
+    node.forEach((child) => renderedClasses(child, out))
+    return out
+  }
+  const el = node as { props?: { className?: unknown; children?: unknown } }
+  if (typeof el.props?.className === 'string') out.push(el.props.className)
+  renderedClasses(el.props?.children, out)
+  return out
+}
+
+/** Text in a rendered element tree, without a DOM. */
+function renderedText(node: unknown): string {
+  if (node == null || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(renderedText).join('')
+  const el = node as { props?: { children?: unknown } }
+  return renderedText(el.props?.children)
+}
+
+test('board cards keep the little +1 superscript on a next-day finish', () => {
+  // The card is the only opt-in to the shared end clock's superscript;
+  // list rows never pass it (also pinned in the Option D test above).
+  assert.match(card, /<ListClock when=\{when\} part="end" supNote \/>/)
+  assert.match(clock, /supNote/)
+  assert.match(clock, /<sup className="vp-clock-note">\+1<\/sup>/)
+  // Rendered behaviour: the sup appears on the card's end clock for an
+  // overnight range, and nowhere else — not on a list row's end clock,
+  // and not on a card whose finish is the same day.
+  const overnight = formatBoardRange({ date: '2026-11-24', time: '22:00', endTime: '02:00' })
+  const cardEnd = ListClock({ when: overnight, part: 'end', supNote: true })
+  assert.ok(renderedClasses(cardEnd).includes('vp-clock-note'), 'the card end clock must render the sup')
+  assert.ok(renderedText(cardEnd).includes('+1'), 'the card end clock must show the +1')
+  const rowEnd = ListClock({ when: overnight, part: 'end' })
+  assert.ok(!renderedClasses(rowEnd).includes('vp-clock-note'), 'the list end clock must not render the sup')
+  assert.ok(!renderedText(rowEnd).includes('+1'), 'the list end clock must not show the +1')
+  const sameDay = formatBoardRange({ date: '2026-11-24', time: '22:00', endTime: '23:30' })
+  const cardSameDay = ListClock({ when: sameDay, part: 'end', supNote: true })
+  assert.ok(!renderedClasses(cardSameDay).includes('vp-clock-note'), 'a same-day finish wears no sup, even on a card')
+  // The restored CSS: the sup hangs off the am/pm in brand pink, and its
+  // positioning context is scoped to the opt-in so list clocks stay
+  // unpositioned.
+  assert.match(css, /\.vp-clock-note\s*\{[^}]*position:\s*absolute/)
+  assert.match(css, /\.vp-clock-note\s*\{[^}]*left:\s*100%/)
+  assert.match(css, /\.vp-clock-note\s*\{[^}]*color:\s*var\(--vp-brand-pink\)/)
+  assert.match(css, /\.vp-clock-ap\.is-note\s*\{[^}]*position:\s*relative/)
 })

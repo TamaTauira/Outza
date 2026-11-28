@@ -528,6 +528,20 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     font-weight: 700;
     color: hsl(var(--foreground));
   }
+  /* Board cards keep the little superscript +1 on a next-day finish
+     (owner decision, 2026-11-29). The positioning context is scoped to
+     the opt-in, so list clocks stay unpositioned. */
+  .vp-clock-ap.is-note { position: relative; }
+  .vp-clock-note {
+    position: absolute;
+    left: 100%;
+    top: -0.35em;
+    margin-left: 1px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--vp-brand-pink);
+  }
   /* Option D on the mobile row: the label takes the empty time-column
      slot above the end clock (row 2), flush right with both clocks. */
   .vp-mrow-nextday {
