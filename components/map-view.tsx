@@ -14,7 +14,7 @@ import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
 import { loadLeaflet } from '@/lib/load-leaflet'
-import { DEFAULT_NEAR_ME_RADIUS_KM, NEAR_ME_RADII_KM, areaJumpTarget, filterPinsWithinRadius, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
+import { areaJumpTarget, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
 import { searchEmptyKind, searchEmptyMessage, searchFitDue, searchPinPoints, searchScopeLabel, type SearchFitArm } from '@/lib/map-search'
 import { isPaidListing } from '@/lib/quality'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
@@ -125,10 +125,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const searchFitRef = useRef<SearchFitArm | null>(null)
   const prevSearchQueryRef = useRef(searchQuery)
   const [loc, setLoc] = useState<LocState>('idle')
-  // The visitor's own position and the Near me radius. Session-only state:
-  // coordinates are never persisted or sent anywhere (see lib/map-near-me).
+  // The visitor's own position. Session-only state: coordinates are
+  // never persisted or sent anywhere (see lib/map-near-me).
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null)
-  const [radiusKm, setRadiusKm] = useState<number>(DEFAULT_NEAR_ME_RADIUS_KM)
   const nearMe = loc === 'found' && !!userPos
   const cardsRef = useRef<HTMLDivElement>(null)
   const [dock, setDock] = useState(0)
@@ -165,9 +164,10 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       if (cats.length === 1) params.set('category', cats[0])
       else if (cats.length > 1) params.set('categories', cats.join(','))
       if (filters.subTag) params.set('subTag', filters.subTag)
-      // Near me filters by distance instead of suburb, so while it is on the
-      // suburb clause stays out of the map's fetch. The shared filter state
-      // is untouched — selecting an area turns Near me off (below).
+      // While Near me is on the suburb clause stays out of the map's
+      // fetch — the visitor is looking at where they stand, not the
+      // selected suburb. The shared filter state is untouched —
+      // selecting an area turns Near me off (below).
       if (filters.suburb && !nearMe) params.set('suburb', filters.suburb)
       if (filters.isFree) params.set('isFree', 'true')
       if (filters.isLGBTI) params.set('isLGBTI', 'true')
@@ -279,9 +279,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     const map = mapInstanceRef.current
     if (!ready || !map) return
     if (locked) return
-    // Picking another city is a jump elsewhere: Near me and its distance
-    // filter belong to the place the visitor was standing in, so a real
-    // city change turns them off. (The first run after the map is ready is
+    // Picking another city is a jump elsewhere: Near me belongs to the
+    // place the visitor was standing in, so a real city change turns it
+    // off. (The first run after the map is ready is
     // not a change — an auto-locate already in flight must survive it.)
     if (centredCityRef.current !== city) {
       centredCityRef.current = city
@@ -294,8 +294,8 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   }, [ready, city, locked])
 
   // Selecting an area is a jump elsewhere too: it turns Near me off (the
-  // suburb clause the board already applies takes over from the distance
-  // filter) and, when the value names one of the board's area groups, pans
+  // suburb clause the board already applies takes over) and, when the
+  // value names one of the board's area groups, pans
   // to that group's centre. A plain suburb has no stored centre; its pins
   // are already the only ones fetched, so the view stays put.
   const suburbRef = useRef(filters.suburb)
@@ -416,7 +416,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   // The "You are here" dot belongs to Near me: whenever the held position
   // is dropped — an area/suburb jump, a city change, a failed re-locate —
   // the marker goes too, so the map never keeps showing the visitor's dot
-  // while the distance filter is off.
+  // while Near me is off.
   useEffect(() => {
     if (userPos) return
     const map = mapInstanceRef.current
@@ -458,25 +458,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     map.setView([userPos.lat, userPos.lng], Math.max(zoom, 14))
   }, [userPos])
 
-  // Picking a radius also frames it, so the visitor sees the area the
-  // distance filter now covers.
-  const chooseRadius = useCallback((r: number) => {
-    setRadiusKm(r)
-    const map = mapInstanceRef.current
-    const L = Lref.current
-    if (!map || !L || !userPos) return
-    const bounds = L.latLng(userPos.lat, userPos.lng).toBounds(r * 2000)
-    if (bounds?.isValid?.()) map.fitBounds(bounds, { maxZoom: 15 })
-  }, [userPos])
-
-  // While Near me is on, the pins are the fetched set cut to the chosen
-  // radius around the visitor (nearest first) — distance replaces the
-  // suburb filter. Off, the fetched set is shown as before.
-  const displayEvents = useMemo(
-    () => (nearMe && userPos ? filterPinsWithinRadius(events, userPos, radiusKm) : events),
-    [events, nearMe, userPos, radiusKm],
-  )
-
   useEffect(() => {
     const map = mapInstanceRef.current
     const L = Lref.current
@@ -516,18 +497,15 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       mcg.addLayer(m)
     }
 
-    for (const e of displayEvents) {
+    for (const e of events) {
       const tier = e.promoTier ?? tierById.get(e.id)
       if (tier === 'GOLD' && !locked) continue
       addMarker(e, tier)
     }
-    // GOLD featured pins arrive as their own set, but the Near me radius is
-    // a promise about every pin on the map: while Near me is on they go
-    // through the same distance cut as the fetched events (they carry the
-    // same latitude/longitude shape). Off, they show exactly as before.
+    // GOLD featured pins arrive as their own set, drawn alongside the
+    // fetched events.
     const goldFeatured = featured.filter((f: any) => f.tier === 'GOLD')
-    const shownGold = nearMe && userPos ? filterPinsWithinRadius(goldFeatured, userPos, radiusKm) : goldFeatured
-    for (const f of shownGold) addMarker(f, 'GOLD')
+    for (const f of goldFeatured) addMarker(f, 'GOLD')
     map.addLayer(mcg)
     markersRef.current = mcg
     goldRef.current = null
@@ -535,9 +513,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       const bounds = mcg.getBounds()
       if (bounds?.isValid?.()) map.fitBounds(bounds.pad(0.25), { maxZoom: 14, animate: false })
     }
-  }, [displayEvents, featured, ready, locked, nearMe, userPos, radiusKm])
+  }, [events, featured, ready, locked])
 
-  const displayPoints = useMemo(() => searchPinPoints(displayEvents), [displayEvents])
+  const displayPoints = useMemo(() => searchPinPoints(events), [events])
 
   // Frame a pin set the way locked mode frames its pins: the whole set in
   // view with a margin, the zoom capped so a single match doesn't slam to
@@ -570,7 +548,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     if (!box) return true
     return e.latitude >= box.south && e.latitude <= box.north && e.longitude >= box.west && e.longitude <= box.east
   }
-  const visiblePins = displayEvents.filter(inView)
+  const visiblePins = events.filter(inView)
   const count = visiblePins.length
   // While a search is applied the pill counts the matches the map holds,
   // not just the ones in frame — the same total the empty card cites when
@@ -590,7 +568,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
         scope: searchScopeLabel({ from: filters.dateFrom, to: filters.dateTo }, sydneyNow().date),
         shownPins: displayPoints.length,
         countNoun,
-        radiusKm,
       })
     : null
   const pinned = visiblePins.slice(0, 40)
@@ -705,22 +682,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           {loc === 'locating' ? <Loader2 className="h-4 w-4 animate-spin text-primary" /> : <LocateFixed className="h-4 w-4 text-primary" />}
           <span className="hidden sm:inline">Near Me</span>
         </button>
-      )}
-      {ready && nearMe && (
-        <div className="vp-map-float absolute right-4 top-[4.25rem] z-20 flex items-center gap-1 rounded-full bg-white/90 p-1 text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/80 dark:text-white" role="group" aria-label="Near me distance">
-          <span className="pl-2 pr-1 text-xs font-semibold">Near me</span>
-          {NEAR_ME_RADII_KM.map((r) => (
-            <button
-              key={r}
-              type="button"
-              aria-pressed={radiusKm === r}
-              onClick={() => chooseRadius(r)}
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${radiusKm === r ? 'bg-primary text-primary-foreground' : 'hover:bg-black/5 dark:hover:bg-white/10'}`}
-            >
-              {r} km
-            </button>
-          ))}
-        </div>
       )}
       {(loc === 'denied' || loc === 'unavailable') && (
         <div className={bleed ? 'vp-map-ask absolute bottom-[calc(var(--vp-map-dock,0px)+3.4rem)] left-3 right-3 z-30 rounded-xl bg-card p-3 pr-9 text-sm shadow-xl ring-1 ring-border lg:bottom-4 lg:left-auto lg:right-16 lg:w-[340px]' : 'vp-map-ask absolute bottom-24 left-4 right-4 z-30 rounded-xl bg-card p-3 pr-9 text-sm text-card-foreground shadow-xl ring-1 ring-border sm:bottom-4 sm:left-auto sm:right-16 sm:w-[340px]'}>

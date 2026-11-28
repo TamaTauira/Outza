@@ -84,31 +84,24 @@ test('the scope label uses the toolbar words for the day span', () => {
   assert.equal(searchScopeLabel({}, TODAY), '')
 })
 
-test('the empty kind separates no matches, the radius cut and out of frame', () => {
+test('the empty kind separates no matches and out of frame', () => {
   assert.equal(searchEmptyKind({ fetchedPins: 0, shownPins: 0, inView: 0 }), 'no-matches')
-  assert.equal(searchEmptyKind({ fetchedPins: 4, shownPins: 0, inView: 0 }), 'outside-radius')
   assert.equal(searchEmptyKind({ fetchedPins: 4, shownPins: 4, inView: 0 }), 'out-of-frame')
   assert.equal(searchEmptyKind({ fetchedPins: 4, shownPins: 4, inView: 2 }), null)
 })
 
 test('the no-matches line names the city and the day scope, never another city', () => {
   const msg = searchEmptyMessage('no-matches', {
-    query: 'newtown', cityName: 'Sydney', scope: 'today', shownPins: 0, countNoun: 'events', radiusKm: 10,
+    query: 'newtown', cityName: 'Sydney', scope: 'today', shownPins: 0, countNoun: 'events',
   })
   assert.equal(msg, 'Nothing matches “newtown” in Sydney today. Try a different day, or clear the search.')
   assert.ok(!msg.includes('another city'), 'the old false claim and its city advice are gone')
 })
 
-test('the radius line blames the radius, and the out-of-frame line counts the matches', () => {
-  assert.equal(
-    searchEmptyMessage('outside-radius', {
-      query: 'jazz', cityName: 'Sydney', scope: 'today', shownPins: 0, countNoun: 'events', radiusKm: 10,
-    }),
-    'Nothing matching “jazz” within 10 km of you today. Try a wider radius, or clear the search.',
-  )
+test('the out-of-frame line counts the matches', () => {
   assert.equal(
     searchEmptyMessage('out-of-frame', {
-      query: 'jazz', cityName: 'Sydney', scope: 'today', shownPins: 7, countNoun: 'events', radiusKm: 10,
+      query: 'jazz', cityName: 'Sydney', scope: 'today', shownPins: 7, countNoun: 'events',
     }),
     '7 events matching “jazz” — just out of frame.',
   )

@@ -1,44 +1,19 @@
 import { areaGroupFor } from '@/lib/categories'
 import { knownCityDef } from '@/lib/cities'
-import { distanceKm } from '@/lib/travel'
 
 /**
  * "Near me" on the board map (owner rule, 2026-11-28): the map never requires
  * selecting an area. When the visitor has granted location permission it
- * centres on their own location and filters by distance instead of by
- * suburb; with permission off it falls back to the board's selected area and
- * merely offers to enable location. These helpers hold the pure decisions so
- * the component only wires browser APIs to them. Coordinates live in
- * component state only — nothing here persists or sends them anywhere.
+ * centres on their own location; with permission off it falls back to the
+ * board's selected area and merely offers to enable location. These helpers
+ * hold the pure decisions so the component only wires browser APIs to them.
+ * Coordinates live in component state only — nothing here persists or sends
+ * them anywhere.
  */
 
 export interface LatLng {
   lat: number
   lng: number
-}
-
-/** The radius choices the map offers while Near me is on, in kilometres. */
-export const NEAR_ME_RADII_KM = [2, 5, 10, 25] as const
-export const DEFAULT_NEAR_ME_RADIUS_KM = 10
-
-/** Straight-line distance from the visitor to one pin, or null when the pin has no usable coordinates. */
-export function pinDistanceKm(pin: { latitude?: number | null; longitude?: number | null }, from: LatLng): number | null {
-  if (pin.latitude == null || pin.longitude == null) return null
-  if (!Number.isFinite(pin.latitude) || !Number.isFinite(pin.longitude)) return null
-  return distanceKm({ lat: pin.latitude, lng: pin.longitude }, from)
-}
-
-/** The pins within `radiusKm` of the visitor, nearest first. Pins without coordinates never qualify. */
-export function filterPinsWithinRadius<T extends { latitude?: number | null; longitude?: number | null }>(
-  pins: readonly T[],
-  from: LatLng,
-  radiusKm: number,
-): T[] {
-  return pins
-    .map((pin) => ({ pin, km: pinDistanceKm(pin, from) }))
-    .filter((x): x is { pin: T; km: number } => x.km != null && x.km <= radiusKm)
-    .sort((a, b) => a.km - b.km)
-    .map((x) => x.pin)
 }
 
 export type GeolocationPermission = 'granted' | 'denied' | 'prompt' | null
