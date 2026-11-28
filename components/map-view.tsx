@@ -332,17 +332,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const locate = useCallback((opts?: { silent?: boolean }) => {
     const silent = opts?.silent === true
     if (typeof navigator === 'undefined' || !navigator.geolocation) { setLoc(locateStateAfterError({ permissionDenied: false, silent })); return }
-    // TEMPORARY geo-diag: ask the Permissions API for its own geolocation
-    // answer now, so the refusal beacon in the error path below can report
-    // the state the browser claimed at locate() time. Resolves to
-    // 'unavailable' where the API is absent or throws. Remove with the
-    // geo-diag beacon once the Near Me device diagnosis lands.
-    const permissionAtLocate: Promise<string> = (async () => {
-      try {
-        const status = await navigator.permissions?.query({ name: 'geolocation' as PermissionName })
-        return status ? status.state : 'unavailable'
-      } catch { return 'unavailable' }
-    })()
     const gen = ++locateGenRef.current
     setLoc('locating')
     navigator.geolocation.getCurrentPosition(
@@ -372,33 +361,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
         // even when a jump has already superseded this locate: the code and
         // message are the only way to see why the browser refused.
         console.error('[near-me] geolocation error', err.code, err.message)
-        // TEMPORARY geo-diag: beacon the refusal to /api/geo-diag so it
-        // lands in the server log — on the owner's phone this console is
-        // unreachable, and the code and message above are the only way to
-        // see why the browser refused. Error metadata only: no
-        // coordinates exist on this path, none are sent, and the success
-        // path sends nothing. It sits before the generation guard with
-        // the log line, for the same reason, and is wrapped so it can
-        // never affect the UX or throw. Remove after the Near Me device
-        // diagnosis.
-        try {
-          void permissionAtLocate.then((permission) => {
-            try {
-              let consent: string | null = null
-              try { consent = localStorage.getItem(LOC_KEY) } catch {}
-              navigator.sendBeacon('/api/geo-diag', JSON.stringify({
-                code: err.code,
-                message: err.message,
-                silent,
-                consent,
-                permission,
-                userAgent: navigator.userAgent,
-                origin: location.origin,
-                secureContext: window.isSecureContext,
-              }))
-            } catch { /* geo-diag only: never touch the UX */ }
-          })
-        } catch { /* geo-diag only: never touch the UX */ }
         if (gen !== locateGenRef.current) return
         setUserPos(null)
         const denied = err.code === err.PERMISSION_DENIED
