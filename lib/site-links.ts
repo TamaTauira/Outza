@@ -34,9 +34,6 @@ export const FOOTER_CITY_LINKS: SiteLink[] = CITIES.map((city) => ({
   label: boardDisplayName(city.name),
 }))
 
-export const LISTING_SOURCES_LINE =
-  'Listings come from public event pages and from organisers. Always check times and prices with the organiser.'
-
 export const SITE_DISCLAIMER =
   'VibePeep is an independent listings guide — information only, no warranties.'
 
