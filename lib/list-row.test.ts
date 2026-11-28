@@ -121,3 +121,13 @@ test('board cards keep the little +1 superscript on a next-day finish', () => {
   assert.match(css, /\.vp-clock-note\s*\{[^}]*color:\s*var\(--vp-brand-pink\)/)
   assert.match(css, /\.vp-clock-ap\.is-note\s*\{[^}]*position:\s*relative/)
 })
+
+test('on a board card the +1 superscript is pulled back inside the card edge', () => {
+  // The sup hangs at left: 100% of the am/pm (pinned above). Inside a board
+  // card that overhang crosses the body's 12px right padding and the card
+  // border clips the tail of the 1 (live check after #341), so a
+  // card-scoped rule pulls the sup 6px back inside. The base rule is
+  // untouched: list rows never render the sup, and the Option D label and
+  // every non-card clock stay exactly as they were.
+  assert.match(css, /\.vp-board-card \.vp-clock-note\s*\{[^}]*margin-left:\s*-5px/)
+})
