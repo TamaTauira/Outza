@@ -10,7 +10,6 @@ import {
   EXPLORE_LINKS,
   FOOTER_CITY_LINKS,
   LEGAL_LINKS,
-  LISTING_SOURCES_LINE,
   SITE_DISCLAIMER,
   type SiteLink,
 } from '@/lib/site-links'
@@ -90,8 +89,7 @@ export function SiteFooter() {
             {ACKNOWLEDGEMENT_OF_COUNTRY}
           </p>
         </div>
-        <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{LISTING_SOURCES_LINE}</p>
-        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{SITE_DISCLAIMER}</p>
+        <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{SITE_DISCLAIMER}</p>
       </div>
     </footer>
   )
