@@ -3,15 +3,11 @@
 import { useEffect, useState } from 'react'
 import { holdScrollRestore } from '@/lib/scroll-memory'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
-import Link from 'next/link'
-import { eventPath } from '@/lib/seo'
 import { areasForCity } from '@/lib/categories'
-import { addDays, formatPrice } from '@/lib/board'
-import { boardClockLine } from '@/lib/listing-window'
+import { addDays } from '@/lib/board'
 import { minutesNow, orderedWindow } from '@/lib/listing-window'
-import { EventImage, eventImageSizes } from '@/components/event-image'
+import { RailCard } from '@/components/rail-card'
 import type { ClientImage } from '@/lib/images/spec'
-import { eventPictureFrom } from '@/lib/images/display-spec'
 
 type RailEvent = {
   id: string
@@ -235,22 +231,4 @@ function Shown({ ids, onShown }: { ids: string[]; onShown?: (ids: string[]) => v
   const key = ids.join('|')
   useEffect(() => { onShown?.(ids) }, [key])
   return null
-}
-
-function RailCard({ ev }: { ev: RailEvent }) {
-  const price = formatPrice(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
-  const time = boardClockLine(ev) || 'time TBA'
-  return (
-    <Link href={eventPath(ev)} scroll={false} className="w-[200px] shrink-0 overflow-hidden rounded-card border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:shadow-md lg:w-auto">
-      <div className="relative aspect-[4/3] bg-card">
-        <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes={eventImageSizes('rail')} category={ev.category} slot="card" />
-        {ev.sponsored && <span className="vp-media-chip absolute left-2 top-2 rounded-full px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide">Sponsored</span>}
-        <span className="vp-media-chip absolute bottom-2 right-2 rounded-full px-1.5 py-0.5 font-mono text-xs">{[price.prefix, price.value].filter(Boolean).join(' ')}</span>
-      </div>
-      <div className="p-2.5">
-        <p className="truncate text-sm font-semibold">{ev.title}</p>
-        <p className="truncate text-xs text-muted-foreground">{time} · {ev.venueName}</p>
-      </div>
-    </Link>
-  )
 }
