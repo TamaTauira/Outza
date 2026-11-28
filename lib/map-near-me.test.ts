@@ -2,55 +2,24 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  DEFAULT_NEAR_ME_RADIUS_KM,
-  NEAR_ME_RADII_KM,
   areaJumpTarget,
-  filterPinsWithinRadius,
   locateStateAfterError,
   locateStateAfterInvalidation,
-  pinDistanceKm,
   shouldAutoLocate,
 } from './map-near-me'
 
-// Sydney CBD, the centre the Sydney board opens on.
-const CBD = { lat: -33.8688, lng: 151.2093 }
-const BONDI = { latitude: -33.8915, longitude: 151.2769 } // ~6.5 km from the CBD
-const PARRAMATTA = { latitude: -33.815, longitude: 151.0011 } // ~20 km from the CBD
-const NO_COORDS = { latitude: null, longitude: null }
-
-test('the default radius is one of the offered radii', () => {
-  assert.ok((NEAR_ME_RADII_KM as readonly number[]).includes(DEFAULT_NEAR_ME_RADIUS_KM))
-})
-
-test('pin distance is null without usable coordinates', () => {
-  assert.equal(pinDistanceKm(NO_COORDS, CBD), null)
-  assert.equal(pinDistanceKm({ latitude: Number.NaN, longitude: 151.2 }, CBD), null)
-  const km = pinDistanceKm(BONDI, CBD)
-  assert.ok(km != null && km > 5 && km < 8, `Bondi should be ~6.5 km from the CBD, got ${km}`)
-})
-
-test('pins are filtered by radius and ordered nearest first', () => {
-  const pins = [
-    { id: 'parramatta', ...PARRAMATTA },
-    { id: 'bondi', ...BONDI },
-    { id: 'cbd', latitude: CBD.lat, longitude: CBD.lng },
-    { id: 'pinless', ...NO_COORDS },
-  ]
-  assert.deepEqual(filterPinsWithinRadius(pins, CBD, 2).map((p) => p.id), ['cbd'])
-  assert.deepEqual(filterPinsWithinRadius(pins, CBD, 10).map((p) => p.id), ['cbd', 'bondi'])
-  assert.deepEqual(filterPinsWithinRadius(pins, CBD, 25).map((p) => p.id), ['cbd', 'bondi', 'parramatta'])
-})
-
-test('featured-style pins go through the same radius cut as fetched pins', () => {
-  // GOLD featured items carry the same latitude/longitude shape as events,
-  // so the map cuts them with this same filter while Near me is on.
-  const featured = [
-    { id: 'gold-far', tier: 'GOLD', ...PARRAMATTA },
-    { id: 'gold-near', tier: 'GOLD', ...BONDI },
-    { id: 'gold-pinless', tier: 'GOLD', ...NO_COORDS },
-  ]
-  assert.deepEqual(filterPinsWithinRadius(featured, CBD, 10).map((p) => p.id), ['gold-near'])
-  assert.deepEqual(filterPinsWithinRadius(featured, CBD, 25).map((p) => p.id), ['gold-near', 'gold-far'])
+test('the map renders no Near me radius bar and keeps no radius state', () => {
+  // Owner decision (2026-11-29): the pill bar — the "Near me" label and
+  // the 2/5/10/25 km buttons — is removed entirely. The target button
+  // centres the map on the visitor with their blue dot and they zoom
+  // in and out themselves; no event is filtered by distance any more.
+  // The bar was markup in the component, so pin its absence at source
+  // level like the other placement pins in this repo.
+  const src = readFileSync(new URL('../components/map-view.tsx', import.meta.url), 'utf8')
+  assert.ok(!src.includes('Near me distance'), 'the radius pill bar no longer renders')
+  assert.ok(!src.includes('chooseRadius'), 'no radius chooser remains')
+  assert.ok(!src.includes('radiusKm'), 'no radius state or distance cut remains')
+  assert.ok(!src.includes('NEAR_ME_RADII_KM'), 'the offered radii are gone')
 })
 
 test('auto-locate follows the browser permission where it can be read', () => {

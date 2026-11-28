@@ -75,24 +75,20 @@ export function searchScopeLabel(span: { from?: string | null; to?: string | nul
 }
 
 /**
- * Which empty state a search with nothing in view is in — the three ways
+ * Which empty state a search with nothing in view is in — the two ways
  * "no pins here" can be true, which the old card flattened into one false
  * claim:
  * - 'out-of-frame': matches are pinned on the map, just not in this frame
  *   (reachable once the visitor pans away from a framed search).
- * - 'outside-radius': the fetch found matches but Near me's radius cut
- *   removed every one — the only cut between the fetched set and the
- *   shown set, so fetched pins with none shown means exactly this.
  * - 'no-matches': nothing in the fetched set has a pin in scope at all.
  * Counts are of pinnable events (usable coordinates): a match without
  * coordinates is not on the map whatever the frame.
  */
-export type SearchEmptyKind = 'no-matches' | 'outside-radius' | 'out-of-frame'
+export type SearchEmptyKind = 'no-matches' | 'out-of-frame'
 
 export function searchEmptyKind(input: { fetchedPins: number; shownPins: number; inView: number }): SearchEmptyKind | null {
   if (input.inView > 0) return null
   if (input.shownPins > 0) return 'out-of-frame'
-  if (input.fetchedPins > 0) return 'outside-radius'
   return 'no-matches'
 }
 
@@ -104,13 +100,11 @@ export function searchEmptyKind(input: { fetchedPins: number; shownPins: number;
  */
 export function searchEmptyMessage(
   kind: SearchEmptyKind,
-  input: { query: string; cityName: string; scope: string; shownPins: number; countNoun: string; radiusKm: number },
+  input: { query: string; cityName: string; scope: string; shownPins: number; countNoun: string },
 ): string {
   const where = input.cityName ? ` in ${input.cityName}` : ''
   const when = input.scope ? ` ${input.scope}` : ''
   switch (kind) {
-    case 'outside-radius':
-      return `Nothing matching “${input.query}” within ${input.radiusKm} km of you${when}. Try a wider radius, or clear the search.`
     case 'out-of-frame':
       return `${input.shownPins} ${input.countNoun} matching “${input.query}” — just out of frame.`
     case 'no-matches':
