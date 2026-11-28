@@ -542,6 +542,11 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     line-height: 1;
     color: var(--vp-brand-pink);
   }
+  /* On a board card the overhang runs past the body's 12px right padding
+     and the card border clips the tail of the 1, so cards pull the sup
+     back inside (margin-left -5px, a 6px shift): still hanging off the
+     am/pm, but within the card's edge. */
+  .vp-board-card .vp-clock-note { margin-left: -5px; }
   /* Option D on the mobile row: the label takes the empty time-column
      slot above the end clock (row 2), flush right with both clocks. */
   .vp-mrow-nextday {
