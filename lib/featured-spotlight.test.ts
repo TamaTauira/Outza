@@ -66,3 +66,17 @@ test('option B spotlight treatment: glow on the cards, wash behind the section, 
   assert.match(css, /\.dark \.vp-spotlight\s*\{[^}]*radial-gradient/)
   assert.match(css, /\.dark \.vp-spotlight-card\s*\{[^}]*box-shadow:/)
 })
+
+test('the rail card root is block by its own classes, not by call-site layout', () => {
+  // The standard rails place the card as a flex/grid item, which blockifies
+  // an inline <a> for free. The featured rail wraps the card in a plain
+  // positioning div (for the save button), where the same <a> stays inline
+  // and its line box adds leading above and below the block children —
+  // live, featured cards measured 252px against the standard 207px with an
+  // identical 56px body. The shared card must establish block layout
+  // itself so the two call sites can never drift apart this way.
+  assert.match(railCard, /className=\{cn\('block w-\[200px\]/)
+  // The featured wrapper stays the plain positioning div it is: the fix
+  // belongs to the shared card, not to layout classes at the call site.
+  assert.match(featured, /<div className="relative w-\[200px\] shrink-0 snap-start lg:w-auto">/)
+})
