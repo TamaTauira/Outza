@@ -83,12 +83,15 @@ function AppHeader({ savedCount }: { savedCount: number }) {
       <SiteHeaderFrame>
         <LogoHomeLink size="md" className="vp-header-brand" />
         <nav className="vp-top-links flex h-full min-w-0 items-stretch" aria-label="Primary">
+          {/* Active-tab underlines render only once mounted: a cached server render can be
+              produced for a different request form than the client's (e.g. /index for /), and an
+              underline the server omitted — or added — is an element-level hydration mismatch (#418). */}
           {(['board', 'map', 'local', 'saved'] as const).map((key) => {
             if (key === 'local') {
               return (
                 <Link key="local" href="/local" aria-current={pathname?.startsWith('/local') ? 'page' : undefined} className={cn('relative flex shrink-0 items-center gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm', pathname?.startsWith('/local') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-label="VibePeep Local">
                   <House className="h-4 w-4" /><span className="hidden lg:inline">{navItem('local').label}</span>
-                  {pathname?.startsWith('/local') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
+                  {mounted && pathname?.startsWith('/local') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
                 </Link>
               )
             }
@@ -109,13 +112,13 @@ function AppHeader({ savedCount }: { savedCount: number }) {
                 {key === 'saved' && mounted && savedCount > 0 && (
                   <span className="min-w-[18px] rounded border border-border px-1 py-0.5 text-center font-mono text-xs">{savedCount}</span>
                 )}
-                {view === key && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
+                {mounted && view === key && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
               </Link>
             )
           })}
           <Link href="/itinerary" aria-current={pathname?.startsWith('/itinerary') ? 'page' : undefined} className={cn('relative flex shrink-0 items-center gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm', pathname?.startsWith('/itinerary') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-label="Itinerary">
             <CalendarPlusIcon className="h-4 w-4" /><span className="hidden lg:inline">{navItem('itinerary').label}</span>
-            {pathname?.startsWith('/itinerary') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
+            {mounted && pathname?.startsWith('/itinerary') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
           </Link>
           <button type="button" className="relative flex shrink-0 items-center gap-1 px-2 text-xs text-muted-foreground hover:text-foreground sm:gap-1.5 sm:px-4 sm:text-sm" aria-label="Ask: search in your own words" onClick={() => window.dispatchEvent(new Event('vp-open-ask'))}>
             <Sparkles className="h-4 w-4" aria-hidden />
