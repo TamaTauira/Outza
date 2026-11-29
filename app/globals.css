@@ -408,7 +408,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     grid-row: 1 / span 3;
     align-self: stretch;
     position: relative;
-    width: 10px;
+    width: 8px;
   }
   .vp-mrow-dot,
   .vp-mrow-ring {
