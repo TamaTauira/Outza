@@ -15,6 +15,9 @@ const REVIEW = /\b(nylon cable ties|restrain and arrest|incite violence|firearms
 const FAKE_PAGE = /(^|\.)example\.(com|org|net)$|localhost|\.test$/i
 const FAKE_IMAGE = /picsum\.photos|placehold\.co|via\.placeholder\.com|source\.unsplash\.com/i
 const OFF_BOARD = /\b(bni|regus|\d-day training|one-day training)\b/i
+const PROFANE_TITLE = /\b(?:fuck\w*|shit|cunt|bitch|whore|slut|nigger|faggot|fk)\b/i
+const RESIDENTS_ONLY = /\bresidents?[ -]?only\b/i
+const FORM_TITLE = /\b(?:vendor|stallholder|stall[ -]holder|exhibitor)\s+(?:registration|application|sign[ -]?up|booking)\b|\bprivate\s+(?:party|event|function)\s+bookings?\b/i
 
 export function junkTitle(title: string): boolean {
   return JUNK_TITLE.test(title) || JUNK_REPEAT.test(title) || PRIVATE_EVENT.test(title) || MODEL_PENDING.test(title)
@@ -29,6 +32,29 @@ export function junkDescription(description: string | null | undefined): boolean
 
 export function needsModeration(title: string, description?: string | null): boolean {
   return REVIEW.test(`${title}\n${description ?? ''}`)
+}
+
+/** Profanity in the title itself. A description quoting lyrics is not held for it. */
+export function profaneTitle(title: string): boolean {
+  return PROFANE_TITLE.test(title)
+}
+
+/**
+ * Listings that were never public events: a residents-only gathering, a
+ * vendor or exhibitor form, a private-party booking page. Sources list
+ * them beside real events (E2E-12); the board is not the place for any
+ * of them. The form patterns read the title only — a real market may
+ * mention stallholder applications in its description.
+ */
+export function nonPublicListing(title: string, description?: string | null): boolean {
+  if (FORM_TITLE.test(title)) return true
+  return RESIDENTS_ONLY.test(`${title}\n${description ?? ''}`)
+}
+
+/** Feeds copy events between calendars and keep the working title: "Copy of X" is the listing X. */
+export function stripScrapePrefix(title: string): string {
+  const stripped = title.replace(/^(\s*copy of\s+)+/i, '').trim()
+  return stripped || title
 }
 
 export function isRally(title: string, description?: string | null): boolean {
@@ -49,8 +75,8 @@ export function statusFromTitle(title: string): 'CANCELLED' | 'POSTPONED' | 'SOL
 }
 
 export function listingModeration(title: string, description?: string | null): { hidden: boolean; moderationStatus: 'review' | 'hidden' | 'approved' } {
-  if (needsModeration(title, description) || isRally(title, description)) return { hidden: true, moderationStatus: 'review' }
-  if (junkTitle(title) || junkDescription(description) || OFF_BOARD.test(title)) return { hidden: true, moderationStatus: 'hidden' }
+  if (needsModeration(title, description) || isRally(title, description) || profaneTitle(title)) return { hidden: true, moderationStatus: 'review' }
+  if (junkTitle(title) || junkDescription(description) || OFF_BOARD.test(title) || nonPublicListing(title, description)) return { hidden: true, moderationStatus: 'hidden' }
   return { hidden: false, moderationStatus: 'approved' }
 }
 
