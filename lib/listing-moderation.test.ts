@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fakePublicUrl, isRally, junkTitle, listingModeration, statusFromTitle, stripScrapePrefix } from './listing-moderation'
+import { fakePublicUrl, isRally, junkTitle, listingModeration, statusFromTitle } from './listing-moderation'
 
 test('junk titles are hidden and a real title is not', () => {
   assert.equal(junkTitle('test test test'), true)
@@ -50,11 +50,10 @@ test('residents-only listings and trade forms are held for review, off the board
   assert.equal(listingModeration('Riverside Christmas Market', 'Stallholder applications are open for our December market weekend.').hidden, false)
 })
 
-test('a scraped copy prefix is not part of the title (E2E-12)', () => {
-  assert.equal(stripScrapePrefix('Copy of Sunset Cinema'), 'Sunset Cinema')
-  assert.equal(stripScrapePrefix('Copy of Copy of Sunset Cinema'), 'Sunset Cinema')
-  assert.equal(stripScrapePrefix('Sunset Cinema'), 'Sunset Cinema')
-  assert.equal(stripScrapePrefix('Copycat Killer — Live'), 'Copycat Killer — Live')
+test('the screens catch the plural and guests phrasings too (E2E-12)', () => {
+  assert.equal(listingModeration('Vendor Applications Open — Summer Markets', 'Applications are open for summer market stalls.').moderationStatus, 'review')
+  assert.equal(listingModeration('Building Social Night', 'Residents & guests only. Bring your fob for lift access.').moderationStatus, 'review')
+  assert.equal(listingModeration('Rooftop Cinema Night', 'For residents and their guests only, on the level 12 deck.').moderationStatus, 'review')
 })
 
 test('example and picsum hosts are not public listing links', () => {
