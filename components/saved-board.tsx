@@ -155,7 +155,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
                   ev={ev}
                   today={today}
                   weekend={weekend.includes(ev.date.slice(0, 10))}
-                  saved={isSaved(ev.id)}
+                  saved={isSaved(ev.id, ev.seriesKey)}
                   inPlan={itinerary.has(ev.id)}
                   active={focusId === ev.id}
                   onSave={() => toggle(ev)}

@@ -26,7 +26,7 @@ export const BOARD_SELECT = {
   category: true, subTags: true, isLGBTI: true, isFree: true,
   price: true, priceMin: true, priceMax: true, ticketUrl: true, sourceUrl: true, organiserUrl: true,
   imageUrl: true, ...eventPictureSelect, latitude: true, longitude: true, status: true, statusSource: true, source: true,
-  lastVerifiedAt: true, updatedAt: true, duplicateOfId: true,
+  lastVerifiedAt: true, updatedAt: true, duplicateOfId: true, seriesKey: true,
   communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true,
   imageAsset: { select: imageAssetSelect },
 } as const

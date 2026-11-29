@@ -45,6 +45,7 @@ interface EventData {
   organiserUrl?: string | null
   source?: string | null
   communityKey?: string | null
+  seriesKey?: string | null
   availabilityKind?: 'possibly'
   endTime?: string | null
   endDate?: string | Date | null
@@ -221,6 +222,7 @@ function guideToBoard(event: EventData, listingQuery?: string): BoardEvent {
     organiserUrl: event.organiserUrl,
     source: event.source,
     city: event.city ?? undefined,
+    seriesKey: event.seriesKey ?? null,
     imageUrl: event.imageUrl,
     href: listingQuery ? `${eventPath(event)}?${listingQuery}` : eventPath(event),
   }
@@ -234,7 +236,7 @@ export function GuideEventList({ events, listingQuery }: { events: EventData[]; 
       key={event.id}
       ev={guideToBoard(event, listingQuery)}
       status={{ label: event.availabilityKind === 'possibly' ? 'Time not listed' : 'Upcoming', tone: event.availabilityKind === 'possibly' ? 'tbc' : 'upcoming' }}
-      saved={isSaved(event.id)}
+      saved={isSaved(event.id, event.seriesKey)}
       onToggleSave={toggle}
     />
   ))

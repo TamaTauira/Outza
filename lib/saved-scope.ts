@@ -56,3 +56,33 @@ export function savesToUpload(userId: string | null | undefined, pendingEventIds
   }
   return out
 }
+
+/**
+ * A recurring series reads as saved as a whole. Board events carry the series
+ * key ingest assigned them (same title, venue and city), so one saved
+ * occurrence stands for the run: another date of the same series presents as
+ * saved, and toggling it takes the series back out. Local listings keep
+ * per-date saves — their ids encode the date and they carry no series key.
+ */
+export function eventSeriesKey(ev: { seriesKey?: string | null }): string | null {
+  return typeof ev.seriesKey === 'string' && ev.seriesKey ? ev.seriesKey : null
+}
+
+export function isSavedEvent(
+  list: { id: string; seriesKey?: string | null }[],
+  id: string,
+  seriesKey?: string | null,
+): boolean {
+  if (list.some((s) => s.id === id)) return true
+  const key = seriesKey ?? null
+  return !!key && list.some((s) => eventSeriesKey(s) === key)
+}
+
+/** The saved rows one toggle removes: the event itself when it is saved, otherwise every saved occurrence of its series. */
+export function saveRemovalRows<T extends { id: string; seriesKey?: string | null }>(list: T[], ev: T): T[] {
+  const exact = list.filter((s) => s.id === ev.id)
+  if (exact.length) return exact
+  const key = eventSeriesKey(ev)
+  if (!key) return []
+  return list.filter((s) => eventSeriesKey(s) === key)
+}
