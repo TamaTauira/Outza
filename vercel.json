@@ -11,7 +11,7 @@
     },
     {
       "path": "/api/cron/ops-resolve",
-      "schedule": "33 * * * *"
+      "schedule": "30 * * * *"
     },
     {
       "path": "/api/cron/watchlist",
