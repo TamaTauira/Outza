@@ -335,7 +335,7 @@ export function LocalClient() {
         {tab === 'submit' && (
           <div className="mt-6">
             <button type="button" onClick={() => setTab('browse')} className="text-sm font-semibold text-primary">Back to what’s nearby</button>
-            <CommunitySubmitForm category={params.get('category') ?? (category || undefined)} email={session?.user?.email ?? ''} />
+            <CommunitySubmitForm category={params.get('category') ?? (category || undefined)} email={session?.user?.email ?? ''} defaultCity={city} />
           </div>
         )}
 
