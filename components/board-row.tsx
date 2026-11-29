@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ChevronRight } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
 import { ItineraryButton } from '@/components/itinerary-button'
+import { AddToPlanButton } from '@/components/add-to-plan'
 import { eventPath } from '@/lib/seo'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcon, checkedAgo, formatPrice, latestIso } from '@/lib/board'
@@ -100,7 +101,7 @@ interface BoardRowProps {
   active?: boolean
 }
 
-const iconBtn = 'relative z-20 grid h-11 w-11 shrink-0 place-items-center rounded-md p-0'
+const iconBtn = 'relative z-20 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-md p-0'
 
 /** Portrait list row. Fixed height, one line each for the title, the venue and the chip. */
 export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, active, className, wrapTitle = false }: BoardRowProps & { className?: string; wrapTitle?: boolean }) {
@@ -143,10 +144,9 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
       <span className="vp-mrow-start" title={when.label}>
         <ListClock when={when} part="start" />
       </span>
-      {hasEnd && when.endNote === '+1' ? <NextDayLabel className="vp-mrow-nextday" /> : null}
       {hasEnd ? (
         <span className="vp-mrow-end" title={when.label}>
-          <ListClock when={when} part="end" />
+          <ListClock when={when} part="end" preNote />
         </span>
       ) : null}
       <span className="vp-mrow-line1">
@@ -163,9 +163,16 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
         </span>
         <span className={cn('vp-price', price.kind === 'free' && 'is-free')}>{price.text}</span>
       </span>
-      <span className="vp-mrow-actions">
-        <SaveButton saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className={cn(iconBtn, 'bg-transparent', saved ? 'text-primary' : 'text-muted-foreground')} />
-        <ItineraryButton lineup event={ev} className={iconBtn} />
+      <span className="vp-mrow-actions" onClick={(e) => e.stopPropagation()}>
+        <span className="vp-mrow-act">
+          <SaveButton saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className={cn(iconBtn, 'bg-transparent', saved ? 'text-primary' : 'text-muted-foreground')} />
+        </span>
+        <span className="vp-mrow-act">
+          <ItineraryButton lineup event={ev} className={iconBtn} />
+        </span>
+        <span className="vp-mrow-act">
+          <AddToPlanButton eventId={ev.id} city={ev.city} icon className="vp-row-plan" />
+        </span>
       </span>
     </div>
   )

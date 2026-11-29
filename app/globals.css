@@ -366,9 +366,15 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 }
 
 /*
- * Mobile list row (Option 1A v3). One fixed height. Title, venue and the
- * chip line each occupy one 20px track, so a long title cannot grow the row.
- * Start time shares the title baseline. End time shares the chip baseline.
+ * Mobile list row. One fixed height. Title, venue and the chip line each
+ * occupy one 20px track, so a long title cannot grow the row. Start time
+ * shares the title baseline. End time shares the chip baseline.
+ * The columns are the owner-approved grid (2026-11-30): rail, a 2px gap,
+ * the 74px time column, a 7.7px gap, the flexible title column, a 3px gap
+ * and the 42px actions column — the gaps ride as their own tracks so each
+ * boundary keeps its own width. The three action buttons sit one per line
+ * in the actions column, left-aligned so their right edge lands 12px
+ * inside the row's right edge.
  */
 @layer components {
   .vp-mrow {
@@ -378,16 +384,16 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     position: relative;
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: 10px auto minmax(0, 1fr) auto;
+    grid-template-columns: 8px 2px 74px 7.7px minmax(0, 1fr) 3px 42px;
     grid-template-rows: var(--vp-list-line) var(--vp-list-line) var(--vp-list-line);
-    column-gap: 8px;
+    column-gap: 0;
     row-gap: var(--vp-list-gap);
     align-items: baseline;
     width: 100%;
     height: var(--vp-list-row-h);
     min-height: var(--vp-list-row-h);
     max-height: var(--vp-list-row-h);
-    padding: 10px 4px 10px 12px;
+    padding: 10px 4px 10px 8px;
     overflow: hidden;
     box-shadow: inset 0 -1px 0 hsl(var(--border));
     cursor: pointer;
@@ -402,12 +408,12 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     grid-row: 1 / span 3;
     align-self: stretch;
     position: relative;
-    width: 10px;
+    width: 8px;
   }
   .vp-mrow-dot,
   .vp-mrow-ring {
     position: absolute;
-    left: 1px;
+    left: 0;
     width: 8px;
     height: 8px;
     border-radius: 50%;
@@ -423,7 +429,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   }
   .vp-mrow-line {
     position: absolute;
-    left: 4.25px;
+    left: 3.25px;
     top: 19px;
     bottom: 13px;
     width: 1.5px;
@@ -433,12 +439,12 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   .vp-mrow.is-one .vp-mrow-line,
   .vp-mrow.is-one .vp-mrow-ring { display: none; }
 
-  .vp-mrow-start { grid-column: 2; grid-row: 1; justify-self: end; }
-  .vp-mrow-end { grid-column: 2; grid-row: 3; justify-self: end; }
-  .vp-mrow-line1 { grid-column: 3; grid-row: 1; min-width: 0; }
-  .vp-mrow-venue { grid-column: 3; grid-row: 2; }
+  .vp-mrow-start { grid-column: 3; grid-row: 1; justify-self: end; }
+  .vp-mrow-end { grid-column: 3; grid-row: 3; justify-self: end; }
+  .vp-mrow-line1 { grid-column: 5; grid-row: 1; min-width: 0; }
+  .vp-mrow-venue { grid-column: 5; grid-row: 2; }
   .vp-mrow-meta {
-    grid-column: 3;
+    grid-column: 5;
     grid-row: 3;
     display: flex;
     align-items: baseline;
@@ -446,12 +452,43 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     overflow: hidden;
   }
+  /* One button per line. The cell's tracks mirror the row's own lines —
+     the first track flexes so a two-line title (Local) still centres its
+     button on the title's centre. Buttons align to the column's left edge:
+     34px in a 42px column behind the row's 4px right padding puts every
+     button's right edge exactly 12px inside the row. */
   .vp-mrow-actions {
-    grid-column: 4;
+    grid-column: 7;
     grid-row: 1 / span 3;
-    align-self: center;
+    align-self: stretch;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) var(--vp-list-line) var(--vp-list-line);
+    row-gap: var(--vp-list-gap);
+    height: 100%;
+  }
+  .vp-mrow-act {
+    /* Flex, not grid: a grid box aligns an oversized child to the start
+       (safe alignment), which left the 34px buttons hanging off the bottom
+       of their 20px lines; a flex row centres them on the line, spilling
+       equally above and below. */
     display: flex;
     align-items: center;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* While the Plan picker is open its panel drops below the row over the
+     rows that follow, so the row stops clipping and lifts above them. The
+     panel only exists in the DOM while it is open. */
+  .vp-mrow:has(.vp-row-plan > div) {
+    overflow: visible;
+    z-index: 50;
+  }
+  /* Local's list shell clips its rounded corners ([overflow:clip]), which
+     would also clip an open picker at the shell's bottom edge — the same
+     lift applies one level up while a picker inside it is open. The board
+     shell carries no marker class and keeps clipping. */
+  .vp-local-list-shell:has(.vp-row-plan > div) {
+    overflow: visible;
   }
 
   .vp-mrow-title,
@@ -519,10 +556,25 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     text-align: left;
   }
   /* List rows only: the am/pm ink right-aligns inside its column, so the
-     start time, the +1 DAY label and the end time all end on the one right
-     edge. Board cards keep the left-aligned span — their superscript +1
+     start time and the end time both end on the one right edge. Board
+     cards keep the left-aligned span — their superscript +1
      (.vp-clock-note) is positioned from the span's box, not its ink. */
   .vp-mrow .vp-clock-ap { text-align: right; }
+  /* The list row's time column is 74px wide (the approved grid), narrower
+     than the board cards' 4.75rem clock. */
+  .vp-mrow .vp-clock { width: 74px; }
+  /* The list row's next-day marker: a tiny grey "+1" raised just before
+     the end time (owner decision, 2026-11-30), 2.5px clear of the digits.
+     It inherits the end clock's muted colour through its own token so the
+     marker, the digits and the am/pm all read as one grey unit. */
+  .vp-mrow .vp-clock-pre {
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 0;
+    letter-spacing: 0;
+    color: hsl(var(--muted-foreground));
+    margin-right: 2.5px;
+  }
   .vp-clock-start { color: hsl(var(--foreground)); font-weight: 700; }
   .vp-clock-end { color: hsl(var(--muted-foreground)); font-weight: 400; }
   .vp-clock.is-plain {
@@ -552,24 +604,11 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
      back inside (margin-left -5px, a 6px shift): still hanging off the
      am/pm, but within the card's edge. */
   .vp-board-card .vp-clock-note { margin-left: -5px; }
-  /* Option D on the mobile row: the label takes the empty time-column
-     slot above the end clock (row 2), flush right with both clocks. */
-  .vp-mrow-nextday {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 20px;
-    letter-spacing: 0.09em;
-    color: var(--vp-brand-pink);
-    white-space: nowrap;
-  }
   /* The next-day label's final glyph carries no trailing letter-spacing
      (NextDayLabel in list-clock.tsx splits it out), so the label's ink
      lands exactly on the clocks' right edge instead of sitting one
-     tracking step (0.09em) inside it. Applies to both label styles:
-     .vp-mrow-nextday above and .vp-time-nextday on the wide stack. */
+     tracking step (0.09em) inside it. Used by .vp-time-nextday on the
+     wide stack. */
   .vp-nextday-tail { letter-spacing: 0; }
 
   .vp-chip {
@@ -1062,6 +1101,40 @@ a[class*="w-9"] {
 .vp-filter-cats > button,
 .vp-map-chips > button {
   min-height: 36px;
+}
+
+/* The list row's action buttons opt out too: the approved row design draws
+   them at 34px, one centred on each of the row's three lines, and the 44px
+   floor would push the outer two off their lines. Inside the row the Plan
+   button (an EventActionButton) also sheds its stack dress — border, label
+   and full width — and wears the same icon-only 34px form as Save and
+   Itinerary; outside the row it keeps the stack look. */
+.vp-mrow-actions .vp-mrow-act > button,
+.vp-mrow-actions .vp-row-plan > button {
+  min-height: 34px;
+}
+.vp-mrow-actions .vp-row-plan > button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+.vp-mrow-actions .vp-row-plan > button:not([aria-pressed="true"]) {
+  color: hsl(var(--muted-foreground));
+}
+/* The Plan wrapper takes the same z-20 its sibling buttons wear, so the
+   title link's row-covering ::after can never paint over it, and the button
+   keeps the hover wash its unlayered reset above would otherwise kill. */
+.vp-mrow-actions .vp-row-plan {
+  z-index: 20;
+}
+.vp-mrow-actions .vp-row-plan > button:hover {
+  background: hsl(var(--muted));
+}
+.vp-mrow-actions .vp-row-plan > button > span {
+  display: none;
 }
 
 /* Frosted header fill. contain: paint clips the blur kernel so it cannot
