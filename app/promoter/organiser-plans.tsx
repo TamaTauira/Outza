@@ -91,6 +91,7 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
   }
 
   const doCancel = async () => {
+    if (busy) return
     setBusy('cancel')
     const res = await fetch('/api/promoter/subscription', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'cancel' }) })
     const data = await res.json().catch(() => ({}))
@@ -101,6 +102,7 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
   }
 
   const doRefund = async () => {
+    if (busy) return
     setBusy('refund')
     const res = await fetch('/api/promoter/subscription', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'refund', consent: true }) })
     const data = await res.json().catch(() => ({}))
@@ -203,7 +205,7 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
         </AlertDialogContent>
       </AlertDialog>
       <AlertDialog open={confirmRefund} onOpenChange={setConfirmRefund}>
-        <AlertDialogContent>
+        <AlertDialogContent aria-describedby={undefined}>
           <AlertDialogHeader>
             <AlertDialogTitle>Refund the latest plan charge and end the plan now?</AlertDialogTitle>
           </AlertDialogHeader>
