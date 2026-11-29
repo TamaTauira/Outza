@@ -136,7 +136,7 @@ export function itineraryFinish(items: Array<Pick<ItineraryItem, 'time' | 'endTi
   for (const item of items) {
     const start = toMin(item.time)
     const end = start !== null ? endMin(start, item.endTime) : toMin(item.endTime)
-    if (end !== null && (latest === null || end > latest)) latest = end
+    if (end !== null && Number.isFinite(end) && (latest === null || end > latest)) latest = end
   }
   if (latest === null) return null
   const wrapped = latest % 1440

@@ -17,7 +17,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useItinerary, useItineraryLabel, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, itineraryFinish, eventToItem, type ItineraryItem } from '@/lib/itinerary'
 import { boardClockLine } from '@/lib/listing-window'
-import { displayClock } from '@/lib/format'
+import { displayClock, formatTime } from '@/lib/format'
 import { formatAddress, formatVenueLine } from '@/lib/place'
 import { coordsFitCity, directionsUrl, distanceKm, fmtKm, fmtMin, planLeg } from '@/lib/travel'
 import { eventsToIcs, ITINERARY_ICS_FILENAME } from '@/lib/ics'
@@ -386,7 +386,7 @@ export default function ItineraryPage() {
                     {days.length === 1 ? dayLabel(days[0]) : `${days.length} days`}
                     {' · '}{arranged.length} {arranged.length === 1 ? 'stop' : 'stops'}
                     {clock(start) ? ` · Starts ${clock(start)}` : ''}
-                    {clock(finish) ? ` · Finishes ${clock(finish)}` : ''}
+                    {finish && formatTime(finish) ? ` · Finishes ${formatTime(finish)}` : ''}
                     {cities.length === 1 ? ` · ${cities[0]}` : ''}
                   </p>
                 </div>
