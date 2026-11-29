@@ -1,12 +1,13 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { formatAudCents } from '@/lib/tiers'
 import { formatHour, returnEstimate } from '@/lib/organiser-reach'
 import type { ReachPayload } from '@/lib/organiser-reach-load'
 
 const card = 'rounded-xl border border-border bg-card p-4 shadow-sm'
+const PRICE_KEY = 'vp-reach-ticket-price'
 const num = (value: number | null) => value == null ? 'Locked' : value.toLocaleString('en-AU')
 
 function Trend({ series, showPrivate }: { series: ReachPayload['series']; showPrivate: boolean }) {
@@ -47,6 +48,23 @@ export function ReachDashboard({
   onCreateLink?: (input: { eventId: string; label: string; channel: string }) => Promise<void>
 }) {
   const [price, setPrice] = useState('')
+  // PRO-12: the typed price used to live only in this component's state, so
+  // it reset on every navigation. It now persists on this device.
+  const priceLoaded = useRef(false)
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(PRICE_KEY)
+      if (saved) setPrice(saved.replace(/[^0-9.]/g, '').slice(0, 8))
+    } catch { /* storage unavailable; the field still works for this view */ }
+    priceLoaded.current = true
+  }, [])
+  useEffect(() => {
+    if (!priceLoaded.current) return
+    try {
+      if (price) window.localStorage.setItem(PRICE_KEY, price)
+      else window.localStorage.removeItem(PRICE_KEY)
+    } catch { /* storage unavailable */ }
+  }, [price])
   const dollars = Number(price)
   const priceOk = price.trim() !== '' && Number.isFinite(dollars) && dollars > 0
   const hourMax = useMemo(() => Math.max(1, ...payload.hours.map((row) => row.count)), [payload.hours])
