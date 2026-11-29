@@ -20,6 +20,9 @@ export function FollowListing({ category, venueName, city, className }: { catego
 
   useEffect(() => {
     if (status !== 'authenticated') return
+    // Re-arm the gate on every (re)fetch — e.g. after a sign-out/sign-in as a
+    // different account — so a previous account's state never renders (PRO-19).
+    setLoaded(false)
     let cancel = false
     fetch('/api/me/follows').then((r) => r.json()).then((d) => {
       if (cancel) return

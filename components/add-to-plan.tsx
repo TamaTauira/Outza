@@ -29,16 +29,29 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
     // scrolled (E2E-44). Dismiss it the way a popover is expected to behave:
     // on scroll, on a tap anywhere else, or on Escape. The inline panel sits
     // in the page flow, so scrolling keeps it — the tap and Escape still apply.
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    // Capture phase: when the panel sits inside a dialog (the event peek),
+    // Escape must close only this panel, not the dialog behind it — stopping
+    // propagation here keeps the dialog's own Escape handler from firing.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+    }
     const onPointer = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
     }
-    const onScroll = () => setOpen(false)
-    window.addEventListener('keydown', onKey)
+    const onScroll = () => {
+      // Focusing the panel's own name field can scroll it into view; that
+      // scroll must not dismiss the panel before the user can type.
+      const active = document.activeElement
+      if (active && wrapRef.current?.contains(active)) return
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
     window.addEventListener('pointerdown', onPointer, true)
     if (icon) window.addEventListener('scroll', onScroll, { capture: true, passive: true })
     return () => {
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('pointerdown', onPointer, true)
       if (icon) window.removeEventListener('scroll', onScroll, { capture: true })
     }
