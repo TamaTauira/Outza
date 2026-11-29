@@ -8,8 +8,24 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 // The worker file is the package's own module worker, copied to /public.
 if (typeof window !== 'undefined') setWorkerUrl('/maplibre-gl-worker.mjs')
 
+let pluginPromise: Promise<unknown> | null = null
+
+function loadPlugin() {
+  pluginPromise ??= import('@maplibre/maplibre-gl-leaflet')
+  return pluginPromise
+}
+
+/**
+ * Start the MapLibre chunk downloading now. createBasemap awaits the same
+ * promise, so calling this when the map mounts lets the basemap code load in
+ * parallel with Leaflet and the events fetch instead of after them.
+ */
+export function preloadBasemap() {
+  void loadPlugin().catch(() => { /* createBasemap surfaces the failure */ })
+}
+
 export async function createBasemap(L: any, dark: boolean) {
-  const mod = await import('@maplibre/maplibre-gl-leaflet')
+  const mod = await loadPlugin()
   const maplibreGL = (mod as { default?: (options: object) => any }).default
     ?? (mod as { maplibreGL?: (options: object) => any }).maplibreGL
     ?? (L.maplibreGL as ((options: object) => any) | undefined)
@@ -22,4 +38,25 @@ export async function createBasemap(L: any, dark: boolean) {
   })
   guardGlLayer(layer)
   return layer
+}
+
+/**
+ * Call `cb` once the basemap has actually painted. The Leaflet layer never
+ * re-fires the GL map's load as a Leaflet event (checked against
+ * @maplibre/maplibre-gl-leaflet 0.1.4: the plugin has no fire('load'); it only
+ * listens to the GL load internally to swap attribution), so a caller waiting
+ * on layer.once('load') waits forever and only a fallback timer saves it —
+ * the map loader used to sit for a fixed 2.5s after the layer was added even
+ * when the pins were already rendered underneath it. Readiness lives on the
+ * GL map itself. The layer must already be added to a map. Returns an
+ * unsubscribe function.
+ */
+export function onBasemapReady(layer: any, cb: () => void): () => void {
+  const gl = typeof layer?.getMaplibreMap === 'function' ? layer.getMaplibreMap() : layer?._glMap
+  if (!gl) { cb(); return () => { } }
+  if (typeof gl.loaded === 'function' && gl.loaded()) { cb(); return () => { } }
+  let fired = false
+  const handler = () => { if (!fired) { fired = true; cb() } }
+  gl.once('load', handler)
+  return () => { try { gl.off?.('load', handler) } catch { /* the GL map is already gone */ } }
 }
