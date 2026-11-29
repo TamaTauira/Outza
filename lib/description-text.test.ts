@@ -123,6 +123,22 @@ test('US month-first dates in a listing become day month year', () => {
   assert.deepEqual(descriptionParagraphs('Dates: June 02, 2026'), ['Dates: 2 June 2026'])
 })
 
+test('markdown from a feed becomes plain text, not literal syntax (E2E-12)', () => {
+  const text = paragraphsFromHtml('## Big Night\n\n**Bold claim** and a [ticket link](https://example.com/x) for the show.\n\n____\n\nSecond para with `code` marks.')
+  assert.match(text, /Big Night/)
+  assert.doesNotMatch(text, /[#*`_[\]]/)
+  assert.match(text, /Bold claim/)
+  assert.match(text, /ticket link/)
+  assert.match(text, /Second para with code marks/)
+})
+
+test('a dropped space at a sentence join is repaired; decimals and domains are not (E2E-12)', () => {
+  assert.equal(paragraphsFromHtml('A full body workout.Complete with tunes.'), 'A full body workout. Complete with tunes.')
+  assert.equal(paragraphsFromHtml('Find your flow.Join us at dawn for a slow start.'), 'Find your flow. Join us at dawn for a slow start.')
+  assert.equal(paragraphsFromHtml('Runs 3.5 hours. Book at www.Example.com from noon.'), 'Runs 3.5 hours. Book at www.Example.com from noon.')
+  assert.equal(paragraphsFromHtml('Doors at 7. A full band, two sets.'), 'Doors at 7. A full band, two sets.')
+})
+
 test('preferDescription skips a dot and keeps the note', () => {
   assert.equal(preferDescription('.', 'Doors at seven, the band at nine, home before the trains stop.'), 'Doors at seven, the band at nine, home before the trains stop.')
   const saved = sanitizeDescription('<p>Night market 🥳</p>\n\nSecond line')
