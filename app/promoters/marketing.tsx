@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { BadgeCheck, BarChart3, Building2, CalendarPlus, Car, Compass, LineChart, Megaphone, SlidersHorizontal, Ticket, Utensils, Wine } from 'lucide-react'
 import { BackToEventsLink } from '@/components/back-to-events-link'
-import { BOOSTS } from '@/lib/sponsorship'
+import { BOOSTS, planDef } from '@/lib/sponsorship'
 import { BUSINESS_PLANS, LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
 import { DashboardPreview } from './dashboard-preview'
@@ -41,9 +41,11 @@ const STEPS = [
 
 const PLAN_POINTS: Record<string, string[]> = {
   FREE: ['List events for free', 'Buy a one-off boost when you want the extra eyes'],
-  LOCAL_PRO: ['Five short boosts at once', 'Plan invoices', 'Cancel or switch without emailing us'],
-  GROWTH: ['Fifteen short boosts', 'Schedule 60 days ahead', 'Hourly results and a CSV export'],
-  VENUE_PLUS: ['Forty short boosts', 'Pause the lot', 'A 7-day refund window when a boost has not been shown'],
+  // Paid-plan points are the billing screen's own feature lists, derived from
+  // ORGANISER_PLANS (via planDef) so the two surfaces can never drift apart.
+  LOCAL_PRO: [...(planDef('LOCAL_PRO')?.features ?? [])],
+  GROWTH: [...(planDef('GROWTH')?.features ?? [])],
+  VENUE_PLUS: [...(planDef('VENUE_PLUS')?.features ?? [])],
 }
 
 const boost = TIERS.find((tier) => tier.key === 'SILVER')!
@@ -155,7 +157,7 @@ export function HowItWorks({ cardsLive = false }: { cardsLive?: boolean }) {
   )
 }
 
-export function BusinessPlans({ primaryHref, isPromoter, signedIn }: { primaryHref: string; isPromoter: boolean; signedIn: boolean }) {
+export function BusinessPlans({ primaryHref, isPromoter, signedIn, cardsLive = false }: { primaryHref: string; isPromoter: boolean; signedIn: boolean; cardsLive?: boolean }) {
   return (
     <section id="plans" className="scroll-mt-24 bg-card/40 py-12 sm:py-16">
       <div className={sectionPad}>
@@ -167,25 +169,27 @@ export function BusinessPlans({ primaryHref, isPromoter, signedIn }: { primaryHr
             <article key={plan.key} data-testid={`plan-${plan.key}`} className="flex min-w-0 flex-col rounded-3xl border border-border bg-card p-5 shadow-sm">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display text-xl font-bold">{plan.name}</h3>
-                {!plan.live && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">Not on sale</span>}
+                {!plan.live && !cardsLive && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">Not on sale</span>}
               </div>
               <p className="mt-3 font-display text-4xl font-bold tabular-nums">
                 {formatAud(plan.monthlyCents)}
                 <span className="text-sm font-normal text-muted-foreground">{plan.monthlyCents ? ' / month' : ''}</span>
               </p>
-              <p className="mt-1 text-xs font-medium text-muted-foreground">{plan.live ? 'No monthly fee' : 'Monthly subscription · not for sale yet'}</p>
+              <p className="mt-1 text-xs font-medium text-muted-foreground">{plan.live ? 'No monthly fee' : cardsLive ? 'Monthly subscription' : 'Monthly subscription · not for sale yet'}</p>
               <ul className="mt-4 flex-1 space-y-2 text-sm text-muted-foreground">
                 {(PLAN_POINTS[plan.key] ?? [plan.value]).map((point) => <li key={point}>{point}</li>)}
               </ul>
               <div className="mt-5">
                 {plan.live
                   ? <Link href={primaryHref} className={`${ctaClass} w-full`}>{isPromoter ? 'Go to dashboard' : 'Start free'}</Link>
-                  : <PlanInterest plan={plan.name} signedIn={signedIn} />}
+                  : cardsLive
+                    ? <Link href={primaryHref} className={`${ctaClass} w-full`}>Start in your dashboard</Link>
+                    : <PlanInterest plan={plan.name} signedIn={signedIn} />}
               </div>
             </article>
           ))}
         </div>
-        <p className="mt-5 text-sm text-muted-foreground">Subscribe from the promoter dashboard once a plan is on sale. If card billing is not switched on, the dashboard takes a quote instead and does not charge a card. Listing an event stays free. Plans marked not on sale can’t be bought.</p>
+        <p className="mt-5 text-sm text-muted-foreground">Subscribe from the promoter dashboard once a plan is on sale. If card billing is not switched on, the dashboard takes a quote instead and does not charge a card. Listing an event stays free.{!cardsLive && ' Plans marked not on sale can’t be bought.'}</p>
         <div className="mt-5 rounded-2xl border-l-4 border-[var(--vp-brand-orange-ink)] bg-[var(--vp-brand-orange-ink)]/10 px-5 py-4">
           <p className="font-semibold">We charge for reach and tools. Listing an event stays free.</p>
           <p className="mt-1 text-sm text-muted-foreground">Free listings help fill the board that brings people to VibePeep, so the basic listing never costs a cent.</p>
