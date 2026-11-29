@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { localAdEventBookable, localAdSlotVisibility } from './local-ads-shared'
+import { localAdEventBookable, localAdSlotVisibility, normaliseBlurb } from './local-ads-shared'
 
 // PRO-21: the "Make a night of it / Put your venue here · $59" slot on event
 // pages rendered only for promoter accounts, so a venue owner browsing on a
@@ -109,4 +109,12 @@ test('checkout validation and the slot feed share the one bookability test', () 
   // Live recommendations return whatever the bookability answer is — only
   // the slot count is gated, never the ads themselves.
   assert.match(feed, /ads: ads\.map\(/)
+})
+
+test('normaliseBlurb measures a description the way the server does (PRO-22)', () => {
+  assert.equal(normaliseBlurb('  Pre-show  set\n\nmenu  '), 'Pre-show set menu')
+  assert.equal(normaliseBlurb(''), '')
+  assert.equal(normaliseBlurb('   '), '')
+  assert.equal(normaliseBlurb('x'.repeat(161)).length, 161)
+  assert.equal(normaliseBlurb('  ' + 'x'.repeat(159) + '  ').length, 159)
 })
