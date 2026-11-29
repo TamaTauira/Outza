@@ -1,40 +1,32 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
 import { formatTimeText, parseTimeText } from '@/lib/promoter-listing'
 
 /**
- * A time field you can type or paste into (PRO-06). The stored value stays
- * HH:MM; the field shows it the way the site writes times ("7:30 pm").
- * Text that does not read as a time snaps back to the stored value on blur
- * rather than being saved as something else.
+ * A time field you can type or paste into (PRO-06). The field holds the
+ * text exactly as typed; the parent parses it with parseTimeText when the
+ * form is saved and refuses text that does not read as a time, so what is
+ * on screen is always what gets saved. On blur a readable time is shown
+ * back the way the site writes times ("7:30 pm"). The stored value stays
+ * HH:MM. The native time input this replaces could not be typed or pasted
+ * into as text and showed "--" for minutes until they were typed.
  */
-export function TimeField({ value, onChange, className, ariaLabel }: { value: string; onChange: (value: string) => void; className?: string; ariaLabel?: string }) {
-  const [text, setText] = useState(() => formatTimeText(value))
-  const external = useRef(value)
-  useEffect(() => {
-    if (value !== external.current) {
-      external.current = value
-      setText(formatTimeText(value))
-    }
-  }, [value])
+export function TimeField({ value, onChange, className, ariaLabel, invalid }: { value: string; onChange: (value: string) => void; className?: string; ariaLabel?: string; invalid?: boolean }) {
   return (
     <input
       type="text"
       autoComplete="off"
+      autoCapitalize="off"
+      autoCorrect="off"
+      spellCheck={false}
       placeholder="7:30 pm"
       aria-label={ariaLabel}
-      value={text}
-      onChange={(e) => {
-        const next = e.target.value
-        setText(next)
-        if (!next.trim()) { external.current = ''; onChange(''); return }
-        const parsed = parseTimeText(next)
-        if (parsed !== null) { external.current = parsed; onChange(parsed) }
-      }}
+      aria-invalid={invalid || undefined}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
       onBlur={() => {
-        const parsed = parseTimeText(text)
-        setText(parsed !== null ? formatTimeText(parsed) : formatTimeText(value))
+        const parsed = parseTimeText(value)
+        if (parsed !== null) onChange(formatTimeText(parsed))
       }}
       className={className}
     />
