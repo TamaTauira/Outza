@@ -29,20 +29,23 @@ test('the mobile list row is one fixed height and each line is clamped', () => {
   assert.match(card, /data-vp-card="board"/)
 })
 
-test('a next-day finish on a list row wears the Option D label above the end time, not a superscript', () => {
-  // The label text lives in one shared component in the clock module.
+test('a next-day finish on a mobile list row wears a tiny grey +1 before the end time, not the Option D label', () => {
+  // Owner redesign (2026-11-30): the "+1 DAY" label is gone from the mobile
+  // row — it opts into the shared end clock's preNote marker instead. The
+  // wide stack keeps its label line (pinned below).
+  assert.match(row, /<ListClock when=\{when\} part="end" preNote \/>/)
+  assert.ok(!row.includes('vp-mrow-nextday'), 'the mobile row must not render the Option D label')
+  assert.ok(!css.includes('.vp-mrow-nextday'), 'globals.css must not keep the .vp-mrow-nextday rule')
+  // The label text still lives in one shared component in the clock module,
+  // and the wide stack still renders it on its own label line.
   assert.match(clock, /export function NextDayLabel/)
   assert.match(clock, /\+1 DAY/)
-  // Both list rows render it inside the time column: the desktop stack gets
-  // a dedicated label line above the finish, and the mobile row puts the
-  // label in the empty time-column slot above its end clock.
   assert.match(row, /vp-time-note/)
   assert.match(row, /<NextDayLabel className="vp-time-nextday" \/>/)
-  assert.match(row, /<NextDayLabel className="vp-mrow-nextday" \/>/)
-  // The list rows themselves never wear a superscript: board-row renders
-  // none and does not opt into the one the shared end clock still carries
-  // for board cards (pinned separately below), and the old desktop
-  // superscript rule stays deleted.
+  // The list rows themselves never wear the card superscript: board-row
+  // renders no sup of its own and does not opt into the one the shared end
+  // clock still carries for board cards (pinned separately below), and the
+  // old desktop superscript rule stays deleted.
   assert.ok(!row.includes('<sup'), 'board-row must not render a superscript marker')
   assert.ok(!row.includes('supNote'), 'board-row must not opt into the card superscript')
   assert.ok(!css.includes('.vp-time-next {'), 'globals.css must not keep the .vp-time-next rule')
@@ -53,11 +56,26 @@ test('a next-day finish on a list row wears the Option D label above the end tim
   assert.match(css, /\.vp-time-note\s*\{[^}]*text-align:\s*right/)
   assert.match(css, /\.vp-time-nextday\s*\{[^}]*color:\s*var\(--vp-brand-pink\)/)
   assert.match(css, /\.vp-time-ring\s*\{[^}]*top:\s*calc\(var\(--lh\) \* 1\.5 \+ var\(--nlh\)/)
-  assert.match(css, /\.vp-mrow-nextday\s*\{[^}]*grid-column:\s*2/)
-  assert.match(css, /\.vp-mrow-nextday\s*\{[^}]*grid-row:\s*2/)
-  // The spoken range still names the next day even though the visual
-  // marker moved into the label line.
+  // The marker's dress: 9px bold in the end clock's muted grey, with 2.5px
+  // of air before the digits (the 9px size is the owner-approved exception
+  // to the design check's 12px floor — see scripts/check-design.ts).
+  assert.match(css, /\.vp-clock-pre\s*\{[^}]*font-size:\s*9px/)
+  assert.match(css, /\.vp-clock-pre\s*\{[^}]*font-weight:\s*700/)
+  assert.match(css, /\.vp-clock-pre\s*\{[^}]*color:\s*hsl\(var\(--muted-foreground\)\)/)
+  assert.match(css, /\.vp-clock-pre\s*\{[^}]*margin-right:\s*2\.5px/)
+  // Rendered behaviour: with preNote the +1 renders ahead of the end
+  // digits; with no opt-in the end clock shows no marker at all (the card
+  // superscript case is pinned separately below).
   const overnight = formatBoardRange({ date: '2026-11-24', time: '22:00', endTime: '02:00' })
+  const rowEnd = ListClock({ when: overnight, part: 'end', preNote: true })
+  assert.ok(renderedClasses(rowEnd).includes('vp-clock-pre'), 'the list end clock must render the pre marker')
+  const text = renderedText(rowEnd)
+  assert.ok(text.includes('+1'), 'the list end clock must show the +1')
+  assert.ok(text.indexOf('+1') < text.indexOf('2:00'), 'the +1 must sit before the end digits')
+  const bare = ListClock({ when: overnight, part: 'end' })
+  assert.ok(!renderedText(bare).includes('+1'), 'an end clock with no opt-in shows no marker')
+  // The spoken range still names the next day even though the visual
+  // marker shrank to the tiny +1.
   assert.equal(overnight.endNote, '+1')
   assert.equal(listClockLabel(overnight), '10:00 pm to 2:00 am, next day')
 })
@@ -96,7 +114,7 @@ function renderedText(node: unknown): string {
 
 test('board cards keep the little +1 superscript on a next-day finish', () => {
   // The card is the only opt-in to the shared end clock's superscript;
-  // list rows never pass it (also pinned in the Option D test above).
+  // list rows never pass it (also pinned in the list-row test above).
   assert.match(card, /<ListClock when=\{when\} part="end" supNote \/>/)
   assert.match(clock, /supNote/)
   assert.match(clock, /<sup className="vp-clock-note">\+1<\/sup>/)
@@ -127,7 +145,7 @@ test('on a board card the +1 superscript is pulled back inside the card edge', (
   // card that overhang crosses the body's 12px right padding and the card
   // border clips the tail of the 1 (live check after #341), so a
   // card-scoped rule pulls the sup 6px back inside. The base rule is
-  // untouched: list rows never render the sup, and the Option D label and
-  // every non-card clock stay exactly as they were.
+  // untouched: list rows never render the sup, and every non-card clock
+  // stays exactly as it was.
   assert.match(css, /\.vp-board-card \.vp-clock-note\s*\{[^}]*margin-left:\s*-5px/)
 })
