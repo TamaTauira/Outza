@@ -18,7 +18,7 @@ import { normalizeListingUrls, usableUrl } from '@/lib/listing-link'
 import { remainingBudgetMs, sourceFetchSignal, sourceOverBudget } from '@/lib/source-budget'
 import { applyProtectedRefresh } from '@/lib/event-overrides'
 import { updateIsVerificationOnly } from '@/lib/listing-touch'
-import { listingModeration, statusFromTitle, stripScrapePrefix } from '@/lib/listing-moderation'
+import { listingModeration, statusFromTitle } from '@/lib/listing-moderation'
 import { occurrenceEnded, sameShowing, titleAgreesWithSession } from '@/lib/listing-visibility'
 
 const venueIdCache = new Map<string, string | null>()
@@ -131,7 +131,7 @@ async function fillPinFromListing(input: { city: string; venueName: string; addr
 
 export async function saveEvent(ev: RawEvent): Promise<boolean> {
   if (!ev.title || !/^\d{4}-\d{2}-\d{2}$/.test(ev.date)) return false
-  const title = stripScrapePrefix(cleanText(ev.title, 250))
+  const title = cleanText(ev.title, 250)
   if (!title) return false
   const description = sanitizeDescription(ev.description)
   const date = new Date(`${ev.date}T00:00:00.000Z`)
