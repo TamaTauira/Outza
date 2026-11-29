@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { CampaignBuilder } from './campaign-builder'
 import { LocalAdsTab } from './local-ads-tab'
 import { EditEventPanel } from './edit-event-panel'
+import { EventImageUpload, EventImagePreview } from './event-image-field'
 import { promoterCanEditEvent } from '@/lib/quality'
 import { AudienceCard } from './audience-card'
 import { IntelTab } from './intel-tab'
@@ -657,6 +658,10 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
             <label className="block text-sm font-medium">Capacity<input value={form.capacity} onChange={set('capacity')} inputMode="numeric" placeholder="Optional" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium sm:col-span-2">Ticket link<input value={form.ticketUrl} onChange={set('ticketUrl')} placeholder="https://" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium sm:col-span-2">Image link<input value={form.imageUrl} onChange={set('imageUrl')} placeholder="https:// — optional" className={`${field} mt-1 font-normal`} /></label>
+            <div className="sm:col-span-2 -mt-1 flex items-center gap-3">
+              <EventImageUpload onUploaded={(url) => setForm((f) => ({ ...f, imageUrl: url }))} />
+              <EventImagePreview url={form.imageUrl} />
+            </div>
             <label className="block text-sm font-medium sm:col-span-2">Description<textarea value={form.description} onChange={set('description')} placeholder="What happens, in your own words" rows={3} className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm font-normal" /></label>
             <details className="sm:col-span-2 rounded-md border border-border px-3 py-2">
               <summary className="cursor-pointer text-sm font-medium">Visitor details (optional) — shown on your event page</summary>

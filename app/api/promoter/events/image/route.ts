@@ -1,0 +1,39 @@
+import { NextResponse } from 'next/server'
+import { createHash } from 'crypto'
+import sharp from 'sharp'
+import { publicUrl, putObject, storagePath } from '@/lib/s3'
+import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+
+export const dynamic = 'force-dynamic'
+
+const MAX_BYTES = 8 * 1024 * 1024
+const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'image/avif']
+
+/**
+ * POST multipart `image`: the promoter's own event photo or flyer. Same pipeline as the Local
+ * listing upload (app/api/local/image): re-encoded to near-lossless WebP (max 2400px, EXIF/GPS
+ * stripped) and stored publicly under event-images/<sha1>.webp. Returns { cloud_storage_path, url };
+ * the form keeps the returned url as the event's image link.
+ */
+export async function POST(req: Request) {
+  const me = await getSessionUser()
+  if (!me) return unauthorized()
+  if (!isPromoter(me.role)) return forbidden()
+  try {
+    const form = await req.formData().catch(() => null)
+    const file = form?.get('image')
+    if (!file || typeof file === 'string') return NextResponse.json({ error: 'Choose an image.' }, { status: 400 })
+    if (!TYPES.includes(file.type)) return NextResponse.json({ error: 'Upload a JPG, PNG, WebP or HEIC image.' }, { status: 400 })
+    if (file.size > MAX_BYTES) return NextResponse.json({ error: 'That image is over 8 MB. Choose a smaller one.' }, { status: 400 })
+    const input = Buffer.from(await file.arrayBuffer())
+    const out = await sharp(input).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).webp({ quality: 92 }).toBuffer()
+      .catch(() => null)
+    if (!out) return NextResponse.json({ error: 'We couldn’t read that image. Try a JPG or PNG.' }, { status: 400 })
+    const path = storagePath(`event-images/${createHash('sha1').update(out).digest('hex')}.webp`)
+    await putObject(path, out, 'image/webp')
+    return NextResponse.json({ cloud_storage_path: path, url: publicUrl(path) })
+  } catch (err: any) {
+    console.error('Event image upload failed:', err?.message)
+    return NextResponse.json({ error: 'Image upload failed. Try again.' }, { status: 500 })
+  }
+}
