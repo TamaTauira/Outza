@@ -36,11 +36,12 @@ export function NextDayLabel({ className }: { className?: string }) {
 /**
  * Start or finish, right-aligned on one edge.
  * The am/pm sits in a fixed column so 9:00 and 10:00 share that edge.
- * Board cards opt in with supNote and keep the little superscript +1 on a
- * next-day finish (owner decision, 2026-11-29); list rows leave it off and
- * wear the Option D label above the end time instead.
+ * Board cards opt in with supNote and keep the little superscript +1 after
+ * the am/pm on a next-day finish (owner decision, 2026-11-29); list rows
+ * opt in with preNote and wear a tiny grey "+1" immediately before the end
+ * time instead (owner decision, 2026-11-30) — the "+1 DAY" label is gone.
  */
-export function ListClock({ when, part, supNote }: { when: BoardRange; part: 'start' | 'end'; supNote?: boolean }) {
+export function ListClock({ when, part, supNote, preNote }: { when: BoardRange; part: 'start' | 'end'; supNote?: boolean; preNote?: boolean }) {
   if (part === 'end') {
     const raw = when.endLine?.replace(/^–\s*/, '').trim() ?? ''
     if (!raw) return null
@@ -48,9 +49,10 @@ export function ListClock({ when, part, supNote }: { when: BoardRange; part: 'st
     const hm = space > 0 ? raw.slice(0, space) : raw
     const ampm = space > 0 ? raw.slice(space + 1) : ''
     const sup = supNote === true && when.endNote === '+1'
+    const pre = preNote === true && when.endNote === '+1'
     return (
       <span className="vp-clock vp-clock-end" data-part="end">
-        <span className="vp-clock-hm">{hm}</span>
+        <span className="vp-clock-hm">{pre ? <sup className="vp-clock-pre" aria-hidden>+1</sup> : null}{hm}</span>
         <span className={sup ? 'vp-clock-ap is-note' : 'vp-clock-ap'}>
           {ampm}
           {sup ? <sup className="vp-clock-note">+1</sup> : null}
