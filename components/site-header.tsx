@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { Bookmark, Building2, Contrast, House, List, LogOut, MapPin, Megaphone, Monitor, Moon, Settings, ShieldCheck, Sparkles, Sun, User, Users } from 'lucide-react'
-import type { ComponentType } from 'react'
+import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { signOutAndRedirect } from '@/lib/sign-out'
@@ -44,6 +44,40 @@ export function viewForPath(pathname: string | null): AppView | null {
   return null
 }
 
+/** How long the account slot holds its placeholder before falling back. */
+const SESSION_STUCK_MS = 10_000
+/** How often a stuck session check re-asks the server. */
+const SESSION_RETRY_MS = 15_000
+
+/**
+ * True once the session check has been stuck in 'loading' for
+ * SESSION_STUCK_MS. The headers hold a placeholder while the session
+ * resolves (PRO-17), but a check that never answers — a hung
+ * /api/auth/session request — would hold it forever and leave the account
+ * corner dead. Owner decision (2026-11-30): after ~10 seconds the corner
+ * falls back to the signed-out links, the check keeps retrying quietly,
+ * and the moment it does resolve the real state takes over — a signed-in
+ * visitor's account menu swaps in on its own. The timer restarts whenever
+ * the status changes, so a slow-but-healthy check under the threshold
+ * never trips the fallback.
+ */
+function useSessionStuck(status: 'loading' | 'authenticated' | 'unauthenticated', retry: () => unknown): boolean {
+  const [stuck, setStuck] = useState(false)
+  const retryRef = useRef(retry)
+  useEffect(() => { retryRef.current = retry })
+  useEffect(() => {
+    if (status !== 'loading') { setStuck(false); return }
+    const t = setTimeout(() => setStuck(true), SESSION_STUCK_MS)
+    return () => clearTimeout(t)
+  }, [status])
+  useEffect(() => {
+    if (!stuck) return
+    const i = setInterval(() => { void retryRef.current() }, SESSION_RETRY_MS)
+    return () => clearInterval(i)
+  }, [stuck])
+  return stuck
+}
+
 function AppearanceMenu() {
   const { theme, setTheme } = useTheme()
   const mounted = useMounted()
@@ -74,7 +108,8 @@ function AppHeader({ savedCount }: { savedCount: number }) {
   const mounted = useMounted()
   const pathname = usePathname()
   const view = viewForPath(pathname)
-  const { data: session, status } = useSession()
+  const { data: session, status, update } = useSession()
+  const sessionStuck = useSessionStuck(status, update)
   const user = session?.user
   const isPromoter = user?.role === 'PROMOTER' || user?.role === 'ADMIN'
   const hasListings = useHasLocalListings(!!user)
@@ -128,7 +163,7 @@ function AppHeader({ savedCount }: { savedCount: number }) {
         </nav>
         <div className="vp-header-tools ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
           <AppearanceMenu />
-          {mounted && status === 'loading' && (
+          {mounted && status === 'loading' && !sessionStuck && (
             // Hold the account slot while the session resolves. Without this the
             // header renders with no account area at all until /api/auth/session
             // returns, which reads as a dropped account menu on pages that paint
@@ -139,7 +174,7 @@ function AppHeader({ savedCount }: { savedCount: number }) {
             // already were when they appeared from nothing.
             <span className="vp-header-account block h-10 w-10 shrink-0 rounded-full bg-muted" aria-hidden="true" />
           )}
-          {mounted && status !== 'loading' && (user ? (
+          {mounted && (status !== 'loading' || sessionStuck) && (user ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button className="vp-header-account flex h-10 w-10 items-center justify-center rounded-full bg-primary font-display text-sm font-bold text-primary-foreground hover:opacity-90" aria-label="Account menu">
@@ -187,7 +222,8 @@ function AppHeader({ savedCount }: { savedCount: number }) {
 }
 
 function MarketingHeader({ accountHref }: { accountHref: string }) {
-  const { data, status } = useSession()
+  const { data, status, update } = useSession()
+  const sessionStuck = useSessionStuck(status, update)
   const user = status === 'authenticated' ? data?.user : null
   const isPromoter = user?.role === 'PROMOTER' || user?.role === 'ADMIN'
   return (
@@ -204,7 +240,7 @@ function MarketingHeader({ accountHref }: { accountHref: string }) {
             <Link href={isPromoter ? '/promoter' : accountHref} className="whitespace-nowrap font-semibold text-foreground">{isPromoter ? 'Dashboard' : 'Promoter tools'}</Link>
             <button type="button" onClick={() => { void signOutAndRedirect('/promoters') }} className="inline-flex min-h-11 items-center whitespace-nowrap font-medium text-muted-foreground hover:text-foreground">Sign out</button>
           </>
-        ) : status === 'loading' ? (
+        ) : status === 'loading' && !sessionStuck ? (
           // Hold the account slot while the session resolves, as the app
           // header does (PRO-17). Without this the marketing header paints
           // with no account area at all until /api/auth/session returns,
