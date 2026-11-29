@@ -127,6 +127,23 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
     }
   }, [])
 
+  const goSection = useCallback((id: string) => {
+    selectTab('events')
+    const started = Date.now()
+    const tick = () => {
+      const el = document.getElementById(id)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        el.focus({ preventScroll: true })
+        return
+      }
+      if (Date.now() - started < 1500) window.setTimeout(tick, 50)
+    }
+    tick()
+  }, [selectTab])
+  const goCreate = useCallback(() => goSection('create'), [goSection])
+  const goClaim = useCallback(() => goSection('claim'), [goSection])
+
   const stats = useMemo(() => {
     const all = events.flatMap((e) => e.promotions ?? [])
     return {
@@ -193,7 +210,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
               </section>
             )}
             {tab === 'events' && <EventsTab events={events} claims={claims} pro={account.pro} homeCity={account.homeCity || 'Sydney'} onPromote={startPromote} reload={load} />}
-            {tab === 'intel' && <IntelTab events={events} />}
+            {tab === 'intel' && <IntelTab events={events} onListEvent={goCreate} onClaimEvent={goClaim} />}
             {tab === 'local' && <LocalAdsTab cardsLive={stripeEnabled} />}
             {tab === 'billing' && <Billing events={events} passes={passes} ads={ads} account={account} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} onEnded={load} />}
           </>
@@ -650,7 +667,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
       </section>
 
       <div className="vp-card-grid items-start lg:grid-cols-2">
-        <section className={card}>
+        <section id="claim" tabIndex={-1} className={`${card} scroll-mt-24 outline-none`}>
           <h2 className="font-semibold mb-1">Already listed? Claim it</h2>
           <p className="text-xs text-muted-foreground mb-3">We list thousands of events automatically. Find yours and add it to your dashboard.</p>
           <form onSubmit={search} className="grid gap-2">
@@ -690,7 +707,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           {results.length > 10 && <button type="button" onClick={() => setShowAllClaims((on) => !on)} className="mt-2 text-sm font-semibold text-primary">{showAllClaims ? 'Show fewer' : `Show all ${results.length}`}</button>}
         </section>
 
-        <section id="create" className={`${card} scroll-mt-24`}>
+        <section id="create" tabIndex={-1} className={`${card} scroll-mt-24 outline-none`}>
           <h2 className="font-semibold mb-1">Create a new event</h2>
           <p className="text-xs text-muted-foreground mb-3">This saves a draft. It stays off the public board until you press Publish.</p>
           <form onSubmit={create} className="grid gap-3 sm:grid-cols-2">

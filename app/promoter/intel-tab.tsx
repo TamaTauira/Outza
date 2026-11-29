@@ -61,7 +61,7 @@ function InsightCard({ i }: { i: Insight }) {
   )
 }
 
-export function IntelTab({ events }: { events: Ev[] }) {
+export function IntelTab({ events, onListEvent, onClaimEvent }: { events: Ev[]; onListEvent?: () => void; onClaimEvent?: () => void }) {
   const [eventId, setEventId] = useState(events[0]?.id ?? '')
   const [data, setData] = useState<VenueIntel | null>(null)
   const [loading, setLoading] = useState(false)
@@ -94,6 +94,12 @@ export function IntelTab({ events }: { events: Ev[] }) {
         <Brain className="w-8 h-8 text-primary mx-auto" />
         <p className="font-semibold mt-3">No events, no intel (yet)</p>
         <p className="text-sm text-muted-foreground mt-1">Claim or list an event and we&apos;ll size up who lives near the venue, what else is on that night, and where the ad should go.</p>
+        {(onListEvent || onClaimEvent) && (
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {onListEvent && <button type="button" onClick={onListEvent} className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold">List an event</button>}
+            {onClaimEvent && <button type="button" onClick={onClaimEvent} className="h-10 px-4 rounded-md border border-border text-sm font-medium hover:bg-muted">Claim a listing</button>}
+          </div>
+        )}
       </div>
     )
   }
