@@ -72,7 +72,6 @@ function presentCard(row: Record<string, unknown>) {
   delete rest.views
   delete rest.heat
   delete rest._count
-  delete rest.seriesKey
   const promoter = rest.promoter
   if (promoter && typeof promoter === 'object') {
     const org = promoter as { id?: string; orgName?: string; name?: string; email?: string }
