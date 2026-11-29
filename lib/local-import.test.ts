@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, localImportWindowFingerprint, planLocalImportBatch } from './local-import'
+import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planLocalImportBatch } from './local-import'
 
 test('window fingerprint is a sweep-id-shaped hash of the draft set, not its order', () => {
   const a = localImportWindowFingerprint(['import:aaa', 'import:bbb', 'import:ccc'])
@@ -70,4 +70,71 @@ test('a single stall does not skip: progress past the draft resets the count', (
   const first = planLocalImportBatch({ total: 62, page: 50, attempts: 1, fingerprintMatches: true })
   assert.equal(first.skipSuspect, false)
   assert.equal(first.attempts, 1, 'the surviving attempt count is carried into the plan')
+})
+
+test('window mark round-trips the window start and the fingerprint prefix inside the sweep id', () => {
+  const fingerprint = localImportWindowFingerprint(['import:aaa', 'import:bbb'])
+  const mark = localImportWindowMark(1_795_900_000, fingerprint)
+  assert.equal(mark.length, 40, 'the mark exactly fills the watermark sweep id')
+  assert.match(mark, /^[0-9a-f]{40}$/, 'digits and hex survive the watermark sanitisation untouched')
+  const parsed = parseLocalImportWindowMark(mark, 1_795_900_000 + 3_600)
+  assert.equal(parsed?.windowStartSec, 1_795_900_000)
+  assert.equal(parsed?.fingerprintPrefix, fingerprint.slice(0, 30))
+  assert.equal(parseLocalImportWindowMark(null, 1_795_900_000), null)
+  assert.equal(parseLocalImportWindowMark('', 1_795_900_000), null, 'a legacy empty sweep id is no mark')
+  assert.equal(parseLocalImportWindowMark('z'.repeat(40), 1_795_900_000), null, 'a non-mark sweep id is ignored')
+  assert.equal(parseLocalImportWindowMark(localImportWindowMark(1, fingerprint), 1_795_900_000), null, 'an implausibly old start is not a mark')
+  assert.equal(parseLocalImportWindowMark(localImportWindowMark(1_795_900_000 + 200_000, fingerprint), 1_795_900_000), null, 'a start far in the future is not a mark')
+})
+
+/**
+ * Mirrors the caller's persist protocol in importLocalFromBoard: before
+ * draft i the invocation stores a marker (i, attemptsAt(i) + 1) — where
+ * attemptsAt is the plan's attempts for the batch's first draft and 0
+ * after any completion — and completing draft i stores (i + 1, 0). A
+ * death leaves the marker in place. Returns the stored state and whether
+ * the window completed.
+ */
+function runInvocation(stored: { page: number; attempts: number }, total: number, dieAt: number | null) {
+  const plan = planLocalImportBatch({ total, page: stored.page, attempts: stored.attempts, fingerprintMatches: true })
+  let state = { page: stored.page, attempts: stored.attempts }
+  if (plan.skipSuspect) state = { page: plan.start, attempts: 0 }
+  for (let i = plan.start; i < plan.end; i++) {
+    state = { page: i, attempts: (i === plan.start ? plan.attempts : 0) + 1 }
+    if (dieAt === i) return { state, completed: false, skippedSuspect: plan.skipSuspect }
+    state = { page: i + 1, attempts: 0 }
+  }
+  return { state, completed: state.page >= total, skippedSuspect: plan.skipSuspect }
+}
+
+test('a poison draft mid-batch is skipped after exactly two deaths, wherever it sits', () => {
+  // Window of 62, progress already at 25, draft index 30 kills every
+  // invocation that reaches it (the marker-before-each-draft protocol:
+  // a marker written only at batch start would leave the first death
+  // at a mid-batch draft uncounted, needing a third death).
+  let stored = { page: 25, attempts: 0 }
+  let run = runInvocation(stored, 62, 30)
+  assert.deepEqual(run.state, { page: 30, attempts: 1 }, 'first death: marker for draft 30 survives')
+  stored = run.state
+  run = runInvocation(stored, 62, 30)
+  assert.deepEqual(run.state, { page: 30, attempts: 2 }, 'second death at the same page')
+  stored = run.state
+  run = runInvocation(stored, 62, null)
+  assert.equal(run.skippedSuspect, true, 'third invocation skips the suspect')
+  assert.equal(run.state.page, 56, 'and finishes its batch past it')
+  stored = run.state
+  run = runInvocation(stored, 62, null)
+  assert.equal(run.completed, true, 'the window completes on the next invocation')
+})
+
+test('a healthy window walks to completion in batch-sized invocations', () => {
+  let stored = { page: 0, attempts: 0 }
+  const pages: number[] = []
+  for (let n = 0; n < 5; n++) {
+    const run = runInvocation(stored, 62, null)
+    stored = run.state
+    pages.push(stored.page)
+    if (run.completed) break
+  }
+  assert.deepEqual(pages, [25, 50, 62])
 })
