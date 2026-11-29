@@ -82,7 +82,7 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (cancelAd) { const ad = cancelAd; setCancelAd(null); void doCancel(ad) } }}>Cancel</AlertDialogAction>
+            <AlertDialogAction onClick={() => { if (cancelAd) { const ad = cancelAd; setCancelAd(null); void doCancel(ad) } }}>Cancel ad</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
