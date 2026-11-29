@@ -139,7 +139,7 @@ export function CollectionsPanel() {
             <h3 className="mt-1 font-display text-h3">{incoming.name}</h3>
             <p className="mt-1 text-sm text-muted-foreground">{incoming.events.length} {incoming.events.length === 1 ? 'event' : 'events'} in this link.</p>
           </div>
-          <Button type="button" size="md" onClick={() => { create(incoming.name, incoming.events); setHideShared(true); toast.success(signedIn ? 'Collection saved to your account' : 'Collection saved on this device') }}>Save collection</Button>
+          <Button type="button" size="md" onClick={() => { const created = create(incoming.name, incoming.events); if (!created) { toast.error('Could not save that collection'); return } setHideShared(true); toast.success(signedIn ? 'Collection saved to your account' : 'Collection saved on this device') }}>Save collection</Button>
         </Surface>
       )}
 
@@ -216,7 +216,7 @@ export function CollectionsPanel() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { if (deleting) remove(deleting.id); setDeleting(null) }}>Delete</AlertDialogAction>
+            <AlertDialogAction onClick={() => { if (deleting) { remove(deleting.id); if (editing === deleting.id) setEditing(null) } setDeleting(null) }}>Delete collection</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
