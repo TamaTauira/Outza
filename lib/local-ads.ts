@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db'
-import { LIMITS, MAX_ADS_PER_EVENT, adEndsAt, isLocalAdKind, localAdEventBookable } from '@/lib/local-ads-shared'
+import { LIMITS, MAX_ADS_PER_EVENT, adEndsAt, isLocalAdKind, localAdEventBookable, normaliseBlurb } from '@/lib/local-ads-shared'
 
 export * from '@/lib/local-ads-shared'
 
@@ -24,7 +24,7 @@ export function normaliseUrl(raw: unknown): string | null {
 export async function validateLocalAd(body: any, promoterId: string) {
   const kind = body?.kind
   const businessName = typeof body?.businessName === 'string' ? body.businessName.trim().replace(/\s+/g, ' ') : ''
-  const blurb = typeof body?.blurb === 'string' ? body.blurb.trim().replace(/\s+/g, ' ') : ''
+  const blurb = typeof body?.blurb === 'string' ? normaliseBlurb(body.blurb) : ''
   const address = typeof body?.address === 'string' ? body.address.trim().slice(0, LIMITS.address) : ''
   const url = normaliseUrl(body?.url)
   if (!isLocalAdKind(kind)) return { error: 'Choose what kind of business you are promoting' }
