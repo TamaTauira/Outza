@@ -294,7 +294,7 @@ export function LocalBrowse({
               { key: 'weekend', label: 'This weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
             ]}
             picker={(
-              <Popover open={calOpen} onOpenChange={setCalOpen}>
+              <Popover modal open={calOpen} onOpenChange={setCalOpen}>
                 <PopoverTrigger asChild>
                   <button type="button" aria-pressed={pickedDate} className={filterChipClass(pickedDate)}>
                     <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
