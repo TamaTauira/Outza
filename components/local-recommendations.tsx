@@ -46,6 +46,7 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!agreePromoterTerms) { toast.error('Tick that you agree to the Promoter Terms.'); return }
+    if (form.blurb.length > LIMITS.blurb) { toast.error(`Description must be 10–${LIMITS.blurb} characters`); return }
     setBusy(true)
     try {
       const res = await fetch('/api/local-ads/checkout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, eventId, agreePromoterTerms: true }) })
@@ -64,6 +65,7 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
   // in lib/local-ads-shared). The promoter requirement lives at the point
   // of sale — the checkout API — not in this render gate.
   const slot = localAdSlotVisibility({ adCount: ads.length, slotsLeft, youHaveOne })
+  const blurbOver = form.blurb.length > LIMITS.blurb
   if (!loaded || !slot.showSection) return null
   const canBuy = slot.showBuyButton
 
@@ -128,13 +130,14 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
             <label className="text-sm">Business name<input required maxLength={LIMITS.businessName} className={field} value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} placeholder="e.g. Bella Trattoria" /></label>
             <label className="text-sm">Website or booking link<input required maxLength={LIMITS.url} className={field} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="bellatrattoria.com.au/book" /></label>
           </div>
-          <label className="text-sm block">Short description <span className="text-muted-foreground">({form.blurb.length}/{LIMITS.blurb})</span>
-            <textarea required minLength={10} maxLength={LIMITS.blurb} rows={2} className={field} value={form.blurb} onChange={(e) => setForm({ ...form, blurb: e.target.value })} placeholder="Pre-show set menu, 5 minutes’ walk from the venue." />
+          <label className="text-sm block">Short description <span className={blurbOver ? 'text-destructive' : 'text-muted-foreground'}>({form.blurb.length}/{LIMITS.blurb})</span>
+            <textarea required minLength={10} rows={2} aria-invalid={blurbOver || undefined} className={field} value={form.blurb} onChange={(e) => setForm({ ...form, blurb: e.target.value })} placeholder="Pre-show set menu, 5 minutes’ walk from the venue." />
           </label>
+          {blurbOver && <p className="text-sm text-destructive" role="alert">Description must be 10–{LIMITS.blurb} characters</p>}
           <label className="text-sm block">Address <span className="text-muted-foreground">(optional)</span><input maxLength={LIMITS.address} className={field} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="12 Example St, Sydney" /></label>
           <p className="text-xs text-muted-foreground">Only describe what you actually offer. Listings that are misleading or unrelated to the event may be removed. See our <Link href="/disclaimer" className="underline">disclaimer</Link>.</p>
           <PromoterTermsCheck id="local-ad-promoter-terms" checked={agreePromoterTerms} onChange={setAgreePromoterTerms} />
-          <button disabled={busy} className="h-11 px-5 rounded-md bg-primary text-primary-foreground font-semibold text-sm inline-flex items-center gap-2 disabled:opacity-60">
+          <button disabled={busy || blurbOver} className="h-11 px-5 rounded-md bg-primary text-primary-foreground font-semibold text-sm inline-flex items-center gap-2 disabled:opacity-60">
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}{testMode ? `Activate ${formatAud(LOCAL_AD.priceCents)} (test mode, no charge)` : `Pay ${formatAud(LOCAL_AD.priceCents)} and go live`}
           </button>
         </form>
