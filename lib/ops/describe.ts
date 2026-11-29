@@ -7,8 +7,11 @@
  * loads the records an item points at and prepends a sharp subject line, so
  * the email card and the admin queue can be decided from the text alone.
  * Items whose target cannot be loaded keep their stored summary untouched.
+ *
+ * Prisma is imported lazily inside describeDigestItems: the pure builders
+ * above are unit-tested without a database, and lib/db constructs its
+ * clients at module load, which needs DATABASE_URL.
  */
-import { prisma } from '@/lib/db'
 
 export type DigestItemFacts = {
   id: string
@@ -140,6 +143,7 @@ export async function describeDigestItems(items: DigestItemFacts[]): Promise<Map
   const out = new Map<string, string>()
   if (!items.length) return out
   try {
+    const { prisma } = await import('@/lib/db')
     const reportIds: string[] = []
     const eventClaimIds: string[] = []
     const venueClaimIds: string[] = []
