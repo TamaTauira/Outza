@@ -460,12 +460,19 @@ test('suburb guide totals are the totals the suburb pages print: shaped events p
 test('another-town names: Hobart pages drop other Tasmanian towns, not Hobart venues (E2E-28)', () => {
   assert.equal(namesAnotherTown('Hobart', { suburb: 'Devonport' }), true)
   assert.equal(namesAnotherTown('Hobart', { suburb: 'Invermay' }), true, 'a Launceston suburb is not a Hobart suburb')
+  assert.equal(namesAnotherTown('Hobart', { suburb: 'Youngtown' }), true, 'the wider Launceston suburbs are not Hobart suburbs either')
   assert.equal(namesAnotherTown('Hobart', { suburb: 'Huonville' }), true, 'the Huon Valley is not Hobart')
   assert.equal(namesAnotherTown('Hobart', { venueAddress: '1 Main St, Geeveston TAS 7116' }), true)
   assert.equal(namesAnotherTown('Hobart', { venueAddress: 'Salamanca Place, Hobart TAS 7000' }), false)
   assert.equal(namesAnotherTown('Hobart', { suburb: 'Sandy Bay' }), false)
   assert.equal(namesAnotherTown('Hobart', { venueName: 'Franklin', suburb: 'Hobart' }), false, 'a Hobart venue named Franklin is not the Huon town')
   assert.equal(namesAnotherTown('Hobart', { suburb: 'Kingston' }), false, 'Greater Hobart suburbs stay')
+  // Accepted trade-off, the same one the long-standing list already
+  // makes with 'stanley' and 'penguin': a Hobart VENUE named for one of
+  // these towns is treated as that town. Franklin above stays safe only
+  // because its name is not listed — the town of Franklin itself still
+  // drops, by its 7113 postcode, when a row carries it.
+  assert.equal(namesAnotherTown('Hobart', { venueName: 'Ross', suburb: 'Hobart' }), true, 'a venue named for a listed town is treated as that town — the pinned trade-off')
   assert.equal(namesAnotherTown('Sydney', { suburb: 'Devonport' }), false, 'the guard only exists for Hobart')
 })
 
@@ -510,6 +517,15 @@ test('presentLocalListings maps next occurrences and shows a repeated listing on
   assert.equal(weekly.date, '2027-03-06', 'a weekly listing started before the window maps to its next occurrence inside it')
   assert.equal(weekly.recurring, true)
   assert.equal(out.find((x) => x.id === 'a')!.date, '2027-03-06')
+})
+
+test('presentLocalListings drops another-town listings, so the suburb page and its printed total agree (E2E-28)', () => {
+  const out = presentLocalListings([
+    lr({ id: 'a', suburb: 'Kingston', address: '1 Channel Highway, Kingston TAS 7050' }),
+    lr({ id: 'b', title: 'Grove Hall Yoga', suburb: 'Kingston', address: '7120 Huon Highway, Grove TAS 7117' }),
+    lr({ id: 'c', suburb: 'Huonville', address: '1 Main Road, Huonville TAS 7109' }),
+  ], 'Hobart', '2027-03-01', '2027-04-30')
+  assert.deepEqual(out.map((x) => x.id), ['a'], 'a listing filed under a Hobart suburb but addressed in the Huon drops from the page arm too — the totals count through this same pipeline, so the two cannot disagree')
 })
 
 test('a failed suburb totals read serves last good totals, marked not ok, for an hour', () => {
