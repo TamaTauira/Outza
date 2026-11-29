@@ -8,7 +8,15 @@
  * so minute 24 is still inside that write. The suburb-totals warm is its own
  * chunk at minute 29 — after finalize's latest possible end (minute 23 plus
  * the 300s function limit) and before price lookup — so no finalize post-step
- * can starve it. Price lookup is not one of these chunks. It runs at
+ * can starve it. The local import is its own chunk at minute 25: it used to
+ * be a finalize post-step whose queries had no statement timeouts and whose
+ * listing-page fetches ignored the budget, and on a saturated cycle it held
+ * the finalize invocation until the platform killed it at 300s, so
+ * retirement, the image pass and cache invalidation never ran. On its own
+ * it no longer waits for finalize: on a slow cycle the two invocations
+ * overlap and share the job pool, which the import's statement timeouts
+ * and budget gates are there to survive, and its job cursor makes a
+ * stopped run resumable the next hour. Price lookup is not one of these chunks. It runs at
  * minute 31, after that budget, and still leaves 30 minutes idle so Neon
  * can suspend before the next hour.
  * Events are still refreshed at least once an hour.
@@ -28,15 +36,26 @@ export const REFRESH_INVOCATION_BUDGET_MS = 240_000
 /** Headroom under the 300s limit for the status write. */
 export const SOURCE_BUDGET_MAX_MS = 220_000
 /**
- * Post-steps on the finalize invocation. The cycle row is written before either
- * of them. Together they stay well under the 300s function limit: a slow quality
+ * The quality pass is finalize's only post-step. The cycle row is written
+ * before it, and it stays well under the 300s function limit: a slow quality
  * pass must not be what keeps the cycle from being recorded.
  */
 export const QUALITY_PASS_BUDGET_MS = 70_000
-export const LOCAL_IMPORT_BUDGET_MS = 40_000
-/** Wall clock shared by both post-steps, including the gap before the response. */
+/** Wall clock for finalize's post-step, including the gap before the response. */
 export const FINALIZE_POST_BUDGET_MS = 150_000
 const POST_STEP_TAIL_MS = 5_000
+
+/**
+ * The local import runs as its own cron chunk (minute 25), in an invocation
+ * whose only job is the import. It used to share finalize's envelope as a
+ * 40s post-step whose budget was a non-cancelling race: a saturated query
+ * or a slow listing page could hold the whole finalize invocation until
+ * the platform killed it. On its own, the wall clock only has to cover
+ * the import walk itself, with margin under the 300s limit for the
+ * heartbeat and response after it — the same 220s ceiling source budgets
+ * stay under so the log write still fits.
+ */
+export const LOCAL_IMPORT_BUDGET_MS = 220_000
 
 /**
  * The suburb-totals warm runs as its own cron chunk (minute 29), in an
@@ -61,18 +80,13 @@ export const TOTALS_WARM_BUDGET_MS = 240_000
 export const TOTALS_WARM_CITY_BUDGET_MS = 120_000
 
 /**
- * Budget for one finalize post-step, or null when starting it would run past
- * the finalize ceiling. Quality keeps the local-import budget in reserve.
+ * Budget for finalize's quality pass, or null when starting it would run
+ * past the finalize ceiling.
  */
-export function postStepBudget(elapsedMs: number, step: 'quality' | 'local'): number | null {
+export function postStepBudget(elapsedMs: number): number | null {
   const left = FINALIZE_POST_BUDGET_MS - elapsedMs
-  if (step === 'quality') {
-    const reserve = LOCAL_IMPORT_BUDGET_MS + POST_STEP_TAIL_MS
-    if (left <= reserve) return null
-    return Math.min(QUALITY_PASS_BUDGET_MS, left - reserve)
-  }
   if (left <= POST_STEP_TAIL_MS) return null
-  return Math.min(LOCAL_IMPORT_BUDGET_MS, left - POST_STEP_TAIL_MS)
+  return Math.min(QUALITY_PASS_BUDGET_MS, left - POST_STEP_TAIL_MS)
 }
 
 export type RefreshChunk = {
@@ -83,6 +97,7 @@ export type RefreshChunk = {
   sources?: string[]
   finalize?: boolean
   warm?: boolean
+  localImport?: boolean
 }
 
 export const REFRESH_CHUNKS: RefreshChunk[] = [
@@ -97,6 +112,7 @@ export const REFRESH_CHUNKS: RefreshChunk[] = [
   { id: 'popular-regulars', minute: 18, budgetMs: 100_000, sources: ['Popular regulars'] },
   { id: 'brisbane', minute: 20, budgetMs: 100_000, sources: ['Brisbane City Council'] },
   { id: 'finalize', minute: 23, budgetMs: FINALIZE_POST_BUDGET_MS, finalize: true },
+  { id: 'local-import', minute: 25, budgetMs: LOCAL_IMPORT_BUDGET_MS, localImport: true },
   { id: 'totals-warm', minute: 29, budgetMs: TOTALS_WARM_BUDGET_MS, warm: true },
 ]
 

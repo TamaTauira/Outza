@@ -17,6 +17,7 @@ import {
   REFRESH_CHUNKS,
   REFRESH_CYCLE_WINDOW_MS,
   REFRESH_INVOCATION_BUDGET_MS,
+  LOCAL_IMPORT_BUDGET_MS,
   SOURCE_BUDGET_MAX_MS,
   TOTALS_WARM_BUDGET_MS,
   TOTALS_WARM_CITY_BUDGET_MS,
@@ -62,7 +63,7 @@ export type RefreshResult = {
 export type RefreshSourcesOptions = {
   /** Display names to run. Omit for every source, unless `finalize` is set with no names (post-steps only). */
   sources?: string[]
-  /** Run the quality pass and local import, then record the cycle outcome. */
+  /** Run the quality pass, then record the cycle outcome. */
   finalize?: boolean
   /** Write one finished log per source. The cycle log is only written by finalize. */
   chunk?: boolean
@@ -91,7 +92,7 @@ function assertChunksCoverSources() {
 
 /**
  * Run named sources, or every source when no filter is given.
- * A `finalize` call with no source filter runs the quality pass, local import, and the cycle log.
+ * A `finalize` call with no source filter runs the quality pass and the cycle log.
  * Identical in-flight work in this process is shared. Different chunks are not.
  * The run uses the job Prisma client so event-page reads keep the interactive pool.
  */
@@ -106,17 +107,18 @@ export function refreshSources(opts: RefreshSourcesOptions = {}): Promise<Refres
   return job
 }
 
-/** One cron chunk: a single source, the finalize step, or the totals warm. */
+/** One cron chunk: a single source, the finalize step, the local import, or the totals warm. */
 export function runRefreshChunk(id: string) {
   assertChunksCoverSources()
   const chunk = chunkById(id)
   if (!chunk) return Promise.reject(new Error(`Unknown refresh chunk: ${id}`))
   if (chunk.finalize) return refreshSources({ finalize: true, chunk: true })
   if (chunk.warm) return runWithJobPrisma(() => runTotalsWarm())
+  if (chunk.localImport) return runWithJobPrisma(() => runLocalImport())
   return refreshSources({ sources: chunk.sources, chunk: true, invocationBudgetMs: REFRESH_INVOCATION_BUDGET_MS })
 }
 
-/** Runs every source sequentially, then quality + local import. Concurrent callers share the same run. */
+/** Runs every source sequentially, then the quality pass. Concurrent callers share the same run. */
 export function refreshAllSources() {
   return refreshSources()
 }
@@ -280,6 +282,48 @@ export async function runTotalsWarm(): Promise<RefreshResult> {
   return { eventsAdded: 0, errors: [], sourcesRun: [] }
 }
 
+/**
+ * The local import as its own cron invocation (minute 25, after the
+ * source chunks and the start of finalize). It used to be a finalize
+ * post-step, where its unguarded queries and budget-blind listing-page
+ * fetches could hold the finalize invocation until the platform killed
+ * it at 300s — and retirement, the image pass and cache invalidation
+ * behind it never ran. Here the invocation does nothing else, on the
+ * job pool like every other chunk, and the import runs inside the
+ * source-budget pattern its per-draft loop and picture fetches already
+ * cooperate with. A failure or a budget stop is reported in the result,
+ * never a rejection, so the cron route still records the run; the
+ * import's job cursor only advances on a run that was not stopped
+ * early, so a stopped run resumes the next hour.
+ */
+export async function runLocalImport(): Promise<RefreshResult> {
+  const run = await runWithSourceBudget('Local import', LOCAL_IMPORT_BUDGET_MS, () => importLocalFromBoard())
+  if (run.error) {
+    console.error(`[refresh] local import failed: ${run.error.message}`)
+    await noteLocalImportOutcome(`Local import: ${run.error.message}`)
+    return { eventsAdded: 0, errors: [`Local import: ${run.error.message}`], sourcesRun: [] }
+  }
+  if (run.timedOut) {
+    console.log('[refresh] local import hit its time budget; the rest resumes next run')
+    await noteLocalImportOutcome('Local import: time budget reached')
+    return { eventsAdded: 0, errors: ['Local import: time budget reached'], sourcesRun: [] }
+  }
+  return { eventsAdded: 0, errors: [], sourcesRun: [] }
+}
+
+/**
+ * The finalize cycle log used to carry the import's failures in its error
+ * text. As its own chunk the import writes its own log row instead, so a
+ * failing or budget-stopped import stays visible in the durable record:
+ * the chunk heartbeat only proves the invocation returned, not that the
+ * import worked. A failed write here is logged, never a rejection.
+ */
+async function noteLocalImportOutcome(message: string) {
+  await prisma.refreshLog.create({
+    data: { status: 'local-import', endedAt: new Date(), eventsAdded: 0, errors: message },
+  }).catch((err) => console.error('[refresh] local import log write failed', (err as { message?: string })?.message))
+}
+
 export type TotalsWarmOutcome = { warmed: string[]; failed: string[]; skipped: string[] }
 
 /**
@@ -414,7 +458,7 @@ async function noteVolume(
 async function runPostSteps(startedAt = Date.now()) {
   const errors: string[] = []
   const elapsed = () => Date.now() - startedAt
-  const qualityBudget = postStepBudget(elapsed(), 'quality')
+  const qualityBudget = postStepBudget(elapsed())
   if (qualityBudget == null) errors.push('Quality pass: time budget reached')
   else {
     console.log('[refresh] quality pass started')
@@ -423,15 +467,8 @@ async function runPostSteps(startedAt = Date.now()) {
     if (quality.error) errors.push(`Quality pass: ${quality.error.message}`)
     else if (quality.timedOut) errors.push('Quality pass: time budget reached')
   }
-  const localBudget = postStepBudget(elapsed(), 'local')
-  if (localBudget == null) errors.push('Local import: time budget reached')
-  else {
-    console.log('[refresh] local import started')
-    const local = await runWithSourceBudget('Local import', localBudget, () => importLocalFromBoard())
-    console.log('[refresh] local import finished')
-    if (local.error) errors.push(`Local import: ${local.error.message}`)
-    else if (local.timedOut) errors.push('Local import: time budget reached')
-  }
+  // The local import is not a post-step any more: it is its own cron
+  // chunk (minute 25), so its walk can no longer hold this invocation.
   return errors
 }
 
@@ -443,7 +480,7 @@ async function reportFullRunFaults(_logId: string, selected: number, sourceFaile
 }
 
 /**
- * One cycle log, then the quality pass and local import.
+ * One cycle log, then the quality pass.
  * Source chunks have already saved listings. Record that outcome before post-steps
  * so a slow quality pass cannot leave the row `running` until the function is killed.
  * Completed even if a source failed or stopped at its time budget, as long as every chunk finished.
