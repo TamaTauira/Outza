@@ -46,6 +46,28 @@ test('every active-tab underline is gated on mount', () => {
   )
 })
 
+const ACCOUNT_PLACEHOLDER = '<span className="vp-header-account block h-10 w-10 shrink-0 rounded-full bg-muted" aria-hidden="true" />'
+
+test('the header holds the account slot with one placeholder while the session loads', () => {
+  const tsx = read('../components/site-header.tsx')
+  assert.equal(
+    tsx.split(ACCOUNT_PLACEHOLDER).length - 1,
+    1,
+    'site-header.tsx must render exactly one account-slot placeholder',
+  )
+})
+
+test('the account placeholder is gated on mount and the loading session status', () => {
+  const tsx = read('../components/site-header.tsx')
+  const idx = tsx.indexOf(ACCOUNT_PLACEHOLDER)
+  assert.ok(idx >= 0, 'site-header.tsx must render the account placeholder span')
+  const before = tsx.slice(Math.max(0, idx - 768), idx)
+  assert.ok(
+    before.includes("mounted && status === 'loading' &&"),
+    'the account placeholder must not render before mount or once the session has resolved',
+  )
+})
+
 test('no active-tab underline can render before mount', () => {
   const tsx = read('../components/site-header.tsx')
   let idx = tsx.indexOf(UNDERLINE)
