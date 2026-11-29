@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CITIES, INGEST_CITIES } from './cities'
-import { aliasCities, cityForIngest, cityFromPlace, cityFromPostcode, VENUE_CITY_ALIASES } from './venue-city'
+import { addressStateTail } from './seo'
+import { aliasCities, cityForIngest, cityFromPlace, cityFromPostcode, placeLooksForeign, VENUE_CITY_ALIASES } from './venue-city'
 
 const GENERIC = /^(arena|stadium|theatre|theater|park|hotel|hall|oval|centre|center|pavilion|house|garden|gardens|bowl|civic|star|gov)$/
 
@@ -212,7 +213,7 @@ test('existing city words still match, including traditional names', () => {
 test('ticket and Moshtix feeds use the same place matcher and do not scrape Ticketek', () => {
   const src = readFileSync(new URL('./sources/ticketing.ts', import.meta.url), 'utf8')
   assert.match(src, /cityFromPlace\(\{/)
-  assert.equal(src.match(/cityFromPlace\(\{/g)?.length, 2)
+  assert.equal(src.match(/cityFromPlace\(\{/g)?.length, 3)
   assert.doesNotMatch(src, /toLowerCase\(\) === cityName/)
   assert.doesNotMatch(src, /fetch\(\s*[`'"]https?:\/\/[^`'"]*ticketek\.com/i)
   assert.match(src, /no licensed feed configured/)
@@ -267,4 +268,92 @@ test('Newcastle files again as an ingest-only city, never a catalogue city', () 
   assert.equal(cityForIngest(-32.9267, 151.7789)?.name, 'Newcastle')
   // A Newcastle pin is far outside Sydney's ingest slack, so it never falls back there.
   assert.notEqual(cityForIngest(-32.9267, 151.7789)?.name, 'Sydney')
+})
+
+test('a place is foreign only on positive evidence', () => {
+  assert.equal(placeLooksForeign({ address: '54 Courtenay Place, Te Aro, Wellington 6011, New Zealand' }), true)
+  assert.equal(placeLooksForeign({ locality: 'Auckland', region: 'New Zealand' }), true)
+  assert.equal(placeLooksForeign({ name: 'Spark Arena, Auckland' }), false)
+  assert.equal(placeLooksForeign({ address: '12 Illawarra Rd, Marrickville NSW 2204' }), false)
+  assert.equal(placeLooksForeign({ locality: 'Wellington' }), false)
+  assert.equal(placeLooksForeign({ address: '1 Queen Street, Brisbane QLD 4000' }), false)
+  assert.equal(placeLooksForeign({}), false)
+  // Country words that are also Australian venue, street and place words
+  // are not evidence: the venue name is never read, and a country word
+  // only counts in country position (end of text, before a comma, or
+  // before a postcode) — never mid-address where a street name sits.
+  assert.equal(placeLooksForeign({ name: 'China Doll', locality: 'Woolloomooloo' }), false)
+  assert.equal(placeLooksForeign({ locality: 'Canada Bay' }), false)
+  assert.equal(placeLooksForeign({ address: '10 France Street, Auburn NSW 2144' }), false)
+  assert.equal(placeLooksForeign({ address: '2 Canada Bay, Concord NSW 2137' }), false)
+  assert.equal(placeLooksForeign({ address: '8 Canada Boulevard, Smithfield NSW 2164' }), false)
+  assert.equal(placeLooksForeign({ address: 'China Square, Dixon Street, Sydney NSW 2000' }), false)
+  assert.equal(placeLooksForeign({ locality: 'New England' }), false)
+  // The forms feeds actually use: abbreviations and foreign cities.
+  assert.equal(placeLooksForeign({ address: '54 Courtenay Place, Wellington 6011, NZ' }), true)
+  assert.equal(placeLooksForeign({ address: '1 Broadway, New York, USA' }), true)
+  assert.equal(placeLooksForeign({ address: '12 France Street, Auckland 1010' }), true)
+  assert.equal(placeLooksForeign({ region: 'Hong Kong' }), true)
+  // NZ cities are caught by their postcodes even with no country word:
+  // Wellington 6011 would otherwise resolve inside Perth's range.
+  assert.equal(placeLooksForeign({ address: '1 Lambton Quay, Wellington 6011' }), true)
+  assert.equal(placeLooksForeign({ address: '1 Trafalgar Street, Nelson 7010' }), true)
+  assert.equal(placeLooksForeign({ address: '54 Courtenay Place, Wellington 6011, nz' }), true)
+  assert.equal(placeLooksForeign({ region: 'nz' }), true)
+  assert.equal(placeLooksForeign({ address: '10 Downing Street, London, UK SW1A 2AA' }), true)
+  assert.equal(placeLooksForeign({ address: '1 Lambton Quay, Wellington (NZ)' }), true)
+  // Australian namesakes and country-named streets stay Australian.
+  assert.equal(placeLooksForeign({ address: 'Port of France, Sydney NSW 2000' }), false)
+  assert.equal(placeLooksForeign({ address: 'Little India, Dixon Street, Sydney NSW 2000' }), false)
+  assert.equal(placeLooksForeign({ locality: 'Little India' }), false)
+  assert.equal(placeLooksForeign({ address: 'Glen Innes, New-England NSW 2370' }), false)
+  assert.equal(placeLooksForeign({ address: 'Wellington Point, QLD 4160' }), false)
+  assert.equal(placeLooksForeign({ address: 'Queenstown TAS 7467' }), false)
+  assert.equal(placeLooksForeign({ address: 'Gisborne VIC 3437' }), false)
+  // NZ names in street position are not foreign evidence either, and
+  // the Australian Wellingtons sit outside the NZ city range.
+  assert.equal(placeLooksForeign({ address: '700 Wellington Street, Perth WA 6000' }), false)
+  assert.equal(placeLooksForeign({ address: '12 Napier Street, Fitzroy VIC 3065' }), false)
+  assert.equal(placeLooksForeign({ address: '1 Smith Street, Wellington SA 5259' }), false)
+  assert.equal(placeLooksForeign({ address: '5 Nelson Street, Hobart TAS 7000' }), false)
+  // The comma-postcode format and a continent tail still read foreign.
+  assert.equal(placeLooksForeign({ address: '99 Albert Street, Auckland, 1010' }), true)
+  assert.equal(placeLooksForeign({ address: '1 Victoria Street, Hamilton 3204' }), true)
+  assert.equal(placeLooksForeign({ address: '8 Rue de la Paix, Paris, France, Europe' }), true)
+  // WA localities sharing NZ names, in their own postcode ranges.
+  assert.equal(placeLooksForeign({ address: '1 Forest Road, Wellington Forest 6236' }), false)
+  assert.equal(placeLooksForeign({ address: '1 Mill Road, Wellington Mills 6236' }), false)
+  assert.equal(placeLooksForeign({ address: '1 River Road, Napier 6330' }), false)
+  // A country segment followed by a bare postcode segment is foreign.
+  assert.equal(placeLooksForeign({ address: 'Hauptstrasse 1, Berlin, Germany, 10115' }), true)
+  assert.equal(placeLooksForeign({ address: '1 Rue de Rivoli, Paris, France, 75001' }), true)
+})
+
+test('the address state tail is the trailing state token, in code or full name', () => {
+  assert.equal(addressStateTail('123 Pitt Street, Sydney NSW 2000'), 'NSW 2000')
+  assert.equal(addressStateTail('1 Exhibition Street, Melbourne, Victoria 3000'), 'Victoria 3000')
+  assert.equal(addressStateTail('Sydney, NSW, 2000'), 'NSW, 2000')
+  // A street name containing a state word cannot fake the tail.
+  assert.equal(addressStateTail('1 Victoria Road, Gladesville NSW 2061'), 'NSW 2061')
+  assert.equal(addressStateTail('Victoria Park, WA 6100'), 'WA 6100')
+  assert.equal(addressStateTail('Canberra, Australian Capital Territory 2601'), 'Australian Capital Territory 2601')
+  assert.equal(addressStateTail('12 Smith Street'), null)
+  assert.equal(addressStateTail(null), null)
+})
+
+test('query-city fallbacks refuse a venue that is positively elsewhere', () => {
+  const eb = readFileSync(new URL('./sources/eventbrite.ts', import.meta.url), 'utf8')
+  assert.match(eb, /placeLooksForeign/)
+  assert.match(eb, /addressInOtherState\(addressStateTail\(address\), search\)/)
+  const hx = readFileSync(new URL('./sources/humanitix.ts', import.meta.url), 'utf8')
+  assert.match(hx, /placeLooksForeign\(placeInput\)/)
+  // The foreign check must run before resolution in saveVertical, or a
+  // foreign postcode inside an AU range files the listing first.
+  assert.ok(hx.indexOf('placeLooksForeign(placeInput)') < hx.indexOf('cityFromPlace(placeInput)'))
+  assert.match(hx, /addressStateTail\(loc\?\.address\)/)
+  const oz = readFileSync(new URL('./sources/ticketing.ts', import.meta.url), 'utf8')
+  // The Oztix state veto reads the feed's State field, never the locality.
+  assert.match(oz, /addressInOtherState\(\[v\.State, v\.Postcode\]/)
+  const tm = readFileSync(new URL('./ticketmaster.ts', import.meta.url), 'utf8')
+  assert.match(tm, /toUpperCase\(\) !== 'AU'/)
 })

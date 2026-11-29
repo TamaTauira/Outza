@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { CITIES } from './cities'
 import { readPrice } from './price'
-import { eventbriteExternalId, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
+import { eventbriteExternalId, filedCity, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
 
 test('eventbrite events carry their source id as externalId', () => {
   assert.equal(eventbriteExternalId({ id: 123456789 }), '123456789')
@@ -57,4 +58,23 @@ test('the free-events pass may mark an event free only on positive evidence of f
   // No price evidence at all: the free listing alone is not proof.
   assert.equal(freePassMayMarkFree(null, null), false)
   assert.equal(freePassMayMarkFree({}, null), false)
+})
+
+test('a pin-less eventbrite result files by its address, not the searched city', () => {
+  const perth = CITIES.find((c) => c.name === 'Perth')!
+  // Wellington, New Zealand, surfaced on a Perth search: positively
+  // foreign, so it is skipped rather than filed under Perth.
+  assert.equal(filedCity(perth, NaN, NaN, '54 Courtenay Place, Te Aro, Wellington 6011, New Zealand'), null)
+  // A Tasmanian address files under Hobart.
+  assert.equal(filedCity(perth, NaN, NaN, '1 Davey Street, Hobart TAS 7000'), 'Hobart')
+  // A Sydney address on a Perth search files under Sydney.
+  assert.equal(filedCity(perth, NaN, NaN, '123 Pitt Street, Sydney NSW 2000'), 'Sydney')
+  // A country word inside a street name is not foreign evidence.
+  assert.equal(filedCity(perth, NaN, NaN, '10 France Street, Auburn NSW 2144'), 'Sydney')
+  // An address stating another state, with no resolvable catalogue place,
+  // is skipped rather than filed under the searched city.
+  assert.equal(filedCity(perth, NaN, NaN, '1 Beach Road, VIC 3220'), null)
+  // No evidence at all: the searched city remains the fallback.
+  assert.equal(filedCity(perth, NaN, NaN, 'Unit 4, 12 Smith Street'), 'Perth')
+  assert.equal(filedCity(perth, NaN, NaN, null), 'Perth')
 })

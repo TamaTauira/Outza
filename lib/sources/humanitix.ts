@@ -3,7 +3,8 @@ import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
 import { attachSweepProgress } from '@/lib/refresh-plan'
 import { isAbortLike, noteSourceSaved, remainingBudgetMs, sourceFetchSignal, sourceOverBudget, yieldIfBudget } from '@/lib/source-budget'
 import { INGEST_CITIES, type CityDef } from '@/lib/cities'
-import { cityFromPlace } from '@/lib/venue-city'
+import { cityFromPlace, placeLooksForeign } from '@/lib/venue-city'
+import { addressInOtherState, addressStateTail } from '@/lib/seo'
 import { humanitixEventUrl } from '@/lib/listing-link'
 import { moneyNumber, priceFromAmounts } from '@/lib/price'
 import {
@@ -75,6 +76,10 @@ function australia(listing: HumanitixListing): boolean {
 function listingToEvent(listing: HumanitixListing): RawEvent | null {
   if (!listing.listed || listing.passed) return null
   if (!australia(listing)) return null
+  // The country field can be absent (australia() lets that through), and a
+  // foreign postcode can sit inside an AU range (Wellington 6011 is in
+  // Perth's), so positively foreign address words veto before resolution.
+  if (placeLooksForeign({ address: listing.venueAddress, locality: listing.locality, region: listing.region })) return null
   const city = cityFromPlace({
     name: listing.venueName,
     address: listing.venueAddress,
@@ -143,7 +148,7 @@ async function saveVertical(e: any, city: CityDef, path: string): Promise<boolea
   const sd = e?.date?.startDate ? new Date(e.date.startDate) : null
   if (!sd || Number.isNaN(sd.getTime())) return false
   const loc = e?.eventLocation
-  const filed = cityFromPlace({
+  const placeInput = {
     name: loc?.venueName,
     address: loc?.address,
     locality: loc?.locality ?? loc?.city,
@@ -151,7 +156,18 @@ async function saveVertical(e: any, city: CityDef, path: string): Promise<boolea
     postcode: loc?.postcode ?? loc?.postalCode,
     lat: loc?.lat ?? loc?.latitude ?? loc?.location?.latitude,
     lng: loc?.lng ?? loc?.longitude ?? loc?.location?.longitude,
-  }) ?? city
+  }
+  // The foreign check runs before resolution, so a resolver fooled by a
+  // foreign postcode inside an AU range (Wellington 6011 sits in Perth's)
+  // cannot file the listing under an AU city.
+  if (placeLooksForeign(placeInput)) return false
+  const resolved = cityFromPlace(placeInput)
+  // The vertical's city is the fallback only when nothing places the venue
+  // elsewhere. The state veto reads the address's trailing state token
+  // first (a street name like Victoria Road cannot fake a state), and the
+  // feed's region only when the address states none.
+  if (!resolved && addressInOtherState(addressStateTail(loc?.address) ?? loc?.region, city)) return false
+  const filed = resolved ?? city
   const ed = e?.date?.endDate ? new Date(e.date.endDate) : null
   const s = toSydneyParts(sd, filed.tz)
   if (s.date < sydneyToday()) return false
