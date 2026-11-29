@@ -28,7 +28,7 @@ export function TimeField({ value, onChange, className, ariaLabel, invalid }: { 
         const parsed = parseTimeText(value)
         if (parsed !== null) onChange(formatTimeText(parsed))
       }}
-      className={className}
+      className={invalid ? `${className ?? ''} border-destructive` : className}
     />
   )
 }
