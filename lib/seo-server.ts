@@ -66,6 +66,74 @@ export async function scanInChunks<T>(fetchChunk: (skip: number, take: number) =
   }
 }
 
+/** A position in the totals scan's order: (date, time, id), the scan's sort. */
+export interface TotalsScanCursor { date: Date; time: string | null; id: string }
+
+/**
+ * The rows of the totals scan that sort strictly after `cursor` under
+ * the scan's order — date asc, time asc, id asc — as a where fragment.
+ * Postgres sorts NULL times last in an ascending sort, so the rows
+ * after a timed row on its date include that date's untimed rows,
+ * while the rows after an untimed row are only its date's later ids.
+ * The id is the primary key, so the order is total: no two rows share
+ * a cursor position, and the fragment names exactly the suffix of the
+ * ordered set — the same rows a skip past the cursor would reach.
+ */
+export function totalsScanCursorWhere(cursor: TotalsScanCursor): Prisma.EventWhereInput {
+  const { date, time, id } = cursor
+  if (time === null) {
+    return {
+      OR: [
+        { date: { gt: date } },
+        { date, time: null, id: { gt: id } },
+      ],
+    }
+  }
+  return {
+    OR: [
+      { date: { gt: date } },
+      { date, time: { gt: time } },
+      { date, time: null },
+      { date, time, id: { gt: id } },
+    ],
+  }
+}
+
+/**
+ * The totals scan's chunked walk, keyset-paginated where scanInChunks
+ * offsets. The totals set is the one guide set that runs to dozens of
+ * chunks (Sydney with Newcastle is ~37), and an offset chunk re-filters
+ * and re-sorts the whole remaining set before discarding its skipped
+ * prefix, so under database saturation every chunk costs like the
+ * first and the walk must win dozens of consecutive statement races:
+ * Sydney's totals read failed that way in consecutive warm cycles on
+ * 2026-11-29, each time ~41s into the warm — long past one chunk's
+ * 25s race, so the walk was dying partway, not on its first chunk. A
+ * keyset chunk's where instead excludes every row at or before the
+ * cursor, so the set each chunk must filter and sort shrinks as the
+ * walk advances, instead of the walk holding its hardest cost to the
+ * last chunk. The order and the row set are scanInChunks' exactly,
+ * and so is the cap contract: the same board take, the same raw-row
+ * cap, the same truncated flag — a capped walk is partial and the
+ * caller is told.
+ */
+export async function scanTotalsInChunks<T extends TotalsScanCursor>(fetchChunk: (after: TotalsScanCursor | null, take: number) => Promise<T[]>): Promise<{ rows: T[]; truncated: boolean }> {
+  const rows: T[] = []
+  let after: TotalsScanCursor | null = null
+  for (;;) {
+    if (rows.length >= BOARD_SCAN_MAX_RAW) {
+      console.error(`[seo] guide scan cap reached (${BOARD_SCAN_MAX_RAW} raw rows); the count is partial`)
+      return { rows, truncated: true }
+    }
+    const take = Math.min(BOARD_SCAN_TAKE, BOARD_SCAN_MAX_RAW - rows.length)
+    const chunk = await fetchChunk(after, take)
+    rows.push(...chunk)
+    if (chunk.length < take) return { rows, truncated: false }
+    const last = chunk[chunk.length - 1]
+    after = { date: last.date, time: last.time, id: last.id }
+  }
+}
+
 /**
  * The minimum row shape the guide drops and the showing collapse read.
  * Both guide selects (the landing select and the suburb-count select)
@@ -515,11 +583,11 @@ export function runWithTotalsScanBudget<T>(statementTimeoutMs: number, fn: () =>
 }
 
 async function queryCitySuburbTotals(city: CityDef, today: string): Promise<SuburbGuideTotal[]> {
-  const { rows, truncated } = await scanInChunks((skip, take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
-    where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] },
+  const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] }
+  const { rows, truncated } = await scanTotalsInChunks((after, take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
+    where: after ? { AND: [totalsWhere, totalsScanCursorWhere(after)] } : totalsWhere,
     select: suburbCountSelect,
     orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
-    skip,
     take,
   })))
   if (truncated) throw new SuburbScanTruncatedError(city.name)

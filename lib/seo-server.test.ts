@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { degradedLandingResult, guideListMode, normTitle, presentLocalListings, runWithTotalsScanBudget, scanInChunks, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow } from './seo-server'
+import { degradedLandingResult, guideListMode, normTitle, presentLocalListings, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, slugify } from './seo'
@@ -26,6 +26,119 @@ test('scanInChunks flags a capped scan instead of passing a partial count as exa
   const { rows, truncated } = await scanInChunks(async (_skip, take) => Array.from({ length: take }, () => 1))
   assert.equal(truncated, true)
   assert.equal(rows.length, 60_000, 'the cap is the board exact-gather cap')
+})
+
+type FakeRow = { id: string; date: Date; time: string | null }
+const fakeRow = (id: string, dateKey: string, time: string | null): FakeRow => ({ id, date: new Date(`${dateKey}T00:00:00.000Z`), time })
+
+/** Interpret the where fragment totalsScanCursorWhere builds, against a fake row. */
+const matchesCursorWhere = (row: FakeRow, where: unknown): boolean => {
+  const w = where as Record<string, unknown>
+  if (Array.isArray(w.OR)) return w.OR.some((part) => matchesCursorWhere(row, part))
+  return Object.entries(w).every(([field, cond]) => {
+    const value = (row as unknown as Record<string, unknown>)[field]
+    if (cond === null) return value === null
+    if (cond instanceof Date) return value instanceof Date && value.getTime() === cond.getTime()
+    if (typeof cond === 'object' && cond !== null && 'gt' in cond) {
+      const gt = (cond as { gt: unknown }).gt
+      if (value === null || value === undefined) return false
+      if (value instanceof Date && gt instanceof Date) return value.getTime() > gt.getTime()
+      return (value as string) > (gt as string)
+    }
+    return value === cond
+  })
+}
+
+/** A fetcher over a fixture already in scan order, seeking by the real cursor fragment. */
+const keysetFetch = (all: FakeRow[]) => async (after: TotalsScanCursor | null, take: number): Promise<FakeRow[]> => {
+  const rest = after ? all.filter((r) => matchesCursorWhere(r, totalsScanCursorWhere(after))) : all
+  return rest.slice(0, take)
+}
+
+test('totalsScanCursorWhere names exactly the rows after the cursor', () => {
+  const at = (time: string | null, id: string) => totalsScanCursorWhere({ date: new Date('2027-03-05T00:00:00.000Z'), time, id })
+  const timed = at('19:00', 'b0010')
+  const probes: Array<[FakeRow, boolean, string]> = [
+    [fakeRow('z9', '2027-03-06', null), true, 'a later date is after any cursor on an earlier one'],
+    [fakeRow('a1', '2027-03-04', '23:00'), false, 'an earlier date is never after'],
+    [fakeRow('b0011', '2027-03-05', '19:00'), true, 'the same (date, time) slot continues by id'],
+    [fakeRow('b0009', '2027-03-05', '19:00'), false, 'the same slot does not revisit earlier ids'],
+    [fakeRow('c1', '2027-03-05', '20:00'), true, 'a later time on the date is after'],
+    [fakeRow('c2', '2027-03-05', '18:00'), false, 'an earlier time on the date is not'],
+    [fakeRow('c3', '2027-03-05', null), true, 'untimed rows sort after every timed row on the date'],
+    [fakeRow('b0010', '2027-03-05', '19:00'), false, 'the cursor row itself is not after itself'],
+  ]
+  for (const [row, want, why] of probes) assert.equal(matchesCursorWhere(row, timed), want, why)
+  const untimed = at(null, 'c0010')
+  const untimedProbes: Array<[FakeRow, boolean, string]> = [
+    [fakeRow('z9', '2027-03-06', '08:00'), true, 'a later date is after an untimed cursor'],
+    [fakeRow('c0011', '2027-03-05', null), true, 'untimed rows continue among themselves by id'],
+    [fakeRow('c0009', '2027-03-05', null), false, 'an untimed cursor does not revisit earlier untimed ids'],
+    [fakeRow('b9', '2027-03-05', '23:59'), false, 'every timed row on the date sorts before an untimed cursor'],
+    [fakeRow('c0010', '2027-03-05', null), false, 'the untimed cursor row itself is not after itself'],
+  ]
+  for (const [row, want, why] of untimedProbes) assert.equal(matchesCursorWhere(row, untimed), want, why)
+})
+
+test('scanTotalsInChunks walks the whole set in board-sized chunks, across tie and untimed boundaries', async () => {
+  // Built in scan order: 290 timed rows on day one; a 40-row tie group
+  // at one time straddling the first chunk boundary (rows 291–330);
+  // the date's untimed rows; then a second date. The walk must return
+  // exactly this sequence — the same rows in the same order the offset
+  // walk returned — crossing each boundary by cursor, not by count.
+  const all: FakeRow[] = []
+  for (let i = 1; i <= 290; i++) all.push(fakeRow(`a${String(i).padStart(4, '0')}`, '2027-03-05', '08:00'))
+  for (let i = 1; i <= 40; i++) all.push(fakeRow(`b${String(i).padStart(4, '0')}`, '2027-03-05', '19:00'))
+  for (let i = 1; i <= 25; i++) all.push(fakeRow(`c${String(i).padStart(4, '0')}`, '2027-03-05', null))
+  for (let i = 1; i <= 320; i++) all.push(fakeRow(`d${String(i).padStart(4, '0')}`, '2027-03-06', '09:00'))
+  let calls = 0
+  const fetch = keysetFetch(all)
+  const { rows, truncated } = await scanTotalsInChunks(async (after, take) => {
+    calls++
+    return fetch(after, take)
+  })
+  assert.equal(truncated, false)
+  assert.equal(calls, 3, 'two full chunks and a short one, then the walk stops')
+  assert.deepEqual(rows.map((r) => r.id), all.map((r) => r.id), 'the keyset walk returns the offset walk’s set, in the offset walk’s order')
+})
+
+test('scanTotalsInChunks crosses a chunk boundary inside the untimed rows', async () => {
+  // 290 timed rows then 30 untimed rows on day one: the first chunk
+  // ends ten rows into the untimed group, so the second chunk is
+  // fetched under an untimed cursor — the walk transition the
+  // fragment's null branch exists for.
+  const all: FakeRow[] = []
+  for (let i = 1; i <= 290; i++) all.push(fakeRow(`a${String(i).padStart(4, '0')}`, '2027-03-05', '08:00'))
+  for (let i = 1; i <= 30; i++) all.push(fakeRow(`c${String(i).padStart(4, '0')}`, '2027-03-05', null))
+  for (let i = 1; i <= 100; i++) all.push(fakeRow(`d${String(i).padStart(4, '0')}`, '2027-03-06', '09:00'))
+  let calls = 0
+  const fetch = keysetFetch(all)
+  const { rows, truncated } = await scanTotalsInChunks(async (after, take) => {
+    calls++
+    return fetch(after, take)
+  })
+  assert.equal(truncated, false)
+  assert.equal(calls, 2, 'one full chunk ending inside the untimed group, then the rest')
+  assert.deepEqual(rows.map((r) => r.id), all.map((r) => r.id), 'the walk crosses the untimed boundary without losing or repeating a row')
+})
+
+test('scanTotalsInChunks on an empty set fetches once and reports no truncation', async () => {
+  let calls = 0
+  const { rows, truncated } = await scanTotalsInChunks(async () => {
+    calls++
+    return [] as FakeRow[]
+  })
+  assert.equal(calls, 1)
+  assert.deepEqual(rows, [])
+  assert.equal(truncated, false)
+})
+
+test('scanTotalsInChunks flags a capped walk instead of passing a partial count as exact', async () => {
+  let n = 0
+  const { rows, truncated } = await scanTotalsInChunks(async (_after, take) =>
+    Array.from({ length: take }, () => fakeRow(`x${String(++n).padStart(6, '0')}`, '2027-03-05', null)))
+  assert.equal(truncated, true)
+  assert.equal(rows.length, 60_000, 'the cap is the board exact-gather cap, as in the offset walk')
 })
 
 test('a truncated guide gather returns the degraded result, not the partial shaped count', () => {
