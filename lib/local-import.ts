@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { sanitizeDbText, sanitizeDbUrl } from '@/lib/db-text'
-import { imageFromListingPage, imageWillExpire, usableSourceImage } from '@/lib/local-images'
-import { hasSourceBudget, remainingBudgetMs, sourceOverBudget, yieldIfBudget } from '@/lib/source-budget'
+import { imageWillExpire, usableSourceImage } from '@/lib/local-images'
+import { sourceOverBudget, yieldIfBudget } from '@/lib/source-budget'
 import { withStatementTimeout } from '@/lib/db-guard'
 import { readJobCursor, writeJobCursor } from '@/lib/job-watermark'
 import { CITIES, cityDef } from '@/lib/cities'
@@ -12,7 +12,11 @@ import { isCommunityGathering } from '@/lib/local-feed'
  * Fills VibePeep Local from public listings VibePeep already ingests for the main board
  * (official market/organiser sites, City of Sydney What's On, Eventbrite, Humanitix, Moshtix, Oztix).
  * Facts only (title, date, time, place, price, original link) — no private events.
- * Pictures come from the listing page (og:image, or a Humanitix bannerImage). A holding image is used only when that page has none.
+ * Pictures are the board row's own image only: the import never fetches a listing page
+ * (see boardPicture). Page-picture discovery belongs to the image pass, which fills the
+ * board row's image in its own invocation for a later import run to pick up — for the
+ * rows that pass reaches (see boardPicture for its limits). A holding image is used
+ * when the row has no picture yet.
  * Every imported row keeps its source and links back to the original listing.
  */
 export const LOCAL_IMPORT_SOURCES: Record<string, string> = {
@@ -73,11 +77,6 @@ type Draft = Omit<RecurringShape, 'endDate' | 'recurUntil'> & { endDate: string 
  */
 const SCAN_STATEMENT_TIMEOUT_MS = 20_000
 const WRITE_STATEMENT_TIMEOUT_MS = 10_000
-/**
- * A listing-page picture fetch can chain ~34s of page reads. Never start
- * one with less budget than this left: a photo is never worth the run.
- */
-const PICTURE_FETCH_MIN_BUDGET_MS = 15_000
 
 export async function importLocalFromBoard(): Promise<{ upserted: number; skipped: number; rowsRead: number }> {
   const started = new Date()
@@ -156,7 +155,7 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     const r = d.row
     if (lastDate(d) < todayIn(cityDef(r.city).tz)) { skipped++; continue }
     const place = splitAddress(r.venueName, r.venueAddress, r.suburb ?? r.city)
-    const picture = await sourcePicture(r)
+    const picture = boardPicture(r)
     const data = {
       title: sanitizeDbText(r.title, 120), category: categoryFor(r.title),
       description: sanitizeDbText(r.description?.trim() || r.title, 2000),
@@ -216,21 +215,31 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
 }
 
 /**
- * The picture on the listing page wins (Humanitix bannerImage, otherwise og:image).
- * The board image is only a fallback, and only when it is a real source picture.
+ * The picture the import stores: the board row's own image, when it is a
+ * real, non-expiring source picture — and nothing else. The import used
+ * to fetch the listing page here for a better picture (the page's
+ * og:image, or a Humanitix bannerImage), but that fetch is an
+ * unbounded-peer await: a third-party server can accept the connection
+ * and never finish answering, and every rescue in this stack is a
+ * same-sandbox timer. On 2026-11-29 the 16:25 run stalled on exactly
+ * this await and not one timer fired again before the platform's 300s
+ * kill. Page-picture discovery lives in the image pass, within limits
+ * this change accepts: discoverMissingImages fills the board row's
+ * imageUrl from its listing page in its own invocation — only for rows
+ * with no image yet, a ticket link and no image lock — and a later
+ * import run stores what it found. That path is slow (the pass runs
+ * inside a short budget race each finalize, and a missed page retries
+ * after days, not minutes), it uses the page's share image rather than
+ * a Humanitix bannerImage, and it never reaches a row whose board
+ * image exists but is unusable here (a stock URL, an expiring
+ * presigned link) or whose only page is its organiser URL: those
+ * listings keep the holding image until ingest itself replaces the
+ * row's image. Until any of that lands, the listing renders with the
+ * holding image, as a listing whose row has no picture always has.
  */
-async function sourcePicture(row: Row): Promise<string | null> {
+function boardPicture(row: Row): string | null {
   const direct = usableSourceImage(row.imageUrl)
-  const directOk = direct && !imageWillExpire(direct) ? direct : null
-  const page = (row.ticketUrl || row.organiserUrl || '').trim()
-  if (!page || yieldIfBudget('local image')) return directOk
-  // The page fetch can chain ~34s of reads; with less than this much budget
-  // left it cannot be allowed to start. Outside a budgeted run there is no
-  // deadline to protect, so the fetch behaves as it always has.
-  if (hasSourceBudget() && remainingBudgetMs(PICTURE_FETCH_MIN_BUDGET_MS) < PICTURE_FETCH_MIN_BUDGET_MS) return directOk
-  const found = usableSourceImage(await imageFromListingPage(page).catch(() => null))
-  if (found && !imageWillExpire(found)) return found
-  return directOk
+  return direct && !imageWillExpire(direct) ? direct : null
 }
 
 const windowFor = (city: string) => { const t = todayIn(cityDef(city).tz); return [t, addDaysStr(t, 180)] as const }

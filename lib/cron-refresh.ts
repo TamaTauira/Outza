@@ -30,7 +30,27 @@ export async function handleRefreshRequest(req: Request, chunkId: string | null)
   }
 
   console.log(`[refresh] chunk ${chunk.id}`)
-  const result = await runRefreshChunk(chunk.id)
+  // Alive canary: while the chunk runs, log every 15s. Every rescue in
+  // the chunk stack (statement races, budget grace, fetch aborts) is a
+  // timer in this same sandbox, and a stalled invocation whose timers
+  // stop being scheduled shows none of them firing — on 2026-11-29 a
+  // local-import run sat silent for 298s before the platform's kill,
+  // indistinguishable from a live-but-quiet run. If a future stall's
+  // alive lines stop too, the sandbox's timers froze with it; if they
+  // continue, the loop is alive and a specific await is at fault. The
+  // interval is unref'd and always cleared before this handler returns,
+  // so it can neither hold the invocation open nor leak past it.
+  const chunkStartedAt = Date.now()
+  const aliveTimer = setInterval(() => {
+    console.log(`[refresh] chunk ${chunk.id} alive ${Math.round((Date.now() - chunkStartedAt) / 1000)}s`)
+  }, 15_000)
+  if (typeof aliveTimer === 'object' && 'unref' in aliveTimer) aliveTimer.unref()
+  let result
+  try {
+    result = await runRefreshChunk(chunk.id)
+  } finally {
+    clearInterval(aliveTimer)
+  }
   await writeHeartbeat(`refresh-${chunk.id}`).catch((err) => console.error(`[refresh] heartbeat write failed for ${chunk.id}`, err instanceof Error ? err.message : err))
   const index = REFRESH_CHUNKS.findIndex((c) => c.id === chunk.id)
   const next = REFRESH_CHUNKS[index + 1] ?? null

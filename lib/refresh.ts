@@ -290,10 +290,12 @@ export async function runTotalsWarm(): Promise<RefreshResult> {
  * it at 300s — and retirement, the image pass and cache invalidation
  * behind it never ran. Here the invocation does nothing else, on the
  * job pool like every other chunk, and the import runs inside the
- * source-budget pattern its per-draft loop and picture fetches already
- * cooperate with. A failure or a budget stop is reported in the result,
- * never a rejection, so the cron route still records the run; the
- * import's job cursor only advances on a run that was not stopped
+ * source-budget pattern its per-draft loop already cooperates with.
+ * The import makes no external fetches — its only awaits are database
+ * calls — so no third-party server can hold this invocation. A failure
+ * or a budget stop is reported in the result, never a rejection, so
+ * the cron route still records the run. The import's job cursor only
+ * advances on a run that was not stopped
  * early, so a stopped run resumes the next hour.
  */
 export async function runLocalImport(): Promise<RefreshResult> {
