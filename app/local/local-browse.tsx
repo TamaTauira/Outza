@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { CalendarDays, ChevronDown, Heart, LayoutGrid, List, Map as MapIcon, Plus } from 'lucide-react'
+import { CalendarDays, Heart, LayoutGrid, List, Map as MapIcon, Plus } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
 import { FilterBar, filterChipClass } from '@/components/filter-bar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -94,10 +94,6 @@ function MascotFrame({ tile, className }: { tile: LocalTile | null; className?: 
       </picture>
     </span>
   )
-}
-
-function dayHeading(day: string, today: string | null, count: number) {
-  return `${dayLabel(day, today)} · ${count} ${count === 1 ? 'event' : 'events'}`
 }
 
 function priceLine(ev: LocalItem) {
@@ -359,28 +355,33 @@ export function LocalBrowse({
           </div>
         )}
 
-        {mode === 'board' && ordered.map(([day, rows]) => {
-          const open = !closed[day]
-          const shown = more[day] ? rows : rows.slice(0, PREVIEW)
-          const hidden = rows.length - shown.length
-          return (
-            <div key={day} className="mt-4">
-              <button type="button" onClick={() => setClosed((current) => ({ ...current, [day]: open }))} className="flex w-full items-center gap-3 rounded-xl bg-primary/[0.08] px-3 py-2.5 text-left" aria-expanded={open}>
-                <span className="text-sm font-semibold">{dayHeading(day, today, rows.length)}</span>
-                <ChevronDown className={cn('ml-auto h-4 w-4 text-primary transition-transform', !open && '-rotate-90')} />
-              </button>
-              {open && (
-                <div className="vp-board-grid is-local mt-2">
-                  {shown.map((ev) => <BoardCard key={rowKey(ev)} ev={ev} hot={hotKey === rowKey(ev) || focusKey === rowKey(ev)} onHot={setHotKey} saved={isSaved(localFeedSaveId(ev))} onSave={() => save(ev)} onOpen={() => openListing(ev.href)} />)}
-                </div>
-              )}
-              {open && hidden > 0 && <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="mt-2 text-sm font-semibold text-primary">Show {hidden} more {hidden === 1 ? 'event' : 'events'}</button>}
-            </div>
-          )
-        })}
+        {mode === 'board' && ordered.length > 0 && (
+          <div className="mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
+            {ordered.map(([day, rows]) => {
+              const open = !closed[day]
+              const shown = more[day] ? rows : rows.slice(0, PREVIEW)
+              const hidden = rows.length - shown.length
+              return (
+                <section key={day}>
+                  <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
+                  {open && (
+                    <div className="vp-board-grid is-local">
+                      {shown.map((ev) => <BoardCard key={rowKey(ev)} ev={ev} hot={hotKey === rowKey(ev) || focusKey === rowKey(ev)} onHot={setHotKey} saved={isSaved(localFeedSaveId(ev))} onSave={() => save(ev)} onOpen={() => openListing(ev.href)} />)}
+                    </div>
+                  )}
+                  {open && hidden > 0 && (
+                    <div className="flex justify-center border-t border-border px-4 py-3">
+                      <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">See all {rows.length} events</button>
+                    </div>
+                  )}
+                </section>
+              )
+            })}
+          </div>
+        )}
 
         {mode === 'list' && (
-          <div className="mt-4 rounded-xl border border-border bg-card shadow-[0_20px_50px_-30px_rgba(0,0,0,0.6)]">
+          <div className="mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
             <BoardHeadings />
             {ordered.map(([day, rows]) => {
               const open = !closed[day]
@@ -405,7 +406,11 @@ export function LocalBrowse({
                       </div>
                     )
                   })}
-                  {open && hidden > 0 && <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="w-full border-t border-border px-3 py-3 text-left text-sm font-semibold text-primary">Show {hidden} more {hidden === 1 ? 'event' : 'events'}</button>}
+                  {open && hidden > 0 && (
+                    <div className="flex justify-center border-t border-border px-4 py-3">
+                      <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">See all {rows.length} events</button>
+                    </div>
+                  )}
                 </div>
               )
             })}
