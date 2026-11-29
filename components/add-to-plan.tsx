@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, Users } from 'lucide-react'
 import { toast } from 'sonner'
@@ -16,11 +16,48 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
   const [plans, setPlans] = useState<PlanRow[]>([])
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
     fetch('/api/together').then((r) => r.json()).then((d) => setPlans(d?.plans ?? [])).catch(() => setPlans([]))
-  }, [open])
+  }, [open ])
+
+  useEffect(() => {
+    if (!open) return
+    // The floating panel used to stay open over the content while the page
+    // scrolled (E2E-44). Dismiss it the way a popover is expected to behave:
+    // on scroll, on a tap anywhere else, or on Escape. The inline panel sits
+    // in the page flow, so scrolling keeps it — the tap and Escape still apply.
+    // Capture phase: when the panel sits inside a dialog (the event peek),
+    // Escape must close only this panel, not the dialog behind it — stopping
+    // propagation here keeps the dialog's own Escape handler from firing.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+    }
+    const onPointer = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onScroll = () => {
+      // Focusing the panel's own name field can scroll it into view; that
+      // scroll must not dismiss the panel before the user can type. Only the
+      // editable field is exempt — the trigger button keeps focus after
+      // opening, and exempting it would defeat scroll dismissal entirely.
+      const active = document.activeElement
+      if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && wrapRef.current?.contains(active)) return
+      setOpen(false)
+    }
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('pointerdown', onPointer, true)
+    if (icon) window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('pointerdown', onPointer, true)
+      if (icon) window.removeEventListener('scroll', onScroll, { capture: true })
+    }
+  }, [open, icon])
 
   const go = (token: string) => {
     setOpen(false)
@@ -58,7 +95,7 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
   }
 
   return (
-    <div className={cn(icon && 'relative', className)}>
+    <div ref={wrapRef} className={cn(icon && 'relative', className)}>
       {icon ? (
         <EventActionButton icon={Users} label="Plan" ariaLabel="Add to a plan" pressed={open} onClick={() => setOpen((v) => !v)} />
       ) : (
