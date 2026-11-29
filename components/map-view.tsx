@@ -491,24 +491,30 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
 
   const displayPoints = useMemo(() => searchPinPoints(events), [events])
 
-  // The pin key: exactly the pins the marker effect below can draw, nothing
-  // more. A letter pin's letter is its category's first character and its
-  // colour is that category's colour (the fallback brand orange for a
-  // category outside the catalogue); a GOLD pin is the gold star. Categories
-  // are listed in catalogue order, then any others in first-seen order.
-  const { legendEntries, hasGoldPin } = useMemo(() => {
+  // The pin key: exactly the pins the marker effect above can draw, nothing
+  // more. This mirrors that effect's logic value for value: a letter pin's
+  // colour is looked up with the category string exactly as stored (the
+  // marker effect does not trim before its lookup, so a padded name falls
+  // back to brand orange there and must here), its letter is the stored
+  // name's first character trimmed and upper-cased (as markerIcon does),
+  // and a GOLD pin is the gold star. Categories are listed in catalogue
+  // order, then any others in first-seen order.
+  const { legendEntries, hasGoldPin, pinCount } = useMemo(() => {
     const tierById = new Map<string, string>(featured.map((f: any) => [f.id, f.tier]))
-    const byCategory = new Map<string, { name: string; color: string; letter: string }>()
+    const byCategory = new Map<string, { key: string; name: string; color: string; letter: string }>()
     let gold = false
+    let pins = 0
     const notePin = (e: any, tier?: string) => {
       if (!e?.latitude || !e?.longitude) return
+      pins++
       if (tier === 'GOLD') { gold = true; return }
-      const name = String(e?.category ?? '').trim()
-      if (!name || byCategory.has(name)) return
-      byCategory.set(name, {
-        name,
-        color: CATEGORIES.find((c) => c.name === name)?.color ?? '#FF7A35',
-        letter: name.charAt(0).toUpperCase(),
+      const raw = String(e?.category ?? '')
+      if (!raw.trim() || byCategory.has(raw)) return
+      byCategory.set(raw, {
+        key: raw,
+        name: raw.trim(),
+        color: CATEGORIES.find((c) => c.name === raw)?.color ?? '#FF7A35',
+        letter: raw.trim().charAt(0).toUpperCase(),
       })
     }
     for (const e of events) {
@@ -518,10 +524,10 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     }
     for (const f of featured) if (f.tier === 'GOLD') notePin(f, 'GOLD')
     const entries = [
-      ...CATEGORIES.filter((c) => byCategory.has(c.name)).map((c) => byCategory.get(c.name) as { name: string; color: string; letter: string }),
-      ...[...byCategory.values()].filter((entry) => !CATEGORIES.some((c) => c.name === entry.name)),
+      ...CATEGORIES.filter((c) => byCategory.has(c.name)).map((c) => byCategory.get(c.name) as { key: string; name: string; color: string; letter: string }),
+      ...[...byCategory.values()].filter((entry) => !CATEGORIES.some((c) => c.name === entry.key)),
     ]
-    return { legendEntries: entries, hasGoldPin: gold }
+    return { legendEntries: entries, hasGoldPin: gold, pinCount: pins }
   }, [events, featured, locked])
 
   // Frame a pin set the way locked mode frames its pins: the whole set in
@@ -657,24 +663,29 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       <div className={bleed ? 'vp-map-float vp-map-count absolute left-3 top-3 z-20 max-w-[calc(100%-4.75rem)] truncate rounded-full bg-white/80 px-3 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white lg:hidden' : 'vp-map-float absolute left-1/2 top-4 z-20 max-w-[calc(100%-7rem)] -translate-x-1/2 truncate rounded-full bg-white/80 px-4 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white sm:left-4 sm:max-w-none sm:translate-x-0'}>
         {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{pillCount}</span> {countNoun} on map{offline ? ' · last loaded' : ''}</>}
       </div>
-      {(legendEntries.length > 0 || hasGoldPin) && (
+      {ready && (legendEntries.length > 0 || hasGoldPin) && (
         <div className={bleed ? 'absolute left-3 top-[3.75rem] z-20' : 'absolute left-3 top-16 z-20 sm:left-4'}>
           <button
             type="button"
             onClick={() => setLegendOpen((open) => !open)}
             aria-expanded={legendOpen}
+            aria-controls="vp-map-pin-key"
             aria-label="Map pin key"
             className="inline-flex items-center gap-2 rounded-full bg-white/80 px-3 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white"
           >
-            <span className="se-marker" style={{ width: 18, height: 18, backgroundColor: legendEntries[0]?.color ?? '#F5B700' }} aria-hidden="true">{legendEntries[0]?.letter ?? '★'}</span>
+            {legendEntries[0] ? (
+              <span className="se-marker" style={{ width: 18, height: 18, backgroundColor: legendEntries[0].color }} aria-hidden="true">{legendEntries[0].letter}</span>
+            ) : (
+              <span className="se-marker se-marker-gold" style={{ width: 18, height: 18, backgroundColor: '#F5B700', borderColor: '#F5B700', fontSize: 11 }} aria-hidden="true">★</span>
+            )}
             Key
             <ChevronDown className={`h-4 w-4 transition-transform ${legendOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
           {legendOpen && (
-            <div className="mt-2 w-56 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/85 p-3 shadow-xl backdrop-blur-xl dark:bg-neutral-900/85" role="group" aria-label="Map pin key">
+            <div id="vp-map-pin-key" className="mt-2 max-h-[55vh] w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-white/85 p-3 shadow-xl backdrop-blur-xl dark:bg-neutral-900/85" role="group" aria-label="Map pin key">
               <ul className="space-y-1.5">
                 {legendEntries.map((entry) => (
-                  <li key={entry.name} className="flex items-center gap-2.5 text-sm text-neutral-900 dark:text-white">
+                  <li key={entry.key} className="flex items-center gap-2.5 text-sm text-neutral-900 dark:text-white">
                     <span className="se-marker shrink-0" style={{ width: 18, height: 18, backgroundColor: entry.color }} aria-hidden="true">{entry.letter}</span>
                     <span className="truncate">{entry.name}</span>
                   </li>
@@ -685,10 +696,12 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
                     <span className="truncate">Featured</span>
                   </li>
                 )}
-                <li className="flex items-center gap-2.5 text-sm text-neutral-900 dark:text-white">
-                  <span className="se-cluster shrink-0" style={{ width: 26, height: 26, fontSize: 11, boxShadow: '0 0 0 3px rgba(255,122,53,.25), 0 4px 10px rgba(0,0,0,.18)' }} aria-hidden="true">3</span>
-                  <span className="truncate">Events grouped together</span>
-                </li>
+                {pinCount >= 2 && (
+                  <li className="flex items-center gap-2.5 text-sm text-neutral-900 dark:text-white">
+                    <span className="se-cluster shrink-0" style={{ width: 26, height: 26, fontSize: 11, boxShadow: '0 0 0 3px rgba(255,122,53,.25), 0 4px 10px rgba(0,0,0,.18)' }} aria-hidden="true">3</span>
+                    <span className="truncate">Events grouped together</span>
+                  </li>
+                )}
               </ul>
             </div>
           )}
