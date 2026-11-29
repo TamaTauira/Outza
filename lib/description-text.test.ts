@@ -139,6 +139,17 @@ test('a dropped space at a sentence join is repaired; decimals and domains are n
   assert.equal(paragraphsFromHtml('Doors at 7. A full band, two sets.'), 'Doors at 7. A full band, two sets.')
 })
 
+test('a bare domain is an identifier, not a sentence join (E2E-12)', () => {
+  assert.equal(paragraphsFromHtml('Tickets at moshtix.com.au.On sale Friday from noon.'), 'Tickets at moshtix.com.au.On sale Friday from noon.')
+  assert.equal(paragraphsFromHtml('More at sydneymusic.com.Read the full guide first.'), 'More at sydneymusic.com.Read the full guide first.')
+})
+
+test('code identifiers and a greater-than sign are prose, not markdown (E2E-12)', () => {
+  assert.equal(paragraphsFromHtml('Learn __init__ and __main__ in our Python class.'), 'Learn __init__ and __main__ in our Python class.')
+  assert.equal(paragraphsFromHtml('>5pm doors for the late show.'), '>5pm doors for the late show.')
+  assert.equal(paragraphsFromHtml('See [Band (Live)](https://en.wikipedia.org/wiki/Band_(music)) performs tonight.'), 'See Band (Live) performs tonight.')
+})
+
 test('preferDescription skips a dot and keeps the note', () => {
   assert.equal(preferDescription('.', 'Doors at seven, the band at nine, home before the trains stop.'), 'Doors at seven, the band at nine, home before the trains stop.')
   const saved = sanitizeDescription('<p>Night market 🥳</p>\n\nSecond line')
