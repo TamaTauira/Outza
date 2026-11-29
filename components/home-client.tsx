@@ -81,7 +81,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // is never presented as the chosen city (E2E-13 fix-up).
   const [cityResolved, setCityResolved] = useState(false);
   const [catsHydrated, setCatsHydrated] = useState(false);
-  const [boardOpen, setBoardOpen] = useState(false);
+  // Back-state like the filters and search (E2E-36): a plain useState here
+  // collapsed the expanded board on return, and the scroll restore then
+  // clamped to the bottom of the short page.
+  const [boardOpen, setBoardOpen] = useBackState('home:board-open', false);
   const [railIds, setRailIds] = useState<string[]>([]);
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
