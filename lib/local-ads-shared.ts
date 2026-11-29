@@ -31,3 +31,20 @@ export function localAdSlotVisibility({ adCount, slotsLeft, youHaveOne }: { adCo
     showBuyButton: slotsLeft > 0 && !youHaveOne,
   }
 }
+
+/** Ads run until the end of the event's final day (plus a day of grace for late finishes). */
+export const adEndsAt = (ev: { date: Date; endDate: Date | null }) => new Date((ev.endDate ?? ev.date).getTime() + 24 * 3600e3)
+
+/** Event statuses that can still take a local recommendation. */
+export const LOCAL_AD_BOOKABLE_STATUSES: readonly string[] = ['SCHEDULED', 'RESCHEDULED']
+
+/**
+ * Whether an event can still take a local recommendation — one definition,
+ * two enforcers. Checkout validation (validateLocalAd in lib/local-ads)
+ * refuses an unbookable event with a 409; the public slot feed reports
+ * slotsLeft: 0 for one, so an ended event's page keeps showing any live
+ * recommendations but never offers a purchase checkout would refuse.
+ */
+export function localAdEventBookable(ev: { date: Date; endDate: Date | null; status: string }, now: Date = new Date()) {
+  return adEndsAt(ev) > now && LOCAL_AD_BOOKABLE_STATUSES.includes(ev.status)
+}
