@@ -264,14 +264,17 @@ export function useSaved() {
         if (result === 'offline') offline = true
         if (result === 'rejected') rejected.push(row)
       }
-      if (offline) {
-        toast('Saved on this device. It will sync when you are back online.')
+      // A refused removal is put back even when another row's push went
+      // offline in the same pass; the offline note only stands on its own.
+      if (rejected.length) {
+        const now = readFor(userId)
+        writeFor(userId, [...now, ...rejected.filter((r) => !now.some((s) => s.id === r.id))])
+        toast.error('Could not update saved')
         return
       }
-      if (!rejected.length) return
-      const now = readFor(userId)
-      writeFor(userId, [...now, ...rejected.filter((r) => !now.some((s) => s.id === r.id))])
-      toast.error('Could not update saved')
+      if (offline) {
+        toast('Saved on this device. It will sync when you are back online.')
+      }
     })()
   }, [userId, status, router])
 
