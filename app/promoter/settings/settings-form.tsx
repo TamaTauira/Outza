@@ -77,8 +77,9 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword, weekly
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error ?? 'Could not update that setting')
-      setPrefs((p) => ({ ...p, weeklyReport: !!data.weeklyReport }))
-      toast.success(data.weeklyReport ? 'Weekly reports on' : 'Weekly reports off')
+      const saved = typeof data.weeklyReport === 'boolean' ? data.weeklyReport : on
+      setPrefs((p) => ({ ...p, weeklyReport: saved }))
+      toast.success(saved ? 'Weekly reports on' : 'Weekly reports off')
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not update that setting')
     } finally { setPrefBusy('') }
@@ -113,6 +114,7 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword, weekly
   }
 
   const closeAccount = async () => {
+    if (busy === 'close') return
     setBusy('close')
     try {
       const res = await fetch('/api/me/close', {
@@ -122,11 +124,16 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword, weekly
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error ?? 'Could not close the account')
-      await signOut({ redirectTo: '/' })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not close the account')
       setBusy('')
-      setCloseOpen(false)
+      return
+    }
+    setCloseOpen(false)
+    try {
+      await signOut({ redirectTo: '/' })
+    } catch {
+      window.location.href = '/'
     }
   }
 
@@ -215,7 +222,7 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword, weekly
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy === 'close'}>Cancel</AlertDialogCancel>
-            <AlertDialogAction disabled={busy === 'close'} onClick={closeAccount} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Close account</AlertDialogAction>
+            <AlertDialogAction disabled={busy === 'close'} onClick={(e) => { e.preventDefault(); void closeAccount() }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Close account</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

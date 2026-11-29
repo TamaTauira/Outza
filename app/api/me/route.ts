@@ -58,6 +58,7 @@ export async function PATCH(req: Request) {
   if (isQaAccountEmail(me.email)) {
     data.emailOptIn = false
     data.reminderOptIn = false
+    data.venueMonthlyOptOut = true
   }
   if (['daily', 'weekly', 'monthly'].includes(b.emailFrequency)) data.emailFrequency = b.emailFrequency
   if (typeof b.role === 'string' && b.role !== me.role && me.role === 'PARTNER') {
