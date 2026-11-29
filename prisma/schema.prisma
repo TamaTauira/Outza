@@ -298,6 +298,7 @@ model User {
   proPasses       ProPass[]
   localAds        LocalAd[]
   eventReports    EventReport[]
+  localListingReports LocalListingReport[]
   eventClaims     EventClaim[]
   eventSignals    EventSignal[]
   reactions       EventReaction[]
@@ -569,6 +570,26 @@ model EventReport {
   @@index([eventId, status])
 }
 
+/// A report against a VibePeep Local listing — the LocalListing twin of EventReport,
+/// written by POST /api/local/[id]/report with the same rules as event reports.
+model LocalListingReport {
+  id         String       @id @default(cuid())
+  listingId  String
+  userId     String?
+  reason     String       // WRONG_DATE | WRONG_VENUE | WRONG_PRICE | CANCELLED | DUPLICATE | BROKEN_LINK | UNSAFE | PRIVACY | OTHER
+  details    String?      @db.Text
+  email      String?
+  status     String       @default("OPEN") // OPEN | RESOLVED | DISMISSED
+  createdAt  DateTime     @default(now())
+  resolvedAt DateTime?
+  listing    LocalListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  user       User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([listingId])
+  @@index([listingId, status])
+}
+
 /// Where event-page visits came from (counted per traffic source), for promoter referral reporting.
 model EventReferral {
   id        String   @id @default(cuid())
@@ -691,6 +712,7 @@ model LocalListing {
   imageAssetId    String?   // processed variants of imagePath via the shared image pipeline
   imageAsset      ImageAsset? @relation(fields: [imageAssetId], references: [id], onDelete: SetNull)
   reactions       LocalReaction[]
+  reports         LocalListingReport[]
   expiresAt       DateTime
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt

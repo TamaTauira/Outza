@@ -31,9 +31,18 @@ export async function PATCH(req: Request) {
   const b = await req.json().catch(() => ({}))
   const map: Record<string, string> = { APPROVE: 'APPROVED', REJECT: 'REJECTED', REMOVE: 'REMOVED' }
   if (typeof b.id !== 'string' || !map[b.action]) return NextResponse.json({ error: 'Bad request' }, { status: 400 })
-  await prisma.localListing.update({
-    where: { id: b.id },
-    data: { status: map[b.action], ...(b.action === 'APPROVE' ? { reportCount: 0 } : {}), ...(typeof b.note === 'string' && b.note.trim() ? { reviewNote: b.note.trim().slice(0, 300) } : {}) },
-  })
+  const data: { status: string; reportCount?: number; flags?: string[]; reviewNote?: string } = { status: map[b.action] }
+  if (b.action === 'APPROVE') {
+    // Approving is the resolution step for a held listing's reports: close them out
+    // and clear the REPORTED flag, so the listing restarts with the clean slate the
+    // reportCount reset always promised — otherwise the still-open reports would
+    // re-hold it on the very next report.
+    data.reportCount = 0
+    const l = await prisma.localListing.findUnique({ where: { id: b.id }, select: { flags: true } })
+    if (l) data.flags = l.flags.filter((f) => f !== 'REPORTED')
+    await prisma.localListingReport.updateMany({ where: { listingId: b.id, status: 'OPEN' }, data: { status: 'RESOLVED', resolvedAt: new Date() } })
+  }
+  if (typeof b.note === 'string' && b.note.trim()) data.reviewNote = b.note.trim().slice(0, 300)
+  await prisma.localListing.update({ where: { id: b.id }, data })
   return NextResponse.json({ ok: true })
 }
