@@ -1,13 +1,15 @@
 /**
  * One decision path for a digest item, shared by the weekly email links and
  * the admin Operations queue, so both apply the same payload action and
- * write the same decision row. The email route claims its single-use token
- * before calling in; the admin path claims the item itself.
+ * write the same decision row. Both paths claim the item itself first —
+ * the store's conditional OPEN → decided write — so neither can apply a
+ * decision the other has already claimed.
  */
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { applyOpsAction, type ApplyInput } from '@/lib/ops/apply'
 import { decide } from '@/lib/ops/decide'
+import { ensureOpsTables } from '@/lib/ops/ensure'
 import { describeDigestItem } from '@/lib/ops/describe'
 import { prismaDigestStore } from '@/lib/ops/digest-store'
 import type { StoredDigestItem } from '@/lib/ops/digest-link'
@@ -39,7 +41,8 @@ export function applyInputFromPayload(payload: Record<string, unknown> | null): 
 export async function applyDigestDecision(item: StoredDigestItem, action: DigestAction, actor: string): Promise<void> {
   const payload = item.payload ?? {}
   const name = String(action === 'approve' ? payload.approveAction : payload.declineAction)
-  const applied = await applyOpsAction({ ...applyInputFromPayload(payload), action: name })
+  // Describe first (reads only), so nothing sits between the apply and the
+  // decision record but the record write itself.
   const reason = await describeDigestItem({
     id: item.id,
     kind: item.kind ?? 'DIGEST',
@@ -48,6 +51,10 @@ export async function applyDigestDecision(item: StoredDigestItem, action: Digest
     summary: item.summary,
     payload: item.payload,
   }).catch(() => item.summary)
+  const applied = await applyOpsAction({ ...applyInputFromPayload(payload), action: name })
+  // The action has landed. If recording the decision fails now, keep the
+  // outcome and log it rather than throwing: the callers would put the item
+  // back to OPEN, and a second decision would apply the action twice.
   await decide({
     kind: 'DIGEST',
     targetType: typeof payload.targetType === 'string' ? payload.targetType : 'digest',
@@ -58,6 +65,8 @@ export async function applyDigestDecision(item: StoredDigestItem, action: Digest
     actor,
     before: applied.before as Prisma.InputJsonValue,
     after: applied.after as Prisma.InputJsonValue,
+  }).catch((err) => {
+    console.error('[ops] decision applied but could not be recorded', item.id, err)
   })
 }
 
@@ -73,14 +82,13 @@ function payloadOf(value: unknown): Record<string, unknown> | null {
  * puts the item back. Deciding here also spends the item's email tokens.
  */
 export async function decideDigestItemInAdmin(itemId: string, action: DigestAction, actor: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  await ensureOpsTables()
+  const store = prismaDigestStore()
   const row = await prisma.opsDigestItem.findUnique({ where: { id: itemId } })
   if (!row) return { ok: false, reason: 'That item is not on the list.' }
   if (row.status !== 'OPEN') return { ok: false, reason: 'That item was already decided.' }
-  const claimed = await prisma.opsDigestItem.updateMany({
-    where: { id: itemId, status: 'OPEN' },
-    data: { status: action === 'approve' ? 'APPROVED' : 'DECLINED', resolvedAt: new Date() },
-  })
-  if (!claimed.count) return { ok: false, reason: 'That item was already decided.' }
+  const claimed = await store.claimItem(itemId, action === 'approve' ? 'APPROVED' : 'DECLINED', new Date())
+  if (!claimed) return { ok: false, reason: 'That item was already decided.' }
   const item: StoredDigestItem = {
     id: row.id,
     status: row.status,
@@ -93,9 +101,11 @@ export async function decideDigestItemInAdmin(itemId: string, action: DigestActi
   try {
     await applyDigestDecision(item, action, actor)
   } catch (err) {
-    await prisma.opsDigestItem.update({ where: { id: itemId }, data: { status: 'OPEN', resolvedAt: null } }).catch(() => {})
+    await store.releaseItem(itemId).catch(() => {})
     throw err
   }
-  await prismaDigestStore().markItemTokensUsed(itemId, new Date())
+  // Best effort: the item is decided either way (a spent item rejects its
+  // links), so a failure here must not report the decision itself as failed.
+  await store.markItemTokensUsed(itemId, new Date()).catch(() => {})
   return { ok: true }
 }

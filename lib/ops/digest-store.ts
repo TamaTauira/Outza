@@ -29,8 +29,12 @@ export function prismaDigestStore(): DigestStore {
     async markItemTokensUsed(itemId: string, at: Date): Promise<void> {
       await prisma.opsDigestToken.updateMany({ where: { itemId, usedAt: null }, data: { usedAt: at } })
     },
-    async resolveItem(id: string, status: 'APPROVED' | 'DECLINED', at: Date): Promise<void> {
-      await prisma.opsDigestItem.update({ where: { id }, data: { status, resolvedAt: at } })
+    async claimItem(id: string, status: 'APPROVED' | 'DECLINED', at: Date): Promise<boolean> {
+      const result = await prisma.opsDigestItem.updateMany({ where: { id, status: 'OPEN' }, data: { status, resolvedAt: at } })
+      return result.count === 1
+    },
+    async releaseItem(id: string): Promise<void> {
+      await prisma.opsDigestItem.updateMany({ where: { id }, data: { status: 'OPEN', resolvedAt: null } })
     },
   }
 }

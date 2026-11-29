@@ -35,7 +35,12 @@ function memoryStore(item: StoredDigestItem, tokens: StoredToken[]): DigestStore
     async markItemTokensUsed(itemId, at) {
       for (const token of tokens) if (token.itemId === itemId && !token.usedAt) token.usedAt = at
     },
-    async resolveItem(id, status) { if (id === item.id) item.status = status },
+    async claimItem(id, status) {
+      if (id !== item.id || item.status !== 'OPEN') return false
+      item.status = status
+      return true
+    },
+    async releaseItem(id) { if (id === item.id) item.status = 'OPEN' },
   }
 }
 

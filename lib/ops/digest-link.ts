@@ -32,7 +32,14 @@ export interface DigestStore {
   /** Puts a claimed token back if applying the decision failed. */
   releaseToken(id: string): Promise<void>
   markItemTokensUsed(itemId: string, at: Date): Promise<void>
-  resolveItem(id: string, status: 'APPROVED' | 'DECLINED', at: Date): Promise<void>
+  /**
+   * The single claim both decision paths race on: a conditional write that
+   * moves the item out of OPEN exactly once. Whoever wins applies the
+   * decision; everyone else sees the item as already decided.
+   */
+  claimItem(id: string, status: 'APPROVED' | 'DECLINED', at: Date): Promise<boolean>
+  /** Puts a claimed item back to OPEN if applying the decision failed. */
+  releaseItem(id: string): Promise<void>
 }
 
 export type ConsumeResult =
@@ -56,11 +63,19 @@ export async function consumeDigestLink(opts: {
   if (!item || item.status !== 'OPEN') return { status: 'used' }
   const won = await opts.store.claimToken(row.id, new Date(now))
   if (!won) return { status: 'used' }
+  // Claim the item itself before applying — the same conditional write the
+  // admin screen races on — so an email click and an admin click (or the
+  // approve and decline links for one item) can never both apply.
+  const claimed = await opts.store.claimItem(item.id, checked.payload.action === 'approve' ? 'APPROVED' : 'DECLINED', new Date(now))
+  if (!claimed) {
+    await opts.store.releaseToken(row.id)
+    return { status: 'used' }
+  }
   try {
     await opts.apply(item, checked.payload.action)
-    await opts.store.resolveItem(item.id, checked.payload.action === 'approve' ? 'APPROVED' : 'DECLINED', new Date(now))
     await opts.store.markItemTokensUsed(item.id, new Date(now))
   } catch (err) {
+    await opts.store.releaseItem(item.id)
     await opts.store.releaseToken(row.id)
     throw err
   }

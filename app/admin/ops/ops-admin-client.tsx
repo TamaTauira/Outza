@@ -57,6 +57,13 @@ export function OpsAdminClient() {
       if (json.page) {
         setData(json.page)
         setThresholds(json.page.thresholds)
+        // Keep the address bar pointing at the latest decided item, so a
+        // reload shows that one — not the item the owner arrived on.
+        if (body.action === 'decide' && typeof body.id === 'string') {
+          const url = new URL(window.location.href)
+          url.searchParams.set('decided', body.id)
+          window.history.replaceState(null, '', url)
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save')

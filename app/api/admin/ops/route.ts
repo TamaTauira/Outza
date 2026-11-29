@@ -26,9 +26,13 @@ export async function POST(req: Request) {
   if (a.error) return a.error
   const body = await req.json().catch(() => ({}))
   if (body.action === 'decide' && typeof body.id === 'string' && (body.decision === 'approve' || body.decision === 'decline')) {
-    const result = await decideDigestItemInAdmin(body.id, body.decision, `admin:${a.me.id}`)
-    if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 409 })
-    return NextResponse.json({ ok: true, page: await loadOpsPage(new Date(), body.id) })
+    try {
+      const result = await decideDigestItemInAdmin(body.id, body.decision, `admin:${a.me.id}`)
+      if (!result.ok) return NextResponse.json({ error: result.reason }, { status: 409 })
+      return NextResponse.json({ ok: true, page: await loadOpsPage(new Date(), body.id) })
+    } catch {
+      return NextResponse.json({ error: 'Could not save that decision. Reload and check whether it went through before trying again.' }, { status: 500 })
+    }
   }
   if (body.action === 'undo' && typeof body.id === 'string') {
     const result = await undoDecision(body.id, `admin:${a.me.id}`)

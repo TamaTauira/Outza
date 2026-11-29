@@ -38,7 +38,7 @@ function LoginForm({ mode, setMode }: { mode: 'CONSUMER' | 'PROMOTER' | 'PARTNER
     if (!ok) { setError('That email or password didn’t match. If you don’t have an account yet, create one first.'); return }
     const session = await fetch('/api/auth/session').then((res) => res.json()).catch(() => null)
     const role = session?.user?.role
-    const promoterSafe = !!requested && (requested.startsWith('/promoter') || requested.startsWith('/venue') || requested.startsWith('/events/') || requested.startsWith('/contact'))
+    const promoterSafe = !!requested && (requested.startsWith('/promoter') || requested.startsWith('/venue') || requested.startsWith('/events/') || requested.startsWith('/contact') || requested.startsWith('/admin'))
     if (role === 'PROMOTER' || role === 'ADMIN') { router.replace(promoterSafe ? requested! : '/promoter'); return }
     router.replace(next)
   }
