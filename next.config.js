@@ -48,6 +48,12 @@ const nextConfig = {
       { source: '/watchlist', destination: '/account', statusCode: 308 },
       { source: '/outings', destination: '/', statusCode: 308 },
       { source: '/outings/:slug', destination: '/', statusCode: 308 },
+      // Dead routes found by the readiness audit (E2E-58, PRO-16, E2E-24):
+      // these paths never had pages, so alias them to the live equivalents
+      // instead of 404ing anyone who follows or types them.
+      { source: '/explore', destination: '/', statusCode: 308 },
+      { source: '/promote', destination: '/promoters', statusCode: 308 },
+      { source: '/signin', destination: '/login', statusCode: 308 },
       { source: '/community', destination: '/local', statusCode: 301 },
       { source: '/community/submit', destination: '/local?tab=submit', statusCode: 301 },
       { source: '/community/verify', destination: '/local/verify', statusCode: 301 },
