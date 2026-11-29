@@ -20,14 +20,19 @@ type FollowedVenue = { venueKey: string; venueName: string; city: string | null 
 export function FollowedVenues() {
   const { data, status } = useSession()
   const userId = status === 'authenticated' ? (data?.user?.id ?? null) : null
-  const [venues, setVenues] = useState<FollowedVenue[] | null>(null)
+  // The list is tagged with the account it was loaded for, and only
+  // ever rendered for that account: an account change cannot paint
+  // the previous person's venues for even one frame.
+  const [owned, setOwned] = useState<{ userId: string; venues: FollowedVenue[] } | null>(null)
   const missed = useRef(false)
+  const venues = owned && userId && owned.userId === userId ? owned.venues : null
 
   useEffect(() => {
     // Keyed on the account, not just the signed-in state: if the person
-    // changes while this stays mounted, the previous account's venues
-    // are dropped and the new account's are fetched.
-    setVenues(null)
+    // changes while this stays mounted, the new account's venues are
+    // fetched (the render guard above hides the old account's list in
+    // the meantime), and the retry flag starts fresh for them.
+    missed.current = false
     if (!userId) return
     let cancel = false
     const load = async () => {
@@ -37,7 +42,7 @@ export function FollowedVenues() {
         if (cancel) return
         if (!r.ok || !Array.isArray(d?.venues)) throw new Error('follows unavailable')
         missed.current = false
-        setVenues(d.venues as FollowedVenue[])
+        setOwned({ userId, venues: d.venues as FollowedVenue[] })
       } catch {
         // A failed load keeps whatever is already shown and retries
         // once on reconnect, rather than presenting as "no follows".
@@ -62,7 +67,7 @@ export function FollowedVenues() {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: 'venue', value: venue.venueName, city: venue.city, follow: false }),
     }).catch(() => null)
-    if (res?.ok) setVenues((list) => (list ?? []).filter((item) => item.venueKey !== venue.venueKey))
+    if (res?.ok) setOwned((cur) => (cur && userId && cur.userId === userId ? { ...cur, venues: cur.venues.filter((item) => item.venueKey !== venue.venueKey) } : cur))
     else toast.error('Could not unfollow that')
   }
 
