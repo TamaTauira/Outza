@@ -147,9 +147,11 @@ async function posterEdgeColor(sharp: SharpFn, poster: Buffer, pw: number, ph: n
     let r = 0, g = 0, b = 0
     for (const region of strips) {
       const stats = await sharp(poster).extract(region).stats()
-      r += stats.channels[0].mean
-      g += stats.channels[1].mean
-      b += stats.channels[2].mean
+      // Grayscale sources report a single channel; reuse it for g/b.
+      const ch = stats.channels
+      r += ch[0].mean
+      g += (ch[1] ?? ch[0]).mean
+      b += (ch[2] ?? ch[0]).mean
     }
     return { r: Math.round(r / strips.length), g: Math.round(g / strips.length), b: Math.round(b / strips.length) }
   } catch {
@@ -199,8 +201,10 @@ function distanceFadeSvg(w: number, h: number, gapX: number, gapY: number, edge:
  * app/globals.css (.vp-photo) as closely as pixels allow.
  */
 async function renderEmailMelt(sharp: SharpFn, buf: Buffer, w: number, h: number, color?: string | null): Promise<Buffer> {
-  const base = sharp(buf).rotate()
-  const meta = await base.metadata()
+  // Dimensions from a fresh pipeline with nothing queued: metadata()
+  // describes the stored bitmap, so EXIF orientation is applied by hand
+  // here and by .rotate() in the poster resize below — never both.
+  const meta = await sharp(buf).metadata()
   let W = meta.width ?? 0
   let H = meta.height ?? 0
   if ((meta.orientation ?? 1) >= 5) [W, H] = [H, W]
@@ -210,7 +214,7 @@ async function renderEmailMelt(sharp: SharpFn, buf: Buffer, w: number, h: number
   const ph = Math.max(1, Math.round(H * scale))
   const px = Math.round((w - pw) / 2)
   const py = Math.round((h - ph) / 2)
-  const poster = await base.resize(pw, ph, { fit: 'fill' }).png().toBuffer()
+  const poster = await sharp(buf).rotate().resize(pw, ph, { fit: 'fill' }).png().toBuffer()
   const gapX = px
   const gapY = py
   if (gapX === 0 && gapY === 0) return sharp(poster).jpeg({ quality: 82 }).toBuffer()
@@ -273,8 +277,9 @@ async function renderEmailMelt(sharp: SharpFn, buf: Buffer, w: number, h: number
  * The poster is shown whole and centred with the edge melt baked into
  * the file (Outlook ignores object-fit, and no email client runs the
  * site's CSS melt). If the melt cannot be built for a source, the
- * previous flat letterbox on imageColor (or a dark fill) is used, so a
- * melt failure never breaks the mail.
+ * previous flat letterbox on imageColor (or a dark fill) is used; a
+ * source that cannot be fetched or decoded at all still falls through
+ * to the route's category placeholder, exactly as before.
  */
 export async function renderEmailImage(src: string, kind: EmailKind, color?: string | null): Promise<{ body: Buffer; contentType: string } | null> {
   const buf = await fetchBytes(src)
