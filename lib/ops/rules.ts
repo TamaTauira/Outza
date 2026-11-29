@@ -2,7 +2,7 @@
  * Pure auto-resolve rules. Callers load rows and apply effects.
  * Protests and rallies stay hidden. A bot never hard-deletes a row.
  */
-import { isRally, listingModeration, needsModeration } from '@/lib/listing-moderation'
+import { isRally, listingModeration, needsModeration, nonPublicTitle } from '@/lib/listing-moderation'
 import { isFreeMail } from '@/lib/trust'
 import { clamp01, type Ruling, type Thresholds, DEFAULT_THRESHOLDS } from '@/lib/ops/types'
 
@@ -48,6 +48,8 @@ export function ruleMissingCoords(input: {
   geocoded: { lat: number; lng: number } | null
   failures: number
   centroid: { lat: number; lng: number } | null
+  /** Promoted or organiser-owned listings stay with a person when no pin can be placed. */
+  promoted?: boolean
 }): Ruling {
   if (input.hasPin) return act('close-audit', 'A pin is already stored.', 0.99)
   if (input.geocoded) {
@@ -62,13 +64,16 @@ export function ruleMissingCoords(input: {
     })
   }
   if (failures >= 3) {
-    return digest(
-      'No geocode and no suburb centroid. Approve closes the flag and leaves the listing unpinned. Decline leaves it in the queue.',
-      'Could not place the venue.',
-      0.3,
-      'close-audit',
-      'leave-open',
-    )
+    if (input.promoted) {
+      return digest(
+        'No geocode and no suburb centroid. Approve closes the flag and leaves the listing unpinned. Decline leaves it in the queue.',
+        'Could not place a promoted or organiser-owned venue.',
+        0.3,
+        'close-audit',
+        'leave-open',
+      )
+    }
+    return act('close-audit', 'Geocode failed three times and there is no suburb centroid. The flag is closed; the listing stays unpinned and geocoding keeps retrying in the background.', 0.6)
   }
   return { outcome: 'skip', reason: 'Geocode will be tried again.' }
 }
@@ -84,13 +89,9 @@ export function ruleTimeConflict(input: {
 }): Ruling {
   const thresholds = input.thresholds ?? DEFAULT_THRESHOLDS
   if (input.kind === 'hours') {
-    return digest(
-      'The start time sits outside the venue hours on file. Approve accepts the listing as stored. Decline closes the flag without changing the time.',
-      'Venue hours and the listing time disagree.',
-      0.35,
-      'close-audit',
-      'close-audit',
-    )
+    // Approve and decline both closed the flag and changed nothing, so
+    // there is no decision for a person to make. Hours data is advisory.
+    return act('close-audit', 'The start time sits outside the venue hours on file. Venue hours data is advisory, so the listing is unchanged and the flag is closed.', 0.9)
   }
   const named = sourceFromUrl(input.organiserUrl) ?? sourceFromUrl(input.ticketUrl)
   const known = new Set(input.sources.map((row) => row.source.toLowerCase()))
@@ -105,13 +106,10 @@ export function ruleTimeConflict(input: {
   const newest = ranked[0]
   const previous = ranked[1]
   if (!newest?.refreshedAt) {
-    return digest(
-      'Two sources disagree and neither has a clear refresh time. Approve keeps the current listing. Decline closes the flag the same way.',
-      'No source is clearly newer.',
-      0.4,
-      'close-audit',
-      'close-audit',
-    )
+    // Both buttons closed the flag and kept the listing, so the bot
+    // closes it. The stored listing is one of the two versions either
+    // way, and ingest re-reads both sources hourly.
+    return act('close-audit', 'Two sources disagree and neither has a clear refresh time. Keeping the current listing; the sources are re-read hourly.', 0.6)
   }
   const gap = previous?.refreshedAt ? new Date(newest.refreshedAt).getTime() - new Date(previous.refreshedAt).getTime() : 86_400_000
   const confidence = gap >= 12 * 3600_000 ? 0.8 : 0.45
@@ -120,13 +118,7 @@ export function ruleTimeConflict(input: {
       patch: { source: newest.source },
     })
   }
-  return digest(
-    `The newer source is ${newest.source}, but the refresh times are close. Approve keeps the current listing. Decline closes the flag without a source change.`,
-    'Low confidence on which source to keep.',
-    confidence,
-    'close-audit',
-    'close-audit',
-  )
+  return act('close-audit', `The newer source is ${newest.source}, but the refresh times are close. Keeping the current listing; the sources are re-read hourly.`, confidence)
 }
 
 export function ruleDuplicateFlagged(input: { primaryPromoted: boolean; otherPromoted: boolean }): Ruling {
@@ -142,23 +134,97 @@ export function ruleDuplicateFlagged(input: { primaryPromoted: boolean; otherPro
   return act('keep-both', 'Kept both listings. One is organiser-owned or promoted, so they were not merged.', 0.97)
 }
 
-export function ruleDuplicateReview(input: { score: number | null; thresholds?: Thresholds }): Ruling {
+export type DeterministicPair = { action: 'link' | 'review' | 'separate'; confidence: number }
+
+export function ruleDuplicateReview(input: {
+  score: number | null
+  thresholds?: Thresholds
+  /** The kept listing the flag names no longer exists. */
+  primaryGone?: boolean
+  /** The deterministic matcher's verdict on the same pair, when it could be computed. */
+  det?: DeterministicPair | null
+  /** Distinct days on which the model failed to score this pair, today included. */
+  modelFailedDays?: number
+}): Ruling {
   const thresholds = input.thresholds ?? DEFAULT_THRESHOLDS
+  if (input.primaryGone) {
+    // Linking is impossible: there is nothing to link to. Dismissing the
+    // flag changes nothing, and the pair is re-flagged if both listings
+    // ever coexist again.
+    return act('dismiss-duplicate', 'The listing this pair was flagged against is gone, so there is nothing to link to. The flag is dismissed; the listing is unchanged.', 0.9)
+  }
+  const det = input.det ?? null
+  // Deterministic strength: a link verdict, or a review verdict at the
+  // corroborate band (85+) leans link; a separate verdict leans separate;
+  // a weaker review verdict is the grey zone.
+  const detLink = !!det && (det.action === 'link' || (det.action === 'review' && det.confidence >= 85))
+  const detSeparate = !!det && det.action === 'separate'
   if (input.score == null || !Number.isFinite(input.score)) {
-    return digest(
-      'The model did not score this pair. Approve links the second listing as a duplicate and keeps the row. Decline leaves both public and closes the flag.',
-      'No similarity score.',
-      0.5,
-      'link-duplicate',
-      'dismiss-duplicate',
-    )
+    // The model did not score. The deterministic matcher is the floor:
+    // its decisive bands decide, its grey zone waits for the model, and
+    // only repeated model failure on separate days sends the pair to a
+    // person.
+    if (det?.action === 'link') {
+      return act('link-duplicate', `The model did not score this pair. The deterministic matcher links them (score ${det.confidence}). The duplicate row stays in the database and drops off public boards.`, det.confidence / 100)
+    }
+    if (det?.action === 'separate') {
+      return act('dismiss-duplicate', `The model did not score this pair. The deterministic matcher keeps them separate (score ${det.confidence}). Both stay public.`, clamp01(1 - det.confidence / 100))
+    }
+    if ((input.modelFailedDays ?? 0) >= 2) {
+      return digest(
+        'The model did not score this pair on two separate days, and the deterministic matcher is not decisive. Approve links the second listing as a duplicate and keeps the row. Decline leaves both public and closes the flag.',
+        'No similarity score after repeated attempts.',
+        0.5,
+        'link-duplicate',
+        'dismiss-duplicate',
+      )
+    }
+    return { outcome: 'skip', reason: 'No model score yet and the deterministic match is in the grey zone. The model will be tried again on a later run.' }
   }
   const score = clamp01(input.score)
-  if (score >= thresholds.duplicateLink) {
-    return act('link-duplicate', `Same listing (similarity ${score.toFixed(2)}). The duplicate row stays in the database and drops off public boards.`, score, 'bot:ai')
-  }
-  if (score <= thresholds.duplicateDismiss) {
-    return act('dismiss-duplicate', `Not the same listing (similarity ${score.toFixed(2)}). Both stay public.`, score, 'bot:ai')
+  const llmLink = score >= thresholds.duplicateLink
+  const llmDismiss = score <= thresholds.duplicateDismiss
+  if (det) {
+    if (llmLink && detSeparate) {
+      return digest(
+        `The model scores this pair ${score.toFixed(2)} (same listing), but the deterministic matcher keeps them separate. Approve links the second listing as a duplicate. Decline leaves both public.`,
+        'Model and deterministic matcher disagree.',
+        score,
+        'link-duplicate',
+        'dismiss-duplicate',
+      )
+    }
+    if (llmDismiss && detLink) {
+      return digest(
+        `The model scores this pair ${score.toFixed(2)} (different listings), but the deterministic matcher links them. Approve links the second listing as a duplicate. Decline leaves both public.`,
+        'Model and deterministic matcher disagree.',
+        score,
+        'link-duplicate',
+        'dismiss-duplicate',
+      )
+    }
+    if (llmLink && detLink) {
+      return act('link-duplicate', `Same listing (model ${score.toFixed(2)}; the deterministic matcher agrees). The duplicate row stays in the database and drops off public boards.`, score, 'bot:ai')
+    }
+    if (llmDismiss && detSeparate) {
+      return act('dismiss-duplicate', `Not the same listing (model ${score.toFixed(2)}; the deterministic matcher agrees). Both stay public.`, score, 'bot:ai')
+    }
+    if (llmLink || llmDismiss) {
+      return digest(
+        `Similarity ${score.toFixed(2)} is decisive for the model, but the deterministic matcher is not sure. Approve links the second listing as a duplicate. Decline leaves both public.`,
+        'Only one scorer is decisive.',
+        score,
+        'link-duplicate',
+        'dismiss-duplicate',
+      )
+    }
+  } else {
+    if (llmLink) {
+      return act('link-duplicate', `Same listing (similarity ${score.toFixed(2)}). The duplicate row stays in the database and drops off public boards.`, score, 'bot:ai')
+    }
+    if (llmDismiss) {
+      return act('dismiss-duplicate', `Not the same listing (similarity ${score.toFixed(2)}). Both stay public.`, score, 'bot:ai')
+    }
   }
   return digest(
     `Similarity ${score.toFixed(2)} is between the thresholds. Approve links the second listing as a duplicate. Decline leaves both public.`,
@@ -185,6 +251,9 @@ export function ruleHeldEvent(input: {
   }
   if (isRally(input.title, input.description)) {
     return act('keep-hidden', 'Protests and rallies stay hidden.', 0.99)
+  }
+  if (nonPublicTitle(input.title)) {
+    return act('keep-hidden', 'The title itself is a vendor form or a residents-only page, not a public listing. It stays hidden.', 0.95)
   }
   const fresh = listingModeration(input.title, input.description)
   if (fresh.moderationStatus === 'hidden') {
@@ -240,6 +309,8 @@ export function ruleEventReport(input: {
   source: SourceLook | null
   score?: number | null
   summary?: string | null
+  /** Distinct days the source page has failed to load, today included. */
+  readFailures?: number
   thresholds?: Thresholds
 }): Ruling {
   if (input.reason === 'DUPLICATE') return ruleDuplicateReview({ score: input.score ?? null, thresholds: input.thresholds })
@@ -254,6 +325,9 @@ export function ruleEventReport(input: {
     )
   }
   if (!input.source || !input.source.ok) {
+    if ((input.readFailures ?? 0) >= 3) {
+      return act('close-report-dismissed', 'The source page could not be read on three separate days. The report is dismissed; it can be re-filed.', 0.7)
+    }
     return digest(
       'The source page could not be read. Approve marks the report resolved. Decline dismisses it.',
       'Source page was not available.',
@@ -312,12 +386,15 @@ export function ruleClaim(input: {
     const why = input.emailVerified ? 'A verification code was used for this claim.' : 'The claimant domain matches the organiser link.'
     return act('approve-claim', why, 0.93)
   }
-  if (isFreeMail(input.email) && !input.hasEvidence) {
-    return act('request-evidence', 'Free-mail address with no evidence. Asking for evidence. No template is sent until one is approved.', 0.8)
+  if (!input.hasEvidence) {
+    // Evidence first for every unmatched claim, not just free-mail:
+    // nobody is granted anything, and the claimant gets the next step
+    // instead of the owner getting another queue item.
+    return act('request-evidence', 'No domain match and no evidence on file. Asking for evidence before anyone decides. No template is sent until one is approved.', 0.8)
   }
   return digest(
-    'The claim does not match a work domain or a used verification code. Approve grants it. Decline rejects it.',
-    'Claim needs a person.',
+    'The claim comes with evidence but does not match a work domain or a used verification code. Approve grants it. Decline rejects it.',
+    'Claim with evidence needs a person.',
     0.45,
     'approve-claim',
     'reject-claim',
@@ -359,13 +436,9 @@ export function ruleVenueProfile(input: { field: string; verifiedManager: boolea
   }
   if (IMAGE_VENUE_FIELDS.has(field)) {
     if (input.imageSuspect) {
-      return digest(
-        'The image looks like a placeholder or a suspect asset. Approve applies it anyway. Decline rejects it.',
-        'Suspect image.',
-        0.35,
-        'apply-venue-field',
-        'reject-venue-change',
-      )
+      // Low stakes and reversible: a verified manager owns the call.
+      // The decision joins the spot-check sample pool like every bot act.
+      return act('apply-venue-field', `Verified manager updated ${field}. The image looks like a placeholder, but a verified manager owns the call.`, 0.7)
     }
     return act('apply-venue-field', `Verified manager updated ${field}. The image check passed.`, 0.86)
   }

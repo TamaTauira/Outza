@@ -51,6 +51,17 @@ export function nonPublicListing(title: string, description?: string | null): bo
   return RESIDENTS_ONLY.test(`${title}\n${description ?? ''}`)
 }
 
+/**
+ * Title-only non-public patterns. A vendor registration form or a
+ * residents-only page names itself in the title; unlike a description
+ * mention (a public fete noting residents-only parking), a title match
+ * is not a public listing by construction, so the auto-resolver keeps
+ * these hidden without spending a person or a model call on them.
+ */
+export function nonPublicTitle(title: string): boolean {
+  return FORM_TITLE.test(title) || RESIDENTS_ONLY.test(title)
+}
+
 
 
 export function isRally(title: string, description?: string | null): boolean {

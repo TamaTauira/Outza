@@ -10,6 +10,10 @@
       "schedule": "22 17 * * *"
     },
     {
+      "path": "/api/cron/ops-resolve",
+      "schedule": "33 * * * *"
+    },
+    {
       "path": "/api/cron/watchlist",
       "schedule": "22 22 * * *"
     },

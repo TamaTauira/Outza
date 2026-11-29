@@ -4,6 +4,8 @@ import { classifyHeld, scoreDuplicate } from '@/lib/ops/ai'
 import { llmConfigured } from '@/lib/llm'
 import { applyOpsAction, type ApplyInput } from '@/lib/ops/apply'
 import { backlogApplyEnabled, decide, loadRuleConfig, readLiveSince, recentDecision } from '@/lib/ops/decide'
+import { runTripwire } from '@/lib/ops/tripwire'
+import { decideDuplicate, type IdentityEvent } from '@/lib/event-identity'
 import { emailMatchesOrganiser, notifyTrustTeam } from '@/lib/trust'
 import { duplicatePrimaryId } from '@/lib/trust-queue'
 import { locateAddress } from '@/lib/geocode'
@@ -28,11 +30,16 @@ import {
 } from '@/lib/ops/rules'
 import type { RuleKey, Ruling } from '@/lib/ops/types'
 
-const PAGE = 20
-const BUDGET_MS = 45_000
-const MAX_AI = 8
-const MAX_GEOCODE = 2
-const MAX_FETCH = 4
+const PAGE = 60
+const BUDGET_MS = 120_000
+/**
+ * Per-phase model budgets per run. The old single shared cap of 8 calls
+ * a day let the audits phase spend the whole allowance before the held,
+ * report and claim phases ran; each phase now has its own.
+ */
+const AI_BUDGET: Record<number, number> = { 0: 25, 1: 25, 2: 10 }
+const MAX_GEOCODE = 10
+const MAX_FETCH = 20
 
 type Work = {
   kind: string
@@ -137,6 +144,10 @@ async function finish(work: Work, ruling: Ruling): Promise<'acted' | 'queued' | 
 export async function runAutoResolve(now = new Date()) {
   if (yieldIfBudget('ops resolve')) return { acted: 0, queued: 0, skipped: 0, paused: true }
   const started = Date.now()
+  // The tripwire runs first so a rule it switches off is off for this run.
+  await runTripwire(now).catch((err) =>
+    console.error('[ops] tripwire failed', err instanceof Error ? err.message : err),
+  )
   const liveSince = await readLiveSince(now)
   const allowBacklog = backlogApplyEnabled()
   const { enabled, thresholds } = await loadRuleConfig()
@@ -146,7 +157,7 @@ export async function runAutoResolve(now = new Date()) {
   let acted = 0
   let queued = 0
   let skipped = 0
-  let aiLeft = MAX_AI
+  const aiLeft: Record<number, number> = { ...AI_BUDGET }
   let geoLeft = MAX_GEOCODE
   let fetchLeft = MAX_FETCH
   const today = new Date(now)
@@ -156,7 +167,7 @@ export async function runAutoResolve(now = new Date()) {
 
   while (!budget() && phase <= 5) {
     const batch = await loadPhase(phase, afterId, liveSince, allowBacklog, enabled, thresholds, today, {
-      takeAi: () => (aiLeft > 0 && llmConfigured() ? (aiLeft -= 1, true) : false),
+      takeAi: () => ((aiLeft[phase] ?? 0) > 0 && llmConfigured() ? ((aiLeft[phase] as number) -= 1, true) : false),
       takeGeo: () => (geoLeft > 0 ? (geoLeft -= 1, true) : false),
       takeFetch: () => (fetchLeft > 0 ? (fetchLeft -= 1, true) : false),
     })
@@ -249,6 +260,7 @@ async function loadAudits(
         select: {
           id: true, title: true, venueName: true, venueAddress: true, suburb: true, city: true, date: true, time: true,
           latitude: true, longitude: true, ticketUrl: true, organiserUrl: true, sourceUrl: true, source: true, sources: true,
+          organiserName: true, status: true, price: true,
           promoterId: true, duplicateOfId: true,
           promotions: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 },
         },
@@ -302,7 +314,7 @@ async function loadAudits(
         rule: 'duplicate_review',
         summary: event.title,
         ruling: null,
-        prepare: () => prepareDuplicate(row.detail, event, thresholds, budget),
+        prepare: () => prepareDuplicate(row.id, row.detail, event, thresholds, budget),
       })
     }
   }
@@ -311,7 +323,7 @@ async function loadAudits(
 
 async function prepareCoords(
   auditId: string,
-  event: { id: string; title: string; venueName: string; venueAddress: string | null; suburb: string | null; city: string; latitude: number | null; longitude: number | null },
+  event: { id: string; title: string; venueName: string; venueAddress: string | null; suburb: string | null; city: string; latitude: number | null; longitude: number | null; promoterId: string | null; promotions: { id: string }[] },
   budget: BudgetFns,
 ): Promise<Ruling> {
   const failures = await prisma.opsDecision.count({ where: { targetType: 'quality_audit', targetId: auditId, action: 'geocode-failed', undoneAt: null } })
@@ -348,6 +360,7 @@ async function prepareCoords(
     geocoded,
     failures: failures + (triedAndMissed ? 1 : 0),
     centroid: place.lat != null && place.lng != null ? { lat: place.lat, lng: place.lng } : null,
+    promoted: event.promoterId != null || event.promotions.length > 0,
   })
 }
 
@@ -358,24 +371,118 @@ async function sourceFreshness(eventId: string | undefined, sources: string[]) {
   return records.map((row) => ({ source: row.source, refreshedAt: row.seenAt.toISOString() }))
 }
 
+/**
+ * Records a failed source read for a report, at most one row per UTC
+ * day, and returns how many distinct days the page has failed on.
+ * Transient failures retry on later days; three failed days dismiss
+ * the report (see ruleEventReport).
+ */
+async function recordReadFailure(reportId: string): Promise<number> {
+  const prior = await prisma.opsDecision.findMany({
+    where: { targetType: 'event_report', targetId: reportId, action: 'source-read-failed', undoneAt: null },
+    select: { createdAt: true },
+  })
+  const days = new Set(prior.map((row) => row.createdAt.toISOString().slice(0, 10)))
+  const todayKey = new Date().toISOString().slice(0, 10)
+  if (!days.has(todayKey)) {
+    await decide({
+      kind: 'EVENT_REPORT',
+      targetType: 'event_report',
+      targetId: reportId,
+      action: 'source-read-failed',
+      reason: 'The source page could not be read.',
+      confidence: 0,
+      actor: 'bot:rules',
+    })
+    days.add(todayKey)
+  }
+  return days.size
+}
+
+type IdentityRow = {
+  title: string
+  venueName: string
+  city: string
+  date: Date
+  time: string | null
+  source: string | null
+  organiserName: string | null
+  venueAddress: string | null
+  status: string
+  price: string | null
+  sourceUrl: string | null
+  ticketUrl: string | null
+  latitude: number | null
+  longitude: number | null
+}
+
+function asIdentity(row: IdentityRow): IdentityEvent {
+  return {
+    title: row.title,
+    venueName: row.venueName,
+    city: row.city,
+    date: row.date.toISOString().slice(0, 10),
+    time: row.time,
+    source: row.source,
+    organiserName: row.organiserName,
+    address: row.venueAddress,
+    status: row.status,
+    price: row.price,
+    url: row.sourceUrl || row.ticketUrl,
+    lat: row.latitude,
+    lng: row.longitude,
+  }
+}
+
 async function prepareDuplicate(
+  auditId: string,
   detail: string | null,
-  event: { id: string; title: string; venueName: string; date: Date; time: string | null; ticketUrl: string | null; sourceUrl: string | null },
+  event: IdentityRow & { id: string },
   thresholds: Awaited<ReturnType<typeof loadRuleConfig>>['thresholds'],
   budget: BudgetFns,
 ): Promise<Ruling> {
   const primaryId = duplicatePrimaryId(detail)
   const primary = primaryId
-    ? await prisma.event.findUnique({ where: { id: primaryId }, select: { title: true, venueName: true, date: true, time: true, ticketUrl: true, sourceUrl: true } })
+    ? await prisma.event.findUnique({
+      where: { id: primaryId },
+      select: {
+        title: true, venueName: true, city: true, date: true, time: true, source: true, organiserName: true,
+        venueAddress: true, status: true, price: true, sourceUrl: true, ticketUrl: true, latitude: true, longitude: true,
+      },
+    })
     : null
-  if (!primary) return ruleDuplicateReview({ score: null, thresholds })
+  if (!primary) return ruleDuplicateReview({ score: null, primaryGone: true, thresholds })
+  // The deterministic matcher runs on every pair now: it is the fallback
+  // when the model fails and the second opinion when it scores.
+  const det = decideDuplicate(asIdentity(primary), asIdentity(event))
   if (!budget.takeAi()) return { outcome: 'skip', reason: 'Model budget spent. Next run will try again.' }
   const when = (row: { date: Date; time: string | null }) => `${row.date.toISOString().slice(0, 16)} ${row.time ?? ''}`.trim()
   const score = await scoreDuplicate({
     left: { title: primary.title, venue: primary.venueName, when: when(primary), url: primary.sourceUrl || primary.ticketUrl || '' },
     right: { title: event.title, venue: event.venueName, when: when(event), url: event.sourceUrl || event.ticketUrl || '' },
   })
-  return ruleDuplicateReview({ score, thresholds })
+  if (score != null) return ruleDuplicateReview({ score, det, thresholds })
+  // The model failed. Count the distinct days it has failed for this
+  // pair; bookkeeping rows keep the count across runs and days.
+  const prior = await prisma.opsDecision.findMany({
+    where: { targetType: 'quality_audit', targetId: auditId, action: 'duplicate-score-failed', undoneAt: null },
+    select: { createdAt: true },
+  })
+  const days = new Set(prior.map((row) => row.createdAt.toISOString().slice(0, 10)))
+  const todayKey = new Date().toISOString().slice(0, 10)
+  if (!days.has(todayKey)) {
+    await decide({
+      kind: 'DUPLICATE_REVIEW',
+      targetType: 'quality_audit',
+      targetId: auditId,
+      action: 'duplicate-score-failed',
+      reason: 'The model did not return a score for this pair.',
+      confidence: 0,
+      actor: 'bot:rules',
+    })
+    days.add(todayKey)
+  }
+  return ruleDuplicateReview({ score: null, det, modelFailedDays: days.size, thresholds })
 }
 
 async function loadHeld(
@@ -459,8 +566,13 @@ async function loadReports(
         }
         if (!budget.takeFetch()) return { outcome: 'skip', reason: 'Fetch budget spent. Next run will try again.' }
         const look = await sourceLook(row.event.sourceUrl || row.event.ticketUrl)
+        if (!look.ok) {
+          const failures = await recordReadFailure(row.id)
+          if (failures >= 3) return ruleEventReport({ reason: row.reason, source: look, readFailures: failures, thresholds })
+          return { outcome: 'skip', reason: `Source page unreadable (${failures} of 3 daily attempts). Will retry on a later day.` }
+        }
         const eventDay = row.event.date.toISOString().slice(0, 10)
-        const source = look.ok && look.date && look.date !== eventDay ? look : { ...look, date: null }
+        const source = look.date && look.date !== eventDay ? look : { ...look, date: null }
         return ruleEventReport({ reason: row.reason, source, thresholds })
       },
     })
