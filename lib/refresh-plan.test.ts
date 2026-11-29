@@ -11,6 +11,7 @@ import {
   LOCAL_IMPORT_BUDGET_MS,
   QUALITY_PASS_BUDGET_MS,
   SOURCE_BUDGET_MAX_MS,
+  TOTALS_WARM_BUDGET_MS,
   assessRefreshCycle,
   postStepBudget,
   attachSweepProgress,
@@ -80,34 +81,45 @@ test('an abort is a real failure and a budget stop is not', () => {
   assert.equal(REFRESH_CHUNKS.find((chunk) => chunk.id === 'moshtix')?.budgetMs, SOURCE_BUDGET_MAX_MS)
 })
 
-test('chunks list every source once and finish with the cycle step', () => {
+test('chunks list every source once, then the cycle step, then the totals warm', () => {
   const listed = REFRESH_CHUNKS.flatMap((c) => c.sources ?? [])
   assert.deepEqual(listed, [...SOURCE_NAMES])
   assert.equal(REFRESH_CHUNKS.filter((c) => c.finalize).length, 1)
-  assert.equal(REFRESH_CHUNKS.at(-1)?.id, 'finalize')
+  assert.equal(REFRESH_CHUNKS.filter((c) => c.warm).length, 1)
+  assert.equal(REFRESH_CHUNKS.at(-1)?.id, 'totals-warm')
   const popular = REFRESH_CHUNKS.find((chunk) => chunk.id === 'popular-regulars')
   const brisbane = REFRESH_CHUNKS.find((chunk) => chunk.id === 'brisbane')
   const finalize = REFRESH_CHUNKS.find((chunk) => chunk.finalize)
+  const warm = REFRESH_CHUNKS.find((chunk) => chunk.warm)
   assert.deepEqual(popular?.sources, ['Popular regulars'])
   assert.deepEqual(brisbane?.sources, ['Brisbane City Council'])
   assert.equal(popular?.minute, 18)
   assert.equal(brisbane?.minute, 20)
   assert.equal(finalize?.minute, 23)
+  // The warm is its own invocation, after finalize's latest possible end
+  // (minute 23 plus the 300s function limit is minute 28) and before
+  // price lookup at minute 31, so no finalize post-step can starve it.
+  assert.equal(warm?.minute, 29)
+  assert.ok(warm!.minute * 60_000 >= finalize!.minute * 60_000 + 300_000)
+  assert.equal(warm?.budgetMs, TOTALS_WARM_BUDGET_MS)
   // Each source has its own invocation, so a slow one cannot push the next past finalize.
   for (const chunk of REFRESH_CHUNKS) {
-    if (chunk.finalize) continue
+    if (chunk.finalize || chunk.warm) continue
     assert.equal(chunk.sources?.length, 1)
     assert.ok(chunk.minute * 60_000 + chunk.budgetMs < finalize!.minute * 60_000, chunk.id)
   }
   for (const chunk of REFRESH_CHUNKS) {
-    assert.ok(chunk.budgetMs <= SOURCE_BUDGET_MAX_MS)
-    assert.ok(chunk.budgetMs <= 220_000)
+    if (!chunk.warm) {
+      assert.ok(chunk.budgetMs <= SOURCE_BUDGET_MAX_MS)
+      assert.ok(chunk.budgetMs <= 220_000)
+    }
     assert.equal([0, 15, 30, 45].includes(chunk.minute), false)
   }
   for (let i = 1; i < REFRESH_CHUNKS.length; i++) {
     const gap = REFRESH_CHUNKS[i].minute - REFRESH_CHUNKS[i - 1].minute
-    // Finalize waits one extra minute so Brisbane's own budget ends before assessment.
-    assert.equal(gap, REFRESH_CHUNKS[i].finalize ? 3 : 2)
+    // Finalize waits one extra minute so Brisbane's own budget ends before
+    // assessment. The warm waits out finalize's whole function limit.
+    assert.equal(gap, REFRESH_CHUNKS[i].finalize ? 3 : REFRESH_CHUNKS[i].warm ? 6 : 2)
   }
 })
 
