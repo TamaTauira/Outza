@@ -225,18 +225,26 @@ async function drainPending(userId: string): Promise<boolean> {
     else pushedDeletes.add(id)
   }
   const now = readPending(userId)
-  const upserts = [...failedUpserts]
+  // Build the surviving queue from the FRESH queue, not from this
+  // drain's snapshots: an edit of a collection whose push just failed
+  // must survive as its newest version — seeding from the failed
+  // snapshot would shadow it, and the older snapshot would then be
+  // pushed over the newer edit on the next drain.
+  const upserts: Collection[] = []
   for (const c of now.upserts) {
     // Retire stale ops here, against the fresh queue: an edit of the
     // same collection made during the drain carries a newer stamp and
     // is kept; the stale snapshot itself is dropped.
     if (stillStale(c)) continue
     const pushed = pushedUpserts.get(c.id)
-    if (!pushed) {
-      if (!upserts.some((x) => x.id === c.id)) upserts.push(c)
-    } else if (c.updatedAt > pushed.at || (c.updatedAt === pushed.at && JSON.stringify(c) !== pushed.json)) {
-      if (!upserts.some((x) => x.id === c.id)) upserts.push(c)
-    }
+    const retired = !!pushed && (c.updatedAt < pushed.at || (c.updatedAt === pushed.at && JSON.stringify(c) === pushed.json))
+    if (!retired) upserts.push(c)
+  }
+  // A failed op the fresh queue no longer holds at all (cleared by
+  // another tab's drain, say) still survives via its snapshot.
+  for (const c of failedUpserts) {
+    if (stillStale(c)) continue
+    if (!now.upserts.some((x) => x.id === c.id) && !upserts.some((x) => x.id === c.id)) upserts.push(c)
   }
   const deletes = [...failedDeletes]
   for (const id of now.deletes) {
