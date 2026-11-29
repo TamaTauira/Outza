@@ -203,6 +203,106 @@ test('humanitix online attendance is read from the payload schema and location t
   assert.equal(humanitixIsOnline({}, {}), null)
 })
 
+test('a trailing title marker is positive evidence an event is online', () => {
+  const address = { type: 'address' }
+  const offlinePlace = {
+    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+    location: { '@type': 'Place' },
+  }
+  // The Healing Sanctuary shape: configured at Humanitix as a venue event
+  // (address type, offline mode, Place) and declared online only by the
+  // title's trailing marker. The marker overrides the physical verdict. The
+  // title here is the real payload's, hyphen-minus form.
+  assert.equal(
+    humanitixIsOnline(address, offlinePlace, 'The Healing Sanctuary: Meditation & Tools for Transformation - online'),
+    true,
+    'the marker overrides the structured physical verdict',
+  )
+  assert.equal(
+    humanitixIsOnline(address, offlinePlace, 'The Healing Sanctuary: Meditation & Tools for Transformation – online'),
+    true,
+    'the en-dash form of the same title',
+  )
+  // The in-person sibling event carries no marker and keeps its venue verdict.
+  assert.equal(
+    humanitixIsOnline(address, offlinePlace, 'The Healing Sanctuary: Meditation & Tools for Transformation'),
+    false,
+  )
+  // Every approved marker form, any case, trailing whitespace allowed. Each
+  // flips both a structured physical verdict and an unstated one.
+  for (const title of ['Yoga - online', 'Yoga – online', 'Yoga | online', 'Yoga (online)', 'Yoga (Online)', 'Yoga - ONLINE', 'Yoga – online ']) {
+    assert.equal(humanitixIsOnline(address, null, title), true, title)
+    assert.equal(humanitixIsOnline({}, null, title), true, title)
+  }
+  // A structured online verdict stands with or without a marker.
+  assert.equal(humanitixIsOnline({ type: 'online' }, null, 'Yoga in the park'), true)
+  // A stated Mixed mode is a hybrid declaration, not a physical-venue
+  // verdict: the event has an in-person component by its own structured
+  // account, so the marker does not override it.
+  assert.equal(
+    humanitixIsOnline({}, { eventAttendanceMode: 'https://schema.org/MixedEventAttendanceMode' }, 'Hybrid Workshop – online'),
+    false,
+    'a stated mixed mode is not overridden by the marker',
+  )
+  assert.equal(
+    humanitixIsOnline({}, { eventAttendanceMode: ['https://schema.org/OnlineEventAttendanceMode', 'https://schema.org/MixedEventAttendanceMode'] }, 'Hybrid Workshop – online'),
+    false,
+    'a mixed mode stated in an array is not overridden either',
+  )
+  assert.equal(
+    humanitixIsOnline(address, { eventAttendanceMode: 'https://schema.org/MixedEventAttendanceMode' }, 'Hybrid Workshop – online'),
+    false,
+    'nor when a location type is present alongside the mixed mode',
+  )
+  // A title merely mentioning online is not a marker and flips nothing: a
+  // physical verdict stays physical and an unstated one stays unstated. The
+  // marker surface is exact -- no-space forms, hyphenated compounds ending in
+  // -online, other dashes and trailing punctuation are all excluded on
+  // purpose (see TRAILING_ONLINE_TITLE_MARKER).
+  for (const title of ['Online Safety Workshop', 'Selling Online Masterclass', 'Online Dating Night', 'Learn Python Online', 'Yoga Online', 'Going Online: A Panel', 'Yoga -online', 'Yoga |online', 'Yoga-online', 'Seniors: Getting-Online', 'Yoga ( online )', 'Yoga — online', 'Yoga - online.']) {
+    assert.equal(humanitixIsOnline(address, null, title), false, title)
+    assert.equal(humanitixIsOnline({}, null, title), null, title)
+  }
+  // No title (or none passed): the structured verdict is the whole answer.
+  assert.equal(humanitixIsOnline({ type: 'venue' }, { location: { '@type': 'Place' } }), false)
+  assert.equal(humanitixIsOnline({}, null), null)
+  assert.equal(humanitixIsOnline({}, null, undefined), null)
+  assert.equal(humanitixIsOnline({}, null, ''), null)
+})
+
+test('a Humanitix page declaring online only in its title is flagged online end to end', () => {
+  // The pool format of a SvelteKit __data.json: integers inside containers
+  // point at other slots and ['Date', iso] pairs are instants. The title
+  // slot carries the real Healing Sanctuary title verbatim -- hyphen-minus,
+  // trailing space and all -- over a venue-shaped payload (address type,
+  // offline mode, Place), so this pins the wiring the unit assertions above
+  // cannot: payload in, flagged listing out.
+  const pool: unknown[] = [
+    { event: 1, eventJsonSchema: 5 },
+    { eventSlug: 2, title: 3, location: 4, dates: 6 },
+    'the-healing-sanctuary-meditation-and-tools-for-transformation-online',
+    'The Healing Sanctuary: Meditation & Tools for Transformation - online ',
+    { type: 7, venueName: 8, address: 9, latLng: 10 },
+    '{"@type":"Event","eventAttendanceMode":"https://schema.org/OfflineEventAttendanceMode","location":{"@type":"Place","name":"The Conservatorium of Intuitive Music","address":{"@type":"PostalAddress","streetAddress":"8 Lindsay Rd","addressLocality":"Wangara","addressRegion":"WA"}},"startDate":"2026-12-01T18:00:00+08:00","endDate":"2026-12-01T19:00:00+08:00"}',
+    { startDate: ['Date', '2026-12-01T10:00:00.000Z'], endDate: ['Date', '2026-12-01T11:00:00.000Z'] },
+    'address',
+    'The Conservatorium of Intuitive Music',
+    '8 Lindsay Rd, Wangara WA 6065',
+    '-31.7929207, 115.8247918',
+  ]
+  const wrap = (data: unknown[]) => JSON.stringify({ type: 'data', nodes: [{ type: 'data', data }] })
+  const listings = humanitixListingsFromJson(wrap(pool))
+  assert.equal(listings.length, 1)
+  assert.equal(listings[0].title, 'The Healing Sanctuary: Meditation & Tools for Transformation - online')
+  assert.equal(listings[0].isOnline, true)
+  // The same page without the marker keeps its venue verdict.
+  const unmarked = [...pool]
+  unmarked[3] = 'The Healing Sanctuary: Meditation & Tools for Transformation'
+  const sibling = humanitixListingsFromJson(wrap(unmarked))
+  assert.equal(sibling.length, 1)
+  assert.equal(sibling[0].isOnline, false)
+})
+
 test('a physical Humanitix event page is not flagged online', () => {
   const body = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/humanitix-beef-data.json'), 'utf8')
   const listings = humanitixListingsFromJson(body)
