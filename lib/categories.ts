@@ -281,15 +281,21 @@ type ListingPlace = {
   venueAddress?: string | null
   suburb?: string | null
   city?: string | null
+  isOnline?: boolean | null
 }
 
 /** Category, suburb and venue as they should be shown and filtered. Idempotent. */
 export function presentListing<T extends ListingPlace>(ev: T): T {
   const city = ev.city ?? ''
   const refined = refineStoredCategory({ title: ev.title, description: ev.description, category: ev.category, subTags: ev.subTags })
-  const suburb = reconcileSuburb(ev.suburb, ev.venueName ?? '', ev.venueAddress, city)
-  const venueName = tidyVenueName(ev.venueName, ev.venueAddress, city)
-  return { ...ev, ...(refined ?? {}), suburb, venueName }
+  // An online listing is attended online, wherever its record's venue
+  // happens to be: show the Online label the codebase already uses for
+  // online venues, and drop the physical address beside it.
+  const venueIn = ev.isOnline ? 'Online' : ev.venueName
+  const addressIn = ev.isOnline ? null : ev.venueAddress
+  const suburb = reconcileSuburb(ev.suburb, venueIn ?? '', addressIn, city)
+  const venueName = tidyVenueName(venueIn, addressIn, city)
+  return { ...ev, ...(refined ?? {}), suburb, venueName, ...(ev.isOnline ? { venueAddress: null } : {}) }
 }
 
 export function checkLGBTI(title: string, description: string, genres: string[] = []): boolean {

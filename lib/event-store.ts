@@ -78,6 +78,8 @@ export interface RawEvent {
   organiserUrl?: string | null
   /** Stable id from the source. Different ids from the same source are different sessions. */
   externalId?: string | null
+  /** The source states the event is attended online. Null/absent: no evidence either way. */
+  isOnline?: boolean | null
 }
 
 export function makeDedupeHash(title: string, date: string, venue: string): string {
@@ -208,13 +210,14 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
     ...(ev.accessibilityInfo ? { accessibilityInfo: cleanText(ev.accessibilityInfo, 1000) } : {}),
     ...(ev.ageRestriction ? { ageRestriction: cleanText(ev.ageRestriction, 120) } : {}),
     ...(ev.organiserName ? { organiserName: cleanText(ev.organiserName, 160) } : {}),
+    ...(ev.isOnline != null ? { isOnline: ev.isOnline } : {}),
   }
 
   const eventSelect = {
     id: true, dedupeHash: true, source: true, sources: true, imageUrl: true, imageAssetId: true, imageLocked: true,
     organiserEditedAt: true, communityKey: true, latitude: true, longitude: true, title: true, venueName: true,
     venueAddress: true, suburb: true, city: true, date: true, status: true, statusSource: true, time: true, endTime: true, endDate: true,
-    category: true, subTags: true, isLGBTI: true, seriesKey: true,
+    category: true, subTags: true, isLGBTI: true, isOnline: true, seriesKey: true,
     price: true, priceMin: true, priceMax: true, isFree: true, feesIncluded: true, description: true, lastVerifiedAt: true,
     ticketUrl: true, sourceUrl: true, organiserUrl: true, organiserName: true,
     galleryUrls: true, accessibilityInfo: true, ageRestriction: true,
@@ -288,7 +291,13 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
       url: storedLinks.sourceUrl || storedLinks.ticketUrl || storedLinks.organiserUrl,
     }).catch(() => null)
     if (filled) {
-      pin = { lat: filled.lat, lng: filled.lng }
+      if (filled.lat != null && filled.lng != null) pin = { lat: filled.lat, lng: filled.lng }
+      // The listing page's own attendance verdict, when the feed gave
+      // none: persist it, so display can prefer "Online" over the
+      // physical venue an online listing happens to carry.
+      if (ev.isOnline == null && (filled.attendance === 'online' || filled.attendance === 'place')) {
+        Object.assign(data, { isOnline: filled.attendance === 'online' })
+      }
       if (filled.venueAddress) {
         venueAddress = cleanText(filled.venueAddress, 500)
         venueName = tidyVenueName(filled.venueName, venueAddress, city)

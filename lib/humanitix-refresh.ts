@@ -48,6 +48,7 @@ export type HumanitixListing = {
   passed: boolean
   listed: boolean
   status: 'CANCELLED' | 'POSTPONED' | 'SCHEDULED'
+  isOnline: boolean
 }
 
 export function addDaysYmd(ymd: string, days: number): string {
@@ -438,6 +439,18 @@ function startsOf(event: Record<string, unknown>, schema: Record<string, unknown
   return pairs
 }
 
+/** Online attendance as the payload states it: the location's own type, the schema's eventAttendanceMode (online only -- a mixed or offline mode is a place), or a VirtualLocation. Mirrors the verdicts lib/listing-venue.ts reaches from the rendered page. */
+export function humanitixIsOnline(location: Record<string, unknown>, schema: Record<string, unknown> | null): boolean {
+  if (text(location.type)?.toLowerCase() === 'online') return true
+  if (!schema) return false
+  const mode = schema.eventAttendanceMode
+  const joined = (Array.isArray(mode) ? mode : [mode]).map((m) => text(m) ?? '').join(' ')
+  if (/OnlineEventAttendanceMode/i.test(joined) && !/OfflineEventAttendanceMode|MixedEventAttendanceMode/i.test(joined)) return true
+  const loc = schema.location
+  if (loc && typeof loc === 'object' && /VirtualLocation/i.test(text((loc as { '@type'?: unknown })['@type']) ?? '')) return true
+  return false
+}
+
 /** Listings on one event payload. Empty when the page is not an event. */
 export function humanitixListingsFromPayload(payload: unknown): HumanitixListing[] {
   const root = eventRoot(payload)
@@ -484,6 +497,7 @@ export function humanitixListingsFromPayload(payload: unknown): HumanitixListing
     passed: event.eventHasPassed === true,
     listed: event.published !== false && event.public !== false && event.showDraft !== true,
     status: statusOf(schema),
+    isOnline: humanitixIsOnline(location, schema),
   }
   return starts.map((pair) => ({ ...shared, start: pair.start, end: pair.end }))
 }

@@ -67,6 +67,7 @@ interface EventRow {
   organiserEditedAt: Date | null
   communityKey: string | null
   venueId: string | null
+  isOnline: boolean
 }
 
 export function listingUrlOf(row: { sourceUrl?: string | null; ticketUrl?: string | null; organiserUrl?: string | null }): string | null {
@@ -97,7 +98,7 @@ export async function enrichMissingPin(input: {
   address: string | null
   url: string | null
   allowFetch: boolean
-}): Promise<{ venueName: string; venueAddress: string | null; lat: number; lng: number } | null> {
+}): Promise<{ venueName: string; venueAddress: string | null; lat: number | null; lng: number | null; attendance: ExtractedVenue['attendance'] | null } | null> {
   if (yieldIfBudget('venue coordinates')) return null
   let extracted: ExtractedVenue | null = null
   const url = usableUrl(input.url)
@@ -115,8 +116,14 @@ export async function enrichMissingPin(input: {
   const address = isStreetAddress(merged.venueAddress) ? merged.venueAddress : null
   const pagePin = extracted?.lat != null && extracted.lng != null ? { lat: extracted.lat, lng: extracted.lng } : null
   const pin = await resolvePin(input.city, address, pagePin, input.address, 'ingest')
-  if (!pin) return null
-  return { venueName: merged.venueName, venueAddress: address ?? input.address, lat: pin.lat, lng: pin.lng }
+  if (!pin) {
+    // An online listing has no pin to find -- that is the answer, not
+    // a failure. Report the attendance so the caller can persist it
+    // instead of treating the record as a place.
+    if (extracted?.attendance === 'online') return { venueName: merged.venueName, venueAddress: null, lat: null, lng: null, attendance: 'online' }
+    return null
+  }
+  return { venueName: merged.venueName, venueAddress: address ?? input.address, lat: pin.lat, lng: pin.lng, attendance: extracted?.attendance ?? null }
 }
 
 /**
@@ -143,7 +150,7 @@ export async function recoverMissingVenueCoordinates(opts: { limit?: number; ext
     select: {
       id: true, title: true, city: true, venueName: true, venueAddress: true, suburb: true,
       latitude: true, longitude: true, sourceUrl: true, ticketUrl: true, organiserUrl: true,
-      organiserEditedAt: true, communityKey: true, venueId: true,
+      organiserEditedAt: true, communityKey: true, venueId: true, isOnline: true,
     },
   })
   const byId = new Map(events.map((row) => [row.id, row]))
@@ -194,6 +201,9 @@ async function settleOne(ev: EventRow, pageCache: Map<string, ExtractedVenue | '
   const locked = !!ev.organiserEditedAt
   const url = listingUrlOf(ev)
   if (!needsVenueLookup(ev) && isStreetAddress(ev.venueAddress) && ev.latitude != null && ev.longitude != null && !noteNotVenue(ev.venueName)) {
+    // A street address with a fitting pin is a place, whatever an
+    // earlier pass concluded: clear a stale online flag.
+    if (ev.isOnline) await prisma.event.update({ where: { id: ev.id }, data: { isOnline: false } })
     return { kind: 'fixed', patch: { venueName: ev.venueName, venueAddress: ev.venueAddress, latitude: ev.latitude, longitude: ev.longitude } }
   }
   if (locked) return settleLocked(ev)
@@ -233,13 +243,19 @@ async function settleOne(ev: EventRow, pageCache: Map<string, ExtractedVenue | '
     pin,
   })
   if (kind !== 'fixed' || !pin) {
-    if (kind === 'online' && ev.latitude != null && ev.longitude != null && (isOnlineSentinel(ev.latitude, ev.longitude) || !pinFitsCity(ev.latitude, ev.longitude, ev.city, ev.venueAddress, ev.suburb))) {
+    if (kind === 'online') {
+      // Persist the verdict on the record: display prefers "Online"
+      // for flagged events, so the physical venue an online listing
+      // carries stops following it onto cards and pages. The stored
+      // pin is cleared only when it cannot be the venue's anyway
+      // (the online sentinel, or a pin outside the filed city).
       await prisma.event.update({
         where: { id: ev.id },
         data: {
-          latitude: null,
-          longitude: null,
-          ...(ev.venueName === 'TBA' ? { venueName: 'Online' } : {}),
+          isOnline: true,
+          ...(ev.latitude != null && ev.longitude != null && (isOnlineSentinel(ev.latitude, ev.longitude) || !pinFitsCity(ev.latitude, ev.longitude, ev.city, ev.venueAddress, ev.suburb))
+            ? { latitude: null, longitude: null, ...(ev.venueName === 'TBA' ? { venueName: 'Online' } : {}) }
+            : {}),
         },
       })
     }
@@ -255,6 +271,7 @@ async function settleOne(ev: EventRow, pageCache: Map<string, ExtractedVenue | '
       where: { id: ev.id },
       data: {
         venueName,
+        isOnline: extracted?.attendance === 'online',
         ...(address ? { venueAddress: address } : {}),
         suburb,
         latitude: pin.lat,

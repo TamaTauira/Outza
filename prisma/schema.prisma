@@ -18,6 +18,8 @@ model Event {
   endTime     String?
   venueName   String
   venueAddress String?
+  /// True when the source states the event is attended online; display prefers the "Online" label over any physical venue the record also carries.
+  isOnline    Boolean  @default(false)
   suburb      String?
   category    String   @default("Community")
   subTags     String[] @default([])
