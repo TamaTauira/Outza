@@ -23,7 +23,7 @@ async function list(userId: string) {
           id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true,
           venueName: true, venueAddress: true, suburb: true, city: true, category: true, subTags: true, isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true,
           imageUrl: true, latitude: true, longitude: true,
-          ticketUrl: true, organiserUrl: true, source: true, status: true, statusSource: true, lastVerifiedAt: true, duplicateOfId: true,
+          ticketUrl: true, organiserUrl: true, source: true, status: true, statusSource: true, lastVerifiedAt: true, duplicateOfId: true, seriesKey: true,
           communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
           hidden: true, moderationStatus: true,
         },

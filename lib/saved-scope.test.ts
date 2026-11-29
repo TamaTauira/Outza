@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { keepDeviceLocalSaves, savedStorageKey, savesToUpload, visibleSavedCount } from './saved-scope'
+import { isSavedEvent, keepDeviceLocalSaves, saveRemovalRows, savedStorageKey, savesToUpload, visibleSavedCount } from './saved-scope'
 
 test('saved favourites are empty when signed out and are not shared between accounts', () => {
   assert.equal(savedStorageKey(null), null)
@@ -26,4 +26,27 @@ test('a dated local save stays when the account list has only board events', () 
   const device = [{ id: 'evt-1' }, { id: 'local-abc-2026-11-28' }, { id: 'not-a-local' }]
   assert.deepEqual(keepDeviceLocalSaves(server, device).map((row) => row.id), ['evt-1', 'local-abc-2026-11-28'])
   assert.deepEqual(keepDeviceLocalSaves([{ id: 'local-abc-2026-11-28' }], device).map((row) => row.id), ['local-abc-2026-11-28'])
+})
+
+test('a saved occurrence stands for its whole series', () => {
+  const list = [
+    { id: 'evt-dec-7', seriesKey: 'series-comedy' },
+    { id: 'evt-other', seriesKey: 'series-other' },
+    { id: 'local-abc-2026-12-07' },
+  ]
+  // The saved date itself, and any other date of the same series, read as saved.
+  assert.equal(isSavedEvent(list, 'evt-dec-7'), true)
+  assert.equal(isSavedEvent(list, 'evt-dec-14', 'series-comedy'), true)
+  // A different series, an unknown key, and a per-date local save do not leak.
+  assert.equal(isSavedEvent(list, 'evt-dec-14', 'series-unknown'), false)
+  assert.equal(isSavedEvent(list, 'evt-dec-14', null), false)
+  assert.equal(isSavedEvent(list, 'evt-dec-14'), false)
+  assert.equal(isSavedEvent(list, 'local-abc-2026-12-14'), false)
+
+  // Toggling the saved date removes just it; toggling another date of the
+  // series removes the saved occurrence; an unsaved event removes nothing.
+  assert.deepEqual(saveRemovalRows(list, { id: 'evt-dec-7', seriesKey: 'series-comedy' }).map((r) => r.id), ['evt-dec-7'])
+  assert.deepEqual(saveRemovalRows(list, { id: 'evt-dec-14', seriesKey: 'series-comedy' }).map((r) => r.id), ['evt-dec-7'])
+  assert.deepEqual(saveRemovalRows(list, { id: 'evt-new', seriesKey: 'series-new' }), [])
+  assert.deepEqual(saveRemovalRows(list, { id: 'evt-new' }), [])
 })

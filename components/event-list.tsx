@@ -642,7 +642,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
   const showRows = (rows: { ev: BoardEvent; status?: Status; showDate?: string }[]) => {
     if (layout !== 'board') {
       return rows.map(({ ev, status, showDate }) => (
-        <BoardRow key={ev.id} ev={ev} status={status ?? getStatus(ev, day ?? String(ev.date).slice(0, 10), today, nowMinutes)} saved={isSaved(ev.id)} onToggleSave={toggle} showDate={showDate} trackSearch={!!searchQuery} active={activeId === ev.id} />
+        <BoardRow key={ev.id} ev={ev} status={status ?? getStatus(ev, day ?? String(ev.date).slice(0, 10), today, nowMinutes)} saved={isSaved(ev.id, ev.seriesKey)} onToggleSave={toggle} showDate={showDate} trackSearch={!!searchQuery} active={activeId === ev.id} />
       ))
     }
     return (
@@ -678,7 +678,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
               icon={Icon}
               actions={(
                 <>
-                  <SaveButton saved={isSaved(ev.id)} onClick={() => toggle(ev)} label={isSaved(ev.id) ? 'Remove from saved' : 'Save event'} className={cn('relative z-20 rounded-md bg-transparent p-0', isSaved(ev.id) ? 'text-primary' : 'text-muted-foreground')} />
+                  <SaveButton saved={isSaved(ev.id, ev.seriesKey)} onClick={() => toggle(ev)} label={isSaved(ev.id, ev.seriesKey) ? 'Remove from saved' : 'Save event'} className={cn('relative z-20 rounded-md bg-transparent p-0', isSaved(ev.id, ev.seriesKey) ? 'text-primary' : 'text-muted-foreground')} />
                   <ItineraryButton lineup event={ev} className="relative z-20 grid h-11 w-11 place-items-center rounded-md p-0" />
                 </>
               )}

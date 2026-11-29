@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { isPastEvent } from '@/lib/seo'
-import { LEGACY_REMOVED_KEY, LEGACY_SAVED_KEY, keepDeviceLocalSaves, pendingStorageKey, savedStorageKey, savesToUpload } from '@/lib/saved-scope'
+import { LEGACY_REMOVED_KEY, LEGACY_SAVED_KEY, isSavedEvent, keepDeviceLocalSaves, pendingStorageKey, saveRemovalRows, savedStorageKey, savesToUpload } from '@/lib/saved-scope'
 import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
 
 export interface SavedEvent {
@@ -36,6 +36,8 @@ export interface SavedEvent {
   latitude?: number | null
   longitude?: number | null
   promoTier?: string | null
+  /** Ingest's series key (same title, venue and city). One saved occurrence stands for the whole run of a recurring event. */
+  seriesKey?: string | null
   /** Paid placement. The row stays in time order; the label is the only change. */
   sponsored?: boolean
   friendsGoing?: string[]
@@ -199,7 +201,7 @@ export function useSaved() {
     }
   }, [userId])
 
-  const isSaved = useCallback((id: string) => saved.some((s) => s.id === id), [saved])
+  const isSaved = useCallback((id: string, seriesKey?: string | null) => isSavedEvent(saved, id, seriesKey), [saved])
 
   const toggle = useCallback((ev: SavedEvent, surface?: string) => {
     if (status === 'loading') {
@@ -213,7 +215,11 @@ export function useSaved() {
       return
     }
     const list = readFor(userId)
-    const exists = list.some((s) => s.id === ev.id)
+    // Saving is per occurrence, but a recurring series reads as one: when any
+    // occurrence of this event's series is already saved, this toggle takes
+    // the series back out instead of stacking another date (E2E-14).
+    const removalRows = saveRemovalRows(list, ev)
+    const exists = removalRows.length > 0
     const snapshot: SavedEvent = {
       id: ev.id, title: ev.title, description: ev.description, date: ev.date, endDate: ev.endDate,
       time: ev.time, endTime: ev.endTime, venueName: ev.venueName, suburb: ev.suburb, category: ev.category,
@@ -232,18 +238,41 @@ export function useSaved() {
       ...(ev.verified ? { verified: true } : {}),
       ...(ev.lastVerifiedAt ? { lastVerifiedAt: ev.lastVerifiedAt } : {}),
       ...(ev.organiserUrl ? { organiserUrl: ev.organiserUrl } : {}),
+      ...(ev.seriesKey ? { seriesKey: ev.seriesKey } : {}),
     }
-    writeFor(userId, exists ? list.filter((s) => s.id !== ev.id) : [...list, snapshot])
-    void pushToAccount(userId, ev.id, !exists, snapshot, surface).then((result) => {
-      if (result === 'offline') {
+    writeFor(userId, exists ? list.filter((s) => !removalRows.some((r) => r.id === s.id)) : [...list, snapshot])
+    if (!exists) {
+      void pushToAccount(userId, ev.id, true, snapshot, surface).then((result) => {
+        if (result === 'offline') {
+          toast('Saved on this device. It will sync when you are back online.')
+          return
+        }
+        if (result !== 'rejected') return
+        const now = readFor(userId)
+        writeFor(userId, now.filter((s) => s.id !== ev.id))
+        toast.error('Could not save that')
+      })
+      return
+    }
+    // One removal can span several saved occurrences of a series; each is its
+    // own account row, so each is pushed and, if refused, put back.
+    void (async () => {
+      let offline = false
+      const rejected: SavedEvent[] = []
+      for (const row of removalRows) {
+        const result = await pushToAccount(userId, row.id, false, row, surface)
+        if (result === 'offline') offline = true
+        if (result === 'rejected') rejected.push(row)
+      }
+      if (offline) {
         toast('Saved on this device. It will sync when you are back online.')
         return
       }
-      if (result !== 'rejected') return
+      if (!rejected.length) return
       const now = readFor(userId)
-      writeFor(userId, exists ? (now.some((s) => s.id === ev.id) ? now : [...now, snapshot]) : now.filter((s) => s.id !== ev.id))
-      toast.error(exists ? 'Could not update saved' : 'Could not save that')
-    })
+      writeFor(userId, [...now, ...rejected.filter((r) => !now.some((s) => s.id === r.id))])
+      toast.error('Could not update saved')
+    })()
   }, [userId, status, router])
 
   return { saved, isSaved, toggle, signedIn: !!userId }

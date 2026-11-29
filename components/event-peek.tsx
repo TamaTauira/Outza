@@ -65,6 +65,7 @@ type PeekEvent = {
   organiserUrl?: string | null
   source?: string | null
   communityKey?: string | null
+  seriesKey?: string | null
   quality?: { price?: { range?: string | null; fees?: string | null; freeNote?: string | null } | null } | null
 }
 
@@ -76,7 +77,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
   const closing = useRef(false)
   const path = fullHref || eventPath(event)
   const { isSaved, toggle, signedIn } = useSaved()
-  const saved = isSaved(event.id)
+  const saved = isSaved(event.id, event.seriesKey)
   const savedEvent: SavedEvent = {
     id: event.id,
     title: event.title,
@@ -100,6 +101,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
     city: event.city ?? undefined,
     latitude: event.latitude,
     longitude: event.longitude,
+    seriesKey: event.seriesKey ?? null,
   }
 
   const fallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
