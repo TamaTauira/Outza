@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { boardCityForPlace } from '@/lib/cities'
@@ -84,10 +83,14 @@ export function FollowedVenues() {
           const href = board ? `/?city=${encodeURIComponent(board)}&q=${encodeURIComponent(venue.venueName)}` : `/?q=${encodeURIComponent(venue.venueName)}`
           return (
             <li key={venue.venueKey} className="flex items-center justify-between gap-3 rounded-card border border-border bg-card px-4 py-3 text-sm">
-              <Link href={href} className="min-w-0 hover:text-primary">
+              {/* A plain anchor, not a client Link: the board ingests
+                  ?city=/?q= on document load, and an in-app navigation
+                  that restores the board does not re-run that ingestion —
+                  the venue search would silently never apply. */}
+              <a href={href} className="min-w-0 hover:text-primary">
                 <span className="block truncate font-medium">{venue.venueName}</span>
                 {venue.city && <span className="block text-muted-foreground">{venue.city}</span>}
-              </Link>
+              </a>
               <button type="button" onClick={() => { void unfollow(venue) }} className="shrink-0 rounded-full border border-border px-3 py-1 text-sm hover:bg-muted">Unfollow</button>
             </li>
           )
