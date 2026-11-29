@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { BadgeCheck, BarChart3, Brain, CalendarPlus, Download, Eye, FileText, LineChart, Loader2, Lock, Mail, Megaphone, MousePointerClick, Pencil, Receipt, Rocket, Search, Share2, Sparkles, Store, Trash2, Users, Wallet } from 'lucide-react'
 import { REFERRAL_LABELS, REFERRAL_SOURCES } from '@/lib/referral-labels'
 import { auToIso } from '@/lib/au-date'
-import { applyListingField, listingPayloadPrice } from '@/lib/promoter-listing'
+import { applyListingField, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
 import { PROMOTER_NAV_EVENT, promoterTabHref } from '@/lib/promoter-nav'
 import { PRO_PLAN, TIER_KEYS, formatAud, isDuration, productName, tierDef, type Duration } from '@/lib/tiers'
 import { PAYMENTS_COPY } from '@/lib/payments-mode'
@@ -24,6 +24,7 @@ import { AudienceCard } from './audience-card'
 import { IntelTab } from './intel-tab'
 import { BoostStudio } from './boost-studio'
 import { OrganiserPlans } from './organiser-plans'
+import { TimeField } from './time-field'
 import { InsightsPanel } from './insights-panel'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 import { ClaimListingForm } from '@/components/claim-form'
@@ -551,11 +552,15 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     const endDate = form.endDate.trim() ? auToIso(form.endDate) : ''
     if (!date) { toast.error('Enter the start date as dd/mm/yyyy'); return }
     if (form.endDate.trim() && !endDate) { toast.error('Enter the end date as dd/mm/yyyy'); return }
-    const timeError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: form.time, endTime: form.endTime })
+    const startTime = form.time.trim() ? parseTimeText(form.time) : null
+    if (form.time.trim() && !startTime) { toast.error('Enter the start time as 7:30 pm'); return }
+    const finishTime = form.endTime.trim() ? parseTimeText(form.endTime) : null
+    if (form.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
+    const timeError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
     if (timeError) { toast.error(timeError); return }
     setCreating(true)
     try {
-      const res = await fetch('/api/promoter/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, date, endDate: endDate || '', price: listingPayloadPrice(form.isFree, form.price), subTags: form.subTag ? [form.subTag] : [], publish }) })
+      const res = await fetch('/api/promoter/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(form.isFree, form.price), subTags: form.subTag ? [form.subTag] : [], publish }) })
       const d = await res.json().catch(() => ({}))
       if (res.ok) {
         toast.success(publish ? 'Published. It’s on the public board.' : 'Draft saved. It stays off the public board until you publish it.')
@@ -565,6 +570,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     } finally { setCreating(false) }
   }
   const subTags = CATEGORIES.find((c) => c.name === form.category)?.subTags ?? []
+  const finishError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: parseTimeText(form.time) ?? '', endTime: parseTimeText(form.endTime) ?? '' })
+  const startInvalid = form.time.trim() !== '' && parseTimeText(form.time) === null
+  const finishInvalid = form.endTime.trim() !== '' && parseTimeText(form.endTime) === null
   const pendingClaims = claims.filter((c) => c.status === 'PENDING')
   const owned = new Set(events.map((e) => e.id))
 
@@ -688,9 +696,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           <form onSubmit={create} className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm font-medium sm:col-span-2">Title<input required value={form.title} onChange={set('title')} placeholder="Harbour nights" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium">Start date<input required inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={form.date} onChange={set('date')} className={`${field} mt-1 font-normal`} /></label>
-            <label className="block text-sm font-medium">Start time<input type="time" value={form.time} onChange={set('time')} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
+            <label className="block text-sm font-medium">Start time<TimeField value={form.time} onChange={(v) => setForm((f) => applyListingField(f, 'time', v))} invalid={startInvalid} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
             <label className="block text-sm font-medium">End date<input inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={form.endDate} onChange={set('endDate')} className={`${field} mt-1 font-normal`} /></label>
-            <label className="block text-sm font-medium">Finish time<input type="time" value={form.endTime} onChange={set('endTime')} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
+            <label className="block text-sm font-medium">Finish time<TimeField value={form.endTime} onChange={(v) => setForm((f) => applyListingField(f, 'endTime', v))} invalid={finishInvalid || !!finishError} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
             <label className="block text-sm font-medium">Venue<input required value={form.venueName} onChange={set('venueName')} placeholder="Venue name" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium">City<select value={form.city} onChange={set('city')} className={`${field} mt-1 font-normal`}>{CITIES.map((c) => <option key={c.name} value={c.name}>{boardDisplayName(c.name)}</option>)}</select></label>
             <label className="block text-sm font-medium sm:col-span-2">Address<input value={form.venueAddress} onChange={set('venueAddress')} placeholder="Street, suburb, postcode" className={`${field} mt-1 font-normal`} /></label>
@@ -715,7 +723,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
               </div>
             </details>
             <p className="sm:col-span-2 text-xs text-muted-foreground">Include the suburb and postcode in the address so the map pin and Intelligence use that suburb, not the city centre. On the same day, the finish time has to be later than the start.</p>
-            {finishTimeError({ startDate: form.date, endDate: form.endDate, time: form.time, endTime: form.endTime }) && <p className="sm:col-span-2 text-sm text-destructive" role="alert">{finishTimeError({ startDate: form.date, endDate: form.endDate, time: form.time, endTime: form.endTime })}</p>}
+            {finishError && <p className="sm:col-span-2 text-sm text-destructive" role="alert">{finishError}</p>}
             <div className="sm:col-span-2 flex flex-wrap gap-2">
               <button type="submit" value="draft" disabled={creating} className="h-10 rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60">{creating ? 'Saving…' : 'Save draft'}</button>
               <button type="submit" value="publish" disabled={creating} className="h-10 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{creating ? 'Saving…' : 'Publish'}</button>
