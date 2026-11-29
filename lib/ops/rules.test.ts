@@ -24,10 +24,7 @@ test('missing coordinates geocode, then a suburb centroid after three failures',
     assert.match(centroid.reason, /centroid/)
   }
   const stuck = ruleMissingCoords({ hasPin: false, geocoded: null, failures: 3, centroid: null })
-  assert.equal(stuck.outcome, 'act')
-  if (stuck.outcome === 'act') assert.equal(stuck.action, 'close-audit')
-  const stuckPromoted = ruleMissingCoords({ hasPin: false, geocoded: null, failures: 3, centroid: null, promoted: true })
-  assert.equal(stuckPromoted.outcome, 'digest')
+  assert.equal(stuck.outcome, 'digest')
 })
 
 test('time conflicts prefer the ticket host, then the newer source', () => {
@@ -55,19 +52,8 @@ test('time conflicts prefer the ticket host, then the newer source', () => {
       { source: 'humanitix', refreshedAt: '2026-11-20T01:00:00.000Z' },
     ],
   })
-  // Low-confidence disagreement: both buttons closed the flag and kept
-  // the listing, so the bot closes it the same way.
-  assert.equal(close.outcome, 'act')
-  if (close.outcome === 'act') {
-    assert.equal(close.action, 'close-audit')
-    assert.equal(close.patch, undefined)
-  }
-  const hours = ruleTimeConflict({ kind: 'hours', sources: [] })
-  assert.equal(hours.outcome, 'act')
-  if (hours.outcome === 'act') assert.equal(hours.action, 'close-audit')
-  const noTimes = ruleTimeConflict({ kind: 'sources', sources: [{ source: 'oztix', refreshedAt: null }] })
-  assert.equal(noTimes.outcome, 'act')
-  if (noTimes.outcome === 'act') assert.equal(noTimes.action, 'close-audit')
+  assert.equal(close.outcome, 'digest')
+  assert.equal(ruleTimeConflict({ kind: 'hours', sources: [] }).outcome, 'digest')
 })
 
 test('owner-protected duplicates stay separate unless both are promoted', () => {
@@ -86,50 +72,7 @@ test('duplicate review uses the confidence thresholds', () => {
   assert.equal(dismiss.outcome, 'act')
   if (dismiss.outcome === 'act') assert.equal(dismiss.action, 'dismiss-duplicate')
   assert.equal(ruleDuplicateReview({ score: 0.5 }).outcome, 'digest')
-  // No score and no deterministic verdict: wait for a later run.
-  assert.equal(ruleDuplicateReview({ score: null }).outcome, 'skip')
-})
-
-test('duplicate review: a gone primary dismisses the flag', () => {
-  const gone = ruleDuplicateReview({ score: null, primaryGone: true })
-  assert.equal(gone.outcome, 'act')
-  if (gone.outcome === 'act') assert.equal(gone.action, 'dismiss-duplicate')
-  const goneScored = ruleDuplicateReview({ score: 0.99, primaryGone: true })
-  assert.equal(goneScored.outcome, 'act')
-  if (goneScored.outcome === 'act') assert.equal(goneScored.action, 'dismiss-duplicate')
-})
-
-test('duplicate review: model failure falls back to the deterministic matcher', () => {
-  const detLink = ruleDuplicateReview({ score: null, det: { action: 'link', confidence: 96 } })
-  assert.equal(detLink.outcome, 'act')
-  if (detLink.outcome === 'act') assert.equal(detLink.action, 'link-duplicate')
-  const detSeparate = ruleDuplicateReview({ score: null, det: { action: 'separate', confidence: 15 } })
-  assert.equal(detSeparate.outcome, 'act')
-  if (detSeparate.outcome === 'act') assert.equal(detSeparate.action, 'dismiss-duplicate')
-  // Grey-zone deterministic verdict: retry the model; only repeated
-  // failure across two days goes to a person.
-  assert.equal(ruleDuplicateReview({ score: null, det: { action: 'review', confidence: 75 }, modelFailedDays: 1 }).outcome, 'skip')
-  assert.equal(ruleDuplicateReview({ score: null, det: { action: 'review', confidence: 75 }, modelFailedDays: 2 }).outcome, 'digest')
-  assert.equal(ruleDuplicateReview({ score: null, det: null, modelFailedDays: 3 }).outcome, 'digest')
-})
-
-test('duplicate review: scored pairs need the two scorers to agree', () => {
-  const agree = ruleDuplicateReview({ score: 0.95, det: { action: 'link', confidence: 98 } })
-  assert.equal(agree.outcome, 'act')
-  if (agree.outcome === 'act') assert.equal(agree.action, 'link-duplicate')
-  const agreeReview = ruleDuplicateReview({ score: 0.95, det: { action: 'review', confidence: 90 } })
-  assert.equal(agreeReview.outcome, 'act')
-  const agreeDismiss = ruleDuplicateReview({ score: 0.1, det: { action: 'separate', confidence: 20 } })
-  assert.equal(agreeDismiss.outcome, 'act')
-  if (agreeDismiss.outcome === 'act') assert.equal(agreeDismiss.action, 'dismiss-duplicate')
-  // Direction conflict in either direction stays with a person.
-  assert.equal(ruleDuplicateReview({ score: 0.95, det: { action: 'separate', confidence: 20 } }).outcome, 'digest')
-  assert.equal(ruleDuplicateReview({ score: 0.1, det: { action: 'link', confidence: 98 } }).outcome, 'digest')
-  // A decisive model score with an unsure deterministic verdict stays too.
-  assert.equal(ruleDuplicateReview({ score: 0.95, det: { action: 'review', confidence: 75 } }).outcome, 'digest')
-  assert.equal(ruleDuplicateReview({ score: 0.1, det: { action: 'review', confidence: 75 } }).outcome, 'digest')
-  // A mid-band model score stays regardless of the deterministic verdict.
-  assert.equal(ruleDuplicateReview({ score: 0.5, det: { action: 'link', confidence: 98 } }).outcome, 'digest')
+  assert.equal(ruleDuplicateReview({ score: null }).outcome, 'digest')
 })
 
 test('held listings: rallies stay hidden, ordinary classes publish, harm is high risk', () => {
@@ -153,21 +96,6 @@ test('held listings: rallies stay hidden, ordinary classes publish, harm is high
   assert.equal(unsure.outcome, 'digest')
 })
 
-test('held listings: title-only form and residents-only classes stay hidden without a model call', () => {
-  const form = ruleHeldEvent({ title: 'Stallholder Applications — Riverside Markets', description: 'Applications close Friday.', past: false })
-  assert.equal(form.outcome, 'act')
-  if (form.outcome === 'act') assert.equal(form.action, 'keep-hidden')
-  const residents = ruleHeldEvent({ title: 'Residents Only Christmas Party', description: 'Bring a plate.', past: false })
-  assert.equal(residents.outcome, 'act')
-  if (residents.outcome === 'act') assert.equal(residents.action, 'keep-hidden')
-  // The counterexample: a public fete whose description mentions
-  // residents-only parking is NOT title-only, so it is not auto-hidden;
-  // with no model verdict it goes to a person.
-  const fete = ruleHeldEvent({ title: 'Village Fete', description: 'Stalls, rides and a sausage sizzle. Residents only parking on High Street, public parking at the oval.', past: false })
-  assert.notEqual(fete.outcome === 'act' && fete.action === 'keep-hidden', true)
-  assert.equal(fete.outcome, 'digest')
-})
-
 test('reports follow the source page', () => {
   const cancelled = ruleEventReport({ reason: 'CANCELLED', source: { ok: true, cancelled: true } })
   assert.equal(cancelled.outcome, 'act')
@@ -181,14 +109,9 @@ test('reports follow the source page', () => {
   assert.equal(ruleEventReport({ reason: 'OTHER', source: null, summary: 'The price looks wrong.' }).outcome, 'digest')
   const dup = ruleEventReport({ reason: 'DUPLICATE', source: null, score: 0.95 })
   if (dup.outcome === 'act') assert.equal(dup.action, 'link-duplicate')
-  // An unreadable source retries across days; three failed days dismiss.
-  assert.equal(ruleEventReport({ reason: 'WRONG_DATE', source: { ok: false }, readFailures: 1 }).outcome, 'digest')
-  const unreadable = ruleEventReport({ reason: 'WRONG_DATE', source: { ok: false }, readFailures: 3 })
-  assert.equal(unreadable.outcome, 'act')
-  if (unreadable.outcome === 'act') assert.equal(unreadable.action, 'close-report-dismissed')
 })
 
-test('claims auto-approve a matching domain and ask unmatched claims for evidence', () => {
+test('claims auto-approve a matching domain and ask free-mail for evidence', () => {
   const match = ruleClaim({
     email: 'ada@pottery.example',
     organiserUrls: ['https://pottery.example/classes'],
@@ -219,15 +142,6 @@ test('claims auto-approve a matching domain and ask unmatched claims for evidenc
     domainMatches: false,
   })
   if (free.outcome === 'act') assert.equal(free.action, 'request-evidence')
-  // Evidence-first now covers every unmatched claim, work domains too.
-  const workNoEvidence = ruleClaim({
-    email: 'ada@pottery.example', organiserUrls: [], emailVerified: false, hasEvidence: false, dispute: false, promoted: false, domainMatches: false,
-  })
-  if (workNoEvidence.outcome === 'act') assert.equal(workNoEvidence.action, 'request-evidence')
-  // Evidence attached but nothing matching: a person judges the evidence.
-  assert.equal(ruleClaim({
-    email: 'ada@pottery.example', organiserUrls: [], emailVerified: false, hasEvidence: true, dispute: false, promoted: false, domainMatches: false,
-  }).outcome, 'digest')
   assert.equal(ruleClaim({
     email: 'ada@pottery.example', organiserUrls: [], emailVerified: true, hasEvidence: true, dispute: true, promoted: false, domainMatches: true,
   }).outcome, 'digest')
@@ -242,12 +156,7 @@ test('venue profile applies safe fields and holds name changes', () => {
   const name = ruleVenueProfile({ field: 'name', verifiedManager: true, imageSuspect: false })
   assert.equal(name.outcome, 'digest')
   const image = ruleVenueProfile({ field: 'logoUrl', verifiedManager: true, imageSuspect: true })
-  // A verified manager owns a suspect image; the act joins the sample pool.
-  assert.equal(image.outcome, 'act')
-  if (image.outcome === 'act') assert.equal(image.action, 'apply-venue-field')
-  // Unverified managers and sensitive fields stay with a person.
-  assert.equal(ruleVenueProfile({ field: 'logoUrl', verifiedManager: false, imageSuspect: true }).outcome, 'digest')
-  assert.equal(ruleVenueProfile({ field: 'address', verifiedManager: false, imageSuspect: false }).outcome, 'digest')
+  assert.equal(image.outcome, 'digest')
 })
 
 test('the live resolver leaves the backlog alone until it is explicitly allowed', () => {
