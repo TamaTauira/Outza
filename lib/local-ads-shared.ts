@@ -18,6 +18,36 @@ export const kindLabel = (k: string) => LOCAL_AD_KINDS.find((x) => x.key === k)?
  */
 export const normaliseBlurb = (s: string) => s.trim().replace(/\s+/g, ' ')
 
+/**
+ * The business name as the server measures it: trimmed, with runs of
+ * whitespace collapsed — the same normalisation validateLocalAd applies
+ * before its 2–60 length check, so the form's counter and guard judge
+ * exactly what the server will judge.
+ */
+export const normaliseBusinessName = (s: string) => s.trim().replace(/\s+/g, ' ')
+
+/** The address as the server measures it: trimmed, nothing else. */
+export const normaliseAddress = (s: string) => s.trim()
+
+/**
+ * The website/booking link as the server stores it, before the length
+ * limit is applied: trimmed, https:// assumed when missing, then parsed
+ * and serialised. Null when it does not parse as an http(s) URL with a
+ * dotted host. validateLocalAd refuses a purchase whose serialised form
+ * exceeds LIMITS.url, so the form counts this length — never the raw
+ * text.
+ */
+export function serialiseLocalAdUrl(raw: string): string | null {
+  let s = raw.trim()
+  if (!s) return null
+  if (!/^https?:\/\//i.test(s)) s = `https://${s}`
+  try {
+    const u = new URL(s)
+    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.')) return null
+    return u.toString()
+  } catch { return null }
+}
+
 /** One live recommendation per event. A second purchase is refused so ads cannot stack on the same listing. */
 export const MAX_ADS_PER_EVENT = 1
 export const LIMITS = { businessName: 60, blurb: 160, address: 120, url: 300 }

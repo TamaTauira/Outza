@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { localAdEventBookable, localAdSlotVisibility, normaliseBlurb } from './local-ads-shared'
+import { localAdEventBookable, localAdSlotVisibility, normaliseAddress, normaliseBlurb, normaliseBusinessName, serialiseLocalAdUrl } from './local-ads-shared'
 
 // PRO-21: the "Make a night of it / Put your venue here · $59" slot on event
 // pages rendered only for promoter accounts, so a venue owner browsing on a
@@ -117,4 +117,67 @@ test('normaliseBlurb measures a description the way the server does (PRO-22)', (
   assert.equal(normaliseBlurb('   '), '')
   assert.equal(normaliseBlurb('x'.repeat(161)).length, 161)
   assert.equal(normaliseBlurb('  ' + 'x'.repeat(159) + '  ').length, 159)
+})
+
+test('the other purchase fields are measured the way the server measures them', () => {
+  // Business name: trimmed, whitespace collapsed — the transform
+  // validateLocalAd applies before its 2–60 length check.
+  assert.equal(normaliseBusinessName('  Bella   Trattoria\n'), 'Bella Trattoria')
+  assert.equal(normaliseBusinessName('  ' + 'x'.repeat(59) + '  x'), 'x'.repeat(59) + ' x')
+  // Address: trimmed only — inner spacing is the typist's own.
+  assert.equal(normaliseAddress('  12  Example St, Sydney  '), '12  Example St, Sydney')
+  assert.equal(normaliseAddress('   '), '')
+  // Website link: the serialised URL is what the server stores and what
+  // its length limit judges — scheme assumed, host normalised, and no
+  // truncation here (the limit lives in normaliseUrl, not the measure).
+  assert.equal(serialiseLocalAdUrl('bellatrattoria.com.au/book'), 'https://bellatrattoria.com.au/book')
+  assert.equal(serialiseLocalAdUrl('  https://Example.COM  '), 'https://example.com/')
+  assert.equal(serialiseLocalAdUrl(''), null)
+  assert.equal(serialiseLocalAdUrl('   '), null)
+  assert.equal(serialiseLocalAdUrl('not a url'), null)
+  assert.equal(serialiseLocalAdUrl('https://localhost'), null)
+  assert.equal(serialiseLocalAdUrl('x'.repeat(400) + '.com'), 'https://' + 'x'.repeat(400) + '.com/')
+  // An existing scheme is preserved (http stays http), scheme/host case
+  // is normalised while path case is kept, and port/query/fragment ride
+  // along — all of it counts toward the length the server judges.
+  assert.equal(serialiseLocalAdUrl('http://Example.com/Path'), 'http://example.com/Path')
+  assert.equal(serialiseLocalAdUrl('HTTP://A.B'), 'http://a.b/')
+  assert.equal(serialiseLocalAdUrl('example.com:8080/x?q=1#frag'), 'https://example.com:8080/x?q=1#frag')
+  // Percent-encoding can make the serialised form longer than the typed
+  // text — the case where counting raw input would under-count.
+  assert.equal(serialiseLocalAdUrl('example.com/café'), 'https://example.com/caf%C3%A9')
+})
+
+test('the server refuses over-limit purchase input instead of cutting it', () => {
+  const server = read('./local-ads.ts')
+  // validateLocalAd rejects an over-limit address and an over-limit
+  // serialised URL with the same limits the form counts — parity is
+  // real, not just a client-side fence. (normaliseUrl keeps its slice
+  // as a backstop for the ad-edit route, which has no purchase form.)
+  assert.match(server, /address\.length > LIMITS\.address/)
+  assert.match(server, /urlSerialised\.length > LIMITS\.url/)
+  assert.match(server, /serialised\.slice\(0, LIMITS\.url\)/)
+})
+
+test('the purchase form counts all four fields and caps none of them silently', () => {
+  const form = read('../components/local-recommendations.tsx')
+  // No browser maxLength may come back on any field, in any spelling:
+  // it stopped typing at the limit with no counter and cut pasted text
+  // without a word.
+  assert.doesNotMatch(form, /maxLength=/)
+  // Each field's counter counts the shared normaliser the server uses.
+  assert.match(form, /normaliseBusinessName\(form\.businessName\)\.length/)
+  assert.match(form, /serialiseLocalAdUrl\(form\.url\)/)
+  assert.match(form, /normaliseAddress\(form\.address\)\.length/)
+  // Over-limit is an alert and a disabled submit, never a silent cut —
+  // and anyOver really is the union of the four fields' flags.
+  assert.match(form, /id="local-ad-name-alert"/)
+  assert.match(form, /id="local-ad-url-alert"/)
+  assert.match(form, /id="local-ad-address-alert"/)
+  assert.match(form, /const anyOver = blurbOver \|\| nameOver \|\| nameUnder \|\| urlOver \|\| addressOver/)
+  assert.match(form, /disabled=\{busy \|\| anyOver\}/)
+  // The submit guards judge the same normalised lengths as the server.
+  assert.match(form, /nameLength < 2 \|\| nameLength > LIMITS\.businessName/)
+  assert.match(form, /urlSerialised !== null && urlSerialised\.length > LIMITS\.url/)
+  assert.match(form, /normaliseAddress\(form\.address\)\.length > LIMITS\.address/)
 })
