@@ -56,7 +56,7 @@ export function FilterBar({
         </div>
       </div>
       {children ? (
-        <div className="mt-2 flex gap-2 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="vp-filter-cats mt-2 flex items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {children}
         </div>
       ) : null}

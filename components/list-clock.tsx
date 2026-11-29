@@ -22,7 +22,15 @@ export function listPlaceLine(place: string, endNote?: string | null): string {
  * superscript hanging off the end clock, where it bled into the next column.
  */
 export function NextDayLabel({ className }: { className?: string }) {
-  return <span className={className}>+1 DAY</span>
+  // The final glyph rides in its own span with letter-spacing: 0 (see
+  // .vp-nextday-tail in globals.css): letter-spacing adds space after the
+  // last glyph too, which left the label's ink one tracking step short of
+  // the clocks' shared right edge.
+  return (
+    <span className={className}>
+      +1 DA<span className="vp-nextday-tail">Y</span>
+    </span>
+  )
 }
 
 /**

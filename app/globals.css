@@ -518,6 +518,11 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     line-height: 20px;
     text-align: left;
   }
+  /* List rows only: the am/pm ink right-aligns inside its column, so the
+     start time, the +1 DAY label and the end time all end on the one right
+     edge. Board cards keep the left-aligned span — their superscript +1
+     (.vp-clock-note) is positioned from the span's box, not its ink. */
+  .vp-mrow .vp-clock-ap { text-align: right; }
   .vp-clock-start { color: hsl(var(--foreground)); font-weight: 700; }
   .vp-clock-end { color: hsl(var(--muted-foreground)); font-weight: 400; }
   .vp-clock.is-plain {
@@ -560,6 +565,12 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     color: var(--vp-brand-pink);
     white-space: nowrap;
   }
+  /* The next-day label's final glyph carries no trailing letter-spacing
+     (NextDayLabel in list-clock.tsx splits it out), so the label's ink
+     lands exactly on the clocks' right edge instead of sitting one
+     tracking step (0.09em) inside it. Applies to both label styles:
+     .vp-mrow-nextday above and .vp-time-nextday on the wide stack. */
+  .vp-nextday-tail { letter-spacing: 0; }
 
   .vp-chip {
     display: inline-flex;
@@ -1038,6 +1049,19 @@ a[class*="w-8"],
 a[class*="w-9"] {
   min-width: 44px;
   min-height: 44px;
+}
+
+/* The category rows opt out, like the date picker: every item in them
+   is drawn on a 36px grid (each declares h-9), and inflated to 44px only
+   the items that paint a background show their box — so the pressed
+   category pill towers over the bare-text labels beside it, off the row's
+   rhythm. The chips stay wide targets; the rows keep their designed height
+   and every item centres on the one line. The same chips render in two
+   rows — the board's (see .vp-filter-cats in filter-bar.tsx) and the one
+   over the map (see .vp-map-chips in map-view.tsx) — so both opt out. */
+.vp-filter-cats > button,
+.vp-map-chips > button {
+  min-height: 36px;
 }
 
 /* Frosted header fill. contain: paint clips the blur kernel so it cannot
