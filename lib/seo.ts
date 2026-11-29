@@ -210,7 +210,7 @@ export function textMarksAct(text: string | null | undefined): boolean {
  * Greater Hobart names (Kingston, Sorell, Brighton, Margate) are deliberately absent.
  */
 const OTHER_TOWN: Record<string, RegExp> = {
-  Hobart: /\b(launceston|devonport|burnie|ulverstone|wynyard|scottsdale|george town|queenstown|strahan|smithton|longford|deloraine|st helens|stanley|penguin|latrobe|invermay|mowbray|newnham|kings meadows|trevallyn|summerhill|prospect vale|waverley|ravenswood|huonville|ranelagh|geeveston|cygnet|dover|port huon|new norfolk|oatlands|campbell town|ross|bothwell|orford|triabunna|bicheno|swansea)\b|\b72(?:[4-9]\d|3\d{2})\b|\b71[0-2]\d\b/i,
+  Hobart: /\b(launceston|devonport|burnie|ulverstone|wynyard|scottsdale|george town|queenstown|strahan|smithton|longford|deloraine|st helens|stanley|penguin|latrobe|invermay|mowbray|newnham|kings meadows|trevallyn|summerhill|prospect vale|waverley|ravenswood|youngtown|norwood|newstead|punchbowl|st leonards|mayfield|rocherlea|huonville|ranelagh|geeveston|cygnet|dover|port huon|judbury|glen huon|mountain river|lucaston|crabtree|new norfolk|oatlands|campbell town|ross|bothwell|orford|triabunna|bicheno|swansea)\b|\b72(?:[4-9]\d|3\d{2})\b|\b71[0-2]\d\b/i,
 }
 
 /** True when the venue text names a different town from the page city. Display only. */
