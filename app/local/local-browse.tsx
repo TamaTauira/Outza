@@ -381,7 +381,7 @@ export function LocalBrowse({
         )}
 
         {mode === 'list' && (
-          <div className="mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
+          <div className="vp-local-list-shell mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
             <BoardHeadings />
             {ordered.map(([day, rows]) => {
               const open = !closed[day]

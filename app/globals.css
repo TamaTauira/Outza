@@ -479,6 +479,13 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     overflow: visible;
     z-index: 50;
   }
+  /* Local's list shell clips its rounded corners ([overflow:clip]), which
+     would also clip an open picker at the shell's bottom edge — the same
+     lift applies one level up while a picker inside it is open. The board
+     shell carries no marker class and keeps clipping. */
+  .vp-local-list-shell:has(.vp-row-plan > div) {
+    overflow: visible;
+  }
 
   .vp-mrow-title,
   .vp-mrow-venue,
@@ -556,7 +563,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
      the end time (owner decision, 2026-11-30), 2.5px clear of the digits.
      It inherits the end clock's muted colour through its own token so the
      marker, the digits and the am/pm all read as one grey unit. */
-  .vp-clock-pre {
+  .vp-mrow .vp-clock-pre {
     font-size: 9px;
     font-weight: 700;
     line-height: 0;
@@ -1112,6 +1119,15 @@ a[class*="w-9"] {
 }
 .vp-mrow-actions .vp-row-plan > button:not([aria-pressed="true"]) {
   color: hsl(var(--muted-foreground));
+}
+/* The Plan wrapper takes the same z-20 its sibling buttons wear, so the
+   title link's row-covering ::after can never paint over it, and the button
+   keeps the hover wash its unlayered reset above would otherwise kill. */
+.vp-mrow-actions .vp-row-plan {
+  z-index: 20;
+}
+.vp-mrow-actions .vp-row-plan > button:hover {
+  background: hsl(var(--muted));
 }
 .vp-mrow-actions .vp-row-plan > button > span {
   display: none;
