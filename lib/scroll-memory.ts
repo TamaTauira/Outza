@@ -245,6 +245,10 @@ export function installScrollMemory() {
       if (y !== null && !window.location.hash) restoreTo(y)
     } else {
       historyNav = false
+      // A fresh navigation inherits nothing armed: a restore that timed out
+      // on this page earlier in the visit must not re-arm when the user
+      // later returns to the same URL fresh.
+      if (to !== from) { pendingTarget = null; pendingKey = null }
     }
     return result
   }
@@ -273,8 +277,9 @@ export function installScrollMemory() {
     const result = origReplace.apply(this, args)
     const to = pageKey()
     if (to.split('?')[0] !== from.split('?')[0]) {
+      cancelRestore?.()
       try { sessionStorage.setItem(PREV_PREFIX + to, from) } catch {}
-      if (!pendingReturn) historyNav = false
+      if (!pendingReturn) { pendingTarget = null; pendingKey = null; historyNav = false }
     }
     return result
   }
@@ -287,7 +292,7 @@ export function installScrollMemory() {
     restoreHere()
   })
   window.visualViewport?.addEventListener('resize', () => {
-    if (!restoring || pendingTarget == null) return
+    if (!restoring || pendingTarget == null || pendingKey !== pageKey()) return
     writeY(Math.min(pendingTarget, Math.max(0, scrollingElement().scrollHeight - window.innerHeight)))
   })
 
