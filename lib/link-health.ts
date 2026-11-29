@@ -300,9 +300,9 @@ async function restoreForLiveLink(check: LinkCheckInput, now: Date): Promise<boo
 /** True when the probe failure means "no table / no generated client yet" rather than a real fault. */
 function isNotDeployedError(err: unknown): boolean {
   const code = (err as { code?: unknown })?.code
-  if (code === 'P2021') return true
+  if (code === 'P2021') return true // the table does not exist in the database
   const message = err instanceof Error ? err.message : String(err)
-  return /does not exist|eventLinkHealth is not a function|Cannot read properties of undefined/i.test(message)
+  return /eventLinkHealth is not a function|Cannot read properties of undefined/i.test(message)
 }
 
 const EMPTY = { checked: 0, judged: 0, dead: 0, hidden: 0, restored: 0, held: 0 }
@@ -395,7 +395,10 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
   }
 
   const checks: LinkCheckInput[] = []
+  const seen = new Set<string>()
   for (const ev of [...retiredEvents, ...live]) {
+    if (seen.has(ev.id)) continue // the candidate tiers can overlap; judge each event once
+    seen.add(ev.id)
     if (ev.deletedAt && !ev.linkHealth?.retiredAt) continue // soft-deleted by someone else; never ours to judge
     const outbound = eventOutbound({
       id: ev.id,
@@ -464,6 +467,10 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
     }
   }
 
+  // The bulk loop shares the hide loop's deadline on purpose: if the hides
+  // ran out of time, the plan upserts that carry their retiredAt must not
+  // be written either (the hide transactions own those rows). Verdicts that
+  // go unstamped are simply re-derived next pass.
   const bulk = plan.upserts.filter((u) => !settled.has(u.eventId))
   for (let i = 0; i < bulk.length; i += 100) {
     if (Date.now() > deadline) {
@@ -487,6 +494,7 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
 
   if (plan.heldEventIds.length) {
     for (const host of plan.suspiciousHosts) {
+      if (Date.now() > deadline) break
       const heldHere = plan.heldByHost[host] ?? 0
       if (!heldHere) continue
       const existing = await prisma.qualityAudit.findFirst({
