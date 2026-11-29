@@ -543,7 +543,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   { key: 'weekend', label: 'This weekend', pressed: planKey === 'weekend', onClick: () => applyPlan('weekend') },
                 ]}
                 picker={(
-                  <Popover open={calOpen} onOpenChange={(open) => {
+                  <Popover modal open={calOpen} onOpenChange={(open) => {
                     setCalOpen(open);
                     if (open) {
                       const iso = filters.dateFrom || day;
