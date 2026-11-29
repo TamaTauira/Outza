@@ -181,7 +181,8 @@ function buildTime(hourIn: number, minute: number, meridiemRaw?: string): string
 /**
  * Parse a typed or pasted time into the stored HH:MM shape: "7:30 pm",
  * "19:30", "7pm", "7.30 pm", "7:30 p.m.", compact "730pm"/"1930", and
- * seconds-bearing pastes like "19:30:00" (seconds dropped). Null when the
+ * seconds-bearing pastes like "19:30:00" (seconds dropped). Bare digit
+ * strings read as compact times ("730" is 7:30, "123" is 1:23). Null when the
  * text is not a time we can read — the forms refuse to save then, rather
  * than saving a different time from the one on screen. Minutes need both
  * digits, so a half-typed "7:5" or a decimal "7.5 pm" never becomes a
@@ -206,6 +207,7 @@ export function parseTimeText(text: string): string | null {
 export function formatTimeText(time: string): string {
   if (!TIME.test(time)) return ''
   const hour = Number(time.slice(0, 2))
+  if (hour > 23 || Number(time.slice(3, 5)) > 59) return ''
   const minute = time.slice(3, 5)
   const meridiem = hour >= 12 ? 'pm' : 'am'
   const hour12 = hour % 12 === 0 ? 12 : hour % 12
