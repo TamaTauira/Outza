@@ -104,6 +104,23 @@ export function CommunitySubmitForm({ category, preset, email }: { category?: st
     setF({ ...f, [key]: value })
   }
   const applyPreset = (key: string) => {
+    if (!key) {
+      // "Blank listing": hand back every field the outgoing template set.
+      // A description the person has edited is theirs, so only the exact
+      // untouched template text is cleared.
+      const outgoing = presetByKey(f.preset)
+      setF({
+        ...f,
+        preset: '',
+        communityKey: COMMUNITY_SECTIONS.some((s) => s.key === category) ? category! : 'garage-sales',
+        description: outgoing && f.description === outgoing.description ? '' : f.description,
+        startTime: '09:00',
+        endTime: '',
+        recurrence: 'NONE',
+        isFree: true,
+      })
+      return
+    }
     const next = presetByKey(key)
     if (!next) return
     setF({ ...f, preset: key, communityKey: next.communityKey, description: f.description || next.description, startTime: next.startTime, endTime: next.endTime, recurrence: next.recurrence, isFree: next.isFree })
