@@ -162,7 +162,7 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
         </button>
       )}
       {open && (
-        <div ref={panelRef} style={icon ? { overscrollBehavior: 'contain', ...(capH ? { maxHeight: capH, overflowY: 'auto' as const } : {}) } : undefined} className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? cn('absolute right-0 z-30 w-72', flipUp ? 'bottom-12' : 'top-12') : 'mt-3 bg-muted/40')}>
+        <div ref={panelRef} style={icon ? { overscrollBehavior: 'contain', ...(capH !== undefined ? { maxHeight: capH, overflowY: 'auto' as const } : {}) } : undefined} className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? cn('absolute right-0 z-30 w-72', flipUp ? 'bottom-12' : 'top-12') : 'mt-3 bg-muted/40')}>
           <p className="text-sm text-muted-foreground">Shortlist it with friends. They open your link and vote. No friend list required.</p>
           {plans.map((plan) => (
             <button key={plan.token} type="button" disabled={busy} onClick={() => addTo(plan.token)} className={cn('w-full text-left rounded-md bg-card px-3 py-2 text-sm hover:bg-background', busy && 'opacity-60')}>
