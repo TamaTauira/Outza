@@ -19,6 +19,10 @@ const RETRY_DELAY_MS = 600
 
 type SignOutFn = (options: { redirectTo: string }) => Promise<unknown>
 
+// Note: a timed-out attempt is abandoned, not cancelled — next-auth's
+// signOut takes no abort signal, so a very slow attempt can still complete
+// (and navigate) during the retry. Every attempt targets the same
+// redirectTo, so it can never navigate anywhere unexpected.
 async function withTimeout(run: Promise<unknown>, ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {

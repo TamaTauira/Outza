@@ -131,6 +131,9 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword, weekly
     }
     setCloseOpen(false)
     await signOutAndRedirect('/')
+    // Only reached when sign-out failed and no navigation happened (the
+    // helper already showed the error) — re-enable the form for a retry.
+    setBusy('')
   }
 
   return (
