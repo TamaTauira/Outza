@@ -50,3 +50,22 @@ test('a saved occurrence stands for its whole series', () => {
   assert.deepEqual(saveRemovalRows(list, { id: 'evt-new', seriesKey: 'series-new' }), [])
   assert.deepEqual(saveRemovalRows(list, { id: 'evt-new' }), [])
 })
+
+test('a series toggle removes every saved occurrence, and only those', () => {
+  const list = [
+    { id: 'evt-dec-7', seriesKey: 'series-comedy' },
+    { id: 'evt-dec-14', seriesKey: 'series-comedy' },
+    { id: 'evt-other', seriesKey: 'series-other' },
+    { id: 'evt-keyless' },
+    { id: 'local-abc-2026-12-07' },
+  ]
+  // Two dates saved: toggling a third date of the series removes both.
+  assert.deepEqual(saveRemovalRows(list, { id: 'evt-dec-21', seriesKey: 'series-comedy' }).map((r) => r.id), ['evt-dec-7', 'evt-dec-14'])
+  // Toggling one of the saved dates removes just that date, mates stay.
+  assert.deepEqual(saveRemovalRows(list, { id: 'evt-dec-14', seriesKey: 'series-comedy' }).map((r) => r.id), ['evt-dec-14'])
+  // A saved row with no key (an older snapshot) never series-matches.
+  assert.equal(isSavedEvent(list, 'evt-dec-21', 'series-keyless'), false)
+  assert.deepEqual(saveRemovalRows(list, { id: 'evt-again', seriesKey: '' }), [])
+  // A Local listing's other dates remove nothing: per-date saves stand.
+  assert.deepEqual(saveRemovalRows(list, { id: 'local-abc-2026-12-14' }), [])
+})

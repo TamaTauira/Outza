@@ -124,6 +124,17 @@ export function setSavedAccountLinked(v: boolean, userId?: string | null) {
   activeUserId = v ? (userId ?? null) : null
 }
 
+/** Record a whole removal pass as pending up front. The pushes below write
+ * their own pending entry one at a time; without this, a sync landing
+ * mid-pass would apply the server list (rows still saved there, no pending
+ * entry yet) and resurrect a row this pass is about to delete. */
+function markPendingRemovals(userId: string, rows: SavedEvent[], surface?: string) {
+  const ids = new Set(rows.map((r) => r.id))
+  const pending = readPending(userId).filter((p) => !ids.has(p.eventId))
+  for (const row of rows) pending.push({ eventId: row.id, saved: false, snapshot: row, ...(surface ? { surface } : {}) })
+  writePending(userId, pending)
+}
+
 function pushToAccount(userId: string, eventId: string, saved: boolean, snapshot?: SavedEvent, surface?: string): Promise<'ok' | 'rejected' | 'offline'> {
   const pending = readPending(userId).filter((p) => p.eventId !== eventId)
   pending.push({ eventId, saved, ...(snapshot ? { snapshot } : {}), ...(surface ? { surface } : {}) })
@@ -256,6 +267,7 @@ export function useSaved() {
     }
     // One removal can span several saved occurrences of a series; each is its
     // own account row, so each is pushed and, if refused, put back.
+    markPendingRemovals(userId, removalRows, surface)
     void (async () => {
       let offline = false
       const rejected: SavedEvent[] = []
