@@ -776,7 +776,10 @@ test('the suburbs fill fetches its set in one statement, with the walk’s where
   assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout\(8_000/, 'the suburbs set is fetched in one statement at the render budget')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the suburbs fill no longer walks its set in chunks')
   assert.match(region, /boardCitiesFor\(city\.name\)/, 'the one fetch reads the board’s member cities, as the walk did')
+  assert.match(region, /duplicateOfId: null/, 'the one fetch keeps the walk’s duplicate filter')
+  assert.match(region, /status: \{ not: 'CANCELLED' \}/, 'the one fetch keeps the walk’s status filter')
   assert.match(region, /suburb: \{ not: null \}/, 'the one fetch keeps the walk’s suburb filter')
+  assert.match(region, /PUBLIC_EVENT_AND/, 'the one fetch keeps the walk’s public-event conditions')
   assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')
   assert.match(region, /orderBy: \[\{ date: 'asc' \}, \{ time: 'asc' \}, \{ id: 'asc' \}\]/, 'the one fetch keeps the scan’s (date, time, id) order')
 })
@@ -865,10 +868,30 @@ test('the landing gather runs under a deadline and the landing read under the re
   assert.match(region, /const deadlineAt = Math\.min\(Date\.now\(\) \+ LANDING_EVENTS_DEADLINE_MS/, 'the gather deadline is its own budget or the enclosing render deadline, whichever is first')
   assert.match(region, /\), deadlineAt\)/, 'the scan is issued under that deadline')
   assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated gather starts the city’s cooldown')
+  assert.match(region, /if \(fillCoolingDown\(cooldownKey, Date\.now\(\)\)\) return degradedLandingResult\(from, to\)/, 'a cooling city’s gather serves the degraded result without walking')
+  assert.doesNotMatch(region, /clearFillCooldown\(cooldownKey\)/, 'a landing success does not clear the shared per-city cooldown: gathers of different sizes share the key, so one success proves nothing about the gather that failed')
+  const localStart = src.indexOf('export async function landingLocal')
+  assert.notEqual(localStart, -1, 'seo-server.ts: landingLocal is where this test expects it')
+  const localRegion = src.slice(localStart, src.indexOf('export const landingData', localStart))
+  assert.match(localRegion, /if \(deadline !== null && Date\.now\(\) >= deadline\) return \[\]/, 'the local arm is skipped, not raced, past the render deadline')
   const dataStart = src.indexOf('export const landingData')
   assert.notEqual(dataStart, -1, 'seo-server.ts: landingData is where this test expects it')
   const dataRegion = src.slice(dataStart, src.indexOf('const totalsCache', dataStart))
   assert.match(dataRegion, /runWithRenderDeadline\(LANDING_RENDER_DEADLINE_MS/, 'the composite landing read sets the render deadline for its arms')
+})
+
+test('topicTotal never caches a degraded total', () => {
+  // Pin at source level: topicTotal carries a 10-minute cache, and a
+  // degraded landingEvents result (saturation, cap, or the cooldown's
+  // degraded answer) must be served to its caller for that request
+  // only — cached, it would print as the guide's exact count for ten
+  // minutes, twenty times the saturation cooldown that produced it.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const start = src.indexOf('export const topicTotal')
+  assert.notEqual(start, -1, 'seo-server.ts: topicTotal is where this test expects it')
+  const region = src.slice(start, src.indexOf('export async function topicTotals', start))
+  assert.match(region, /if \(!ev\.degraded\) totalsCache\.set/, 'only a real (non-degraded) gather is written to the 10-minute totals cache')
 })
 
 test('inTotalsWarmContext marks only the warm’s budget context', async () => {

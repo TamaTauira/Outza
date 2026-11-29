@@ -366,7 +366,12 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
   // into the statements the failed gather abandoned (see
   // FILL_SATURATION_COOLDOWN_MS). Saturation is a database condition,
   // not a topic condition, so the cooldown is the city's, not the
-  // topic's.
+  // topic's. A success does NOT clear this key: gathers of very
+  // different sizes (one topic-day vs the whole guide) share it, so a
+  // cheap gather succeeding proves nothing about the one that failed
+  // — the fixed window is short and simply expires. (The suburb
+  // reads' keys name one exact fill each, so their successes do
+  // clear; see citySuburbs.)
   const cooldownKey = `landing|${city.name}`
   if (fillCoolingDown(cooldownKey, Date.now())) return degradedLandingResult(from, to)
   // The gather's overall deadline: its own budget, or the render
@@ -400,7 +405,6 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     }
     const total = clean.length
     const slice = clean.slice(0, take)
-    clearFillCooldown(cooldownKey)
     return { events: slice, total, from, to, titles: new Set(clean.map((e) => normTitle(e.title))), degraded: truncated }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
@@ -539,7 +543,14 @@ export const topicTotal = cache(async function topicTotal(city: CityDef, topic: 
     ? (await landingLocal(city, topic)).filter((l) => !ev.titles.has(normTitle(l.title))).length
     : 0
   const n = ev.total + local
-  totalsCache.set(k, { at: Date.now(), n })
+  // A degraded gather's number is not the guide's total: it is the
+  // fail-safe answer for this one request (a saturated gather, a
+  // capped one, or one suppressed by the saturation cooldown), and
+  // caching it would print it as the exact count for the cache's
+  // whole 10 minutes — far past the 30s the saturation itself lasts.
+  // Only a real gather earns the cache; a degraded one is recomputed
+  // by the next caller once the database has drained.
+  if (!ev.degraded) totalsCache.set(k, { at: Date.now(), n })
   return n
 })
 
