@@ -3,7 +3,7 @@
 import type { ComponentType, ReactNode } from 'react'
 import Link from 'next/link'
 import { Building2, List, LogOut, Megaphone, Settings, ShieldCheck, User, Users } from 'lucide-react'
-import { signOut } from 'next-auth/react'
+import { signOutAndRedirect } from '@/lib/sign-out'
 import { TrustCount } from '@/components/admin-nav'
 import { useHasLocalListings } from '@/components/use-has-local-listings'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
@@ -43,7 +43,7 @@ export function MenuSheet({
         ...(isPromoter ? [{ href: '/promoter', label: 'Promoter dashboard', Icon: Megaphone }] : []),
         ...(isPromoter && venue ? [{ href: '/venue', label: 'My venue', Icon: Building2 }] : []),
         ...(isAdmin ? [{ href: '/admin/trust', label: 'Trust & listings', Icon: ShieldCheck, extra: <TrustCount className="ml-auto" /> }] : []),
-        { label: 'Sign out', Icon: LogOut, onClick: () => { close(); void signOut({ redirectTo: '/' }) } },
+        { label: 'Sign out', Icon: LogOut, onClick: () => { close(); void signOutAndRedirect('/') } },
       ]
     : [
         { href: '/login', label: 'Sign in', Icon: User },
