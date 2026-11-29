@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db'
-import { TIER_KEYS, TIER_RANK, tierDef, type Tier } from '@/lib/tiers'
+import { PRO_PLAN, TIER_KEYS, TIER_RANK, tierDef, type Tier } from '@/lib/tiers'
 
 export function activePromoWhere(now = new Date()) {
   return { status: 'ACTIVE', endsAt: { gt: now }, paymentMode: { not: 'test' } }
@@ -58,7 +58,11 @@ export async function activateProPass(passId: string) {
   const pass = await prisma.proPass.findUnique({ where: { id: passId }, include: { user: { select: { proUntil: true } } } })
   if (!pass || pass.status === 'ACTIVE') return false
   const from = isProActive(pass.user.proUntil) ? new Date(pass.user.proUntil!) : new Date()
-  const endsAt = new Date(from.getTime() + 30 * 86400000)
+  // The pass length lives in exactly one place — PRO_PLAN.days in
+  // lib/tiers, the same value every price surface renders. A hard-coded
+  // 30 here used to shadow it: change the plan in tiers and activation
+  // would silently have kept granting the old length.
+  const endsAt = new Date(from.getTime() + PRO_PLAN.days * 86400000)
   await prisma.$transaction([
     prisma.proPass.update({ where: { id: pass.id }, data: { status: 'ACTIVE', startsAt: new Date(), endsAt } }),
     prisma.user.update({ where: { id: pass.userId }, data: { proUntil: endsAt } }),
