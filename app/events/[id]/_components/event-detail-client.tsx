@@ -137,7 +137,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
   })
   const price = priced.label
   const tags: string[] = event?.subTags ?? []
-  const savedNow = isSaved(event.id)
+  const savedNow = isSaved(event.id, event.seriesKey)
   const outbound = eventOutbound(event)
   // Notes that travel with the price: the booking-fee line (ticket links only,
   // as before) and, when a free class is pooled with paid classes, the
