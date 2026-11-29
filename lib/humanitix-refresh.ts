@@ -439,13 +439,14 @@ function startsOf(event: Record<string, unknown>, schema: Record<string, unknown
   return pairs
 }
 
-/** Online attendance as the payload states it: the location's own type, the schema's eventAttendanceMode (online only -- a mixed or offline mode is a place), or a VirtualLocation. Mirrors the verdicts lib/listing-venue.ts reaches from the rendered page. */
+/** Online attendance as the payload states it: the location's own type, the schema's eventAttendanceMode, or -- when no mode is stated -- a VirtualLocation. The stated mode wins, as in lib/listing-venue.ts: a mixed or offline mode means a physical component, whatever the schema's location says. */
 export function humanitixIsOnline(location: Record<string, unknown>, schema: Record<string, unknown> | null): boolean {
   if (text(location.type)?.toLowerCase() === 'online') return true
   if (!schema) return false
   const mode = schema.eventAttendanceMode
   const joined = (Array.isArray(mode) ? mode : [mode]).map((m) => text(m) ?? '').join(' ')
-  if (/OnlineEventAttendanceMode/i.test(joined) && !/OfflineEventAttendanceMode|MixedEventAttendanceMode/i.test(joined)) return true
+  if (/OfflineEventAttendanceMode|MixedEventAttendanceMode/i.test(joined)) return false
+  if (/OnlineEventAttendanceMode/i.test(joined)) return true
   const loc = schema.location
   if (loc && typeof loc === 'object' && /VirtualLocation/i.test(text((loc as { '@type'?: unknown })['@type']) ?? '')) return true
   return false

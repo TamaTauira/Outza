@@ -196,6 +196,7 @@ test('humanitix online attendance is read from the payload schema and location t
   assert.equal(humanitixIsOnline({ type: 'online' }, null), true)
   assert.equal(humanitixIsOnline({ type: 'venue' }, { location: { '@type': 'Place' } }), false)
   assert.equal(humanitixIsOnline({}, { location: { '@type': 'VirtualLocation' } }), true)
+  assert.equal(humanitixIsOnline({}, { eventAttendanceMode: 'https://schema.org/MixedEventAttendanceMode', location: { '@type': 'VirtualLocation' } }), false, 'a stated mixed mode wins over a virtual location: the event has a physical component')
   assert.equal(humanitixIsOnline({}, null), false)
 })
 

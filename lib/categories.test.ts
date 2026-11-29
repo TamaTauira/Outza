@@ -19,6 +19,7 @@ test('an online event presents the Online label, not its physical venue', () => 
   const shown = presentListing({ ...base, isOnline: true })
   assert.equal(shown.venueName, 'Online')
   assert.equal(shown.venueAddress, null)
+  assert.equal(shown.suburb, null, 'an online listing is not in the venue's suburb')
 })
 
 test('online presentation is idempotent', () => {

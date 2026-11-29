@@ -290,12 +290,13 @@ export function presentListing<T extends ListingPlace>(ev: T): T {
   const refined = refineStoredCategory({ title: ev.title, description: ev.description, category: ev.category, subTags: ev.subTags })
   // An online listing is attended online, wherever its record's venue
   // happens to be: show the Online label the codebase already uses for
-  // online venues, and drop the physical address beside it.
+  // online venues, and drop the physical address and suburb beside it
+  // -- an online listing is not in the venue's suburb either.
   const venueIn = ev.isOnline ? 'Online' : ev.venueName
   const addressIn = ev.isOnline ? null : ev.venueAddress
   const suburb = reconcileSuburb(ev.suburb, venueIn ?? '', addressIn, city)
   const venueName = tidyVenueName(venueIn, addressIn, city)
-  return { ...ev, ...(refined ?? {}), suburb, venueName, ...(ev.isOnline ? { venueAddress: null } : {}) }
+  return { ...ev, ...(refined ?? {}), suburb: ev.isOnline ? null : suburb, venueName, ...(ev.isOnline ? { venueAddress: null } : {}) }
 }
 
 export function checkLGBTI(title: string, description: string, genres: string[] = []): boolean {
