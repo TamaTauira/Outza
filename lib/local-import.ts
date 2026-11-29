@@ -66,7 +66,7 @@ interface Row {
   updatedAt: Date
 }
 
-type Draft = Omit<RecurringShape, 'endDate' | 'recurUntil'> & { endDate: string | null; recurUntil: string | null; row: Row; sourceKey: string }
+type Draft = Omit<RecurringShape, 'endDate' | 'recurUntil'> & { endDate: string | null; recurUntil: string | null; row: Row; sourceKey: string; convertFromId?: string | null; linkIds?: string[] }
 
 /**
  * Every database call in the import carries a statement timeout — the guard
@@ -189,6 +189,229 @@ export function planLocalImportBatch(input: { total: number; page: number; attem
   return { start: page, end, skipSuspect, attempts, completesWindow: end >= input.total }
 }
 
+/**
+ * Cross-run recurrence recognition.
+ *
+ * The weekly test in the draft loop used to see only the dates inside
+ * ONE run's scan group. Since the import went cursor-batched (see the
+ * batching note at the top of this file), the dates of a weekly series
+ * usually reach the import in separate windows — each window sees a
+ * single date and files a one-off, so a genuinely weekly market shows
+ * as a row of "One-off" listings (Salamanca Market's four December
+ * Saturdays existed as four separate listings). The display was
+ * faithful; the detection was window-blind.
+ *
+ * planBucketDrafts therefore also considers the listings earlier
+ * windows already made for the same series (same source / city /
+ * title / venue, found by the sourceKeys those listings carry — see
+ * fetchPriorSeriesListings). The rule stays strict: the chain is
+ * the maximal run of exact 7-day steps through the union of in-scan
+ * and prior dates that contains every in-scan date, so distinct
+ * one-offs at the same venue (a fortnight apart, a stray one-off
+ * beyond a gap) are never merged, and in-scan dates are never
+ * demoted by anything outside their own run. One-off priors are
+ * history only — they fill gaps and extend the chain backwards,
+ * never past the last in-scan date. A prior WEEKLY listing
+ * contributes its whole run, so a cross-run draft never truncates
+ * the series it refreshes at either end. Dates alone prove the
+ * series (the bucket has never been split by start time); the
+ * bucket's start time guards only conversion and linking, where
+ * acting on a different session's listing would hide it.
+ *
+ * When the chain's earlier dates live on one-off listings and no
+ * weekly listing exists yet, the earliest of them is converted in
+ * place (convertFromId): the weekly draft's upsert updates that
+ * listing with the series' dates and recurrence, and links the
+ * remaining in-chain one-offs to it explicitly (linkIds) — the
+ * dedupe tail cannot do it, because its scan only sees unexpired
+ * listings and a one-off expires the day after its date. Only
+ * priors at the bucket's own start time convert or link: a listing
+ * at another time is a different session of the series, and the
+ * dedupe key (which includes the start time) would not link it
+ * either.
+ *
+ * Conversion is just another idempotent upsert target, so the
+ * batching invariants above hold in the way they hold for every
+ * draft: if the draft SET changes between invocations of a window
+ * (a bucket flips weekly as priors appear, gaining or losing a
+ * sourceKey), the window fingerprint stops matching, progress
+ * resets, and the window is reprocessed. A plan that changes only
+ * in content for an already-processed draft — a longer chain, a
+ * different conversion target — rides the next window instead,
+ * exactly like a row re-saved mid-window, and converges there.
+ */
+export const PRIOR_SERIES_LOOKBACK_DAYS = 28
+/** Buckets given a prior-series lookup per run, non-weekly buckets first; the rest behave as before. */
+export const PRIOR_SERIES_BUCKET_CAP = 60
+
+export interface PriorSeriesListing {
+  id: string
+  sourceKey: string | null
+  startDate: string
+  endDate: string | null
+  recurrence: string
+  recurUntil: string | null
+  startTime: string | null
+}
+
+export interface BucketDraftPlan {
+  /** The bucket's dates (this scan's plus priors') form one weekly series. */
+  weekly: boolean
+  /** Every date in the series, sorted; empty unless weekly. */
+  chainDates: string[]
+  /** The prior one-off listing the weekly draft converts in place, when one carries the chain and no weekly listing does. */
+  convertFromId: string | null
+  /** Prior one-off listings on chain dates (at the bucket's start time) the upsert links to the series listing; excludes convertFromId. */
+  linkIds: string[]
+  /** A prior listing already carries this series as WEEKLY. */
+  hasPriorWeekly: boolean
+}
+
+const ymdDow = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay()
+const isSevenChain = (dates: readonly string[]) => dates.length >= 2 && dates.every((d, i) => i === 0 || diffDays(dates[i - 1], d) === 7)
+
+export function planBucketDrafts(inScanDates: readonly string[], priorListings: readonly PriorSeriesListing[], opts?: { startTime?: string | null }): BucketDraftPlan {
+  const inScan = [...new Set(inScanDates)].sort()
+  if (!inScan.length) return { weekly: false, chainDates: [], convertFromId: null, linkIds: [], hasPriorWeekly: false }
+  const dow = ymdDow(inScan[0])
+  const from = addDaysStr(inScan[0], -PRIOR_SERIES_LOOKBACK_DAYS)
+  const last = inScan[inScan.length - 1]
+  // Only listings on the bucket's own weekday can belong to its
+  // series; a same-venue listing on another weekday is a different
+  // bucket's business and must not break this bucket's chain.
+  const priors = priorListings.filter((p) => ymdDow(p.startDate) === dow)
+  const priorWeekly = priors.filter((p) => p.recurrence === 'WEEKLY')
+  const hasPriorWeekly = priorWeekly.length > 0
+  const union = new Set(inScan)
+  const weeklyRuns: { startDate: string; until: string }[] = []
+  for (const p of priorWeekly) {
+    // A weekly listing's run is gap-free by construction — it
+    // claims every week from startDate to recurUntil — so step
+    // arithmetically instead of via occurrences(): that helper
+    // caps a run at MAX_RECUR_DAYS for display, which would
+    // silently shorten a year-round series here. Enumeration
+    // starts at the lookback edge (all the segment walk below can
+    // reach); the segment then restores the run's true start from
+    // startDate when it proves contiguous with it.
+    const until = p.recurUntil && p.recurUntil > p.startDate ? p.recurUntil : p.startDate
+    weeklyRuns.push({ startDate: p.startDate, until })
+    let d = p.startDate
+    if (d < from) d = addDaysStr(d, Math.ceil(diffDays(d, from) / 7) * 7)
+    for (; d <= until; d = addDaysStr(d, 7)) union.add(d)
+  }
+  for (const p of priors) {
+    // One-offs are history: they may fill a gap between in-scan
+    // dates or extend the chain backwards, but a one-off AFTER the
+    // last in-scan date proves nothing about this scan's series —
+    // the source's current dates define its future. Other
+    // recurrences (fortnightly, monthly) are deliberate patterns,
+    // not one-off evidence, and never contribute.
+    if (p.recurrence !== 'NONE') continue
+    if (p.startDate >= from && p.startDate <= last) union.add(p.startDate)
+  }
+  // The chain is the maximal run of exact 7-day steps through the
+  // union that contains the in-scan dates — NOT the whole union.
+  // A stray same-weekday one-off elsewhere in the lookback (an
+  // unrelated Saturday at the same venue) sits beyond a gap and
+  // cannot poison the series; a prior date that fills a gap
+  // between two in-scan dates joins it.
+  const sorted = [...union].sort()
+  const anchor = sorted.indexOf(inScan[0])
+  let lo = anchor
+  while (lo > 0 && diffDays(sorted[lo - 1], sorted[lo]) === 7) lo--
+  let hi = anchor
+  while (hi < sorted.length - 1 && diffDays(sorted[hi], sorted[hi + 1]) === 7) hi++
+  const chain = sorted.slice(lo, hi + 1)
+  if (chain.length < 2 || !inScan.every((d) => chain.includes(d))) {
+    return { weekly: false, chainDates: [], convertFromId: null, linkIds: [], hasPriorWeekly }
+  }
+  // Restore a weekly run's true start: the enumeration above began
+  // at the lookback edge, but the run is gap-free by construction,
+  // so a segment that reaches the run's dates — or starts the very
+  // week after the run ends, which is the same series continuing —
+  // extends back to its startDate, however long it has been running.
+  let chainDates = chain
+  for (const run of weeklyRuns) {
+    if (chainDates[0] > run.startDate && chainDates[0] <= addDaysStr(run.until, 7) && diffDays(run.startDate, chainDates[0]) % 7 === 0) {
+      const front: string[] = []
+      for (let d = addDaysStr(chainDates[0], -7); d >= run.startDate; d = addDaysStr(d, -7)) front.unshift(d)
+      chainDates = [...front, ...chainDates]
+    }
+  }
+  const inChain = new Set(chainDates)
+  const atBucketTime = (p: PriorSeriesListing) => opts?.startTime == null || p.startTime === opts.startTime
+  const chainOneOffs = priors
+    .filter((p) => p.recurrence === 'NONE' && inChain.has(p.startDate) && atBucketTime(p))
+    .sort((a, b) => (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const convertFromId = hasPriorWeekly ? null : chainOneOffs[0]?.id ?? null
+  const linkIds = chainOneOffs.filter((p) => p.id !== convertFromId).map((p) => p.id)
+  return { weekly: true, chainDates, convertFromId, linkIds, hasPriorWeekly }
+}
+
+/**
+ * Every sourceKey a prior listing of this bucket can carry: the
+ * bucket's weekly key, plus the one-off key of every date a prior
+ * draft could have anchored on — a one-off draft keys on its last
+ * day, so a span that started on the series' weekday anchors up to a
+ * month later. Keys are cheap; the lookup is one indexed query.
+ */
+export function priorCandidateKeys(g: string, dow: number, dates: readonly string[]): string[] {
+  const keys = new Set<string>([`import:${key(g, String(dow))}`])
+  const from = addDaysStr(dates[0], -PRIOR_SERIES_LOOKBACK_DAYS)
+  const to = addDaysStr(dates[dates.length - 1], 31)
+  for (let d = from; d <= to; d = addDaysStr(d, 1)) keys.add(`import:${key(g, 'once', d)}`)
+  return [...keys]
+}
+
+/**
+ * The live imported listings earlier runs made for each bucket, by
+ * bucket index. Deliberately NOT filtered on expiresAt: a one-off
+ * listing expires the day after its date, so the listing that proves
+ * last week's date is already expired when this week's row arrives —
+ * expiry hides it from readers, but its dates are exactly the
+ * evidence this lookup exists for. Staleness is bounded instead by
+ * the exact sourceKey match and planBucketDrafts' lookback window.
+ * Moderation still rules: only APPROVED, unlinked imports count, so
+ * a rejected listing can neither seed a series nor be converted.
+ * A failed lookup degrades to today's behaviour for that bucket,
+ * never to a failed run.
+ */
+async function fetchPriorSeriesListings(buckets: readonly { g: string; dow: number; dates: string[] }[]): Promise<Map<number, PriorSeriesListing[]>> {
+  const out = new Map<number, PriorSeriesListing[]>()
+  // Deterministic order — non-weekly buckets first (they are the
+  // ones a prior can change), then by group and weekday — so the
+  // capped subset is the same subset on every invocation.
+  const order = buckets.map((b, i) => ({ b, i })).sort((a, z) => Number(isSevenChain(a.b.dates)) - Number(isSevenChain(z.b.dates)) || (a.b.g < z.b.g ? -1 : a.b.g > z.b.g ? 1 : a.b.dow - z.b.dow))
+  let checked = 0
+  let budgetStopped = false
+  for (const { b, i } of order) {
+    if (checked >= PRIOR_SERIES_BUCKET_CAP) break
+    // The lookup runs before the batched loop, so it polices the
+    // same budget the loop does: on a saturated database a slow
+    // lookup phase must stop and leave the remaining buckets
+    // behaving as before, never eat the invocation the batching
+    // exists to protect.
+    if (yieldIfBudget('local import prior series') || sourceOverBudget()) {
+      budgetStopped = true
+      console.log('[local-import] prior-series lookup stopped: time budget reached;', order.length - checked, 'buckets behave as before')
+      break
+    }
+    checked++
+    try {
+      const rows = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findMany({
+        where: { sourceKey: { in: priorCandidateKeys(b.g, b.dow, b.dates) }, flags: { has: 'IMPORTED' }, duplicateOfId: null, status: 'APPROVED' },
+        select: { id: true, sourceKey: true, startDate: true, endDate: true, recurrence: true, recurUntil: true, startTime: true },
+      }))
+      if (rows.length) out.set(i, rows)
+    } catch (e: any) {
+      console.error('[local-import] prior-series lookup failed for one bucket; it behaves as before this run', e?.message)
+    }
+  }
+  if (!budgetStopped && order.length > checked) console.log('[local-import] prior-series lookup capped:', checked, 'of', order.length, 'buckets checked; the rest behave as before')
+  if (out.size) console.log('[local-import] prior-series listings found for', out.size, 'buckets')
+  return out
+}
+
 export async function importLocalFromBoard(): Promise<{ upserted: number; skipped: number; rowsRead: number }> {
   const started = new Date()
   let markReadFailed = false
@@ -241,23 +464,31 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
   console.log('[local-import] described:', kept.length, 'kept rows,', skipped, 'skipped')
 
   // Weekly runs (same weekday, 7 days apart) become one recurring listing; everything else stays one-off.
-  const drafts: Draft[] = []
+  interface Bucket { g: string; dow: number; rows: Row[]; dates: string[] }
+  const buckets: Bucket[] = []
   for (const [g, list] of groups) {
     const byDow = new Map<number, Row[]>()
     list.forEach((r) => { const d = r.date.getUTCDay(); byDow.set(d, [...(byDow.get(d) ?? []), r]) })
     for (const [dow, rs] of byDow) {
-      const dates = [...new Set(rs.map((r) => r.date.toISOString().slice(0, 10)))].sort()
-      const weekly = dates.length >= 2 && dates.every((d, i) => i === 0 || diffDays(dates[i - 1], d) === 7)
-      if (weekly) {
-        drafts.push({ row: rs[0], startDate: dates[0], endDate: null, recurrence: 'WEEKLY', recurUntil: dates[dates.length - 1], sourceKey: `import:${key(g, String(dow))}` })
-      } else {
-        for (const r of rs) {
-          const start = r.date.toISOString().slice(0, 10)
-          const end = r.endDate ? r.endDate.toISOString().slice(0, 10) : null
-          const span = end && end > start && diffDays(start, end) < MAX_SPAN_DAYS ? end : null
-          // Keyed by the event's last day, not the board row id: multi-day events whose start date rolls forward each refresh stay one listing.
-          drafts.push({ row: r, startDate: start, endDate: span, recurrence: 'NONE', recurUntil: null, sourceKey: `import:${key(g, 'once', end && end > start ? end : start)}` })
-        }
+      buckets.push({ g, dow, rows: rs, dates: [...new Set(rs.map((r) => r.date.toISOString().slice(0, 10)))].sort() })
+    }
+  }
+  // A series whose dates reach this scan in separate batched windows
+  // is recognised from the listings earlier windows already made (see
+  // planBucketDrafts). Buckets with no priors behave exactly as before.
+  const priorsByBucket = await fetchPriorSeriesListings(buckets)
+  const drafts: Draft[] = []
+  for (const [bi, b] of buckets.entries()) {
+    const plan = planBucketDrafts(b.dates, priorsByBucket.get(bi) ?? [], { startTime: b.rows[0].time })
+    if (plan.weekly) {
+      drafts.push({ row: b.rows[0], startDate: plan.chainDates[0], endDate: null, recurrence: 'WEEKLY', recurUntil: plan.chainDates[plan.chainDates.length - 1], sourceKey: `import:${key(b.g, String(b.dow))}`, ...(plan.convertFromId ? { convertFromId: plan.convertFromId } : {}), ...(plan.linkIds.length ? { linkIds: plan.linkIds } : {}) })
+    } else {
+      for (const r of b.rows) {
+        const start = r.date.toISOString().slice(0, 10)
+        const end = r.endDate ? r.endDate.toISOString().slice(0, 10) : null
+        const span = end && end > start && diffDays(start, end) < MAX_SPAN_DAYS ? end : null
+        // Keyed by the event's last day, not the board row id: multi-day events whose start date rolls forward each refresh stay one listing.
+        drafts.push({ row: r, startDate: start, endDate: span, recurrence: 'NONE', recurUntil: null, sourceKey: `import:${key(b.g, 'once', end && end > start ? end : start)}` })
       }
     }
   }
@@ -299,11 +530,31 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     try {
       const existing = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { sourceKey: d.sourceKey }, select: { id: true, status: true } }))
         ?? await adoptable(data.title, data.suburb, data.city, data.startTime, d)
+        ?? (d.convertFromId ? await convertibleListing(d.convertFromId, data.startTime) : null)
+      let targetId: string | null = null
       if (existing) {
         // Moderation decisions (rejected/removed/back in review) always stick.
         await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data }))
+        targetId = existing.id
       } else {
-        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...data, status: 'APPROVED', flags: ['IMPORTED'] } }))
+        const created = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...data, status: 'APPROVED', flags: ['IMPORTED'] }, select: { id: true } }))
+        targetId = created.id
+      }
+      // The series' other one-off copies link to the series listing
+      // here, not in the dedupe tail: the tail's scan only sees
+      // unexpired listings, and these copies are exactly the ones
+      // that already expired. Best effort — a missed link is retried
+      // by the next run that plans this bucket, and the dedupe tail
+      // still links any copy that is live.
+      const linkIds = (d.linkIds ?? []).filter((id) => id !== targetId)
+      // Targets are re-verified at write time, like the conversion
+      // target: still the live imported one-offs at this draft's
+      // start time — and the series listing itself still approved,
+      // so copies never link onto a listing moderation has hidden.
+      const targetApproved = existing ? existing.status === 'APPROVED' : targetId != null
+      if (targetId && targetApproved && linkIds.length) {
+        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.updateMany({ where: { id: { in: linkIds }, duplicateOfId: null, status: 'APPROVED', recurrence: 'NONE', flags: { has: 'IMPORTED' }, startTime: data.startTime }, data: { duplicateOfId: targetId } }))
+          .catch((e: any) => console.error('[local-import] series link failed for', d.sourceKey, e?.message))
       }
       return 'upserted'
     } catch (e: any) {
@@ -516,6 +767,17 @@ export function dedupeSharesDate(a: DedupeRowFacts, b: DedupeRowFacts): boolean 
 const sharesDate = (a: RecurringShape, b: RecurringShape, city: string) => {
   const [from, to] = windowFor(city)
   return dedupeSharesDate(dedupeRowFacts(a, from, to), dedupeRowFacts(b, from, to))
+}
+
+/**
+ * The prior one-off a cross-run weekly draft converts into the series
+ * listing (see planBucketDrafts). Re-checked at upsert time: it must
+ * still be the live, unlinked, approved listing the plan saw — if a
+ * later run linked or moderated it meanwhile, the draft falls through
+ * to a fresh create and the dedupe tail sorts the copies out.
+ */
+async function convertibleListing(id: string, startTime: string) {
+  return withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { id, duplicateOfId: null, status: 'APPROVED', recurrence: 'NONE', flags: { has: 'IMPORTED' }, startTime }, select: { id: true, status: true } }))
 }
 
 /** An earlier import of the same event (old per-row key) is reused instead of creating another copy. */

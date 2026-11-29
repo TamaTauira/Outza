@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planLocalImportBatch, windowFor, type DedupeGroupRow, type DedupeRowFacts } from './local-import'
-import { addDaysStr, localDupKey, occurrences, todayIn } from './local-shared'
+import { createHash } from 'node:crypto'
+import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planBucketDrafts, planLocalImportBatch, priorCandidateKeys, windowFor, type DedupeGroupRow, type DedupeRowFacts, type PriorSeriesListing } from './local-import'
+import { addDaysStr, diffDays, localDupKey, occurrences, todayIn } from './local-shared'
 
 test('window fingerprint is a sweep-id-shaped hash of the draft set, not its order', () => {
   const a = localImportWindowFingerprint(['import:aaa', 'import:bbb', 'import:ccc'])
@@ -330,4 +331,254 @@ test('grouping reports group sizes by the dedupe key', () => {
   assert.equal(grouping.groupCount, 2, 'start time is part of the key')
   assert.equal(grouping.topGroups[0].size, 3)
   assert.ok(grouping.topGroups[0].key.endsWith('|09:00'), 'sizes are reported under the code\u2019s normalised key, start time included')
+})
+
+// ---------- cross-run recurrence: planBucketDrafts ----------
+
+let priorSeq = 0
+function priorListing(patch: Partial<PriorSeriesListing> & { startDate: string }): PriorSeriesListing {
+  priorSeq++
+  return { id: `prior-${priorSeq}`, sourceKey: `import:prior-${priorSeq}`, endDate: null, recurrence: 'NONE', recurUntil: null, startTime: '09:00', ...patch }
+}
+
+test('four Saturdays arriving in four separate runs collapse into one weekly plan', () => {
+  // The Salamanca pattern: each December Saturday was imported by a
+  // different batched window, so each became its own one-off listing.
+  // The run that sees the last Saturday must recognise the series
+  // from the three listings the earlier runs left behind.
+  const d5 = priorListing({ startDate: '2026-12-05' })
+  const d12 = priorListing({ startDate: '2026-12-12' })
+  const d19 = priorListing({ startDate: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-26'], [d19, d5, d12])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26'])
+  assert.equal(plan.hasPriorWeekly, false)
+  assert.equal(plan.convertFromId, d5.id, 'the earliest one-off in the chain becomes the series listing')
+})
+
+test('a gap in the prior dates bounds the chain to the contiguous run', () => {
+  // Dec 12 is missing, so Dec 5 is a separate earlier one-off beyond
+  // the gap; the chain is the contiguous run that contains the
+  // in-scan date: Dec 19 + Dec 26, the two-date threshold.
+  const d19 = priorListing({ startDate: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-12-05' }), d19])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-19', '2026-12-26'])
+  assert.equal(plan.convertFromId, d19.id)
+  // With nothing contiguous at all, the bucket stays one-off.
+  const alone = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-12-05' })])
+  assert.equal(alone.weekly, false, 'a lone prior a fortnight and a gap away starts no chain')
+  assert.equal(alone.convertFromId, null)
+})
+
+test('genuinely distinct one-offs at the same venue are not merged', () => {
+  // Saturdays a fortnight apart each side: real one-offs that happen
+  // to share a venue and weekday, with no weekly run between them.
+  const plan = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-11-28' }), priorListing({ startDate: '2026-12-12' })])
+  assert.equal(plan.weekly, false, 'gaps of 14 and 14 days are not a weekly chain')
+  const single = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-12-12' })])
+  assert.equal(single.weekly, false, 'one prior date a fortnight back is not a series')
+})
+
+test('a prior listing on another weekday neither joins nor breaks the chain', () => {
+  const sat12 = priorListing({ startDate: '2026-12-12' })
+  const sat19 = priorListing({ startDate: '2026-12-19' })
+  const thu24 = priorListing({ startDate: '2026-12-24' })
+  const plan = planBucketDrafts(['2026-12-26'], [sat12, thu24, sat19])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-12', '2026-12-19', '2026-12-26'])
+  assert.equal(plan.convertFromId, sat12.id)
+})
+
+test('an in-scan weekly chain is never demoted by a stray prior date', () => {
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-12'], [priorListing({ startDate: '2026-11-21' })])
+  assert.equal(plan.weekly, true, 'the two in-scan Saturdays already prove the run')
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12'], 'the stray a fortnight before the chain does not extend it')
+})
+
+test('a contiguous prior one-off extends an in-scan chain and is converted', () => {
+  const d5 = priorListing({ startDate: '2026-12-05' })
+  const plan = planBucketDrafts(['2026-12-12', '2026-12-19'], [d5])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19'])
+  assert.equal(plan.convertFromId, d5.id)
+})
+
+test('an existing weekly listing carries the series and is never truncated', () => {
+  const weekly = priorListing({ startDate: '2026-12-05', recurrence: 'WEEKLY', recurUntil: '2027-01-09' })
+  const plan = planBucketDrafts(['2026-12-19'], [weekly])
+  assert.equal(plan.weekly, true)
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null, 'the weekly listing is refreshed by its own key, not converted')
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26', '2027-01-02', '2027-01-09'], 'the chain runs to the listing\u2019s recurUntil, so the refresh keeps every future date')
+})
+
+test('a finished weekly series does not swallow a later one-off', () => {
+  const weekly = priorListing({ startDate: '2026-12-05', recurrence: 'WEEKLY', recurUntil: '2026-12-12' })
+  const plan = planBucketDrafts(['2027-01-02'], [weekly])
+  assert.equal(plan.weekly, false, 'the series ended Dec 12; a lone date three weeks later starts no chain')
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null)
+})
+
+test('no priors: behaviour is exactly the old in-scan rule', () => {
+  assert.equal(planBucketDrafts(['2026-12-26'], []).weekly, false)
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-12'], [])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12'])
+  assert.equal(plan.convertFromId, null)
+  assert.equal(planBucketDrafts(['2026-12-05', '2026-12-19'], []).weekly, false, 'a 14-day in-scan gap was never weekly')
+})
+
+test('a stray same-weekday one-off beyond a gap cannot poison the series', () => {
+  // An unrelated Saturday one-off at the same venue a fortnight before
+  // the series starts: it sits beyond a missing Saturday (Dec 5), so
+  // the contiguous chain is Dec 12 onward and the stray stays out.
+  const stray = priorListing({ startDate: '2026-11-28' })
+  const d12 = priorListing({ startDate: '2026-12-12' })
+  const d19 = priorListing({ startDate: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-26'], [stray, d12, d19])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-12', '2026-12-19', '2026-12-26'])
+  assert.equal(plan.convertFromId, d12.id)
+  assert.deepEqual(plan.linkIds, [d19.id])
+})
+
+test('a prior one-off fills a gap between two in-scan dates', () => {
+  const d12 = priorListing({ startDate: '2026-12-12' })
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-19'], [d12])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19'])
+  assert.equal(plan.convertFromId, d12.id, 'the middle one-off becomes the series listing; its dates move to the chain')
+})
+
+test('a future one-off neither breaks nor extends the chain', () => {
+  // Jan 9 is already imported (the source published ahead) but Jan 2
+  // is not: as a one-off after the last in-scan date it is not
+  // evidence about this scan's series and stays out entirely.
+  const plan = planBucketDrafts(['2026-12-26'], [
+    priorListing({ startDate: '2026-12-05' }),
+    priorListing({ startDate: '2026-12-12' }),
+    priorListing({ startDate: '2026-12-19' }),
+    priorListing({ startDate: '2027-01-09' }),
+  ])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26'])
+  // And it cannot stretch an in-scan chain's recurUntil either.
+  const stretched = planBucketDrafts(['2026-12-05', '2026-12-12'], [priorListing({ startDate: '2026-12-19' })])
+  assert.equal(stretched.weekly, true)
+  assert.deepEqual(stretched.chainDates, ['2026-12-05', '2026-12-12'])
+})
+
+test('a weekly series older than the lookback keeps its real start date', () => {
+  const weekly = priorListing({ startDate: '2026-10-03', recurrence: 'WEEKLY', recurUntil: '2026-12-26' })
+  const plan = planBucketDrafts(['2026-12-26'], [weekly])
+  assert.equal(plan.weekly, true)
+  assert.equal(plan.chainDates[0], '2026-10-03', 'the refreshed listing keeps the start it already had')
+  assert.equal(plan.chainDates[plan.chainDates.length - 1], '2026-12-26')
+})
+
+test('linkIds names the in-chain one-offs at the bucket time, and only those', () => {
+  const d5 = priorListing({ startDate: '2026-12-05' })
+  const d12 = priorListing({ startDate: '2026-12-12' })
+  const d19 = priorListing({ startDate: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-26'], [d5, d12, d19], { startTime: '09:00' })
+  assert.equal(plan.convertFromId, d5.id)
+  assert.deepEqual(plan.linkIds, [d12.id, d19.id], 'the remaining copies link to the converted listing')
+  // A copy at a different start time is a different session: the
+  // chain still forms on dates, but that copy neither converts nor
+  // links (the dedupe key, which includes the time, agrees).
+  const otherTime = priorListing({ startDate: '2026-12-19', startTime: '10:00' })
+  const timed = planBucketDrafts(['2026-12-26'], [d5, d12, otherTime], { startTime: '09:00' })
+  assert.equal(timed.weekly, true)
+  assert.deepEqual(timed.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26'])
+  assert.equal(timed.convertFromId, d5.id)
+  assert.deepEqual(timed.linkIds, [d12.id])
+})
+
+test('a fortnightly prior is a deliberate pattern, not one-off evidence', () => {
+  const fortnightly = priorListing({ startDate: '2026-12-05', recurrence: 'FORTNIGHTLY', recurUntil: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-12'], [fortnightly])
+  assert.equal(plan.weekly, false, 'its start date alone must not pair with an in-scan date into a weekly chain')
+  assert.equal(plan.hasPriorWeekly, false)
+})
+
+test('two one-offs exactly seven days apart plan weekly -- the two-date threshold the in-scan rule has always used', () => {
+  const plan = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-12-19' })])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-19', '2026-12-26'])
+})
+
+test('prior candidate keys cover the weekly key and every anchor a prior draft could have used', () => {
+  const g = 'humanitix|Hobart|salamanca market|convention centre'
+  const k = (...p: string[]) => createHash('sha1').update(p.join('|')).digest('hex').slice(0, 20)
+  const keys = priorCandidateKeys(g, 6, ['2026-12-26'])
+  assert.ok(keys.includes(`import:${k(g, '6')}`), 'the bucket weekly key')
+  assert.ok(keys.includes(`import:${k(g, 'once', '2026-12-26')}`), 'the in-scan date itself')
+  assert.ok(keys.includes(`import:${k(g, 'once', '2026-11-28')}`), 'the lookback edge')
+  assert.ok(keys.includes(`import:${k(g, 'once', '2027-01-26')}`), 'a span anchored a month after the last in-scan date')
+  assert.equal(new Set(keys).size, keys.length, 'no duplicate keys')
+  assert.equal(keys.length, 61, 'one weekly key plus one once-key per day in the window')
+})
+
+test('a weekly series longer than the display recurrence cap still refreshes whole', () => {
+  // occurrences() caps a run at MAX_RECUR_DAYS (182) for display; the
+  // planner must not inherit that cap. A year-round market listed
+  // since last December, re-scanned on a single December Saturday:
+  // the plan is the full run, start and recurUntil intact.
+  const weekly = priorListing({ startDate: '2025-12-06', recurrence: 'WEEKLY', recurUntil: '2026-12-26' })
+  const plan = planBucketDrafts(['2026-12-26'], [weekly])
+  assert.equal(plan.weekly, true, 'a single in-scan date on the run is recognised, not filed as a fresh one-off')
+  assert.equal(plan.chainDates[0], '2025-12-06')
+  assert.equal(plan.chainDates[plan.chainDates.length - 1], '2026-12-26')
+  assert.ok(plan.chainDates.length > 40, `the full 55-week run is in the chain (${plan.chainDates.length} dates), not a 182-day slice`)
+  for (let i = 1; i < plan.chainDates.length; i++) assert.equal(diffDays(plan.chainDates[i - 1], plan.chainDates[i]), 7)
+})
+
+test('in-scan dates split by an unfillable gap plan no weekly draft', () => {
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-26'], [])
+  assert.equal(plan.weekly, false, 'Dec 12 and Dec 19 are missing and no prior fills them: the two clusters are not one series this scan can prove')
+})
+
+test('a prior weekly bridges two in-scan clusters', () => {
+  const weekly = priorListing({ startDate: '2026-11-28', recurrence: 'WEEKLY', recurUntil: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-19'], [weekly])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-11-28', '2026-12-05', '2026-12-12', '2026-12-19'], 'the weekly run supplies the Dec 12 date neither cluster has')
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null)
+})
+
+test('with a weekly already carrying the series, in-chain one-offs link to it', () => {
+  const weekly = priorListing({ startDate: '2026-12-05', recurrence: 'WEEKLY', recurUntil: '2026-12-26' })
+  const strayCopy = priorListing({ startDate: '2026-12-12' })
+  const plan = planBucketDrafts(['2026-12-26'], [weekly, strayCopy])
+  assert.equal(plan.weekly, true)
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null, 'nothing converts: the weekly listing is the series home')
+  assert.deepEqual(plan.linkIds, [strayCopy.id], 'the duplicate one-off on a series date links to the weekly listing')
+})
+
+test('a weekly run ending the week before the segment still restores its start', () => {
+  // The run ended Nov 21, one-offs carried Nov 28 onward, and the
+  // lookback starts Nov 28: no week is missing anywhere, so the
+  // series is one — the refreshed listing keeps the run's start.
+  const weekly = priorListing({ startDate: '2026-09-05', recurrence: 'WEEKLY', recurUntil: '2026-11-21' })
+  const n28 = priorListing({ startDate: '2026-11-28' })
+  const d5 = priorListing({ startDate: '2026-12-05' })
+  const d12 = priorListing({ startDate: '2026-12-12' })
+  const d19 = priorListing({ startDate: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-26'], [weekly, n28, d5, d12, d19])
+  assert.equal(plan.weekly, true)
+  assert.equal(plan.chainDates[0], '2026-09-05')
+  assert.equal(plan.chainDates[plan.chainDates.length - 1], '2026-12-26')
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null)
+  assert.deepEqual(plan.linkIds, [n28.id, d5.id, d12.id, d19.id], 'the one-offs that carried the series link to the weekly listing')
+  // But a run that ended a fortnight before the segment has a real
+  // missing week: no restoration, the chain starts at the segment.
+  const ended = priorListing({ startDate: '2026-09-05', recurrence: 'WEEKLY', recurUntil: '2026-11-14' })
+  const gapped = planBucketDrafts(['2026-12-26'], [ended, n28, d5, d12, d19])
+  assert.equal(gapped.weekly, true)
+  assert.equal(gapped.chainDates[0], '2026-11-28')
 })
