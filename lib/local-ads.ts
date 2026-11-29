@@ -1,11 +1,7 @@
 import { prisma } from '@/lib/db'
-import { LIMITS, MAX_ADS_PER_EVENT, isLocalAdKind } from '@/lib/local-ads-shared'
+import { LIMITS, MAX_ADS_PER_EVENT, adEndsAt, isLocalAdKind, localAdEventBookable } from '@/lib/local-ads-shared'
 
 export * from '@/lib/local-ads-shared'
-const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
-
-/** Ads run until the end of the event's final day (plus a day of grace for late finishes). */
-export const adEndsAt = (ev: { date: Date; endDate: Date | null }) => new Date((ev.endDate ?? ev.date).getTime() + 24 * 3600e3)
 
 /** A live ad, including a test-mode record that still occupies the promoter's slot. */
 export const heldAdWhere = (eventId: string) => ({ eventId, status: 'ACTIVE' as const, endsAt: { gt: new Date() } })
@@ -40,7 +36,7 @@ export async function validateLocalAd(body: any, promoterId: string) {
     : null
   if (!event || event.duplicateOfId) return { error: 'Event not found', status: 404 }
   const endsAt = adEndsAt(event)
-  if (endsAt <= new Date() || !BOOKABLE.includes(event.status)) return { error: 'This event has finished or isn’t going ahead, so it can’t take recommendations', status: 409 }
+  if (!localAdEventBookable(event)) return { error: 'This event has finished or isn’t going ahead, so it can’t take recommendations', status: 409 }
   const recentPending = { status: 'PENDING' as const, createdAt: { gt: new Date(Date.now() - 15 * 60_000) } }
   const [count, mine] = await Promise.all([
     prisma.localAd.count({ where: { eventId: event.id, OR: [heldAdWhere(event.id), recentPending] } }),
