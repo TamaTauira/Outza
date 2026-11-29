@@ -122,6 +122,17 @@ export function LocalClient() {
       fetch('/api/me')
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => {
+          // The fetch was in flight a while. If the identity changed, or
+          // the person has since made a pick of their own, that wins —
+          // the home city only fills a gap that is still empty.
+          if (cityResolvedFor.current !== key) return
+          const deviceNow = readCity()
+          const ownNow = readUserCity(userId)
+          if (deviceNow !== null || ownNow !== null) {
+            const picked = resolveBoardCity({ userCity: ownNow, guestCity: deviceNow, homeCity: null, signedIn: true })
+            if (CITY_NAMES.includes(picked)) setCityState(picked)
+            return
+          }
           const home = j?.user?.homeCity
           const next = resolveBoardCity({ userCity: own, guestCity: device, homeCity: typeof home === 'string' ? home : null, signedIn: true })
           if (CITY_NAMES.includes(next)) setCityState(next)
