@@ -61,6 +61,7 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword }: {
   }
 
   const doCloseAccount = async () => {
+    if (busy) return
     setBusy('close')
     try {
       const res = await fetch('/api/me/close', {
