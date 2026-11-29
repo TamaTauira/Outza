@@ -311,7 +311,12 @@ function ranked(pool: OutingEvent[], anchors: OutingEvent[]): OutingEvent[] {
     .map((entry) => entry.ev)
 }
 
-/** Every consecutive pair must fit as a hop: in time order and never overlapping. */
+/**
+ * Every consecutive pair must fit as a hop: in time order and never overlapping.
+ * The whole resulting chain is validated, not just the edited stop — so a plan
+ * that already contains an invalid pair cannot be swapped or added to until the
+ * offending stop is removed or the plan is shuffled (accepted in review, B4).
+ */
 function chainValid(events: OutingEvent[]): boolean {
   for (let i = 1; i < events.length; i++) {
     if (!hopFits(events[i - 1], events[i], null)) return false
