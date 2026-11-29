@@ -110,31 +110,49 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
     fallbackTimer.current = null
   }
 
-  const close = () => {
-    if (closing.current) return
-    closing.current = true
-    router.back()
-    // If Back goes nowhere (no in-app history entry, a duplicated entry, or a
-    // router-state quirk) this controlled-open dialog can never unmount, so
-    // every close affordance is dead. If the peek is still mounted shortly
-    // after, escape with a hard document load of the full page for this same
-    // URL — the pattern the 'Open the full event page' link below already
-    // uses, because a same-path client navigation is a no-op. A successful
-    // Back unmounts this component, and the unmount cleanup below clears the
-    // timer before it can fire. The popstate listener deliberately does NOT
-    // clear it: a Back that lands on a duplicated entry for this same URL
-    // still fires popstate yet leaves the peek mounted (verified in a
-    // duplicate-entry repro), which is exactly the dead end this covers.
+  const peekPathname = () => new URL(path, window.location.href).pathname
+
+  // Fallback escape for a Back that goes nowhere. If Back goes nowhere (no
+  // in-app history entry, a duplicated entry, or a router-state quirk) this
+  // controlled-open dialog can never unmount, so every close affordance is
+  // dead. If the peek is still mounted shortly after, escape with a hard
+  // document load of the full page for this same URL — the pattern the 'Open
+  // the full event page' link below already uses, because a same-path client
+  // navigation is a no-op. Arming is shared by close() and the popstate
+  // handler and is idempotent, so a second arm never stacks a second timer.
+  // A popstate that lands on a DIFFERENT pathname means a Back is succeeding
+  // (navigation to another page is under way), so it clears the timer; only
+  // unmount or that clear may stop it. A popstate that lands on the SAME
+  // pathname is the duplicate-entry dead end, so it arms the timer instead —
+  // this also covers a browser Back pressed before any close affordance,
+  // which latches `closing` and would otherwise leave the modal dead. At
+  // fire time the pathname is re-checked: if it no longer matches the
+  // peek's, a navigation (Back or an in-peek router.push) is already under
+  // way and the fallback aborts rather than dragging the user back here.
+  const armFallback = () => {
+    if (fallbackTimer.current) return
     fallbackTimer.current = setTimeout(() => {
       fallbackTimer.current = null
+      if (window.location.pathname !== peekPathname()) return
       const href = new URL(path, window.location.href).href
       if (fullPageNavigation(window.location.pathname, href) === 'reload') window.location.reload()
       else window.location.assign(href)
     }, 400)
   }
 
+  const close = () => {
+    if (closing.current) return
+    closing.current = true
+    router.back()
+    armFallback()
+  }
+
   useEffect(() => {
-    const onPop = () => { closing.current = true }
+    const onPop = () => {
+      closing.current = true
+      if (window.location.pathname !== peekPathname()) clearFallback()
+      else armFallback()
+    }
     window.addEventListener('popstate', onPop)
     return () => { window.removeEventListener('popstate', onPop); clearFallback() }
   }, [])
