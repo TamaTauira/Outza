@@ -99,6 +99,8 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
   }, [])
 
   const product = boosts.find((row) => row.id === inventoryId) ?? BOOSTS.EVENING
+  const eveningPass = boosts.find((row) => row.id === 'EVENING') ?? BOOSTS.EVENING
+  const dayPass = boosts.find((row) => row.id === 'DAY_PASS') ?? BOOSTS.DAY_PASS
   const selected = events.find((row) => row.id === eventId)
   const price = pro ? Math.round(product.priceCents * 0.85) : product.priceCents
   const when = useMemo(() => {
@@ -186,7 +188,10 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
   return (
     <div className="vp-stack">
       {!events.length ? (
-        <p className="text-sm text-muted-foreground">You need an upcoming event on the dashboard before a boost has somewhere to sit.</p>
+        <div className="vp-stack">
+          <p className="text-sm text-muted-foreground">You need an upcoming event on the dashboard before a boost has somewhere to sit.</p>
+          <p className="text-sm text-muted-foreground">Short boosts: {eveningPass.name} {formatAud(eveningPass.priceCents)}, {dayPass.name} {formatAud(dayPass.priceCents)} AUD incl. GST.{paymentsOn === false ? ` ${PAYMENTS_COPY.boostsOffBody}` : ''}</p>
+        </div>
       ) : (
         <div className="vp-card-grid items-start lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="vp-stack min-w-0">
@@ -281,7 +286,7 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
           {exportGate === 'off' && <span className="text-sm text-muted-foreground">The CSV export comes with Growth or Venue Plus.</span>}
         </div>
         <p className="mb-4 text-xs text-muted-foreground">{attribution}</p>
-        {!rows.length ? <p className="text-sm text-muted-foreground">No short boosts yet. The multi-day packages still live under Promote an event.</p> : (
+        {!rows.length ? <p className="text-sm text-muted-foreground">No short boosts yet. {eveningPass.name} {formatAud(eveningPass.priceCents)}, {dayPass.name} {formatAud(dayPass.priceCents)} AUD incl. GST. Pro members pay 85% of the listed price.{paymentsOn === false ? ` ${PAYMENTS_COPY.boostsOffBody}` : ''} The multi-day packages still live under Promote an event.</p> : (
           <ul className="space-y-3">
             {rows.map((row) => (
               <li key={row.id} className="rounded-xl border border-border p-4">
