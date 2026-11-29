@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planLocalImportBatch, windowFor, type DedupeGroupRow, type DedupeRowFacts } from './local-import'
+import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planBucketDrafts, planLocalImportBatch, windowFor, type DedupeGroupRow, type DedupeRowFacts, type PriorSeriesListing } from './local-import'
 import { addDaysStr, localDupKey, occurrences, todayIn } from './local-shared'
 
 test('window fingerprint is a sweep-id-shaped hash of the draft set, not its order', () => {
@@ -330,4 +330,92 @@ test('grouping reports group sizes by the dedupe key', () => {
   assert.equal(grouping.groupCount, 2, 'start time is part of the key')
   assert.equal(grouping.topGroups[0].size, 3)
   assert.ok(grouping.topGroups[0].key.endsWith('|09:00'), 'sizes are reported under the code\u2019s normalised key, start time included')
+})
+
+// ---------- cross-run recurrence: planBucketDrafts ----------
+
+let priorSeq = 0
+function priorListing(patch: Partial<PriorSeriesListing> & { startDate: string }): PriorSeriesListing {
+  priorSeq++
+  return { id: `prior-${priorSeq}`, sourceKey: `import:prior-${priorSeq}`, endDate: null, recurrence: 'NONE', recurUntil: null, ...patch }
+}
+
+test('four Saturdays arriving in four separate runs collapse into one weekly plan', () => {
+  // The Salamanca pattern: each December Saturday was imported by a
+  // different batched window, so each became its own one-off listing.
+  // The run that sees the last Saturday must recognise the series
+  // from the three listings the earlier runs left behind.
+  const d5 = priorListing({ startDate: '2026-12-05' })
+  const d12 = priorListing({ startDate: '2026-12-12' })
+  const d19 = priorListing({ startDate: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-26'], [d19, d5, d12])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26'])
+  assert.equal(plan.hasPriorWeekly, false)
+  assert.equal(plan.convertFromId, d5.id, 'the earliest one-off in the chain becomes the series listing')
+})
+
+test('a gap in the prior dates keeps the bucket one-off', () => {
+  const plan = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-12-05' }), priorListing({ startDate: '2026-12-19' })])
+  assert.equal(plan.weekly, false, 'Dec 12 is missing: 14-day then 7-day gaps are not a weekly chain')
+  assert.equal(plan.convertFromId, null)
+})
+
+test('genuinely distinct one-offs at the same venue are not merged', () => {
+  // Saturdays a fortnight apart each side: real one-offs that happen
+  // to share a venue and weekday, with no weekly run between them.
+  const plan = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-11-28' }), priorListing({ startDate: '2026-12-12' })])
+  assert.equal(plan.weekly, false, 'gaps of 14 and 14 days are not a weekly chain')
+  const single = planBucketDrafts(['2026-12-26'], [priorListing({ startDate: '2026-12-12' })])
+  assert.equal(single.weekly, false, 'one prior date a fortnight back is not a series')
+})
+
+test('a prior listing on another weekday neither joins nor breaks the chain', () => {
+  const sat12 = priorListing({ startDate: '2026-12-12' })
+  const sat19 = priorListing({ startDate: '2026-12-19' })
+  const thu24 = priorListing({ startDate: '2026-12-24' })
+  const plan = planBucketDrafts(['2026-12-26'], [sat12, thu24, sat19])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-12', '2026-12-19', '2026-12-26'])
+  assert.equal(plan.convertFromId, sat12.id)
+})
+
+test('an in-scan weekly chain is never demoted by a stray prior date', () => {
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-12'], [priorListing({ startDate: '2026-11-21' })])
+  assert.equal(plan.weekly, true, 'the two in-scan Saturdays already prove the run')
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12'], 'the stray a fortnight before the chain does not extend it')
+})
+
+test('a contiguous prior one-off extends an in-scan chain and is converted', () => {
+  const d5 = priorListing({ startDate: '2026-12-05' })
+  const plan = planBucketDrafts(['2026-12-12', '2026-12-19'], [d5])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19'])
+  assert.equal(plan.convertFromId, d5.id)
+})
+
+test('an existing weekly listing carries the series and is never truncated', () => {
+  const weekly = priorListing({ startDate: '2026-12-05', recurrence: 'WEEKLY', recurUntil: '2027-01-09' })
+  const plan = planBucketDrafts(['2026-12-19'], [weekly])
+  assert.equal(plan.weekly, true)
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null, 'the weekly listing is refreshed by its own key, not converted')
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26', '2027-01-02', '2027-01-09'], 'the chain runs to the listing\u2019s recurUntil, so the refresh keeps every future date')
+})
+
+test('a finished weekly series does not swallow a later one-off', () => {
+  const weekly = priorListing({ startDate: '2026-12-05', recurrence: 'WEEKLY', recurUntil: '2026-12-12' })
+  const plan = planBucketDrafts(['2027-01-02'], [weekly])
+  assert.equal(plan.weekly, false, 'the series ended Dec 12; a lone date three weeks later starts no chain')
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null)
+})
+
+test('no priors: behaviour is exactly the old in-scan rule', () => {
+  assert.equal(planBucketDrafts(['2026-12-26'], []).weekly, false)
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-12'], [])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-12-05', '2026-12-12'])
+  assert.equal(plan.convertFromId, null)
+  assert.equal(planBucketDrafts(['2026-12-05', '2026-12-19'], []).weekly, false, 'a 14-day in-scan gap was never weekly')
 })
