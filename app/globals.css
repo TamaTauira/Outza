@@ -331,7 +331,9 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   letter-spacing: 0;
 }
 .vp-time-hour { text-align: right; }
-.vp-time i { font-style: normal; margin-left: 0.35ch; font-size: 12px; color: hsl(var(--muted-foreground)); }
+/* The meridiem hugs the minutes on the wide stack too (owner decision
+   2026-11-30): no gap between the digits and the am/pm. */
+.vp-time i { font-style: normal; margin-left: 0; font-size: 12px; color: hsl(var(--muted-foreground)); }
 .vp-time-start b { color: hsl(var(--foreground)); }
 .vp-time-end b { color: hsl(var(--muted-foreground)); }
 .vp-time-dot,
@@ -555,14 +557,18 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     line-height: 20px;
     text-align: left;
   }
-  /* List rows only: the am/pm ink right-aligns inside its column, so the
-     start time and the end time both end on the one right edge. Board
-     cards keep the left-aligned span — their superscript +1
+  /* List rows only: the am/pm hugs the minutes — digits and meridiem read
+     as one tight unit ("10:00am", owner decision 2026-11-30) that ends on
+     the column's right edge as a whole. The meridiem column is
+     content-sized with no column gap, so no dead air sits between the
+     minutes and the am/pm; the digits keep their right alignment inside
+     the flexible column, which is what holds the whole unit flush right.
+     Board cards keep the fixed-column span — their superscript +1
      (.vp-clock-note) is positioned from the span's box, not its ink. */
-  .vp-mrow .vp-clock-ap { text-align: right; }
+  .vp-mrow .vp-clock-ap { width: auto; text-align: left; }
   /* The list row's time column is 74px wide (the approved grid), narrower
      than the board cards' 4.75rem clock. */
-  .vp-mrow .vp-clock { width: 74px; }
+  .vp-mrow .vp-clock { width: 74px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
   /* The list row's next-day marker: a tiny grey "+1" raised just before
      the end time (owner decision, 2026-11-30), 2.5px clear of the digits.
      It inherits the end clock's muted colour through its own token so the

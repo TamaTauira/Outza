@@ -35,7 +35,9 @@ export function NextDayLabel({ className }: { className?: string }) {
 
 /**
  * Start or finish, right-aligned on one edge.
- * The am/pm sits in a fixed column so 9:00 and 10:00 share that edge.
+ * On board cards the am/pm sits in a fixed column so 9:00 and 10:00 share
+ * that edge; on list rows the meridiem hugs the minutes instead and the
+ * whole unit shares the edge (see .vp-mrow .vp-clock in globals.css).
  * Board cards opt in with supNote and keep the little superscript +1 after
  * the am/pm on a next-day finish (owner decision, 2026-11-29); list rows
  * opt in with preNote and wear a tiny grey "+1" immediately before the end
