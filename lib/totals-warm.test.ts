@@ -121,6 +121,17 @@ test('the warm fills the suburbs cache as well as the totals, inside the warm co
   assert.ok(warm.includes('citySuburbs(city, 1)'), 'the warm fills the suburbs entry the renders read')
   assert.ok(warm.indexOf('citySuburbs(city, 1)') < warm.indexOf('return citySuburbTotals(city)'), 'the suburbs fill runs ahead of the totals read in the same run')
   assert.ok(warm.indexOf('runWithTotalsScanBudget') < warm.indexOf('citySuburbs(city, 1)'), 'the suburbs fill runs inside the warm context, where the fill is not refused')
+  // The suburbs read fails safe instead of rejecting, so a fill
+  // that never lands returns an empty list: the warm must log
+  // that, or a suburbs cache that stays empty behind a green
+  // totals outcome is invisible.
+  assert.ok(warm.includes('suburb list warm produced no suburbs'), 'an empty suburbs result in the warm is logged, not silently accepted')
+  // The warm-context marker doubles as the fills' authorisation:
+  // nothing else in refresh.ts may open that context, or a render
+  // path added later could quietly regain the right to fill.
+  const calls = [...src.matchAll(/runWithTotalsScanBudget\(/g)]
+  assert.equal(calls.length, 1, 'refresh.ts opens the totals warm context in exactly one place')
+  assert.ok(src.indexOf('runWithTotalsScanBudget(') > src.indexOf('async function warmSuburbTotals'), 'the single warm-context call site is the totals warm')
 })
 
 test('the warm can never reject: its whole body, dynamic import included, sits inside a try/catch', () => {

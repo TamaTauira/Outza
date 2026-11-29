@@ -715,9 +715,13 @@ export class RenderFillRefusedError extends Error {
 async function queryCitySuburbs(city: CityDef, today: string, min: number): Promise<SuburbCount[]> {
   // The warm is the only filler (see RenderFillRefusedError): a
   // render that reaches this fill — a stale or missing cache
-  // entry — is refused before any statement is issued.
+  // entry — is refused before any statement is issued. The one
+  // statement therefore only ever runs in the warm, and takes the
+  // threaded budget like the totals fill's (25s there; the 8s
+  // default behind totalsScanStatementTimeoutMs is unreachable
+  // now that renders are refused above it).
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
-  const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(8_000, (tx) => tx.event.findMany({
+  const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] },
     select: suburbCountSelect,
     orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
@@ -734,10 +738,11 @@ async function queryCitySuburbs(city: CityDef, today: string, min: number): Prom
  * the window is sized to the warm cadence: a warmed entry serves
  * renders for the whole hour between warms, instead of going
  * stale at the old ten-minute window and inviting the
- * revalidation fills the refusal now turns away. The totals
- * read's own age judgement (SUBURB_TOTALS_MEMO_MAX_AGE_MS) bounds
- * how old a computation may be and still print, so the longer
- * window can never make a count outlive that bound.
+ * revalidation fills the refusal now turns away. Staleness stays
+ * bounded on both reads: the totals payload is age-judged on
+ * every return and the suburbs memo applies the same one-hour
+ * bound (SUBURB_TOTALS_MEMO_MAX_AGE_MS), so the longer window
+ * can never make a count outlive that bound.
  */
 export const WARMED_READ_REVALIDATE_SECONDS = 3600
 
@@ -751,7 +756,21 @@ const cachedSuburbs = unstable_cache(
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
-const suburbMemo = new Map<string, SuburbCount[]>()
+const suburbMemo = new Map<string, { at: number; rows: SuburbCount[] }>()
+
+/**
+ * The last good suburbs this process computed, age-judged with
+ * the same one-hour bound the totals read applies
+ * (SUBURB_TOTALS_MEMO_MAX_AGE_MS): an entry older than that is no
+ * answer at all, so a run of failed warms cannot keep an old
+ * computation printing as current — the degraded empty list is
+ * served instead, exactly as the totals read drops its counts.
+ */
+function suburbMemoRows(key: string, now: number): SuburbCount[] {
+  const memo = suburbMemo.get(key)
+  if (!memo || now - memo.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS) return []
+  return memo.rows
+}
 
 /** Suburbs in a city with enough upcoming listings to merit their own page. */
 export const citySuburbs = cache(async function citySuburbs(city: CityDef, min = 3): Promise<SuburbCount[]> {
@@ -770,11 +789,11 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
   const warm = inTotalsWarmContext()
   const deadline = renderDeadlineAt()
   if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now()))) {
-    return suburbMemo.get(key) ?? []
+    return suburbMemoRows(key, Date.now())
   }
   try {
     const rows = await cachedSuburbs(city.name, today, min)
-    suburbMemo.set(key, rows)
+    suburbMemo.set(key, { at: Date.now(), rows })
     clearFillCooldown(cooldownKey)
     return rows
   } catch (err) {
@@ -783,17 +802,17 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
       // refused to scan from a render. Serve the last good counts
       // this process holds, or none — the same degraded form the
       // saturation catch below serves, so the page is unchanged.
-      return suburbMemo.get(key) ?? []
+      return suburbMemoRows(key, Date.now())
     }
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburbs skipped, scan truncated', city.name)
-      return suburbMemo.get(key) ?? []
+      return suburbMemoRows(key, Date.now())
     }
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
     noteCitySaturation(city.name, Date.now())
     console.error('city suburbs skipped, database saturated', city.name, err instanceof Error ? err.message : err)
-    return suburbMemo.get(key) ?? []
+    return suburbMemoRows(key, Date.now())
   }
 })
 

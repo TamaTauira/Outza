@@ -409,9 +409,18 @@ async function warmSuburbTotals() {
           // so a long totals scan cannot crowd it out. A suburbs
           // failure is logged and the totals still run — the city's
           // outcome below is the totals read's, as it always was.
-          await citySuburbs(city, 1).catch((err) => {
+          // The read fails safe instead of rejecting (a refused,
+          // saturated or truncated fill returns the last good list,
+          // or none), so an empty result is the failure signal to
+          // log: without this line a suburbs fill that never lands
+          // would be invisible behind a green totals outcome.
+          const suburbs = await citySuburbs(city, 1).catch((err) => {
             console.error(`[refresh] suburb list warm failed for ${city.name}: ${err instanceof Error ? err.message : err}`)
+            return null
           })
+          if (!suburbs || suburbs.length === 0) {
+            console.error(`[refresh] suburb list warm produced no suburbs for ${city.name}: the fill was refused, saturated or truncated, or the city genuinely has none`)
+          }
           return citySuburbTotals(city)
         }))
       if (run.error) {

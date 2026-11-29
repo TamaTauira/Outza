@@ -766,14 +766,19 @@ test('the suburbs fill fetches its set in one statement, with the walk’s where
   // pinned above: queryCitySuburbs goes through
   // scanTotalsInOneStatement with the suburb-count select and the
   // (date, time, id) order the showing collapse depends on, at the
-  // render path's 8s budget. A return to the chunked walk is a
-  // one-line regression no CI type check would catch.
+  // threaded statement budget — since renders were refused out of
+  // this fill, the statement only ever runs in the totals warm,
+  // so it takes the warm's 25s like the totals fill's statements
+  // rather than the 8s a render race used to allow it. A return
+  // to the chunked walk is a one-line regression no CI type check
+  // would catch.
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
   const start = src.indexOf('async function queryCitySuburbs')
   assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbs is where this test expects it')
   const region = src.slice(start, src.indexOf('const cachedSuburbs', start))
-  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout\(8_000/, 'the suburbs set is fetched in one statement at the render budget')
+  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout\(totalsScanStatementTimeoutMs\(\)/, 'the suburbs set is fetched in one statement at the threaded budget')
+  assert.doesNotMatch(region, /withStatementTimeout\(8_000/, 'the suburbs fill does not hard-code the old render budget')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the suburbs fill no longer walks its set in chunks')
   assert.match(region, /boardCitiesFor\(city\.name\)/, 'the one fetch reads the board’s member cities, as the walk did')
   assert.match(region, /duplicateOfId: null/, 'the one fetch keeps the walk’s duplicate filter')
@@ -976,7 +981,10 @@ test('the render wrappers serve their fail-safe on a refused fill, and a refusal
   const suburbsRefusal = suburbsRegion.indexOf('err instanceof RenderFillRefusedError')
   assert.notEqual(suburbsRefusal, -1, 'citySuburbs catches the refusal')
   assert.ok(suburbsRefusal < suburbsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
-  assert.match(suburbsRegion, /return suburbMemo\.get\(key\) \?\? \[\]/, 'a refused suburbs read serves the memo, or the degraded empty list')
+  assert.match(suburbsRegion, /return suburbMemoRows\(key, Date\.now\(\)\)/, 'a refused suburbs read serves the age-judged memo, or the degraded empty list')
+  assert.match(suburbsRegion, /suburbMemo\.set\(key, \{ at: Date\.now\(\), rows \}\)/, 'the suburbs memo is stamped with its computation time, like the totals memo')
+  assert.match(src, /function suburbMemoRows\(key: string, now: number\)/, 'the suburbs memo read is a single age-judged helper')
+  assert.match(src, /now - memo\.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS/, 'the suburbs memo drops entries older than the shared one-hour bound')
   const totalsStart = src.indexOf('export const citySuburbTotals')
   assert.notEqual(totalsStart, -1, 'seo-server.ts: citySuburbTotals is where this test expects it')
   const totalsRegion = src.slice(totalsStart, src.indexOf('export function eventImageUrl', totalsStart))
