@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { CtaBanner } from '@/components/cta-banner'
 import { AddToCollection, CollectionsPanel, collectionEventFrom } from '@/components/collections-panel'
+import { FollowedVenues } from '@/components/followed-venues'
 import { SaveButton } from '@/components/save-button'
 import { EventImage } from '@/components/event-image'
 import { PageHero } from '@/components/page-hero'
@@ -170,6 +171,8 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
           )}
         </>
       )}
+
+          <FollowedVenues />
 
           <CollectionsPanel />
 
