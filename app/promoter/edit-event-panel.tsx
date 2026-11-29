@@ -23,7 +23,7 @@ const area = 'rounded-md border border-border bg-background px-3 py-2 text-sm w-
 /** Inline editor for a listing the promoter owns. Saved edits are protected from automatic source refreshes. */
 export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEvent; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({
-    title: event.title, date: isoToAu(event.date.slice(0, 10)), endDate: event.endDate ? isoToAu(event.endDate.slice(0, 10)) : '', time: formatTimeText(event.time ?? ''), endTime: formatTimeText(event.endTime ?? ''),
+    title: event.title, date: isoToAu(event.date.slice(0, 10)), endDate: event.endDate ? isoToAu(event.endDate.slice(0, 10)) : '', time: formatTimeText(event.time ?? '') || (event.time ?? ''), endTime: formatTimeText(event.endTime ?? '') || (event.endTime ?? ''),
     venueName: event.venueName, venueAddress: event.venueAddress ?? '', city: event.city || 'Sydney', category: event.category || 'Community', subTag: event.subTags?.[0] ?? '',
     price: event.isFree ? '' : event.price ?? '', isFree: !!event.isFree, isLGBTI: !!event.isLGBTI, ticketUrl: event.ticketUrl ?? '', imageUrl: event.imageUrl ?? '', description: event.description ?? '',
     organiserName: event.organiserName ?? '', organiserUrl: event.organiserUrl ?? '', accessibilityInfo: event.accessibilityInfo ?? '', ageRestriction: event.ageRestriction ?? '', transportInfo: event.transportInfo ?? '', capacity: event.capacity ? String(event.capacity) : '',
