@@ -725,7 +725,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   }
 }
 
-/* Poster treatment. The whole photo, uncropped, centred over a blurred copy of itself. The blur eases into the host colour on every side. */
+/* Poster treatment. The whole photo, uncropped, centred in the frame; the gap bands are the photo's own edges, mirrored across the seam and melted outward (edge melt, owner pick 2026-11-29). */
 .vp-photo {
   --vp-surface: hsl(var(--card));
   position: absolute;
@@ -741,37 +741,85 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 .bg-card .vp-photo,
 .vp-board-card .vp-photo { --vp-surface: hsl(var(--card)); }
 .vp-photo.is-pending { opacity: 0; }
-.vp-photo-blur {
-  position: absolute;
-  inset: -28px;
-}
-.vp-photo-blur-img {
-  filter: blur(32px) saturate(1.1) brightness(0.9);
-}
-.dark .vp-photo-blur-img {
-  filter: blur(32px) saturate(1.15) brightness(0.62);
-}
-.vp-photo-shade {
+.vp-photo-melt {
+  display: none;
   position: absolute;
   inset: 0;
-  z-index: 1;
   pointer-events: none;
-  background-image:
-    linear-gradient(to bottom,
-      color-mix(in srgb, var(--vp-surface) 0%, transparent) 0%,
-      color-mix(in srgb, var(--vp-surface) 0%, transparent) 36%,
-      color-mix(in srgb, var(--vp-surface) 10%, transparent) 52%,
-      color-mix(in srgb, var(--vp-surface) 28%, transparent) 66%,
-      color-mix(in srgb, var(--vp-surface) 52%, transparent) 78%,
-      color-mix(in srgb, var(--vp-surface) 78%, transparent) 90%,
-      var(--vp-surface) 100%),
-    linear-gradient(to right,
-      var(--vp-surface) 0%,
-      color-mix(in srgb, var(--vp-surface) 42%, transparent) 10%,
-      color-mix(in srgb, var(--vp-surface) 0%, transparent) 24%,
-      color-mix(in srgb, var(--vp-surface) 0%, transparent) 76%,
-      color-mix(in srgb, var(--vp-surface) 42%, transparent) 90%,
-      var(--vp-surface) 100%);
+}
+.vp-melt-img {
+  position: absolute;
+  object-fit: fill;
+  pointer-events: none;
+}
+/* EventImage sets --vp-ratio (the photo's natural width / height) on the
+   photo root once the size is known. Every melt copy shares the fit layer's
+   box — same size, same centred position — and flips across one edge of
+   that box, so the photo's own edge rows mirror into the gap band on that
+   side. A band only exists on the axis the photo does not span: on the
+   other axis the gap is zero, the copies flip across the frame's own edge
+   and land outside it, where the frame's overflow clips them. Engines
+   without typed calc or container units keep the melt hidden; the sharp
+   layer's object-contain still prevents any crop there. */
+@supports (width: calc(1cqh * 2)) and (transform: scale(calc(1 + 1px / 1px))) {
+  .vp-photo.has-ratio {
+    --vp-img-w: min(100cqw, calc(100cqh * var(--vp-ratio)));
+    --vp-img-h: min(100cqh, calc(100cqw / var(--vp-ratio)));
+    --vp-gap-x: calc((100cqw - var(--vp-img-w)) / 2);
+    --vp-gap-y: calc((100cqh - var(--vp-img-h)) / 2);
+  }
+  .vp-photo.has-ratio .vp-photo-melt { display: block; }
+  .vp-photo.has-ratio .vp-melt-img {
+    left: var(--vp-gap-x);
+    top: var(--vp-gap-y);
+    width: var(--vp-img-w);
+    height: var(--vp-img-h);
+  }
+}
+.vp-melt-deep { filter: blur(24px) saturate(1.06); }
+.dark .vp-melt-deep { filter: blur(24px) saturate(1.1) brightness(0.8); }
+/* The deep blur grows with the band it has to dissolve: a fixed radius
+   leaves mirrored detail readable in a tall band and over-washes a thin
+   one. The floor keeps thin bands fully soft; the cap keeps huge frames
+   from paying for blur they cannot show. */
+.vp-melt-top.vp-melt-deep,
+.vp-melt-bottom.vp-melt-deep { filter: blur(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px)) saturate(1.06); }
+.vp-melt-left.vp-melt-deep,
+.vp-melt-right.vp-melt-deep { filter: blur(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px)) saturate(1.06); }
+.dark .vp-melt-top.vp-melt-deep,
+.dark .vp-melt-bottom.vp-melt-deep { filter: blur(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px)) saturate(1.1) brightness(0.8); }
+.dark .vp-melt-left.vp-melt-deep,
+.dark .vp-melt-right.vp-melt-deep { filter: blur(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px)) saturate(1.1) brightness(0.8); }
+.vp-melt-soft { filter: blur(3px) saturate(1.03); }
+.dark .vp-melt-soft { filter: blur(3px) saturate(1.05); }
+/* The deep copies stretch along the flip axis by the gap they must cross
+   (plus overscan), so the melt reaches the frame edge however wide the
+   band is — a fixed stretch runs out of picture when the gap is wider
+   than the photo itself, leaving flat surface strips. The soft copies
+   keep a small fixed stretch: they only work near the seam. */
+.vp-melt-top { transform: scale(1.2, calc(-1 - (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))); transform-origin: 50% 0; }
+.vp-melt-bottom { transform: scale(1.2, calc(-1 - (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))); transform-origin: 50% 100%; }
+.vp-melt-left { transform: scale(calc(-1 - (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), 1.2); transform-origin: 0 50%; }
+.vp-melt-right { transform: scale(calc(-1 - (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), 1.2); transform-origin: 100% 50%; }
+.vp-melt-top.vp-melt-soft {
+  transform: scaleY(-1) scale(1.05);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px))));
+  mask-image: linear-gradient(to bottom, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px))));
+}
+.vp-melt-bottom.vp-melt-soft {
+  transform: scaleY(-1) scale(1.05);
+  -webkit-mask-image: linear-gradient(to top, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px))));
+  mask-image: linear-gradient(to top, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px))));
+}
+.vp-melt-left.vp-melt-soft {
+  transform: scaleX(-1) scale(1.05);
+  -webkit-mask-image: linear-gradient(to right, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px))));
+  mask-image: linear-gradient(to right, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px))));
+}
+.vp-melt-right.vp-melt-soft {
+  transform: scaleX(-1) scale(1.05);
+  -webkit-mask-image: linear-gradient(to left, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px))));
+  mask-image: linear-gradient(to left, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px))));
 }
 .vp-photo-fit,
 .vp-photo-fit.is-open {
@@ -784,13 +832,13 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   height: 100%;
   transform: none;
 }
-/* EventImage sets --vp-ratio (the photo's natural width / height) on the fit
-   layer once the size is known. The layer then becomes a centred box in the
-   photo's own ratio inside the frame, so the sharp layer shows the whole
-   poster over the blurred fill instead of covering — and cropping — the
-   frame. .is-open (ratio not known yet) and engines without typed calc or
-   container units keep the full frame above; the sharp layer's
-   object-contain still prevents any crop there. */
+/* EventImage sets --vp-ratio (the photo's natural width / height) on the
+   photo root once the size is known; the fit layer inherits it and becomes
+   a centred box in the photo's own ratio inside the frame, so the sharp
+   layer shows the whole poster over the edge-melt fill instead of covering
+   — and cropping — the frame. .is-open (ratio not known yet) and engines
+   without typed calc or container units keep the full frame above; the
+   sharp layer's object-contain still prevents any crop there. */
 @supports (width: calc(1cqh * 2)) {
   .vp-photo-fit:not(.is-open) {
     margin: auto;
@@ -1277,8 +1325,7 @@ input[type="search"]::-webkit-search-decoration {
     color: #161a18 !important;
     box-shadow: none !important;
   }
-  .vp-photo-blur,
-  .vp-photo-shade {
+  .vp-photo-melt {
     display: none !important;
   }
   .vp-photo-feather,

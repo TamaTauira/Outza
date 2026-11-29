@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import Image from 'next/image'
 import { variantUrl, type ClientImage, type VariantKind } from '@/lib/images/spec'
 import { displayFileUrl, displayMasterUrl, type EventPicture } from '@/lib/images/display-spec'
@@ -19,7 +19,7 @@ interface Props {
   priority?: boolean
   /** Compact fallback (small cards) */
   compact?: boolean
-  /** Kept for callers. Photos are contained over a blurred copy, never cropped. */
+  /** Kept for callers. Photos are contained over the edge-melt fill, never cropped. */
   crop?: boolean
   /** Unused. Category colour used to paint a band behind the photo. */
   accent?: string
@@ -57,10 +57,12 @@ export function eventImageSizes(slot: 'card' | 'rail' | 'sheet' | 'page' | 'boar
 
 /**
  * Fills its parent. A real photo sits sharp and whole — never cropped —
- * centred over a blurred copy of itself: the fit layer takes the photo's own
- * aspect ratio (the --vp-ratio custom property, wired in globals.css) and the
- * sharp layer is object-contain, so the full poster always shows. The blur
- * fills whatever frame is left and fades into the card or the page colour.
+ * centred in the frame: the fit layer takes the photo's own aspect ratio
+ * (the --vp-ratio custom property, wired in globals.css) and the sharp layer
+ * is object-contain, so the full poster always shows. Whatever frame is left
+ * is filled by the edge melt: copies of the photo flipped across each edge
+ * of the fit layer, blurred harder the further they travel, so the poster's
+ * own edges appear to melt into the frame.
  * Holding art is only for a missing picture or a genuinely tiny one.
  */
 export function EventImage({
@@ -112,7 +114,11 @@ export function EventImage({
   const identity = stage?.src ?? ''
   const probed = probeKey === identity
   const low = storedLow || urlLow || (probed && probeBad)
-  const ratio = ratioOf(width, height) ?? (probed ? probeRatio : null)
+  // Once the bitmap itself has been measured it outranks the stored
+  // dimensions: the melt mirrors the fit box's edges, so a stale stored
+  // ratio would put the seam where the photo's edge is not. Before the
+  // probe lands, the stored ratio still sizes the first paint.
+  const ratio = (probed ? probeRatio : null) ?? ratioOf(width, height)
   const waiting = !low && !knownSize && !!stage && !probed
   const broken = brokenFor === identity
   const modest = !!(width && width >= 300 && width < 800)
@@ -150,18 +156,24 @@ export function EventImage({
     setProbeRatio(nextRatio)
   }
 
+  const photoStyle: Record<string, string> = {}
+  if (modest && width) photoStyle['--vp-nat'] = String(width)
+  if (ratio) photoStyle['--vp-ratio'] = String(ratio)
+
   return (
     <span
-      className={cn('vp-photo', waiting && 'is-pending')}
+      className={cn('vp-photo', waiting && 'is-pending', ratio && 'has-ratio')}
       data-modest={modest || undefined}
-      style={modest && width ? { ['--vp-nat' as string]: String(width) } : undefined}
+      style={Object.keys(photoStyle).length ? (photoStyle as CSSProperties) : undefined}
       aria-busy={waiting || undefined}
     >
-      <span className="vp-photo-blur" aria-hidden>
-        <StageImage src={stage.src} srcSet={stage.srcSet} alt="" sizes={sizes} optimized={false} blur />
+      <span className="vp-photo-melt" aria-hidden>
+        {MELT_SIDES.flatMap((side) => [
+          <MeltImage key={`${side}-deep`} src={stage.src} side={side} depth="deep" priority={priority} />,
+          <MeltImage key={`${side}-soft`} src={stage.src} side={side} depth="soft" priority={priority} />,
+        ])}
       </span>
-      <span className="vp-photo-shade" aria-hidden />
-      <span className={cn('vp-photo-fit', !ratio && 'is-open')} style={ratio ? { ['--vp-ratio' as string]: String(ratio) } : undefined}>
+      <span className={cn('vp-photo-fit', !ratio && 'is-open')}>
         <StageImage
           src={stage.src}
           srcSet={stage.srcSet}
@@ -194,7 +206,6 @@ function StageImage({
   sizes,
   optimized,
   priority,
-  blur,
   className,
   onLoad,
   onError,
@@ -205,14 +216,13 @@ function StageImage({
   sizes: string
   optimized: boolean
   priority?: boolean
-  blur?: boolean
   className?: string
   onLoad?: (img: HTMLImageElement) => void
   onError?: () => void
 }) {
-  // The blur copy covers the frame; the sharp layer is contained, so the
-  // whole photo shows uncropped over it.
-  const fit = cn(blur ? 'vp-photo-blur-img object-cover' : 'object-contain', className)
+  // The sharp layer is contained, so the whole photo shows uncropped over
+  // the edge-melt fill.
+  const fit = cn('object-contain', className)
   if (optimized && !srcSet) {
     return (
       <Image
@@ -221,7 +231,7 @@ function StageImage({
         fill
         sizes={sizes}
         quality={75}
-        priority={!!priority && !blur}
+        priority={!!priority}
         className={fit}
         onLoad={onLoad ? (event) => onLoad(event.currentTarget) : undefined}
         onError={onError}
@@ -234,12 +244,48 @@ function StageImage({
       srcSet={srcSet || undefined}
       sizes={srcSet ? sizes : undefined}
       alt={alt}
-      loading={priority && !blur ? 'eager' : 'lazy'}
+      loading={priority ? 'eager' : 'lazy'}
       decoding="async"
-      fetchPriority={priority && !blur ? 'high' : 'auto'}
+      fetchPriority={priority ? 'high' : 'auto'}
       className={cn('absolute inset-0 h-full w-full', fit)}
       onLoad={onLoad ? (event) => onLoad(event.currentTarget) : undefined}
       onError={onError}
+    />
+  )
+}
+
+const MELT_SIDES = ['top', 'bottom', 'left', 'right'] as const
+
+/**
+ * One edge-melt copy of the photo. globals.css parks every copy on the fit
+ * layer's box and flips it across one edge of that box, so the photo's own
+ * edge rows mirror into the gap band on that side. The deep copy is blurred
+ * hard and stretched past the frame edge by the width of the band it has
+ * to cross, so the melt always reaches the frame edge; the soft copy is
+ * blurred lightly and masked out with distance from the seam. Together
+ * they read as the blur ramping up as the melt travels. Pure CSS geometry
+ * — no measuring, no per-card script. The copies load from the stage's
+ * plain src only: they are always shown blurred, so the responsive srcSet
+ * would be wasted bytes in the HTML nine times over.
+ */
+function MeltImage({
+  src,
+  side,
+  depth,
+  priority,
+}: {
+  src: string
+  side: (typeof MELT_SIDES)[number]
+  depth: 'deep' | 'soft'
+  priority?: boolean
+}) {
+  return (
+    <img
+      src={src}
+      alt=""
+      loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
+      className={cn('vp-melt-img', `vp-melt-${side}`, `vp-melt-${depth}`)}
     />
   )
 }
