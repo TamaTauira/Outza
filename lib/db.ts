@@ -19,6 +19,8 @@ function clientFor(connectionLimit: number): PrismaClient {
 // Refresh, the quality pass and the image pass run for minutes on the same
 // process that serves event pages. They take the job client, via the async
 // context below, so a long ingest cannot hold the connections page reads need.
+// Both clients' sessions carry the database-side statement_timeout set on
+// the role (see SERVER_STATEMENT_TIMEOUT_MS in lib/db-url.ts).
 export const interactivePrisma = globalForPrisma.prisma ?? clientFor(INTERACTIVE_CONNECTION_LIMIT)
 export const jobPrisma = globalForPrisma.jobPrisma ?? clientFor(JOB_CONNECTION_LIMIT)
 

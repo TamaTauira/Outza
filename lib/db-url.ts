@@ -14,6 +14,26 @@ export const INTERACTIVE_CONNECTION_LIMIT = 10
 export const JOB_CONNECTION_LIMIT = 8
 export const POOL_TIMEOUT_SECONDS = 15
 
+/**
+ * The database-side statement_timeout, set on the application role by
+ * prisma/sql/20261129_role_statement_timeout.sql — deliberately NOT a URL
+ * parameter. The client races in lib/db-guard.ts are Promise races: a query
+ * that loses keeps running on a backend until it finishes, and under load
+ * those orphans saturate the shared compute. A server-side cap is the only
+ * thing that reclaims the backend, and through Neon's PgBouncer (transaction
+ * mode) a role default is the only way to set one: a bare `statement_timeout`
+ * URL parameter is discarded by Prisma, the same value inside the URL
+ * `options` parameter is forwarded in the startup packet and PgBouncer
+ * refuses the login ("unsupported startup parameter in options"), and a
+ * session SET does not survive transaction pooling. 30s sits just above the
+ * largest statement budget in the codebase (the totals warm's 25s,
+ * TOTALS_WARM_STATEMENT_TIMEOUT_MS in lib/seo-server.ts) so the cap only
+ * ever fires on a statement that has already outlived every client race.
+ * Both clients authenticate as the one role, so the cap covers interactive
+ * sessions too; every designed web statement budget is 15s or less.
+ */
+export const SERVER_STATEMENT_TIMEOUT_MS = 30_000
+
 export type PooledUrlOptions = {
   connectionLimit?: number
   poolTimeoutSeconds?: number
@@ -37,6 +57,11 @@ export function pooledDatabaseUrl(raw: string | undefined, opts: PooledUrlOption
   }
   // PgBouncer rejects channel_binding=require, which direct Neon strings often set.
   next = next.replace(/([?&])channel_binding=[^&]*/g, '$1').replace(/&&+/g, '&').replace(/\?&/g, '?').replace(/[?&]$/, '')
+  // A statement_timeout must never travel in this URL (see
+  // SERVER_STATEMENT_TIMEOUT_MS above): forwarded inside `options` it makes
+  // PgBouncer refuse every pooled login. Strip both forms so a DATABASE_URL
+  // that grows one cannot take both pools down; the cap lives on the role.
+  next = next.replace(/([?&])(?:options|statement_timeout)=[^&]*/g, '$1').replace(/&&+/g, '&').replace(/\?&/g, '?').replace(/[?&]$/, '')
   for (const [key, value] of [['pgbouncer', 'true'], ['connect_timeout', '15']] as const) {
     if (!new RegExp(`[?&]${key}=`).test(next)) next += `${next.includes('?') ? '&' : '?'}${key}=${value}`
   }

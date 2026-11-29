@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { INTERACTIVE_CONNECTION_LIMIT, JOB_CONNECTION_LIMIT, POOL_TIMEOUT_SECONDS, pooledDatabaseUrl } from './db-url'
+import { INTERACTIVE_CONNECTION_LIMIT, JOB_CONNECTION_LIMIT, POOL_TIMEOUT_SECONDS, SERVER_STATEMENT_TIMEOUT_MS, pooledDatabaseUrl } from './db-url'
 
 const DIRECT = 'postgresql://user:secret@ep-purple-boat-a7robjzd.ap-southeast-2.aws.neon.tech/neondb?sslmode=require'
 
@@ -36,6 +36,23 @@ test('leaves a non-Neon URL alone', () => {
   assert.equal(pooledDatabaseUrl(local), local)
   assert.equal(pooledDatabaseUrl(local, { connectionLimit: 2 }), local)
   assert.equal(pooledDatabaseUrl(undefined), undefined)
+})
+
+test('strips startup options and a bare statement_timeout from the pooled URL', () => {
+  // Inside `options`, Prisma forwards the value in the startup packet and
+  // Neon's PgBouncer refuses the login; as a bare parameter Prisma discards
+  // it. Either way it must not survive into the pooled URL — the cap is set
+  // on the database role instead (prisma/sql/20261129_role_statement_timeout.sql).
+  const withOptions = pooledDatabaseUrl(`${DIRECT}&options=-c%20statement_timeout%3D30000`)!
+  assert.doesNotMatch(withOptions, /options=/)
+  assert.doesNotMatch(withOptions, /statement_timeout/)
+  assert.match(withOptions, /pgbouncer=true/)
+  assert.match(withOptions, /sslmode=require/)
+  assert.equal((withOptions.match(/connection_limit=/g) ?? []).length, 1)
+  const bare = pooledDatabaseUrl(`${DIRECT}&statement_timeout=30000`)!
+  assert.doesNotMatch(bare, /statement_timeout/)
+  assert.match(bare, /pgbouncer=true/)
+  assert.ok(SERVER_STATEMENT_TIMEOUT_MS > 25_000, 'server cap sits above the totals warm 25s statement budget')
 })
 
 test('gives the refresh job its own limit and replaces a baked-in connection_limit of 1', () => {
