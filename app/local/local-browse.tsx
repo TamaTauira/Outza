@@ -174,6 +174,12 @@ export function LocalBrowse({
     }
     return picks
   }, [items])
+  // The picks subheading names the real count: a city with two picks must not
+  // promise four. While listings load, four skeleton cards show, so the line
+  // keeps its original wording until the true count is known.
+  const picksLine = !items || featured.length >= 4
+    ? 'Four picks. Swipe across, then the full list is below.'
+    : `${['One', 'Two', 'Three'][featured.length - 1]} pick${featured.length === 1 ? '' : 's'}. Swipe across, then the full list is below.`
   const ordered = useMemo(() => days.map(([day, rows]) => [day, sort === 'name' ? [...rows].sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', ignorePunctuation: true })) : rows] as [string, LocalItem[]]), [days, sort])
 
   const pick = (key: string) => setCategory(category === key ? '' : key)
@@ -216,7 +222,7 @@ export function LocalBrowse({
 
       <section className="relative mt-section" aria-labelledby="local-finds">
         <h2 id="local-finds" className="font-display text-h2">Little local finds.</h2>
-        <p className="mt-1 text-muted-foreground">Four picks. Swipe across, then the full list is below.</p>
+        {(!items || featured.length > 0) && <p className="mt-1 text-muted-foreground">{picksLine}</p>}
         {!items && !error && <div className="mt-4 flex gap-3 overflow-hidden">{[0, 1, 2, 3].map((i) => <div key={i} className="h-64 w-[78vw] max-w-[280px] shrink-0 animate-pulse rounded-2xl bg-muted" />)}</div>}
         {error && (
           <div className="mt-4 rounded-2xl bg-card p-6 text-sm text-muted-foreground">
