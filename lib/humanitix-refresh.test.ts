@@ -15,6 +15,7 @@ import {
   humanitixEventUrlFromHref,
   humanitixEventUrlsFromShard,
   humanitixImageUrl,
+  humanitixIsOnline,
   humanitixListingsFromJson,
   humanitixOriginalImage,
   humanitixPlainText,
@@ -185,4 +186,26 @@ test('plain text and original images drop the markup and the seo rendition', () 
     humanitixOriginalImage('https://images.humanitix.com/i/abc.png@original'),
     'https://images.humanitix.com/i/abc.png@original',
   )
+})
+
+test('humanitix online attendance is read from the payload schema and location type', () => {
+  assert.equal(humanitixIsOnline({}, { eventAttendanceMode: 'https://schema.org/OnlineEventAttendanceMode' }), true)
+  assert.equal(humanitixIsOnline({}, { eventAttendanceMode: ['https://schema.org/OnlineEventAttendanceMode'] }), true)
+  assert.equal(humanitixIsOnline({}, { eventAttendanceMode: 'https://schema.org/MixedEventAttendanceMode' }), false, 'a mixed event is attended in person too')
+  assert.equal(humanitixIsOnline({}, { eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode' }), false)
+  assert.equal(humanitixIsOnline({ type: 'online' }, null), true)
+  assert.equal(humanitixIsOnline({ type: 'venue' }, { location: { '@type': 'Place' } }), false)
+  assert.equal(humanitixIsOnline({}, { location: { '@type': 'VirtualLocation' } }), true)
+  assert.equal(humanitixIsOnline({}, { eventAttendanceMode: 'https://schema.org/MixedEventAttendanceMode', location: { '@type': 'VirtualLocation' } }), false, 'a stated mixed mode wins over a virtual location: the event has a physical component')
+  assert.equal(humanitixIsOnline({}, { location: [{ '@type': 'Place' }, { '@type': 'VirtualLocation' }] }), false, 'an array location holding a Place is a hybrid: a physical component')
+  assert.equal(humanitixIsOnline({}, { location: [{ '@type': 'VirtualLocation' }] }), true)
+  assert.equal(humanitixIsOnline({}, null), null, 'no signal either way is no verdict, not a physical verdict')
+  assert.equal(humanitixIsOnline({}, {}), null)
+})
+
+test('a physical Humanitix event page is not flagged online', () => {
+  const body = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/humanitix-beef-data.json'), 'utf8')
+  const listings = humanitixListingsFromJson(body)
+  assert.equal(listings.length, 1)
+  assert.equal(listings[0].isOnline, false)
 })

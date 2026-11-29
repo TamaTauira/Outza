@@ -114,6 +114,7 @@ function listingToEvent(listing: HumanitixListing): RawEvent | null {
     latitude: listing.lat,
     longitude: listing.lng,
     status: listing.status,
+    isOnline: listing.isOnline,
     source: 'humanitix',
     city: city.name,
   }
@@ -200,6 +201,7 @@ async function saveVertical(e: any, city: CityDef, path: string): Promise<boolea
     imageUrl: e?.bannerImage?.handle ? `https://images.humanitix.com/i/${e.bannerImage.handle}@original` : null,
     ticketUrl: page,
     sourceUrl: page,
+    isOnline: typeof loc?.type === 'string' && loc.type.toLowerCase() === 'online' ? true : null,
     source: 'humanitix',
     city: filed.name,
   }).catch(() => false)

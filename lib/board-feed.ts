@@ -22,7 +22,7 @@ import { isPaidListing } from '@/lib/quality'
 export const BOARD_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
   allDay: true, startsAt: true, endsAt: true,
-  venueName: true, venueAddress: true, suburb: true, city: true,
+  venueName: true, venueAddress: true, suburb: true, city: true, isOnline: true,
   category: true, subTags: true, isLGBTI: true, isFree: true,
   price: true, priceMin: true, priceMax: true, ticketUrl: true, sourceUrl: true, organiserUrl: true,
   imageUrl: true, ...eventPictureSelect, latitude: true, longitude: true, status: true, statusSource: true, source: true,
@@ -150,7 +150,7 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
     if (!opened.imageUrl) opened.imageAsset = null
     const listed = presentListing(opened)
     const place = placeFromText({ venueAddress: listed.venueAddress, venueName: listed.venueName, suburb: listed.suburb, city: listed.city })
-    const hidePin = !!listed.communityKey && listed.locationVisibility !== 'PRECISE'
+    const hidePin = (!!listed.communityKey && listed.locationVisibility !== 'PRECISE') || !!listed.isOnline
     const pin = hidePin ? { lat: null, lng: null } : correctPin(listed.latitude, listed.longitude, place, listed.city)
     return { ...listed, suburb: place.suburb ?? listed.suburb, latitude: pin.lat, longitude: pin.lng }
   })

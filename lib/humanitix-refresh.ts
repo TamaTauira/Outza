@@ -48,6 +48,7 @@ export type HumanitixListing = {
   passed: boolean
   listed: boolean
   status: 'CANCELLED' | 'POSTPONED' | 'SCHEDULED'
+  isOnline: boolean | null
 }
 
 export function addDaysYmd(ymd: string, days: number): string {
@@ -438,6 +439,23 @@ function startsOf(event: Record<string, unknown>, schema: Record<string, unknown
   return pairs
 }
 
+/** Online attendance as the payload states it, or null when it states nothing either way -- a null verdict never overwrites a flag another pass derived, where a false one would. The location's own type decides first; then the schema's eventAttendanceMode (a mixed or offline mode means a physical component and wins over the schema's location, as in lib/listing-venue.ts); then, with no mode stated, the schema's location: a stated Place is a place, a VirtualLocation on its own is online. */
+export function humanitixIsOnline(location: Record<string, unknown>, schema: Record<string, unknown> | null): boolean | null {
+  const type = text(location.type)?.toLowerCase()
+  if (type === 'online') return true
+  if (type) return false
+  if (!schema) return null
+  const mode = schema.eventAttendanceMode
+  const joined = (Array.isArray(mode) ? mode : [mode]).map((m) => text(m) ?? '').join(' ')
+  if (/OfflineEventAttendanceMode|MixedEventAttendanceMode/i.test(joined)) return false
+  if (/OnlineEventAttendanceMode/i.test(joined)) return true
+  const locs = Array.isArray(schema.location) ? schema.location : [schema.location]
+  const types = locs.map((l) => (l && typeof l === 'object' ? text((l as { '@type'?: unknown })['@type']) ?? '' : ''))
+  if (types.some((t) => /Place/i.test(t))) return false
+  if (types.some((t) => /VirtualLocation/i.test(t))) return true
+  return null
+}
+
 /** Listings on one event payload. Empty when the page is not an event. */
 export function humanitixListingsFromPayload(payload: unknown): HumanitixListing[] {
   const root = eventRoot(payload)
@@ -484,6 +502,7 @@ export function humanitixListingsFromPayload(payload: unknown): HumanitixListing
     passed: event.eventHasPassed === true,
     listed: event.published !== false && event.public !== false && event.showDraft !== true,
     status: statusOf(schema),
+    isOnline: humanitixIsOnline(location, schema),
   }
   return starts.map((pair) => ({ ...shared, start: pair.start, end: pair.end }))
 }
