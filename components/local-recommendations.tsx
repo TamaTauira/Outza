@@ -6,7 +6,7 @@ import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { Car, Compass, ExternalLink, Loader2, MapPin, Store, Utensils, Wine, X } from 'lucide-react'
 import { LOCAL_AD, formatAud } from '@/lib/tiers'
-import { LIMITS, LOCAL_AD_KINDS, kindLabel, localAdSlotVisibility, normaliseBlurb, type LocalAdKind } from '@/lib/local-ads-shared'
+import { LIMITS, LOCAL_AD_KINDS, kindLabel, localAdSlotVisibility, normaliseAddress, normaliseBlurb, normaliseBusinessName, serialiseLocalAdUrl, type LocalAdKind } from '@/lib/local-ads-shared'
 import { cn } from '@/lib/utils'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 
@@ -48,6 +48,11 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
     if (!agreePromoterTerms) { toast.error('Tick that you agree to the Promoter Terms.'); return }
     const blurbLength = normaliseBlurb(form.blurb).length
     if (blurbLength < 10 || blurbLength > LIMITS.blurb) { toast.error(`Description must be 10–${LIMITS.blurb} characters`); return }
+    const nameLength = normaliseBusinessName(form.businessName).length
+    if (nameLength < 2 || nameLength > LIMITS.businessName) { toast.error(`Business name must be 2–${LIMITS.businessName} characters`); return }
+    const urlSerialised = serialiseLocalAdUrl(form.url)
+    if (urlSerialised !== null && urlSerialised.length > LIMITS.url) { toast.error(`Website or booking link must be ${LIMITS.url} characters or fewer`); return }
+    if (normaliseAddress(form.address).length > LIMITS.address) { toast.error(`Address must be ${LIMITS.address} characters or fewer`); return }
     setBusy(true)
     try {
       const res = await fetch('/api/local-ads/checkout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, eventId, agreePromoterTerms: true }) })
@@ -67,6 +72,21 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
   // of sale — the checkout API — not in this render gate.
   const slot = localAdSlotVisibility({ adCount: ads.length, slotsLeft, youHaveOne })
   const blurbOver = normaliseBlurb(form.blurb).length > LIMITS.blurb
+  // Every field is counted the way the server measures it (the shared
+  // normalisers in lib/local-ads-shared), and none carries a maxLength:
+  // the browser cap used to stop typing at the limit with no counter and
+  // no warning, silently cutting pasted text. Over-limit text now stays
+  // in the field, the counter turns destructive, an alert names the
+  // limit, and the submit button stays disabled until it is fixed.
+  const nameLength = normaliseBusinessName(form.businessName).length
+  const nameOver = nameLength > LIMITS.businessName
+  const nameUnder = nameLength > 0 && nameLength < 2
+  const urlSerialised = serialiseLocalAdUrl(form.url)
+  const urlLength = urlSerialised !== null ? urlSerialised.length : form.url.trim().length
+  const urlOver = urlSerialised !== null ? urlSerialised.length > LIMITS.url : form.url.trim().length > LIMITS.url
+  const addressLength = normaliseAddress(form.address).length
+  const addressOver = addressLength > LIMITS.address
+  const anyOver = blurbOver || nameOver || nameUnder || urlOver || addressOver
   if (!loaded || !slot.showSection) return null
   const canBuy = slot.showBuyButton
 
@@ -128,17 +148,20 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
             ))}
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
-            <label className="text-sm">Business name<input required maxLength={LIMITS.businessName} className={field} value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} placeholder="e.g. Bella Trattoria" /></label>
-            <label className="text-sm">Website or booking link<input required maxLength={LIMITS.url} className={field} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="bellatrattoria.com.au/book" /></label>
+            <label className="text-sm">Business name <span className={nameOver || nameUnder ? 'text-destructive' : 'text-muted-foreground'}>({nameLength}/{LIMITS.businessName})</span><input required aria-invalid={nameOver || nameUnder || undefined} aria-describedby={nameOver || nameUnder ? 'local-ad-name-alert' : undefined} className={field} value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} placeholder="e.g. Bella Trattoria" /></label>
+            <label className="text-sm">Website or booking link <span className={urlOver ? 'text-destructive' : 'text-muted-foreground'}>({urlLength}/{LIMITS.url})</span><input required aria-invalid={urlOver || undefined} aria-describedby={urlOver ? 'local-ad-url-alert' : undefined} className={field} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="bellatrattoria.com.au/book" /></label>
           </div>
+          {(nameOver || nameUnder) && <p id="local-ad-name-alert" className="text-sm text-destructive" role="alert">Business name must be 2–{LIMITS.businessName} characters</p>}
+          {urlOver && <p id="local-ad-url-alert" className="text-sm text-destructive" role="alert">Website or booking link must be {LIMITS.url} characters or fewer</p>}
           <label className="text-sm block">Short description <span className={blurbOver ? 'text-destructive' : 'text-muted-foreground'}>({normaliseBlurb(form.blurb).length}/{LIMITS.blurb})</span>
             <textarea required minLength={10} rows={2} aria-invalid={blurbOver || undefined} aria-describedby={blurbOver ? 'local-ad-blurb-alert' : undefined} className={field} value={form.blurb} onChange={(e) => setForm({ ...form, blurb: e.target.value })} placeholder="Pre-show set menu, 5 minutes’ walk from the venue." />
           </label>
           {blurbOver && <p id="local-ad-blurb-alert" className="text-sm text-destructive" role="alert">Description must be 10–{LIMITS.blurb} characters</p>}
-          <label className="text-sm block">Address <span className="text-muted-foreground">(optional)</span><input maxLength={LIMITS.address} className={field} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="12 Example St, Sydney" /></label>
+          <label className="text-sm block">Address <span className="text-muted-foreground">(optional)</span> <span className={addressOver ? 'text-destructive' : 'text-muted-foreground'}>({addressLength}/{LIMITS.address})</span><input aria-invalid={addressOver || undefined} aria-describedby={addressOver ? 'local-ad-address-alert' : undefined} className={field} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="12 Example St, Sydney" /></label>
+          {addressOver && <p id="local-ad-address-alert" className="text-sm text-destructive" role="alert">Address must be {LIMITS.address} characters or fewer</p>}
           <p className="text-xs text-muted-foreground">Only describe what you actually offer. Listings that are misleading or unrelated to the event may be removed. See our <Link href="/disclaimer" className="underline">disclaimer</Link>.</p>
           <PromoterTermsCheck id="local-ad-promoter-terms" checked={agreePromoterTerms} onChange={setAgreePromoterTerms} />
-          <button disabled={busy || blurbOver} className="h-11 px-5 rounded-md bg-primary text-primary-foreground font-semibold text-sm inline-flex items-center gap-2 disabled:opacity-60">
+          <button disabled={busy || anyOver} className="h-11 px-5 rounded-md bg-primary text-primary-foreground font-semibold text-sm inline-flex items-center gap-2 disabled:opacity-60">
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}{testMode ? `Activate ${formatAud(LOCAL_AD.priceCents)} (test mode, no charge)` : `Pay ${formatAud(LOCAL_AD.priceCents)} and go live`}
           </button>
         </form>
