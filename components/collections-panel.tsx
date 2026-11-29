@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Surface } from '@/components/ui/surface'
 import { VibePeepMascot } from '@/components/vibepeep-mascot'
+import { EventImage } from '@/components/event-image'
 import { COPY } from '@/lib/copy'
 import { decodeCollectionLink, encodeCollectionLink, useCollections, type Collection, type CollectionEvent } from '@/lib/collections'
 import { eventToItem, useItinerary } from '@/lib/itinerary'
@@ -157,13 +158,12 @@ export function CollectionsPanel() {
       ) : (
         <div className="mt-hero grid gap-card sm:grid-cols-2 lg:grid-cols-3">
           {collections.map((collection) => {
-            const cover = collection.events.find((event) => event.imageUrl)?.imageUrl
+            const coverEvent = collection.events.find((event) => event.imageUrl)
             return (
               <Surface key={collection.id} pad="md" className="flex h-full flex-col">
                 <div className="relative aspect-[4/3] overflow-hidden rounded-control bg-muted">
-                  {cover ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={cover} alt="" className="h-full w-full object-cover" />
+                  {coverEvent ? (
+                    <EventImage src={coverEvent.imageUrl} kind="card" alt="" sizes="(min-width: 1024px) 30vw, (min-width: 640px) 45vw, 90vw" category={coverEvent.category} slot="card" />
                   ) : (
                     <VibePeepMascot className="absolute inset-0 m-auto h-20 w-20" alt="" />
                   )}
