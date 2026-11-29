@@ -583,6 +583,17 @@ export function runWithTotalsScanBudget<T>(statementTimeoutMs: number, fn: () =>
 }
 
 async function queryCitySuburbTotals(city: CityDef, today: string): Promise<SuburbGuideTotal[]> {
+  // The statement budget in force where the scan actually runs. The warm
+  // threads its 25s in via runWithTotalsScanBudget, but this function
+  // executes inside unstable_cache's fill, and whether the ALS store
+  // survives that boundary could not be settled from outside (the
+  // 2026-11-29 Sydney totals diagnosis): a ~40s time-to-failure
+  // decomposes plausibly under either budget. Log it on every fill, so
+  // a warm whose scan is really running at the render budget (8000)
+  // says so in its own logs instead of failing like one. Diagnostic:
+  // once a warm has been observed running at its threaded budget, this
+  // line has done its job and can come out.
+  console.log(`[seo] suburb totals scan ${city.name}: statement budget ${totalsScanStatementTimeoutMs()}ms`)
   const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] }
   const { rows, truncated } = await scanTotalsInChunks((after, take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
     where: after ? { AND: [totalsWhere, totalsScanCursorWhere(after)] } : totalsWhere,
