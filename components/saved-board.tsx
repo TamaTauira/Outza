@@ -16,6 +16,7 @@ import { EventImage } from '@/components/event-image'
 import { PageHero } from '@/components/page-hero'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useSaved, type SavedEvent } from '@/lib/saved'
+import { isHistoryNav } from '@/lib/scroll-memory'
 import { eventToItem, useItinerary } from '@/lib/itinerary'
 import { addDays, formatPrice } from '@/lib/board'
 import { COPY } from '@/lib/copy'
@@ -60,6 +61,15 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
       const remembered = sessionStorage.getItem('vp-saved-view')
       if (remembered === 'list' || remembered === 'map') setResultsView(remembered)
     } catch {}
+  }, [])
+
+  // A fresh navigation here (tab tap, link) starts at the top. The board and
+  // Saved share one layout, so without this the board's deeper scroll position
+  // carries over the view swap and the shorter saved page clamps it to the
+  // bottom (E2E-29). A history return (Back) keeps its remembered position —
+  // scroll-memory restores that itself.
+  useEffect(() => {
+    if (!isHistoryNav()) window.scrollTo(0, 0)
   }, [])
   const chooseView = (next: ResultsView) => {
     setResultsView(next)
@@ -122,7 +132,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
       </PageHero>
 
       {!signedIn || saved.length === 0 || visible.length === 0 ? (
-        resultsView === 'map' ? (
+        resultsView === 'map' && saved.length === 0 ? (
           <p className="mt-[var(--vp-card-gap)] rounded-card bg-card px-5 py-6 text-sm text-muted-foreground shadow-vp-md">{signedIn ? 'Nothing with a pin yet. Save a night out and we’ll drop it on the map.' : 'Sign in and your keepers with a pin will land on the map.'}</p>
         ) : (
           <EmptyState
