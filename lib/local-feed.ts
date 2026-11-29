@@ -25,6 +25,12 @@ export interface FeedItem {
   blurb?: string | null
   /** The listing's own picture. Empty when there isn't one; the page uses a genre holding image then. */
   imageUrl?: string | null
+  /** Street address as stored — set for Local listings (kind 'local') only. */
+  address?: string | null
+  /** Venue name — set for community events (kind 'community') only, already redacted for public view. */
+  venueName?: string | null
+  /** Venue address — community events only, already redacted (null unless the organiser chose PRECISE). */
+  venueAddress?: string | null
 }
 
 /** First real http(s) picture. Holding art is chosen by the page, not stored here. */

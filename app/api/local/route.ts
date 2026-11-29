@@ -43,6 +43,17 @@ function publicItem(item: Listed): FeedItem {
     lng: item.lng,
     blurb: item.blurb,
     imageUrl: item.imageUrl,
+    // Place fields, kind-gated. Mapping matters: on the internal Listed
+    // item, `address` is a Local listing's street address, while venueName /
+    // venueAddress belong to community events — a Local item's internal
+    // venueName is the organiser's name and is deliberately not passed
+    // through. Community values reach this point already redacted
+    // (redactCommunityPublic runs when the Event rows are shaped, before
+    // communityItems are built), so a SUBURB or school listing arrives
+    // here with venueAddress null and cannot leak its street address.
+    ...(item.kind === 'local'
+      ? { address: item.address ?? null }
+      : { venueName: item.venueName ?? null, venueAddress: item.venueAddress ?? null }),
   }
 }
 
