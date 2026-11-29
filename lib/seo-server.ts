@@ -116,6 +116,14 @@ export function totalsScanCursorWhere(cursor: TotalsScanCursor): Prisma.EventWhe
  * and so is the cap contract: the same board take, the same raw-row
  * cap, the same truncated flag — a capped walk is partial and the
  * caller is told.
+ *
+ * Retained as the reference implementation, not the fill's fetch: the
+ * totals fill now reads its set in one statement
+ * (scanTotalsInOneStatement, below), and the equivalence test pins
+ * the two to the same rows and the same totals. Nothing switches
+ * back to it automatically; it remains available if a city's set
+ * ever outgrows one statement and the fill is deliberately returned
+ * to a walk.
  */
 export async function scanTotalsInChunks<T extends TotalsScanCursor>(fetchChunk: (after: TotalsScanCursor | null, take: number) => Promise<T[]>): Promise<{ rows: T[]; truncated: boolean }> {
   const rows: T[] = []
@@ -132,6 +140,38 @@ export async function scanTotalsInChunks<T extends TotalsScanCursor>(fetchChunk:
     const last = chunk[chunk.length - 1]
     after = { date: last.date, time: last.time, id: last.id }
   }
+}
+
+/**
+ * The totals scan's whole set in ONE statement, where
+ * scanTotalsInChunks walks it in board-sized chunks. The walk's
+ * per-chunk cost was never the fill's problem — a chunk's plan is a
+ * few milliseconds in a quiet window (the 2026-11-29 console
+ * EXPLAIN), an index for its order changed nothing, and offset and
+ * keyset paging failed identically — what the fill could not survive
+ * is the number of chunks: inside the post-burst saturation window
+ * every chunk queues behind SQL the fleet has raced out on and
+ * abandoned, so a ~37-chunk walk needs ~37 consecutive wins of its
+ * statement race, and one loss discards the whole fill (five
+ * consecutive Sydney warm failures on 2026-11-29, each ~40s in, a
+ * few chunks along). One statement needs one win. The fetch is the
+ * walk's exactly — same where, same select, same (date, time, id)
+ * order, which the showing collapse is sensitive to — so the shaped
+ * totals are the same numbers, computed from the same rows in the
+ * same order; only the number of statements changes (Sydney: ~37
+ * to 1, plus the local read as before). The cap contract is the
+ * walk's too: the fetch asks for one row past the board cap, and a
+ * return at or over the cap means the set reached it — the walk
+ * flags that truncated, the exactly-at-cap set included — so a
+ * capped fill is partial and the caller is told, never counted.
+ */
+export async function scanTotalsInOneStatement<T>(fetchAll: (take: number) => Promise<T[]>): Promise<{ rows: T[]; truncated: boolean }> {
+  const rows = await fetchAll(BOARD_SCAN_MAX_RAW + 1)
+  if (rows.length >= BOARD_SCAN_MAX_RAW) {
+    console.error(`[seo] guide scan cap reached (${BOARD_SCAN_MAX_RAW} raw rows); the count is partial`)
+    return { rows: rows.slice(0, BOARD_SCAN_MAX_RAW), truncated: true }
+  }
+  return { rows, truncated: false }
 }
 
 /**
@@ -595,8 +635,8 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
   // line has done its job and can come out.
   console.log(`[seo] suburb totals scan ${city.name}: statement budget ${totalsScanStatementTimeoutMs()}ms`)
   const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] }
-  const { rows, truncated } = await scanTotalsInChunks((after, take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
-    where: after ? { AND: [totalsWhere, totalsScanCursorWhere(after)] } : totalsWhere,
+  const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
+    where: totalsWhere,
     select: suburbCountSelect,
     orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
     take,

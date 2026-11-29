@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { degradedLandingResult, guideListMode, normTitle, presentLocalListings, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { degradedLandingResult, guideListMode, normTitle, presentLocalListings, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, slugify } from './seo'
@@ -139,6 +139,108 @@ test('scanTotalsInChunks flags a capped walk instead of passing a partial count 
     Array.from({ length: take }, () => fakeRow(`x${String(++n).padStart(6, '0')}`, '2027-03-05', null)))
   assert.equal(truncated, true)
   assert.equal(rows.length, 60_000, 'the cap is the board exact-gather cap, as in the offset walk')
+})
+
+test('scanTotalsInOneStatement fetches the whole set in a single statement', async () => {
+  const all = Array.from({ length: 650 }, (_, i) => i)
+  const calls: number[] = []
+  const { rows, truncated } = await scanTotalsInOneStatement(async (take) => {
+    calls.push(take)
+    return all.slice(0, take)
+  })
+  assert.deepEqual(calls, [60_001], 'one fetch, sized one past the cap so a capped set is visible in the return')
+  assert.equal(rows.length, 650)
+  assert.equal(truncated, false)
+})
+
+test('scanTotalsInOneStatement flags the cap exactly where the walk does', async () => {
+  // The walk flags a set that REACHES the cap: a set of exactly
+  // BOARD_SCAN_MAX_RAW rows ends on a full chunk, so the walk cannot
+  // tell it from an over-cap set and calls both partial. The
+  // one-statement scan asks for one row past the cap and must flag
+  // the same boundary — at the cap and over it, never under it.
+  const atSize = (size: number) => scanTotalsInOneStatement(async (take) => Array.from({ length: Math.min(take, size) }, () => null))
+  const under = await atSize(59_999)
+  assert.equal(under.truncated, false)
+  assert.equal(under.rows.length, 59_999)
+  const at = await atSize(60_000)
+  assert.equal(at.truncated, true, 'a set exactly at the cap is partial, as the walk flags it')
+  assert.equal(at.rows.length, 60_000)
+  const over = await atSize(60_005)
+  assert.equal(over.truncated, true)
+  assert.equal(over.rows.length, 60_000, 'a capped return carries the cap, as the walk’s does')
+})
+
+test('the one-statement totals scan returns the walk’s rows and the walk’s totals', async () => {
+  // The totals fill reads its set through scanTotalsInOneStatement;
+  // the printed totals must be the walk's totals, so over one fixture
+  // set the two fetches must return the same rows in the same order
+  // and shape to the same totals. The fixtures span four chunks (so
+  // the walk really walks: a chunk ends inside the untimed group, so
+  // the walk crosses the timed/untimed boundary of one date by the
+  // fragment's null branch), and carry the rows the shaping drops or
+  // collapses: a past row, a duplicate showing, a title naming
+  // another day, an other-state address, and a row filed under the
+  // city itself, which no suburb counts.
+  const words = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet', 'kilo', 'lima', 'metro', 'nectar', 'ocean', 'piano', 'quartz', 'river', 'solar', 'tango', 'urban', 'velvet', 'wagon', 'xenon', 'yellow', 'zephyr', 'anchor', 'beacon', 'cobalt', 'dagger']
+  const all: SuburbCountRow[] = []
+  let seq = 0
+  const nextId = () => `r${String(seq++).padStart(4, '0')}`
+  all.push(sub({ id: nextId(), title: 'Old Show', date: new Date('2020-01-03T00:00:00Z'), time: '19:00' }))
+  let i = 0
+  for (let d = 0; d < 26; d++) {
+    const date = new Date(Date.UTC(2027, 2, 5 + d))
+    for (let j = 0; j < 25; j++, i++) {
+      all.push(sub({
+        id: nextId(), title: `Show ${i}`, date, time: '19:00', venueName: `Venue ${words[j]}`,
+        suburb: i % 2 ? 'Enmore' : 'Newtown',
+        venueAddress: i % 2 ? '118-132 Enmore Rd, Enmore NSW 2042' : '1 King St, Newtown NSW 2042',
+      }))
+    }
+  }
+  for (let j = 0; j < 10; j++) {
+    all.push(sub({ id: nextId(), title: `Show T${j}`, date: new Date('2027-04-02T00:00:00Z'), time: '09:00', venueName: `Venue ${words[j]}`, suburb: 'Newtown', venueAddress: '1 King St, Newtown NSW 2042' }))
+  }
+  // The untimed titles are word pairs, not numbered: sameShowing
+  // treats one core title containing another as the same showing,
+  // so 'Show U3' and 'Show U33' at one venue would collapse — a
+  // fixture artefact, not a fetch difference. A base-30 word pair
+  // keeps all 260 titles distinct under every collapse test.
+  for (let j = 0; j < 260; j++) {
+    all.push(sub({ id: nextId(), title: `Show ${words[j % words.length]} ${words[Math.floor(j / words.length) % words.length]}`, date: new Date('2027-04-02T00:00:00Z'), time: null, venueName: `Venue ${words[j % words.length]}`, suburb: 'Enmore' }))
+  }
+  const lastDay = new Date('2027-04-03T00:00:00Z')
+  all.push(sub({ id: nextId(), title: 'Far Away', date: lastDay, time: '18:00', venueName: 'Forum Melbourne', venueAddress: '154 Flinders St, Melbourne VIC 3000', suburb: 'Newtown' }))
+  all.push(sub({ id: nextId(), title: 'City Show', date: lastDay, time: '19:00', venueName: 'Town Hall', venueAddress: '483 George St, Sydney NSW 2000', suburb: 'Sydney' }))
+  all.push(sub({ id: nextId(), title: 'Encore Night', date: lastDay, time: '20:00', venueName: 'The Warren', suburb: 'Enmore' }))
+  all.push(sub({ id: nextId(), title: 'Encore Night', date: lastDay, time: '20:00', venueName: 'The Warren', suburb: 'Enmore', ticketUrl: 'https://example.com/tickets' }))
+  all.push(sub({ id: nextId(), title: 'Encore Night 7 November', date: lastDay, time: '21:00', venueName: 'Solo Room', suburb: 'Newtown' }))
+
+  let walkCalls = 0
+  const fetch = keysetFetch(all as unknown as FakeRow[])
+  const walk = await scanTotalsInChunks(async (after, take) => {
+    walkCalls++
+    return (await fetch(after, take)) as unknown as SuburbCountRow[]
+  })
+  let oneCalls = 0
+  const one = await scanTotalsInOneStatement(async (take) => {
+    oneCalls++
+    return all.slice(0, take)
+  })
+  assert.equal(oneCalls, 1, 'the fill’s set is one statement')
+  assert.equal(walkCalls, 4, 'the fixture set spans four chunks, so the walk really walks')
+  assert.equal(walk.truncated, false)
+  assert.equal(one.truncated, false)
+  assert.deepEqual(one.rows.map((r) => r.id), walk.rows.map((r) => r.id), 'same rows, in the scan’s order')
+
+  const locals = [loc({ id: 'l1', title: 'Show 2' }), loc({ id: 'l2' })]
+  const fromWalk = suburbGuideTotalsFromRows(walk.rows, locals, sydney, 1)
+  const fromOne = suburbGuideTotalsFromRows(one.rows, locals, sydney, 1)
+  assert.deepEqual(fromOne, fromWalk, 'the totals the fill prints are the walk’s totals')
+  assert.deepEqual(fromOne, [
+    { name: 'Enmore', slug: 'enmore', count: 586 },
+    { name: 'Newtown', slug: 'newtown', count: 336 },
+  ], 'duplicates collapsed, past, title-mismatched and other-state rows dropped, the city-suburb row uncounted, one local deduped against a shaped title and one counted')
 })
 
 test('a truncated guide gather returns the degraded result, not the partial shaped count', () => {
@@ -550,4 +652,24 @@ test('the totals scan reads its statement budget from the threaded context; no o
   const threaded = region.match(/withStatementTimeout\(totalsScanStatementTimeoutMs\(\)/g) ?? []
   assert.equal(threaded.length, 2, 'both reads of the totals scan take the threaded budget')
   assert.doesNotMatch(region, /withStatementTimeout\(8_000/, 'no read in the totals scan hard-codes the render budget')
+})
+
+test('the totals fill fetches its set in one statement, with the walk’s where, select and order', () => {
+  // The equivalence test above pins the two fetches at the fetcher
+  // seam over fixtures; it cannot see the call site. Pin the call
+  // site at source level, the way the budget pin above does: the
+  // fill's event fetch goes through scanTotalsInOneStatement with
+  // the scan's where, the suburb-count select and the (date, time,
+  // id) order the showing collapse depends on. A return to the
+  // chunked walk, or a dropped order, is a one-line regression.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const start = src.indexOf('async function queryCitySuburbTotals')
+  assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbTotals is where this test expects it')
+  const region = src.slice(start, src.indexOf('export interface SuburbTotalsPayload', start))
+  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout/, 'the event set is fetched in one statement under the threaded budget')
+  assert.doesNotMatch(region, /scanTotalsInChunks\(/, 'the fill no longer walks its set in chunks')
+  assert.match(region, /where: totalsWhere/, 'the one fetch uses the totals scan’s where')
+  assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')
+  assert.match(region, /orderBy: \[\{ date: 'asc' \}, \{ time: 'asc' \}, \{ id: 'asc' \}\]/, 'the one fetch keeps the scan’s (date, time, id) order')
 })
