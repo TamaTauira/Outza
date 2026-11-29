@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { degradedLandingResult, guideListMode, normTitle, presentLocalListings, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteFillSaturation, presentLocalListings, renderDeadlineAt, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, slugify } from './seo'
@@ -672,4 +672,207 @@ test('the totals fill fetches its set in one statement, with the walk’s where,
   assert.match(region, /where: totalsWhere/, 'the one fetch uses the totals scan’s where')
   assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')
   assert.match(region, /orderBy: \[\{ date: 'asc' \}, \{ time: 'asc' \}, \{ id: 'asc' \}\]/, 'the one fetch keeps the scan’s (date, time, id) order')
+})
+
+test('scanInChunks stops issuing chunks once the caller’s deadline has passed', async () => {
+  // A first chunk that takes 60ms against a 30ms deadline: the scan
+  // returns what it holds, flagged truncated, and never issues the
+  // second chunk. The partial set degrades at the caller (the same
+  // treatment as the cap) instead of the walk stacking another raced
+  // statement past the budget the caller gave it.
+  const all = Array.from({ length: 900 }, (_, i) => i)
+  let calls = 0
+  const { rows, truncated } = await scanInChunks(async (skip, take) => {
+    calls++
+    await new Promise((r) => setTimeout(r, 60))
+    return all.slice(skip, skip + take)
+  }, Date.now() + 30)
+  assert.equal(calls, 1, 'the second chunk is never issued')
+  assert.equal(rows.length, 300)
+  assert.equal(truncated, true, 'a deadline stop is reported like the cap: the count is partial')
+})
+
+test('scanInChunks with a deadline already spent fetches nothing', async () => {
+  let calls = 0
+  const { rows, truncated } = await scanInChunks(async () => {
+    calls++
+    return [1]
+  }, Date.now() - 1)
+  assert.equal(calls, 0)
+  assert.deepEqual(rows, [])
+  assert.equal(truncated, true)
+})
+
+test('scanInChunks inside its deadline walks the whole set', async () => {
+  const all = Array.from({ length: 650 }, (_, i) => i)
+  const { rows, truncated } = await scanInChunks(async (skip, take) => all.slice(skip, skip + take), Date.now() + 60_000)
+  assert.equal(rows.length, 650)
+  assert.equal(truncated, false)
+})
+
+test('the one-statement suburbs scan returns the offset walk’s rows and the walk’s counts', async () => {
+  // queryCitySuburbs reads its set through scanTotalsInOneStatement;
+  // the counts it prints must be the offset walk's counts, so over
+  // one fixture set the two fetches must return the same rows in the
+  // same order and shape to the same per-suburb counts. The fixture
+  // spans three chunks (so the walk really walks) and carries the
+  // rows the shaping drops or collapses: a past row and a duplicate
+  // showing. Titles and venues are unique per row, so nothing else
+  // collapses.
+  const all: SuburbCountRow[] = []
+  let seq = 0
+  const nextId = () => `s${String(seq++).padStart(4, '0')}`
+  all.push(sub({ id: nextId(), title: 'Old Show', date: new Date('2020-01-03T00:00:00Z'), time: '19:00', venueName: 'Venue Old', suburb: 'Enmore' }))
+  for (let i = 0; i < 650; i++) {
+    const date = new Date(Date.UTC(2027, 2, 5 + Math.floor(i / 50)))
+    all.push(sub({
+      id: nextId(), title: `Show ${i}`, date, time: '19:00', venueName: `Venue ${i}`,
+      suburb: i % 2 ? 'Newtown' : 'Enmore',
+      venueAddress: i % 2 ? '1 King St, Newtown NSW 2042' : '118-132 Enmore Rd, Enmore NSW 2042',
+    }))
+    if (i === 0) {
+      all.push(sub({ id: nextId(), title: 'Show 0', date, time: '19:00', venueName: 'Venue 0', suburb: 'Enmore', venueAddress: '118-132 Enmore Rd, Enmore NSW 2042' }))
+    }
+  }
+  let walkCalls = 0
+  const walk = await scanInChunks(async (skip, take) => {
+    walkCalls++
+    return all.slice(skip, skip + take)
+  })
+  let oneCalls = 0
+  const one = await scanTotalsInOneStatement(async (take) => {
+    oneCalls++
+    return all.slice(0, take)
+  })
+  assert.equal(oneCalls, 1, 'the suburbs set is one statement')
+  assert.equal(walkCalls, 3, 'the fixture set spans three chunks, so the walk really walks')
+  assert.equal(walk.truncated, false)
+  assert.equal(one.truncated, false)
+  assert.deepEqual(one.rows.map((r) => r.id), walk.rows.map((r) => r.id), 'same rows, in the scan’s order')
+  const fromWalk = suburbCountsFromRows(walk.rows, sydney, 1)
+  const fromOne = suburbCountsFromRows(one.rows, sydney, 1)
+  assert.deepEqual(fromOne, fromWalk, 'the counts the fill prints are the walk’s counts')
+  assert.deepEqual(fromOne, [
+    { name: 'Enmore', slug: 'enmore', count: 325 },
+    { name: 'Newtown', slug: 'newtown', count: 325 },
+  ], 'the past row dropped, the duplicate showing collapsed, every other row counted once')
+})
+
+test('the suburbs fill fetches its set in one statement, with the walk’s where, select and order', () => {
+  // Pin the call site at source level, the way the totals fill is
+  // pinned above: queryCitySuburbs goes through
+  // scanTotalsInOneStatement with the suburb-count select and the
+  // (date, time, id) order the showing collapse depends on, at the
+  // render path's 8s budget. A return to the chunked walk is a
+  // one-line regression no CI type check would catch.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const start = src.indexOf('async function queryCitySuburbs')
+  assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbs is where this test expects it')
+  const region = src.slice(start, src.indexOf('const cachedSuburbs', start))
+  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout\(8_000/, 'the suburbs set is fetched in one statement at the render budget')
+  assert.doesNotMatch(region, /scanInChunks\(/, 'the suburbs fill no longer walks its set in chunks')
+  assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')
+  assert.match(region, /orderBy: \[\{ date: 'asc' \}, \{ time: 'asc' \}, \{ id: 'asc' \}\]/, 'the one fetch keeps the scan’s (date, time, id) order')
+})
+
+test('the saturation cooldown suppresses fills for one orphan lifetime, then expires', () => {
+  // The cooldown is the circuit-breaker the render wrappers consult
+  // before filling: after a fill fails on database saturation, the
+  // read serves its last-good answer for the window instead of
+  // re-walking into the statements the failed fill abandoned. The
+  // window is the role statement cap (#367): a statement a lost race
+  // abandons can hold a backend for up to 30s, so a shorter window
+  // would re-enter while it still holds one.
+  assert.equal(FILL_SATURATION_COOLDOWN_MS, 30_000, 'the window is one full lifetime of an abandoned statement')
+  const key = 'test|cooldown-window'
+  const t0 = 1_700_000_000_000
+  assert.equal(fillCoolingDown(key, t0), false, 'no cooldown before any failure')
+  noteFillSaturation(key, t0)
+  assert.equal(fillCoolingDown(key, t0), true)
+  assert.equal(fillCoolingDown(key, t0 + FILL_SATURATION_COOLDOWN_MS - 1), true, 'still cooling one ms before the window ends')
+  assert.equal(fillCoolingDown(key, t0 + FILL_SATURATION_COOLDOWN_MS), false, 'the cooldown ends with the window')
+})
+
+test('a success clears the saturation cooldown; a new failure restarts it', () => {
+  const key = 'test|cooldown-clear'
+  const t0 = 1_700_000_000_000
+  noteFillSaturation(key, t0)
+  clearFillCooldown(key)
+  assert.equal(fillCoolingDown(key, t0 + 1), false, 'a fill that succeeded ends the cooldown at once: the database answered')
+  noteFillSaturation(key, t0 + 5_000)
+  assert.equal(fillCoolingDown(key, t0 + 5_000 + FILL_SATURATION_COOLDOWN_MS - 1), true, 'a later failure starts a fresh window')
+  clearFillCooldown(key)
+})
+
+test('the suburb reads serve their last-good answer inside the saturation cooldown instead of refilling', () => {
+  // Pin the wiring at source level: both render wrappers consult
+  // the cooldown before filling and start it on a saturation
+  // failure, and the totals read's warm exemption is explicit — the
+  // finalize warm is the designated filler, so a render cooldown
+  // must never suppress it and its failures must never start one.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const start = src.indexOf('export const citySuburbs')
+  assert.notEqual(start, -1, 'seo-server.ts: citySuburbs is where this test expects it')
+  const region = src.slice(start, src.indexOf('export type SuburbGuideTotal', start))
+  assert.match(region, /fillCoolingDown\(cooldownKey/, 'citySuburbs checks the cooldown before filling')
+  assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated suburbs fill starts the cooldown')
+  const tStart = src.indexOf('export const citySuburbTotals')
+  assert.notEqual(tStart, -1, 'seo-server.ts: citySuburbTotals is where this test expects it')
+  const tRegion = src.slice(tStart, src.indexOf('export function eventImageUrl', tStart))
+  assert.match(tRegion, /const warm = inTotalsWarmContext\(\)/, 'the totals read distinguishes the warm from a render')
+  assert.match(tRegion, /if \(!warm && \(\(deadline !== null/, 'the cooldown and the deadline never suppress the warm')
+  assert.match(tRegion, /if \(!warm\) noteFillSaturation\(cooldownKey/, 'a warm failure never starts a render cooldown')
+})
+
+test('the render deadline is set by runWithRenderDeadline, nests to the earlier deadline, and is restored after', async () => {
+  assert.equal(renderDeadlineAt(), null, 'no deadline outside a render context')
+  const kept = await runWithRenderDeadline(60_000, async () => {
+    const outer = renderDeadlineAt()
+    assert.ok(outer !== null && outer > Date.now() && outer <= Date.now() + 60_000, 'the deadline is the budget, from now')
+    const inner = await runWithRenderDeadline(120_000, async () => renderDeadlineAt())
+    return { outer, inner }
+  })
+  assert.equal(kept.inner, kept.outer, 'a nested looser budget keeps the outer deadline: nesting never extends the budget')
+  const tightened = await runWithRenderDeadline(60_000, async () => {
+    const before = Date.now()
+    const inner = await runWithRenderDeadline(1, async () => renderDeadlineAt())
+    return { inner, before }
+  })
+  assert.ok(tightened.inner !== null && tightened.inner >= tightened.before && tightened.inner <= tightened.before + 5_000, 'a nested tighter budget tightens the deadline')
+  assert.equal(renderDeadlineAt(), null, 'the context is restored on exit')
+  assert.ok(LANDING_EVENTS_DEADLINE_MS < LANDING_RENDER_DEADLINE_MS, 'the gather budget sits inside the whole-read budget, leaving the local arm its room')
+  assert.equal(LANDING_RENDER_DEADLINE_MS, 30_000, 'the whole landing read is bounded in tens of seconds, not by the platform’s 300s kill')
+})
+
+test('the landing gather runs under a deadline and the landing read under the render deadline', () => {
+  // Pin the wiring at source level: landingEvents computes its
+  // gather deadline from its own budget and any enclosing render
+  // deadline and issues its scan under it, and landingData — the
+  // composite every guide, combo and season page reads through —
+  // sets the render deadline its arms consult.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const start = src.indexOf('export async function landingEvents')
+  assert.notEqual(start, -1, 'seo-server.ts: landingEvents is where this test expects it')
+  const region = src.slice(start, src.indexOf('export type LandingLocal', start))
+  assert.match(region, /const deadlineAt = Math\.min\(Date\.now\(\) \+ LANDING_EVENTS_DEADLINE_MS/, 'the gather deadline is its own budget or the enclosing render deadline, whichever is first')
+  assert.match(region, /\), deadlineAt\)/, 'the scan is issued under that deadline')
+  assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated gather starts the city’s cooldown')
+  const dataStart = src.indexOf('export const landingData')
+  assert.notEqual(dataStart, -1, 'seo-server.ts: landingData is where this test expects it')
+  const dataRegion = src.slice(dataStart, src.indexOf('const totalsCache', dataStart))
+  assert.match(dataRegion, /runWithRenderDeadline\(LANDING_RENDER_DEADLINE_MS/, 'the composite landing read sets the render deadline for its arms')
+})
+
+test('inTotalsWarmContext marks only the warm’s budget context', async () => {
+  // The cooldown exemption for the totals warm rests on this marker:
+  // it must be true exactly inside runWithTotalsScanBudget — the
+  // context only refresh.ts's warm wraps its totals read in — and
+  // false for every render.
+  assert.equal(inTotalsWarmContext(), false)
+  const inside = await runWithTotalsScanBudget(TOTALS_WARM_STATEMENT_TIMEOUT_MS, async () => inTotalsWarmContext())
+  assert.equal(inside, true)
+  assert.equal(inTotalsWarmContext(), false, 'the marker is restored when the warm context ends')
 })

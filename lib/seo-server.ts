@@ -51,12 +51,23 @@ const TOPIC_FILTER: Partial<Record<TopicKey, (e: { title: string; subTags: strin
  * A guide total is printed as an exact number, so the scan walks to the
  * end of the set; if the safety cap ever stops it early the caller is
  * told (truncated) instead of the partial count passing as exact.
+ *
+ * A caller with an overall deadline passes `deadlineAt`: the scan then
+ * also stops — with the same truncated signal, so the caller degrades
+ * the same way — once the deadline has passed, instead of issuing
+ * another chunk. The deadline gates ISSUING a chunk, never a chunk in
+ * flight: a chunk already running keeps its own statement race, so the
+ * scan can overrun its deadline by at most one statement budget.
  */
-export async function scanInChunks<T>(fetchChunk: (skip: number, take: number) => Promise<T[]>): Promise<{ rows: T[]; truncated: boolean }> {
+export async function scanInChunks<T>(fetchChunk: (skip: number, take: number) => Promise<T[]>, deadlineAt?: number): Promise<{ rows: T[]; truncated: boolean }> {
   const rows: T[] = []
   for (let skip = 0; ; skip += BOARD_SCAN_TAKE) {
     if (skip >= BOARD_SCAN_MAX_RAW) {
       console.error(`[seo] guide scan cap reached (${BOARD_SCAN_MAX_RAW} raw rows); the count is partial`)
+      return { rows, truncated: true }
+    }
+    if (deadlineAt !== undefined && Date.now() >= deadlineAt) {
+      console.error(`[seo] guide scan stopped at its deadline (${rows.length} raw rows); the count is partial`)
       return { rows, truncated: true }
     }
     const take = Math.min(BOARD_SCAN_TAKE, BOARD_SCAN_MAX_RAW - skip)
@@ -164,6 +175,9 @@ export async function scanTotalsInChunks<T extends TotalsScanCursor>(fetchChunk:
  * return at or over the cap means the set reached it — the walk
  * flags that truncated, the exactly-at-cap set included — so a
  * capped fill is partial and the caller is told, never counted.
+ * queryCitySuburbs reads its set through this same one-statement
+ * fetch: the suburbs set carries the same select and the same order,
+ * so it inherits the same equivalence and the same cap contract.
  */
 export async function scanTotalsInOneStatement<T>(fetchAll: (take: number) => Promise<T[]>): Promise<{ rows: T[]; truncated: boolean }> {
   const rows = await fetchAll(BOARD_SCAN_MAX_RAW + 1)
@@ -233,6 +247,87 @@ export function degradedLandingResult(from: string, to: string | null) {
   return { events: [] as LandingEvent[], total: 0, from, to, titles: new Set<string>(), degraded: true }
 }
 
+/**
+ * How long a render-path fill that failed on database saturation
+ * suppresses further fill attempts for the same read. The statement
+ * races the fills run are Promise races, not cancellations: a chunk
+ * that loses its race keeps running in the database, and since the
+ * 2026-11-29 role cap (#367) it can hold one of the ~25 backends for
+ * up to 30s. A render that immediately re-walks adds the next trail
+ * of abandoned statements on top of the ones still draining — the
+ * self-sustaining saturation the local-import freeze diagnosis
+ * documents — so after a saturation failure the read serves its
+ * last-good answer (the memo, or the degraded result where a read
+ * keeps none) for one full orphan lifetime instead of re-walking.
+ * 30s is that lifetime: the role statement_timeout cap. A success
+ * clears the cooldown early — the database answered, so there is
+ * nothing left to drain behind.
+ */
+export const FILL_SATURATION_COOLDOWN_MS = 30_000
+
+const fillCooldownUntil = new Map<string, number>()
+
+/** Whether reads under `key` are inside their post-saturation cooldown at `now`. An expired entry is dropped, so the map holds only live cooldowns. */
+export function fillCoolingDown(key: string, now: number): boolean {
+  const until = fillCooldownUntil.get(key)
+  if (until === undefined) return false
+  if (now >= until) {
+    fillCooldownUntil.delete(key)
+    return false
+  }
+  return true
+}
+
+/** Start (or restart) the cooldown for `key`: a fill under it failed on database saturation at `now`. */
+export function noteFillSaturation(key: string, now: number): void {
+  fillCooldownUntil.set(key, now + FILL_SATURATION_COOLDOWN_MS)
+}
+
+/** A fill under `key` succeeded: the database answered, so its cooldown is over. */
+export function clearFillCooldown(key: string): void {
+  fillCooldownUntil.delete(key)
+}
+
+/**
+ * The overall budget for one landingEvents gather. A healthy walk of
+ * the largest set (Sydney with Newcastle, ~40 chunks) costs well
+ * under a second; the budget only binds when chunks stop finishing —
+ * each chunk that loses its 8s statement race is a full 8s spent, so
+ * 24s is three lost races, after which the gather degrades instead
+ * of walking on. Without it the walk's cost was bounded only by the
+ * raw-row cap: ~200 chunks × up to 8s of queueing each.
+ */
+export const LANDING_EVENTS_DEADLINE_MS = 24_000
+
+/**
+ * The overall budget for one landingData read — its events gather
+ * plus its local arm. The events gather carries its own 24s budget
+ * inside this one; the remainder is the local arm's room.
+ */
+export const LANDING_RENDER_DEADLINE_MS = 30_000
+
+const renderDeadline = new AsyncLocalStorage<number>()
+
+/** The render deadline in force in this context, as an epoch-ms instant, or null when no caller set one. */
+export function renderDeadlineAt(): number | null {
+  return renderDeadline.getStore() ?? null
+}
+
+/**
+ * Run `fn` under a render deadline `budgetMs` from now. A deadline
+ * already in force stays in force when it is the earlier one: a
+ * nested read never extends the budget an outer read set. The
+ * deadline gates STARTING work — a read that finds it already spent
+ * serves its fallback instead of issuing another raced statement —
+ * it does not cancel a statement already in flight, which keeps its
+ * own race (see withStatementTimeout).
+ */
+export function runWithRenderDeadline<T>(budgetMs: number, fn: () => Promise<T>): Promise<T> {
+  const outer = renderDeadline.getStore()
+  const at = Date.now() + budgetMs
+  return renderDeadline.run(outer === undefined ? at : Math.min(outer, at), fn)
+}
+
 /** Upcoming, non-duplicate, non-cancelled events for a landing page. */
 export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; suburb?: string; when?: WhenKey; range?: { from: string; to: string } }, take = 60) {
   const today = cityToday(city)
@@ -266,6 +361,19 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
 
   const post = !!(opts.topic && POST_FILTER.has(opts.topic))
   const tonight = opts.when === 'tonight' || (!opts.when && opts.topic === 'tonight')
+  // A city whose landing gather just failed on database saturation
+  // serves the degraded result for the cooldown instead of re-walking
+  // into the statements the failed gather abandoned (see
+  // FILL_SATURATION_COOLDOWN_MS). Saturation is a database condition,
+  // not a topic condition, so the cooldown is the city's, not the
+  // topic's.
+  const cooldownKey = `landing|${city.name}`
+  if (fillCoolingDown(cooldownKey, Date.now())) return degradedLandingResult(from, to)
+  // The gather's overall deadline: its own budget, or the render
+  // deadline an enclosing landingData set, whichever comes first. The
+  // scan stops issuing chunks at it and reports the partial set as
+  // truncated, which degrades below exactly as the cap does.
+  const deadlineAt = Math.min(Date.now() + LANDING_EVENTS_DEADLINE_MS, renderDeadlineAt() ?? Number.POSITIVE_INFINITY)
   try {
     // The total is the shaped count of the whole matching set — never a
     // raw count({ where }) and never the fetched slice. The page prints
@@ -275,11 +383,11 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // and shaped by the list's own rules. The id tiebreak keeps chunk
     // boundaries stable, as in board-feed's gather.
     const { rows, truncated } = await scanInChunks((skip, chunkTake) =>
-      withStatementTimeout(8_000, (tx) => tx.event.findMany({ where, select: landingSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], skip, take: chunkTake })))
-    // A capped gather holds only part of the set. Its shaped count is
-    // partial, so the read degrades exactly as a saturated one does
-    // (degradedLandingResult) instead of printing the partial number
-    // as the guide's total.
+      withStatementTimeout(8_000, (tx) => tx.event.findMany({ where, select: landingSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], skip, take: chunkTake })), deadlineAt)
+    // A capped or deadline-stopped gather holds only part of the set.
+    // Its shaped count is partial, so the read degrades exactly as a
+    // saturated one does (degradedLandingResult) instead of printing
+    // the partial number as the guide's total.
     if (truncated) return degradedLandingResult(from, to)
     let clean = shapeLandingEvents(rows, city)
     if (post && opts.topic) clean = clean.filter((e) => matchesTopic(e, opts.topic!))
@@ -292,9 +400,11 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     }
     const total = clean.length
     const slice = clean.slice(0, take)
+    clearFillCooldown(cooldownKey)
     return { events: slice, total, from, to, titles: new Set(clean.map((e) => normTitle(e.title))), degraded: truncated }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
+    noteFillSaturation(cooldownKey, Date.now())
     console.error('landing events skipped, database saturated', city.name, err instanceof Error ? err.message : err)
     return degradedLandingResult(from, to)
   }
@@ -333,6 +443,11 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   const today = todayIn(city.tz)
   const from = opts.from ?? today
   const to = opts.to ?? addDaysStr(today, 60)
+  // The local arm is additive — a page without it is the arm's own
+  // saturation answer — so past the render deadline it is skipped
+  // rather than starting another raced read.
+  const deadline = renderDeadlineAt()
+  if (deadline !== null && Date.now() >= deadline) return []
   const rows = await withStatementTimeout(8_000, (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
     select: localSelect,
@@ -370,30 +485,42 @@ export function guideListMode(input: { events: number; local: number; total: num
   return 'empty'
 }
 
-/** Everything a city/topic page shows: board events plus matching VibePeep Local listings. */
+/**
+ * Everything a city/topic page shows: board events plus matching
+ * VibePeep Local listings. The read runs under the render deadline
+ * (LANDING_RENDER_DEADLINE_MS): the events gather stops issuing
+ * chunks at it and the local arm is skipped past it, so a saturated
+ * render answers with the degraded result its fallbacks already
+ * produce instead of stacking raced reads until the platform kills
+ * the request — the 2026-11-29 /sydney/events request whose
+ * fallbacks had fired by 20:31:59 was still killed at 300s because
+ * nothing bounded the reads that followed them.
+ */
 export const landingData = cache(async function landingData(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }): Promise<LandingData> {
-  const ev = await landingEvents(city, { topic: topic?.key, suburb, when, range }, take)
-  const datedTopic = !when && (topic?.key === 'tonight' || topic?.key === 'this-weekend')
-  const activity = !!topic && topic.key !== 'events' && topic.key !== 'tonight' && topic.key !== 'this-weekend'
-  let raw: LandingLocal[] = []
-  if (range && !topic?.local) {
-    raw = await landingLocal(city, topic, { from: range.from, to: range.to, ...(suburb ? { suburb } : {}) })
-  } else if (topic?.local) {
-    raw = await landingLocal(city, topic, {
-      ...(suburb ? { suburb } : {}),
-      ...(when ? { from: ev.from, to: ev.to ?? ev.from } : {}),
-    })
-  } else if (!activity && (when || datedTopic)) {
-    raw = await landingLocal(city, null, { from: ev.from, to: ev.to ?? ev.from, ownOnly: true, ...(suburb ? { suburb } : {}) })
-  } else if (!topic && !when && suburb) {
-    // Organiser-submitted sales and gatherings that never arrived via a ticket feed.
-    raw = await landingLocal(city, null, { suburb, ownOnly: true, from: ev.from, to: addDaysKey(ev.from, 60) })
-  }
-  // Imported community listings mirror board events; never show the same thing twice.
-  // Tonight uses the same 5pm start rule as the board events above it.
-  const night = when === 'tonight' || (!when && topic?.key === 'tonight')
-  const local = raw.filter((l) => !ev.titles.has(normTitle(l.title)) && (!night || isTonightSlot(l.startTime, l.endTime)))
-  return { events: ev.events, from: ev.from, to: ev.to, local, total: ev.total + local.length, degraded: ev.degraded }
+  return runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, async () => {
+    const ev = await landingEvents(city, { topic: topic?.key, suburb, when, range }, take)
+    const datedTopic = !when && (topic?.key === 'tonight' || topic?.key === 'this-weekend')
+    const activity = !!topic && topic.key !== 'events' && topic.key !== 'tonight' && topic.key !== 'this-weekend'
+    let raw: LandingLocal[] = []
+    if (range && !topic?.local) {
+      raw = await landingLocal(city, topic, { from: range.from, to: range.to, ...(suburb ? { suburb } : {}) })
+    } else if (topic?.local) {
+      raw = await landingLocal(city, topic, {
+        ...(suburb ? { suburb } : {}),
+        ...(when ? { from: ev.from, to: ev.to ?? ev.from } : {}),
+      })
+    } else if (!activity && (when || datedTopic)) {
+      raw = await landingLocal(city, null, { from: ev.from, to: ev.to ?? ev.from, ownOnly: true, ...(suburb ? { suburb } : {}) })
+    } else if (!topic && !when && suburb) {
+      // Organiser-submitted sales and gatherings that never arrived via a ticket feed.
+      raw = await landingLocal(city, null, { suburb, ownOnly: true, from: ev.from, to: addDaysKey(ev.from, 60) })
+    }
+    // Imported community listings mirror board events; never show the same thing twice.
+    // Tonight uses the same 5pm start rule as the board events above it.
+    const night = when === 'tonight' || (!when && topic?.key === 'tonight')
+    const local = raw.filter((l) => !ev.titles.has(normTitle(l.title)) && (!night || isTonightSlot(l.startTime, l.endTime)))
+    return { events: ev.events, from: ev.from, to: ev.to, local, total: ev.total + local.length, degraded: ev.degraded }
+  })
 })
 
 const totalsCache = new Map<string, { at: number; n: number }>()
@@ -499,12 +626,29 @@ export class SuburbScanTruncatedError extends Error {
   }
 }
 
+/**
+ * The suburbs fill's fetch: the whole set in ONE statement, where
+ * this read used to walk it in offset chunks (scanInChunks). The
+ * walk was the render path's remaining multi-statement gather after
+ * the totals fill moved to one statement in #366: every chunk raced
+ * at 8s, a lost race abandoned its statement into the shared pool
+ * (bounded only by the 30s role cap since #367), and one loss
+ * discarded the whole fill — at 20:39 on 2026-11-29 an ordinary
+ * /melbourne/events render hit the saturation error with no cron
+ * chunk running, two chunked render fills racing on a cold cache
+ * being load enough. One statement needs one win, and the shaping
+ * (suburbCountsFromRows over the shared core) is untouched, so the
+ * counts are the walk's counts computed from the same rows in the
+ * same order. The where, the select and the (date, time, id) order
+ * are the walk's exactly, and so is the cap contract: a set that
+ * reaches the raw-row cap is partial, throws, and its counts are
+ * discarded (SuburbScanTruncatedError), never served.
+ */
 async function queryCitySuburbs(city: CityDef, today: string, min: number): Promise<SuburbCount[]> {
-  const { rows, truncated } = await scanInChunks((skip, take) => withStatementTimeout(8_000, (tx) => tx.event.findMany({
+  const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(8_000, (tx) => tx.event.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] },
     select: suburbCountSelect,
     orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
-    skip,
     take,
   })))
   if (truncated) throw new SuburbScanTruncatedError(city.name)
@@ -527,9 +671,20 @@ const suburbMemo = new Map<string, SuburbCount[]>()
 export const citySuburbs = cache(async function citySuburbs(city: CityDef, min = 3): Promise<SuburbCount[]> {
   const today = cityToday(city)
   const key = `${city.name}|${today}|${min}`
+  const cooldownKey = `suburbs|${key}`
+  // Past the render deadline, or inside the post-saturation cooldown,
+  // the read serves the last counts this process computed instead of
+  // starting (or joining) another fill: the memo is the same answer
+  // the saturation catch below returns, without the raced statement
+  // the attempt would have added to the pool.
+  const deadline = renderDeadlineAt()
+  if ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now())) {
+    return suburbMemo.get(key) ?? []
+  }
   try {
     const rows = await cachedSuburbs(city.name, today, min)
     suburbMemo.set(key, rows)
+    clearFillCooldown(cooldownKey)
     return rows
   } catch (err) {
     if (err instanceof SuburbScanTruncatedError) {
@@ -537,6 +692,7 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
       return suburbMemo.get(key) ?? []
     }
     if (!isDbSaturation(err)) throw err
+    noteFillSaturation(cooldownKey, Date.now())
     console.error('city suburbs skipped, database saturated', city.name, err instanceof Error ? err.message : err)
     return suburbMemo.get(key) ?? []
   }
@@ -620,6 +776,20 @@ export function totalsScanStatementTimeoutMs(): number {
  */
 export function runWithTotalsScanBudget<T>(statementTimeoutMs: number, fn: () => Promise<T>): Promise<T> {
   return totalsScanBudget.run(statementTimeoutMs, fn)
+}
+
+/**
+ * Whether this call runs inside the finalize warm's budget context.
+ * Only the warm wraps its totals read that way, so this is the
+ * marker that tells a warm fill from a render fill: the render-path
+ * saturation cooldown (FILL_SATURATION_COOLDOWN_MS) never suppresses
+ * the warm — refilling the cache the renders serve is its whole job,
+ * at its own longer budget — and a warm failure never starts a
+ * render cooldown, because the warm's failure is the warm's own
+ * signal, reported by the warm itself.
+ */
+export function inTotalsWarmContext(): boolean {
+  return totalsScanBudget.getStore() !== undefined
 }
 
 async function queryCitySuburbTotals(city: CityDef, today: string): Promise<SuburbGuideTotal[]> {
@@ -760,14 +930,28 @@ export function suburbLinkCount(result: CitySuburbTotals, slug: string): number 
 export const citySuburbTotals = cache(async function citySuburbTotals(city: CityDef): Promise<CitySuburbTotals> {
   const today = cityToday(city)
   const key = `${city.name}|${today}`
+  const cooldownKey = `totals|${key}`
+  // A render inside the post-saturation cooldown, or past the render
+  // deadline, serves the fail-safe below without starting another
+  // fill. The finalize warm is exempt (inTotalsWarmContext): it is
+  // the designated filler, running at its own budget, and its
+  // failures are its own signal — it neither is suppressed by a
+  // render cooldown nor starts one.
+  const warm = inTotalsWarmContext()
+  const deadline = renderDeadlineAt()
+  if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()))) {
+    return suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
+  }
   try {
     const payload = await cachedSuburbTotals(city.name, today)
     suburbTotalsMemo.set(key, { at: payload.computedAt, totals: payload.totals })
+    clearFillCooldown(cooldownKey)
     return suburbTotalsResult(payload, Date.now())
   } catch (err) {
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburb totals skipped, scan truncated', city.name)
     } else if (isDbSaturation(err)) {
+      if (!warm) noteFillSaturation(cooldownKey, Date.now())
       console.error('city suburb totals skipped, database saturated', city.name, err instanceof Error ? err.message : err)
     } else {
       throw err
