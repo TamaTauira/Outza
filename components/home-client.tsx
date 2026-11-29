@@ -30,7 +30,8 @@ import { HeroCard, cityHeroSrc } from '@/components/hero-card';
 import { FeaturedTurnstile } from '@/components/featured-turnstile';
 import { COPY } from '@/lib/copy';
 import { displayTitle } from '@/lib/display-public';
-import { useBackState } from '@/lib/scroll-memory';
+import { onSoftNavigate, useBackState } from '@/lib/scroll-memory';
+import { parseBoardUrlParams, shouldIngestOnNav } from '@/lib/board-url';
 import { lineupView } from '@/lib/lineup-view';
 import { readCity, readUserCity, resolveBoardCity, writeCity, writeUserCity } from '@/lib/city-pref';
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch';
@@ -258,35 +259,75 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     return () => { cancelled = true; retry.stop(); };
   }, [authStatus, userId]);
 
-  // Live Sydney clock + old ?view=map|saved links forward to their own addresses
+  // The board's URL parameters (?q=, ?category=, ?date=, …) applied to
+  // board state — one path for a document load and for an in-app
+  // navigation, so a link means the same thing however it is arrived at.
+  // `withCity` is set only for in-app navigations: on load the city
+  // resolution effect above owns the city (its precedence and its store
+  // write-backs are E2E-13-sensitive) and does not re-run in-app, while a
+  // ?city= link wins outright in both arrivals.
+  const applyUrlParams = (search: string, withCity: boolean) => {
+    const parsed = parseBoardUrlParams(search);
+    // Old ?view=map|saved links forward to their own addresses.
+    if (parsed.view) router.replace(`/${parsed.view}`);
+    if (parsed.hasPatch) setFilters((f) => ({ ...f, ...parsed.patch }));
+    if (parsed.day) setDay(parsed.day);
+    if (parsed.q) setSearchInput(parsed.q);
+    if (withCity && parsed.city !== null && parsed.city !== city) setCity(parsed.city);
+  };
+  // The navigation subscription below is registered once and must call
+  // the current render's copy (it reads the live city), so it goes
+  // through this ref, refreshed every commit.
+  const applyUrlParamsRef = useRef(applyUrlParams);
+  useEffect(() => { applyUrlParamsRef.current = applyUrlParams; });
+
+  // The search string the board last ingested. Set on load and whenever
+  // an in-app ingestion runs — never by a navigation that was skipped,
+  // so the marker always names what the board has actually applied.
+  const lastIngestedSearch = useRef<string | null>(null);
+
+  // Live Sydney clock + the load-time URL ingestion.
   useEffect(() => {
     setNow(sydneyNow());
     const id = setInterval(() => setNow(sydneyNow()), 1000);
-    const p = new URLSearchParams(window.location.search);
-    const v = p.get('view');
-    if (v === 'map' || v === 'saved') router.replace(`/${v}`);
-    const patch: Partial<FilterState> = {};
-    const category = p.get('category') || '';
-    const subTag = p.get('subTag') || p.get('subtag') || '';
-    const suburb = p.get('suburb') || '';
-    const dateFrom = p.get('dateFrom') || p.get('date') || '';
-    const dateTo = p.get('dateTo') || '';
-    if (category) { patch.category = category; patch.categories = [category]; }
-    if (subTag) patch.subTag = subTag;
-    if (suburb) patch.suburb = suburb;
-    if (p.get('free') === '1' || p.get('isFree') === 'true') patch.isFree = true;
-    if (p.get('lgbtiq') === '1' || p.get('isLGBTI') === 'true') patch.isLGBTI = true;
-    if (dateFrom) patch.dateFrom = dateFrom;
-    if (dateTo) patch.dateTo = dateTo;
-    if (Object.keys(patch).length) setFilters((f) => ({ ...f, ...patch }));
+    lastIngestedSearch.current = window.location.search;
+    applyUrlParams(window.location.search, false);
     try {
       const remembered = sessionStorage.getItem('vp-results-view');
       if (lineupView(remembered) === 'board') setResultsViewState('board');
     } catch {}
-    if (dateFrom) setDay(dateFrom);
-    const q = p.get('q') || p.get('search') || '';
-    if (q) setSearchInput(q);
     return () => clearInterval(id);
+  }, []);
+
+  // In-app links carrying board parameters (a followed venue's
+  // /?city=…&q=…, guide links) navigate without remounting this
+  // component — it lives in the layout the board views share — so the
+  // load-time ingestion above never re-ran and the link's search or
+  // city was silently dropped; PR #407 worked around it for one link
+  // with a full-load anchor. Re-ingest on fresh in-app navigations to a
+  // board address (shouldIngestOnNav excludes history traversals, where
+  // Back's remembered state owns the board — PR #385 — and departures
+  // from the board, whose parameters belong to the destination).
+  useEffect(() => {
+    return onSoftNavigate((nav) => {
+      const search = window.location.search;
+      if (!shouldIngestOnNav({ history: nav.history, key: nav.key, search, lastIngested: lastIngestedSearch.current })) return;
+      // The listener runs inside the history write itself, mid-
+      // navigation; applying state (and a possible ?view= replace)
+      // re-entrantly there would race the navigation in flight. Apply
+      // once it settles, and only if the page landed on is still this
+      // navigation's address — the whole address, not just its search:
+      // a same-search departure in between (the /search handoff
+      // carries the same ?q=) must not be ingested into the board.
+      // The marker advances only with the application, so a superseded
+      // navigation leaves it naming what the board actually applied,
+      // and a later link to the skipped search is still honoured.
+      queueMicrotask(() => {
+        if (window.location.pathname + window.location.search !== nav.key) return;
+        lastIngestedSearch.current = search;
+        applyUrlParamsRef.current(search, true);
+      });
+    });
   }, []);
 
   useEffect(() => {

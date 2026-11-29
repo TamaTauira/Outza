@@ -30,6 +30,36 @@ let pendingKey: string | null = null
 let suppressSave = false
 const holds = new Set<string>()
 
+export interface SoftNavigation {
+  /** pathname + search of the page landed on. */
+  key: string
+  /**
+   * True for a history traversal (Back/Forward) and for an in-app return
+   * (returnToEvents/returnToPage), where remembered state owns the page.
+   * False for a fresh navigation, whose URL is the newest explicit intent.
+   */
+  history: boolean
+}
+const navListeners = new Set<(nav: SoftNavigation) => void>()
+
+/**
+ * Subscribe to within-document navigations — link taps, router pushes,
+ * page-changing replaces, Back/Forward — as the history patches in
+ * installScrollMemory observe them. Returns the unsubscribe function.
+ * Listeners run synchronously inside the navigation, so a subscriber
+ * reads the landed page's URL from window.location as usual.
+ */
+export function onSoftNavigate(cb: (nav: SoftNavigation) => void): () => void {
+  navListeners.add(cb)
+  return () => { navListeners.delete(cb) }
+}
+
+function emitNav(history: boolean) {
+  if (!navListeners.size) return
+  const nav: SoftNavigation = { key: pageKey(), history }
+  for (const cb of [...navListeners]) { try { cb(nav) } catch {} }
+}
+
 const pageKey = () => window.location.pathname + window.location.search
 
 function readPos(key: string): number | null {
@@ -250,6 +280,7 @@ export function installScrollMemory() {
       // later returns to the same URL fresh.
       if (to !== from) { pendingTarget = null; pendingKey = null }
     }
+    if (to !== from) emitNav(historyNav)
     return result
   }
 
@@ -265,6 +296,7 @@ export function installScrollMemory() {
     // at the top rather than inherit whatever offset the previous page
     // left clamped against this one's height (E2E-29, Back variant).
     else if (!window.location.hash) writeY(0)
+    emitNav(true)
   })
 
   // A replace that changes the page (the legacy ?view= links forward this
@@ -280,6 +312,14 @@ export function installScrollMemory() {
       cancelRestore?.()
       try { sessionStorage.setItem(PREV_PREFIX + to, from) } catch {}
       if (!pendingReturn) { pendingTarget = null; pendingKey = null; historyNav = false }
+      emitNav(historyNav)
+    } else if (to !== from) {
+      // A replace that only corrects the query (the /search city
+      // inheritance does this) is still an arrival worth reporting. It
+      // keeps the standing history flag rather than claiming to be
+      // fresh: a replace issued in the wake of a traversal must not
+      // masquerade as a fresh navigation.
+      emitNav(historyNav)
     }
     return result
   }
