@@ -47,9 +47,9 @@ export function collectionEventFrom(ev: {
   }
 }
 
-/** Named lists of saved events. Stored on this device. A share link carries the list, not an account. */
+/** Named lists of saved events. On the account when signed in, on this device for guests. A share link carries the list, not an account. */
 export function CollectionsPanel() {
-  const { collections, create, rename, remove, moveEvent, removeEvent } = useCollections()
+  const { collections, create, rename, remove, moveEvent, removeEvent, signedIn } = useCollections()
   const itinerary = useItinerary()
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -103,7 +103,7 @@ export function CollectionsPanel() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2 id="collections-title" className="font-display text-h3">Collections</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Group the keepers. Date nights, kids, free weekends. They stay on this device.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Group the keepers. Date nights, kids, free weekends. {signedIn ? 'They live on your account, on every device.' : 'They stay on this device.'}</p>
         </div>
         <form className="flex w-full gap-2 sm:w-auto" onSubmit={(event) => { event.preventDefault(); make() }}>
           <label className="sr-only" htmlFor="new-collection">Collection name</label>
@@ -119,7 +119,7 @@ export function CollectionsPanel() {
             <h3 className="mt-1 font-display text-h3">{incoming.name}</h3>
             <p className="mt-1 text-sm text-muted-foreground">{incoming.events.length} {incoming.events.length === 1 ? 'event' : 'events'} in this link.</p>
           </div>
-          <Button type="button" size="md" onClick={() => { create(incoming.name, incoming.events); setHideShared(true); toast.success('Collection saved on this device') }}>Save collection</Button>
+          <Button type="button" size="md" onClick={() => { create(incoming.name, incoming.events); setHideShared(true); toast.success(signedIn ? 'Collection saved to your account' : 'Collection saved on this device') }}>Save collection</Button>
         </Surface>
       )}
 
