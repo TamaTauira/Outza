@@ -1237,27 +1237,36 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
 .vp-logo.is-on-dark .vp-logo-dark,
 .vp-logo.is-on-light .vp-logo-light { display: block; }
 
+/* Social links: the email packaging (see socialRow in lib/email-brand.ts) —
+   a white brand glyph centred in a #2C2C2E disc. The anchor keeps its 44px
+   touch target; the visible disc is 36px with an 18px glyph, and the row gap
+   in site-footer.tsx sets the same 46px pitch the email uses. The treatment
+   is the same in both themes, exactly as the mail footer is always dark. */
 .vp-social {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 2.75rem;
   height: 2.75rem;
   border-radius: 9999px;
-  color: hsl(var(--muted-foreground));
+  color: #F5F5F7;
 }
-.vp-social:hover,
-.vp-social:focus-visible {
-  color: var(--vp-social, hsl(var(--foreground)));
-  background: color-mix(in srgb, var(--vp-social, hsl(var(--foreground))) 16%, transparent);
+.vp-social::before {
+  content: '';
+  position: absolute;
+  inset: 0.25rem;
+  border-radius: 9999px;
+  background: #2C2C2E;
+  transition: background-color 0.15s ease;
 }
-.vp-social-instagram { --vp-social: #E1306C; }
-.vp-social-tiktok { --vp-social: #FE2C55; }
-.vp-social-threads { --vp-social: hsl(var(--foreground)); }
-.vp-social-youtube { --vp-social: #FF0033; }
-.vp-social-x { --vp-social: hsl(var(--foreground)); }
-.vp-social-facebook { --vp-social: #1877F2; }
-.vp-social-linkedin { --vp-social: #0A66C2; }
+.vp-social svg {
+  position: relative;
+}
+.vp-social:hover::before,
+.vp-social:focus-visible::before {
+  background: #48484A;
+}
 
 .vp-foot-grid {
   display: grid;
