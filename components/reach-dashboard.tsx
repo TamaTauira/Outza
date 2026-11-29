@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSession } from 'next-auth/react'
 import Link from 'next/link'
 import { formatAudCents } from '@/lib/tiers'
 import { formatHour, returnEstimate } from '@/lib/organiser-reach'
@@ -49,22 +50,39 @@ export function ReachDashboard({
 }) {
   const [price, setPrice] = useState('')
   // PRO-12: the typed price used to live only in this component's state, so
-  // it reset on every navigation. It now persists on this device.
-  const priceLoaded = useRef(false)
+  // it reset on every navigation. It now persists on this device, scoped to
+  // the signed-in account so one promoter never inherits another's price
+  // on a shared browser. The first save after a load is skipped: the load
+  // effect runs in the same commit as the save effect, which would
+  // otherwise wipe the stored value before the loaded state re-renders.
+  const { data: session } = useSession()
+  const priceEmail = session?.user?.email ?? null
+  const priceKey = priceEmail ? `${PRICE_KEY}:${priceEmail}` : null
+  const loadedKey = useRef<string | null>(null)
+  const skipSave = useRef(false)
   useEffect(() => {
+    if (!priceKey || loadedKey.current === priceKey) return
+    loadedKey.current = priceKey
+    skipSave.current = true
     try {
-      const saved = window.localStorage.getItem(PRICE_KEY)
-      if (saved) setPrice(saved.replace(/[^0-9.]/g, '').slice(0, 8))
+      let saved = window.localStorage.getItem(priceKey)
+      if (!saved) {
+        // Adopt the value stored by the first version of this fix, which
+        // used one unscoped key, then drop that key.
+        saved = window.localStorage.getItem(PRICE_KEY)
+        if (saved) window.localStorage.removeItem(PRICE_KEY)
+      }
+      setPrice(saved ? saved.replace(/[^0-9.]/g, '').slice(0, 8) : '')
     } catch { /* storage unavailable; the field still works for this view */ }
-    priceLoaded.current = true
-  }, [])
+  }, [priceKey])
   useEffect(() => {
-    if (!priceLoaded.current) return
+    if (!priceKey || loadedKey.current !== priceKey) return
+    if (skipSave.current) { skipSave.current = false; return }
     try {
-      if (price) window.localStorage.setItem(PRICE_KEY, price)
-      else window.localStorage.removeItem(PRICE_KEY)
+      if (price) window.localStorage.setItem(priceKey, price)
+      else window.localStorage.removeItem(priceKey)
     } catch { /* storage unavailable */ }
-  }, [price])
+  }, [price, priceKey])
   const dollars = Number(price)
   const priceOk = price.trim() !== '' && Number.isFinite(dollars) && dollars > 0
   const hourMax = useMemo(() => Math.max(1, ...payload.hours.map((row) => row.count)), [payload.hours])
