@@ -38,7 +38,7 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
             <p className="text-sm text-muted-foreground mt-1">Restaurants, bars, parking providers and experience operators can appear as a “Recommended” pick beneath any upcoming event — like a pre-show dinner near a theatre. It runs until the event ends and is labelled Sponsored. Paying asks you to tick the <Link href="/terms/promoters" className="underline">Promoter Terms</Link>. <Link href="/refunds" className="underline">Refunds</Link> include the Australian Consumer Law.</p>
             <ol className="mt-3 text-sm space-y-1 list-decimal list-inside text-muted-foreground">
               <li>Find the event your customers are heading to on the <Link href="/" className="text-primary underline">event board</Link>.</li>
-              <li>Open it and choose <span className="font-medium text-foreground">Recommend your business here</span>.</li>
+              <li>Open it and choose <span className="font-medium text-foreground">Put your venue here · {formatAud(LOCAL_AD.priceCents)}</span>.</li>
               <li>Pick Dinner, Bar, Parking, Experience or Service, add your details and {cardsLive ? `pay ${formatAud(LOCAL_AD.priceCents)}` : `activate it in test mode. No card is charged, and the invoice is marked test`}.</li>
             </ol>
           </div>
