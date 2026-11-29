@@ -132,9 +132,13 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     try { previous = sessionStorage.getItem(FILTER_OWNER) ?? ''; } catch {}
     if (previous !== owner) {
       setFilters(EMPTY_FILTERS);
+      // The board search is back-state too (E2E-30): without this, one
+      // person's search text greets the next account in the same tab.
+      setSearchInput('');
       try {
         sessionStorage.setItem(FILTER_OWNER, owner);
         sessionStorage.removeItem('outza-ui:home:filters');
+        sessionStorage.removeItem('outza-ui:home:search');
         sessionStorage.removeItem('outza-ui:map:filters');
         localStorage.removeItem(CAT_KEY);
       } catch {}

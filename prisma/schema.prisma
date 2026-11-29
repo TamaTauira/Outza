@@ -287,6 +287,7 @@ model User {
   sessions        Session[]
   authTokens      AuthToken[]
   saved           SavedEvent[]
+  collections     UserCollection[]
   attending       Attendance[]
   promotedEvents  Event[]          @relation("PromoterEvents")
   promotions      Promotion[]
@@ -1046,6 +1047,23 @@ model VenueFollow {
 
   @@id([userId, venueKey])
   @@index([city])
+}
+
+/// A signed-in person's collection: the client's event snapshots ride
+/// along as JSON, so a collection can hold Local listings and shared
+/// events that are not board rows. Guests keep device-local collections
+/// and have no rows here (E2E-38; table in prisma/sql/20261130_user_collections.sql).
+model UserCollection {
+  userId    String
+  id        String
+  name      String
+  events    Json     @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, id])
+  @@index([userId])
 }
 
 /// One attempt to send a digest, watchlist note, or reminder, plus cron run summaries.
