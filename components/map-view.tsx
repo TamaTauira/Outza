@@ -64,14 +64,34 @@ function holdingPicture(e: { imageUrl?: string | null; imageAsset?: ClientImage 
   return !(e.imageUrl && /^https?:\/\//i.test(e.imageUrl))
 }
 
+/**
+ * The popup is a Leaflet HTML string, so it cannot mount the React
+ * EventImage — it emits the same .vp-photo markup instead (the melt CSS
+ * is global): the photo whole and centred in its ratio box, the gap
+ * filled by the edge melt. Without stored dimensions there is no ratio
+ * to melt against, so the photo falls back to a plain contained <img>
+ * (whole, never cropped) on the photo surface colour.
+ */
+function popupPhotoHtml(e: any, src: string): string {
+  const w = Number(e?.imageWidth)
+  const h = Number(e?.imageHeight)
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || h < 1) {
+    return `<img class="se-pop-img" src="${esc(src)}" alt="" />`
+  }
+  const copies = (['top', 'bottom', 'left', 'right'] as const)
+    .flatMap((side) => (['deep', 'soft'] as const).map((depth) => `<span class="vp-melt-img vp-melt-${side} vp-melt-${depth}"><img class="vp-melt-main" src="${esc(src)}" alt=""><img class="vp-melt-twin" src="${esc(src)}" alt=""></span>`))
+    .join('')
+  return `<div class="se-pop-photo"><span class="vp-photo has-ratio" style="--vp-ratio:${(w / h).toFixed(4)}"><span class="vp-photo-melt">${copies}</span><span class="vp-photo-fit"><img class="vp-photo-feather se-pop-fit" src="${esc(src)}" alt=""></span></span></div>`
+}
+
 function popupHtml(e: any, tier?: string) {
   const date = new Date(e?.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
   const clock = boardClockLine(e)
   const p = formatPrice(e?.isFree, e?.price, e?.priceMin, e?.priceMax)
   const img = pictureSrc(e, 'popup')
-  const imgClass = holdingPicture(e, 'popup') ? 'se-pop-hold' : 'se-pop-img'
+  const photo = holdingPicture(e, 'popup') ? `<img class="se-pop-hold" src="${esc(img)}" alt="" />` : popupPhotoHtml(e, img)
   return `<div class="se-pop">${tier ? `<span class="se-pop-tier se-${tier.toLowerCase()}">${esc(tier)}</span>` : ''}
-    <img class="${imgClass}" src="${esc(img)}" alt="" />
+    ${photo}
     <div class="se-pop-title">${esc(e?.title)}</div>
     <div class="se-pop-meta">${esc(date)}${clock ? ` · ${esc(clock)}` : ''}<br/>${esc(e?.venueName)}</div>
     <div class="se-pop-row"><span class="se-pop-price ${p.kind === 'free' ? 'free' : ''}">${esc(p.prefix ? `${p.prefix} ` : '')}${esc(p.value)}</span>

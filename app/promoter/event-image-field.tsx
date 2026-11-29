@@ -51,7 +51,7 @@ export function EventImagePreview({ url }: { url: string }) {
   const [failed, setFailed] = useState(false)
   useEffect(() => { setFailed(false) }, [url])
   if (!url || failed) return null
-  return <img src={url} alt="Event image preview" onError={() => setFailed(true)} className="h-9 w-14 rounded border border-border object-cover" />
+  return <img src={url} alt="Event image preview" onError={() => setFailed(true)} className="h-9 w-14 rounded border border-border bg-muted object-contain" />
 }
 
 /** Submit error when an uploaded image has no rights attestation — Local's exact words. */

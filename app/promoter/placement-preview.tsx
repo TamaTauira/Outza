@@ -1,9 +1,8 @@
 'use client'
 
-import { useState } from 'react'
 import { Eye, MapPin } from 'lucide-react'
 import { ADDONS, TIERS, type Addon, type Tier } from '@/lib/tiers'
-import { eventPictureSrc } from '@/lib/placeholders'
+import { EventImage, eventImageSizes } from '@/components/event-image'
 
 type Ev = { title: string; date: string; city?: string; venueName: string; imageUrl?: string | null; category?: string | null }
 
@@ -12,7 +11,6 @@ const fmt = (d: string) => new Date(d).toLocaleDateString('en-AU', { weekday: 's
 /** A mock of the sponsored card in the Featured band, using the organiser's own title and artwork. */
 export function PlacementPreview({ event, tier, addons }: { event?: Ev; tier: Tier; addons: Addon[] }) {
   const t = TIERS.find((x) => x.key === tier)!
-  const [imgOk, setImgOk] = useState(true)
   if (!event) return null
   const extras = ADDONS.filter((a) => addons.includes(a.key))
   return (
@@ -21,7 +19,7 @@ export function PlacementPreview({ event, tier, addons }: { event?: Ev; tier: Ti
       <div className="grid sm:grid-cols-[220px_1fr] gap-5 items-start">
         <div className="rounded-xl overflow-hidden bg-card shadow-md border border-border">
           <div className="relative aspect-[4/3] bg-muted">
-            <img src={event.imageUrl && imgOk ? event.imageUrl : eventPictureSrc(null, event.category, 'card')} alt={`Artwork for ${event.title}`} className={`absolute inset-0 h-full w-full ${event.imageUrl && imgOk ? 'object-cover' : 'object-contain'}`} style={event.imageUrl && imgOk ? undefined : { background: 'var(--vp-banner)' }} onError={() => setImgOk(false)} />
+            <EventImage src={event.imageUrl} kind="card" slot="card" alt={`Artwork for ${event.title}`} sizes={eventImageSizes('rail')} category={event.category} />
             <span className="absolute z-10 top-2 left-2 rounded px-1.5 py-0.5 text-xs font-bold text-black" style={{ backgroundColor: t.color }}>{t.name.toUpperCase()}</span>
             <span className="absolute z-10 top-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white">Sponsored</span>
           </div>
