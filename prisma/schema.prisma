@@ -131,6 +131,7 @@ model Event {
   togetherItems TogetherItem[]
   campaigns   Campaign[]
   communityAudits CommunityAudit[]
+  linkHealth    EventLinkHealth?
   occurrences   EventOccurrence[]
   sourceRecords SourceRecord[]
   verificationChecks VerificationCheck[]
@@ -1090,6 +1091,23 @@ model QualityAudit {
   @@index([action, createdAt])
   @@index([eventId])
   @@index([status, action])
+}
+
+/// Outbound-link health ledger, one row per event the link-health pass has
+/// checked (lib/link-health.ts). The pass is the only writer, and it no-ops
+/// until this table exists — see prisma/sql/20261130_event_link_health.sql.
+model EventLinkHealth {
+  eventId   String    @id
+  /// The outbound URL the pass last checked for this event.
+  url       String    @db.Text
+  checkedAt DateTime
+  /// Consecutive confirmed-dead results (404/410 only). Anything else resets or holds it.
+  misses    Int       @default(0)
+  /// Set while this pass's own soft-hide for a dead link is in place; null while live.
+  retiredAt DateTime?
+  event     Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([checkedAt])
 }
 
 /// Ingestion health. Rows are alerts. They do not delete events.
