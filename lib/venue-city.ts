@@ -334,6 +334,109 @@ export function cityForIngest(lat: number, lng: number): CityDef | null {
   return cityFromCoords(lat, lng) ?? nearestCity(lat, lng, (city, distanceKm) => distanceKm <= city.radiusKm + INGEST_RADIUS_SLACK_KM)
 }
 
+// A country (or foreign city) word counts only in country position —
+// at the end of the text, before a comma, or before a postcode — which
+// is where an address puts its country. That is what keeps Australian
+// street and place names that contain the same words (France Street,
+// Canada Bay, Canada Boulevard, China Square) from reading as foreign,
+// while "…, Wellington 6011, New Zealand" and "Auckland 1010" still do.
+// "Wales" is deliberately absent (New South Wales), and "England" is
+// matched only when it is not the New England region of NSW.
+// A country or foreign-city word is evidence only in COUNTRY POSITION:
+// it OPENS a segment of the place text (the text start, or right after
+// a comma) and is followed by the segment's end, the text's end
+// (optionally past one continent segment), or a postcode. Opening a
+// segment is what separates a stated country from a street or precinct
+// word: "Port of France, Sydney", "Little India, Dixon Street" and
+// "China Square" never qualify, while "…, Wellington 6011, New
+// Zealand", "Paris, France, Europe" and a region of "Hong Kong" do.
+const FOREIGN_PLACE = /(?:^|,\s*)(new zealand|aotearoa|united states|united kingdom|scotland|hong kong|ireland|france|germany|italy|spain|portugal|netherlands|japan|china|canada|india|singapore|malaysia|indonesia|thailand|vietnam|philippines|fiji|south africa|brazil|mexico|argentina|chile|auckland|christchurch|dunedin)\b(?=\s*(?:,\s*$|$|\d|,\s*(europe|asia|africa|oceania|north america|south america|middle east)\s*$|,\s*\d{4,5}\s*$))/i
+const FOREIGN_ABBR = /\b(NZ|USA|UK)\b(?=\s*(?:,\s*$|$|\d|[A-Z]{1,2}\d))/
+const FOREIGN_ABBR_END = /\b(nz|usa|uk)\s*$/i
+
+// England counts only as a segment of its own and never as the back
+// half of "New England" (the NSW region — spelling variants are
+// normalised before this runs).
+function englandForeign(text: string): boolean {
+  for (const match of text.matchAll(/england\b/gi)) {
+    const before = text.slice(0, match.index).replace(/\s+$/, '')
+    if (/new$/i.test(before)) continue
+    if (before !== '' && !before.endsWith(',')) continue
+    // And the word must close its segment (or precede a postcode):
+    // "England Street" is a street, not a country.
+    const after = text.slice(match.index + 'england'.length).trim()
+    if (after === '' || after.startsWith(',') || /^\d/.test(after)) return true
+  }
+  return false
+}
+
+// New Zealand cities, matched in LOCALITY POSITION: the city opens a
+// segment of the place text and its postcode follows in that segment
+// (or as the whole next segment — "Auckland, 1010"), or the city is a
+// locality/region field of its own and a postcode in range appears
+// anywhere in the text. Street names never qualify ("700 Wellington
+// Street, Perth" is RAC Arena; "Napier Street, Fitzroy" is Melbourne).
+// Ranges guard the Australian namesakes: Wellington NSW 2820 and
+// Wellington SA 5259, Queenstown TAS 7467, Gisborne VIC 3437 and
+// Hamilton VIC 3300 all sit outside their city's NZ range (Wellington
+// city is 6xxx; the 5xxx Wellington-region towns file under their own
+// names — Lower Hutt, Porirua).
+const NZ_CITY_POSTCODE: [RegExp, RegExp][] = [
+  // Wellington CITY postcodes only (6011–6199): WA's Wellington Forest
+  // and Wellington Mills (6236) and the 5xxx Wellington-region towns
+  // sit outside it, as do Wellington NSW 2820 and Wellington SA 5259.
+  [/wellington/i, /^6[01]\d{2}$/],
+  [/nelson/i, /^70\d{2}$/],
+  [/queenstown/i, /^93\d{2}$/],
+  [/gisborne/i, /^40\d{2}$/],
+  [/hamilton/i, /^32\d{2}$/],
+  // Napier NZ is 41xx; Napier WA (near Albany) is 6330.
+  [/napier/i, /^41\d{2}$/],
+  [/(auckland|christchurch|dunedin|tauranga|palmerston north|whangārei|whangarei|invercargill|rotorua|new plymouth|whanganui)/i, /^\d{4}$/],
+]
+
+function nzCityPostcode(fields: string[], segments: string[]): boolean {
+  for (const [city, range] of NZ_CITY_POSTCODE) {
+    for (let i = 0; i < segments.length; i++) {
+      const at = segments[i].search(city)
+      if (at < 0 || segments[i].slice(0, at).trim() !== '') continue
+      const inSegment = segments[i].slice(at).match(/\b(\d{4})\b/)?.[1]
+      const nextSegment = /^\d{4}$/.test(segments[i + 1] ?? '') ? segments[i + 1] : null
+      const postcode = inSegment ?? nextSegment
+      if (postcode && range.test(postcode)) return true
+    }
+    // The city as a whole locality/region field, postcode elsewhere.
+    const wholeField = new RegExp(`^(?:${city.source})$`, 'i')
+    if (fields.some((field) => wholeField.test(field.trim()))) {
+      const anyPostcode = segments.join(' ').match(/\b(\d{4})\b/)?.[1]
+      if (anyPostcode && range.test(anyPostcode)) return true
+    }
+  }
+  return false
+}
+
+/**
+ * Positive evidence that a place is outside Australia, from the address
+ * words a feed gives when there is no pin to file by. The venue name is
+ * never evidence (a touring company is not a place), and an Australian
+ * town the catalogue cannot resolve stays unproven, never foreign. This
+ * can only veto a fallback filing — never create one.
+ */
+export function placeLooksForeign(input: PlaceCityInput = {}): boolean {
+  const fields = [input.address, input.locality, input.region].filter(Boolean) as string[]
+  // A field that IS a country abbreviation ("region: nz") is decisive.
+  if (fields.some((field) => /^(nz|usa|uk)$/i.test(field.trim()))) return true
+  // Normalise before matching: parentheses and hyphen/space variants of
+  // "New England" must not change the answer.
+  const text = fields
+    .join(', ')
+    .replace(/[()]/g, ' ')
+    .replace(/new\s*-?\s*england/gi, 'new england')
+    .replace(/\s+/g, ' ')
+  const segments = text.split(',').map((segment) => segment.trim()).filter(Boolean)
+  return FOREIGN_PLACE.test(text) || englandForeign(text) || FOREIGN_ABBR.test(text) || FOREIGN_ABBR_END.test(text) || nzCityPostcode(fields, segments)
+}
+
 requireEveryCity('postcode ranges', Object.keys(CITY_POSTCODES))
 
 function labelledPostcode(text: string): string | null {

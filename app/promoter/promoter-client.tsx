@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { BadgeCheck, BarChart3, Brain, CalendarPlus, Download, Eye, FileText, LineChart, Loader2, Lock, Mail, Megaphone, MousePointerClick, Pencil, Receipt, Rocket, Search, Share2, Sparkles, Store, Trash2, Users, Wallet } from 'lucide-react'
 import { REFERRAL_LABELS, REFERRAL_SOURCES } from '@/lib/referral-labels'
 import { auToIso } from '@/lib/au-date'
-import { applyListingField, listingPayloadPrice } from '@/lib/promoter-listing'
+import { applyListingField, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
 import { PROMOTER_NAV_EVENT, promoterTabHref } from '@/lib/promoter-nav'
 import { PRO_PLAN, TIER_KEYS, formatAud, isDuration, productName, tierDef, type Duration } from '@/lib/tiers'
 import { PAYMENTS_COPY } from '@/lib/payments-mode'
@@ -24,10 +24,12 @@ import { AudienceCard } from './audience-card'
 import { IntelTab } from './intel-tab'
 import { BoostStudio } from './boost-studio'
 import { OrganiserPlans } from './organiser-plans'
+import { TimeField } from './time-field'
 import { InsightsPanel } from './insights-panel'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 import { ClaimListingForm } from '@/components/claim-form'
-import { endCampaignConfirm } from '@/lib/promotion-end'
+import { endCampaignConfirmParts } from '@/lib/promotion-end'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 type Promo = { id: string; tier: string; days?: number | null; orderId?: string | null; status: string; amountCents: number; paymentMode: string; endsAt?: string | null; createdAt: string }
 type MyEvent = {
@@ -139,12 +141,21 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
   }, [events, passes, ads])
 
   const startPromote = (id?: string) => { if (id) setPromoteId(id); selectTab('promote'); window.scrollTo({ top: 0, behavior: 'smooth' }) }
-  const buyPro = async () => {
+  const [proConfirm, setProConfirm] = useState<{ title: string; description: string; action: string } | null>(null)
+  const buyPro = () => {
     const price = formatAud(PRO_PLAN.priceCents)
     const label = stripeEnabled
       ? (account.pro ? `Extend Promoter Pro for ${price}? This is charged now.` : `Go Pro for ${price}? This is charged now.`)
       : `${account.pro ? 'Extend' : 'Activate'} Promoter Pro for ${price}? Test mode: no card is charged. The invoice is marked test.`
-    if (!window.confirm(label)) return
+    const cut = label.indexOf('? ')
+    setProConfirm({
+      title: cut >= 0 ? label.slice(0, cut + 1) : label,
+      description: cut >= 0 ? label.slice(cut + 2) : '',
+      action: label.startsWith('Go Pro') ? 'Go Pro' : label.startsWith('Extend') ? 'Extend' : 'Activate',
+    })
+  }
+  const doBuyPro = async () => {
+    if (proBusy) return
     setProBusy(true)
     try {
       const res = await fetch('/api/promotions/checkout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plan: 'PRO', agreePromoterTerms: true }) })
@@ -189,6 +200,18 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
         )}
       </div>
       </div>
+      <AlertDialog open={proConfirm !== null} onOpenChange={(open) => { if (!open) setProConfirm(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{proConfirm?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{proConfirm?.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setProConfirm(null); void doBuyPro() }}>{proConfirm?.action}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   )
 }
@@ -234,8 +257,10 @@ function ProCard({ account, onPro, proBusy, cardsLive, className }: { account: A
 
 function EndCampaignButton({ eventId, label, test, onEnded }: { eventId: string; label: string; test: boolean; onEnded: () => void }) {
   const [busy, setBusy] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const parts = endCampaignConfirmParts(label, test)
   const end = async () => {
-    if (!window.confirm(endCampaignConfirm(label, test))) return
+    if (busy) return
     setBusy(true)
     try {
       const res = await fetch('/api/promoter/promotions/end', {
@@ -253,7 +278,23 @@ function EndCampaignButton({ eventId, label, test, onEnded }: { eventId: string;
       setBusy(false)
     }
   }
-  return <button type="button" onClick={end} disabled={busy} className="h-8 shrink-0 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted disabled:opacity-60">End campaign</button>
+  return (
+    <>
+      <button type="button" onClick={() => setConfirmOpen(true)} disabled={busy} className="h-8 shrink-0 rounded-md border border-border px-3 text-xs font-semibold hover:bg-muted disabled:opacity-60">End campaign</button>
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{parts.title}</AlertDialogTitle>
+            <AlertDialogDescription>{parts.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={end}>End campaign</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
 }
 
 const unlockedFor = (e: MyEvent, pro: boolean) => pro || !!e.promotions?.some((p) => p.status === 'ACTIVE' || p.status === 'EXPIRED')
@@ -470,6 +511,11 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   const [searching, setSearching] = useState(false)
   const [claimingId, setClaimingId] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  const [unpublishEv, setUnpublishEv] = useState<MyEvent | null>(null)
+  const doUnpublish = async (ev: MyEvent) => {
+    const res = await fetch(`/api/promoter/events/${ev.id}`, { method: 'DELETE' })
+    if (res.ok) { toast.success('Listing unpublished'); reload() } else toast.error('Could not unpublish')
+  }
   const [creating, setCreating] = useState(false)
   const [showAllClaims, setShowAllClaims] = useState(false)
   const [form, setForm] = useState(() => blankListing(homeCity || 'Sydney'))
@@ -506,11 +552,15 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     const endDate = form.endDate.trim() ? auToIso(form.endDate) : ''
     if (!date) { toast.error('Enter the start date as dd/mm/yyyy'); return }
     if (form.endDate.trim() && !endDate) { toast.error('Enter the end date as dd/mm/yyyy'); return }
-    const timeError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: form.time, endTime: form.endTime })
+    const startTime = form.time.trim() ? parseTimeText(form.time) : null
+    if (form.time.trim() && !startTime) { toast.error('Enter the start time as 7:30 pm'); return }
+    const finishTime = form.endTime.trim() ? parseTimeText(form.endTime) : null
+    if (form.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
+    const timeError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
     if (timeError) { toast.error(timeError); return }
     setCreating(true)
     try {
-      const res = await fetch('/api/promoter/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, date, endDate: endDate || '', price: listingPayloadPrice(form.isFree, form.price), subTags: form.subTag ? [form.subTag] : [], publish }) })
+      const res = await fetch('/api/promoter/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(form.isFree, form.price), subTags: form.subTag ? [form.subTag] : [], publish }) })
       const d = await res.json().catch(() => ({}))
       if (res.ok) {
         toast.success(publish ? 'Published. It’s on the public board.' : 'Draft saved. It stays off the public board until you publish it.')
@@ -520,6 +570,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     } finally { setCreating(false) }
   }
   const subTags = CATEGORIES.find((c) => c.name === form.category)?.subTags ?? []
+  const finishError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: parseTimeText(form.time) ?? '', endTime: parseTimeText(form.endTime) ?? '' })
+  const startInvalid = form.time.trim() !== '' && parseTimeText(form.time) === null
+  const finishInvalid = form.endTime.trim() !== '' && parseTimeText(form.endTime) === null
   const pendingClaims = claims.filter((c) => c.status === 'PENDING')
   const owned = new Set(events.map((e) => e.id))
 
@@ -580,7 +633,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                         <div className="flex justify-end gap-2">
                           {ev.hidden && ev.status !== 'CANCELLED' && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
                           {promoterCanEditEvent(ev.source) ? <button onClick={() => setEditing(editing === ev.id ? null : ev.id)} className="h-8 px-3 rounded-md border border-border text-xs font-medium flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</button> : <Link href={`/events/${ev.id}/manage`} className="h-8 px-3 rounded-md border border-border text-xs font-medium inline-flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</Link>}
-                          {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && <button onClick={async () => { if (!window.confirm(`Unpublish “${ev.title}”? It leaves the public board. Purchases stay in billing.`)) return; const res = await fetch(`/api/promoter/events/${ev.id}`, { method: 'DELETE' }); if (res.ok) { toast.success('Listing unpublished'); reload() } else toast.error('Could not unpublish') }} className="h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted" aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" /></button>}
+                          {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && <button onClick={() => setUnpublishEv(ev)} className="h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted" aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" /></button>}
                           {!past && ev.status !== 'CANCELLED' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{liveTier ? productName(liveTier.tier) : 'Promote'}</button>}
                           {liveTier && <EndCampaignButton eventId={ev.id} label={productName(liveTier.tier)} test={liveTier.paymentMode === 'test'} onEnded={reload} />}
                         </div>
@@ -643,9 +696,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           <form onSubmit={create} className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm font-medium sm:col-span-2">Title<input required value={form.title} onChange={set('title')} placeholder="Harbour nights" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium">Start date<input required inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={form.date} onChange={set('date')} className={`${field} mt-1 font-normal`} /></label>
-            <label className="block text-sm font-medium">Start time<input type="time" value={form.time} onChange={set('time')} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
+            <label className="block text-sm font-medium">Start time<TimeField value={form.time} onChange={(v) => setForm((f) => applyListingField(f, 'time', v))} invalid={startInvalid} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
             <label className="block text-sm font-medium">End date<input inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={form.endDate} onChange={set('endDate')} className={`${field} mt-1 font-normal`} /></label>
-            <label className="block text-sm font-medium">Finish time<input type="time" value={form.endTime} onChange={set('endTime')} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
+            <label className="block text-sm font-medium">Finish time<TimeField value={form.endTime} onChange={(v) => setForm((f) => applyListingField(f, 'endTime', v))} invalid={finishInvalid || !!finishError} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
             <label className="block text-sm font-medium">Venue<input required value={form.venueName} onChange={set('venueName')} placeholder="Venue name" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium">City<select value={form.city} onChange={set('city')} className={`${field} mt-1 font-normal`}>{CITIES.map((c) => <option key={c.name} value={c.name}>{boardDisplayName(c.name)}</option>)}</select></label>
             <label className="block text-sm font-medium sm:col-span-2">Address<input value={form.venueAddress} onChange={set('venueAddress')} placeholder="Street, suburb, postcode" className={`${field} mt-1 font-normal`} /></label>
@@ -670,7 +723,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
               </div>
             </details>
             <p className="sm:col-span-2 text-xs text-muted-foreground">Include the suburb and postcode in the address so the map pin and Intelligence use that suburb, not the city centre. On the same day, the finish time has to be later than the start.</p>
-            {finishTimeError({ startDate: form.date, endDate: form.endDate, time: form.time, endTime: form.endTime }) && <p className="sm:col-span-2 text-sm text-destructive" role="alert">{finishTimeError({ startDate: form.date, endDate: form.endDate, time: form.time, endTime: form.endTime })}</p>}
+            {finishError && <p className="sm:col-span-2 text-sm text-destructive" role="alert">{finishError}</p>}
             <div className="sm:col-span-2 flex flex-wrap gap-2">
               <button type="submit" value="draft" disabled={creating} className="h-10 rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60">{creating ? 'Saving…' : 'Save draft'}</button>
               <button type="submit" value="publish" disabled={creating} className="h-10 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{creating ? 'Saving…' : 'Publish'}</button>
@@ -678,6 +731,18 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           </form>
         </section>
       </div>
+      <AlertDialog open={unpublishEv !== null} onOpenChange={(open) => { if (!open) setUnpublishEv(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Unpublish “{unpublishEv?.title}”?</AlertDialogTitle>
+            <AlertDialogDescription>It leaves the public board. Purchases stay in billing.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (unpublishEv) { const ev = unpublishEv; setUnpublishEv(null); void doUnpublish(ev) } }}>Unpublish</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
@@ -698,6 +763,16 @@ function Billing({ events, passes, ads, account, onPro, proBusy, cardsLive, onEn
     return [...orders.values()].sort((a, b) => +new Date(b.date) - +new Date(a.date))
   }, [events, passes, ads])
   const statusLabel = (r: (typeof rows)[number]) => (r.status === 'CANCELLED' ? 'Cancelled' : r.endsAt && new Date(r.endsAt) > new Date() ? 'Active' : 'Completed')
+  const [confirmEndPro, setConfirmEndPro] = useState(false)
+  const [endProBusy, setEndProBusy] = useState(false)
+  const doEndPro = async () => {
+    if (endProBusy) return
+    setEndProBusy(true)
+    try {
+      const res = await fetch('/api/promoter/pro/cancel', { method: 'POST' })
+      if (res.ok) { toast.success('Pro ended'); onEnded() } else toast.error('Could not end Pro')
+    } finally { setEndProBusy(false) }
+  }
 
   return (
     <div className="vp-stack">
@@ -729,10 +804,22 @@ function Billing({ events, passes, ads, account, onPro, proBusy, cardsLive, onEn
           </div>
         )}
         <p className="text-xs text-muted-foreground mt-4">Prices in AUD, GST inclusive. Open any invoice to print it or save it as a PDF. A purchase is not refunded automatically just because a campaign ends. See the <Link href="/refunds" className="underline">refund policy</Link>, including your rights under the Australian Consumer Law.</p>
-        {account.pro && <button type="button" onClick={async () => { if (!window.confirm('End Promoter Pro now? Days already used are not automatically refunded. The refunds page still applies.')) return; const res = await fetch('/api/promoter/pro/cancel', { method: 'POST' }); if (res.ok) { toast.success('Pro ended'); onEnded() } else toast.error('Could not end Pro') }} className="mt-3 text-xs text-muted-foreground underline">End Pro</button>}
+        {account.pro && <button type="button" onClick={() => setConfirmEndPro(true)} className="mt-3 text-xs text-muted-foreground underline">End Pro</button>}
       </section>
       <ProCard account={account} onPro={onPro} proBusy={proBusy} cardsLive={cardsLive} />
       </div>
+      <AlertDialog open={confirmEndPro} onOpenChange={setConfirmEndPro}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>End Promoter Pro now?</AlertDialogTitle>
+            <AlertDialogDescription>Days already used are not automatically refunded. The refunds page still applies.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={doEndPro}>End Pro</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

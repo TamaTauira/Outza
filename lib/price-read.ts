@@ -148,15 +148,35 @@ export function humanitixTicketsHtml(html: string): PriceRead | null {
   return null
 }
 
-export function humanitixPayloadPrice(body: string): { event: boolean; read: PriceRead | null } {
+/**
+ * The calendar date a start instant falls on in Sydney time. An instant
+ * names exactly one local date; Sydney is the reference zone for the
+ * catalogue (a late-night Perth start can read as the next Sydney day —
+ * that direction only ever suppresses a Humanitix read, never misprices).
+ */
+function sydneyDatePart(value: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value)
+}
+
+export function humanitixPayloadPrice(body: string, targetDate?: string | null): { event: boolean; read: PriceRead | null; coversDate?: boolean } {
   const listings = humanitixListingsFromJson(body)
   if (!listings.length) return { event: false, read: null }
+  // The payload lists the event's starts and its ticket classes are shared
+  // across them, but a read for one date may only land when the payload
+  // actually covers that date. A payload covering only other dates (a stale
+  // or rescheduled listing) must not price this date's row, and the caller
+  // must not fall back to the event-level tickets page for it either: that
+  // page speaks for every date at once. coversDate tells the caller which
+  // case it is in; with no target date it stays undefined and nothing changes.
+  if (targetDate && !listings.some((listing) => sydneyDatePart(listing.start) === targetDate)) {
+    return { event: true, read: null, coversDate: false }
+  }
   const nums = listings.flatMap((listing) => listing.prices).filter((n) => n > 0)
   if (!nums.length) {
     const zeros = listings.some((listing) => listing.prices.some((n) => n === 0))
-    return { event: true, read: zeros ? FREE : null }
+    return { event: true, read: zeros ? FREE : null, coversDate: targetDate ? true : undefined }
   }
-  return { event: true, read: priceFromAmounts(Math.min(...nums), Math.max(...nums)) }
+  return { event: true, read: priceFromAmounts(Math.min(...nums), Math.max(...nums)), coversDate: targetDate ? true : undefined }
 }
 
 export function cosRecordPrice(record: Record<string, unknown> | null | undefined): PriceRead | null {
@@ -289,10 +309,81 @@ function offerPrice(offers: unknown, freeFlag: boolean): PriceRead | null {
   return priceFromAmounts(Math.min(...nums), Math.max(...nums), { fromOnly: fromOnly && distinct.size === 1 })
 }
 
-/** Schema.org Event offers. A zero offer is not treated as free unless the event is marked free. */
-export function jsonLdPrice(html: string): PriceRead | null {
+/**
+ * The one calendar date an Event node's startDate names.
+ * - An explicit offset ("2026-12-01T09:00+11:00") names the date as
+ *   written: the offset already says which local day the show is on.
+ * - A UTC serialisation names a date only when the instant's UTC date
+ *   and Sydney date AGREE and the Sydney date is unchanged an hour
+ *   later: for those instants every Australian-region zone shares
+ *   that local date (the fastest regional clocks, Lord Howe and
+ *   Norfolk, run at most an hour ahead of Sydney), so the answer is
+ *   provable. When they disagree the local date depends on the
+ *   event's own zone — a 13:00Z instant is a same-day Perth evening
+ *   show but a next-morning Sydney one — so the node names NO date:
+ *   it counts as dated (it is not this page's undated copy) but
+ *   matches no target. Assigning it the Sydney date pooled a
+ *   prime-time Perth show into the next day's row whenever both
+ *   dates shared a page.
+ * - Anything else names the date as written.
+ * Naming two candidate dates per node is what pooled neighbouring
+ * dates' prices in the first place, so there is at most one answer.
+ */
+function ldStartDate(event: Record<string, unknown>): string | null {
+  const raw = event.startDate
+  if (typeof raw !== 'string') return null
+  if (/[zZ]\s*$/.test(raw)) {
+    const instant = new Date(raw)
+    if (Number.isNaN(instant.getTime())) return null
+    const sydney = sydneyDatePart(instant)
+    if (sydney !== instant.toISOString().slice(0, 10)) return null
+    // A zone running ahead of Sydney (Lord Howe +10:30, Norfolk +12)
+    // could already be on the next day in the last hour of Sydney's.
+    if (sydneyDatePart(new Date(instant.getTime() + 3_600_000)) !== sydney) return null
+    return sydney
+  }
+  return raw.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? null
+}
+
+// A node CARRYING a startDate is a dated node even when the value cannot
+// be read (a number, an unparseable string): it belongs to some date,
+// just not provably the target's, so it must not pass as "undated".
+function ldHasDate(event: Record<string, unknown>): boolean {
+  return event.startDate != null && event.startDate !== ''
+}
+
+/** True when the page's dated Event nodes prove its prices belong to other dates. */
+function jsonLdGatedOut(html: string, targetDate: string): boolean {
   const events = eventNodes(ldNodes(html))
+  const dated = events.filter((event) => ldHasDate(event))
+  if (!dated.length) return false
+  return !dated.some((event) => ldStartDate(event) === targetDate)
+}
+
+/**
+ * Schema.org Event offers. A zero offer is not treated as free unless the event is marked free.
+ * A page can carry one Event node per date of the same show, each with its own
+ * offers. When the caller knows the date being priced, dated nodes matching
+ * that date speak alone: another date's price is not this date's price. When
+ * no dated node matches, undated nodes — which cannot be proven to belong to
+ * another date — are read instead; when there are none either, there is no
+ * read. When no node carries a startDate there is nothing to separate, and
+ * the page is read as before.
+ */
+export function jsonLdPrice(html: string, targetDate?: string | null): PriceRead | null {
+  let events = eventNodes(ldNodes(html))
   if (!events.length) return null
+  if (targetDate) {
+    // On a page that dates SOME of its Event nodes, an undated node's
+    // offers are as likely another date's as this one's, so only nodes
+    // naming the target date are read. Undated nodes are read only when
+    // the page dates nothing at all.
+    const dated = events.filter((event) => ldHasDate(event))
+    if (dated.length) {
+      events = dated.filter((event) => ldStartDate(event) === targetDate)
+      if (!events.length) return null
+    }
+  }
   const reads = events.map((event) => offerPrice(event.offers, event.isAccessibleForFree === true))
   const priced = reads.filter((read): read is PriceRead => !!read?.price && !read.isFree)
   if (priced.length) {
@@ -349,6 +440,13 @@ export function ticketCtas(html: string, base: string): string[] {
   return out
 }
 
-export function pagePrice(html: string): PriceRead | null {
-  return jsonLdPrice(html) ?? eventbriteNextPrice(html) ?? explicitAdmissionPrice(visibleText(html)) ?? (oztixSaysFree(html) ? FREE : null)
+export function pagePrice(html: string, targetDate?: string | null): PriceRead | null {
+  const ld = jsonLdPrice(html, targetDate)
+  if (ld) return ld
+  // When the page's dated Event nodes prove its prices belong to other
+  // dates, no other reader on the same page may speak for this date
+  // either — the pooled offers schema and the prose amounts are the
+  // other dates' prices too.
+  if (targetDate && jsonLdGatedOut(html, targetDate)) return null
+  return eventbriteNextPrice(html) ?? explicitAdmissionPrice(visibleText(html)) ?? (oztixSaysFree(html) ? FREE : null)
 }

@@ -1,8 +1,10 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { isPostcode, parseBirthYear, under16GeoBlock } from '@/lib/profile-shared'
 import { sendVerification } from '@/lib/account-flow'
+import { emailSendingEnabled } from '@/lib/email'
+import { isQaAccountEmail } from '@/lib/qa-account'
 import { emailActivityDefault } from '@/lib/email-activity'
 import { consumerAcceptance, promoterAcceptance, signupTermsError } from '@/lib/legal-docs'
 import { recordAcceptance } from '@/lib/terms-accept'
@@ -52,11 +54,21 @@ export async function POST(req: Request) {
     await recordAcceptance(user.id, docs, 'signup').catch((err) => {
       console.error('[legal] could not record signup acceptance', err instanceof Error ? err.message : err)
     })
-    const verification = await sendVerification(user.id, user.email).catch((err) => {
-      console.error('[account] verification mail failed', err instanceof Error ? err.message : err)
-      return { sent: false as const }
-    })
-    return NextResponse.json({ ok: true, user, verificationSent: verification.sent })
+    // The verification email must not hold the response. Mail runs through a
+    // serialised SMTP queue with 20-second timeouts, so a slow or backed-up
+    // send stalled sign-up for 10+ seconds (E2E-03). The account exists
+    // either way: the send runs after the response, and if it fails the
+    // account banner offers a resend. QA addresses are never emailed and
+    // mail-off means nothing to send; both still report unsent, as before.
+    const verificationSent = emailSendingEnabled() && !isQaAccountEmail(user.email)
+    if (verificationSent) {
+      after(async () => {
+        await sendVerification(user.id, user.email).catch((err) => {
+          console.error('[account] verification mail failed', err instanceof Error ? err.message : err)
+        })
+      })
+    }
+    return NextResponse.json({ ok: true, user, verificationSent })
   } catch (e) {
     console.error('signup error', e)
     return NextResponse.json({ error: 'Could not create account' }, { status: 500 })

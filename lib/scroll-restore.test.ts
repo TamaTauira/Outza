@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boardPagesToLoad, boardTopUpAppendFailed, boardTopUpTarget, BOARD_FULL_LOAD_PAGE_CAP, isListPage, listDepthToLoad, shouldFinishRestore, SCROLL_MIN_MS, SCROLL_REACHED_MS, SCROLL_STABLE_MS, SCROLL_TIMEOUT_MS } from './scroll-restore'
+import { boardPagesToLoad, boardTopUpAppendFailed, boardTopUpTarget, BOARD_FULL_LOAD_PAGE_CAP, isBoardPage, isListPage, listDepthToLoad, shouldFinishRestore, SCROLL_MIN_MS, SCROLL_REACHED_MS, SCROLL_STABLE_MS, SCROLL_TIMEOUT_MS } from './scroll-restore'
 
 const ready = {
   target: 1800,
@@ -125,4 +125,20 @@ test('board, local, saved, itinerary and city landings are lists; an event page 
   assert.equal(isListPage('/events/jazz-night-abc'), false)
   assert.equal(isListPage('/login'), false)
   assert.equal(isListPage('/venues/abc'), false)
+})
+
+test('board pages are the home board and city boards only', () => {
+  assert.equal(isBoardPage('/'), true)
+  assert.equal(isBoardPage('/?city=Melbourne'), true)
+  assert.equal(isBoardPage('/sydney'), true)
+  assert.equal(isBoardPage('/sydney/events'), true)
+  assert.equal(isBoardPage('/sydney/tonight'), true)
+  assert.equal(isBoardPage('/gold-coast'), true)
+  assert.equal(isBoardPage('/saved'), false)
+  assert.equal(isBoardPage('/map'), false)
+  assert.equal(isBoardPage('/local'), false)
+  assert.equal(isBoardPage('/itinerary'), false)
+  assert.equal(isBoardPage('/together'), false)
+  assert.equal(isBoardPage('/events/some-event'), false)
+  assert.equal(isBoardPage('/account'), false)
 })

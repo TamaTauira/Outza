@@ -162,6 +162,58 @@ export function parsePromoterListing(b: Record<string, unknown>, now = new Date(
   }
 }
 
+const TIME_TEXT = /^(\d{1,2})(?:\s*[:.]\s*(\d{2})(?:\s*:\s*(\d{2}))?)?\s*(am|pm)?$/i
+const TIME_COMPACT = /^(\d{3,4})\s*(am|pm)?$/i
+
+function buildTime(hourIn: number, minute: number, meridiemRaw?: string): string | null {
+  if (minute > 59) return null
+  let hour = hourIn
+  const meridiem = meridiemRaw?.toLowerCase()
+  if (meridiem) {
+    if (hour === 0) hour = 12
+    if (hour < 1 || hour > 12) return null
+    if (meridiem === 'pm' && hour !== 12) hour += 12
+    if (meridiem === 'am' && hour === 12) hour = 0
+  } else if (hour > 23) return null
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+/**
+ * Parse a typed or pasted time into the stored HH:MM shape: "7:30 pm",
+ * "19:30", "7pm", "7.30 pm", "7:30 p.m.", compact "730pm"/"1930", and
+ * seconds-bearing pastes like "19:30:00" (seconds dropped). Bare digit
+ * strings read as compact times ("730" is 7:30, "123" is 1:23). Null when the
+ * text is not a time we can read — the forms refuse to save then, rather
+ * than saving a different time from the one on screen. Minutes need both
+ * digits, so a half-typed "7:5" or a decimal "7.5 pm" never becomes a
+ * time the promoter did not mean. The native time input this replaces
+ * could not be typed or pasted into as text at all, and showed "--" for
+ * minutes until they were typed digit by digit (PRO-06).
+ */
+export function parseTimeText(text: string): string | null {
+  const cleaned = text.trim().replace(/([ap])\.m\./gi, '$1m')
+  if (!cleaned) return null
+  const compact = TIME_COMPACT.exec(cleaned)
+  if (compact) return buildTime(Number(compact[1].slice(0, -2)), Number(compact[1].slice(-2)), compact[2])
+  const match = TIME_TEXT.exec(cleaned)
+  if (!match) return null
+  const [, hourRaw, minuteRaw, secondsRaw, meridiemRaw] = match
+  if (minuteRaw === undefined && !meridiemRaw) return null
+  if (secondsRaw !== undefined && Number(secondsRaw) > 59) return null
+  return buildTime(Number(hourRaw), minuteRaw === undefined ? 0 : Number(minuteRaw), meridiemRaw)
+}
+
+/** Stored HH:MM as the "7:30 pm" text the time fields show. Empty when the value is not a stored time. */
+export function formatTimeText(time: string): string {
+  if (!TIME.test(time)) return ''
+  const hour = Number(time.slice(0, 2))
+  if (hour > 23 || Number(time.slice(3, 5)) > 59) return ''
+  const minute = time.slice(3, 5)
+  const meridiem = hour >= 12 ? 'pm' : 'am'
+  const hour12 = hour % 12 === 0 ? 12 : hour % 12
+  return `${hour12}:${minute} ${meridiem}`
+}
+
 /** Same-day finish must be later than the start. A later end date may finish earlier in the clock. */
 export function finishTimeError(input: { startDate: string; endDate: string; time: string; endTime: string }): string | null {
   if (!TIME.test(input.time) || !TIME.test(input.endTime)) return null

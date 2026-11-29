@@ -4,7 +4,7 @@
  * on its own. These thresholds are design rules, not measured probabilities.
  */
 import { isTrackingParam, usableUrl } from '@/lib/listing-link'
-import { equivalentTitles, isWeakVenueName, pinsNear, sharesStreet, suburbLabelMatch, titleIsTourOf, venuesMatch } from '@/lib/place-match'
+import { equivalentTitles, isWeakVenueName, pinsNear, sharesStreet, showTitlesNear, suburbLabelMatch, titleIsTourOf, venuesMatch } from '@/lib/place-match'
 import { isSameEvent, normalizeTitle, normalizeVenue, similarity } from '@/lib/quality'
 import { conflictingRooms, resolveVenueIdentity, sameVenueIdentity } from '@/lib/venue-identity'
 
@@ -259,6 +259,30 @@ export function decideDuplicate(a: IdentityEvent, b: IdentityEvent): DuplicateDe
     return decision('link', 92, sameVenue ? 'venue' : 'address', [
       'Same title and start time',
       sameVenue ? 'Same venue' : 'Shared street',
+    ])
+  }
+
+  // A spelling variant of the same show ("Antartica" for "Antarctica", an
+  // inserted "Music") at the same named venue at exactly the same start
+  // time is the same listing posted twice. This sits ahead of the
+  // same-source guard below, in the same position the identical-title
+  // link above already occupies: a source that double-posts a show under
+  // a variant title is the case that guard otherwise keeps apart
+  // forever. Distinct sessions are already excluded above (different
+  // start times), different venues and conflicting rooms returned
+  // earlier, and a placeholder or suburb-only venue name is not evidence
+  // two listings share a place.
+  if (
+    timesEqual
+    && (sameVenueIdentity(venueA, venueB) || sameVenue)
+    && !isWeakVenueName(a.venueName, a.address)
+    && !isWeakVenueName(b.venueName, b.address)
+    && !(a.status && b.status && a.status !== b.status)
+    && showTitlesNear(a.title, b.title)
+  ) {
+    return decision('link', 92, 'venue', [
+      'Near-identical title at the same venue and start time',
+      'Same venue',
     ])
   }
 

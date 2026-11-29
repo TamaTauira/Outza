@@ -6,12 +6,14 @@ import { toast } from 'sonner'
 import { Loader2, MousePointerClick, Eye, Store } from 'lucide-react'
 import { LOCAL_AD, formatAud } from '@/lib/tiers'
 import { kindLabel } from '@/lib/local-ads-shared'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 type Ad = { id: string; kind: string; businessName: string; blurb: string; status: string; amountCents: number; paymentMode: string; endsAt: string | null; views: number; clicks: number; createdAt: string; event: { id: string; title: string; date: string; venueName: string } }
 const fmt = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Australia/Sydney' }) : '')
 
 export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
   const [ads, setAds] = useState<Ad[] | null>(null)
+  const [cancelAd, setCancelAd] = useState<Ad | null>(null)
   const load = () => {
     fetch('/api/local-ads/mine')
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
@@ -19,8 +21,7 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
       .catch((e) => { console.error('Failed to load local ads:', e); setAds([]) })
   }
   useEffect(() => { load() }, [])
-  const cancel = async (ad: Ad) => {
-    if (!window.confirm(`Cancel “${ad.businessName}”? It leaves the event page. Cancelling it yourself does not automatically refund ${formatAud(ad.amountCents)}. The refunds page covers the other cases.`)) return
+  const doCancel = async (ad: Ad) => {
     const res = await fetch(`/api/local-ads/${ad.id}`, { method: 'DELETE' })
     if (!res.ok) { toast.error('Could not cancel that ad'); return }
     toast.success('Recommendation cancelled')
@@ -64,7 +65,7 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
                         <td className="px-3 py-3">{live ? <span className="text-emerald-700 dark:text-emerald-400 font-medium">Live until {fmt(a.endsAt)}</span> : a.status === 'PENDING' ? <span className="text-amber-700 dark:text-amber-400">Awaiting payment</span> : <span className="text-muted-foreground">Ended</span>}</td>
                         <td className="px-3 py-3 text-right tabular-nums">{a.views.toLocaleString('en-AU')}</td>
                         <td className="px-3 py-3 text-right tabular-nums">{a.clicks.toLocaleString('en-AU')}</td>
-                        <td className="px-5 py-3 text-right tabular-nums">{formatAud(a.amountCents)}{a.paymentMode === 'test' && <span className="block text-xs text-muted-foreground">test mode</span>}{live && <button type="button" onClick={() => cancel(a)} className="block ml-auto mt-1 text-xs text-muted-foreground underline">Cancel</button>}</td>
+                        <td className="px-5 py-3 text-right tabular-nums">{formatAud(a.amountCents)}{a.paymentMode === 'test' && <span className="block text-xs text-muted-foreground">test mode</span>}{live && <button type="button" onClick={() => setCancelAd(a)} className="block ml-auto mt-1 text-xs text-muted-foreground underline">Cancel</button>}</td>
                       </tr>
                     )
                   })}
@@ -73,6 +74,18 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
             </div>
           )}
       </section>
+      <AlertDialog open={cancelAd !== null} onOpenChange={(open) => { if (!open) setCancelAd(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancel “{cancelAd?.businessName}”?</AlertDialogTitle>
+            <AlertDialogDescription>It leaves the event page. Cancelling it yourself does not automatically refund {cancelAd ? formatAud(cancelAd.amountCents) : ''}. The refunds page covers the other cases.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (cancelAd) { const ad = cancelAd; setCancelAd(null); void doCancel(ad) } }}>Cancel ad</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

@@ -162,6 +162,99 @@ export function titleIsTourOf(a?: string | null, b?: string | null): boolean {
   return /\b(tour|live|world|rewind|unplugged|presents)\b/i.test(rawLong)
 }
 
+// Only words that describe the same event more fully, never words that
+// distinguish one event from another: night/day, club, party, market and
+// fair all name a different format or session, so they are NOT filler —
+// "Christmas Market" and "Christmas Night Market" are different events.
+const TITLE_FILLER = new Set([
+  'music', 'festival', 'fest', 'live', 'concert', 'show', 'tour', 'gig', 'gigs', 'carnival',
+])
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0
+  if (Math.abs(a.length - b.length) > 2) return 3
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= b.length; j++) {
+      cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)))
+    }
+    prev = cur
+  }
+  return prev[b.length]
+}
+
+/**
+ * Near-identical show titles, in exactly two shapes:
+ *  - one title is the other with generic filler words inserted
+ *    ("Dreamland Festival" / "Dreamland Music Festival"). Insertion only:
+ *    swapping one format word for another ("Food Festival" / "Food
+ *    Market", "Wedding Expo" / "Wedding Fair") names a different event.
+ *  - the titles differ by one mistyped word ("Antartica" / "Antarctica"):
+ *    the longer form is the shorter with exactly one letter INSERTED, the
+ *    shorter is at least seven letters, and the inserted letter is not a
+ *    trailing 's'. Substitutions are excluded — a swapped letter in a long
+ *    word is usually another real word ("Harbour Lights" / "Harbour
+ *    Nights", "Winter" / "Winner"), short-word insertions collide too
+ *    ("Metal" / "Mental", "Desert" / "Dessert"), a plural is a different
+ *    listing ("Festival" / "Festivals"), and a differing word containing
+ *    a digit never qualifies ("80s Night" / "90s Night", "Part 1" /
+ *    "Part 2" are editions, not typos).
+ * Deliberately narrower than similarity(): a different show name never
+ * qualifies, and callers still require the same venue and the same start
+ * time before linking.
+ */
+export function showTitlesNear(a?: string | null, b?: string | null): boolean {
+  const left = showTitle(a)
+  const right = showTitle(b)
+  if (!left || !right || left === right) return false
+  const leftTokens = left.split(' ')
+  const rightTokens = right.split(' ')
+  const [short, long] = leftTokens.length <= rightTokens.length ? [leftTokens, rightTokens] : [rightTokens, leftTokens]
+  if (short.length >= 2 && long.length - short.length <= 2) {
+    // Every word of the shorter title appears in order in the longer, and
+    // every extra word in the longer is filler.
+    let i = 0
+    let extras = 0
+    for (const token of long) {
+      if (i < short.length && token === short[i]) i++
+      else if (TITLE_FILLER.has(token)) extras++
+      else { extras = -1; break }
+    }
+    if (extras >= 0 && i === short.length) return true
+  }
+  if (leftTokens.length === rightTokens.length && leftTokens.length >= 2) {
+    let diffs = 0
+    for (let i = 0; i < leftTokens.length; i++) {
+      if (leftTokens[i] === rightTokens[i]) continue
+      diffs++
+      if (diffs > 1) return false
+      if (/\d/.test(leftTokens[i]) || /\d/.test(rightTokens[i])) return false
+      if (!oneInsertionTypo(leftTokens[i], rightTokens[i])) return false
+    }
+    if (diffs === 1) return true
+  }
+  return false
+}
+
+// True when the longer token is the shorter with exactly one letter
+// inserted, the shorter is at least 7 letters, and the inserted letter
+// is not a trailing 's' (a plural, not a typo).
+function oneInsertionTypo(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a]
+  if (short.length < 7 || long.length !== short.length + 1) return false
+  let i = 0
+  let skipped = -1
+  for (let j = 0; j < long.length; j++) {
+    if (i < short.length && long[j] === short[i]) { i++; continue }
+    if (skipped >= 0) return false
+    skipped = j
+  }
+  if (skipped < 0 || i !== short.length) return false
+  if (skipped === long.length - 1 && long[skipped] === 's') return false
+  return true
+}
+
 function venueKey(value?: string | null): string {
   return normalizeVenue(value ?? '')
     .replace(/\bst\b/g, 'street')

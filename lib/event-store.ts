@@ -404,27 +404,64 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
   // A cancelled listing we have never seen is not worth adding
   if (status === 'CANCELLED') return false
 
-  // Cross-source duplicate: a fuzzy title/venue/time match on the same day in the same city
-  const candidates = await prisma.event.findMany({
-    where: { date, city, duplicateOfId: null, communityKey: null },
-    select: {
-      id: true, title: true, venueName: true, venueAddress: true, time: true, sources: true, source: true, organiserName: true,
-      ticketUrl: true, sourceUrl: true, latitude: true, longitude: true,
-    },
-    take: 400,
-  })
+  // Cross-source duplicate: a fuzzy title/venue/time match on the same day in the same city.
+  // A listing's twin shares its start time, so that small set is scanned
+  // first: on a peak day the day-wide scan caps at 400 unordered rows and
+  // the twin could sit past the cut. The day-wide scan runs only when the
+  // timed scan finds no twin, and stays as the fallback for twins whose
+  // start time is blank on one side.
+  const candidateSelect = {
+    id: true, title: true, venueName: true, venueAddress: true, time: true, sources: true, source: true, organiserName: true,
+    ticketUrl: true, sourceUrl: true, latitude: true, longitude: true, status: true,
+  }
   const incomingIdentity = {
     title, venueName, city, date: ev.date, time, source: ev.source, organiserName: ev.organiserName,
     externalId, url: identityUrl, address: venueAddress || null, status,
     lat: pin?.lat ?? ev.latitude ?? null, lng: pin?.lng ?? ev.longitude ?? null,
   }
-  const dup = candidates.find((c) => decideDuplicate(
-    {
-      title: c.title, venueName: c.venueName, city, date: ev.date, time: c.time, source: c.source, organiserName: c.organiserName,
-      address: c.venueAddress, url: c.sourceUrl || c.ticketUrl, lat: c.latitude, lng: c.longitude,
-    },
-    incomingIdentity,
-  ).action === 'link')
+  type CandidateRow = {
+    id: string; title: string; venueName: string; venueAddress: string | null; time: string | null
+    sources: string[]; source: string; organiserName: string | null
+    ticketUrl: string | null; sourceUrl: string | null; latitude: number | null; longitude: number | null
+    status: string
+  }
+  const findLinks = (rows: CandidateRow[]) => rows
+    .map((c) => ({
+      c,
+      d: decideDuplicate(
+        {
+          title: c.title, venueName: c.venueName, city, date: ev.date, time: c.time, source: c.source, organiserName: c.organiserName,
+          address: c.venueAddress, url: c.sourceUrl || c.ticketUrl, lat: c.latitude, lng: c.longitude, status: c.status,
+        },
+        incomingIdentity,
+      ),
+    }))
+    .filter((x) => x.d.action === 'link')
+  let candidates: CandidateRow[] = time
+    ? await prisma.event.findMany({
+        where: { date, city, time, duplicateOfId: null, communityKey: null },
+        select: candidateSelect,
+        take: 400,
+      })
+    : []
+  let timedLinks = findLinks(candidates)
+  // A strong link (exact id or URL) beats a near-title link wherever each
+  // sits, so the day-wide scan runs whenever the timed scan produced no
+  // strong link — an exact twin whose stored start differs slightly, or
+  // is blank, must be considered before a variant swallows the listing.
+  let dup = timedLinks.find((x) => x.d.confidence >= 98)?.c
+  if (!dup) {
+    const dayCandidates = await prisma.event.findMany({
+      where: { date, city, duplicateOfId: null, communityKey: null },
+      select: candidateSelect,
+      take: 400,
+    })
+    const timedIds = new Set(candidates.map((c) => c.id))
+    const fresh = dayCandidates.filter((c) => !timedIds.has(c.id))
+    const dayLinks = findLinks(fresh)
+    dup = dayLinks.find((x) => x.d.confidence >= 98)?.c ?? timedLinks[0]?.c ?? dayLinks[0]?.c
+    candidates = [...candidates, ...fresh]
+  }
   if (dup) {
     const sources = dup.sources.includes(ev.source) ? dup.sources : [...dup.sources, ev.source]
     await mergeInto(dup.id, ev.source, sources, crossFill)
