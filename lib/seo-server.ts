@@ -289,6 +289,38 @@ export function clearFillCooldown(key: string): void {
 }
 
 /**
+ * The city-wide form of the cooldown above. Saturation is a database
+ * condition, not a read condition: a totals fill that watches the
+ * database saturate has observed the same fact a suburbs fill or a
+ * landing gather starting a second later would run into, so every
+ * render-path fill for a city checks the city's own mark before
+ * starting, and every saturation failure sets it — the finalize
+ * warm's failures included (a warm failing on saturation is the
+ * strongest such signal there is; the warm itself is never gated by
+ * the mark, only renders are). A success does NOT clear the city
+ * mark: one read answering proves nothing about the statements
+ * another read abandoned, and the mark is short — it simply
+ * expires. This is what breaks the pattern the 2026-11-29 21:29
+ * cycle showed — a /sydney/events render starting a second full
+ * Sydney scan while the warm's own scan was failing, and the next
+ * render doing it again: within a process, the first observed
+ * failure now suppresses every fill for the city for the window,
+ * before any of them starts, not just after its own race is lost.
+ * The mark is per-process, like the cooldown itself: a render in
+ * another instance that has observed nothing can still start one
+ * bounded fill (one statement at the render budget, under the role
+ * cap) — that boundary is stated in PR #370's body.
+ */
+export function noteCitySaturation(cityName: string, now: number): void {
+  fillCooldownUntil.set(`city|${cityName}`, now + FILL_SATURATION_COOLDOWN_MS)
+}
+
+/** Whether any fill for this city has observed database saturation within the cooldown window. */
+export function cityCoolingDown(cityName: string, now: number): boolean {
+  return fillCoolingDown(`city|${cityName}`, now)
+}
+
+/**
  * The overall budget for one landingEvents gather. A healthy walk of
  * the largest set (Sydney with Newcastle, ~40 chunks) costs well
  * under a second; the budget only binds when chunks stop finishing —
@@ -373,7 +405,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
   // reads' keys name one exact fill each, so their successes do
   // clear; see citySuburbs.)
   const cooldownKey = `landing|${city.name}`
-  if (fillCoolingDown(cooldownKey, Date.now())) return degradedLandingResult(from, to)
+  if (fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now())) return degradedLandingResult(from, to)
   // The gather's overall deadline: its own budget, or the render
   // deadline an enclosing landingData set, whichever comes first. The
   // scan stops issuing chunks at it and reports the partial set as
@@ -409,6 +441,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
   } catch (err) {
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
+    noteCitySaturation(city.name, Date.now())
     console.error('landing events skipped, database saturated', city.name, err instanceof Error ? err.message : err)
     return degradedLandingResult(from, to)
   }
@@ -689,7 +722,7 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
   // the saturation catch below returns, without the raced statement
   // the attempt would have added to the pool.
   const deadline = renderDeadlineAt()
-  if ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now())) {
+  if ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now())) {
     return suburbMemo.get(key) ?? []
   }
   try {
@@ -704,6 +737,7 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
     }
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
+    noteCitySaturation(city.name, Date.now())
     console.error('city suburbs skipped, database saturated', city.name, err instanceof Error ? err.message : err)
     return suburbMemo.get(key) ?? []
   }
@@ -795,9 +829,11 @@ export function runWithTotalsScanBudget<T>(statementTimeoutMs: number, fn: () =>
  * marker that tells a warm fill from a render fill: the render-path
  * saturation cooldown (FILL_SATURATION_COOLDOWN_MS) never suppresses
  * the warm — refilling the cache the renders serve is its whole job,
- * at its own longer budget — and a warm failure never starts a
- * render cooldown, because the warm's failure is the warm's own
- * signal, reported by the warm itself.
+ * at its own longer budget — and a warm failure never starts the
+ * totals read's own cooldown, so the warm can never suppress itself.
+ * A warm failure DOES mark the city (noteCitySaturation): renders
+ * then serve their fail-safes for the window instead of starting
+ * second scans alongside the warm's retries.
  */
 export function inTotalsWarmContext(): boolean {
   return totalsScanBudget.getStore() !== undefined
@@ -942,15 +978,17 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
   const today = cityToday(city)
   const key = `${city.name}|${today}`
   const cooldownKey = `totals|${key}`
-  // A render inside the post-saturation cooldown, or past the render
-  // deadline, serves the fail-safe below without starting another
-  // fill. The finalize warm is exempt (inTotalsWarmContext): it is
-  // the designated filler, running at its own budget, and its
-  // failures are its own signal — it neither is suppressed by a
-  // render cooldown nor starts one.
+  // A render inside the post-saturation cooldown (this read's own,
+  // or the city mark any fill's saturation failure sets), or past
+  // the render deadline, serves the fail-safe below without
+  // starting another fill. The finalize warm is exempt
+  // (inTotalsWarmContext): it is the designated filler, running at
+  // its own budget — no cooldown ever suppresses it, and its
+  // failures never start this read's own cooldown, though they do
+  // mark the city for renders (see the catch below).
   const warm = inTotalsWarmContext()
   const deadline = renderDeadlineAt()
-  if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()))) {
+  if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now()))) {
     return suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
   }
   try {
@@ -963,6 +1001,12 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
       console.error('city suburb totals skipped, scan truncated', city.name)
     } else if (isDbSaturation(err)) {
       if (!warm) noteFillSaturation(cooldownKey, Date.now())
+      // Every saturation failure marks the city, the warm's included:
+      // renders then serve their fail-safes for the window instead of
+      // starting second scans alongside the warm's own work. The mark
+      // never gates the warm itself (the gate above is !warm), so the
+      // designated filler is never suppressed by its own signal.
+      noteCitySaturation(city.name, Date.now())
       console.error('city suburb totals skipped, database saturated', city.name, err instanceof Error ? err.message : err)
     } else {
       throw err

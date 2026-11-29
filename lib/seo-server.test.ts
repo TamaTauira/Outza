@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteFillSaturation, presentLocalListings, renderDeadlineAt, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { cityCoolingDown, clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, slugify } from './seo'
@@ -813,6 +813,28 @@ test('a success clears the saturation cooldown; a new failure restarts it', () =
   clearFillCooldown(key)
 })
 
+test('a saturation failure in any fill marks the whole city, and only expiry clears the mark', () => {
+  // Saturation is a database condition, not a read condition: when
+  // one fill for a city observes it, every other render-path fill
+  // for that city must refuse to start for the window — the 21:29
+  // cycle on 2026-11-29 had a /sydney/events render start a second
+  // full Sydney scan while the warm's own scan was failing, because
+  // the only cooldowns were per-read and per-process-fresh. A
+  // success under some other read's key must not clear the mark:
+  // one read answering proves nothing about the statements another
+  // abandoned, so the mark simply expires with the window.
+  const city = 'Testville'
+  const t0 = 1_700_000_000_000
+  assert.equal(cityCoolingDown(city, t0), false, 'no mark before any failure')
+  noteCitySaturation(city, t0)
+  assert.equal(cityCoolingDown(city, t0), true)
+  assert.equal(cityCoolingDown(city, t0 + FILL_SATURATION_COOLDOWN_MS - 1), true, 'the city mark lasts the full window')
+  clearFillCooldown('totals|Testville|2026-11-29')
+  assert.equal(cityCoolingDown(city, t0 + 1), true, 'clearing a per-read key does not clear the city mark')
+  assert.equal(cityCoolingDown(city, t0 + FILL_SATURATION_COOLDOWN_MS), false, 'the city mark expires with the window')
+  assert.equal(cityCoolingDown('Otherville', t0), false, 'the mark is per city')
+})
+
 test('the suburb reads serve their last-good answer inside the saturation cooldown instead of refilling', () => {
   // Pin the wiring at source level: both render wrappers consult
   // the cooldown before filling and start it on a saturation
@@ -825,13 +847,17 @@ test('the suburb reads serve their last-good answer inside the saturation cooldo
   assert.notEqual(start, -1, 'seo-server.ts: citySuburbs is where this test expects it')
   const region = src.slice(start, src.indexOf('export type SuburbGuideTotal', start))
   assert.match(region, /fillCoolingDown\(cooldownKey/, 'citySuburbs checks the cooldown before filling')
+  assert.match(region, /cityCoolingDown\(city\.name/, 'citySuburbs also checks the city mark before filling: saturation observed by any fill suppresses this one')
   assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated suburbs fill starts the cooldown')
+  assert.match(region, /noteCitySaturation\(city\.name/, 'a saturated suburbs fill marks the city for the other reads')
   const tStart = src.indexOf('export const citySuburbTotals')
   assert.notEqual(tStart, -1, 'seo-server.ts: citySuburbTotals is where this test expects it')
   const tRegion = src.slice(tStart, src.indexOf('export function eventImageUrl', tStart))
   assert.match(tRegion, /const warm = inTotalsWarmContext\(\)/, 'the totals read distinguishes the warm from a render')
   assert.match(tRegion, /if \(!warm && \(\(deadline !== null/, 'the cooldown and the deadline never suppress the warm')
-  assert.match(tRegion, /if \(!warm\) noteFillSaturation\(cooldownKey/, 'a warm failure never starts a render cooldown')
+  assert.match(tRegion, /cityCoolingDown\(city\.name/, 'a render totals read also checks the city mark before filling')
+  assert.match(tRegion, /if \(!warm\) noteFillSaturation\(cooldownKey/, 'a warm failure never starts the totals read’s own cooldown')
+  assert.match(tRegion, /noteCitySaturation\(city\.name/, 'any saturated totals fill — the warm’s included — marks the city for renders')
 })
 
 test('the render deadline is set by runWithRenderDeadline, nests to the earlier deadline, and is restored after', async () => {
@@ -868,7 +894,8 @@ test('the landing gather runs under a deadline and the landing read under the re
   assert.match(region, /const deadlineAt = Math\.min\(Date\.now\(\) \+ LANDING_EVENTS_DEADLINE_MS/, 'the gather deadline is its own budget or the enclosing render deadline, whichever is first')
   assert.match(region, /\), deadlineAt\)/, 'the scan is issued under that deadline')
   assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated gather starts the city’s cooldown')
-  assert.match(region, /if \(fillCoolingDown\(cooldownKey, Date\.now\(\)\)\) return degradedLandingResult\(from, to\)/, 'a cooling city’s gather serves the degraded result without walking')
+  assert.match(region, /if \(fillCoolingDown\(cooldownKey, Date\.now\(\)\) \|\| cityCoolingDown\(city\.name, Date\.now\(\)\)\) return degradedLandingResult\(from, to\)/, 'a cooling city’s gather serves the degraded result without walking')
+  assert.match(region, /noteCitySaturation\(city\.name/, 'a saturated gather marks the city for the other reads')
   assert.doesNotMatch(region, /clearFillCooldown\(cooldownKey\)/, 'a landing success does not clear the shared per-city cooldown: gathers of different sizes share the key, so one success proves nothing about the gather that failed')
   const localStart = src.indexOf('export async function landingLocal')
   assert.notEqual(localStart, -1, 'seo-server.ts: landingLocal is where this test expects it')
