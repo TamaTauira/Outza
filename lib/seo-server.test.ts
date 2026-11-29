@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url'
 import { cityCoolingDown, clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
-import { isLandingSuburb, slugify } from './seo'
+import { isLandingSuburb, namesAnotherTown, slugify } from './seo'
 
 const sydney = cityDef('Sydney')
+const hobart = cityDef('Hobart')
 
 test('scanInChunks walks the whole set in board-sized chunks', async () => {
   const all = Array.from({ length: 650 }, (_, i) => i)
@@ -454,6 +455,40 @@ test('suburb guide totals are the totals the suburb pages print: shaped events p
     'the nav total for a suburb equals the total its page prints',
   )
   assert.deepEqual(totals.map((t) => t.slug), ['newtown', 'enmore'], 'equal counts keep scan order (Newtown’s rows came first)')
+})
+
+test('another-town names: Hobart pages drop other Tasmanian towns, not Hobart venues (E2E-28)', () => {
+  assert.equal(namesAnotherTown('Hobart', { suburb: 'Devonport' }), true)
+  assert.equal(namesAnotherTown('Hobart', { suburb: 'Invermay' }), true, 'a Launceston suburb is not a Hobart suburb')
+  assert.equal(namesAnotherTown('Hobart', { suburb: 'Huonville' }), true, 'the Huon Valley is not Hobart')
+  assert.equal(namesAnotherTown('Hobart', { venueAddress: '1 Main St, Geeveston TAS 7116' }), true)
+  assert.equal(namesAnotherTown('Hobart', { venueAddress: 'Salamanca Place, Hobart TAS 7000' }), false)
+  assert.equal(namesAnotherTown('Hobart', { suburb: 'Sandy Bay' }), false)
+  assert.equal(namesAnotherTown('Hobart', { venueName: 'Franklin', suburb: 'Hobart' }), false, 'a Hobart venue named Franklin is not the Huon town')
+  assert.equal(namesAnotherTown('Hobart', { suburb: 'Kingston' }), false, 'Greater Hobart suburbs stay')
+  assert.equal(namesAnotherTown('Sydney', { suburb: 'Devonport' }), false, 'the guard only exists for Hobart')
+})
+
+test('suburb guide totals drop a local listing from another Tasmanian town (E2E-28)', () => {
+  const totals = suburbGuideTotalsFromRows([], [
+    loc({ id: 'h1', title: 'Sandy Bay Market', suburb: 'Sandy Bay', address: '1 Beach Rd, Sandy Bay TAS 7005' }),
+    loc({ id: 'h2', title: 'Harvest Market', suburb: 'Invermay', address: '2 Invermay Rd, Invermay TAS 7248' }),
+    loc({ id: 'h3', title: 'Huon Valley Market', suburb: 'Huonville', address: '1 Main St, Huonville TAS 7109' }),
+  ], hobart, 1)
+  assert.deepEqual(totals.map((t) => t.slug), ['sandy-bay'], 'only the Hobart suburb prints a total')
+})
+
+test('the guide model rows take the other-town drop, like the landing shaping core (E2E-28)', () => {
+  // queryGuideRows reads the database, so its drops cannot be unit-run;
+  // the repo has no CI type-check either. Pin the wiring at source level,
+  // the same treatment as the GuideLanding caller set above: if the guide
+  // model ever loses the drop, its suburb directory links towns the
+  // landing lists refuse to show, and this fails.
+  const src = readFileSync(join(fileURLToPath(new URL('../', import.meta.url)), 'lib/seo-server.ts'), 'utf8')
+  const start = src.indexOf('async function queryGuideRows')
+  const body = src.slice(start, src.indexOf('export const GUIDE_CACHE_BYTES', start))
+  assert.match(body, /namesAnotherTown\(city\.name, raw\)/, 'event rows drop other-town rows')
+  assert.match(body, /namesAnotherTown\(city\.name, \{ suburb: l\.suburb, venueAddress: l\.address \}\)/, 'local rows drop other-town rows')
 })
 
 const lr = (over: Record<string, unknown> = {}): LocalRow => ({
