@@ -166,11 +166,16 @@ test('list row times read as one tight unit: no gap between the minutes and the 
 test('the plan picker flips upward when the bottom of the screen is close', () => {
   // The picker used to open downward unconditionally and ran off the
   // viewport edge from a bottom row, leaving its create form unreachable.
-  // It now measures the trigger and the panel and can hang the panel
-  // above the trigger instead.
+  // It now measures the room on both sides of the trigger and hangs the
+  // panel above it when below does not fit but above does, capping the
+  // height at the room in the chosen direction (reserving the bottom
+  // nav's body padding) and containing overscroll so an internally
+  // scrolling panel never chains into a page scroll that dismisses it.
   const plan = readFileSync(new URL('../components/add-to-plan.tsx', import.meta.url), 'utf8')
   assert.match(plan, /bottom-12/)
   assert.match(plan, /top-12/)
-  assert.match(plan, /scrollHeight/)
-  assert.match(plan, /getBoundingClientRect/)
+  assert.match(plan, /natural > availBelow && availAbove > availBelow/)
+  assert.match(plan, /paddingBottom/)
+  assert.match(plan, /maxHeight: capH/)
+  assert.match(plan, /overscrollBehavior: 'contain'/)
 })

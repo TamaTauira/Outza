@@ -74,9 +74,12 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
   // grows — measure the room on both sides of the trigger: flip upward
   // when below does not fit but above does, and cap the height at the room
   // in the chosen direction so the panel scrolls internally rather than
-  // clipping. The bottom reserve is the body padding the fixed bottom nav
-  // already claims, so the panel never slides under that bar; the top
-  // reserve is the sticky header bar.
+  // clipping. The visible region is the viewport minus the reserves (the
+  // body padding the fixed bottom nav already claims; the sticky header
+  // bar), narrowed further by any ancestor that clips — the event peek's
+  // dialog clips its panel at the dialog edge, not the viewport edge. The
+  // board row and the Local shell lift their own clipping while the
+  // picker is open (see globals.css), so they read as visible here.
   useLayoutEffect(() => {
     if (!open || !icon) return
     const place = () => {
@@ -86,17 +89,28 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
       const wr = wrap.getBoundingClientRect()
       const natural = panel.scrollHeight
       const bottomReserve = parseFloat(getComputedStyle(document.body).paddingBottom) || 0
-      const header = document.querySelector('.vp-header-bar')
-      const topReserve = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0
+      const header = document.querySelector('.vp-header-bar, header')
       const margin = 8
-      // The panel hangs 48px (top-12 / bottom-12) off the 34px trigger's
-      // wrap, so its far edge sits 14px past the trigger on either side.
-      const availBelow = window.innerHeight - bottomReserve - margin - (wr.bottom + 14)
-      const availAbove = wr.top - 14 - topReserve - margin
+      let clipTop = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0
+      let clipBottom = window.innerHeight - bottomReserve
+      for (let el = wrap.parentElement; el && el !== document.body; el = el.parentElement) {
+        const overflowY = getComputedStyle(el).overflowY
+        if (overflowY === 'hidden' || overflowY === 'clip' || overflowY === 'auto' || overflowY === 'scroll') {
+          const r = el.getBoundingClientRect()
+          clipTop = Math.max(clipTop, r.top)
+          clipBottom = Math.min(clipBottom, r.bottom)
+        }
+      }
+      // The panel hangs 48px (top-12 / bottom-12) off the wrap, so its far
+      // edge sits 48px minus the wrap's own height past the trigger — 14px
+      // for the board row's 34px button, 4px for the 44px button elsewhere.
+      const hang = 48 - wr.height
+      const availBelow = clipBottom - margin - (wr.bottom + hang)
+      const availAbove = wr.top - hang - clipTop - margin
       const up = natural > availBelow && availAbove > availBelow
       setFlipUp(up)
       const room = up ? availAbove : availBelow
-      setCapH(natural > room ? Math.max(120, Math.floor(room)) : undefined)
+      setCapH(natural > room ? Math.max(0, Math.floor(room)) : undefined)
     }
     place()
     window.addEventListener('resize', place)
@@ -148,7 +162,7 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
         </button>
       )}
       {open && (
-        <div ref={panelRef} style={icon && capH ? { maxHeight: capH, overflowY: 'auto' } : undefined} className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? cn('absolute right-0 z-30 w-72', flipUp ? 'bottom-12' : 'top-12') : 'mt-3 bg-muted/40')}>
+        <div ref={panelRef} style={icon ? { overscrollBehavior: 'contain', ...(capH ? { maxHeight: capH, overflowY: 'auto' as const } : {}) } : undefined} className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? cn('absolute right-0 z-30 w-72', flipUp ? 'bottom-12' : 'top-12') : 'mt-3 bg-muted/40')}>
           <p className="text-sm text-muted-foreground">Shortlist it with friends. They open your link and vote. No friend list required.</p>
           {plans.map((plan) => (
             <button key={plan.token} type="button" disabled={busy} onClick={() => addTo(plan.token)} className={cn('w-full text-left rounded-md bg-card px-3 py-2 text-sm hover:bg-background', busy && 'opacity-60')}>
