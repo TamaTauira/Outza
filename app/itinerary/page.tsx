@@ -83,6 +83,7 @@ function downloadIcs(list: ItineraryItem[], name: string) {
   a.download = ITINERARY_ICS_FILENAME
   a.click()
   URL.revokeObjectURL(url)
+  toast.success('Calendar file downloaded')
 }
 
 /** Travel estimate between two consecutive stops on the same day. */
