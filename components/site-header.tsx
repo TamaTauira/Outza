@@ -204,7 +204,16 @@ function MarketingHeader({ accountHref }: { accountHref: string }) {
             <Link href={isPromoter ? '/promoter' : accountHref} className="whitespace-nowrap font-semibold text-foreground">{isPromoter ? 'Dashboard' : 'Promoter tools'}</Link>
             <button type="button" onClick={() => { void signOutAndRedirect('/promoters') }} className="inline-flex min-h-11 items-center whitespace-nowrap font-medium text-muted-foreground hover:text-foreground">Sign out</button>
           </>
-        ) : status === 'loading' ? null : (
+        ) : status === 'loading' ? (
+          // Hold the account slot while the session resolves, as the app
+          // header does (PRO-17). Without this the marketing header paints
+          // with no account area at all until /api/auth/session returns,
+          // then the sign-in links or the dashboard links pop in. The
+          // block approximates the Create free account button's footprint; the
+          // signed-in links that can replace it are wider, as they already
+          // were when they appeared from nothing.
+          <span className="block h-9 w-32 shrink-0 rounded-md bg-muted" aria-hidden="true" />
+        ) : (
           <>
             <Link href="/login?next=/promoter" className="inline-flex min-h-11 items-center whitespace-nowrap font-medium text-muted-foreground hover:text-foreground">{COPY.signIn}</Link>
             <Button asChild size="sm"><Link href={accountHref}><span className="sm:hidden">Join</span><span className="hidden sm:inline">Create free account</span></Link></Button>
