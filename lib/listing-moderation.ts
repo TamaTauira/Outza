@@ -75,8 +75,13 @@ export function statusFromTitle(title: string): 'CANCELLED' | 'POSTPONED' | 'SOL
 }
 
 export function listingModeration(title: string, description?: string | null): { hidden: boolean; moderationStatus: 'review' | 'hidden' | 'approved' } {
-  if (needsModeration(title, description) || isRally(title, description) || profaneTitle(title)) return { hidden: true, moderationStatus: 'review' }
-  if (junkTitle(title) || junkDescription(description) || OFF_BOARD.test(title) || nonPublicListing(title, description)) return { hidden: true, moderationStatus: 'hidden' }
+  // The E2E-12 screens (profanity, non-public) hold for a human rather
+  // than hiding outright: they are heuristics over organiser prose, and
+  // a heuristic must not permanently bury a legitimate public listing
+  // (a public fete whose description mentions residents-only parking is
+  // the standing example). Held is still off the board until approved.
+  if (needsModeration(title, description) || isRally(title, description) || profaneTitle(title) || nonPublicListing(title, description)) return { hidden: true, moderationStatus: 'review' }
+  if (junkTitle(title) || junkDescription(description) || OFF_BOARD.test(title)) return { hidden: true, moderationStatus: 'hidden' }
   return { hidden: false, moderationStatus: 'approved' }
 }
 
