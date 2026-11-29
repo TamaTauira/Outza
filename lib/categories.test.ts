@@ -19,7 +19,7 @@ test('an online event presents the Online label, not its physical venue', () => 
   const shown = presentListing({ ...base, isOnline: true })
   assert.equal(shown.venueName, 'Online')
   assert.equal(shown.venueAddress, null)
-  assert.equal(shown.suburb, null, 'an online listing is not in the venue's suburb')
+  assert.equal(shown.suburb, null, 'an online listing carries no suburb')
   const pinned = presentListing({ ...base, isOnline: true, latitude: -31.9505, longitude: 115.8605 })
   assert.equal(pinned.latitude, null, 'an online listing carries no map pin')
   assert.equal(pinned.longitude, null)
