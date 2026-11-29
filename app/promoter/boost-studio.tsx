@@ -324,7 +324,7 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
         </button>}
       </section>
       <AlertDialog open={refundId !== null} onOpenChange={(open) => { if (!open) setRefundId(null) }}>
-        <AlertDialogContent>
+        <AlertDialogContent aria-describedby={undefined}>
           <AlertDialogHeader>
             <AlertDialogTitle>Refund this unshown boost to the card that paid?</AlertDialogTitle>
           </AlertDialogHeader>
