@@ -14,6 +14,14 @@ export type StoredDigestItem = {
   status: string
   summary: string
   payload: Record<string, unknown> | null
+  kind?: string
+  targetType?: string
+  targetId?: string
+}
+
+/** Where an applied email decision lands: the Operations queue, with that item marked as decided. */
+export function digestDecidedPath(itemId: string): string {
+  return `/admin/ops?decided=${encodeURIComponent(itemId)}`
 }
 
 export interface DigestStore {

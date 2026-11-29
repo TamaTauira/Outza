@@ -31,7 +31,9 @@ export function OpsAdminClient() {
 
   useEffect(() => {
     let cancel = false
-    fetch('/api/admin/ops').then(async (res) => {
+    const decided = new URLSearchParams(window.location.search).get('decided')
+    const url = decided ? `/api/admin/ops?decided=${encodeURIComponent(decided)}` : '/api/admin/ops'
+    fetch(url).then(async (res) => {
       const json = await res.json().catch(() => null)
       if (!res.ok) throw new Error(json?.error ?? 'Could not load')
       return json as OpsPageData
@@ -83,6 +85,59 @@ export function OpsAdminClient() {
         <Stat label="Waiting on you" value={data.openDigest} />
         <Stat label="Bots handled" value={data.handledWeek} note="Last 7 days" />
         <Stat label="Undone" value={data.undone} note="All time" />
+      </section>
+
+      <section className="mt-12">
+        <h2 className="font-display text-xl tracking-tight">Waiting on you</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Oldest first. Deciding here does exactly what the email buttons do, and the item leaves the list.
+          {data.openDigest > data.queue.length ? ` Showing the oldest ${data.queue.length} of ${data.openDigest.toLocaleString('en-AU')}.` : ''}
+        </p>
+        {data.decidedItem && data.decidedItem.status !== 'OPEN' ? (
+          <Surface tone="muted" className="mt-4">
+            <p className="text-sm font-semibold">
+              {data.decidedItem.status === 'APPROVED' ? '✓ Approved' : '✕ Declined'}
+            </p>
+            <p className="mt-1 whitespace-pre-wrap text-sm leading-snug">{data.decidedItem.summary}</p>
+            {data.decidedItem.resolvedAt ? (
+              <p className="mt-1 text-xs text-muted-foreground tabular-nums">Decided {when(data.decidedItem.resolvedAt)} AEDT · undo it from Recent decisions below</p>
+            ) : null}
+          </Surface>
+        ) : null}
+        {data.queue.length === 0 ? (
+          <Surface tone="muted" className="mt-4">
+            <p className="text-sm text-muted-foreground">Nothing is waiting. The next Monday email only goes out when something is left for you.</p>
+          </Surface>
+        ) : (
+          <ul className="mt-4 divide-y divide-border">
+            {data.queue.map((item) => (
+              <li key={item.id} className="py-4">
+                <p className="whitespace-pre-wrap text-sm leading-snug">{item.summary}</p>
+                <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {item.kind.replace(/_/g, ' ').toLowerCase()} · queued {when(item.createdAt)} AEDT · {Math.round(item.confidence * 100)}% sure
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    disabled={busy === item.id}
+                    onClick={() => post({ action: 'decide', id: item.id, decision: 'approve' }, item.id)}
+                    className="inline-flex h-11 items-center rounded-full bg-foreground px-5 text-sm font-semibold text-background disabled:opacity-50"
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy === item.id}
+                    onClick={() => post({ action: 'decide', id: item.id, decision: 'decline' }, item.id)}
+                    className="inline-flex h-11 items-center rounded-full border border-border px-5 text-sm font-semibold disabled:opacity-50"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="mt-12">

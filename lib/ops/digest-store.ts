@@ -17,7 +17,7 @@ export function prismaDigestStore(): DigestStore {
     async findItem(id: string): Promise<StoredDigestItem | null> {
       const row = await prisma.opsDigestItem.findUnique({ where: { id } })
       if (!row) return null
-      return { id: row.id, status: row.status, summary: row.summary, payload: payloadOf(row.payload) }
+      return { id: row.id, status: row.status, summary: row.summary, payload: payloadOf(row.payload), kind: row.kind, targetType: row.targetType, targetId: row.targetId }
     },
     async claimToken(id: string, at: Date): Promise<boolean> {
       const result = await prisma.opsDigestToken.updateMany({ where: { id, usedAt: null }, data: { usedAt: at } })

@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db'
 import { ensureOpsTables } from '@/lib/ops/ensure'
 import { loadRuleConfig } from '@/lib/ops/decide'
+import { describeDigestItems } from '@/lib/ops/describe'
 import { RULE_KEYS, type Thresholds } from '@/lib/ops/types'
 import { undoAllowed } from '@/lib/ops/undo'
 
@@ -30,31 +31,59 @@ export type OpsDecisionRow = {
   undoable: boolean
 }
 
+export type OpsQueueItem = {
+  id: string
+  kind: string
+  summary: string
+  confidence: number
+  createdAt: string
+  status: string
+  resolvedAt: string | null
+}
+
 export type OpsPageData = {
   openDigest: number
   handledWeek: number
   undone: number
   byKind: { kind: string; count: number }[]
   decisions: OpsDecisionRow[]
+  queue: OpsQueueItem[]
+  decidedItem: OpsQueueItem | null
   rules: { key: string; label: string; enabled: boolean }[]
   thresholds: Thresholds
 }
 
-export async function loadOpsPage(now = new Date()): Promise<OpsPageData> {
+const QUEUE_SHOWN = 50
+
+export async function loadOpsPage(now = new Date(), decidedId?: string | null): Promise<OpsPageData> {
   await ensureOpsTables()
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-  const [openDigest, handledWeek, undone, grouped, decisions, config] = await Promise.all([
+  const [openDigest, handledWeek, undone, grouped, decisions, config, queueRows, decidedRow] = await Promise.all([
     prisma.opsDigestItem.count({ where: { status: 'OPEN' } }),
     prisma.opsDecision.count({ where: { createdAt: { gte: weekAgo }, undoneAt: null, actor: { in: ['bot:rules', 'bot:ai'] }, action: { notIn: ['digest', 'geocode-failed', 'safety-email'] } } }),
     prisma.opsDecision.count({ where: { undoneAt: { not: null } } }),
     prisma.opsDecision.groupBy({ by: ['kind'], _count: { _all: true }, where: { undoneAt: null, action: { not: 'undo' } } }),
     prisma.opsDecision.findMany({ orderBy: { createdAt: 'desc' }, take: 50 }),
     loadRuleConfig(),
+    prisma.opsDigestItem.findMany({ where: { status: 'OPEN' }, orderBy: { createdAt: 'asc' }, take: QUEUE_SHOWN }),
+    decidedId ? prisma.opsDigestItem.findUnique({ where: { id: decidedId } }) : Promise.resolve(null),
   ])
+  const described = await describeDigestItems([...queueRows, ...(decidedRow ? [decidedRow] : [])])
+  const queueItem = (row: (typeof queueRows)[number]): OpsQueueItem => ({
+    id: row.id,
+    kind: row.kind,
+    summary: described.get(row.id) ?? row.summary,
+    confidence: row.confidence,
+    createdAt: row.createdAt.toISOString(),
+    status: row.status,
+    resolvedAt: row.resolvedAt?.toISOString() ?? null,
+  })
   return {
     openDigest,
     handledWeek,
     undone,
+    queue: queueRows.map(queueItem),
+    decidedItem: decidedRow ? queueItem(decidedRow) : null,
     byKind: grouped.map((row) => ({ kind: row.kind, count: row._count._all })).sort((a, b) => b.count - a.count),
     decisions: decisions.map((row) => ({
       id: row.id,

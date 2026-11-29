@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/db'
 import { sendEmail, emailSendingEnabled, OWNER_EMAIL } from '@/lib/email'
 import { digestEmail } from '@/lib/ops/digest-mail'
+import { describeDigestItems } from '@/lib/ops/describe'
 import { majorDependencyTitles } from '@/lib/ops/deps'
 import { ensureOpsTables } from '@/lib/ops/ensure'
 import { digestTokenSecretConfigured, newDigestToken, tokenHash } from '@/lib/ops/tokens'
@@ -27,6 +28,7 @@ export async function runWeeklyDigest(now = new Date()) {
     take: SHOWN,
   })
   const home = siteUrl()
+  const described = await describeDigestItems(items)
   const links = []
   for (const item of items) {
     const approve = newDigestToken(item.id, 'approve', now.getTime())
@@ -38,7 +40,7 @@ export async function runWeeklyDigest(now = new Date()) {
       ],
     })
     links.push({
-      summary: item.summary,
+      summary: described.get(item.id) ?? item.summary,
       approveUrl: `${home}/api/ops/digest?token=${encodeURIComponent(approve.token)}`,
       declineUrl: `${home}/api/ops/digest?token=${encodeURIComponent(decline.token)}`,
     })
