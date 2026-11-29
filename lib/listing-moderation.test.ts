@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fakePublicUrl, isRally, junkTitle, listingModeration, statusFromTitle } from './listing-moderation'
+import { fakePublicUrl, isRally, junkTitle, listingModeration, statusFromTitle, stripScrapePrefix } from './listing-moderation'
 
 test('junk titles are hidden and a real title is not', () => {
   assert.equal(junkTitle('test test test'), true)
@@ -34,6 +34,26 @@ test('training and networking titles stay off the public board on the next inges
   assert.equal(listingModeration('BNI CBD breakfast', 'A long enough networking breakfast for the room.').hidden, true)
   assert.equal(listingModeration('Regus 1-day training', 'A full day course with a workbook and lunch included.').hidden, true)
   assert.equal(listingModeration('Jazz at the Enmore', 'Doors at 7. A full band, two sets, and the bar stays open after.').hidden, false)
+})
+
+test('a profane title waits for review and a near-miss artist name does not (E2E-12)', () => {
+  assert.equal(listingModeration("Don't Fk With Disco", 'A night of disco edits, classics and mirror balls.').moderationStatus, 'review')
+  assert.equal(listingModeration('FKJ — Live', 'French Kiwi Juice on tour with a full band and strings.').moderationStatus, 'approved')
+})
+
+test('residents-only listings and trade forms stay off the public board (E2E-12)', () => {
+  assert.equal(listingModeration('Rooftop Cinema Night', 'Residents only. Bring your fob for lift access to level 12.').hidden, true)
+  assert.equal(listingModeration('Vendor Registration — Summer Markets', 'Apply for a stall at the summer markets series.').hidden, true)
+  assert.equal(listingModeration('Stallholder Application Form', 'Applications close Friday for the December market.').hidden, true)
+  assert.equal(listingModeration('Private Party Bookings', 'Book the whole venue for your private party night.').hidden, true)
+  assert.equal(listingModeration('Riverside Christmas Market', 'Stallholder applications are open for our December market weekend.').hidden, false)
+})
+
+test('a scraped copy prefix is not part of the title (E2E-12)', () => {
+  assert.equal(stripScrapePrefix('Copy of Sunset Cinema'), 'Sunset Cinema')
+  assert.equal(stripScrapePrefix('Copy of Copy of Sunset Cinema'), 'Sunset Cinema')
+  assert.equal(stripScrapePrefix('Sunset Cinema'), 'Sunset Cinema')
+  assert.equal(stripScrapePrefix('Copycat Killer — Live'), 'Copycat Killer — Live')
 })
 
 test('example and picsum hosts are not public listing links', () => {
