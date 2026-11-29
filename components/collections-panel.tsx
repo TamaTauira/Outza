@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from 'react'
 import { FolderPlus, Link2, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Surface } from '@/components/ui/surface'
 import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { COPY } from '@/lib/copy'
@@ -55,6 +56,7 @@ export function CollectionsPanel() {
   const [editing, setEditing] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [hideShared, setHideShared] = useState(false)
+  const [deleting, setDeleting] = useState<Collection | null>(null)
   const sharedToken = useSyncExternalStore(
     () => () => {},
     () => new URLSearchParams(window.location.search).get('collection') ?? '',
@@ -63,10 +65,28 @@ export function CollectionsPanel() {
   const incoming = hideShared || !sharedToken ? null : decodeCollectionLink(sharedToken)
 
   const make = () => {
+    // An empty name used to do nothing at all — no collection, no message
+    // (E2E-39). Say so, and keep the form as it is.
+    if (!draft.trim()) {
+      toast.error('Give the collection a name first')
+      return
+    }
     const created = create(draft)
     if (!created) return
     setDraft('')
     toast.success(`Collection “${created.name}” is ready`)
+  }
+
+  const renameTo = (collection: Collection) => {
+    const trimmed = name.trim()
+    if (!trimmed) {
+      toast.error('Give the collection a name first')
+      return
+    }
+    rename(collection.id, name)
+    setEditing(null)
+    // The rename itself used to confirm nothing (E2E-50).
+    if (trimmed !== collection.name) toast.success(`Collection renamed to “${trimmed}”`)
   }
 
   const share = async (collection: Collection) => {
@@ -149,7 +169,7 @@ export function CollectionsPanel() {
                   )}
                 </div>
                 {editing === collection.id ? (
-                  <form className="mt-3 flex gap-2" onSubmit={(event) => { event.preventDefault(); rename(collection.id, name); setEditing(null) }}>
+                  <form className="mt-3 flex gap-2" onSubmit={(event) => { event.preventDefault(); renameTo(collection) }}>
                     <label className="sr-only" htmlFor={`rename-${collection.id}`}>Rename {collection.name}</label>
                     <input id={`rename-${collection.id}`} value={name} onChange={(event) => setName(event.target.value)} maxLength={80} className="h-control min-w-0 flex-1 rounded-control border border-border bg-background px-3 text-base" />
                     <Button type="submit" size="md">Save</Button>
@@ -180,13 +200,26 @@ export function CollectionsPanel() {
                   <Button type="button" size="md" variant="outline" onClick={() => { setEditing(collection.id); setName(collection.name) }}><Pencil className="h-4 w-4" aria-hidden /> Rename</Button>
                   <Button type="button" size="md" variant="outline" onClick={() => { void share(collection) }}><Link2 className="h-4 w-4" aria-hidden /> Share</Button>
                   <Button type="button" size="md" disabled={!collection.events.length} onClick={() => addAll(collection)}>{COPY.addToItinerary}</Button>
-                  <Button type="button" size="md" variant="ghost" onClick={() => remove(collection.id)}><Trash2 className="h-4 w-4" aria-hidden /> Delete</Button>
+                  <Button type="button" size="md" variant="ghost" onClick={() => setDeleting(collection)}><Trash2 className="h-4 w-4" aria-hidden /> Delete</Button>
                 </div>
               </Surface>
             )
           })}
         </div>
       )}
+
+      <AlertDialog open={!!deleting} onOpenChange={(open) => { if (!open) setDeleting(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{deleting?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>The events stay in your saved list. Only the collection goes.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (deleting) remove(deleting.id); setDeleting(null) }}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   )
 }
