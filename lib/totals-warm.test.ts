@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CITIES } from './cities'
 import { warmTotalsCities } from './refresh'
-import { TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
+import { REFRESH_CHUNKS, TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
+import { CRON_EVERY_MS } from './ops/watchdog'
 
 test('the totals warm budgets fit their own invocation, with nothing else drawing on them', () => {
   assert.ok(TOTALS_WARM_CITY_BUDGET_MS <= TOTALS_WARM_BUDGET_MS, 'a city can never be offered more than the whole warm')
@@ -122,4 +123,16 @@ test('the warm can never reject: its whole body, dynamic import included, sits i
   assert.ok(warm.indexOf('} catch (err) {') > importAt, 'the catch closes around the import and the walk')
   assert.ok(warm.includes("console.error('[refresh] suburb totals warm failed'"), 'a caught failure is logged, not swallowed silently')
   assert.equal(warm.includes('throw'), false, 'the warm never rethrows: it returns normally on every path')
+})
+
+test('every refresh chunk has a watchdog heartbeat entry, so a silent chunk raises a fault', () => {
+  // The cron route writes a `refresh-<chunk id>` heartbeat for every
+  // chunk, but the watchdog only alerts on names listed in
+  // CRON_EVERY_MS. The totals-warm chunk shipped without an entry, so
+  // it could have gone quiet forever and never raised a fault. Pin the
+  // whole table against the chunk list so the two cannot drift apart
+  // again when the next chunk is added.
+  for (const chunk of REFRESH_CHUNKS) {
+    assert.equal(CRON_EVERY_MS[`refresh-${chunk.id}`], 60 * 60 * 1000, `missing hourly watchdog entry for refresh-${chunk.id}`)
+  }
 })
