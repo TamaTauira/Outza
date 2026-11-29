@@ -11,7 +11,12 @@ if (typeof window !== 'undefined') setWorkerUrl('/maplibre-gl-worker.mjs')
 let pluginPromise: Promise<unknown> | null = null
 
 function loadPlugin() {
-  pluginPromise ??= import('@maplibre/maplibre-gl-leaflet')
+  pluginPromise ??= import('@maplibre/maplibre-gl-leaflet').catch((err) => {
+    // A failed chunk load must not stick: clear the cache so the next
+    // createBasemap call retries the import instead of re-throwing forever.
+    pluginPromise = null
+    throw err
+  })
   return pluginPromise
 }
 
@@ -41,7 +46,8 @@ export async function createBasemap(L: any, dark: boolean) {
 }
 
 /**
- * Call `cb` once the basemap has actually painted. The Leaflet layer never
+ * Call `cb` once the basemap has loaded (style and its initial resources —
+ * individual tiles may still stream in). The Leaflet layer never
  * re-fires the GL map's load as a Leaflet event (checked against
  * @maplibre/maplibre-gl-leaflet 0.1.4: the plugin has no fire('load'); it only
  * listens to the GL load internally to swap attribution), so a caller waiting
