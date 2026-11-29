@@ -62,3 +62,32 @@ test('city-baked kinds pick the city header; other kinds and unknown cities keep
   const unknownHtml = emailDocument({ title: 'The Weekender', rows: '', banner: 'newsletter', bannerCity: 'Alice Springs' })
   assert.match(unknownHtml, /email-headers\/newsletter\.png/)
 })
+
+test('the footer carries the real lockup image, not a text wordmark', () => {
+  const html = emailDocument({ title: 'Your account', rows: '', banner: 'account' })
+  assert.match(html, /<img src="[^"]*\/brand\/vibepeep-lockup-dark@3x\.png" alt="VibePeep" width="108" height="28"/)
+  assert.match(html, /width:108px;height:28px;border:0;margin:0 auto;/)
+  assert.doesNotMatch(html, /background-clip:text/)
+  assert.doesNotMatch(html, /-webkit-text-fill-color/)
+  assert.doesNotMatch(html, />Vibe<span/)
+})
+
+test('with a meta band, the header image rounds its top corners and the band rounds the bottom', () => {
+  const html = emailDocument({
+    title: 'The Daily Drop',
+    rows: '',
+    banner: 'daily-drop',
+    bannerCity: 'Sydney',
+    meta: 'SYDNEY & THE NSW COAST · SUN, 29 NOV',
+  })
+  assert.match(html, /email-headers\/daily-drop-sydney\.png"[^>]*border-radius:12px 12px 0 0;/)
+  assert.match(html, /class="hdr"[^>]*border-radius:12px 12px 0 0;/)
+  assert.match(html, /class="band px"[^>]*border-radius:0 0 12px 12px;/)
+})
+
+test('without a meta band, the header image and its cell round all four corners', () => {
+  const html = emailDocument({ title: 'Your account', rows: '', banner: 'account' })
+  assert.match(html, /email-headers\/account\.png"[^>]*border-radius:12px;/)
+  assert.match(html, /class="hdr"[^>]*border-radius:12px;/)
+  assert.doesNotMatch(html, /class="band px"/)
+})

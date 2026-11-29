@@ -261,6 +261,8 @@ export function emailPasteLink(href: string): string {
  * baked into the one PNG on #141414, so the banner matches its cell in
  * light mode, Apple dark and full inversion.
  * With images blocked, the styled alt sits on the dark cell.
+ * The radius lives on the img itself: a cell's border-radius does not
+ * clip its children in mail clients.
  */
 /** Kinds whose send path knows the reader's city. They bake one header per catalogue city, with the area locator under the title. */
 export const EMAIL_HEADER_CITY_KINDS: readonly string[] = ['newsletter', 'daily-drop', 'big-month', 'matches', 'reminder']
@@ -277,14 +279,15 @@ function catalogueCity(city: string | null | undefined): string | null {
   return Object.keys(CITY_LABELS).find((name) => name.toLowerCase() === wanted) ?? null
 }
 
-export function emailHeader(opts: { kind?: string | null; homeHref: string; city?: string | null }): string {
+export function emailHeader(opts: { kind?: string | null; homeHref: string; city?: string | null; roundedBottom?: boolean }): string {
   const raw = (opts.kind || 'general').replace(/[^a-z0-9-]/gi, '') || 'general'
   const kind = HEADER_HEADLINES[raw] ? raw : 'general'
   const headline = HEADER_HEADLINES[kind] || 'VibePeep'
   const alt = `VibePeep: ${headline}`
   const city = catalogueCity(opts.city)
   const file = city && EMAIL_HEADER_CITY_KINDS.includes(kind) ? `${kind}-${emailHeaderCitySlug(city)}` : kind
-  const inner = `<img src="${emailEscape(emailAssetUrl(`/email-headers/${file}.png`))}" alt="${emailEscape(alt)}" width="${EMAIL_HEADER_W}" height="${EMAIL_HEADER_H}" style="display:block;width:100%;max-width:${EMAIL_HEADER_W}px;height:auto;border:0;outline:none;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:24px;font-weight:700;color:#F7F7F7;-ms-interpolation-mode:bicubic;"/>`
+  const curve = opts.roundedBottom ? `${EMAIL_RADIUS.container}px` : `${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px 0 0`
+  const inner = `<img src="${emailEscape(emailAssetUrl(`/email-headers/${file}.png`))}" alt="${emailEscape(alt)}" width="${EMAIL_HEADER_W}" height="${EMAIL_HEADER_H}" style="display:block;width:100%;max-width:${EMAIL_HEADER_W}px;height:auto;border:0;border-radius:${curve};outline:none;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:24px;font-weight:700;color:#F7F7F7;-ms-interpolation-mode:bicubic;"/>`
   return `<a href="${emailEscape(opts.homeHref)}" style="text-decoration:none;color:#F7F7F7;font-family:${EMAIL_FONT};">${inner}</a>`
 }
 
@@ -482,7 +485,7 @@ function emailFooter(opts: { home: string; manageHref?: string; unsubscribeHref?
   ].filter(Boolean).join('')
   const closing = opts.unsubscribeHref ? `${emailSenderLine()} · ${EMAIL_OPT_OUT_LINE}` : emailSenderLine()
   const inner = `<table ${T} width="100%" style="width:100%;"><tr><td align="center" style="padding:28px 24px 26px;">
-<div style="font-family:${EMAIL_FONT};font-size:17px;line-height:1.2;font-weight:800;letter-spacing:-0.01em;color:#F5F5F7;">Vibe<span style="color:${EMAIL_PINK};background:linear-gradient(90deg,${EMAIL_ORANGE},${EMAIL_PINK});-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;">Peep</span></div>
+<img src="${emailEscape(emailAssetUrl('/brand/vibepeep-lockup-dark@3x.png'))}" alt="VibePeep" width="108" height="28" style="display:block;width:108px;height:28px;border:0;margin:0 auto;outline:none;text-decoration:none;"/>
 <div style="font-family:${EMAIL_FONT};font-size:13px;line-height:1.4;color:#a1a1a6;padding-top:4px;">${emailEscape(BRAND_TAGLINE)}</div>
 ${socialRow()}
 <table ${T} width="100%" style="width:100%;margin:22px 0 0;"><tr><td height="1" bgcolor="#2c2c2e" style="height:1px;background:#2c2c2e;font-size:0;line-height:1px;">&nbsp;</td></tr></table>
@@ -585,11 +588,12 @@ export function emailDocument(opts: {
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;">${emailEscape(opts.preheader)}${'&#8204;&nbsp;'.repeat(24)}</div>`
     : ''
   const meta = opts.meta
-    ? `<tr><td class="band px" bgcolor="#141414" style="background:#141414;padding:4px 28px 20px;"><div class="bandtxt" style="font-family:${EMAIL_FONT};font-size:12px;line-height:1.3;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.82);">${emailEscape(opts.meta)}</div></td></tr>`
+    ? `<tr><td class="band px" bgcolor="#141414" style="background:#141414;border-radius:0 0 ${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px;padding:4px 28px 20px;"><div class="bandtxt" style="font-family:${EMAIL_FONT};font-size:12px;line-height:1.3;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.82);">${emailEscape(opts.meta)}</div></td></tr>`
     : ''
+  const headerRadius = opts.meta ? `${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px 0 0` : `${EMAIL_RADIUS.container}px`
   const header = opts.banner === null
     ? ''
-    : `<tr><td class="hdr" bgcolor="${EMAIL_C.head}" style="background:${EMAIL_C.head};border-radius:${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px 0 0;padding:0;line-height:0;font-size:0;">${emailHeader({ kind: opts.banner ?? 'general', homeHref: home, city: opts.bannerCity })}</td></tr>`
+    : `<tr><td class="hdr" bgcolor="${EMAIL_C.head}" style="background:${EMAIL_C.head};border-radius:${headerRadius};padding:0;line-height:0;font-size:0;">${emailHeader({ kind: opts.banner ?? 'general', homeHref: home, city: opts.bannerCity, roundedBottom: !opts.meta })}</td></tr>`
 
   return `<!DOCTYPE html><html lang="en-AU" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta http-equiv="X-UA-Compatible" content="IE=edge"/>
 <meta name="color-scheme" content="light dark"/><meta name="supported-color-schemes" content="light dark"/><title>${emailEscape(opts.title)}</title>
