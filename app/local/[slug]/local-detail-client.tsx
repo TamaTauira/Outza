@@ -3,14 +3,14 @@
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { BackLink } from '@/components/back-to-events-link'
-import { ArrowLeft, Building2, Bus, ExternalLink, Flag, Map as MapIcon, Repeat, Share2, ShieldCheck, Tag } from 'lucide-react'
-import { toast } from 'sonner'
+import { ArrowLeft, Building2, Bus, ExternalLink, Map as MapIcon, Repeat, Share2, ShieldCheck, Tag } from 'lucide-react'
 import { Navbar } from '@/components/navbar'
 import { EventActionButton, eventActionRowClass } from '@/components/event-action-button'
 import { EventDetails } from '@/components/event-details'
 import { ItineraryButton } from '@/components/itinerary-button'
 import { SaveButton } from '@/components/save-button'
 import { EventReactions } from '@/components/event-reactions'
+import { LocalListingReportControl } from '@/components/local-listing-report'
 import { AddToPlanButton } from '@/components/add-to-plan'
 import { shareEvent } from '@/app/events/[id]/_components/event-extras'
 const VenueMap = dynamic(() => import('@/components/venue-map').then((mod) => mod.VenueMap), { ssr: false })
@@ -47,20 +47,6 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
   const dir = (mode: string) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=${mode}`
   const transit = TRANSIT[l.city]
   const others = l.upcoming.filter((d) => d !== date).slice(0, 8)
-
-  const report = async () => {
-    const reason = window.prompt('What is wrong with this listing? (e.g. private event, wrong address, cancelled, prohibited items)')
-    if (!reason?.trim()) return
-    try {
-      const res = await fetch(`/api/local/${l.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: reason.trim().slice(0, 500) }) })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error ?? 'Could not send report')
-      toast.success('Thanks, our team will review this listing.')
-    } catch (err) {
-      console.error('Report failed:', err)
-      toast.error((err as Error).message)
-    }
-  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -161,9 +147,9 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
               </div>
             )}
 
-            <div className="border-t border-border pt-6 mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="border-t border-border pt-6 mt-6 flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground max-w-2xl">{l.sourceName ? (l.imageUrl ? `This listing was imported from ${l.sourceName}. The picture is the one on that listing.` : `This listing was imported from ${l.sourceName}. That page didn’t include a picture.`) : 'Community listings come from their organisers.'} Details can change, so confirm with the organiser before you go. VibePeep doesn&apos;t sell or guarantee anything at this listing. See our <Link href="/disclaimer" className="underline">disclaimer</Link>.</p>
-              <button onClick={report} className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-border text-sm hover:bg-muted"><Flag className="w-4 h-4" />Report this listing</button>
+              <LocalListingReportControl listing={{ id: l.id, title: l.title }} />
             </div>
           </div>
         </div>
