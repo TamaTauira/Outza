@@ -13,3 +13,21 @@ export const kindLabel = (k: string) => LOCAL_AD_KINDS.find((x) => x.key === k)?
 /** One live recommendation per event. A second purchase is refused so ads cannot stack on the same listing. */
 export const MAX_ADS_PER_EVENT = 1
 export const LIMITS = { businessName: 60, blurb: 160, address: 120, url: 300 }
+
+/**
+ * Who sees the "Make a night of it" slot on an event page (PRO-21). Tama's
+ * call, 2026-11-29: everyone — signed-out visitors, plain consumer accounts
+ * and promoters alike — so a venue owner on a plain account can see the
+ * product exists. Visibility is not the purchase gate: the checkout API
+ * still requires a signed-in promoter (401 signed-out, 403 non-promoter),
+ * so this decision depends only on the slot's own state, never the role.
+ */
+export function localAdSlotVisibility({ adCount, slotsLeft, youHaveOne }: { adCount: number; slotsLeft: number; youHaveOne: boolean }) {
+  return {
+    // Render when there is a live recommendation to show or a slot to sell.
+    showSection: adCount > 0 || slotsLeft > 0,
+    // "Put your venue here" renders for every audience while a slot is
+    // free and the viewer has not already taken it.
+    showBuyButton: slotsLeft > 0 && !youHaveOne,
+  }
+}

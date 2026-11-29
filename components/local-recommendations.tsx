@@ -6,7 +6,7 @@ import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { Car, Compass, ExternalLink, Loader2, MapPin, Store, Utensils, Wine, X } from 'lucide-react'
 import { LOCAL_AD, formatAud } from '@/lib/tiers'
-import { LIMITS, LOCAL_AD_KINDS, kindLabel, type LocalAdKind } from '@/lib/local-ads-shared'
+import { LIMITS, LOCAL_AD_KINDS, kindLabel, localAdSlotVisibility, type LocalAdKind } from '@/lib/local-ads-shared'
 import { cn } from '@/lib/utils'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 
@@ -60,9 +60,12 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
     } finally { setBusy(false) }
   }
 
-  // Event-goers only see this section when there's something to recommend.
-  if (!loaded || (!ads.length && (!promoter || slotsLeft === 0))) return null
-  const canBuy = promoter && slotsLeft > 0 && !youHaveOne
+  // PRO-21: the slot renders for every audience (see localAdSlotVisibility
+  // in lib/local-ads-shared). The promoter requirement lives at the point
+  // of sale — the checkout API — not in this render gate.
+  const slot = localAdSlotVisibility({ adCount: ads.length, slotsLeft, youHaveOne })
+  if (!loaded || !slot.showSection) return null
+  const canBuy = slot.showBuyButton
 
   return (
     <section className="mt-8" aria-labelledby="local-recs">
