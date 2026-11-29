@@ -15,7 +15,7 @@ import { ViewToggle } from '@/components/view-toggle'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { useItinerary, useItineraryLabel, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, eventToItem, type ItineraryItem } from '@/lib/itinerary'
+import { useItinerary, useItineraryLabel, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, itineraryFinish, eventToItem, type ItineraryItem } from '@/lib/itinerary'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayClock } from '@/lib/format'
 import { formatAddress, formatVenueLine } from '@/lib/place'
@@ -198,7 +198,7 @@ export default function ItineraryPage() {
   const days = [...new Set(arranged.map((i) => i.date))]
   const title = label || derivedTitle(arranged)
   const start = sortItinerary(items).find((item) => item.time)?.time ?? null
-  const finish = items.map((item) => item.endTime).filter((time): time is string => !!time).sort().at(-1) ?? null
+  const finish = itineraryFinish(items)
   const cities = [...new Set(arranged.map((item) => item.city).filter(Boolean))]
   const unpinned = arranged.filter((item) => !believable(item)).length
   const showList = wide || mobileView === 'list'
