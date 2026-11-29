@@ -145,18 +145,26 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
   const goCreate = useCallback(() => goSection('create'), [goSection])
   const goClaim = useCallback(() => goSection('claim'), [goSection])
 
+  // A deleted draft (hidden, then cancelled by the delete action) is gone
+  // from the dashboard for good, so the surfaces below work from this
+  // filtered list. EventsTab still receives the full list — its claim
+  // search marks the draft "Yours" rather than offering a re-claim, and
+  // its table applies the same filter — and Billing keeps the full list
+  // for purchase history.
+  const dashboardEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
+
   const stats = useMemo(() => {
-    const all = events.flatMap((e) => e.promotions ?? [])
+    const all = dashboardEvents.flatMap((e) => e.promotions ?? [])
     return {
       live: new Set(all.filter((p) => isLive(p) && TIER_KEYS.includes(p.tier as never)).map((p) => p.id)).size,
-      views: events.reduce((s, e) => s + (e.views ?? 0), 0),
-      clicks: events.reduce((s, e) => s + (e.ticketClicks ?? 0), 0),
-      fans: events.reduce((s, e) => s + (e._count?.savedBy ?? 0) + (e._count?.attendees ?? 0), 0),
+      views: dashboardEvents.reduce((s, e) => s + (e.views ?? 0), 0),
+      clicks: dashboardEvents.reduce((s, e) => s + (e.ticketClicks ?? 0), 0),
+      fans: dashboardEvents.reduce((s, e) => s + (e._count?.savedBy ?? 0) + (e._count?.attendees ?? 0), 0),
       spend: all.filter((p) => p.status === 'ACTIVE' || p.status === 'EXPIRED').reduce((s, p) => s + p.amountCents, 0)
         + passes.filter((p) => p.status === 'ACTIVE' || p.status === 'CANCELLED').reduce((s, p) => s + p.amountCents, 0)
         + ads.filter((a) => a.status === 'ACTIVE' || a.status === 'CANCELLED').reduce((s, a) => s + a.amountCents, 0),
     }
-  }, [events, passes, ads])
+  }, [dashboardEvents, passes, ads])
 
   const startPromote = (id?: string) => { if (id) setPromoteId(id); selectTab('promote'); window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const [proConfirm, setProConfirm] = useState<{ title: string; description: string; action: string } | null>(null)
@@ -198,20 +206,20 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
       <div>
         {loading ? <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div> : (
           <>
-            {tab === 'overview' && <Overview stats={stats} account={account} events={events} onPromote={startPromote} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} goEvents={() => selectTab('events')} goInsights={() => selectTab('insights')} onAccount={(a) => setAccount({ ...account, ...a })} onEnded={load} />}
+            {tab === 'overview' && <Overview stats={stats} account={account} events={dashboardEvents} onPromote={startPromote} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} goEvents={() => selectTab('events')} goInsights={() => selectTab('insights')} onAccount={(a) => setAccount({ ...account, ...a })} onEnded={load} />}
             {tab === 'insights' && <InsightsPanel />}
             {tab === 'boosts' && (
               <section className={card}>
-                <BoostStudio events={events} pro={account.pro} cardsLive={stripeEnabled} />
+                <BoostStudio events={dashboardEvents} pro={account.pro} cardsLive={stripeEnabled} />
               </section>
             )}
             {tab === 'promote' && (
               <section className={card}>
-                <CampaignBuilder events={events} pro={account.pro} stripeEnabled={stripeEnabled} eventId={promoteId} initialTier={promoteTier} initialDays={promoteDays ?? undefined} onEventChange={setPromoteId} onDone={() => { load(); selectTab('events') }} />
+                <CampaignBuilder events={dashboardEvents} pro={account.pro} stripeEnabled={stripeEnabled} eventId={promoteId} initialTier={promoteTier} initialDays={promoteDays ?? undefined} onEventChange={setPromoteId} onDone={() => { load(); selectTab('events') }} />
               </section>
             )}
             {tab === 'events' && <EventsTab events={events} claims={claims} pro={account.pro} homeCity={account.homeCity || 'Sydney'} onPromote={startPromote} reload={load} />}
-            {tab === 'intel' && <IntelTab events={events} onListEvent={goCreate} onClaimEvent={goClaim} />}
+            {tab === 'intel' && <IntelTab events={dashboardEvents} onListEvent={goCreate} onClaimEvent={goClaim} />}
             {tab === 'local' && <LocalAdsTab cardsLive={stripeEnabled} />}
             {tab === 'billing' && <Billing events={events} passes={passes} ads={ads} account={account} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} onEnded={load} />}
           </>
@@ -534,6 +542,13 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     const res = await fetch(`/api/promoter/events/${ev.id}`, { method: 'DELETE' })
     if (res.ok) { toast.success('Listing unpublished'); reload() } else toast.error('Could not unpublish')
   }
+  const [deleteEv, setDeleteEv] = useState<MyEvent | null>(null)
+  const doDeleteDraft = async (ev: MyEvent) => {
+    try {
+      const res = await fetch(`/api/promoter/events/${ev.id}`, { method: 'DELETE' })
+      if (res.ok) { toast.success('Draft deleted'); reload() } else toast.error('Could not delete that draft')
+    } catch { toast.error('Could not delete that draft') }
+  }
   const [creating, setCreating] = useState(false)
   const [imageUploading, setImageUploading] = useState(false)
   const [showAllClaims, setShowAllClaims] = useState(false)
@@ -594,6 +609,10 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   const finishInvalid = form.endTime.trim() !== '' && parseTimeText(form.endTime) === null
   const pendingClaims = claims.filter((c) => c.status === 'PENDING')
   const owned = new Set(events.map((e) => e.id))
+  // A deleted draft (hidden, then cancelled by the delete action) is gone
+  // from the dashboard for good — it was never public, so unlike an
+  // unpublished listing it does not stay in the table as "Unpublished".
+  const visibleEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
 
   return (
     <div className="vp-stack">
@@ -613,14 +632,14 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
             </ul>
           </div>
         )}
-        {!events.length ? <p className="text-sm text-muted-foreground">Empty stage. Claim a listing or create an event to get going.</p> : (
+        {!visibleEvents.length ? <p className="text-sm text-muted-foreground">Empty stage. Claim a listing or create an event to get going.</p> : (
           <div className="overflow-x-auto -mx-5">
             <table className="w-full text-sm min-w-[720px]">
               <thead><tr className="text-left text-xs text-muted-foreground border-b border-border">
                 <th className="font-medium px-5 py-2">Event</th><th className="font-medium px-3">Status</th><th className="font-medium px-3 text-right">Views</th><th className="font-medium px-3 text-right">Ticket clicks</th><th className="font-medium px-3 text-right">Saves / going</th><th className="font-medium px-3 text-right">Reactions</th><th className="px-5" />
               </tr></thead>
               <tbody className="divide-y divide-border">
-                {events.map((ev) => {
+                {visibleEvents.map((ev) => {
                   const liveTier = ev.promotions?.filter((p) => isLive(p) && tierDef(p.tier)).sort((a, b) => (tierDef(b.tier)!.priceCents - tierDef(a.tier)!.priceCents))[0]
                   const liveAddons = ev.promotions?.filter((p) => isLive(p) && !tierDef(p.tier)) ?? []
                   const past = new Date(ev.date).getTime() < Date.now() - 86400000
@@ -652,7 +671,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                         <div className="flex justify-end gap-2">
                           {ev.hidden && ev.status !== 'CANCELLED' && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
                           {promoterCanEditEvent(ev.source) ? <button onClick={() => setEditing(editing === ev.id ? null : ev.id)} className="h-8 px-3 rounded-md border border-border text-xs font-medium flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</button> : <Link href={`/events/${ev.id}/manage`} className="h-8 px-3 rounded-md border border-border text-xs font-medium inline-flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</Link>}
-                          {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && <button onClick={() => setUnpublishEv(ev)} className="h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted" aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" /></button>}
+                          {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && (ev.hidden
+                            ? <button onClick={() => setDeleteEv(ev)} className="h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted" aria-label={`Delete draft ${ev.title}`}><Trash2 className="w-3.5 h-3.5" /></button>
+                            : <button onClick={() => setUnpublishEv(ev)} className="h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted" aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" /></button>)}
                           {!past && ev.status !== 'CANCELLED' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{liveTier ? productName(liveTier.tier) : 'Promote'}</button>}
                           {liveTier && <EndCampaignButton eventId={ev.id} label={productName(liveTier.tier)} test={liveTier.paymentMode === 'test'} onEnded={reload} />}
                         </div>
@@ -763,6 +784,18 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={() => { if (unpublishEv) { const ev = unpublishEv; setUnpublishEv(null); void doUnpublish(ev) } }}>Unpublish</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={deleteEv !== null} onOpenChange={(open) => { if (!open) setDeleteEv(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete draft “{deleteEv?.title}”?</AlertDialogTitle>
+            <AlertDialogDescription>It has not been published. Deleting removes it from your dashboard.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (deleteEv) { const ev = deleteEv; setDeleteEv(null); void doDeleteDraft(ev) } }}>Delete draft</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
