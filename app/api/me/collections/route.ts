@@ -10,10 +10,17 @@ export const dynamic = 'force-dynamic'
  * prisma/sql/20261130_user_collections.sql; until it is applied the route
  * answers "not available" instead of erroring, and the client keeps its
  * per-account device cache and pending queue untouched.
+ *
+ * The client names the account its queue belongs to (`owner` on GET,
+ * `ownerId` on POST). Cookies are shared across a browser's tabs, so a
+ * drain queued under one account can fire after another account has
+ * signed in on a second tab; the route refuses that with 409 instead
+ * of writing one person's collections into another's account.
  */
 
 const MAX_COLLECTIONS = 100
 const MAX_EVENTS = 500
+const MAX_BODY_CHARS = 4_000_000
 
 type CleanEvent = {
   id: string
@@ -56,13 +63,23 @@ function cleanEvent(raw: unknown): CleanEvent | null {
   }
 }
 
+/**
+ * Strict on purpose: an oversized or malformed collection is refused
+ * whole (400) rather than silently truncated, so the client keeps its
+ * queued copy instead of losing events it believes were saved.
+ */
 function cleanCollection(raw: unknown): { id: string; name: string; events: CleanEvent[] } | null {
   if (!raw || typeof raw !== 'object') return null
   const c = raw as Record<string, unknown>
   const id = str(c.id, 80)
   const name = typeof c.name === 'string' ? c.name.trim().slice(0, 80) : ''
-  if (!id || !name || !Array.isArray(c.events)) return null
-  const events = c.events.slice(0, MAX_EVENTS).map(cleanEvent).filter((e): e is CleanEvent => e !== null)
+  if (!id || !name || !Array.isArray(c.events) || c.events.length > MAX_EVENTS) return null
+  const events: CleanEvent[] = []
+  for (const rawEvent of c.events) {
+    const clean = cleanEvent(rawEvent)
+    if (!clean) return null
+    events.push(clean)
+  }
   return { id, name, events }
 }
 
@@ -87,9 +104,11 @@ async function list(userId: string) {
   }
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
+  const owner = new URL(req.url).searchParams.get('owner')
+  if (owner && owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, collections: [] }, { status: 409 })
   return list(me.id)
 }
 
@@ -102,7 +121,17 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  const b = await req.json().catch(() => ({}))
+  const text = await req.text().catch(() => '')
+  if (text.length > MAX_BODY_CHARS) return NextResponse.json({ error: 'That collection is too large.' }, { status: 413 })
+  let b: Record<string, unknown> = {}
+  try {
+    b = JSON.parse(text) as Record<string, unknown>
+  } catch {
+    b = {}
+  }
+  if (typeof b?.ownerId === 'string' && b.ownerId !== me.id) {
+    return NextResponse.json({ error: 'stale-owner' }, { status: 409 })
+  }
   if (Array.isArray(b?.collections)) {
     return NextResponse.json({ error: 'Save one collection at a time.' }, { status: 400 })
   }

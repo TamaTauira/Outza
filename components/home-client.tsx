@@ -134,7 +134,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       setFilters(EMPTY_FILTERS);
       // The board search is back-state too (E2E-30): without this, one
       // person's search text greets the next account in the same tab.
+      // The debounced query is reset directly so the board does not
+      // stay filtered by the previous account's search for a beat.
       setSearchInput('');
+      setSearchQuery('');
       try {
         sessionStorage.setItem(FILTER_OWNER, owner);
         sessionStorage.removeItem('outza-ui:home:filters');

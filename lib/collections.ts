@@ -8,6 +8,7 @@ import {
   collectionsStorageKey,
   mergeServerCollections,
   saneCollections,
+  staleUpsertIds,
 } from '@/lib/collections-scope'
 import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
 
@@ -64,11 +65,13 @@ export function decodeCollectionLink(token: string): { name: string; events: Col
 
 type PendingOps = { upserts: Collection[]; deletes: string[] }
 
+const stamp = (c: Collection): Collection => ({ ...c, updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0 })
+
 function readList(key: string | null): Collection[] {
   if (!key) return []
   try {
     const list = JSON.parse(localStorage.getItem(key) ?? '[]')
-    return saneCollections<Collection>(list).map((c) => ({ ...c, updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0 }))
+    return saneCollections<Collection>(list).map(stamp)
   } catch {
     return []
   }
@@ -86,7 +89,7 @@ function readPending(userId: string): PendingOps {
   try {
     const v = JSON.parse(localStorage.getItem(collectionsPendingKey(userId)) ?? '{}') as { upserts?: unknown; deletes?: unknown }
     return {
-      upserts: saneCollections<Collection>(v?.upserts),
+      upserts: saneCollections<Collection>(v?.upserts).map(stamp),
       deletes: Array.isArray(v?.deletes) ? v.deletes.filter((x): x is string => typeof x === 'string') : [],
     }
   } catch {
@@ -113,55 +116,114 @@ function queueOps(userId: string, changed: Collection[], deletedIds: string[]) {
   writePending(userId, ops)
 }
 
-type PushResult = 'ok' | 'rejected' | 'offline'
+type ServerState =
+  | { state: 'ok'; collections: Collection[] }
+  | { state: 'unavailable' }
+  | { state: 'stale' }
+  | { state: 'offline' }
 
-async function postCollection(body: unknown): Promise<PushResult> {
+/**
+ * Reads the account's server list, naming the queue's owner. Cookies
+ * are shared across tabs, so the session behind this request may no
+ * longer be the account the queue belongs to; the route answers 409
+ * then, and nothing is read or written under a stale owner.
+ */
+async function fetchServerCollections(userId: string): Promise<ServerState> {
+  const loaded = await readJson<{ collections: Collection[]; available?: boolean }>(`/api/me/collections?owner=${encodeURIComponent(userId)}`)
+  if (!loaded.ok) {
+    if (loaded.reason === 'http' && loaded.status === 409) return { state: 'stale' }
+    if (loaded.reason === 'network') return { state: 'offline' }
+    return { state: 'unavailable' }
+  }
+  if (loaded.data?.available === false) return { state: 'unavailable' }
+  return { state: 'ok', collections: saneCollections<Collection>(loaded.data.collections).map(stamp) }
+}
+
+type PushResult = 'ok' | 'retry' | 'stale'
+
+async function postCollection(userId: string, body: Record<string, unknown>): Promise<PushResult> {
   try {
     const res = await fetch('/api/me/collections', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, ownerId: userId }),
     })
     if (res.ok) return 'ok'
-    // 503 is the route saying the server side is not ready (the table
-    // lands separately) or a transient failure — the op stays queued.
-    if (res.status === 503) return 'offline'
-    return 'rejected'
+    if (res.status === 409) return 'stale'
+    // Every other failure keeps the op queued. A refusal at this layer
+    // is indistinguishable from a transient failure (an expired session
+    // mid-drain answers 401; a proxy can answer 429/500), and retiring
+    // the op would silently erase the collection at the next sync.
+    // Whole-collection upserts make a kept op self-healing: it lands
+    // on a later drain, or a newer edit supersedes it.
+    return 'retry'
   } catch {
-    return 'offline'
+    return 'retry'
   }
 }
 
 /**
- * Push the queued ops for one account. An op the server refuses for
- * good is retired (a later edit re-sends the whole collection anyway);
- * an op that could not reach a ready server stays queued. Whatever was
- * queued while a drain was running survives it: the remainder is merged
- * back over the live queue, and a newer edit of a just-pushed collection
- * (later updatedAt) is kept for the next drain.
+ * Push the queued ops for one account. First a guard read: if the live
+ * session no longer belongs to this queue's owner (another tab signed
+ * someone else in), nothing is pushed and nothing is read into this
+ * account's cache. Upserts the server has already moved past — the
+ * same account edited the collection on another device — are retired
+ * rather than pushed over the newer version. Ops that fail stay
+ * queued; whatever was queued while a drain was running survives it,
+ * and a same-millisecond re-edit is kept when its content differs from
+ * what was pushed.
  */
 async function drainPending(userId: string): Promise<void> {
   const ops = readPending(userId)
   if (!ops.upserts.length && !ops.deletes.length) return
+  const server = await fetchServerCollections(userId)
+  if (server.state !== 'ok') return
+  const stale = new Set(staleUpsertIds(server.collections, ops.upserts))
+  const liveUpserts = ops.upserts.filter((c) => !stale.has(c.id))
+  if (stale.size) writePending(userId, { upserts: liveUpserts, deletes: ops.deletes })
+
   const failedUpserts: Collection[] = []
   const failedDeletes: string[] = []
-  const pushedUpserts = new Map<string, number>()
+  const pushedUpserts = new Map<string, { at: number; json: string }>()
   const pushedDeletes = new Set<string>()
-  for (const c of ops.upserts) {
-    const r = await postCollection({ collection: c })
-    if (r === 'offline') failedUpserts.push(c)
-    else pushedUpserts.set(c.id, c.updatedAt)
+  let aborted = false
+  for (const c of liveUpserts) {
+    if (aborted) {
+      failedUpserts.push(c)
+      continue
+    }
+    const r = await postCollection(userId, { collection: c })
+    if (r === 'stale') {
+      aborted = true
+      failedUpserts.push(c)
+      continue
+    }
+    if (r === 'retry') failedUpserts.push(c)
+    else pushedUpserts.set(c.id, { at: c.updatedAt, json: JSON.stringify(c) })
   }
   for (const id of ops.deletes) {
-    const r = await postCollection({ deleteId: id })
-    if (r === 'offline') failedDeletes.push(id)
+    if (aborted) {
+      failedDeletes.push(id)
+      continue
+    }
+    const r = await postCollection(userId, { deleteId: id })
+    if (r === 'stale') {
+      aborted = true
+      failedDeletes.push(id)
+      continue
+    }
+    if (r === 'retry') failedDeletes.push(id)
     else pushedDeletes.add(id)
   }
   const now = readPending(userId)
   const upserts = [...failedUpserts]
   for (const c of now.upserts) {
-    const pushedAt = pushedUpserts.get(c.id)
-    if ((pushedAt === undefined || c.updatedAt > pushedAt) && !upserts.some((x) => x.id === c.id)) upserts.push(c)
+    const pushed = pushedUpserts.get(c.id)
+    if (!pushed) {
+      if (!upserts.some((x) => x.id === c.id)) upserts.push(c)
+    } else if (c.updatedAt > pushed.at || (c.updatedAt === pushed.at && JSON.stringify(c) !== pushed.json)) {
+      if (!upserts.some((x) => x.id === c.id)) upserts.push(c)
+    }
   }
   const deletes = [...failedDeletes]
   for (const id of now.deletes) {
@@ -189,26 +251,26 @@ const syncInFlight = new Map<string, Promise<void>>()
  * Loads this account's collections from the server and replaces the
  * device cache, after pushing anything queued. Pending changes are
  * merged over the server list, so an edit made offline — or while this
- * sync was in flight — is never overwritten by it.
+ * sync was in flight — is never overwritten by it. If the live session
+ * turns out to belong to someone else, the sync aborts without
+ * touching either account's cache.
  */
 export function syncCollectionsWithAccount(userId: string): Promise<void> {
   const running = syncInFlight.get(userId)
   if (running) return running
   const run = enqueueAccountTask(userId, async () => {
     await drainPending(userId)
-    const loaded = await readJson<{ collections: Collection[]; available?: boolean }>('/api/me/collections')
-    if (!loaded.ok) {
-      if (loaded.reason === 'network') collectionsSyncMissed = true
-      return
-    }
-    if (loaded.data?.available === false) {
-      // The server table has not landed yet. Keep the cache and queue.
+    const server = await fetchServerCollections(userId)
+    if (server.state === 'stale') return
+    if (server.state !== 'ok') {
+      // Offline, or the server table has not landed yet: keep the
+      // device cache and the queue exactly as they are.
       collectionsSyncMissed = true
       return
     }
     collectionsSyncMissed = false
     const pending = readPending(userId)
-    const merged = mergeServerCollections(saneCollections<Collection>(loaded.data.collections), pending.upserts, pending.deletes)
+    const merged = mergeServerCollections(server.collections, pending.upserts, pending.deletes)
     writeList(collectionsStorageKey(userId), merged)
   })
   syncInFlight.set(userId, run)
@@ -251,6 +313,11 @@ export function useCollections() {
 
   const commit = useCallback(
     (next: Collection[], changed: Collection[], deletedIds: string[]) => {
+      // Until the session resolves, no write may happen at all: with
+      // userId still null a write would land in the guest list, where
+      // a signed-in person's collection would sit visible to the next
+      // guest on this browser and never reach their account.
+      if (status === 'loading') return
       if (userId) {
         writeList(collectionsStorageKey(userId), next)
         queueOps(userId, changed, deletedIds)
@@ -259,11 +326,12 @@ export function useCollections() {
         writeList(COLLECTIONS_GUEST_KEY, next)
       }
     },
-    [userId],
+    [status, userId],
   )
 
   const create = useCallback(
     (name: string, events: CollectionEvent[] = []) => {
+      if (status === 'loading') return null
       const clean = name.trim().slice(0, 80)
       if (!clean) return null
       const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
@@ -271,7 +339,7 @@ export function useCollections() {
       commit([next, ...readList(key)], [next], [])
       return next
     },
-    [commit, userId],
+    [commit, status, userId],
   )
 
   const rename = useCallback(

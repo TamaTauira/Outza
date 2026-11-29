@@ -28,25 +28,33 @@ export type CollectionShape = {
   updatedAt: number
 }
 
-/** Keep only rows that look like collections (mirrors the client read filter). */
+const ts = (c: CollectionShape): number => (typeof c.updatedAt === 'number' && Number.isFinite(c.updatedAt) ? c.updatedAt : 0)
+
+/**
+ * Keep only rows that look like collections. A row whose events are
+ * missing or malformed is kept with an empty list rather than dropped —
+ * that is what the pre-account client did with legacy device rows.
+ */
 export function saneCollections<T extends CollectionShape>(list: unknown): T[] {
   if (!Array.isArray(list)) return []
-  return list.filter(
-    (item): item is T =>
-      !!item &&
-      typeof item === 'object' &&
-      typeof (item as CollectionShape).id === 'string' &&
-      typeof (item as CollectionShape).name === 'string' &&
-      Array.isArray((item as CollectionShape).events),
-  )
+  const out: T[] = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as CollectionShape
+    if (typeof row.id !== 'string' || typeof row.name !== 'string') continue
+    out.push({ ...row, events: Array.isArray(row.events) ? row.events : [] } as T)
+  }
+  return out
 }
 
 /**
  * The list a signed-in device should show after a sync: the server list
  * with this account's not-yet-pushed changes applied over it. A pending
- * upsert wins over the server copy of the same collection, a pending
- * delete removes it, and a collection the server has never seen keeps
- * its local place by recency. Newest activity first, as the panel shows.
+ * upsert wins over the server copy only when it is at least as new —
+ * an edit queued offline must not overwrite a newer edit the same
+ * account made on another device. A pending delete always removes its
+ * row, and a collection the server has never seen keeps its local place
+ * by recency. Newest activity first, as the panel shows.
  */
 export function mergeServerCollections<T extends CollectionShape>(server: T[], pendingUpserts: T[], pendingDeletes: string[]): T[] {
   const deleted = new Set(pendingDeletes)
@@ -55,7 +63,8 @@ export function mergeServerCollections<T extends CollectionShape>(server: T[], p
   const merged: T[] = []
   for (const row of server) {
     if (deleted.has(row.id)) continue
-    merged.push(upsertById.get(row.id) ?? row)
+    const pending = upsertById.get(row.id)
+    merged.push(pending && ts(pending) >= ts(row) ? pending : row)
     seen.add(row.id)
   }
   for (const row of pendingUpserts) {
@@ -66,6 +75,20 @@ export function mergeServerCollections<T extends CollectionShape>(server: T[], p
   // Stable sort: equal timestamps keep the server's order.
   return merged
     .map((row, index) => ({ row, index }))
-    .sort((a, b) => b.row.updatedAt - a.row.updatedAt || a.index - b.index)
+    .sort((a, b) => ts(b.row) - ts(a.row) || a.index - b.index)
     .map(({ row }) => row)
+}
+
+/**
+ * Pending upserts the server has already moved past: the same account
+ * edited the collection on another device after this device queued its
+ * edit. Those ops are retired before a drain, so a stale whole-list
+ * snapshot can never overwrite the newer server version.
+ */
+export function staleUpsertIds<T extends CollectionShape>(server: T[], pendingUpserts: T[]): string[] {
+  const serverTs = new Map(server.map((c) => [c.id, ts(c)]))
+  return pendingUpserts.filter((c) => {
+    const serverAt = serverTs.get(c.id)
+    return serverAt !== undefined && ts(c) < serverAt
+  }).map((c) => c.id)
 }
