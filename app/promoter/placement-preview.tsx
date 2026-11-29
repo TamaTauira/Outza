@@ -19,7 +19,7 @@ export function PlacementPreview({ event, tier, addons }: { event?: Ev; tier: Ti
       <div className="grid sm:grid-cols-[220px_1fr] gap-5 items-start">
         <div className="rounded-xl overflow-hidden bg-card shadow-md border border-border">
           <div className="relative aspect-[4/3] bg-muted">
-            <EventImage src={event.imageUrl} kind="featured" slot="featured" alt={`Artwork for ${event.title}`} sizes={eventImageSizes('featured')} category={event.category} />
+            <EventImage src={event.imageUrl} kind="card" slot="card" alt={`Artwork for ${event.title}`} sizes={eventImageSizes('rail')} category={event.category} />
             <span className="absolute z-10 top-2 left-2 rounded px-1.5 py-0.5 text-xs font-bold text-black" style={{ backgroundColor: t.color }}>{t.name.toUpperCase()}</span>
             <span className="absolute z-10 top-2 right-2 rounded bg-black/70 px-1.5 py-0.5 text-xs font-medium text-white">Sponsored</span>
           </div>
