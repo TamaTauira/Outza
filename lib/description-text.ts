@@ -269,3 +269,93 @@ export function descriptionParagraphs(text: string | null | undefined): string[]
   if (!clean) return []
   return clean.split(/\n{2,}/).map((part) => part.trim()).filter(Boolean)
 }
+
+export type DescriptionFactKind = 'age' | 'accessibility' | 'transport'
+
+/**
+ * One fact about the event — an age restriction, an access note, travel
+ * guidance — stated in the listing's own words. Only a sentence (or line)
+ * that itself states the fact qualifies. Description prose that merely
+ * mentions a topic is not a fact: a "family friendly" sentence is not an
+ * age restriction, a tour bus is not travel advice, and a sentence that
+ * only fits by being sliced mid-way is not shown at all. Quoted verbatim,
+ * never inferred. Used by the event page's Age / Accessibility /
+ * Getting there sections when the record carries no structured value.
+ */
+const AGE_FACT: RegExp[] = [
+  /\b18\s*\+/,
+  /\bR18\b/i,
+  /\ball ages\b/i,
+  /\badults only\b/i,
+  /\bover[- ]1[68]s?\b/i,
+  /\b1[68]\s*(?:and over|only|or older)\b/i,
+  /\bmust be 1[68]\b/i,
+  /\bunder[- ](?:1[0-9]|2[0-9])s?\b/i,
+  /\bminors?\b[^.!?]{0,40}\b(?:accompanied|supervis\w*|welcome|admitted|not permitted|not allowed|must)\b/i,
+  /\bage restrictions?\b/i,
+  /\bno\s+(?:children|kids|minors|under[- ]\d+s?)\b/i,
+  /\bstrictly\s+1[68]\b/i,
+]
+
+const TRANSPORT_FACT: RegExp[] = [
+  /\bpublic transport\b/i,
+  /\b(?:nearest|closest)\b[^.!?]*\b(?:station|stop|wharf|tram|bus|train|ferry)\b/i,
+  /\b(?:train|tram|light rail|ferry|bus)\s+(?:station|stop)\b/i,
+  /\bbus\s+(?:stop|stops|route|routes)\b/i,
+  /\b(?:ferry|ferries|tram|light rail)\b[^.!?]*\b(?:runs?|departs?|from|services)\b/i,
+  /\bparking\b[^.!?]*\b(?:available|free|on[- ]?site|nearby|limited|ample|street|provided|plenty|only)\b/i,
+  /\b(?:street|free|on[- ]?site|ample|limited|secure|underground|off[- ]street)\s+parking\b/i,
+  /\bno parking\b/i,
+  /\bcatch\s+(?:a|the)\b[^.!?]*\b(?:train|bus|tram|ferry|light rail)\b/i,
+  /\bwalk\s+from\b[^.!?]*\b(?:station|stop|wharf)\b/i,
+  /\b\d+\s*-?\s*(?:min|mins|minute|minutes|km|m)\b[^.!?]*\bwalk\b/i,
+  /\b(?:short|easy|brief)\s+(?:walk|stroll)\s+from\b/i,
+  /\b(?:station|tram stop|bus stop|wharf)\b[^.!?]*\b(?:walk|away)\b/i,
+  /\bgetting there\b/i,
+]
+
+const ACCESSIBILITY_FACT: RegExp[] = [
+  /\b(?:wheelchair|accessib|step[- ]free|auslan|hearing loop|companion card|mobility)\w*/i,
+]
+
+const FACT_PATTERNS: Record<DescriptionFactKind, RegExp[]> = {
+  age: AGE_FACT,
+  accessibility: ACCESSIBILITY_FACT,
+  transport: TRANSPORT_FACT,
+}
+
+/** A fact is a sentence, not a paragraph. Longer candidates are prose and are skipped whole, never cut down. */
+const FACT_MAX_CHARS = 280
+
+/** A line that is only a section heading ("Age restriction", "Accessibility") states no fact. */
+const FACT_HEADING = /^(?:age(?: restriction)?|accessibility|access|getting there|transport|travel|parking|admission|entry)$/i
+
+/** Sentence splitting must not break "St. Kilda" or "Mt. Druitt" in two. */
+const SENTENCE_ABBR = /\b(?:st|mt|dr|no|ave|rd)\.$/i
+
+function factCandidates(desc: string): string[] {
+  const raw = desc
+    .replace(/\r\n?/g, '\n')
+    .split(/\n+/)
+    .flatMap((line) => line.split(/(?<=[.!?])\s+/))
+  const merged: string[] = []
+  for (const part of raw) {
+    const prev = merged[merged.length - 1]
+    if (prev && SENTENCE_ABBR.test(prev)) merged[merged.length - 1] = `${prev} ${part}`
+    else merged.push(part)
+  }
+  return merged
+    .map((s) => s.replace(/^[•\-–—*#\s]+/, '').replace(/\s+/g, ' ').replace(/:\s*$/, '').trim())
+    .filter((s) => s.length >= 3 && !FACT_HEADING.test(s))
+}
+
+/** The first sentence of the description that states the requested fact, or null when none does. */
+export function descriptionFact(desc: string | null | undefined, kind: DescriptionFactKind): string | null {
+  if (!desc) return null
+  const patterns = FACT_PATTERNS[kind]
+  for (const s of factCandidates(desc)) {
+    if (s.length > FACT_MAX_CHARS) continue
+    if (patterns.some((re) => re.test(s))) return s
+  }
+  return null
+}

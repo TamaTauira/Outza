@@ -6,21 +6,16 @@ import Image from 'next/image'
 import { Accessibility, Baby, Bus, Building2, ExternalLink, Map as MapIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { CITY_TRANSIT } from '@/lib/city-transit'
+import { descriptionFact } from '@/lib/description-text'
 import { placeLine } from '@/lib/place'
 import { cn } from '@/lib/utils'
 const VenueMap = dynamic(() => import('@/components/venue-map').then((mod) => mod.VenueMap), { ssr: false })
 
 export const TRANSIT = CITY_TRANSIT
 
-/** Finds a sentence in the listing's own description that mentions the topic. Quoted verbatim, never inferred. */
-function quote(desc: string | null | undefined, re: RegExp): string | null {
-  if (!desc) return null
-  const s = desc.split(/(?<=[.!?])\s+/).find((x) => re.test(x))
-  return s ? s.trim().slice(0, 300) : null
-}
-const AGE_RE = /\b(18\+|R18|all ages|under 1[68]s?|minors?|age restrict|family[- ]friendly|kids? (are )?welcome|licensed venue)\b/i
-const ACC_RE = /\b(wheelchair|accessib|step[- ]free|auslan|hearing loop|companion card|mobility)\w*/i
-const TRANSPORT_RE = /\b(train|station|bus|ferry|light rail|tram|parking|car park|public transport)\b/i
+/** Section facts come from the record's own fields; where a field is empty,
+ * descriptionFact may quote a sentence of the description that itself states
+ * the fact — never prose that merely mentions the topic. */
 
 /** Shared hero frame for a real photo: short enough to avoid a giant letterboxed banner. */
 export const HERO_FRAME = 'relative h-52 sm:h-60 overflow-hidden bg-muted'
@@ -78,9 +73,9 @@ export function EventExtras({ event }: { event: any }) {
   const dest = precise ? `${event.latitude},${event.longitude}` : place
   const dir = (mode: string) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=${mode}`
   const transit = TRANSIT[event.city]
-  const age = event.ageRestriction || quote(event.description, AGE_RE)
-  const acc = event.accessibilityInfo || quote(event.description, ACC_RE)
-  const travel = event.transportInfo || quote(event.description, TRANSPORT_RE)
+  const age = event.ageRestriction || descriptionFact(event.description, 'age')
+  const acc = event.accessibilityInfo || descriptionFact(event.description, 'accessibility')
+  const travel = event.transportInfo || descriptionFact(event.description, 'transport')
   const organiserName = event.organiserName || null
   const organiserUrl = event.organiserUrl && event.organiserUrl !== event.ticketUrl ? event.organiserUrl : null
   const showMap = !!(place || precise)

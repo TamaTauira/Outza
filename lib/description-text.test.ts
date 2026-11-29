@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   cosDescriptionFromHtml,
   australianDates,
+  descriptionFact,
   descriptionParagraphs,
   descriptionUpdate,
   eventbriteDescriptionFromHtml,
@@ -156,4 +157,44 @@ test('preferDescription skips a dot and keeps the note', () => {
   assert.match(saved, /Night market 🥳/)
   assert.match(saved, /Second line/)
   assert.equal(saved.includes('<p>'), false)
+})
+
+test('descriptionFact: an age fact must state a restriction, not a vibe', () => {
+  assert.equal(descriptionFact('This is an 18+ event. Photo ID is required for entry.', 'age'), 'This is an 18+ event.')
+  assert.equal(descriptionFact('All ages welcome — under 18s must be accompanied by an adult at all times. Tickets at the door.', 'age'), 'All ages welcome — under 18s must be accompanied by an adult at all times.')
+  assert.equal(descriptionFact('Over 18s only after 8pm.', 'age'), 'Over 18s only after 8pm.')
+  assert.equal(descriptionFact('You must be 18 or older to enter the licensed area.', 'age'), 'You must be 18 or older to enter the licensed area.')
+  assert.equal(descriptionFact('Minors must be accompanied by an adult.', 'age'), 'Minors must be accompanied by an adult.')
+  // Description prose that merely mentions the topic is not an age restriction (E2E-46).
+  assert.equal(descriptionFact('A family friendly day of live music, food trucks and market stalls spread across the park, with a licensed bar area and plenty of room to spread a picnic rug. Gates open at 11am.', 'age'), null)
+  assert.equal(descriptionFact('A relaxed Sunday session. Kids are welcome and the kitchen is open all day.', 'age'), null)
+  assert.equal(descriptionFact('The story follows two minors who run away to join the circus in this beloved stage adaptation.', 'age'), null)
+})
+
+test('descriptionFact: travel facts must give guidance, not mention a vehicle', () => {
+  assert.equal(descriptionFact('Street parking is available on Holdsworth Street and nearby streets.', 'transport'), 'Street parking is available on Holdsworth Street and nearby streets.')
+  assert.equal(descriptionFact('The nearest station is Green Square, about a five minute walk from the venue.', 'transport'), 'The nearest station is Green Square, about a five minute walk from the venue.')
+  assert.equal(descriptionFact('Ferries run from Circular Quay to the wharf, a short stroll from the gate.', 'transport'), 'Ferries run from Circular Quay to the wharf, a short stroll from the gate.')
+  assert.equal(descriptionFact('A 5-minute walk from Central Station.', 'transport'), 'A 5-minute walk from Central Station.')
+  assert.equal(descriptionFact('Parking is limited — arrive early to get a spot.', 'transport'), 'Parking is limited — arrive early to get a spot.')
+  assert.equal(descriptionFact('Please note there is no parking at the venue itself.', 'transport'), 'Please note there is no parking at the venue itself.')
+  // A vehicle mentioned in prose is not travel advice (E2E-34).
+  assert.equal(descriptionFact('The band arrives by tour bus after a month on the road and will sign records after the show.', 'transport'), null)
+  assert.equal(descriptionFact('Join us for an evening of chamber music in the historic hall featuring works by local composers and a special guest ensemble touring by bus from interstate with supper served in the interval and tickets available at the door', 'transport'), null)
+})
+
+test('descriptionFact: candidates are whole lines or sentences, never sliced', () => {
+  // Bullet/line formatting: the fact is the final line, not the whole block.
+  const block = 'What to bring\n• Hats and sunscreen\n• A water bottle and snacks for your little ones\nAccess and prams\n64 Holdsworth Street is an accessible venue.'
+  assert.equal(descriptionFact(block, 'accessibility'), '64 Holdsworth Street is an accessible venue.')
+  // A heading line states no fact; the fact on the next line is found instead.
+  assert.equal(descriptionFact('Age restriction\n18+ only.', 'age'), '18+ only.')
+  assert.equal(descriptionFact('Accessibility\nWe would love to see you there for a wonderful evening of song and celebration with friends old and new alike.', 'accessibility'), null)
+  // A paragraph-length candidate is skipped whole, never cut down to fit.
+  const prose = 'Getting there is easy because the venue sits right beside the old railway yards where the night markets used to run every summer before the council moved them across the river to the showgrounds site near the highway exit ramp on the far side of town past the second set of lights and then another hundred metres beyond the old water tower'
+  assert.equal(descriptionFact(prose, 'transport'), null)
+  // Abbreviations do not split a sentence in two.
+  assert.equal(descriptionFact('The nearest station is St. Kilda — change at Richmond for the 96 tram.', 'transport'), 'The nearest station is St. Kilda — change at Richmond for the 96 tram.')
+  assert.equal(descriptionFact(null, 'age'), null)
+  assert.equal(descriptionFact('', 'transport'), null)
 })
