@@ -276,3 +276,103 @@ test('a source link cannot move ownership, and the public event path stays id-ba
   assert.equal(path, '/events/jazz-night-clabc123')
   assert.equal(eventPath({ id: 'clabc123', title: 'Jazz night live' }).endsWith('-clabc123'), true)
 })
+
+test('a spelling variant of the same show at the same venue and start time links', () => {
+  // E2E-09: one show posted under two spellings of the same word.
+  const typo = decideDuplicate(
+    row({ title: "Jet City Sports Club 'Antartica in Summer'", venueName: 'Waywards Ballroom', date: '2026-11-28', time: '19:00', source: 'moshtix' }),
+    row({ title: "Jet City Sports Club 'Antarctica in Summer'", venueName: 'Waywards Ballroom', date: '2026-11-28', time: '19:00', source: 'eventbrite' }),
+  )
+  assert.equal(typo.action, 'link')
+
+  // E2E-19: one show posted with and without a generic filler word, by the
+  // same source. The same-source guard must not keep the pair apart.
+  const filler = decideDuplicate(
+    row({ title: 'Dreamland Festival', venueName: 'Hermanns Bar', date: '2027-02-27', time: '17:00', source: 'moshtix' }),
+    row({ title: 'Dreamland Music Festival', venueName: 'Hermanns Bar', date: '2027-02-27', time: '17:00', source: 'moshtix' }),
+  )
+  assert.equal(filler.action, 'link')
+})
+
+test('near titles do not merge distinct events', () => {
+  // Same venue, a different start time: a different session stays separate.
+  const session = decideDuplicate(
+    row({ title: 'Dreamland Festival', venueName: 'Hermanns Bar', time: '17:00' }),
+    row({ title: 'Dreamland Music Festival', venueName: 'Hermanns Bar', time: '21:00' }),
+  )
+  assert.notEqual(session.action, 'link')
+
+  // The same near title at a different venue stays separate.
+  const venue = decideDuplicate(
+    row({ title: 'Dreamland Festival', venueName: 'Hermanns Bar', time: '17:00' }),
+    row({ title: 'Dreamland Music Festival', venueName: 'Enmore Theatre', time: '17:00' }),
+  )
+  assert.notEqual(venue.action, 'link')
+
+  // A genuinely different show at the same venue and time stays separate.
+  const other = decideDuplicate(
+    row({ title: 'Dreamland Festival', venueName: 'Hermanns Bar', time: '17:00' }),
+    row({ title: 'Greenland Festival', venueName: 'Hermanns Bar', time: '17:00' }),
+  )
+  assert.notEqual(other.action, 'link')
+
+  // Swapping one format word for another names a different event, even at
+  // the same venue and start time.
+  for (const [one, two] of [
+    ['Food Festival', 'Food Market'],
+    ['Wedding Expo', 'Wedding Fair'],
+    ['Christmas Market', 'Christmas Fair'],
+    ['Jazz Night', 'Jazz Day Party'],
+  ] as const) {
+    const pair = decideDuplicate(
+      row({ title: one, venueName: 'Hermanns Bar', time: '09:00' }),
+      row({ title: two, venueName: 'Hermanns Bar', time: '09:00' }),
+    )
+    assert.notEqual(pair.action, 'link', `${one} / ${two}`)
+  }
+
+  // A differing word with a digit is an edition or a theme, not a typo.
+  for (const [one, two] of [
+    ['80s Night', '90s Night'],
+    ['Trivia Round 1', 'Trivia Round 2'],
+    ['Warehouse Party Part 1', 'Warehouse Party Part 2'],
+  ] as const) {
+    const pair = decideDuplicate(
+      row({ title: one, venueName: 'Hermanns Bar', time: '21:00' }),
+      row({ title: two, venueName: 'Hermanns Bar', time: '21:00' }),
+    )
+    assert.notEqual(pair.action, 'link', `${one} / ${two}`)
+  }
+
+  // Short theme words a letter apart are different shows, and an inserted
+  // session word (night, club) names a different event, not a variant.
+  for (const [one, two] of [
+    ['Funk Night', 'Punk Night'],
+    ['House Party', 'Horse Party'],
+    ['Gold Party', 'Cold Party'],
+    ['Christmas Market', 'Christmas Night Market'],
+    ['Comedy Night', 'Comedy Club Night'],
+    ['Wine Festival', 'Wine Night Festival'],
+    // One-letter-apart REAL words are different shows, not typos: a
+    // substitution, a short-word insertion, or a plural.
+    ['Harbour Lights', 'Harbour Nights'],
+    ['Metal Festival', 'Mental Festival'],
+    ['Desert Festival', 'Dessert Festival'],
+    ['Winter Wonderland', 'Winner Wonderland'],
+    ['Reggae Festival', 'Reggae Festivals'],
+  ] as const) {
+    const pair = decideDuplicate(
+      row({ title: one, venueName: 'Hermanns Bar', time: '19:00' }),
+      row({ title: two, venueName: 'Hermanns Bar', time: '19:00' }),
+    )
+    assert.notEqual(pair.action, 'link', `${one} / ${two}`)
+  }
+
+  // A placeholder venue is not evidence two listings share a place, even
+  // when the titles themselves are near-identical.
+  const tba = decideDuplicate(
+    row({ title: 'Dreamland Festival', venueName: 'TBA', time: '17:00' }),
+    row({ title: 'Dreamland Music Festival', venueName: 'TBA', time: '17:00' }),
+  )
+  assert.notEqual(tba.action, 'link')
+})

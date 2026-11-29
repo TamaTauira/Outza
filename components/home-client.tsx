@@ -81,7 +81,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // is never presented as the chosen city (E2E-13 fix-up).
   const [cityResolved, setCityResolved] = useState(false);
   const [catsHydrated, setCatsHydrated] = useState(false);
-  const [boardOpen, setBoardOpen] = useState(false);
+  // Back-state like the filters and search (E2E-36): a plain useState here
+  // collapsed the expanded board on return, and the scroll restore then
+  // clamped to the bottom of the short page.
+  const [boardOpen, setBoardOpen] = useBackState('home:board-open', false);
   const [railIds, setRailIds] = useState<string[]>([]);
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
@@ -132,9 +135,16 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     try { previous = sessionStorage.getItem(FILTER_OWNER) ?? ''; } catch {}
     if (previous !== owner) {
       setFilters(EMPTY_FILTERS);
+      // The board search is back-state too (E2E-30): without this, one
+      // person's search text greets the next account in the same tab.
+      // The debounced query is reset directly so the board does not
+      // stay filtered by the previous account's search for a beat.
+      setSearchInput('');
+      setSearchQuery('');
       try {
         sessionStorage.setItem(FILTER_OWNER, owner);
         sessionStorage.removeItem('outza-ui:home:filters');
+        sessionStorage.removeItem('outza-ui:home:search');
         sessionStorage.removeItem('outza-ui:map:filters');
         localStorage.removeItem(CAT_KEY);
       } catch {}
@@ -454,7 +464,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               {[
                 { label: 'Free', run: () => { update({ isFree: true }); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
                 { label: 'Live music', run: () => { setFilters((f) => withCategories(f, ['Music'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
-                { label: 'Date night', run: () => { if (!today) return; setDay(today); pinWindow('evening'); setFilters((f) => ({ ...withCategories(f, ['Food & Drink', 'Music', 'Arts & Culture', 'Nightlife']), dateFrom: '', dateTo: '' })); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
+                { label: 'Date night', run: () => { setFilters((f) => withCategories(f, ['Food & Drink', 'Music', 'Arts & Culture', 'Nightlife'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
                 { label: 'Family', run: () => { setFilters((f) => withCategories(f, ['Family'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
               ].map((chip) => (
                 <Chip key={chip.label} onDark onClick={chip.run}>{chip.label}</Chip>
@@ -543,7 +553,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   { key: 'weekend', label: 'This weekend', pressed: planKey === 'weekend', onClick: () => applyPlan('weekend') },
                 ]}
                 picker={(
-                  <Popover open={calOpen} onOpenChange={(open) => {
+                  <Popover modal open={calOpen} onOpenChange={(open) => {
                     setCalOpen(open);
                     if (open) {
                       const iso = filters.dateFrom || day;

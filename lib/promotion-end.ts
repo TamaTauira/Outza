@@ -5,7 +5,12 @@ export function endCampaignMessage(modes: string[]): string {
   return 'Campaign ended. It leaves the board now. A refund is not sent from here. The refunds page still applies.'
 }
 
+export function endCampaignConfirmParts(name: string, test: boolean): { title: string; description: string } {
+  if (test) return { title: `End ${name} now?`, description: 'It leaves the board immediately. Test mode: no card was charged, so nothing is refunded.' }
+  return { title: `End ${name} now?`, description: 'It leaves the board immediately. A refund is not sent from here.' }
+}
+
 export function endCampaignConfirm(name: string, test: boolean): string {
-  if (test) return `End ${name} now? It leaves the board immediately. Test mode: no card was charged, so nothing is refunded.`
-  return `End ${name} now? It leaves the board immediately. A refund is not sent from here.`
+  const parts = endCampaignConfirmParts(name, test)
+  return `${parts.title} ${parts.description}`
 }

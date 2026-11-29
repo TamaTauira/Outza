@@ -42,6 +42,19 @@ export type LookupRow = {
   title: string
   ticketUrl: string | null
   sourceUrl: string | null
+  /** The date this row is for, when the caller knows it. Readers use it to
+   * refuse a price that belongs to a different date of the same event. */
+  date?: Date | string | null
+}
+
+/** The row's own calendar date (YYYY-MM-DD), or null when the caller did not supply one. */
+function rowDateKey(row: { date?: Date | string | null }): string | null {
+  if (row.date instanceof Date) return Number.isNaN(row.date.getTime()) ? null : row.date.toISOString().slice(0, 10)
+  if (typeof row.date === 'string') {
+    const match = row.date.match(/^\d{4}-\d{2}-\d{2}/)
+    return match ? match[0] : null
+  }
+  return null
 }
 
 export type PriceOutcome = {
@@ -102,7 +115,7 @@ export function groupTargets(rows: PriceTarget[]): PriceGroup[] {
   return [...groups.values()]
 }
 
-export type OutcomeCandidate = { id: string; ticketUrl: string | null; sourceUrl: string | null }
+export type OutcomeCandidate = { id: string; ticketUrl: string | null; sourceUrl: string | null; date?: Date | string | null }
 
 /**
  * The rows one lookup outcome may land on. The lookup ran for the group's
@@ -112,28 +125,42 @@ export type OutcomeCandidate = { id: string; ticketUrl: string | null; sourceUrl
  * URL with the group. Applying one listing's price to siblings that only
  * share an organiser or series page is how a price read on one seller's page
  * once landed on rows whose ticket links pointed somewhere else entirely.
+ * A sibling row must also be for the sample's own date: a multi-date event
+ * shares one ticket URL across all its dates, and one date's price is not
+ * another date's price. Rows for other dates keep no outcome and stay
+ * candidates for a later run, which prices them from their own read. A
+ * candidate carrying no date at all keeps the URL-only rule above (the
+ * enrich sweep's candidates always carry one).
  */
 export function outcomeRowIds(group: PriceGroup, ticketPage: string | null, candidates: OutcomeCandidate[]): string[] {
   const readKey = (ticketPage ? lookupKey(ticketPage) : null) ?? group.key
+  const sampleDate = rowDateKey(group.sample)
   const out = new Set<string>()
   for (const row of candidates) {
     if (row.id === group.sample.id) {
       out.add(row.id)
       continue
     }
+    const candidateDate = rowDateKey(row)
+    if (sampleDate && candidateDate && candidateDate !== sampleDate) continue
     if (lookupKey(row.ticketUrl) === readKey || lookupKey(row.sourceUrl) === readKey) out.add(row.id)
   }
   return [...out]
 }
 
-async function readHumanitix(url: string, fetch: PriceFetch): Promise<PriceOutcome | null> {
+async function readHumanitix(url: string, fetch: PriceFetch, dateKey: string | null = null): Promise<PriceOutcome | null> {
   const dataUrl = humanitixDataUrl(url)
   if (!dataUrl) return null
   const res = await fetch({ url: dataUrl, accept: 'application/json' })
   if (!res.body || res.status >= 400) return missed(statusReason(res, false), url)
-  const parsed = humanitixPayloadPrice(res.body)
+  const parsed = humanitixPayloadPrice(res.body, dateKey)
   if (!parsed.event) return missed(PRICE_REASON.sourceDown, url)
   if (parsed.read?.price) return found(parsed.read, url)
+  // The tickets page is the event's own page for every date at once. It
+  // may only speak when the payload covered the date being priced and
+  // merely omitted the prices; for an uncovered date it would hand this
+  // row another date's price.
+  if (parsed.coversDate === false) return missed(PRICE_REASON.humanitix, url)
   const page = publicUrl(url)
   const ticketsUrl = page ? `https://${page.hostname}${page.pathname.replace(/\/+$/, '')}/tickets` : null
   if (!ticketsUrl) return missed(PRICE_REASON.humanitix, url)
@@ -144,7 +171,7 @@ async function readHumanitix(url: string, fetch: PriceFetch): Promise<PriceOutco
   return missed(PRICE_REASON.humanitix, url)
 }
 
-async function readCos(url: string, fetch: PriceFetch, apiKey: string | null): Promise<PriceOutcome | null> {
+async function readCos(url: string, fetch: PriceFetch, apiKey: string | null, dateKey: string | null = null): Promise<PriceOutcome | null> {
   const slug = cosEventSlug(url)
   if (!slug) return null
   const api = `https://whatson.cityofsydney.nsw.gov.au/api/v1/events/eventsearch/${encodeURIComponent(slug)}`
@@ -160,7 +187,7 @@ async function readCos(url: string, fetch: PriceFetch, apiKey: string | null): P
   const next = typeof link === 'string' && publicUrl(link) && lookupKey(link) !== lookupKey(url) ? link : null
   if (!next) return null
   if (isTicketekHost(next)) return missed(PRICE_REASON.ticketek, next)
-  return readTarget(next, fetch, 1, apiKey)
+  return readTarget(next, fetch, 1, apiKey, dateKey)
 }
 
 async function readMoshtix(url: string, fetch: PriceFetch): Promise<PriceOutcome | null> {
@@ -185,7 +212,7 @@ async function readMoshtix(url: string, fetch: PriceFetch): Promise<PriceOutcome
   return null
 }
 
-async function readEventbrite(url: string, fetch: PriceFetch): Promise<PriceOutcome | null> {
+async function readEventbrite(url: string, fetch: PriceFetch, dateKey: string | null = null): Promise<PriceOutcome | null> {
   const id = eventbriteEventId(url)
   if (!id) return null
   const api = `https://www.eventbrite.com.au/api/v3/destination/events/?event_ids=${id}&expand=ticket_availability&page_size=1`
@@ -199,7 +226,7 @@ async function readEventbrite(url: string, fetch: PriceFetch): Promise<PriceOutc
     if (availability && availability.is_free === false) return missed(PRICE_REASON.unfixed, url)
     return missed(statusReason(page, false), url)
   }
-  const fromPage = pagePrice(page.body)
+  const fromPage = pagePrice(page.body, dateKey)
   if (fromPage?.price) return found(fromPage, url)
   if (availability && availability.is_free === false && !explicitAdmissionPrice(visibleText(page.body))) return missed(PRICE_REASON.unfixed, url)
   return null
@@ -217,7 +244,7 @@ async function readTicketmaster(url: string, fetch: PriceFetch, apiKey: string |
   return missed(PRICE_REASON.ticketmaster, url)
 }
 
-async function readBrisbane(url: string, fetch: PriceFetch, apiKey: string | null): Promise<PriceOutcome | null> {
+async function readBrisbane(url: string, fetch: PriceFetch, apiKey: string | null, dateKey: string | null = null): Promise<PriceOutcome | null> {
   const id = bccEventId(url)
   if (!id) return null
   const api = `${BCC_DATASET}?limit=5&where=${encodeURIComponent(`web_link like "%eventid=${id}%"`)}`
@@ -228,16 +255,16 @@ async function readBrisbane(url: string, fetch: PriceFetch, apiKey: string | nul
     const read = readPrice(row.cost ?? null)
     if (read.price) return found(read, url)
     const booking = typeof row.bookings === 'string' ? row.bookings.match(/https?:\/\/[^"'\s<]+/)?.[0] : null
-    if (booking && !isTicketekHost(booking) && lookupKey(booking) !== lookupKey(url)) return readTarget(booking, fetch, 1, apiKey)
+    if (booking && !isTicketekHost(booking) && lookupKey(booking) !== lookupKey(url)) return readTarget(booking, fetch, 1, apiKey, dateKey)
     if (booking && isTicketekHost(booking)) return missed(PRICE_REASON.ticketek, booking)
   }
   return null
 }
 
-async function readGeneric(url: string, fetch: PriceFetch, hopsLeft: number, apiKey: string | null): Promise<PriceOutcome> {
+async function readGeneric(url: string, fetch: PriceFetch, hopsLeft: number, apiKey: string | null, dateKey: string | null = null): Promise<PriceOutcome> {
   const res = await fetch({ url })
   if (!res.body || res.status >= 400) return missed(statusReason(res, hopsLeft < 2), url)
-  const read = pagePrice(res.body)
+  const read = pagePrice(res.body, dateKey)
   if (read?.price) return found(read, url)
   if (hopsLeft <= 0) return missed(PRICE_REASON.unpublished, url)
   const links = ticketCtas(res.body, url).filter((link) => lookupKey(link) !== lookupKey(url))
@@ -246,7 +273,7 @@ async function readGeneric(url: string, fetch: PriceFetch, hopsLeft: number, api
   for (const link of links) {
     if (/hotel|package|accommodation/i.test(link) && !isKnownTicketer(link)) continue
     if (!isKnownTicketer(link) && hopsLeft < 2) continue
-    const next = await readTarget(link, fetch, hopsLeft - 1, apiKey)
+    const next = await readTarget(link, fetch, hopsLeft - 1, apiKey, dateKey)
     if (next?.price || (next?.reason && next.reason !== PRICE_REASON.unpublished)) return next
   }
   return missed(PRICE_REASON.unpublished, url)
@@ -265,20 +292,20 @@ function ticketCtasIncludingTicketek(html: string, base: string): string[] {
   return out
 }
 
-async function readTarget(url: string, fetch: PriceFetch, hopsLeft: number, apiKey: string | null): Promise<PriceOutcome | null> {
+async function readTarget(url: string, fetch: PriceFetch, hopsLeft: number, apiKey: string | null, dateKey: string | null = null): Promise<PriceOutcome | null> {
   if (!publicUrl(url) || skipHost(url)) {
     return isTicketekHost(url) ? missed(PRICE_REASON.ticketek, url) : null
   }
-  if (humanitixDataUrl(url)) return readHumanitix(url, fetch)
-  if (cosEventSlug(url)) return readCos(url, fetch, apiKey)
+  if (humanitixDataUrl(url)) return readHumanitix(url, fetch, dateKey)
+  if (cosEventSlug(url)) return readCos(url, fetch, apiKey, dateKey)
   if (moshtixEventId(url)) return readMoshtix(url, fetch)
-  if (eventbriteEventId(url)) return readEventbrite(url, fetch)
+  if (eventbriteEventId(url)) return readEventbrite(url, fetch, dateKey)
   if (ticketmasterEventId(url)) return readTicketmaster(url, fetch, apiKey)
   if (bccEventId(url)) {
-    const direct = await readBrisbane(url, fetch, apiKey)
+    const direct = await readBrisbane(url, fetch, apiKey, dateKey)
     if (direct?.price || direct?.reason) return direct
   }
-  return readGeneric(url, fetch, hopsLeft, apiKey)
+  return readGeneric(url, fetch, hopsLeft, apiKey, dateKey)
 }
 
 export async function resolveEventPrice(row: LookupRow, fetch: PriceFetch, opts?: { ticketmasterKey?: string | null }): Promise<PriceOutcome> {
@@ -286,25 +313,31 @@ export async function resolveEventPrice(row: LookupRow, fetch: PriceFetch, opts?
   const unique = [...new Set(urls.map((url) => lookupKey(url)).filter((url): url is string => !!url))]
   if (!unique.length) return missed(PRICE_REASON.noLink)
   const key = opts?.ticketmasterKey ?? null
+  // The date this row is for. The structured multi-date readers (JSON-LD
+  // node sets, Humanitix payloads) refuse a price that belongs to another
+  // date, and pagePrice refuses a whole page whose dated nodes prove its
+  // prices are other dates'. Per-id readers (Ticketmaster, Moshtix,
+  // Eventbrite availability) are date-specific by construction.
+  const dateKey = rowDateKey(row)
   let fallback: PriceOutcome | null = null
   for (const url of unique) {
     if (isTicketekHost(url)) continue
     let outcome: PriceOutcome | null = null
     if (ticketmasterEventId(url)) outcome = await readTicketmaster(url, fetch, key)
-    else if (humanitixDataUrl(url)) outcome = await readHumanitix(url, fetch)
+    else if (humanitixDataUrl(url)) outcome = await readHumanitix(url, fetch, dateKey)
     else if (moshtixEventId(url)) outcome = await readMoshtix(url, fetch)
-    else if (eventbriteEventId(url)) outcome = await readEventbrite(url, fetch)
-    else if (cosEventSlug(url)) outcome = await readCos(url, fetch, key)
-    else if (bccEventId(url)) outcome = await readBrisbane(url, fetch, key)
+    else if (eventbriteEventId(url)) outcome = await readEventbrite(url, fetch, dateKey)
+    else if (cosEventSlug(url)) outcome = await readCos(url, fetch, key, dateKey)
+    else if (bccEventId(url)) outcome = await readBrisbane(url, fetch, key, dateKey)
     if (outcome?.price) return outcome
     if (outcome?.reason === PRICE_REASON.moshtix) {
-      const page = await readGeneric(url, fetch, 1, key)
+      const page = await readGeneric(url, fetch, 1, key, dateKey)
       if (page.price) return page
       if (page.reason && TRANSIENT_PRICE_REASONS.has(page.reason)) return page
       return outcome
     }
     if (outcome?.reason) return outcome
-    const page = await readGeneric(url, fetch, 2, key)
+    const page = await readGeneric(url, fetch, 2, key, dateKey)
     if (page.price) return page
     if (page.reason && TRANSIENT_PRICE_REASONS.has(page.reason)) return page
     fallback = page

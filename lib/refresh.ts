@@ -1,6 +1,7 @@
 import { prisma, runWithJobPrisma } from '@/lib/prisma'
 import { writeHeartbeat } from '@/lib/job-watermark'
 import { runRetirementPass, RETIREMENT_PASS_BUDGET_MS } from '@/lib/retirement'
+import { runLinkHealthPass, LINK_HEALTH_BUDGET_MS } from '@/lib/link-health'
 import { fetchTicketmasterEvents } from '@/lib/ticketmaster'
 import { fetchEventbriteEvents } from '@/lib/sources/eventbrite'
 import { fetchFrontierEvents, fetchCityOfSydneyEvents, fetchHumanitixEvents } from '@/lib/sources/promoters'
@@ -637,6 +638,14 @@ async function finalizeCycle(): Promise<RefreshResult> {
   console.log('[refresh] retirement pass finished')
   if (retirement.error) postErrors.push(`Retirement pass: ${retirement.error.message}`)
   else if (retirement.timedOut) postErrors.push('Retirement pass: time budget reached')
+  // Link health runs after retirement for the same reason: it judges the
+  // outbound URL itself (which retirement never fetches), its own budget
+  // keeps it inside the invocation, and a failure here never fails the cycle.
+  console.log('[refresh] link health pass started')
+  const linkHealth = await runWithSourceBudget('Link health pass', LINK_HEALTH_BUDGET_MS, () => runLinkHealthPass())
+  console.log('[refresh] link health pass finished')
+  if (linkHealth.error) postErrors.push(`Link health pass: ${linkHealth.error.message}`)
+  else if (linkHealth.timedOut) postErrors.push('Link health pass: time budget reached')
   if (postErrors.length) {
     console.log('[refresh] cycle log update started')
     await prisma.refreshLog.update({

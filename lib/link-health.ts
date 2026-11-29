@@ -1,0 +1,528 @@
+/**
+ * Outbound link health: the "Get tickets" / "More info" link an event page
+ * sends a visitor to must still be there.
+ *
+ * Ticket and listing pages rot independently of the feeds that list the
+ * event: a source keeps re-listing an event whose Humanitix page has been
+ * taken down, and nothing noticed (E2E-48 — a live census on 2026-11-30
+ * found 22 confirmed-dead links across 25 upcoming events, ~1.1% of unique
+ * live ticket links). The retirement pass cannot see this: it judges the
+ * source listing, never the outbound URL itself.
+ *
+ * This pass checks the exact stored URL `eventOutbound()` would send a
+ * visitor to (lib/listing-link.ts; generated search fallbacks are not
+ * checked — they are not the event's own page), on the same discipline as
+ * lib/retirement.ts:
+ * - Only a definitive 404 or 410 counts as dead. A 403, 429, 5xx, timeout
+ *   or network error proves nothing — Ticketmaster bot-blocks server-side
+ *   fetches outright — so it never counts toward a hide. An unknown result
+ *   neither counts nor breaks a chain: the rule is two consecutive DEAD
+ *   CHECKS of the event's current URL (a URL change restarts the count,
+ *   because the old page's death says nothing about the new one).
+ * - A hide is one transaction: deletedAt, the LINK_RETIRED audit and the
+ *   ledger row that records ownership land together or not at all, so a
+ *   pass killed mid-flight can never leave a hide the next pass cannot
+ *   see and restore. Restores are symmetric, and a restore only lifts the
+ *   delete whose timestamp is the hide this pass recorded (within a few
+ *   seconds) — a delete set by anyone else, at any other time, is never
+ *   lifted.
+ * - A host whose links suddenly read dead at an implausible rate is
+ *   treated as a broken checker target, not a vanishing catalogue: judged
+ *   per unique URL (one shared page is one observation, however many
+ *   events point at it), its dead results that pass do not count, hides
+ *   it would have caused are held, and an OPEN audit is left for admins.
+ *   This mirrors retirement's guard, including its accepted trade-off: a
+ *   host that reads broken on every pass can never mass-hide, and the
+ *   OPEN audit is the escalation path.
+ * - Unknown verdicts still stamp the ledger's checkedAt. Without that, a
+ *   permanently bot-blocked host's events would sit at the front of the
+ *   rotation forever and starve every other host's checks.
+ *
+ * State lives in the EventLinkHealth table (one row per checked event).
+ * The pass no-ops until that table exists — see
+ * prisma/sql/20261130_event_link_health.sql — so the code is safe to
+ * deploy before the DDL is applied. Runs inside the finalize cycle, after
+ * the retirement pass; no new cron. Every phase is deadline-checked
+ * against the pass budget, and the state guards above keep two
+ * overlapping passes (an overrun orphan and the next cycle) convergent
+ * rather than conflicting.
+ */
+import { prisma } from '@/lib/prisma'
+import { eventOutbound } from '@/lib/listing-link'
+import { toSydneyParts } from '@/lib/event-store-parts'
+
+export const LINK_HEALTH_BUDGET_MS = 60_000
+/** Consecutive confirmed-dead checks of the current URL before a link can hide its event. */
+export const LINK_MISSES_BEFORE_HIDE = 2
+/** Dead share of a host's judged URLs beyond both bounds looks like a broken target, not rot. */
+export const LINK_SUSPICIOUS_SHARE = 0.3
+export const LINK_SUSPICIOUS_MIN = 10
+/**
+ * How close a delete's timestamp must be to the hide this pass recorded
+ * for a restore to call it ours (mirrors retirement's authorship test,
+ * tighter because the value round-trips from our own ledger write).
+ */
+export const LINK_DELETE_AUTHORSHIP_TOLERANCE_MS = 5_000
+const CHECK_TIMEOUT_MS = 5_000
+const CHECK_CONCURRENCY = 10
+const PASS_CANDIDATE_CAP = 350
+const FETCH_BUDGET_MS = 40_000
+const CHECK_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+export type LinkVerdict = 'alive' | 'dead' | 'unknown'
+
+/** Only a definitive "this page is gone" counts. Everything else is no judgement. */
+export function classifyLinkStatus(status: number): LinkVerdict {
+  if (status === 404 || status === 410) return 'dead'
+  if (status >= 200 && status < 400) return 'alive'
+  return 'unknown'
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+}
+
+export type LinkCheckInput = {
+  eventId: string
+  url: string
+  /** The URL the ledger last checked for this event; a change restarts the miss count. */
+  lastUrl: string | null
+  /** The event's current soft-delete, if any. */
+  deletedAt: Date | null
+  /** Ledger state before this pass: consecutive dead count and whether this pass owns a hide. */
+  misses: number
+  retiredAt: Date | null
+}
+
+export type LinkHealthPlan = {
+  /** Final ledger state per checked event (the runner stamps checkedAt itself). */
+  upserts: { eventId: string; url: string; misses: number; retiredAt: Date | null }[]
+  hideEventIds: string[]
+  restoreEventIds: string[]
+  /** Events that met the hide rule but were held because their host read suspicious. */
+  heldEventIds: string[]
+  /** Held hides per host, for the admin audits. */
+  heldByHost: Record<string, number>
+  /** Hosts whose dead rate this pass was implausible. */
+  suspiciousHosts: string[]
+  judged: number
+  dead: number
+}
+
+/**
+ * Pure plan for one pass. `verdicts` carries one verdict per checked URL;
+ * events whose URL has no verdict were not reached this pass and are left
+ * completely untouched (no stamp, no miss change). Suspicion is judged per
+ * unique URL: a page shared by fifty events is one observation.
+ */
+export function planLinkHealth(input: {
+  checks: LinkCheckInput[]
+  verdicts: Map<string, LinkVerdict>
+  now: Date
+}): LinkHealthPlan {
+  const judgedByHost = new Map<string, number>()
+  const deadByHost = new Map<string, number>()
+  let judged = 0
+  let dead = 0
+  for (const [url, verdict] of input.verdicts) {
+    if (verdict === 'unknown') continue
+    const host = hostOf(url)
+    judged++
+    judgedByHost.set(host, (judgedByHost.get(host) ?? 0) + 1)
+    if (verdict === 'dead') {
+      dead++
+      deadByHost.set(host, (deadByHost.get(host) ?? 0) + 1)
+    }
+  }
+  const suspiciousHosts: string[] = []
+  for (const [host, hostDead] of deadByHost) {
+    const hostJudged = judgedByHost.get(host) ?? 0
+    if (hostDead >= LINK_SUSPICIOUS_MIN && hostJudged > 0 && hostDead > hostJudged * LINK_SUSPICIOUS_SHARE) {
+      suspiciousHosts.push(host)
+    }
+  }
+  const suspicious = new Set(suspiciousHosts)
+
+  const upserts: LinkHealthPlan['upserts'] = []
+  const hideEventIds: string[] = []
+  const restoreEventIds: string[] = []
+  const heldEventIds: string[] = []
+  const heldByHost: Record<string, number> = {}
+  for (const check of input.checks) {
+    const verdict = input.verdicts.get(check.url)
+    if (!verdict) continue
+    // A changed URL restarts the count: the old page's death is not
+    // evidence about the new one. Ownership of an existing hide is NOT
+    // released by a URL change — the event is still hidden because of us,
+    // and a live verdict on its current URL restores it below.
+    const baseMisses = check.lastUrl && check.lastUrl !== check.url ? 0 : check.misses
+    let misses = baseMisses
+    // Ownership of a hide only counts while the delete it set is still in
+    // place. If someone lifted the delete out-of-band, the stale retiredAt
+    // must not block a future hide, so it is released here.
+    let retiredAt = check.retiredAt && check.deletedAt ? check.retiredAt : null
+    if (verdict === 'alive') {
+      misses = 0
+      if (retiredAt) {
+        restoreEventIds.push(check.eventId)
+        retiredAt = null
+      }
+    } else if (verdict === 'dead') {
+      if (suspicious.has(hostOf(check.url))) {
+        // A distrusted pass: the dead result does not count, and a hide it
+        // would have completed is held rather than actioned.
+        if (!retiredAt && !check.deletedAt && baseMisses + 1 >= LINK_MISSES_BEFORE_HIDE) {
+          heldEventIds.push(check.eventId)
+          const host = hostOf(check.url)
+          heldByHost[host] = (heldByHost[host] ?? 0) + 1
+        }
+      } else {
+        misses = baseMisses + 1
+        if (!retiredAt && !check.deletedAt && misses >= LINK_MISSES_BEFORE_HIDE) {
+          hideEventIds.push(check.eventId)
+          retiredAt = input.now
+        }
+      }
+    }
+    upserts.push({ eventId: check.eventId, url: check.url, misses, retiredAt })
+  }
+  return { upserts, hideEventIds, restoreEventIds, heldEventIds, heldByHost, suspiciousHosts, judged, dead }
+}
+
+async function fetchVerdict(url: string): Promise<LinkVerdict> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: { 'user-agent': CHECK_UA, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+    })
+    const verdict = classifyLinkStatus(res.status)
+    try {
+      await res.body?.cancel()
+    } catch { /* the status was all we needed */ }
+    return verdict
+  } catch {
+    return 'unknown'
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Fetch each unique URL once, bounded by concurrency and a start deadline. */
+async function fetchAllVerdicts(urls: string[], deadlineMs: number): Promise<Map<string, LinkVerdict>> {
+  const verdicts = new Map<string, LinkVerdict>()
+  let next = 0
+  const worker = async () => {
+    while (next < urls.length) {
+      if (Date.now() > deadlineMs) return
+      const url = urls[next++]
+      verdicts.set(url, await fetchVerdict(url))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, urls.length) }, worker))
+  return verdicts
+}
+
+/**
+ * The hide, whole: the delete, its audit and the ledger row that records
+ * ownership commit together or not at all — a pass killed anywhere can
+ * never leave a hide the ledger does not know about.
+ */
+async function hideForDeadLink(check: LinkCheckInput, misses: number, now: Date): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const res = await tx.event.updateMany({
+      where: { id: check.eventId, deletedAt: null },
+      data: { deletedAt: now },
+    })
+    if (res.count === 0) return false
+    await tx.qualityAudit.create({
+      data: {
+        eventId: check.eventId,
+        action: 'LINK_RETIRED',
+        status: null,
+        detail: `The page this event's outbound link points to (${check.url}) returned 404/410 on ${LINK_MISSES_BEFORE_HIDE} consecutive link-health checks. Soft-hidden, never deleted; it restores automatically when a check finds the link alive again.`,
+      },
+    })
+    await tx.eventLinkHealth.upsert({
+      where: { eventId: check.eventId },
+      create: { eventId: check.eventId, url: check.url, checkedAt: now, misses, retiredAt: now },
+      update: { url: check.url, checkedAt: now, misses, retiredAt: now },
+    })
+    return true
+  })
+}
+
+/**
+ * The restore, whole — and it only lifts OUR delete: the update pins
+ * deletedAt to the hide timestamp the ledger recorded (within the
+ * authorship tolerance), so a delete set by anyone else, or re-set after
+ * a manual restore, is never lifted.
+ */
+async function restoreForLiveLink(check: LinkCheckInput, now: Date): Promise<boolean> {
+  const retiredAt = check.retiredAt
+  if (!retiredAt) return false
+  return prisma.$transaction(async (tx) => {
+    const res = await tx.event.updateMany({
+      where: {
+        id: check.eventId,
+        deletedAt: {
+          gte: new Date(retiredAt.getTime() - LINK_DELETE_AUTHORSHIP_TOLERANCE_MS),
+          lte: new Date(retiredAt.getTime() + LINK_DELETE_AUTHORSHIP_TOLERANCE_MS),
+        },
+      },
+      data: { deletedAt: null },
+    })
+    if (res.count === 0) return false
+    await tx.qualityAudit.create({
+      data: {
+        eventId: check.eventId,
+        action: 'LINK_RESTORED',
+        status: null,
+        detail: `The outbound link (${check.url}) answers again after this event was hidden for a dead link. Soft-delete lifted.`,
+      },
+    })
+    await tx.eventLinkHealth.upsert({
+      where: { eventId: check.eventId },
+      create: { eventId: check.eventId, url: check.url, checkedAt: now, misses: 0, retiredAt: null },
+      update: { url: check.url, checkedAt: now, misses: 0, retiredAt: null },
+    })
+    return true
+  })
+}
+
+/** True when the probe failure means "no table / no generated client yet" rather than a real fault. */
+function isNotDeployedError(err: unknown): boolean {
+  const code = (err as { code?: unknown })?.code
+  if (code === 'P2021') return true // the table does not exist in the database
+  const message = err instanceof Error ? err.message : String(err)
+  return /eventLinkHealth is not a function|Cannot read properties of undefined/i.test(message)
+}
+
+const EMPTY = { checked: 0, judged: 0, dead: 0, hidden: 0, restored: 0, held: 0 }
+
+/**
+ * One link-health pass. Idempotent in the same way the retirement pass is:
+ * hides and restores derive from the ledger, so a repeat pass changes
+ * nothing the first one settled. Never throws for a missing table — until
+ * the DDL lands there is simply nothing to check with; any other probe
+ * failure is a real fault and is reported to the finalize cycle log.
+ */
+export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY> {
+  try {
+    await prisma.eventLinkHealth.findFirst({ select: { eventId: true } })
+  } catch (err) {
+    if (!isNotDeployedError(err)) throw err
+    console.log(
+      '[link-health] EventLinkHealth is unavailable; skipping the pass (apply prisma/sql/20261130_event_link_health.sql to enable it)',
+      err instanceof Error ? err.message : err,
+    )
+    return EMPTY
+  }
+
+  const deadline = now.getTime() + LINK_HEALTH_BUDGET_MS - 10_000
+  const todayStart = new Date(`${toSydneyParts(now).date}T00:00:00.000Z`)
+  const scope = {
+    date: { gte: todayStart },
+    duplicateOfId: null,
+    communityKey: null,
+    status: { not: 'CANCELLED' },
+    hidden: false,
+    OR: [{ moderationStatus: null }, { moderationStatus: { not: 'hidden' } }],
+  }
+  const select = {
+    id: true,
+    title: true,
+    source: true,
+    ticketUrl: true,
+    sourceUrl: true,
+    organiserUrl: true,
+    deletedAt: true,
+    linkHealth: { select: { url: true, misses: true, retiredAt: true, checkedAt: true } },
+  } as const
+
+  // Events this pass itself hid come first, however old their last check:
+  // a link that comes back should restore its event on the next pass.
+  const retiredRows = await prisma.eventLinkHealth.findMany({
+    where: { retiredAt: { not: null } },
+    orderBy: { checkedAt: 'asc' },
+    select: { eventId: true },
+    take: PASS_CANDIDATE_CAP,
+  })
+  const retiredEvents = retiredRows.length
+    ? await prisma.event.findMany({ where: { ...scope, id: { in: retiredRows.map((r) => r.eventId) } }, select })
+    : []
+
+  const live: typeof retiredEvents = []
+  let slots = PASS_CANDIDATE_CAP - retiredEvents.length
+  if (slots > 0) {
+    // Events carrying a miss come before everyone else: their second check
+    // must not be starved by a flood of never-checked events, or the
+    // two-check rule silently never completes for them.
+    const carrying = await prisma.event.findMany({
+      where: { ...scope, deletedAt: null, linkHealth: { is: { misses: { gt: 0 } } } },
+      orderBy: { linkHealth: { checkedAt: 'asc' } },
+      take: slots,
+      select,
+    })
+    live.push(...carrying)
+    slots -= carrying.length
+  }
+  if (slots > 0) {
+    const neverChecked = await prisma.event.findMany({
+      where: { ...scope, deletedAt: null, linkHealth: { is: null } },
+      orderBy: { date: 'asc' },
+      take: slots,
+      select,
+    })
+    live.push(...neverChecked)
+    slots -= neverChecked.length
+  }
+  if (slots > 0) {
+    const stalest = await prisma.event.findMany({
+      where: { ...scope, deletedAt: null, linkHealth: { isNot: null } },
+      orderBy: { linkHealth: { checkedAt: 'asc' } },
+      take: slots,
+      select,
+    })
+    live.push(...stalest)
+  }
+
+  const checks: LinkCheckInput[] = []
+  const seen = new Set<string>()
+  for (const ev of [...retiredEvents, ...live]) {
+    if (seen.has(ev.id)) continue // the candidate tiers can overlap; judge each event once
+    seen.add(ev.id)
+    if (ev.deletedAt && !ev.linkHealth?.retiredAt) continue // soft-deleted by someone else; never ours to judge
+    const outbound = eventOutbound({
+      id: ev.id,
+      title: ev.title,
+      ticketUrl: ev.ticketUrl,
+      sourceUrl: ev.sourceUrl,
+      organiserUrl: ev.organiserUrl,
+      source: ev.source,
+    })
+    if (!outbound || outbound.kind === 'search') continue
+    if (!/^https?:\/\//i.test(outbound.href)) continue
+    checks.push({
+      eventId: ev.id,
+      url: outbound.href,
+      lastUrl: ev.linkHealth?.url ?? null,
+      deletedAt: ev.deletedAt,
+      misses: ev.linkHealth?.misses ?? 0,
+      retiredAt: ev.linkHealth?.retiredAt ?? null,
+    })
+  }
+  if (!checks.length) {
+    console.log('[link-health]', EMPTY)
+    return EMPTY
+  }
+
+  const urls = [...new Set(checks.map((c) => c.url))]
+  const verdicts = await fetchAllVerdicts(urls, now.getTime() + FETCH_BUDGET_MS)
+  const plan = planLinkHealth({ checks, verdicts, now })
+  const checkById = new Map(checks.map((c) => [c.eventId, c]))
+  const planById = new Map(plan.upserts.map((u) => [u.eventId, u]))
+
+  // Hides and restores write their own ledger rows inside their
+  // transactions. The bulk upserts below therefore skip any event whose
+  // transaction settled it; for one whose transaction lost a race, the
+  // upsert is rewritten to the pre-pass ownership (the check still counts
+  // — the link really is dead/alive — but we claim no hide we did not set
+  // and release none we still hold).
+  const settled = new Set<string>()
+  const overrides = new Map<string, { misses: number; retiredAt: Date | null }>()
+
+  let hidden = 0
+  for (const eventId of plan.hideEventIds) {
+    if (Date.now() > deadline) break
+    const check = checkById.get(eventId)
+    if (!check) continue
+    if (await hideForDeadLink(check, planById.get(eventId)?.misses ?? LINK_MISSES_BEFORE_HIDE, now)) {
+      hidden++
+      settled.add(eventId)
+    } else {
+      overrides.set(eventId, { misses: planById.get(eventId)?.misses ?? check.misses, retiredAt: null })
+    }
+  }
+  let restored = 0
+  for (const eventId of plan.restoreEventIds) {
+    if (Date.now() > deadline) break
+    const check = checkById.get(eventId)
+    if (!check) continue
+    if (await restoreForLiveLink(check, now)) {
+      restored++
+      settled.add(eventId)
+    } else {
+      // The delete in place is not the one we recorded, so ownership stays
+      // on the ledger (a later manual lift releases it via the planner's
+      // normalisation) — but the live verdict honestly resets the count.
+      overrides.set(eventId, { misses: 0, retiredAt: check.retiredAt })
+    }
+  }
+
+  // The bulk loop shares the hide loop's deadline on purpose: if the hides
+  // ran out of time, the plan upserts that carry their retiredAt must not
+  // be written either (the hide transactions own those rows). Verdicts that
+  // go unstamped are simply re-derived next pass.
+  const bulk = plan.upserts.filter((u) => !settled.has(u.eventId))
+  for (let i = 0; i < bulk.length; i += 100) {
+    if (Date.now() > deadline) {
+      console.warn('[link-health] budget reached; remaining ledger stamps roll to the next pass', { remaining: bulk.length - i })
+      break
+    }
+    const chunk = bulk.slice(i, i + 100)
+    await prisma.$transaction(
+      chunk.map((u) => {
+        const o = overrides.get(u.eventId)
+        const misses = o ? o.misses : u.misses
+        const retiredAt = o ? o.retiredAt : u.retiredAt
+        return prisma.eventLinkHealth.upsert({
+          where: { eventId: u.eventId },
+          create: { eventId: u.eventId, url: u.url, checkedAt: now, misses, retiredAt },
+          update: { url: u.url, checkedAt: now, misses, retiredAt },
+        })
+      }),
+    )
+  }
+
+  if (plan.heldEventIds.length) {
+    for (const host of plan.suspiciousHosts) {
+      if (Date.now() > deadline) break
+      const heldHere = plan.heldByHost[host] ?? 0
+      if (!heldHere) continue
+      const existing = await prisma.qualityAudit.findFirst({
+        where: { action: 'LINK_HEALTH_HELD', status: 'OPEN', detail: { startsWith: `${host} —` } },
+        select: { id: true },
+      })
+      if (!existing) {
+        await prisma.qualityAudit.create({
+          data: {
+            eventId: null,
+            action: 'LINK_HEALTH_HELD',
+            status: 'OPEN',
+            detail: `${host} — an implausible share of its judged links read dead in one link-health pass, so its dead results did not count and ${heldHere} hide(s) on this host were held. A host answering 404 at that rate is treated as a broken target, not a vanishing catalogue; the holds lift when its results look ordinary again.`,
+          },
+        })
+      }
+    }
+    console.warn('[link-health] suspicious host held hides', { hosts: plan.suspiciousHosts, held: plan.heldEventIds.length })
+  }
+
+  const result = {
+    checked: plan.upserts.length,
+    judged: plan.judged,
+    dead: plan.dead,
+    hidden,
+    restored,
+    held: plan.heldEventIds.length,
+  }
+  console.log('[link-health]', result)
+  return result
+}

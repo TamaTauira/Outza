@@ -8,6 +8,7 @@ import { BOOSTS, type BoostId, ATTRIBUTION_NOTE } from '@/lib/sponsorship'
 import { PAYMENTS_COPY } from '@/lib/payments-mode'
 import { formatAud, formatAudCents } from '@/lib/tiers'
 import { clickRate, costPerClick, returnEstimate } from '@/lib/organiser-reach'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 
 type Ev = { id: string; title: string; date: string; city?: string; category?: string; venueName: string }
@@ -59,6 +60,7 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
   const [consent, setConsent] = useState(false)
   const [agreePromoterTerms, setAgreePromoterTerms] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [refundId, setRefundId] = useState<string | null>(null)
   const [email, setEmail] = useState('')
   const [note, setNote] = useState('')
   const [preview, setPreview] = useState(false)
@@ -170,7 +172,6 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
   }
 
   const act = async (action: 'pause' | 'resume' | 'refund', id: string) => {
-    if (action === 'refund' && !window.confirm('Refund this unshown boost to the card that paid?')) return
     const res = await fetch('/api/promoter/campaigns', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -304,7 +305,7 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
                   {row.status !== 'PENDING' && row.status !== 'CANCELLED' && (
                     <Link href={`/promoter/invoice/${row.id}`} className="inline-flex h-9 items-center rounded-md border border-border px-3 text-xs font-semibold">Invoice</Link>
                   )}
-                  {row.refundable && <button type="button" onClick={() => act('refund', row.id)} className="h-9 rounded-md border border-border px-3 text-xs font-semibold">Refund</button>}
+                  {row.refundable && <button type="button" onClick={() => setRefundId(row.id)} className="h-9 rounded-md border border-border px-3 text-xs font-semibold">Refund</button>}
                   {canPause && row.status === 'ACTIVE' && <button type="button" onClick={() => act('pause', row.id)} className="h-9 rounded-md border border-border px-3 text-xs font-semibold">Pause</button>}
                   {canPause && row.status === 'PAUSED' && <button type="button" onClick={() => act('resume', row.id)} className="h-9 rounded-md border border-border px-3 text-xs font-semibold">Resume</button>}
                 </div>
@@ -322,6 +323,17 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
           <Megaphone className="h-3.5 w-3.5" />Pause every live boost
         </button>}
       </section>
+      <AlertDialog open={refundId !== null} onOpenChange={(open) => { if (!open) setRefundId(null) }}>
+        <AlertDialogContent aria-describedby={undefined}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Refund this unshown boost to the card that paid?</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (refundId) { const id = refundId; setRefundId(null); void act('refund', id) } }}>Refund</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

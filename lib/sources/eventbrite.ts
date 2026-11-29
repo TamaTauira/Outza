@@ -6,7 +6,8 @@ import { preferDescription } from '@/lib/description-text'
 import { moneyNumber, priceFromAmounts, readPrice } from '@/lib/price'
 import { distanceKm } from '@/lib/travel'
 import { addressInTasmania, coordsInTasmania } from '@/lib/tas-retag'
-import { INGEST_RADIUS_SLACK_KM, cityForIngest } from '@/lib/venue-city'
+import { INGEST_RADIUS_SLACK_KM, cityForIngest, cityFromPlace, placeLooksForeign } from '@/lib/venue-city'
+import { addressInOtherState, addressStateTail } from '@/lib/seo'
 
 function parseServerData(html: string): any | null {
   const marker = 'window.__SERVER_DATA__ = '
@@ -149,11 +150,24 @@ function listingTruncated(page: ListingPage): boolean {
 }
 
 /** Keep a venue in the city it actually sits in. A Tasmanian address found on a Perth search is filed under Hobart. */
-function filedCity(search: CityDef, lat: number, lng: number, address?: string | null): string | null {
+export function filedCity(search: CityDef, lat: number, lng: number, address?: string | null): string | null {
   const has = Number.isFinite(lat) && Number.isFinite(lng) && !!(lat || lng)
   if (has && coordsInTasmania(lat, lng)) return 'Hobart'
   if (addressInTasmania(address) && (!has || distanceKm({ lat, lng }, search) > search.radiusKm + INGEST_RADIUS_SLACK_KM)) return 'Hobart'
-  if (!has) return search.name
+  if (!has) {
+    // No pin: the searched city is only a guess, and positive evidence
+    // beats it. The foreign check runs first, before resolution, so a
+    // resolver fooled by an alias or a foreign postcode inside an AU
+    // range cannot file the listing. Resolution reads the address alone
+    // (a venue name is not evidence of its city), and the state veto
+    // reads only the address's trailing state token, which a street
+    // name like Victoria Road cannot fake.
+    if (placeLooksForeign({ address })) return null
+    const resolved = cityFromPlace({ address })
+    if (resolved) return resolved.name
+    if (addressInOtherState(addressStateTail(address), search)) return null
+    return search.name
+  }
   return cityForIngest(lat, lng)?.name ?? null
 }
 

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { isListPage, shouldFinishRestore } from '@/lib/scroll-restore'
+import { isBoardPage, isListPage, shouldFinishRestore } from '@/lib/scroll-restore'
 
 // Remembers where people were on a page (and what they had open) so Back
 // lands them on the same spot, even when the list renders in afterwards.
@@ -89,14 +89,17 @@ function writeY(y: number) {
 /**
  * In-app back. If this page was opened from a list (board, local, saved, itinerary, a city
  * landing), this is a real Back so that list's scroll position returns. Otherwise open the
- * last list we were on.
+ * last events board we were on — only a board, and only its path: the last list a tab
+ * scrolled can be /saved or /map with hours-old parameters, and neither is where a
+ * "Back to events" link should land.
  */
 export function returnToEvents(router: { back: () => void; push: (href: string, opts?: { scroll?: boolean }) => void }) {
   let prev: string | null = null
   let target = '/'
   try {
     prev = sessionStorage.getItem(PREV_PREFIX + pageKey())
-    target = sessionStorage.getItem(LIST_KEY) || '/'
+    const lastList = sessionStorage.getItem(LIST_KEY)
+    if (lastList && isBoardPage(lastList)) target = (lastList.split('?')[0] || '/').replace(/\/$/, '') || '/'
   } catch {}
   if (prev && isListPage(prev) && window.history.length > 1) {
     router.back()
@@ -189,6 +192,26 @@ export function installScrollMemory() {
   installed = true
   try { window.history.scrollRestoration = 'manual' } catch {}
 
+  // A fresh document load (typed URL, bookmark, a link from another app or
+  // an email) starts a new journey in this tab. `prev` entries recorded by
+  // an earlier document describe a history this page may not even have —
+  // the entry behind it can be another site entirely, and trusting the
+  // stale record would send Back off the site. Within-document records
+  // are the only trustworthy ones, so a navigate-type load drops them.
+  // Reloads and back/forward loads keep them: the history behind those
+  // really is the journey that recorded them.
+  try {
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    if (nav && nav.type === 'navigate') {
+      const stale: string[] = []
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i)
+        if (k && k.startsWith(PREV_PREFIX)) stale.push(k)
+      }
+      for (const k of stale) sessionStorage.removeItem(k)
+    }
+  } catch {}
+
   const restoreHere = () => {
     const y = readPos(pageKey())
     if (y !== null && !window.location.hash) restoreTo(y)
@@ -218,6 +241,9 @@ export function installScrollMemory() {
   }
 
   window.addEventListener('popstate', () => {
+    // A traversal means any armed return's push never landed (it is
+    // consumed synchronously by the pushState patch when it does).
+    pendingReturn = false
     historyNav = true
     const y = readPos(pageKey())
     cancelRestore?.()

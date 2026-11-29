@@ -10,7 +10,7 @@ import { CATEGORIES, knownCategories } from '@/lib/categories'
 import { cityDef } from '@/lib/cities'
 import { formatPrice, sydneyNow } from '@/lib/board'
 import { boardClockLine } from '@/lib/listing-window'
-import { createBasemap } from '@/lib/map-basemap'
+import { createBasemap, onBasemapReady, preloadBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
 import { loadLeaflet } from '@/lib/load-leaflet'
@@ -227,6 +227,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
 
   // Create the map once Leaflet has loaded
   useEffect(() => {
+    // Start the basemap plugin chunk downloading now so it loads in
+    // parallel with Leaflet and the events fetch, not after them.
+    preloadBasemap()
     let cancelled = false
     ;(async () => {
       const Leaflet = await loadLeaflet()
@@ -250,24 +253,32 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     const L = Lref.current
     if (!ready || !map || !L) return
     let cancelled = false
+    let offReady: (() => void) | undefined
+    let fallback: number | undefined
     ;(async () => {
       try {
         const layer = await createBasemap(L, dark)
         if (cancelled || !mapIsLive(map)) return
         if (tileRef.current) map.removeLayer(tileRef.current)
         tileRef.current = layer.addTo(map)
-        const paint = () => { if (!cancelled) setBasemapReady(true) }
-        window.setTimeout(paint, 2500)
-        try {
-          if (typeof layer.once === 'function') layer.once('load', paint)
-          else if (typeof layer.on === 'function') layer.on('load', paint)
-        } catch { /* the timeout still clears the loader */ }
+        const paint = () => {
+          if (cancelled) return
+          if (fallback !== undefined) window.clearTimeout(fallback)
+          setBasemapReady(true)
+        }
+        // The layer never fires a Leaflet 'load' event (see onBasemapReady),
+        // so readiness comes from the GL map itself. The fallback timer is
+        // armed first, so even a subscription failure cannot trap the loader.
+        fallback = window.setTimeout(paint, 2500)
+        offReady = onBasemapReady(layer, paint)
       } catch (err) {
         if (!isBareNetworkFault(err)) console.error('Map style failed to load:', err)
       }
     })()
     return () => {
       cancelled = true
+      offReady?.()
+      if (fallback !== undefined) window.clearTimeout(fallback)
       detachBasemap(mapInstanceRef.current, tileRef.current)
       tileRef.current = null
     }

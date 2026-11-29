@@ -33,6 +33,21 @@ function slug(name: string) {
 
 const CITY_SLUGS = new Set(CITIES.map((c) => slug(c.name)))
 
+/**
+ * Events boards proper: the home board and the city boards. Other list
+ * pages (/saved, /map, /local…) are lists of their own — a "Back to
+ * events" return should land on a board, not on whichever list a tab
+ * happened to scroll last.
+ */
+export function isBoardPage(key: string): boolean {
+  const path = (key.split('?')[0] || '/').replace(/\/$/, '') || '/'
+  if (path === '/') return true
+  const parts = path.split('/').filter(Boolean)
+  if (!parts.length) return false
+  // /sydney, /sydney/events, /sydney/tonight, suburb and topic landings.
+  return CITY_SLUGS.has(parts[0])
+}
+
 /** Pages whose scroll position should come back with the browser Back button or an in-app back link. */
 export function isListPage(key: string): boolean {
   const path = (key.split('?')[0] || '/').replace(/\/$/, '') || '/'

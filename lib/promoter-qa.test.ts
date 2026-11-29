@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { interpretQuery } from './ai-search-parse'
 import { publicEmailError } from './email'
 import { isHiddenFromPublic } from './community-shared'
-import { applyListingField, campaignEndsBeforeEvent, campaignScheduleNote, finishTimeError, listingHiddenOnCreate, listingPayloadPrice, parsePromoterListing } from './promoter-listing'
+import { applyListingField, campaignEndsBeforeEvent, campaignScheduleNote, finishTimeError, formatTimeText, listingHiddenOnCreate, listingPayloadPrice, parsePromoterListing, parseTimeText } from './promoter-listing'
 import { outzaVerified, priceSummary, scheduleCue } from './quality'
 import { extractPostcode, pinIsCityDump, placeFromText } from './venue-place'
 
@@ -141,4 +141,43 @@ test('a new organiser listing is a hidden draft until publish, and Free clears t
   assert.equal(cleared.price, '')
   assert.equal(listingPayloadPrice(true, '$25'), '')
   assert.equal(listingPayloadPrice(false, '$40'), '$40')
+})
+
+test('typed and pasted times parse into stored HH:MM (PRO-06)', () => {
+  assert.equal(parseTimeText('7:30 pm'), '19:30')
+  assert.equal(parseTimeText('7:30pm'), '19:30')
+  assert.equal(parseTimeText('19:30'), '19:30')
+  assert.equal(parseTimeText('7pm'), '19:00')
+  assert.equal(parseTimeText('7.30 pm'), '19:30')
+  assert.equal(parseTimeText('7:30 p.m.'), '19:30')
+  assert.equal(parseTimeText('730pm'), '19:30')
+  assert.equal(parseTimeText('1930'), '19:30')
+  assert.equal(parseTimeText('19:30:00'), '19:30')
+  assert.equal(parseTimeText('12:00 am'), '00:00')
+  assert.equal(parseTimeText('12:00 pm'), '12:00')
+  assert.equal(parseTimeText('12:15 am'), '00:15')
+  assert.equal(parseTimeText('0:05'), '00:05')
+  assert.equal(parseTimeText('0:30 pm'), '12:30')
+  assert.equal(parseTimeText(''), null)
+  assert.equal(parseTimeText('7'), null)
+  assert.equal(parseTimeText('9:5'), null)
+  assert.equal(parseTimeText('7.5 pm'), null)
+  assert.equal(parseTimeText('7:60'), null)
+  assert.equal(parseTimeText('7:30:99'), null)
+  assert.equal(parseTimeText('25:00'), null)
+  assert.equal(parseTimeText('13pm'), null)
+  assert.equal(parseTimeText('19:30 pm'), null)
+  assert.equal(parseTimeText('half past seven'), null)
+  assert.equal(formatTimeText('19:30'), '7:30 pm')
+  assert.equal(formatTimeText('00:00'), '12:00 am')
+  assert.equal(formatTimeText('12:00'), '12:00 pm')
+  assert.equal(formatTimeText('09:05'), '9:05 am')
+  assert.equal(formatTimeText(''), '')
+  assert.equal(formatTimeText('7:30'), '')
+  assert.equal(formatTimeText('24:00'), '')
+  assert.equal(formatTimeText('23:60'), '')
+  assert.equal(parseTimeText('2400'), null)
+  assert.equal(parseTimeText('2360'), null)
+  assert.equal(parseTimeText('123'), '01:23')
+  assert.equal(parseTimeText('7:30 pm extra'), null)
 })

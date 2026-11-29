@@ -10,6 +10,14 @@ export type LocalAdKind = (typeof LOCAL_AD_KINDS)[number]['key']
 export const isLocalAdKind = (k: unknown): k is LocalAdKind => LOCAL_AD_KINDS.some((x) => x.key === k)
 export const kindLabel = (k: string) => LOCAL_AD_KINDS.find((x) => x.key === k)?.label ?? 'Local pick'
 
+/**
+ * The description as the server measures it (PRO-22): trimmed, with runs of
+ * whitespace collapsed. The purchase form counts this normalised length so
+ * its counter, alert and submit guard judge exactly what validateLocalAd
+ * in lib/local-ads will judge — never stricter, never looser.
+ */
+export const normaliseBlurb = (s: string) => s.trim().replace(/\s+/g, ' ')
+
 /** One live recommendation per event. A second purchase is refused so ads cannot stack on the same listing. */
 export const MAX_ADS_PER_EVENT = 1
 export const LIMITS = { businessName: 60, blurb: 160, address: 120, url: 300 }
