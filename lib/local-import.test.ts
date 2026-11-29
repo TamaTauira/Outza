@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planLocalImportBatch } from './local-import'
+import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planLocalImportBatch, windowFor, type DedupeGroupRow, type DedupeRowFacts } from './local-import'
+import { addDaysStr, localDupKey, occurrences, todayIn } from './local-shared'
 
 test('window fingerprint is a sweep-id-shaped hash of the draft set, not its order', () => {
   const a = localImportWindowFingerprint(['import:aaa', 'import:bbb', 'import:ccc'])
@@ -136,5 +137,197 @@ test('a healthy window walks to completion in batch-sized invocations', () => {
     pages.push(stored.page)
     if (run.completed) break
   }
-  assert.deepEqual(pages, [25, 50, 62])
+  assert.deepEqual(pages, [25, 50, 62], 'batches of 25, 25, then the last 12')
+})
+
+// ---------- dedupe grouping: precomputed facts + wall-clock brake ----------
+
+let dedupeSeq = 0
+function dedupeTestRow(patch: Partial<DedupeGroupRow> & { startDate: string }): DedupeGroupRow {
+  dedupeSeq++
+  return {
+    id: `row-${dedupeSeq}`,
+    title: 'Paddington Markets',
+    suburb: 'Paddington',
+    city: 'Sydney',
+    startTime: '09:00',
+    sourceName: 'Eventbrite',
+    updatedAt: new Date(1_700_000_000_000 + dedupeSeq * 1000),
+    endDate: null,
+    recurrence: 'NONE',
+    recurUntil: null,
+    ...patch,
+  }
+}
+
+/** Facts built exactly as dedupeLocalListings builds them: production windowFor, one window per city. */
+function factsFor(rows: readonly DedupeGroupRow[]): Map<string, DedupeRowFacts> {
+  const facts = new Map<string, DedupeRowFacts>()
+  const windows = new Map<string, readonly [string, string]>()
+  for (const r of rows) {
+    let w = windows.get(r.city)
+    if (!w) { w = windowFor(r.city); windows.set(r.city, w) }
+    facts.set(r.id, dedupeRowFacts(r, w[0], w[1]))
+  }
+  return facts
+}
+
+/**
+ * The pre-fix pair test, verbatim in behaviour: both rows' occurrences
+ * recomputed per comparison, window taken from the candidate row's
+ * city (the old grouping called sharesDate(k, r, r.city)).
+ */
+function referenceSharesDate(k: DedupeGroupRow, r: DedupeGroupRow): boolean {
+  const [from, to] = windowFor(r.city)
+  const mine = new Set(occurrences(k, from, to))
+  return occurrences(r, from, to).some((x) => mine.has(x))
+}
+
+/** The pre-fix grouping, verbatim in behaviour: same key, same sort, same kept/twin walk, no brake. */
+function referenceDedupeLinks(input: readonly DedupeGroupRow[]): Map<string, string[]> {
+  const groups = new Map<string, DedupeGroupRow[]>()
+  for (const r of input) { const k = `${localDupKey(r)}|${r.startTime}`; groups.set(k, [...(groups.get(k) ?? []), r]) }
+  const links = new Map<string, string[]>()
+  for (const list of groups.values()) {
+    if (list.length < 2) continue
+    list.sort((a, b) => Number(a.sourceName != null) - Number(b.sourceName != null) || b.updatedAt.getTime() - a.updatedAt.getTime())
+    const kept: DedupeGroupRow[] = []
+    for (const r of list) {
+      const twin = kept.find((k) => referenceSharesDate(k, r))
+      if (twin) links.set(twin.id, [...(links.get(twin.id) ?? []), r.id])
+      else kept.push(r)
+    }
+  }
+  return links
+}
+
+const linkEntries = (m: Map<string, string[]>) => [...m.entries()]
+const linkCount = (m: Map<string, string[]>) => [...m.values()].flat().length
+
+test('dedupe grouping decisions match the pre-fix recomputation on a mixed fixture', () => {
+  const today = todayIn('Australia/Sydney')
+  const d = (n: number) => addDaysStr(today, n)
+  const rows: DedupeGroupRow[] = [
+    // Same key, same single date: one copy links to the kept row.
+    dedupeTestRow({ startDate: d(7) }),
+    dedupeTestRow({ startDate: d(7) }),
+    // Same key, a date nothing else is on.
+    dedupeTestRow({ startDate: d(14) }),
+    // A multi-day span overlapping other rows' dates.
+    dedupeTestRow({ startDate: d(6), endDate: d(8) }),
+    // A weekly recurring on the same weekday as the first rows.
+    dedupeTestRow({ startDate: d(7), recurrence: 'WEEKLY', recurUntil: d(35) }),
+    // A weekly on a different weekday.
+    dedupeTestRow({ startDate: d(8), recurrence: 'WEEKLY', recurUntil: d(36) }),
+    // A weekly that starts before the window and straddles its edge.
+    dedupeTestRow({ startDate: d(-14), recurrence: 'WEEKLY', recurUntil: d(28) }),
+    // A 41-day span: occurrences() caps at 31 dates, so the span's tail
+    // (past d(31)) is invisible to the pair test in both implementations.
+    dedupeTestRow({ startDate: d(1), endDate: d(41) }),
+    dedupeTestRow({ startDate: d(20) }),
+    dedupeTestRow({ startDate: d(35) }),
+    // Same title/suburb/city but a different start time: a different group entirely.
+    dedupeTestRow({ startDate: d(7), startTime: '10:00' }),
+    // Same title in another city: a different group.
+    dedupeTestRow({ city: 'Melbourne', suburb: 'Fitzroy', startDate: d(7) }),
+    // Entirely before the window: no in-window dates, can never link.
+    dedupeTestRow({ startDate: d(-30) }),
+    // An organiser submission (null sourceName) sorts ahead of imports in its group.
+    dedupeTestRow({ startDate: d(21), sourceName: null }),
+    dedupeTestRow({ startDate: d(21) }),
+    // Fortnightly twins in their own group.
+    dedupeTestRow({ title: 'Glebe Markets', suburb: 'Glebe', startTime: '10:00', startDate: d(9), recurrence: 'FORTNIGHTLY', recurUntil: d(37) }),
+    dedupeTestRow({ title: 'Glebe Markets', suburb: 'Glebe', startTime: '10:00', startDate: d(9), recurrence: 'FORTNIGHTLY', recurUntil: d(37) }),
+    // Monthly-nth twins in their own group.
+    dedupeTestRow({ title: 'Surry Hills Markets', suburb: 'Surry Hills', startTime: '10:00', startDate: d(12), recurrence: 'MONTHLY_NTH' }),
+    dedupeTestRow({ title: 'Surry Hills Markets', suburb: 'Surry Hills', startTime: '10:00', startDate: d(12), recurrence: 'MONTHLY_NTH' }),
+  ]
+  const grouping = groupDedupeRows(rows, factsFor(rows))
+  assert.equal(grouping.braked, false)
+  assert.deepEqual(linkEntries(grouping.links), linkEntries(referenceDedupeLinks(rows)), 'identical links, identical kept rows, identical order')
+  assert.ok(grouping.links.size >= 4, 'the fixture actually produces links across several groups')
+  assert.ok(linkCount(grouping.links) >= 6, 'the fixture actually links several copies')
+})
+
+test('a large same-key group of non-overlapping rows completes fast and links nothing', () => {
+  const today = todayIn('Australia/Sydney')
+  const rows: DedupeGroupRow[] = []
+  // Two-day spans three days apart: no two rows share a date, and all 60
+  // fit inside the 180-day window — the shape that used to cost ~g²/2
+  // full occurrences() recomputations with a fresh Intl.DateTimeFormat
+  // apiece.
+  for (let i = 0; i < 60; i++) {
+    const start = addDaysStr(today, 3 * i)
+    rows.push(dedupeTestRow({ startDate: start, endDate: addDaysStr(start, 1) }))
+  }
+  const startedAt = Date.now()
+  const grouping = groupDedupeRows(rows, factsFor(rows))
+  const elapsed = Date.now() - startedAt
+  assert.equal(grouping.braked, false)
+  assert.equal(grouping.links.size, 0)
+  assert.equal(grouping.comparisons, (60 * 59) / 2, 'the full pairwise walk still happens — just on precomputed facts, not recomputations')
+  assert.ok(elapsed < 5_000, `grouping took ${elapsed}ms`)
+  assert.deepEqual(linkEntries(referenceDedupeLinks(rows)), [], 'the unbraked algorithm links nothing here either')
+})
+
+test('a census-scale same-key group (400 rows) finishes well inside the brake', () => {
+  const today = todayIn('Australia/Sydney')
+  const pattern = (i: number) => { const start = addDaysStr(today, i % 170); return { startDate: start, endDate: addDaysStr(start, 1) } }
+  const rows: DedupeGroupRow[] = []
+  for (let i = 0; i < 400; i++) rows.push(dedupeTestRow(pattern(i)))
+  const factsStartedAt = Date.now()
+  const facts = factsFor(rows)
+  const factsMs = Date.now() - factsStartedAt
+  const startedAt = Date.now()
+  const grouping = groupDedupeRows(rows, facts)
+  const elapsed = Date.now() - startedAt
+  assert.equal(grouping.braked, false, 'the optimised phase must not need its own brake at real-world scale')
+  assert.ok(grouping.links.size > 0, 'the overlapping pattern produces links')
+  assert.ok(elapsed < 5_000, `grouping took ${elapsed}ms`)
+  assert.ok(factsMs < 5_000, `fact precompute took ${factsMs}ms`)
+  // Same pattern at a size the verbatim reference can recompute quickly:
+  // decisions must still be identical, not merely fast.
+  const smaller = Array.from({ length: 120 }, (_, i) => dedupeTestRow(pattern(i)))
+  assert.deepEqual(linkEntries(groupDedupeRows(smaller, factsFor(smaller)).links), linkEntries(referenceDedupeLinks(smaller)), 'decisions identical at 120 rows of the same pattern')
+})
+
+test('the brake defers a pathological group without changing decisions for the rows it did examine', () => {
+  const today = todayIn('Australia/Sydney')
+  const rows: DedupeGroupRow[] = []
+  // 300 rows entirely before the window (no in-window dates, never
+  // linked), refreshed most recently so the group sort examines them
+  // first and the kept list grows to full size.
+  for (let i = 0; i < 300; i++) rows.push(dedupeTestRow({ startDate: addDaysStr(today, -400 - i), updatedAt: new Date(1_800_000_000_000 + i * 1000) }))
+  // Then a 300-copy cluster on one in-window date: in the unbraked
+  // algorithm the first copy examined is kept and the other 299 link
+  // to it — real links the brake will have to defer mid-cluster.
+  for (let i = 0; i < 300; i++) rows.push(dedupeTestRow({ startDate: addDaysStr(today, 10), updatedAt: new Date(1_700_000_000_000 + i * 1000) }))
+  // Clock: the phase starts at 0; the first brake check (at 256 rows
+  // examined) sees 5s elapsed and does not trip; the second (at 512)
+  // sees 25s and trips — before row 512 is processed, so 511 rows are
+  // examined: all 300 dateless rows, then 211 cluster copies, of which
+  // the first is kept and 210 link.
+  const times = [0, 5_000, 25_000]
+  let tick = 0
+  const grouping = groupDedupeRows(rows, factsFor(rows), { brakeMs: 20_000, now: () => times[Math.min(tick++, times.length - 1)] })
+  assert.equal(grouping.braked, true, 'the tripped brake reports itself')
+  const reference = referenceDedupeLinks(rows)
+  assert.equal(linkCount(reference), 299, 'the unbraked algorithm links the whole cluster but one')
+  assert.equal(linkCount(grouping.links), 210, 'the braked run links only the copies it examined before the brake')
+  const [canon, brakedIds] = [...grouping.links.entries()][0]
+  assert.deepEqual(brakedIds, reference.get(canon)?.slice(0, brakedIds.length), 'the links it did decide are exactly the unbraked decisions, in order — the rest are deferred, not changed')
+})
+
+test('grouping reports group sizes by the dedupe key', () => {
+  const today = todayIn('Australia/Sydney')
+  const rows: DedupeGroupRow[] = [
+    dedupeTestRow({ startDate: addDaysStr(today, 3) }),
+    dedupeTestRow({ startDate: addDaysStr(today, 4) }),
+    dedupeTestRow({ startDate: addDaysStr(today, 5) }),
+    dedupeTestRow({ startTime: '10:00', startDate: addDaysStr(today, 3) }),
+  ]
+  const grouping = groupDedupeRows(rows, factsFor(rows))
+  assert.equal(grouping.groupCount, 2, 'start time is part of the key')
+  assert.equal(grouping.topGroups[0].size, 3)
+  assert.ok(grouping.topGroups[0].key.endsWith('|09:00'), 'sizes are reported under the code\u2019s normalised key, start time included')
 })

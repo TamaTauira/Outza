@@ -3,6 +3,7 @@ import { getSessionUser } from '@/lib/session'
 import { REFRESH_CHUNKS, chunkById } from '@/lib/refresh-plan'
 import { runRefreshChunk } from '@/lib/refresh'
 import { writeHeartbeat } from '@/lib/job-watermark'
+import { withStatementTimeout } from '@/lib/db-guard'
 
 function authorized(req: Request, role?: string | null) {
   const secret = process.env.CRON_SECRET
@@ -51,7 +52,11 @@ export async function handleRefreshRequest(req: Request, chunkId: string | null)
   } finally {
     clearInterval(aliveTimer)
   }
-  await writeHeartbeat(`refresh-${chunk.id}`).catch((err) => console.error(`[refresh] heartbeat write failed for ${chunk.id}`, err instanceof Error ? err.message : err))
+  // Raced like every other post-chunk write: this was the one unbounded
+  // await left in the refresh route — a heartbeat that hangs would hold
+  // the invocation open past the chunk's own completion, invisible to
+  // the alive canary above (already cleared by then).
+  await withStatementTimeout(10_000, () => writeHeartbeat(`refresh-${chunk.id}`)).catch((err) => console.error(`[refresh] heartbeat write failed for ${chunk.id}`, err instanceof Error ? err.message : err))
   const index = REFRESH_CHUNKS.findIndex((c) => c.id === chunk.id)
   const next = REFRESH_CHUNKS[index + 1] ?? null
   const chained = chain && next ? await dispatchChunk(req, next.id) : false
