@@ -65,7 +65,7 @@ export function FeaturedTurnstile({ city }: { city: string }) {
         <Link href="/promoters" className="text-sm font-semibold text-primary hover:underline">Put your gig up here</Link>
       </div>
       <div className="vp-rail-track flex snap-x gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:thin] lg:grid lg:grid-cols-5 lg:overflow-visible">
-        {loaded ? cards : <div className="vp-rail-hold" aria-hidden />}
+        {loaded ? cards : <div className="vp-rail-hold animate-pulse" aria-hidden />}
       </div>
     </section>
   )
