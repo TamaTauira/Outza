@@ -120,7 +120,11 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
     // after, escape with a hard document load of the full page for this same
     // URL — the pattern the 'Open the full event page' link below already
     // uses, because a same-path client navigation is a no-op. A successful
-    // Back clears this via the popstate listener / unmount cleanup below.
+    // Back unmounts this component, and the unmount cleanup below clears the
+    // timer before it can fire. The popstate listener deliberately does NOT
+    // clear it: a Back that lands on a duplicated entry for this same URL
+    // still fires popstate yet leaves the peek mounted (verified in a
+    // duplicate-entry repro), which is exactly the dead end this covers.
     fallbackTimer.current = setTimeout(() => {
       fallbackTimer.current = null
       const href = new URL(path, window.location.href).href
@@ -130,7 +134,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
   }
 
   useEffect(() => {
-    const onPop = () => { closing.current = true; clearFallback() }
+    const onPop = () => { closing.current = true }
     window.addEventListener('popstate', onPop)
     return () => { window.removeEventListener('popstate', onPop); clearFallback() }
   }, [])
