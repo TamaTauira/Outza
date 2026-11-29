@@ -97,7 +97,7 @@ test('jobs no longer scan the old wide sets', () => {
   const local = read('./local-import.ts')
   const firstSelect = local.slice(local.indexOf('const narrow = {'), local.indexOf('const loaded'))
   assert.equal(firstSelect.includes('description'), false)
-  assert.match(local, /readJobCursor\('localImport'\)/)
+  assert.match(local, /readJobMark\('localImport'\)/)
   const quality = read('./quality-pass.ts')
   assert.match(quality, /readJobMark\('quality'\)/)
   assert.match(quality, /duplicateCandidates/)
