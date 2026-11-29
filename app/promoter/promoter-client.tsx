@@ -125,6 +125,15 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
     }
   }, [])
 
+  const goCreate = useCallback(() => {
+    selectTab('events')
+    window.setTimeout(() => document.getElementById('create')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+  }, [selectTab])
+  const goClaim = useCallback(() => {
+    selectTab('events')
+    window.setTimeout(() => document.getElementById('claim')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+  }, [selectTab])
+
   const stats = useMemo(() => {
     const all = events.flatMap((e) => e.promotions ?? [])
     return {
@@ -182,7 +191,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
               </section>
             )}
             {tab === 'events' && <EventsTab events={events} claims={claims} pro={account.pro} homeCity={account.homeCity || 'Sydney'} onPromote={startPromote} reload={load} />}
-            {tab === 'intel' && <IntelTab events={events} />}
+            {tab === 'intel' && <IntelTab events={events} onListEvent={goCreate} onClaimEvent={goClaim} />}
             {tab === 'local' && <LocalAdsTab cardsLive={stripeEnabled} />}
             {tab === 'billing' && <Billing events={events} passes={passes} ads={ads} account={account} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} onEnded={load} />}
           </>
@@ -597,7 +606,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
       </section>
 
       <div className="vp-card-grid items-start lg:grid-cols-2">
-        <section className={card}>
+        <section id="claim" className={`${card} scroll-mt-24`}>
           <h2 className="font-semibold mb-1">Already listed? Claim it</h2>
           <p className="text-xs text-muted-foreground mb-3">We list thousands of events automatically. Find yours and add it to your dashboard.</p>
           <form onSubmit={search} className="grid gap-2">
