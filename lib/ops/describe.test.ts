@@ -51,14 +51,12 @@ test('held, report, claim and venue subjects each name their subject', () => {
     digestSubject({ kind: 'HELD_EVENT', targetType: 'event' }, { event: gig }) ?? '',
     /Held listing: "Harbour Lights Live"/,
   )
-  assert.match(
-    digestSubject({ kind: 'EVENT_REPORT', targetType: 'event_report' }, { event: gig, report: { reason: 'WRONG_DATE', details: 'It is actually on Sunday.' } }) ?? '',
-    /Report \(wrong date\) on "Harbour Lights Live" — "It is actually on Sunday\."/,
-  )
-  assert.match(
-    digestSubject({ kind: 'EVENT_CLAIM', targetType: 'event_claim' }, { event: gig, claimOrg: 'Harbour Lights Pty Ltd' }) ?? '',
-    /Listing claim on "Harbour Lights Live" — claimed by Harbour Lights Pty Ltd/,
-  )
+  const reportSubject = digestSubject({ kind: 'EVENT_REPORT', targetType: 'event_report' }, { event: gig, report: { reason: 'WRONG_DATE', details: 'It is actually on Sunday.' } }) ?? ''
+  assert.match(reportSubject, /Report \(wrong date\) on "Harbour Lights Live" — Enmore Theatre, Sydney/)
+  assert.match(reportSubject, /"It is actually on Sunday\."/)
+  const claimSubject = digestSubject({ kind: 'EVENT_CLAIM', targetType: 'event_claim' }, { event: gig, claimOrg: 'Harbour Lights Pty Ltd' }) ?? ''
+  assert.match(claimSubject, /Listing claim on "Harbour Lights Live" — Enmore Theatre, Sydney/)
+  assert.match(claimSubject, /claimed by Harbour Lights Pty Ltd/)
   assert.match(
     digestSubject({ kind: 'VENUE_CLAIM', targetType: 'venue_claim' }, { venueName: 'Enmore Theatre', venueCity: 'Sydney', claimant: 'Pat Manager (pat@enmore.example)' }) ?? '',
     /Venue claim: Enmore Theatre, Sydney — claimed by Pat Manager/,
