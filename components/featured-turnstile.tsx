@@ -17,6 +17,7 @@ interface FeaturedItem {
   category: string; isFree: boolean; price: string | null; priceMin?: number | null; priceMax?: number | null; imageUrl?: string | null; imageAsset?: ClientImage | null; imageWidth?: number | null; imageHeight?: number | null; imageColor?: string | null; imageBlur?: string | null; imageDisplay?: unknown; tier: string
   creative?: string | null
   sponsored?: boolean
+  seriesKey?: string | null
 }
 
 export function FeaturedTurnstile({ city }: { city: string }) {
@@ -83,11 +84,12 @@ function FeaturedRailCard({ it }: { it: FeaturedItem }) {
   const title = displayTitle(it.title)
   const t = tierDef(it.tier)
   const badge = it.sponsored ? <span title={`${t?.name ?? 'Sponsored'} placement`} className="absolute left-2 top-2 z-10 flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-bold shadow-md" style={{ backgroundColor: t?.color ?? '#C0C7D1', color: '#000000' }}>SPONSORED</span> : null
-  const saved = isSaved(it.id)
+  const saved = isSaved(it.id, it.seriesKey)
   const save = () => toggle({
     id: it.id, title: it.title, description: null, date: it.date, endDate: null, time: it.time, endTime: null,
     venueName: it.venueName, suburb: null, category: it.category, subTags: [], isLGBTI: false, isFree: it.isFree,
     price: it.price, priceMin: it.priceMin, priceMax: it.priceMax, ticketUrl: null, city: it.city, imageUrl: it.imageUrl,
+    seriesKey: it.seriesKey ?? null,
   } as SavedEvent)
   return (
     <div className="relative w-[200px] shrink-0 snap-start lg:w-auto">

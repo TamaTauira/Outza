@@ -72,7 +72,6 @@ function presentCard(row: Record<string, unknown>) {
   delete rest.views
   delete rest.heat
   delete rest._count
-  delete rest.seriesKey
   const promoter = rest.promoter
   if (promoter && typeof promoter === 'object') {
     const org = promoter as { id?: string; orgName?: string; name?: string; email?: string }
@@ -228,7 +227,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v10'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v11'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {
