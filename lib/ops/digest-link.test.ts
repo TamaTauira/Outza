@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { digestEmail } from './digest-mail'
-import { consumeDigestLink, digestResultPage, type DigestStore, type StoredDigestItem, type StoredToken } from './digest-link'
+import { consumeDigestLink, digestDecidedPath, digestResultPage, type DigestStore, type StoredDigestItem, type StoredToken } from './digest-link'
 import { newDigestToken, tokenHash, verifyDigestToken } from './tokens'
 
 const KEY = 'test-digest-secret-value'
@@ -35,7 +35,12 @@ function memoryStore(item: StoredDigestItem, tokens: StoredToken[]): DigestStore
     async markItemTokensUsed(itemId, at) {
       for (const token of tokens) if (token.itemId === itemId && !token.usedAt) token.usedAt = at
     },
-    async resolveItem(id, status) { if (id === item.id) item.status = status },
+    async claimItem(id, status) {
+      if (id !== item.id || item.status !== 'OPEN') return false
+      item.status = status
+      return true
+    },
+    async releaseItem(id) { if (id === item.id) item.status = 'OPEN' },
   }
 }
 
@@ -104,4 +109,9 @@ test('the approvals email names VibePeep and keeps the logo', () => {
   const page = digestResultPage({ status: 'used' })
   assert.match(page, /vibepeep-icon/)
   assert.equal(/Outza/i.test(page), false)
+})
+
+test('an applied email decision lands on the Operations queue with the item marked', () => {
+  assert.equal(digestDecidedPath('item-9'), '/admin/ops?decided=item-9')
+  assert.equal(digestDecidedPath('item 9/x'), '/admin/ops?decided=item%209%2Fx')
 })

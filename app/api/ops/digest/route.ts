@@ -1,9 +1,8 @@
-import { Prisma } from '@prisma/client'
-import { applyOpsAction, type ApplyInput } from '@/lib/ops/apply'
-import { decide } from '@/lib/ops/decide'
-import { consumeDigestLink, digestResultPage } from '@/lib/ops/digest-link'
+import { consumeDigestLink, digestDecidedPath, digestResultPage } from '@/lib/ops/digest-link'
+import { applyDigestDecision } from '@/lib/ops/decide-item'
 import { prismaDigestStore } from '@/lib/ops/digest-store'
 import { ensureOpsTables } from '@/lib/ops/ensure'
+import { getSessionUser } from '@/lib/session'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,7 +10,12 @@ function text(result: Parameters<typeof digestResultPage>[0], status = 200) {
   return new Response(digestResultPage(result), { status, headers: { 'content-type': 'text/html; charset=utf-8' } })
 }
 
-/** One-click approve or decline from the weekly email. Each link works once. */
+/**
+ * One-click approve or decline from the weekly email. Each link works once.
+ * An applied decision lands on the Operations queue with the item marked as
+ * decided, so the owner keeps working there instead of returning to the
+ * email. Signed out, the same destination rides through the login page.
+ */
 export async function GET(req: Request) {
   const token = new URL(req.url).searchParams.get('token') ?? ''
   if (!token) return text({ status: 'invalid' }, 400)
@@ -23,38 +27,14 @@ export async function GET(req: Request) {
   const result = await consumeDigestLink({
     token,
     store: prismaDigestStore(),
-    apply: async (item, action) => {
-      const payload = item.payload ?? {}
-      const name = String(action === 'approve' ? payload.approveAction : payload.declineAction)
-      const input: ApplyInput = {
-        action: name,
-        auditId: typeof payload.auditId === 'string' ? payload.auditId : null,
-        eventId: typeof payload.eventId === 'string' ? payload.eventId : null,
-        reportId: typeof payload.reportId === 'string' ? payload.reportId : null,
-        claimId: typeof payload.claimId === 'string' ? payload.claimId : null,
-        claimKind: payload.claimKind === 'venue' || payload.claimKind === 'event' ? payload.claimKind : null,
-        venueId: typeof payload.venueId === 'string' ? payload.venueId : null,
-        changeId: typeof payload.changeId === 'string' ? payload.changeId : null,
-        field: typeof payload.field === 'string' ? payload.field : null,
-        value: typeof payload.value === 'string' ? payload.value : null,
-        primaryId: typeof payload.primaryId === 'string' ? payload.primaryId : null,
-        email: typeof payload.email === 'string' ? payload.email : null,
-        patch: payload.patch && typeof payload.patch === 'object' ? payload.patch as Record<string, unknown> : null,
-      }
-      const applied = await applyOpsAction(input)
-      await decide({
-        kind: 'DIGEST',
-        targetType: typeof payload.targetType === 'string' ? payload.targetType : 'digest',
-        targetId: item.id,
-        action,
-        reason: item.summary,
-        confidence: 1,
-        actor: 'owner-digest',
-        before: applied.before as Prisma.InputJsonValue,
-        after: applied.after as Prisma.InputJsonValue,
-      })
-    },
+    apply: (item, action) => applyDigestDecision(item, action, 'owner-digest'),
   })
-  const status = result.status === 'applied' ? 200 : result.status === 'used' ? 409 : 400
+  if (result.status === 'applied') {
+    const decided = digestDecidedPath(result.item.id)
+    const me = await getSessionUser().catch(() => null)
+    const target = me ? decided : `/login?next=${encodeURIComponent(decided)}`
+    return Response.redirect(new URL(target, req.url), 302)
+  }
+  const status = result.status === 'used' ? 409 : 400
   return text(result, status)
 }

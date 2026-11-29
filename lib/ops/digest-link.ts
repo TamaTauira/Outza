@@ -14,6 +14,14 @@ export type StoredDigestItem = {
   status: string
   summary: string
   payload: Record<string, unknown> | null
+  kind?: string
+  targetType?: string
+  targetId?: string
+}
+
+/** Where an applied email decision lands: the Operations queue, with that item marked as decided. */
+export function digestDecidedPath(itemId: string): string {
+  return `/admin/ops?decided=${encodeURIComponent(itemId)}`
 }
 
 export interface DigestStore {
@@ -24,7 +32,14 @@ export interface DigestStore {
   /** Puts a claimed token back if applying the decision failed. */
   releaseToken(id: string): Promise<void>
   markItemTokensUsed(itemId: string, at: Date): Promise<void>
-  resolveItem(id: string, status: 'APPROVED' | 'DECLINED', at: Date): Promise<void>
+  /**
+   * The single claim both decision paths race on: a conditional write that
+   * moves the item out of OPEN exactly once. Whoever wins applies the
+   * decision; everyone else sees the item as already decided.
+   */
+  claimItem(id: string, status: 'APPROVED' | 'DECLINED', at: Date): Promise<boolean>
+  /** Puts a claimed item back to OPEN if applying the decision failed. */
+  releaseItem(id: string): Promise<void>
 }
 
 export type ConsumeResult =
@@ -48,14 +63,27 @@ export async function consumeDigestLink(opts: {
   if (!item || item.status !== 'OPEN') return { status: 'used' }
   const won = await opts.store.claimToken(row.id, new Date(now))
   if (!won) return { status: 'used' }
+  // Claim the item itself before applying — the same conditional write the
+  // admin screen races on — so an email click and an admin click (or the
+  // approve and decline links for one item) can never both apply.
+  const claimed = await opts.store.claimItem(item.id, checked.payload.action === 'approve' ? 'APPROVED' : 'DECLINED', new Date(now))
+  if (!claimed) {
+    await opts.store.releaseToken(row.id)
+    return { status: 'used' }
+  }
   try {
     await opts.apply(item, checked.payload.action)
-    await opts.store.resolveItem(item.id, checked.payload.action === 'approve' ? 'APPROVED' : 'DECLINED', new Date(now))
-    await opts.store.markItemTokensUsed(item.id, new Date(now))
   } catch (err) {
+    await opts.store.releaseItem(item.id)
     await opts.store.releaseToken(row.id)
     throw err
   }
+  // Best effort, after the decision has landed: the item is decided either
+  // way (a spent item rejects its links), so a failure here must not put
+  // the item back to OPEN and invite a second apply.
+  await opts.store.markItemTokensUsed(item.id, new Date(now)).catch((err) => {
+    console.error('[ops] digest decision applied but tokens could not be spent', item.id, err)
+  })
   return { status: 'applied', action: checked.payload.action, item }
 }
 
