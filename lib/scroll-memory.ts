@@ -26,6 +26,7 @@ let restoring = false
 let cancelRestore: (() => void) | null = null
 let pendingReturn = false
 let pendingTarget: number | null = null
+let pendingKey: string | null = null
 let suppressSave = false
 const holds = new Set<string>()
 
@@ -65,7 +66,7 @@ export function holdScrollRestore(id: string) {
     if (released) return
     released = true
     holds.delete(id)
-    if (holds.size === 0 && pendingTarget != null && !restoring) restoreTo(pendingTarget)
+    if (holds.size === 0 && pendingTarget != null && pendingKey === pageKey() && !restoring) restoreTo(pendingTarget)
   }
 }
 
@@ -131,8 +132,14 @@ function fontsReady() {
 
 function restoreTo(target: number) {
   cancelRestore?.()
-  if (!target || target < 1) { pendingTarget = null; return }
+  if (!target || target < 1) { pendingTarget = null; pendingKey = null; return }
+  // A restore belongs to the page it was started for. Without the key, a
+  // board restore cancelled by a tab swap could be re-armed by a hold
+  // release on the next page and pin that page at the board's position —
+  // the /saved opens-at-the-bottom bug (E2E-29) through the back door.
+  const key = pageKey()
   pendingTarget = target
+  pendingKey = key
   restoring = true
   const started = performance.now()
   let lastHeight = 0
@@ -152,7 +159,8 @@ function restoreTo(target: number) {
     cancelRestore = null
     if (commit) {
       pendingTarget = null
-      writePos(pageKey(), readY())
+      pendingKey = null
+      writePos(key, readY())
     }
   }
   // A back swipe fires touchstart on the page it lands on. Only a real drag or wheel takes over.
@@ -163,6 +171,7 @@ function restoreTo(target: number) {
   window.addEventListener('touchmove', onUser, { capture: true, passive: true })
   const tick = () => {
     if (!restoring) return
+    if (pageKey() !== key) { stop(false); return }
     const now = performance.now()
     const height = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0)
     if (height !== lastHeight) { lastHeight = height; heightChangedAt = now }
@@ -248,7 +257,27 @@ export function installScrollMemory() {
     const y = readPos(pageKey())
     cancelRestore?.()
     if (y !== null && !window.location.hash) restoreTo(y)
+    // No remembered position for this page: a traversal should still start
+    // at the top rather than inherit whatever offset the previous page
+    // left clamped against this one's height (E2E-29, Back variant).
+    else if (!window.location.hash) writeY(0)
   })
+
+  // A replace that changes the page (the legacy ?view= links forward this
+  // way) is a fresh navigation, not a history return: the pushState patch
+  // never sees it, so without this the history flag keeps whatever the
+  // document load set and a following mount can skip its fresh-nav reset.
+  const origReplace = window.history.replaceState
+  window.history.replaceState = function (...args: Parameters<History['replaceState']>) {
+    const from = pageKey()
+    const result = origReplace.apply(this, args)
+    const to = pageKey()
+    if (to.split('?')[0] !== from.split('?')[0]) {
+      try { sessionStorage.setItem(PREV_PREFIX + to, from) } catch {}
+      if (!pendingReturn) historyNav = false
+    }
+    return result
+  }
 
   // iOS Safari can restore a page from the back-forward cache without a fresh popstate,
   // and the collapsing browser chrome can drop the scroll offset a moment later.
