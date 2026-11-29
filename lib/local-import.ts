@@ -399,11 +399,12 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     dedupeStopped = true
     console.log('[local-import] dedupe skipped: time budget reached')
   } else {
-    await dedupeLocalListings().catch((e) => console.error('[local-import] dedupe failed', e?.message))
-    // The dedupe's own brake may have cut its linking short; if the budget
-    // is gone by the time it returns, count the run as stopped too, so the
-    // cursor below is held and the scan is retried next run.
-    if (sourceOverBudget()) dedupeStopped = true
+    const dedupe = await dedupeLocalListings().catch((e) => { console.error('[local-import] dedupe failed', e?.message); return null })
+    // The dedupe's own brake may have cut its grouping short, or the
+    // budget may be gone by the time it returns: either way count the
+    // run as stopped, so the cursor below is held and the scan is
+    // retried next run.
+    if (dedupe?.braked || sourceOverBudget()) dedupeStopped = true
   }
   if (windowComplete && !dedupeStopped) {
     if (!cursor) {
@@ -452,7 +453,7 @@ function boardPicture(row: Row): string | null {
   return direct && !imageWillExpire(direct) ? direct : null
 }
 
-const windowFor = (city: string) => { const t = todayIn(cityDef(city).tz); return [t, addDaysStr(t, 180)] as const }
+export const windowFor = (city: string) => { const t = todayIn(cityDef(city).tz); return [t, addDaysStr(t, 180)] as const }
 
 /**
  * One row's dedupe facts: its occurrence dates inside the shared window,
@@ -470,9 +471,11 @@ const windowFor = (city: string) => { const t = todayIn(cityDef(city).tz); retur
  * none fired). Precomputing each row's set once per run removes the
  * per-pair constant; the brake in groupDedupeRows bounds what is left.
  *
- * Memory bound: one Set of at most ~182 short date strings per scanned
- * row, over a scan already capped at 5000 rows — well under a megabyte
- * of strings, held only for the duration of the dedupe.
+ * Memory bound: occurrences() caps each row's set (≤31 dates for a
+ * one-off span, ≤27 for a weekly run, ≤8 monthly), and facts are built
+ * only for rows in multi-row groups (see dedupeLocalListings) out of a
+ * scan already capped at 5000 rows — a few megabytes of short strings
+ * at the very worst, held only for the duration of the dedupe.
  */
 export interface DedupeRowFacts {
   /** Every date the row is on inside the window. */
@@ -568,12 +571,19 @@ export interface DedupeGrouping {
  * (they are the decisions an unbraked run would make for those rows),
  * unexamined groups simply stay unlinked, and the next run redoes the
  * phase from the same scan — dedupe is idempotent across runs, so
- * abandoning a phase mid-way defers outcomes, never changes them.
+ * abandoning a phase mid-way defers its outcomes rather than changing
+ * the decisions for any row it did examine. (Across runs the usual
+ * resumable-dedupe caveat applies, as it already did to the linking
+ * loop's budget brake: the 180-day window slides and rows expire, so
+ * a pair deferred long enough may never be compared — the brake does
+ * not create that exposure, it inherits it.) Callers that precompute
+ * facts in front of the grouping can pass opts.startedAt so the brake
+ * covers the whole phase, precompute included.
  */
-export function groupDedupeRows<T extends DedupeGroupRow>(rows: readonly T[], facts: ReadonlyMap<string, DedupeRowFacts>, opts: { brakeMs?: number; now?: () => number } = {}): DedupeGrouping {
+export function groupDedupeRows<T extends DedupeGroupRow>(rows: readonly T[], facts: ReadonlyMap<string, DedupeRowFacts>, opts: { brakeMs?: number; now?: () => number; startedAt?: number } = {}): DedupeGrouping {
   const brakeMs = opts.brakeMs ?? DEDUPE_GROUPING_BRAKE_MS
   const now = opts.now ?? Date.now
-  const startedAt = now()
+  const startedAt = opts.startedAt ?? now()
   const groups = new Map<string, T[]>()
   for (const r of rows) { const k = `${localDupKey(r)}|${r.startTime}`; const g = groups.get(k); if (g) g.push(r); else groups.set(k, [r]) }
   const topGroups = [...groups.entries()].map(([key, list]) => ({ key, size: list.length })).sort((a, b) => b.size - a.size).slice(0, 5)
@@ -601,27 +611,47 @@ export function groupDedupeRows<T extends DedupeGroupRow>(rows: readonly T[], fa
  * Hides repeat copies of the same live listing (same title, suburb, city and start time on a shared date).
  * Organiser submissions win over imports, then the most recently refreshed row. Copies are linked via duplicateOfId, never deleted.
  */
-export async function dedupeLocalListings(): Promise<number> {
+export async function dedupeLocalListings(): Promise<{ linked: number; braked: boolean }> {
   const rows = await withStatementTimeout(SCAN_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findMany({
     where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() } },
     select: { id: true, title: true, suburb: true, city: true, startTime: true, startDate: true, endDate: true, recurrence: true, recurUntil: true, sourceName: true, updatedAt: true },
     take: 5000,
   }))
   console.log('[local-import] dedupe scan:', rows.length, 'approved listings')
-  // Facts are computed once per row for its city's window (one window
-  // per city, shared by every row in it) — never per pair.
+  // One clock for the whole synchronous phase — fact precompute plus
+  // grouping — so neither half can hold the invocation the way the
+  // unbraked grouping did on 2026-11-29.
+  const phaseStartedAt = Date.now()
+  // Group first (cheap), then compute facts only for rows that can
+  // ever be compared: members of multi-row groups. The old code never
+  // computed occurrences for singleton rows at all, and computing them
+  // for all 5000 scanned rows would put new work in front of the
+  // brake; the precompute below is scoped to candidates and checks
+  // the same brake every DEDUPE_BRAKE_CHECK_EVERY rows.
+  const keyOf = (r: (typeof rows)[number]) => `${localDupKey(r)}|${r.startTime}`
+  const groupSizes = new Map<string, number>()
+  for (const r of rows) groupSizes.set(keyOf(r), (groupSizes.get(keyOf(r)) ?? 0) + 1)
+  // The group census prints before any braked phase, so even a run
+  // that defers its dedupe still reports the group responsible.
+  const topGroups = [...groupSizes.entries()].map(([key, size]) => ({ key, size })).sort((a, b) => b.size - a.size).slice(0, 5)
+  if (topGroups.length) console.log('[local-import] dedupe top groups:', topGroups.map((g) => `${g.key} ×${g.size}`).join('; '))
   const facts = new Map<string, DedupeRowFacts>()
   const windows = new Map<string, readonly [string, string]>()
+  let factsExamined = 0
   for (const r of rows) {
+    if ((groupSizes.get(keyOf(r)) ?? 0) < 2) continue
+    factsExamined++
+    if (factsExamined % DEDUPE_BRAKE_CHECK_EVERY === 0 && Date.now() - phaseStartedAt > DEDUPE_GROUPING_BRAKE_MS) {
+      console.log('[local-import] dedupe grouping: BRAKED during fact precompute after', facts.size, 'of', factsExamined, 'candidate rows in', `${Date.now() - phaseStartedAt}ms — dedupe deferred to the next run`)
+      return { linked: 0, braked: true }
+    }
     let w = windows.get(r.city)
     if (!w) { w = windowFor(r.city); windows.set(r.city, w) }
     facts.set(r.id, dedupeRowFacts(r, w[0], w[1]))
   }
-  const groupingStartedAt = Date.now()
-  const grouping = groupDedupeRows(rows, facts)
+  const grouping = groupDedupeRows(rows, facts, { startedAt: phaseStartedAt })
   const { links } = grouping
-  if (grouping.topGroups.length) console.log('[local-import] dedupe top groups:', grouping.topGroups.map((g) => `${g.key} ×${g.size}`).join('; '))
-  console.log('[local-import] dedupe grouping:', rows.length, 'listings,', grouping.groupCount, 'keys,', grouping.comparisons, 'comparisons,', `${Date.now() - groupingStartedAt}ms${grouping.braked ? ` — BRAKED at ${DEDUPE_GROUPING_BRAKE_MS}ms: remaining groups left unlinked for the next run` : ''}`)
+  console.log('[local-import] dedupe grouping:', rows.length, 'listings,', grouping.groupCount, 'keys,', grouping.comparisons, 'comparisons,', `${Date.now() - phaseStartedAt}ms${grouping.braked ? ` — BRAKED at ${DEDUPE_GROUPING_BRAKE_MS}ms: remaining groups left unlinked for the next run` : ''}`)
   console.log('[local-import] dedupe:', rows.length, 'approved listings,', links.size, 'duplicate groups')
   let n = 0
   let linked = 0
@@ -638,5 +668,5 @@ export async function dedupeLocalListings(): Promise<number> {
     linked++
   }
   console.log('[local-import] dedupe finished:', n, 'copies linked')
-  return n
+  return { linked: n, braked: grouping.braked }
 }
