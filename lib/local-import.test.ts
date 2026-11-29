@@ -137,6 +137,8 @@ test('a healthy window walks to completion in batch-sized invocations', () => {
     pages.push(stored.page)
     if (run.completed) break
   }
+  assert.deepEqual(pages, [25, 50, 62], 'batches of 25, 25, then the last 12')
+})
 
 // ---------- dedupe grouping: precomputed facts + wall-clock brake ----------
 
