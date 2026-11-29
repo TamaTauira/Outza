@@ -34,7 +34,10 @@ function event(patch: Partial<OutingEvent> & Pick<OutingEvent, 'id' | 'title'>):
 const current = [event({ id: 'a', title: 'Markets', latitude: -33.9, longitude: 151.18 })]
 const pool = [
   ...current,
-  event({ id: 'b', title: 'Picnic', latitude: -33.91, longitude: 151.19 }),
+  // Sequenced after 'a' (14:00): an added stop must fit the chain in time
+  // order without overlapping — the edit path validates the whole chain
+  // since the E2E-54 fix, so a same-time listing no longer appends.
+  event({ id: 'b', title: 'Picnic', time: '16:00', latitude: -33.91, longitude: 151.19 }),
   event({ id: 'c', title: 'Paid gig', isFree: false, price: '$40', priceMin: 40 }),
 ]
 

@@ -133,6 +133,19 @@ export function legsBetween(events: OutingEvent[]): PlanLeg[] {
 const CLOSE_HOP_KM = 5
 const HOP_BUFFER_MIN = 20
 
+/**
+ * When a stop ends, in minutes from midnight. An end earlier than the start
+ * is an overnight finish and rolls into the next day. An end equal to the
+ * start is a zero-length listing and does not block a following stop.
+ */
+function endMin(ev: OutingEvent): number | null {
+  const start = toMin(ev.time)
+  const end = toMin(ev.endTime)
+  if (start == null || end == null) return null
+  if (end < start) return end + 1440
+  return end
+}
+
 function hopKm(from: OutingEvent, to: OutingEvent): number | null {
   if (from.latitude == null || from.longitude == null || to.latitude == null || to.longitude == null) return null
   return distanceKm({ lat: from.latitude, lng: from.longitude }, { lat: to.latitude, lng: to.longitude })
@@ -142,6 +155,10 @@ function hopKm(from: OutingEvent, to: OutingEvent): number | null {
 function hopFits(prev: OutingEvent, next: OutingEvent, capKm: number | null): boolean {
   const prevMin = toMin(prev.time)
   const nextMin = toMin(next.time)
+  // A stop that starts before the previous one ends is an overlap, however
+  // far apart the starts are: the chain is a sequence, not a pile.
+  const prevEnd = endMin(prev)
+  if (prevEnd != null && nextMin != null && nextMin < prevEnd) return false
   const gap = prevMin != null && nextMin != null ? nextMin - prevMin : null
   if (gap != null && gap < 60) return false
   const km = hopKm(prev, next)
@@ -155,15 +172,15 @@ function hopFits(prev: OutingEvent, next: OutingEvent, capKm: number | null): bo
   return travel + HOP_BUFFER_MIN <= gap
 }
 
-function chainStops(sorted: OutingEvent[], count: number, capKm: number | null): OutingEvent[] {
-  if (!sorted.length) return []
+/** Greedy chain from one opener: earliest fitting next stop by distance, one event per venue. */
+function greedyChain(sorted: OutingEvent[], first: OutingEvent, count: number, capKm: number | null): OutingEvent[] {
   const chosen: OutingEvent[] = []
   const venues = new Set<string>()
   const take = (ev: OutingEvent) => {
     venues.add(ev.venueName.trim().toLowerCase())
     chosen.push(ev)
   }
-  take(sorted[0])
+  take(first)
   while (chosen.length < count) {
     const prev = chosen[chosen.length - 1]
     let best: OutingEvent | null = null
@@ -186,6 +203,20 @@ function chainStops(sorted: OutingEvent[], count: number, capKm: number | null):
     take(best)
   }
   return chosen
+}
+
+function chainStops(sorted: OutingEvent[], count: number, capKm: number | null): OutingEvent[] {
+  if (!sorted.length) return []
+  // The earliest listing is not always the best opener: one that runs late
+  // leaves no room for a second stop. Try each listing as the opener and
+  // keep the longest chain; the earliest opener wins ties.
+  let best: OutingEvent[] = []
+  for (const first of sorted) {
+    const chain = greedyChain(sorted, first, count, capKm)
+    if (chain.length > best.length) best = chain
+    if (best.length >= count) break
+  }
+  return best
 }
 
 type TimeWindow = { fromMin?: number; toMin?: number; allowUntimed?: boolean }
@@ -262,22 +293,35 @@ function fitsTemplate(template: OutingTemplate, ev: OutingEvent, date: string | 
   return true
 }
 
-function nearest(pool: OutingEvent[], anchors: OutingEvent[], blocked: Set<string>): OutingEvent | null {
-  let best: OutingEvent | null = null
-  let bestKm = Infinity
-  for (const ev of pool) {
-    if (blocked.has(ev.id)) continue
-    if (anchors.some((anchor) => anchor.venueName.trim().toLowerCase() === ev.venueName.trim().toLowerCase())) continue
-    const distances = anchors
-      .map((anchor) => hopKm(anchor, ev))
-      .filter((km): km is number => km != null)
-    const km = distances.length ? Math.min(...distances) : 0
-    if (!best || km < bestKm) {
-      best = ev
-      bestKm = km
-    }
+/**
+ * Candidates ordered by closeness to the anchors, nearest first. A candidate
+ * with no measurable distance counts as closest, as the old single-pick
+ * helper treated it. Candidates at an anchor's venue are excluded.
+ */
+function ranked(pool: OutingEvent[], anchors: OutingEvent[]): OutingEvent[] {
+  return pool
+    .filter((ev) => !anchors.some((anchor) => anchor.venueName.trim().toLowerCase() === ev.venueName.trim().toLowerCase()))
+    .map((ev) => {
+      const distances = anchors
+        .map((anchor) => hopKm(anchor, ev))
+        .filter((km): km is number => km != null)
+      return { ev, km: distances.length ? Math.min(...distances) : 0 }
+    })
+    .sort((a, b) => a.km - b.km)
+    .map((entry) => entry.ev)
+}
+
+/**
+ * Every consecutive pair must fit as a hop: in time order and never overlapping.
+ * The whole resulting chain is validated, not just the edited stop — so a plan
+ * that already contains an invalid pair cannot be swapped or added to until the
+ * offending stop is removed or the plan is shuffled (accepted in review, B4).
+ */
+function chainValid(events: OutingEvent[]): boolean {
+  for (let i = 1; i < events.length; i++) {
+    if (!hopFits(events[i - 1], events[i], null)) return false
   }
-  return best
+  return true
 }
 
 /**
@@ -300,28 +344,45 @@ export function editOutingEvents(
     return next.length === current.length ? null : next
   }
   if (action === 'shuffle') {
+    // A shuffle deals a different plan, not the same stops in a new order:
+    // re-pick the same number of stops from the day's other listings,
+    // chained so none overlap. When nothing else can fill the plan, null is
+    // the truthful answer and the caller says so.
     if (current.length < 2) return null
-    const next = [...current]
-    for (let i = next.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1))
-      ;[next[i], next[j]] = [next[j], next[i]]
-    }
-    const moved = next.some((ev, index) => ev.id !== current[index]?.id)
-    return moved ? next : null
+    const fresh = pool.filter((ev) => fitsTemplate(template, ev, date) && !blocked.has(ev.id))
+    const sorted = [...fresh].sort((a, b) => (a.time ?? '99:99').localeCompare(b.time ?? '99:99'))
+    const chain = chainStops(sorted, current.length, null)
+    return chain.length === current.length ? chain : null
   }
   const candidates = pool.filter((ev) => fitsTemplate(template, ev, date) && !blocked.has(ev.id))
   if (action === 'add') {
-    const pick = nearest(candidates, current, blocked)
-    return pick ? [...current, pick] : null
+    if (!current.length) {
+      const pick = ranked(candidates, [])[0]
+      return pick ? [pick] : null
+    }
+    // The new stop takes the place in the sequence where the whole chain
+    // still fits — a stop that would overlap its neighbours does not fit
+    // anywhere and is passed over for the next-nearest candidate.
+    for (const pick of ranked(candidates, current)) {
+      for (let index = 0; index <= current.length; index++) {
+        const next = [...current.slice(0, index), pick, ...current.slice(index)]
+        if (chainValid(next)) return next
+      }
+    }
+    return null
   }
   const index = current.findIndex((ev) => ev.id === replaceId)
   if (index < 0) return null
   const neighbors = [current[index - 1], current[index + 1]].filter((ev): ev is OutingEvent => !!ev)
-  const pick = nearest(candidates, neighbors.length ? neighbors : current.filter((ev) => ev.id !== replaceId), blocked)
-  if (!pick) return null
-  const next = [...current]
-  next[index] = pick
-  return next
+  const anchors = neighbors.length ? neighbors : current.filter((ev) => ev.id !== replaceId)
+  // Nearest first, but a swap only lands when the resulting chain still
+  // fits — the old pick could insert a stop that overlapped its neighbours.
+  for (const pick of ranked(candidates, anchors)) {
+    const next = [...current]
+    next[index] = pick
+    if (chainValid(next)) return next
+  }
+  return null
 }
 
 export function finishOuting(template: OutingTemplate, events: OutingEvent[], city: string): BuiltOuting {
