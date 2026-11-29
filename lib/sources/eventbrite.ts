@@ -186,6 +186,7 @@ async function storeResults(city: CityDef, results: any[], forceFree: boolean): 
         venueAddress: v?.address?.localized_address_display ?? null,
         genres,
         isFree: forceFree && freePassMayMarkFree(e?.ticket_availability, price),
+        feesIncluded: false,
         price,
         imageUrl: e?.image?.original?.url ?? e?.image?.url ?? null,
         ticketUrl: page,

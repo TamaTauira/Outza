@@ -48,14 +48,18 @@ test('sanity bound suppresses out-of-bound prices at read and at display', () =>
   assert.equal(readPrice('$3,000', true).suppressed, true)
 })
 
-test('prices in the $1,000–$2,500 band are flagged, not suppressed', () => {
+test('prices over $1,000 up to $2,500 are flagged, not suppressed', () => {
   assert.equal(readPrice('$1,250').flagged, true)
-  assert.equal(readPrice('$1,000').flagged, true)
+  // The approved bound flags amounts over $1,000: exactly $1,000 is not flagged.
+  assert.equal(readPrice('$1,000').flagged, false)
+  assert.equal(readPrice('$1,001').flagged, true)
   assert.equal(readPrice('$2,500').flagged, true)
   assert.equal(readPrice('$999').flagged, false)
   assert.equal(readPrice('$25').flagged, false)
   assert.equal(readPrice('Free').flagged, false)
   assert.equal(priceOutlier(55, 3959.5), 'suppressed')
+  assert.equal(priceOutlier(0, 1000), null)
+  assert.equal(priceOutlier(0, 1001), 'flagged')
   assert.equal(priceOutlier(899, 2500), 'flagged')
   assert.equal(priceOutlier(25, 40), null)
   assert.equal(priceOutlier(null, null), null)

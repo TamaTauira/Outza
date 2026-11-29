@@ -13,7 +13,7 @@ export interface PriceRead {
   hasFree?: boolean
   /** Real amounts were read but breached the publishable bound and were suppressed, not merely unknown. */
   suppressed?: boolean
-  /** The range reaches the internal review band (from $1,000) without breaching the bound. */
+  /** The range reaches the internal review band (over $1,000) without breaching the bound. */
   flagged?: boolean
 }
 
@@ -23,7 +23,7 @@ const SUPPRESSED: PriceRead = { price: null, isFree: false, min: null, max: null
 
 /**
  * Per-ticket sanity bound for anything VibePeep displays or stores. Ranges
- * reaching $1,000 are flagged for internal review; a range past $2,500 is not
+ * over $1,000 are flagged for internal review; a range past $2,500 is not
  * published at all — pooled group totals and unconverted cents land there, and
  * a suppressed price beats an invented or clamped one. Enforced here, at the
  * single choke point every feed and reader funnels through, and again at
@@ -39,7 +39,7 @@ export function priceOutlier(min: number | null, max: number | null): PriceOutli
   const hi = max ?? min
   if (hi == null || !Number.isFinite(hi)) return null
   if (hi > PRICE_SUPPRESS_ABOVE) return 'suppressed'
-  if (hi >= PRICE_FLAG_ABOVE) return 'flagged'
+  if (hi > PRICE_FLAG_ABOVE) return 'flagged'
   return null
 }
 
