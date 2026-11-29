@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
 import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planBucketDrafts, planLocalImportBatch, priorCandidateKeys, windowFor, type DedupeGroupRow, type DedupeRowFacts, type PriorSeriesListing } from './local-import'
-import { addDaysStr, localDupKey, occurrences, todayIn } from './local-shared'
+import { addDaysStr, diffDays, localDupKey, occurrences, todayIn } from './local-shared'
 
 test('window fingerprint is a sweep-id-shaped hash of the draft set, not its order', () => {
   const a = localImportWindowFingerprint(['import:aaa', 'import:bbb', 'import:ccc'])
@@ -519,4 +519,42 @@ test('prior candidate keys cover the weekly key and every anchor a prior draft c
   assert.ok(keys.includes(`import:${k(g, 'once', '2027-01-26')}`), 'a span anchored a month after the last in-scan date')
   assert.equal(new Set(keys).size, keys.length, 'no duplicate keys')
   assert.equal(keys.length, 61, 'one weekly key plus one once-key per day in the window')
+})
+
+test('a weekly series longer than the display recurrence cap still refreshes whole', () => {
+  // occurrences() caps a run at MAX_RECUR_DAYS (182) for display; the
+  // planner must not inherit that cap. A year-round market listed
+  // since last December, re-scanned on a single December Saturday:
+  // the plan is the full run, start and recurUntil intact.
+  const weekly = priorListing({ startDate: '2025-12-06', recurrence: 'WEEKLY', recurUntil: '2026-12-26' })
+  const plan = planBucketDrafts(['2026-12-26'], [weekly])
+  assert.equal(plan.weekly, true, 'a single in-scan date on the run is recognised, not filed as a fresh one-off')
+  assert.equal(plan.chainDates[0], '2025-12-06')
+  assert.equal(plan.chainDates[plan.chainDates.length - 1], '2026-12-26')
+  assert.ok(plan.chainDates.length > 40, `the full 55-week run is in the chain (${plan.chainDates.length} dates), not a 182-day slice`)
+  for (let i = 1; i < plan.chainDates.length; i++) assert.equal(diffDays(plan.chainDates[i - 1], plan.chainDates[i]), 7)
+})
+
+test('in-scan dates split by an unfillable gap plan no weekly draft', () => {
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-26'], [])
+  assert.equal(plan.weekly, false, 'Dec 12 and Dec 19 are missing and no prior fills them: the two clusters are not one series this scan can prove')
+})
+
+test('a prior weekly bridges two in-scan clusters', () => {
+  const weekly = priorListing({ startDate: '2026-11-28', recurrence: 'WEEKLY', recurUntil: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-05', '2026-12-19'], [weekly])
+  assert.equal(plan.weekly, true)
+  assert.deepEqual(plan.chainDates, ['2026-11-28', '2026-12-05', '2026-12-12', '2026-12-19'], 'the weekly run supplies the Dec 12 date neither cluster has')
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null)
+})
+
+test('with a weekly already carrying the series, in-chain one-offs link to it', () => {
+  const weekly = priorListing({ startDate: '2026-12-05', recurrence: 'WEEKLY', recurUntil: '2026-12-26' })
+  const strayCopy = priorListing({ startDate: '2026-12-12' })
+  const plan = planBucketDrafts(['2026-12-26'], [weekly, strayCopy])
+  assert.equal(plan.weekly, true)
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null, 'nothing converts: the weekly listing is the series home')
+  assert.deepEqual(plan.linkIds, [strayCopy.id], 'the duplicate one-off on a series date links to the weekly listing')
 })
