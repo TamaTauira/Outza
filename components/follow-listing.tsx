@@ -15,6 +15,7 @@ export function FollowListing({ category, venueName, city, className }: { catego
   const router = useRouter()
   const [tags, setTags] = useState<string[]>([])
   const [venues, setVenues] = useState<string[]>([])
+  const [loaded, setLoaded] = useState(false)
   const key = venueName ? venueKey(venueName, city) : ''
 
   useEffect(() => {
@@ -24,7 +25,7 @@ export function FollowListing({ category, venueName, city, className }: { catego
       if (cancel) return
       setTags(d?.tags ?? [])
       setVenues((d?.venues ?? []).map((v: { venueKey: string }) => v.venueKey))
-    }).catch(() => {})
+    }).catch(() => {}).finally(() => { if (!cancel) setLoaded(true) })
     return () => { cancel = true }
   }, [status])
 
@@ -43,7 +44,10 @@ export function FollowListing({ category, venueName, city, className }: { catego
     toast.success(on ? 'Unfollowed' : 'Following. New matches can land in your email if you opt in.')
   }
 
-  if (status === 'loading' || (!category && !venueName)) return null
+  // Until the follows fetch lands the chips would render "+ Follow" and then
+  // flip to "Following" (PRO-19). Hold them, the same way the session-loading
+  // state above already holds them, until the real state is known.
+  if (status === 'loading' || (status === 'authenticated' && !loaded) || (!category && !venueName)) return null
   const tagOn = !!category && tags.includes(category)
   const venueOn = !!key && venues.includes(key)
 
