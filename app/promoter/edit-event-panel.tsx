@@ -6,7 +6,7 @@ import { Loader2, X } from 'lucide-react'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { auToIso, isoToAu } from '@/lib/au-date'
-import { applyListingField, finishTimeError, listingPayloadPrice } from '@/lib/promoter-listing'
+import { applyListingField, finishTimeError, formatTimeText, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
 import { TimeField } from './time-field'
 
 export type EditableEvent = {
@@ -23,7 +23,7 @@ const area = 'rounded-md border border-border bg-background px-3 py-2 text-sm w-
 /** Inline editor for a listing the promoter owns. Saved edits are protected from automatic source refreshes. */
 export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEvent; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState({
-    title: event.title, date: isoToAu(event.date.slice(0, 10)), endDate: event.endDate ? isoToAu(event.endDate.slice(0, 10)) : '', time: event.time ?? '', endTime: event.endTime ?? '',
+    title: event.title, date: isoToAu(event.date.slice(0, 10)), endDate: event.endDate ? isoToAu(event.endDate.slice(0, 10)) : '', time: formatTimeText(event.time ?? ''), endTime: formatTimeText(event.endTime ?? ''),
     venueName: event.venueName, venueAddress: event.venueAddress ?? '', city: event.city || 'Sydney', category: event.category || 'Community', subTag: event.subTags?.[0] ?? '',
     price: event.isFree ? '' : event.price ?? '', isFree: !!event.isFree, isLGBTI: !!event.isLGBTI, ticketUrl: event.ticketUrl ?? '', imageUrl: event.imageUrl ?? '', description: event.description ?? '',
     organiserName: event.organiserName ?? '', organiserUrl: event.organiserUrl ?? '', accessibilityInfo: event.accessibilityInfo ?? '', ageRestriction: event.ageRestriction ?? '', transportInfo: event.transportInfo ?? '', capacity: event.capacity ? String(event.capacity) : '',
@@ -40,17 +40,24 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
     const endDate = f.endDate.trim() ? auToIso(f.endDate) : ''
     if (!date) { toast.error('Enter the start date as dd/mm/yyyy'); return }
     if (f.endDate.trim() && !endDate) { toast.error('Enter the end date as dd/mm/yyyy'); return }
-    const timeError = finishTimeError({ startDate: f.date, endDate: f.endDate, time: f.time, endTime: f.endTime })
-    if (timeError) return
+    const startTime = f.time.trim() ? parseTimeText(f.time) : null
+    if (f.time.trim() && !startTime) { toast.error('Enter the start time as 7:30 pm'); return }
+    const finishTime = f.endTime.trim() ? parseTimeText(f.endTime) : null
+    if (f.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
+    const timeError = finishTimeError({ startDate: f.date, endDate: f.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
+    if (timeError) { toast.error(timeError); return }
     setBusy(true)
     try {
-      const res = await fetch(`/api/promoter/events/${event.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...f, date, endDate: endDate || '', price: listingPayloadPrice(f.isFree, f.price), subTags: f.subTag ? [f.subTag] : [] }) })
+      const res = await fetch(`/api/promoter/events/${event.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...f, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(f.isFree, f.price), subTags: f.subTag ? [f.subTag] : [] }) })
       const d = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(d?.error ?? 'Could not save changes')
       toast.success('Listing updated'); onSaved()
     } catch (err) { console.error('Edit failed:', err); toast.error(err instanceof Error ? err.message : 'Could not save changes') } finally { setBusy(false) }
   }
   const subTags = CATEGORIES.find((c) => c.name === f.category)?.subTags ?? []
+  const finishError = finishTimeError({ startDate: f.date, endDate: f.endDate, time: parseTimeText(f.time) ?? '', endTime: parseTimeText(f.endTime) ?? '' })
+  const startInvalid = f.time.trim() !== '' && parseTimeText(f.time) === null
+  const finishInvalid = f.endTime.trim() !== '' && parseTimeText(f.endTime) === null
 
   return (
     <form onSubmit={save} className="rounded-lg border border-primary/40 bg-background p-4 grid sm:grid-cols-2 gap-3">
@@ -62,10 +69,10 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
       <input required inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={f.date} onChange={set('date')} className={field} aria-label="Start date" />
       <input inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={f.endDate} onChange={set('endDate')} className={field} aria-label="End date" />
       <div className="grid grid-cols-2 gap-2">
-        <TimeField value={f.time} onChange={(v) => setF((cur) => applyListingField(cur, 'time', v))} className={field} ariaLabel="Start time" />
-        <TimeField value={f.endTime} onChange={(v) => setF((cur) => applyListingField(cur, 'endTime', v))} className={field} ariaLabel="Finish time" />
+        <TimeField value={f.time} onChange={(v) => setF((cur) => applyListingField(cur, 'time', v))} className={field} ariaLabel="Start time" invalid={startInvalid} />
+        <TimeField value={f.endTime} onChange={(v) => setF((cur) => applyListingField(cur, 'endTime', v))} className={field} ariaLabel="Finish time" invalid={finishInvalid || !!finishError} />
       </div>
-      {finishTimeError({ startDate: f.date, endDate: f.endDate, time: f.time, endTime: f.endTime }) && <p className="text-sm text-destructive sm:col-span-2" role="alert">{finishTimeError({ startDate: f.date, endDate: f.endDate, time: f.time, endTime: f.endTime })}</p>}
+      {finishError && <p className="text-sm text-destructive sm:col-span-2" role="alert">{finishError}</p>}
       <input required value={f.venueName} onChange={set('venueName')} placeholder="Venue" aria-label="Venue" className={field} />
       <input value={f.venueAddress} onChange={set('venueAddress')} placeholder="Street, suburb, postcode" aria-label="Address" className={field} />
       <select value={f.city} onChange={set('city')} className={field} aria-label="City">{CITIES.map((c) => <option key={c.name} value={c.name}>{boardDisplayName(c.name)}</option>)}</select>
