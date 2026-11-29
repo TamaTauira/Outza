@@ -849,6 +849,9 @@ export function suburbGuideTotalsFromRows(eventRows: SuburbCountRow[], local: La
   }
   for (const l of local) {
     if (!isLandingSuburb(l.suburb, city)) continue
+    // The local arm takes the same other-town drop as the event arm:
+    // a Launceston market must not print a suburb total on a Hobart page.
+    if (namesAnotherTown(city.name, { suburb: l.suburb, venueAddress: l.address })) continue
     const slug = slugify(l.suburb)
     if (titles.get(slug)?.has(normTitle(l.title))) continue
     bump(slug, l.suburb)
@@ -1215,7 +1218,11 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   const eventRows: InvRow[] = []
   const titles = new Set<string>()
   for (const raw of events) {
-    if (addressInOtherState(raw.venueAddress, city) || isPastEvent({ ...raw, city: city.name }) || hiddenFromPublic({ ...raw, city: city.name })) continue
+    // The same other-town drop the landing shaping core applies
+    // (shapeLandingRows): the guide model must not build a suburb guide
+    // for a town the landing lists themselves refuse to show — a Hobart
+    // guide linking Devonport or Invermay as Hobart suburbs was E2E-28.
+    if (addressInOtherState(raw.venueAddress, city) || namesAnotherTown(city.name, raw) || isPastEvent({ ...raw, city: city.name }) || hiddenFromPublic({ ...raw, city: city.name })) continue
     const shown = presentListing({ ...raw, city: city.name })
     const suburb = raw.suburb?.trim() || null
     titles.add(normTitle(shown.title))
@@ -1233,7 +1240,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   }
   const localRows: InvRow[] = []
   for (const l of locals) {
-    if (addressInOtherState(l.address, city) || titles.has(normTitle(l.title))) continue
+    if (addressInOtherState(l.address, city) || namesAnotherTown(city.name, { suburb: l.suburb, venueAddress: l.address }) || titles.has(normTitle(l.title))) continue
     const dates = occurrences(l, today, localUntil)
     if (!dates.length) continue
     const suburb = l.suburb?.trim() || null
