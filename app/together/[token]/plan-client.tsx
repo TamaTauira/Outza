@@ -9,6 +9,7 @@ import { eventPath } from '@/lib/seo'
 import { boardClockLine } from '@/lib/listing-window'
 import { togetherLeg } from '@/lib/together'
 import { StopForm, emptyStop, type StopFormValues } from '@/app/itinerary/stop-form'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 type Item = {
   id: string
@@ -52,6 +53,7 @@ export function PlanClient({ token }: { token: string }) {
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
 
   const load = useCallback(() => {
     fetch(`/api/together/${token}`).then(async (r) => {
@@ -123,6 +125,18 @@ export function PlanClient({ token }: { token: string }) {
     if (!res.ok) { toast.error(data?.error ?? 'Could not remove it'); return }
     load()
   }
+  const deletePlan = async () => {
+    setBusy(true)
+    const res = await fetch(`/api/together/${token}`, { method: 'DELETE' })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      toast.error(typeof data.error === 'string' ? data.error : 'Could not delete that plan.')
+      setBusy(false)
+      return
+    }
+    toast.success('Plan deleted.')
+    router.push('/together')
+  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href)
@@ -156,19 +170,7 @@ export function PlanClient({ token }: { token: string }) {
           <button
             type="button"
             className="inline-flex h-11 items-center gap-2 rounded-md border border-border px-4 text-sm font-semibold text-destructive hover:bg-muted"
-            onClick={async () => {
-              if (!window.confirm(`Delete “${plan.name}”? This cannot be undone.`)) return
-              setBusy(true)
-              const res = await fetch(`/api/together/${token}`, { method: 'DELETE' })
-              if (!res.ok) {
-                const data = await res.json().catch(() => ({}))
-                toast.error(typeof data.error === 'string' ? data.error : 'Could not delete that plan.')
-                setBusy(false)
-                return
-              }
-              toast.success('Plan deleted.')
-              router.push('/together')
-            }}
+            onClick={() => setDeleteOpen(true)}
           >
             <Trash2 className="w-4 h-4" />Delete plan
           </button>
@@ -268,6 +270,18 @@ export function PlanClient({ token }: { token: string }) {
       </section>
       </div>
       </div>
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{plan.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => deletePlan()}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   )
 }
