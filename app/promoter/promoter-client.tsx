@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { CampaignBuilder } from './campaign-builder'
 import { LocalAdsTab } from './local-ads-tab'
 import { EditEventPanel } from './edit-event-panel'
+import { EventImageUpload, EventImagePreview } from './event-image-field'
 import { promoterCanEditEvent } from '@/lib/quality'
 import { AudienceCard } from './audience-card'
 import { IntelTab } from './intel-tab'
@@ -534,6 +535,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     if (res.ok) { toast.success('Listing unpublished'); reload() } else toast.error('Could not unpublish')
   }
   const [creating, setCreating] = useState(false)
+  const [imageUploading, setImageUploading] = useState(false)
   const [showAllClaims, setShowAllClaims] = useState(false)
   const [form, setForm] = useState(() => blankListing(homeCity || 'Sydney'))
   const cityTouched = useRef(false)
@@ -727,6 +729,10 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
             <label className="block text-sm font-medium">Capacity<input value={form.capacity} onChange={set('capacity')} inputMode="numeric" placeholder="Optional" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium sm:col-span-2">Ticket link<input value={form.ticketUrl} onChange={set('ticketUrl')} placeholder="https://" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium sm:col-span-2">Image link<input value={form.imageUrl} onChange={set('imageUrl')} placeholder="https:// — optional" className={`${field} mt-1 font-normal`} /></label>
+            <div className="sm:col-span-2 -mt-1 flex items-center gap-3">
+              <EventImageUpload onUploaded={(url) => setForm((f) => ({ ...f, imageUrl: url }))} onBusyChange={setImageUploading} disabled={creating} />
+              <EventImagePreview url={form.imageUrl} />
+            </div>
             <label className="block text-sm font-medium sm:col-span-2">Description<textarea value={form.description} onChange={set('description')} placeholder="What happens, in your own words" rows={3} className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm font-normal" /></label>
             <details className="sm:col-span-2 rounded-md border border-border px-3 py-2">
               <summary className="cursor-pointer text-sm font-medium">Visitor details (optional) — shown on your event page</summary>
@@ -742,8 +748,8 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
             <p className="sm:col-span-2 text-xs text-muted-foreground">Include the suburb and postcode in the address so the map pin and Intelligence use that suburb, not the city centre. On the same day, the finish time has to be later than the start.</p>
             {finishError && <p className="sm:col-span-2 text-sm text-destructive" role="alert">{finishError}</p>}
             <div className="sm:col-span-2 flex flex-wrap gap-2">
-              <button type="submit" value="draft" disabled={creating} className="h-10 rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60">{creating ? 'Saving…' : 'Save draft'}</button>
-              <button type="submit" value="publish" disabled={creating} className="h-10 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{creating ? 'Saving…' : 'Publish'}</button>
+              <button type="submit" value="draft" disabled={creating || imageUploading} className="h-10 rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60">{creating ? 'Saving…' : 'Save draft'}</button>
+              <button type="submit" value="publish" disabled={creating || imageUploading} className="h-10 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{creating ? 'Saving…' : 'Publish'}</button>
             </div>
           </form>
         </section>

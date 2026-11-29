@@ -8,6 +8,7 @@ import { boardDisplayName, CITIES } from '@/lib/cities'
 import { auToIso, isoToAu } from '@/lib/au-date'
 import { applyListingField, finishTimeError, formatTimeText, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
 import { TimeField } from './time-field'
+import { EventImageUpload, EventImagePreview } from './event-image-field'
 
 export type EditableEvent = {
   id: string; title: string; date: string; endDate?: string | null; venueName: string; city?: string
@@ -29,6 +30,7 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
     organiserName: event.organiserName ?? '', organiserUrl: event.organiserUrl ?? '', accessibilityInfo: event.accessibilityInfo ?? '', ageRestriction: event.ageRestriction ?? '', transportInfo: event.transportInfo ?? '', capacity: event.capacity ? String(event.capacity) : '',
   })
   const [busy, setBusy] = useState(false)
+  const [imageUploading, setImageUploading] = useState(false)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const value = e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value
     setF((cur) => applyListingField(cur, k, value))
@@ -84,6 +86,10 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
       <input value={f.capacity} onChange={set('capacity')} inputMode="numeric" placeholder="Capacity (optional)" aria-label="Capacity" className={field} />
       <input value={f.ticketUrl} onChange={set('ticketUrl')} placeholder="Ticket link (https://...)" aria-label="Ticket link" className={`${field} sm:col-span-2`} />
       <input value={f.imageUrl} onChange={set('imageUrl')} placeholder="Paste an image link" aria-label="Image link" className={`${field} sm:col-span-2`} />
+      <div className="sm:col-span-2 -mt-1 flex items-center gap-3">
+        <EventImageUpload onUploaded={(url) => setF((cur) => ({ ...cur, imageUrl: url }))} onBusyChange={setImageUploading} disabled={busy} />
+        <EventImagePreview url={f.imageUrl} />
+      </div>
       <textarea value={f.description} onChange={set('description')} placeholder="Description" aria-label="Description" rows={3} className={`${area} sm:col-span-2`} />
       <input value={f.organiserName} onChange={set('organiserName')} placeholder="Organiser name" aria-label="Organiser name" className={field} />
       <input value={f.organiserUrl} onChange={set('organiserUrl')} placeholder="Organiser website (https://...)" aria-label="Organiser website" className={field} />
@@ -93,7 +99,7 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
       <textarea value={f.transportInfo} onChange={set('transportInfo')} placeholder="Getting there" aria-label="Getting there" rows={2} className={`${area} sm:col-span-2`} />
       <div className="sm:col-span-2 flex justify-end gap-2">
         <button type="button" onClick={onClose} className="h-10 px-4 rounded-md border border-border text-sm hover:bg-muted">Cancel</button>
-        <button disabled={busy} className="h-10 px-5 rounded-md bg-primary text-primary-foreground text-sm font-semibold flex items-center gap-2 disabled:opacity-60">{busy && <Loader2 className="w-4 h-4 animate-spin" />}Save changes</button>
+        <button disabled={busy || imageUploading} className="h-10 px-5 rounded-md bg-primary text-primary-foreground text-sm font-semibold flex items-center gap-2 disabled:opacity-60">{busy && <Loader2 className="w-4 h-4 animate-spin" />}Save changes</button>
       </div>
     </form>
   )
