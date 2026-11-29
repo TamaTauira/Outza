@@ -32,4 +32,6 @@ test('Date night applies only its category bundle', () => {
   assert.ok(!chip.includes('setTimeWindow('), 'Date night must not change the time window')
   assert.ok(!chip.includes('dateFrom'), 'Date night must not clear the custom date range')
   assert.ok(!chip.includes('dateTo'), 'Date night must not clear the custom date range')
+  assert.ok(!chip.includes('applyPlan('), 'Date night must not apply a date plan (applyPlan rewrites the day, window and range)')
+  assert.ok(!chip.includes('update('), 'Date night must not write through the generic filter updater')
 })
