@@ -717,8 +717,11 @@ test('the one-statement suburbs scan returns the offset walk’s rows and the wa
   // same order and shape to the same per-suburb counts. The fixture
   // spans three chunks (so the walk really walks) and carries the
   // rows the shaping drops or collapses: a past row and a duplicate
-  // showing. Titles and venues are unique per row, so nothing else
-  // collapses.
+  // showing. The numbered titles core to nothing under
+  // collapseShowings' digit-stripping, so they never collapse; the
+  // duplicate pair therefore carries a real title at one venue, the
+  // #366 fixture's construction — a numbered "duplicate" would core
+  // to nothing too and silently count twice.
   const all: SuburbCountRow[] = []
   let seq = 0
   const nextId = () => `s${String(seq++).padStart(4, '0')}`
@@ -730,10 +733,10 @@ test('the one-statement suburbs scan returns the offset walk’s rows and the wa
       suburb: i % 2 ? 'Newtown' : 'Enmore',
       venueAddress: i % 2 ? '1 King St, Newtown NSW 2042' : '118-132 Enmore Rd, Enmore NSW 2042',
     }))
-    if (i === 0) {
-      all.push(sub({ id: nextId(), title: 'Show 0', date, time: '19:00', venueName: 'Venue 0', suburb: 'Enmore', venueAddress: '118-132 Enmore Rd, Enmore NSW 2042' }))
-    }
   }
+  const lastDay = new Date(Date.UTC(2027, 2, 17))
+  all.push(sub({ id: nextId(), title: 'Encore Night', date: lastDay, time: '20:00', venueName: 'The Warren', suburb: 'Enmore' }))
+  all.push(sub({ id: nextId(), title: 'Encore Night', date: lastDay, time: '20:00', venueName: 'The Warren', suburb: 'Enmore', ticketUrl: 'https://example.com/tickets' }))
   let walkCalls = 0
   const walk = await scanInChunks(async (skip, take) => {
     walkCalls++
@@ -753,9 +756,9 @@ test('the one-statement suburbs scan returns the offset walk’s rows and the wa
   const fromOne = suburbCountsFromRows(one.rows, sydney, 1)
   assert.deepEqual(fromOne, fromWalk, 'the counts the fill prints are the walk’s counts')
   assert.deepEqual(fromOne, [
-    { name: 'Enmore', slug: 'enmore', count: 325 },
+    { name: 'Enmore', slug: 'enmore', count: 326 },
     { name: 'Newtown', slug: 'newtown', count: 325 },
-  ], 'the past row dropped, the duplicate showing collapsed, every other row counted once')
+  ], 'the past row dropped, the duplicate showing collapsed to one, every other row counted once')
 })
 
 test('the suburbs fill fetches its set in one statement, with the walk’s where, select and order', () => {
