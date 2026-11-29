@@ -296,7 +296,7 @@ export function presentListing<T extends ListingPlace>(ev: T): T {
   const addressIn = ev.isOnline ? null : ev.venueAddress
   const suburb = reconcileSuburb(ev.suburb, venueIn ?? '', addressIn, city)
   const venueName = tidyVenueName(venueIn, addressIn, city)
-  return { ...ev, ...(refined ?? {}), suburb: ev.isOnline ? null : suburb, venueName, ...(ev.isOnline ? { venueAddress: null } : {}) }
+  return { ...ev, ...(refined ?? {}), suburb: ev.isOnline ? null : suburb, venueName, ...(ev.isOnline ? { venueAddress: null } : {}), ...(ev.isOnline && 'latitude' in ev ? { latitude: null, longitude: null } : {}) }
 }
 
 export function checkLGBTI(title: string, description: string, genres: string[] = []): boolean {

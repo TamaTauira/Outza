@@ -1131,6 +1131,7 @@ const iso = (dateKey: string, time: string | null | undefined, tz: string) =>
 type JsonLdEvent = {
   id: string; title: string; description?: string | null; date: Date; endDate: Date | null; time: string | null; endTime: string | null
   venueName: string; venueAddress: string | null; suburb: string | null; city: string; latitude: number | null; longitude: number | null
+  isOnline?: boolean | null
   isFree: boolean; priceMin: number | null; priceMax: number | null; ticketUrl: string | null; status: string
   organiserName: string | null; organiserUrl: string | null; imageUrl: string | null; imageAsset?: { variants?: unknown } | null
   promoter?: { name: string | null; orgName: string | null } | null
@@ -1156,19 +1157,21 @@ export function eventJsonLd(ev: JsonLdEvent, origin: string) {
     url: `${origin}${eventPath(ev)}`,
     startDate: iso(startKey, ev.time, city.tz),
     eventStatus: STATUS_SCHEMA[ev.status] ?? 'https://schema.org/EventScheduled',
-    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
-    location: {
-      '@type': 'Place',
-      name: ev.venueName,
-      address: {
-        '@type': 'PostalAddress',
-        ...(ev.venueAddress ? { streetAddress: ev.venueAddress } : {}),
-        addressLocality: ev.suburb || city.name,
-        addressRegion: city.state,
-        addressCountry: 'AU',
-      },
-      ...(ev.latitude != null && ev.longitude != null ? { geo: { '@type': 'GeoCoordinates', latitude: ev.latitude, longitude: ev.longitude } } : {}),
-    },
+    eventAttendanceMode: ev.isOnline ? 'https://schema.org/OnlineEventAttendanceMode' : 'https://schema.org/OfflineEventAttendanceMode',
+    location: ev.isOnline
+      ? { '@type': 'VirtualLocation', name: ev.venueName }
+      : {
+          '@type': 'Place',
+          name: ev.venueName,
+          address: {
+            '@type': 'PostalAddress',
+            ...(ev.venueAddress ? { streetAddress: ev.venueAddress } : {}),
+            addressLocality: ev.suburb || city.name,
+            addressRegion: city.state,
+            addressCountry: 'AU',
+          },
+          ...(ev.latitude != null && ev.longitude != null ? { geo: { '@type': 'GeoCoordinates', latitude: ev.latitude, longitude: ev.longitude } } : {}),
+        },
   }
   if (ev.endTime || ev.endDate) ld.endDate = iso(endKey, ev.endTime, city.tz)
   if (ev.description) ld.description = ev.description.slice(0, 500)

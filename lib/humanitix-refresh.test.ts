@@ -197,7 +197,10 @@ test('humanitix online attendance is read from the payload schema and location t
   assert.equal(humanitixIsOnline({ type: 'venue' }, { location: { '@type': 'Place' } }), false)
   assert.equal(humanitixIsOnline({}, { location: { '@type': 'VirtualLocation' } }), true)
   assert.equal(humanitixIsOnline({}, { eventAttendanceMode: 'https://schema.org/MixedEventAttendanceMode', location: { '@type': 'VirtualLocation' } }), false, 'a stated mixed mode wins over a virtual location: the event has a physical component')
-  assert.equal(humanitixIsOnline({}, null), false)
+  assert.equal(humanitixIsOnline({}, { location: [{ '@type': 'Place' }, { '@type': 'VirtualLocation' }] }), false, 'an array location holding a Place is a hybrid: a physical component')
+  assert.equal(humanitixIsOnline({}, { location: [{ '@type': 'VirtualLocation' }] }), true)
+  assert.equal(humanitixIsOnline({}, null), null, 'no signal either way is no verdict, not a physical verdict')
+  assert.equal(humanitixIsOnline({}, {}), null)
 })
 
 test('a physical Humanitix event page is not flagged online', () => {

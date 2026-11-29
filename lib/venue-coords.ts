@@ -201,9 +201,10 @@ async function settleOne(ev: EventRow, pageCache: Map<string, ExtractedVenue | '
   const locked = !!ev.organiserEditedAt
   const url = listingUrlOf(ev)
   if (!needsVenueLookup(ev) && isStreetAddress(ev.venueAddress) && ev.latitude != null && ev.longitude != null && !noteNotVenue(ev.venueName)) {
-    // A street address with a fitting pin is a place, whatever an
-    // earlier pass concluded: clear a stale online flag.
-    if (ev.isOnline) await prisma.event.update({ where: { id: ev.id }, data: { isOnline: false } })
+    // A street address with a fitting pin settles the coordinates, but
+    // this branch has read neither the listing page nor a source
+    // payload, so it leaves the online flag alone: the flag is only
+    // ever written on page or payload evidence.
     return { kind: 'fixed', patch: { venueName: ev.venueName, venueAddress: ev.venueAddress, latitude: ev.latitude, longitude: ev.longitude } }
   }
   if (locked) return settleLocked(ev)
@@ -249,17 +250,31 @@ async function settleOne(ev: EventRow, pageCache: Map<string, ExtractedVenue | '
       // carries stops following it onto cards and pages. The stored
       // pin is cleared only when it cannot be the venue's anyway
       // (the online sentinel, or a pin outside the filed city).
-      await prisma.event.update({
-        where: { id: ev.id },
-        data: {
-          isOnline: true,
-          ...(ev.latitude != null && ev.longitude != null && (isOnlineSentinel(ev.latitude, ev.longitude) || !pinFitsCity(ev.latitude, ev.longitude, ev.city, ev.venueAddress, ev.suburb))
-            ? { latitude: null, longitude: null, ...(ev.venueName === 'TBA' ? { venueName: 'Online' } : {}) }
-            : {}),
-        },
-      })
+      // Online outcomes never close their notice, so the row is
+      // re-settled every run -- write only when something changes.
+      const clearPin = ev.latitude != null && ev.longitude != null && (isOnlineSentinel(ev.latitude, ev.longitude) || !pinFitsCity(ev.latitude, ev.longitude, ev.city, ev.venueAddress, ev.suburb))
+      if (!ev.isOnline || clearPin) {
+        await prisma.event.update({
+          where: { id: ev.id },
+          data: {
+            isOnline: true,
+            ...(clearPin
+              ? { latitude: null, longitude: null, ...(ev.venueName === 'TBA' ? { venueName: 'Online' } : {}) }
+              : {}),
+          },
+        })
+      }
     }
     return { kind: kind === 'fixed' ? 'unplaced' : kind, patch: null }
+  }
+
+  if (extracted?.attendance === 'online') {
+    // The listing page says the event is online, whatever pin the
+    // stored address resolved to: persist the verdict and stop --
+    // "fixing" the venue would file the physical venue's pin and
+    // series key onto an event nobody attends there.
+    if (!ev.isOnline) await prisma.event.update({ where: { id: ev.id }, data: { isOnline: true } })
+    return { kind: 'online', patch: null }
   }
 
   const venueName = (merged.venueName || ev.venueName).slice(0, 200)
@@ -271,7 +286,10 @@ async function settleOne(ev: EventRow, pageCache: Map<string, ExtractedVenue | '
       where: { id: ev.id },
       data: {
         venueName,
-        isOnline: extracted?.attendance === 'online',
+        // The flag follows positive page evidence only: 'place'
+        // clears it (the 'online' case returned above); a failed
+        // fetch or an undecided page leaves the stored verdict.
+        ...(extracted?.attendance === 'place' ? { isOnline: false } : {}),
         ...(address ? { venueAddress: address } : {}),
         suburb,
         latitude: pin.lat,
