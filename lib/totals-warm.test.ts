@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CITIES } from './cities'
-import { warmTotalsCities } from './refresh'
-import { REFRESH_CHUNKS, TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
+import { suburbWarmOrder, warmTotalsCities } from './refresh'
+import { REFRESH_CHUNKS, SUBURB_LIST_WARM_CITY_BUDGET_MS, SUBURB_LIST_WARM_MIN_SLICE_MS, TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
 import { CRON_EVERY_MS } from './ops/watchdog'
 
 test('the totals warm budgets fit their own invocation, with nothing else drawing on them', () => {
@@ -111,27 +111,85 @@ test('the warm fills the suburbs cache as well as the totals, inside the warm co
   // Renders no longer fill either cache — the fills refuse outside
   // the totals warm — so the warm is the suburbs cache's only
   // filler as well. It fills the entry the renders read (min 1,
-  // the call both guide surfaces make) inside the same budgeted
-  // warm-context run as the totals read, ahead of it, so a long
-  // totals scan cannot crowd the cheaper fill out of the city's
-  // budget. Pin the wiring at source level like the placement
-  // above.
+  // the call both guide surfaces make) inside the warm context.
+  // The fills run in two phases, totals first: the first combined
+  // warm (2026-11-29 23:29) ran each city's suburbs fill ahead of
+  // its totals read in the same city budget, and under saturation
+  // the fill — a full-window scan that burns its whole 25s
+  // statement race — starved the totals walk to 1/9 cities where
+  // the totals-only warm an hour earlier refreshed 8/9. So the
+  // totals walk now runs first, alone in the envelope, and the
+  // lists walk takes only the wall it leaves. Pin the wiring at
+  // source level like the placement above; this ordering is the
+  // design, and it reverses the suburbs-first pin this test used
+  // to carry.
   const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
   const warm = src.slice(src.indexOf('async function warmSuburbTotals'), src.indexOf('async function noteVolume'))
   assert.ok(warm.includes('citySuburbs(city, 1)'), 'the warm fills the suburbs entry the renders read')
-  assert.ok(warm.indexOf('citySuburbs(city, 1)') < warm.indexOf('return citySuburbTotals(city)'), 'the suburbs fill runs ahead of the totals read in the same run')
+  assert.ok(warm.indexOf('return citySuburbTotals(city)') < warm.indexOf('citySuburbs(city, 1)'), 'the totals read is wired ahead of the suburbs fill: the totals walk runs first')
+  const totalsPhase = warm.slice(0, warm.indexOf('[refresh] suburb totals warm:'))
+  assert.equal(totalsPhase.includes('citySuburbs('), false, 'no suburbs fill runs inside the totals walk: a city\'s totals can never wait on, or share a budget with, a suburbs fill')
+  assert.ok(warm.indexOf('runWithTotalsScanBudget') < warm.indexOf('return citySuburbTotals(city)'), 'the totals read runs inside the warm context, where the fill is not refused')
   assert.ok(warm.indexOf('runWithTotalsScanBudget') < warm.indexOf('citySuburbs(city, 1)'), 'the suburbs fill runs inside the warm context, where the fill is not refused')
+  // The lists walk is bounded by what the totals walk leaves of
+  // the same envelope, never by a second envelope of its own.
+  assert.ok(warm.includes('TOTALS_WARM_BUDGET_MS - (Date.now() - startedAt)'), 'the lists walk is offered only the totals walk\'s leftover wall')
+  assert.ok(warm.includes('SUBURB_LIST_WARM_MIN_SLICE_MS'), 'a leftover too small to land a fill skips the lists phase')
+  assert.ok(warm.includes('suburb list warm skipped'), 'a skipped lists phase is logged, not silent')
+  assert.ok(warm.includes('suburbWarmOrder(CITIES, Date.now())'), 'the lists walk order rotates hourly, so a short phase does not starve the same tail cities every warm')
+  assert.ok(warm.includes('[refresh] suburb list warm: ${listOutcome'), 'the lists walk reports its own coverage line, so a phase that refreshes nothing is visible in the warm logs')
   // The suburbs read fails safe instead of rejecting, so a fill
   // that never lands returns an empty list: the warm must log
   // that, or a suburbs cache that stays empty behind a green
   // totals outcome is invisible.
   assert.ok(warm.includes('suburb list warm produced no suburbs'), 'an empty suburbs result in the warm is logged, not silently accepted')
+  // A rejected read is logged once, where it is caught, with its
+  // true cause — the sentinel carries it past the outcome handling
+  // so it is never reported a second time as an empty result,
+  // whose logged causes (refused, saturated, truncated, genuinely
+  // none) would all be wrong for a rejection.
+  assert.ok(warm.includes('run.value === -1'), 'a rejected suburbs read is carried past the outcome handling by its sentinel, not re-reported as an empty result')
   // The warm-context marker doubles as the fills' authorisation:
   // nothing else in refresh.ts may open that context, or a render
   // path added later could quietly regain the right to fill.
   const calls = [...src.matchAll(/runWithTotalsScanBudget\(/g)]
   assert.equal(calls.length, 1, 'refresh.ts opens the totals warm context in exactly one place')
   assert.ok(src.indexOf('runWithTotalsScanBudget(') > src.indexOf('async function warmSuburbTotals'), 'the single warm-context call site is the totals warm')
+})
+
+test('the suburb-list walk budgets fit inside the warm envelope the totals walk owns', () => {
+  // The lists phase is a single statement per city raced at the
+  // warm's 25s: its per-city cap must cover that race plus slack,
+  // and stay far under the totals' two-statement cap, so a city
+  // whose fill loses its race cannot hold the phase's wall for a
+  // totals-sized budget.
+  assert.ok(SUBURB_LIST_WARM_CITY_BUDGET_MS >= 25_000, 'a city\'s suburbs budget covers one full warm statement race')
+  assert.ok(SUBURB_LIST_WARM_CITY_BUDGET_MS < TOTALS_WARM_CITY_BUDGET_MS, 'a suburbs fill never gets a totals-sized city budget')
+  // The floor for starting the phase is one full city offer: a
+  // smaller leftover can only fund attempts whose 25s statement
+  // race plus the source budget's 2s grace cannot land inside what
+  // they were offered — guaranteed recorded failures and abandoned
+  // SQL in exactly the saturated conditions that leave slices
+  // small, and the rotation would then treat those cities as if
+  // they had had a real attempt. Pin the floor at the race plus
+  // the grace, and at the full city budget.
+  assert.ok(SUBURB_LIST_WARM_MIN_SLICE_MS >= 27_000, 'the lists phase never starts below one statement race plus the budget grace')
+  assert.ok(SUBURB_LIST_WARM_MIN_SLICE_MS >= SUBURB_LIST_WARM_CITY_BUDGET_MS, 'a started lists phase funds at least one city its full offer')
+})
+
+test('the suburb-list walk order rotates hourly through the whole catalogue', () => {
+  const names = (list: readonly { name: string }[]) => list.map((c) => c.name)
+  const catalogue = names(CITIES)
+  assert.deepEqual(names(suburbWarmOrder(CITIES, 0)), catalogue, 'epoch hour zero is the catalogue order')
+  assert.deepEqual(names(suburbWarmOrder(CITIES, 3_600_000)), [...catalogue.slice(1), catalogue[0]], 'one hour on, the second city leads and the first wraps to the tail')
+  assert.deepEqual(names(suburbWarmOrder(CITIES, CITIES.length * 3_600_000)), catalogue, 'a full catalogue of hours brings the order back to the start')
+  const leads = new Set<string>()
+  for (let h = 0; h < CITIES.length; h++) {
+    const order = names(suburbWarmOrder(CITIES, h * 3_600_000))
+    assert.deepEqual([...order].sort(), [...catalogue].sort(), `hour ${h}: the rotation is a permutation of the catalogue, no city lost or doubled`)
+    leads.add(order[0])
+  }
+  assert.equal(leads.size, CITIES.length, 'every city leads the lists walk once per catalogue of hours')
 })
 
 test('the warm can never reject: its whole body, dynamic import included, sits inside a try/catch', () => {
