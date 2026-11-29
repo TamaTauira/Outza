@@ -467,6 +467,7 @@ export type LocalRow = Prisma.LocalListingGetPayload<{ select: typeof localSelec
  */
 export function presentLocalListings(rows: LocalRow[], cityName: string, from: string, to: string): LandingLocal[] {
   return rows
+    .filter((l) => !namesAnotherTown(cityName, { suburb: l.suburb, venueAddress: l.address }))
     .map((l) => ({ l, next: occurrences(l, from, to)[0] }))
     .filter((x) => x.next)
     .map(({ l, next }) => ({ id: l.id, title: l.title, category: l.category, description: l.description, suburb: l.suburb, address: l.address, startTime: l.startTime, endTime: l.endTime, priceNote: l.priceNote, organiserName: l.organiserName, date: next!, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }))
