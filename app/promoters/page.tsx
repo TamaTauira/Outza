@@ -3,7 +3,7 @@ import { auth } from '@/auth'
 import './promoters.css'
 import { PromoterSalesHeader } from '@/components/promoter-sales-header'
 import { FaqSection } from './faq-section'
-import { DashboardSection, FinalCta, Hero, HowItWorks, ProBand } from './marketing'
+import { BusinessPlans, DashboardSection, FinalCta, Hero, HowItWorks, ProBand } from './marketing'
 import { PromotionStudio } from './promotion-studio'
 import { supplySnapshot } from './supply'
 import { TIERS, formatAud } from '@/lib/tiers'
@@ -40,6 +40,7 @@ export default async function PromotersPage() {
         <Hero primaryHref={primaryHref} primaryLabel={primaryLabel} showSignIn={!signedIn} cardsLive={cardsLive} supply={supply} />
         <HowItWorks cardsLive={cardsLive} />
         <PromotionStudio isPromoter={isPromoter} cardsLive={cardsLive} />
+        <BusinessPlans primaryHref={primaryHref} isPromoter={isPromoter} signedIn={signedIn} cardsLive={cardsLive} />
         <ProBand href={primaryHref} label={proLabel} />
         <DashboardSection />
         <FaqSection cardsLive={cardsLive} />

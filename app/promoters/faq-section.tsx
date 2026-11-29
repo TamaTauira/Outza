@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { ChevronDown, Headphones } from 'lucide-react'
 import { PRO_PLAN, formatAud } from '@/lib/tiers'
+import { ORGANISER_PLANS } from '@/lib/sponsorship'
 import { ctaClass, sectionPad } from './styles'
 
 const proPayback = formatAud(Math.ceil(PRO_PLAN.priceCents / (PRO_PLAN.discountPct / 100) / 100) * 100)
@@ -24,7 +25,7 @@ export function FaqSection({ cardsLive = false }: { cardsLive?: boolean }) {
     },
     {
       q: 'Is there a contract?',
-      a: 'No. Every package is a one-off payment. Promoter Pro is a 30-day pass you can extend whenever you like.',
+      a: 'No lock-in. The packages are one-off payments, and Promoter Pro is a 30-day pass you can extend whenever you like. Monthly plans run month to month and can be cancelled from the dashboard.',
     },
     {
       q: 'Can I promote more than one event?',
@@ -44,7 +45,9 @@ export function FaqSection({ cardsLive = false }: { cardsLive?: boolean }) {
     },
     {
       q: 'Is there a monthly plan?',
-      a: 'Not from this page. Boost, Spotlight, Headliner and Promoter Pro are one-off. A monthly plan is by quote, and nothing is charged from here.',
+      a: cardsLive
+        ? `Yes. ${ORGANISER_PLANS.map((p) => p.name).join(', ')} are monthly plans — they are in the plans section above, at the prices shown there. You start or switch a plan from Pro & billing in the promoter dashboard. Boost, Spotlight, Headliner and Promoter Pro stay one-off.`
+        : `Yes. ${ORGANISER_PLANS.map((p) => p.name).join(', ')} are monthly plans — they are in the plans section above, at the prices shown there. They are not on sale yet: card payments are not switched on, so the dashboard takes a quote and nothing is charged. Boost, Spotlight, Headliner and Promoter Pro stay one-off.`,
     },
     {
       q: 'What is a short boost?',
