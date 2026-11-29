@@ -13,15 +13,20 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
 /**
- * The run's own deadline, well inside maxDuration. Every step is bounded (a
- * statement timeout on the opening query, a timeout on each probe), and this
- * budget is the backstop: if anything still hangs, the run stops, records its
- * heartbeat and returns, instead of dying at the platform cap with nothing
- * written — the failure that stalled this job from 28 Nov 2026, when the cap
- * was 60s and the heartbeat was the last statement of an unbounded run.
+ * The run's own deadline, well inside maxDuration. Every step is bounded: the
+ * session lookup, the opening query (statement timeout), each probe (its own
+ * timeout), the fault report and the heartbeat write. This budget is the
+ * backstop for anything left over. If it fires, the run stops and returns 500
+ * WITHOUT the completion heartbeat — a run that never finishes must stay
+ * visible to the watchdog — and reports the exhaustion as its own fault.
+ * Before this, the cap was 60s, nothing inside was bounded, and the heartbeat
+ * was the last statement: from 28 Nov 2026 every run died at the platform cap
+ * with nothing written, and only the watchdog's lateness alert told anyone.
  */
 const RUN_BUDGET_MS = 45_000
+const SESSION_TIMEOUT_MS = 10_000
 const QUERY_TIMEOUT_MS = 15_000
+const REPORT_TIMEOUT_MS = 15_000
 const HEARTBEAT_TIMEOUT_MS = 10_000
 
 /** Bounded heartbeat write: the write itself must not be the thing that hangs. */
@@ -33,6 +38,18 @@ async function markHeartbeat(): Promise<void> {
     })
   } catch (err) {
     console.error('[synthetic] heartbeat write failed', err instanceof Error ? err.message : err)
+  }
+}
+
+/** Bounded fault report: a saturated database must not let the report eat the run. */
+async function reportBounded(args: Parameters<typeof reportFault>[0]): Promise<void> {
+  try {
+    await withStatementTimeout(REPORT_TIMEOUT_MS, async () => {
+      await reportFault(args)
+      return null
+    })
+  } catch (err) {
+    console.error('[synthetic] fault report failed', err instanceof Error ? err.message : err)
   }
 }
 
@@ -49,8 +66,8 @@ async function withinBudget<T>(work: Promise<T>): Promise<{ done: true; value: T
   }
 }
 
-async function doRun(req: Request): Promise<NextResponse> {
-  const me = await getSessionUser().catch(() => null)
+async function doRun(req: Request, aborted: { current: boolean }): Promise<NextResponse> {
+  const me = await withStatementTimeout(SESSION_TIMEOUT_MS, () => getSessionUser()).catch(() => null)
   if (!cronAuthorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   // Take a few upcoming listings and keep the first the public page still serves. A same-day event that has
   // already finished is hidden from the public, so the earliest row by date is not always viewable.
@@ -77,8 +94,8 @@ async function doRun(req: Request): Promise<NextResponse> {
     console.log(`[synthetic] check ${check.name} ${check.ok ? 'ok' : 'FAILED'} (${check.detail})`)
   }
   const failed = checks.filter((check) => !check.ok)
-  if (failed.length) {
-    await reportFault({
+  if (failed.length && !aborted.current) {
+    await reportBounded({
       area: 'Synthetic checks',
       key: `synthetic-${failed.map((check) => check.name).sort().join('-')}`,
       route: '/admin/ops',
@@ -86,7 +103,10 @@ async function doRun(req: Request): Promise<NextResponse> {
       detail: failed.map((check) => `${check.name}: ${check.detail}`).join('\n'),
     })
   }
-  await markHeartbeat()
+  // If the budget already fired, this continuation is zombie work: the caller
+  // has its answer, and a late completion heartbeat would hide the exhaustion
+  // from the watchdog. Only a run that finished inside its budget marks itself.
+  if (!aborted.current) await markHeartbeat()
   console.log(`[synthetic] done: ${checks.length - failed.length}/${checks.length} checks ok`)
   return NextResponse.json({ ok: failed.length === 0, checks })
 }
@@ -94,18 +114,26 @@ async function doRun(req: Request): Promise<NextResponse> {
 /** Hourly check of the public pages. A failure becomes a fault for the existing responder. */
 async function run(req: Request) {
   console.log('[synthetic] start')
+  const aborted = { current: false }
   const work = (async (): Promise<{ response: NextResponse } | { error: unknown }> => {
     try {
-      return { response: await doRun(req) }
+      return { response: await doRun(req, aborted) }
     } catch (err) {
       return { error: err }
     }
   })()
   const outcome = await withinBudget(work)
   if (!outcome.done) {
-    console.error(`[synthetic] run budget ${RUN_BUDGET_MS}ms exhausted; recording heartbeat and returning`)
-    await markHeartbeat()
-    return NextResponse.json({ ok: false, budgetExceeded: true })
+    aborted.current = true
+    console.error(`[synthetic] run budget ${RUN_BUDGET_MS}ms exhausted; reporting the fault and returning`)
+    await reportBounded({
+      area: 'Synthetic checks',
+      key: 'synthetic-budget-exceeded',
+      route: '/admin/ops',
+      title: 'Synthetic checks did not finish inside their budget',
+      detail: `The hourly synthetic run exceeded its ${RUN_BUDGET_MS}ms internal budget and was cut short, so no check results were recorded for this run. The [synthetic] lines in the runtime logs show the last step reached.`,
+    })
+    return NextResponse.json({ ok: false, budgetExceeded: true }, { status: 500 })
   }
   if ('error' in outcome.value) throw outcome.value.error
   return outcome.value.response

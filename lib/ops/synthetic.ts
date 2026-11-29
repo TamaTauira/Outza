@@ -36,6 +36,12 @@ async function probe(name: string, url: string, fetchImpl: typeof fetch, expect:
       if (timer) clearTimeout(timer)
     }
   } catch (err) {
+    // An abort from the probe's own timeout signal is a timeout, whatever the
+    // fetch implementation calls it — keep the detail deterministic.
+    const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : ''
+    if (errName === 'AbortError' || errName === 'TimeoutError') {
+      return { name, ok: false, detail: `timed out after ${timeoutMs}ms` }
+    }
     return { name, ok: false, detail: err instanceof Error ? err.message : 'fetch failed' }
   }
 }

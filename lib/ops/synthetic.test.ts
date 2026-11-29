@@ -56,6 +56,64 @@ test('a rejecting fetch is a failed check with the error as its detail', async (
   assert.ok(checks.every((check) => !check.ok && check.detail === 'connection reset'), JSON.stringify(checks))
 })
 
+test('each probe fetch receives a timeout signal that actually aborts', async () => {
+  const signals: (AbortSignal | undefined)[] = []
+  const checks = await runSyntheticChecks({
+    origin: 'https://example.test',
+    eventPath: null,
+    fetchImpl: ((_url: string, init?: RequestInit) => {
+      const signal = init?.signal ?? undefined
+      signals.push(signal)
+      // A well-behaved fetch: hangs until its signal aborts, then rejects.
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason))
+      })
+    }) as typeof fetch,
+    probeTimeoutMs: 50,
+    askTimeoutMs: 50,
+  })
+  assert.ok(checks.every((check) => !check.ok), JSON.stringify(checks))
+  // The abort rejection is normalised to the same detail the deadline race gives.
+  assert.ok(checks.every((check) => check.detail === 'timed out after 50ms'), JSON.stringify(checks))
+  assert.equal(signals.length, checks.length)
+  assert.ok(signals.every((signal) => signal instanceof AbortSignal))
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.ok(signals.every((signal) => signal?.aborted), 'every probe signal must have fired')
+})
+
+test('a response whose body never arrives still times out', async () => {
+  const hangingBody = {
+    ok: true,
+    status: 200,
+    headers: { get: () => 'text/html' },
+    text: () => new Promise<string>(() => {}),
+  } as unknown as Response
+  const checks = await runSyntheticChecks({
+    origin: 'https://example.test',
+    eventPath: null,
+    fetchImpl: (async () => hangingBody) as typeof fetch,
+    probeTimeoutMs: 50,
+    askTimeoutMs: 50,
+  })
+  assert.ok(checks.every((check) => !check.ok && check.detail === 'timed out after 50ms'), JSON.stringify(checks))
+})
+
+test('the Ask probe runs on its own, longer timeout', async () => {
+  const started = Date.now()
+  const checks = await runSyntheticChecks({
+    origin: 'https://example.test',
+    eventPath: null,
+    fetchImpl: (() => new Promise<Response>(() => {})) as typeof fetch,
+    probeTimeoutMs: 40,
+    askTimeoutMs: 400,
+  })
+  const elapsed = Date.now() - started
+  const ask = checks.find((check) => check.name === 'ask')
+  assert.equal(ask?.detail, 'timed out after 400ms')
+  assert.ok(checks.filter((check) => check.name !== 'ask').every((check) => check.detail === 'timed out after 40ms'), JSON.stringify(checks))
+  assert.ok(elapsed >= 350 && elapsed < 2_000, `run took ${elapsed}ms`)
+})
+
 test('one stuck target does not block the other checks', async () => {
   const checks = await runSyntheticChecks({
     origin: 'https://example.test',
