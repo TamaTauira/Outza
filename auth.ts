@@ -103,8 +103,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // 10-20s to appear after a page load (E2E-22) — and because the query
       // had no catch, a transient database error failed the whole session
       // read and the visitor looked signed out until a later retry landed.
-      // The row is now re-checked at most once a minute per token; a failed
-      // check keeps the current token and retries on the next window. A
+      // The row is now re-checked at most once a minute on the persisted
+      // token (the client session fetch re-issues the cookie on page loads;
+      // server components cannot set cookies, so their checks simply run
+      // the query as before). A failed check keeps the current token, and
+      // stamps the attempt too — otherwise every request would retry the
+      // same timing-out query for as long as the database stays down. A
       // sessionVersion bump (password reset, account closure) still revokes
       // the session, within a minute instead of on the very next request.
       const svAt = typeof token.svAt === 'number' ? token.svAt : 0
@@ -113,7 +117,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         where: { id: token.id },
         select: { sessionVersion: true, role: true, name: true, emailVerified: true },
       }).catch(() => undefined)
-      if (row === undefined) return token
+      if (row === undefined) {
+        token.svAt = Date.now()
+        return token
+      }
       if (!row || row.sessionVersion !== (typeof token.sv === 'number' ? token.sv : 0)) {
         token.id = ''
         token.role = undefined
