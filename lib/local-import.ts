@@ -66,7 +66,7 @@ interface Row {
   updatedAt: Date
 }
 
-type Draft = Omit<RecurringShape, 'endDate' | 'recurUntil'> & { endDate: string | null; recurUntil: string | null; row: Row; sourceKey: string; convertFromId?: string | null }
+type Draft = Omit<RecurringShape, 'endDate' | 'recurUntil'> & { endDate: string | null; recurUntil: string | null; row: Row; sourceKey: string; convertFromId?: string | null; linkIds?: string[] }
 
 /**
  * Every database call in the import carries a statement timeout — the guard
@@ -219,14 +219,24 @@ export function planLocalImportBatch(input: { total: number; page: number; attem
  * When the chain's earlier dates live on one-off listings and no
  * weekly listing exists yet, the earliest of them is converted in
  * place (convertFromId): the weekly draft's upsert updates that
- * listing with the series' dates and recurrence, and the run's
- * dedupe tail links the remaining one-offs to it — they share its
- * dates by construction. Conversion is just another idempotent
- * upsert target, so the batching invariants above are untouched:
- * if the draft set changes between invocations of a window (a
- * bucket flips weekly as priors appear), the window fingerprint
- * stops matching, progress resets, and the window is reprocessed
- * into the same end state.
+ * listing with the series' dates and recurrence, and links the
+ * remaining in-chain one-offs to it explicitly (linkIds) — the
+ * dedupe tail cannot do it, because its scan only sees unexpired
+ * listings and a one-off expires the day after its date. Only
+ * priors at the bucket's own start time convert or link: a listing
+ * at another time is a different session of the series, and the
+ * dedupe key (which includes the start time) would not link it
+ * either.
+ *
+ * Conversion is just another idempotent upsert target, so the
+ * batching invariants above hold in the way they hold for every
+ * draft: if the draft SET changes between invocations of a window
+ * (a bucket flips weekly as priors appear, gaining or losing a
+ * sourceKey), the window fingerprint stops matching, progress
+ * resets, and the window is reprocessed. A plan that changes only
+ * in content for an already-processed draft — a longer chain, a
+ * different conversion target — rides the next window instead,
+ * exactly like a row re-saved mid-window, and converges there.
  */
 export const PRIOR_SERIES_LOOKBACK_DAYS = 28
 /** Buckets given a prior-series lookup per run, non-weekly buckets first; the rest behave as before. */
@@ -239,6 +249,7 @@ export interface PriorSeriesListing {
   endDate: string | null
   recurrence: string
   recurUntil: string | null
+  startTime: string | null
 }
 
 export interface BucketDraftPlan {
@@ -248,6 +259,8 @@ export interface BucketDraftPlan {
   chainDates: string[]
   /** The prior one-off listing the weekly draft converts in place, when one carries the chain and no weekly listing does. */
   convertFromId: string | null
+  /** Prior one-off listings on chain dates (at the bucket's start time) the upsert links to the series listing; excludes convertFromId. */
+  linkIds: string[]
   /** A prior listing already carries this series as WEEKLY. */
   hasPriorWeekly: boolean
 }
@@ -255,11 +268,12 @@ export interface BucketDraftPlan {
 const ymdDow = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay()
 const isSevenChain = (dates: readonly string[]) => dates.length >= 2 && dates.every((d, i) => i === 0 || diffDays(dates[i - 1], d) === 7)
 
-export function planBucketDrafts(inScanDates: readonly string[], priorListings: readonly PriorSeriesListing[]): BucketDraftPlan {
+export function planBucketDrafts(inScanDates: readonly string[], priorListings: readonly PriorSeriesListing[], opts?: { startTime?: string | null }): BucketDraftPlan {
   const inScan = [...new Set(inScanDates)].sort()
-  if (!inScan.length) return { weekly: false, chainDates: [], convertFromId: null, hasPriorWeekly: false }
+  if (!inScan.length) return { weekly: false, chainDates: [], convertFromId: null, linkIds: [], hasPriorWeekly: false }
   const dow = ymdDow(inScan[0])
   const from = addDaysStr(inScan[0], -PRIOR_SERIES_LOOKBACK_DAYS)
+  const last = inScan[inScan.length - 1]
   // Only listings on the bucket's own weekday can belong to its
   // series; a same-venue listing on another weekday is a different
   // bucket's business and must not break this bucket's chain.
@@ -268,36 +282,47 @@ export function planBucketDrafts(inScanDates: readonly string[], priorListings: 
   const hasPriorWeekly = priorWeekly.length > 0
   const union = new Set(inScan)
   for (const p of priorWeekly) {
-    // The listing's full remaining run, not a window slice: the
-    // chain's last date becomes the refreshed listing's recurUntil,
-    // and a slice would silently shorten the series.
+    // The listing's full run, from its own startDate to its
+    // recurUntil: the chain's ends become the refreshed listing's
+    // startDate and recurUntil, and a window slice would silently
+    // shorten the series at either end.
     const until = p.recurUntil && p.recurUntil > p.startDate ? p.recurUntil : p.startDate
-    for (const d of occurrences(p, from, until)) union.add(d)
+    for (const d of occurrences(p, p.startDate, until)) union.add(d)
   }
   for (const p of priors) {
-    if (p.recurrence === 'WEEKLY') continue
-    if (p.startDate >= from) union.add(p.startDate)
+    // One-offs are history: they may fill a gap between in-scan
+    // dates or extend the chain backwards, but a one-off AFTER the
+    // last in-scan date proves nothing about this scan's series —
+    // the source's current dates define its future. Other
+    // recurrences (fortnightly, monthly) are deliberate patterns,
+    // not one-off evidence, and never contribute.
+    if (p.recurrence !== 'NONE') continue
+    if (p.startDate >= from && p.startDate <= last) union.add(p.startDate)
   }
-  let chain: string[] | null = null
-  if (isSevenChain(inScan)) {
-    const walk = [...inScan]
-    for (let d = addDaysStr(walk[0], -7); union.has(d); d = addDaysStr(d, -7)) walk.unshift(d)
-    for (let d = addDaysStr(walk[walk.length - 1], 7); union.has(d); d = addDaysStr(d, 7)) walk.push(d)
-    chain = walk
-  } else {
-    const all = [...union].sort()
-    if (isSevenChain(all)) chain = all
+  // The chain is the maximal run of exact 7-day steps through the
+  // union that contains the in-scan dates — NOT the whole union.
+  // A stray same-weekday one-off elsewhere in the lookback (an
+  // unrelated Saturday at the same venue) sits beyond a gap and
+  // cannot poison the series; a prior date that fills a gap
+  // between two in-scan dates joins it.
+  const sorted = [...union].sort()
+  const anchor = sorted.indexOf(inScan[0])
+  let lo = anchor
+  while (lo > 0 && diffDays(sorted[lo - 1], sorted[lo]) === 7) lo--
+  let hi = anchor
+  while (hi < sorted.length - 1 && diffDays(sorted[hi], sorted[hi + 1]) === 7) hi++
+  const chain = sorted.slice(lo, hi + 1)
+  if (chain.length < 2 || !inScan.every((d) => chain.includes(d))) {
+    return { weekly: false, chainDates: [], convertFromId: null, linkIds: [], hasPriorWeekly }
   }
-  if (!chain) return { weekly: false, chainDates: [], convertFromId: null, hasPriorWeekly }
-  let convertFromId: string | null = null
-  if (!hasPriorWeekly) {
-    const inChain = new Set(chain)
-    const candidates = priors
-      .filter((p) => p.recurrence === 'NONE' && inChain.has(p.startDate))
-      .sort((a, b) => (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    convertFromId = candidates[0]?.id ?? null
-  }
-  return { weekly: true, chainDates: chain, convertFromId, hasPriorWeekly }
+  const inChain = new Set(chain)
+  const atBucketTime = (p: PriorSeriesListing) => opts?.startTime == null || p.startTime === opts.startTime
+  const chainOneOffs = priors
+    .filter((p) => p.recurrence === 'NONE' && inChain.has(p.startDate) && atBucketTime(p))
+    .sort((a, b) => (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const convertFromId = hasPriorWeekly ? null : chainOneOffs[0]?.id ?? null
+  const linkIds = chainOneOffs.filter((p) => p.id !== convertFromId).map((p) => p.id)
+  return { weekly: true, chainDates: chain, convertFromId, linkIds, hasPriorWeekly }
 }
 
 /**
@@ -307,7 +332,7 @@ export function planBucketDrafts(inScanDates: readonly string[], priorListings: 
  * day, so a span that started on the series' weekday anchors up to a
  * month later. Keys are cheap; the lookup is one indexed query.
  */
-function priorCandidateKeys(g: string, dow: number, dates: readonly string[]): string[] {
+export function priorCandidateKeys(g: string, dow: number, dates: readonly string[]): string[] {
   const keys = new Set<string>([`import:${key(g, String(dow))}`])
   const from = addDaysStr(dates[0], -PRIOR_SERIES_LOOKBACK_DAYS)
   const to = addDaysStr(dates[dates.length - 1], 31)
@@ -330,15 +355,27 @@ function priorCandidateKeys(g: string, dow: number, dates: readonly string[]): s
  */
 async function fetchPriorSeriesListings(buckets: readonly { g: string; dow: number; dates: string[] }[]): Promise<Map<number, PriorSeriesListing[]>> {
   const out = new Map<number, PriorSeriesListing[]>()
-  const order = buckets.map((b, i) => ({ b, i })).sort((a, z) => Number(isSevenChain(a.b.dates)) - Number(isSevenChain(z.b.dates)))
+  // Deterministic order — non-weekly buckets first (they are the
+  // ones a prior can change), then by group and weekday — so the
+  // capped subset is the same subset on every invocation.
+  const order = buckets.map((b, i) => ({ b, i })).sort((a, z) => Number(isSevenChain(a.b.dates)) - Number(isSevenChain(z.b.dates)) || (a.b.g < z.b.g ? -1 : a.b.g > z.b.g ? 1 : a.b.dow - z.b.dow))
   let checked = 0
   for (const { b, i } of order) {
     if (checked >= PRIOR_SERIES_BUCKET_CAP) break
+    // The lookup runs before the batched loop, so it polices the
+    // same budget the loop does: on a saturated database a slow
+    // lookup phase must stop and leave the remaining buckets
+    // behaving as before, never eat the invocation the batching
+    // exists to protect.
+    if (yieldIfBudget('local import prior series') || sourceOverBudget()) {
+      console.log('[local-import] prior-series lookup stopped: time budget reached;', order.length - checked, 'buckets behave as before')
+      break
+    }
     checked++
     try {
       const rows = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findMany({
         where: { sourceKey: { in: priorCandidateKeys(b.g, b.dow, b.dates) }, flags: { has: 'IMPORTED' }, duplicateOfId: null, status: 'APPROVED' },
-        select: { id: true, sourceKey: true, startDate: true, endDate: true, recurrence: true, recurUntil: true },
+        select: { id: true, sourceKey: true, startDate: true, endDate: true, recurrence: true, recurUntil: true, startTime: true },
       }))
       if (rows.length) out.set(i, rows)
     } catch (e: any) {
@@ -417,9 +454,9 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
   const priorsByBucket = await fetchPriorSeriesListings(buckets)
   const drafts: Draft[] = []
   for (const [bi, b] of buckets.entries()) {
-    const plan = planBucketDrafts(b.dates, priorsByBucket.get(bi) ?? [])
+    const plan = planBucketDrafts(b.dates, priorsByBucket.get(bi) ?? [], { startTime: b.rows[0].time })
     if (plan.weekly) {
-      drafts.push({ row: b.rows[0], startDate: plan.chainDates[0], endDate: null, recurrence: 'WEEKLY', recurUntil: plan.chainDates[plan.chainDates.length - 1], sourceKey: `import:${key(b.g, String(b.dow))}`, ...(plan.convertFromId ? { convertFromId: plan.convertFromId } : {}) })
+      drafts.push({ row: b.rows[0], startDate: plan.chainDates[0], endDate: null, recurrence: 'WEEKLY', recurUntil: plan.chainDates[plan.chainDates.length - 1], sourceKey: `import:${key(b.g, String(b.dow))}`, ...(plan.convertFromId ? { convertFromId: plan.convertFromId } : {}), ...(plan.linkIds.length ? { linkIds: plan.linkIds } : {}) })
     } else {
       for (const r of b.rows) {
         const start = r.date.toISOString().slice(0, 10)
@@ -469,11 +506,25 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       const existing = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { sourceKey: d.sourceKey }, select: { id: true, status: true } }))
         ?? await adoptable(data.title, data.suburb, data.city, data.startTime, d)
         ?? (d.convertFromId ? await convertibleListing(d.convertFromId) : null)
+      let targetId: string | null = null
       if (existing) {
         // Moderation decisions (rejected/removed/back in review) always stick.
         await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data }))
+        targetId = existing.id
       } else {
-        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...data, status: 'APPROVED', flags: ['IMPORTED'] } }))
+        const created = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...data, status: 'APPROVED', flags: ['IMPORTED'] }, select: { id: true } }))
+        targetId = created.id
+      }
+      // The series' other one-off copies link to the series listing
+      // here, not in the dedupe tail: the tail's scan only sees
+      // unexpired listings, and these copies are exactly the ones
+      // that already expired. Best effort — a missed link is retried
+      // by the next run that plans this bucket, and the dedupe tail
+      // still links any copy that is live.
+      const linkIds = (d.linkIds ?? []).filter((id) => id !== targetId)
+      if (targetId && linkIds.length) {
+        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.updateMany({ where: { id: { in: linkIds }, duplicateOfId: null }, data: { duplicateOfId: targetId } }))
+          .catch((e: any) => console.error('[local-import] series link failed for', d.sourceKey, e?.message))
       }
       return 'upserted'
     } catch (e: any) {
@@ -696,7 +747,7 @@ const sharesDate = (a: RecurringShape, b: RecurringShape, city: string) => {
  * to a fresh create and the dedupe tail sorts the copies out.
  */
 async function convertibleListing(id: string) {
-  return withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { id, duplicateOfId: null, status: 'APPROVED' }, select: { id: true, status: true } }))
+  return withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { id, duplicateOfId: null, status: 'APPROVED', recurrence: 'NONE', flags: { has: 'IMPORTED' } }, select: { id: true, status: true } }))
 }
 
 /** An earlier import of the same event (old per-row key) is reused instead of creating another copy. */
