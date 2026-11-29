@@ -129,6 +129,20 @@ const endMin = (s: number, end: string | null) => {
   return e <= s ? e + 1440 : e
 }
 
+/** Latest effective finish across stops as "HH:MM" (past-midnight ends wrap to clock time), or null when no stop is timed.
+ *  A stop with a start but no end counts as running two hours (see endMin); a stop with only an end counts at that end. */
+export function itineraryFinish(items: Array<Pick<ItineraryItem, 'time' | 'endTime'>>): string | null {
+  let latest: number | null = null
+  for (const item of items) {
+    const start = toMin(item.time)
+    const end = start !== null ? endMin(start, item.endTime) : toMin(item.endTime)
+    if (end !== null && Number.isFinite(end) && (latest === null || end > latest)) latest = end
+  }
+  if (latest === null) return null
+  const wrapped = latest % 1440
+  return `${String(Math.floor(wrapped / 60)).padStart(2, '0')}:${String(wrapped % 60).padStart(2, '0')}`
+}
+
 /** Whether two stops' times genuinely conflict on the same day.
  *  Long drop-in windows (e.g. a market open 10:00–16:00) only clash when the other stop leaves too little free time to visit. */
 function pairClashes(a: ItineraryItem, b: ItineraryItem): boolean {
