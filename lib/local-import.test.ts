@@ -558,3 +558,27 @@ test('with a weekly already carrying the series, in-chain one-offs link to it', 
   assert.equal(plan.convertFromId, null, 'nothing converts: the weekly listing is the series home')
   assert.deepEqual(plan.linkIds, [strayCopy.id], 'the duplicate one-off on a series date links to the weekly listing')
 })
+
+test('a weekly run ending the week before the segment still restores its start', () => {
+  // The run ended Nov 21, one-offs carried Nov 28 onward, and the
+  // lookback starts Nov 28: no week is missing anywhere, so the
+  // series is one — the refreshed listing keeps the run's start.
+  const weekly = priorListing({ startDate: '2026-09-05', recurrence: 'WEEKLY', recurUntil: '2026-11-21' })
+  const n28 = priorListing({ startDate: '2026-11-28' })
+  const d5 = priorListing({ startDate: '2026-12-05' })
+  const d12 = priorListing({ startDate: '2026-12-12' })
+  const d19 = priorListing({ startDate: '2026-12-19' })
+  const plan = planBucketDrafts(['2026-12-26'], [weekly, n28, d5, d12, d19])
+  assert.equal(plan.weekly, true)
+  assert.equal(plan.chainDates[0], '2026-09-05')
+  assert.equal(plan.chainDates[plan.chainDates.length - 1], '2026-12-26')
+  assert.equal(plan.hasPriorWeekly, true)
+  assert.equal(plan.convertFromId, null)
+  assert.deepEqual(plan.linkIds, [n28.id, d5.id, d12.id, d19.id], 'the one-offs that carried the series link to the weekly listing')
+  // But a run that ended a fortnight before the segment has a real
+  // missing week: no restoration, the chain starts at the segment.
+  const ended = priorListing({ startDate: '2026-09-05', recurrence: 'WEEKLY', recurUntil: '2026-11-14' })
+  const gapped = planBucketDrafts(['2026-12-26'], [ended, n28, d5, d12, d19])
+  assert.equal(gapped.weekly, true)
+  assert.equal(gapped.chainDates[0], '2026-11-28')
+})

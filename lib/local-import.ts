@@ -327,11 +327,12 @@ export function planBucketDrafts(inScanDates: readonly string[], priorListings: 
   }
   // Restore a weekly run's true start: the enumeration above began
   // at the lookback edge, but the run is gap-free by construction,
-  // so a segment that reaches the run's dates extends back to its
-  // startDate, however long the series has been running.
+  // so a segment that reaches the run's dates — or starts the very
+  // week after the run ends, which is the same series continuing —
+  // extends back to its startDate, however long it has been running.
   let chainDates = chain
   for (const run of weeklyRuns) {
-    if (chainDates[0] > run.startDate && chainDates[0] <= run.until && diffDays(run.startDate, chainDates[0]) % 7 === 0) {
+    if (chainDates[0] > run.startDate && chainDates[0] <= addDaysStr(run.until, 7) && diffDays(run.startDate, chainDates[0]) % 7 === 0) {
       const front: string[] = []
       for (let d = addDaysStr(chainDates[0], -7); d >= run.startDate; d = addDaysStr(d, -7)) front.unshift(d)
       chainDates = [...front, ...chainDates]
@@ -529,7 +530,7 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     try {
       const existing = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { sourceKey: d.sourceKey }, select: { id: true, status: true } }))
         ?? await adoptable(data.title, data.suburb, data.city, data.startTime, d)
-        ?? (d.convertFromId ? await convertibleListing(d.convertFromId) : null)
+        ?? (d.convertFromId ? await convertibleListing(d.convertFromId, data.startTime) : null)
       let targetId: string | null = null
       if (existing) {
         // Moderation decisions (rejected/removed/back in review) always stick.
@@ -775,8 +776,8 @@ const sharesDate = (a: RecurringShape, b: RecurringShape, city: string) => {
  * later run linked or moderated it meanwhile, the draft falls through
  * to a fresh create and the dedupe tail sorts the copies out.
  */
-async function convertibleListing(id: string) {
-  return withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { id, duplicateOfId: null, status: 'APPROVED', recurrence: 'NONE', flags: { has: 'IMPORTED' } }, select: { id: true, status: true } }))
+async function convertibleListing(id: string, startTime: string) {
+  return withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { id, duplicateOfId: null, status: 'APPROVED', recurrence: 'NONE', flags: { has: 'IMPORTED' }, startTime }, select: { id: true, status: true } }))
 }
 
 /** An earlier import of the same event (old per-row key) is reused instead of creating another copy. */
