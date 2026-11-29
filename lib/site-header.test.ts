@@ -155,4 +155,23 @@ test('a stuck session check keeps retrying quietly until it resolves', () => {
     tsx.includes('setInterval(() => { void retryRef.current() }, SESSION_RETRY_MS)'),
     'the stuck hook must re-ask the session on an interval while stuck',
   )
+  // The safety lines: without these the stuck flag could survive a
+  // resolution or the timers could leak and fire after it — the worst
+  // regressions this feature could have — so pin them verbatim.
+  assert.ok(
+    tsx.includes("if (status !== 'loading') { setStuck(false); return }"),
+    'the stuck flag must reset the moment the session resolves',
+  )
+  assert.ok(
+    tsx.includes('return () => clearTimeout(t)'),
+    'the stuck timer must be cleaned up on status change and unmount',
+  )
+  assert.ok(
+    tsx.includes('if (!stuck) return'),
+    'the retry interval must only exist while the session is stuck',
+  )
+  assert.ok(
+    tsx.includes('return () => clearInterval(i)'),
+    'the retry interval must be cleaned up when the session resolves or the header unmounts',
+  )
 })
