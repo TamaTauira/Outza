@@ -68,6 +68,43 @@ test('the account placeholder is gated on mount and the loading session status',
   )
 })
 
+const MARKETING_PLACEHOLDER = '<span className="block h-9 w-32 shrink-0 rounded-md bg-muted" aria-hidden="true" />'
+
+test('the marketing header holds its account slot with one placeholder while the session loads', () => {
+  const tsx = read('../components/site-header.tsx')
+  assert.equal(
+    tsx.split(MARKETING_PLACEHOLDER).length - 1,
+    1,
+    'site-header.tsx must render exactly one marketing account-slot placeholder',
+  )
+})
+
+test('the marketing account placeholder is gated on the loading session status', () => {
+  const tsx = read('../components/site-header.tsx')
+  const idx = tsx.indexOf(MARKETING_PLACEHOLDER)
+  assert.ok(idx >= 0, 'site-header.tsx must render the marketing account placeholder span')
+  const before = tsx.slice(Math.max(0, idx - 768), idx)
+  assert.ok(
+    before.includes("status === 'loading' ?"),
+    'the marketing account placeholder must render only while the session is loading',
+  )
+  assert.ok(
+    tsx.indexOf('function MarketingHeader') < idx,
+    'the marketing account placeholder must live in MarketingHeader',
+  )
+  // The placeholder must be the loading branch's own consequent — if the
+  // branches were swapped (links while loading, placeholder afterwards)
+  // the window check above would still pass, so pin that nothing but the
+  // explanatory comment sits between the gate and the span.
+  const gate = tsx.indexOf("status === 'loading' ?", tsx.indexOf('function MarketingHeader'))
+  assert.ok(gate >= 0 && gate < idx, 'the marketing loading gate must precede the placeholder')
+  const between = tsx.slice(gate, idx)
+  assert.ok(
+    !between.includes('<Link') && !between.includes('<Button') && !between.includes('<>'),
+    'the marketing account placeholder must be the direct consequent of the loading branch',
+  )
+})
+
 test('no active-tab underline can render before mount', () => {
   const tsx = read('../components/site-header.tsx')
   let idx = tsx.indexOf(UNDERLINE)
