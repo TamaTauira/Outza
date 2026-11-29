@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { signOut } from 'next-auth/react'
+import { signOutAndRedirect } from '@/lib/sign-out'
 import { toast } from 'sonner'
 import { PASSWORD_RULES } from '@/lib/passwords'
 import { Switch } from '@/components/ui/switch'
@@ -130,11 +130,10 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword, weekly
       return
     }
     setCloseOpen(false)
-    try {
-      await signOut({ redirectTo: '/' })
-    } catch {
-      window.location.href = '/'
-    }
+    await signOutAndRedirect('/')
+    // Only reached when sign-out failed and no navigation happened (the
+    // helper already showed the error) — re-enable the form for a retry.
+    setBusy('')
   }
 
   return (

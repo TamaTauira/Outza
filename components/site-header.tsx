@@ -4,7 +4,8 @@ import Link from 'next/link'
 import { Bookmark, Building2, Contrast, House, List, LogOut, MapPin, Megaphone, Monitor, Moon, Settings, ShieldCheck, Sparkles, Sun, User, Users } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { usePathname } from 'next/navigation'
-import { signOut, useSession } from 'next-auth/react'
+import { useSession } from 'next-auth/react'
+import { signOutAndRedirect } from '@/lib/sign-out'
 import { useTheme } from 'next-themes'
 import { TrustCount } from '@/components/admin-nav'
 import { BottomNav } from '@/components/bottom-nav'
@@ -166,7 +167,7 @@ function AppHeader({ savedCount }: { savedCount: number }) {
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => signOut({ redirectTo: '/' })}><LogOut className="mr-2 h-4 w-4" />Sign out</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { void signOutAndRedirect('/') }}><LogOut className="mr-2 h-4 w-4" />Sign out</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
@@ -201,7 +202,7 @@ function MarketingHeader({ accountHref }: { accountHref: string }) {
         {user ? (
           <>
             <Link href={isPromoter ? '/promoter' : accountHref} className="whitespace-nowrap font-semibold text-foreground">{isPromoter ? 'Dashboard' : 'Promoter tools'}</Link>
-            <button type="button" onClick={() => signOut({ redirectTo: '/promoters' })} className="inline-flex min-h-11 items-center whitespace-nowrap font-medium text-muted-foreground hover:text-foreground">Sign out</button>
+            <button type="button" onClick={() => { void signOutAndRedirect('/promoters') }} className="inline-flex min-h-11 items-center whitespace-nowrap font-medium text-muted-foreground hover:text-foreground">Sign out</button>
           </>
         ) : status === 'loading' ? null : (
           <>

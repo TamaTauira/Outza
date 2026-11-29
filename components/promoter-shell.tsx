@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { signOut, useSession } from 'next-auth/react'
+import { useSession } from 'next-auth/react'
+import { signOutAndRedirect } from '@/lib/sign-out'
 import { BarChart3, Brain, Building2, CalendarDays, CircleHelp, LayoutDashboard, LogOut, Megaphone, Menu, Receipt, Rocket, Settings, Store } from 'lucide-react'
 import { Logo } from '@/components/logo'
 import { VerifyEmailBanner } from '@/components/verify-email-banner'
@@ -80,7 +81,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
   const [more, setMore] = useState(false)
   const accountName = session?.user?.name || ''
   const accountEmail = session?.user?.email || ''
-  const signOutPromoter = () => { void signOut({ redirectTo: '/promoters' }) }
+  const signOutPromoter = () => { void signOutAndRedirect('/promoters') }
 
   useEffect(() => {
     document.body.classList.add('vp-promoter-app')

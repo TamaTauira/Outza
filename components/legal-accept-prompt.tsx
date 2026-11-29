@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { signOut, useSession } from 'next-auth/react'
+import { useSession } from 'next-auth/react'
+import { signOutAndRedirect } from '@/lib/sign-out'
 import { Button } from '@/components/ui/button'
 
 type Missing = { doc: string; version: string; title: string; path: string }
@@ -80,7 +81,7 @@ export function LegalAcceptPrompt() {
         {error && <p className="mt-2 text-sm text-destructive" role="alert">{error}</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           <Button type="button" onClick={accept} disabled={busy} loading={busy}>I accept</Button>
-          <Button type="button" variant="secondary" onClick={() => signOut({ callbackUrl: '/' })}>Sign out</Button>
+          <Button type="button" variant="secondary" onClick={() => void signOutAndRedirect('/')}>Sign out</Button>
         </div>
       </div>
     </div>
