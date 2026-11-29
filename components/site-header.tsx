@@ -132,8 +132,10 @@ function AppHeader({ savedCount }: { savedCount: number }) {
             // header renders with no account area at all until /api/auth/session
             // returns, which reads as a dropped account menu on pages that paint
             // before the session lands — the static 404 is the extreme case
-            // (PRO-17). Same footprint and responsive visibility (the
-            // vp-header-account class) as the account button it precedes.
+            // (PRO-17). The disc matches the signed-in avatar button's footprint
+            // and shares its vp-header-account visibility rules; the signed-out
+            // links that replace it for logged-out visitors are wider, as they
+            // already were when they appeared from nothing.
             <span className="vp-header-account block h-10 w-10 shrink-0 rounded-full bg-muted" aria-hidden="true" />
           )}
           {mounted && status !== 'loading' && (user ? (
