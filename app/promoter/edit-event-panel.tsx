@@ -7,6 +7,7 @@ import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { auToIso, isoToAu } from '@/lib/au-date'
 import { applyListingField, finishTimeError, listingPayloadPrice } from '@/lib/promoter-listing'
+import { TimeField } from './time-field'
 
 export type EditableEvent = {
   id: string; title: string; date: string; endDate?: string | null; venueName: string; city?: string
@@ -61,8 +62,8 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
       <input required inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={f.date} onChange={set('date')} className={field} aria-label="Start date" />
       <input inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={f.endDate} onChange={set('endDate')} className={field} aria-label="End date" />
       <div className="grid grid-cols-2 gap-2">
-        <input type="time" value={f.time} onChange={set('time')} className={field} aria-label="Start time" title="Start time" />
-        <input type="time" value={f.endTime} onChange={set('endTime')} className={field} aria-label="Finish time" title="Finish time" aria-invalid={!!finishTimeError({ startDate: f.date, endDate: f.endDate, time: f.time, endTime: f.endTime }) || undefined} />
+        <TimeField value={f.time} onChange={(v) => setF((cur) => applyListingField(cur, 'time', v))} className={field} ariaLabel="Start time" />
+        <TimeField value={f.endTime} onChange={(v) => setF((cur) => applyListingField(cur, 'endTime', v))} className={field} ariaLabel="Finish time" />
       </div>
       {finishTimeError({ startDate: f.date, endDate: f.endDate, time: f.time, endTime: f.endTime }) && <p className="text-sm text-destructive sm:col-span-2" role="alert">{finishTimeError({ startDate: f.date, endDate: f.endDate, time: f.time, endTime: f.endTime })}</p>}
       <input required value={f.venueName} onChange={set('venueName')} placeholder="Venue" aria-label="Venue" className={field} />
