@@ -1,20 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowFingerprint, localImportWindowMark, parseLocalImportWindowMark, planBucketDrafts, planLocalImportBatch, priorCandidateKeys, windowFor, type DedupeGroupRow, type DedupeRowFacts, type PriorSeriesListing } from './local-import'
+import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowMark, parseLocalImportWindowMark, planBucketDrafts, planLocalImportBatch, priorCandidateKeys, windowFor, type DedupeGroupRow, type DedupeRowFacts, type PriorSeriesListing } from './local-import'
 import { addDaysStr, diffDays, localDupKey, occurrences, todayIn } from './local-shared'
 
-test('window fingerprint is a sweep-id-shaped hash of the draft set, not its order', () => {
-  const a = localImportWindowFingerprint(['import:aaa', 'import:bbb', 'import:ccc'])
-  assert.match(a, /^[0-9a-f]{40}$/, 'sha1 hex fits the watermark sweep id (40 chars, alphanumeric)')
-  assert.equal(a, localImportWindowFingerprint(['import:ccc', 'import:aaa', 'import:bbb']), 'row re-saves re-sort the window between runs; the set is what matters')
-  assert.notEqual(a, localImportWindowFingerprint(['import:aaa', 'import:bbb']), 'a draft leaving the set changes the fingerprint')
-  assert.notEqual(a, localImportWindowFingerprint(['import:aaa', 'import:bbb', 'import:ddd']), 'a draft joining the set changes the fingerprint')
-  assert.equal(localImportWindowFingerprint([]), localImportWindowFingerprint([]), 'the empty window is stable')
-})
+/** Draft keys in ascending order: `import:` + a zero-padded 20-digit suffix, so index order is sort order. */
+const draftKeys = (n: number, step = 1, from = 0) => Array.from({ length: n }, (_, i) => `import:${String((from + i) * step).padStart(20, '0')}`)
 
-test('batch plan starts at zero when there is no matching stored progress', () => {
-  const plan = planLocalImportBatch({ total: 62, page: 40, attempts: 1, fingerprintMatches: false })
+test('batch plan starts at zero when there is no stored progress', () => {
+  const plan = planLocalImportBatch({ keys: draftKeys(62), resumeKey: null, attempts: 0 })
   assert.equal(plan.start, 0)
   assert.equal(plan.end, LOCAL_IMPORT_BATCH_SIZE)
   assert.equal(plan.attempts, 0)
@@ -22,125 +16,206 @@ test('batch plan starts at zero when there is no matching stored progress', () =
   assert.equal(plan.completesWindow, false)
 })
 
-test('batch plan resumes at the stored page and caps the batch', () => {
-  const plan = planLocalImportBatch({ total: 62, page: 25, attempts: 0, fingerprintMatches: true })
+test('batch plan resumes after the stored key and caps the batch', () => {
+  const keys = draftKeys(62)
+  const plan = planLocalImportBatch({ keys, resumeKey: keys[24], attempts: 0 })
   assert.equal(plan.start, 25)
   assert.equal(plan.end, 50)
   assert.equal(plan.completesWindow, false)
-  const last = planLocalImportBatch({ total: 62, page: 50, attempts: 0, fingerprintMatches: true })
+  const last = planLocalImportBatch({ keys, resumeKey: keys[49], attempts: 0 })
   assert.equal(last.end, 62)
   assert.equal(last.completesWindow, true)
-  const small = planLocalImportBatch({ total: 3, page: 0, attempts: 0, fingerprintMatches: true })
+  const small = planLocalImportBatch({ keys: draftKeys(3), resumeKey: null, attempts: 0 })
   assert.equal(small.end, 3)
   assert.equal(small.completesWindow, true)
 })
 
-test('batch plan treats a stored page past the end of the window as a reset', () => {
-  const plan = planLocalImportBatch({ total: 10, page: 40, attempts: 0, fingerprintMatches: true })
-  assert.equal(plan.start, 0)
-  assert.equal(plan.end, 10)
-})
-
 test('batch plan at a fully processed window has nothing to do and nothing to skip', () => {
-  const plan = planLocalImportBatch({ total: 62, page: 62, attempts: LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, fingerprintMatches: true })
+  const keys = draftKeys(62)
+  const plan = planLocalImportBatch({ keys, resumeKey: keys[61], attempts: 0 })
   assert.equal(plan.start, 62)
   assert.equal(plan.end, 62)
   assert.equal(plan.skipSuspect, false)
   assert.equal(plan.completesWindow, true)
 })
 
+test('progress survives the draft set changing between invocations', () => {
+  // Window of 62 drafts (even suffixes); the first invocation finished
+  // the 25 lowest. Before the next invocation the set churns the way
+  // the source chunks churn it: drafts leave and join on BOTH sides of
+  // the resume key. The old fingerprint design reset progress to zero
+  // here; keyed progress must resume at the first unprocessed draft.
+  const before = draftKeys(62, 2)
+  const resumeKey = before[24]
+  const after = before.filter((_, i) => i !== 0 && i !== 1 && i !== 2) // three processed drafts leave
+  after.push(`import:${'0'.repeat(19)}1`, `import:${'0'.repeat(19)}3`) // two join below the resume key
+  after.push(`import:${'0'.repeat(18)}49`) // one joins just above it
+  after.sort()
+  const plan = planLocalImportBatch({ keys: after, resumeKey, attempts: 0 })
+  assert.equal(after[plan.start], `import:${'0'.repeat(18)}49`, 'the first unprocessed draft is the one that joined above the resume key — not draft zero')
+  assert.equal(plan.start, 24, 'the 22 surviving processed drafts plus the 2 below-key joiners are all skipped as done')
+  assert.equal(plan.skipSuspect, false)
+})
+
 test('a draft that stalls the threshold of consecutive invocations is skipped, then the window can finish', () => {
-  // The caller stores plan.attempts + 1 as an attempt marker before the
-  // batch; a death leaves it in place, a completed draft resets it to 0.
-  // Simulate two deaths at draft index 50 of 62 (the 2026-11-29 shape).
-  let stored = { page: 50, attempts: 0 }
+  // The caller stores an attempt marker naming the draft before it
+  // runs; a death leaves the marker in place, a completed draft is
+  // stored with zero attempts. Simulate two deaths at key index 50.
+  const keys = draftKeys(62)
+  let stored = { resumeKey: keys[49], attempts: 0 }
   for (let death = 0; death < LOCAL_IMPORT_MAX_BATCH_ATTEMPTS; death++) {
-    const plan = planLocalImportBatch({ total: 62, page: stored.page, attempts: stored.attempts, fingerprintMatches: true })
+    const plan = planLocalImportBatch({ keys, resumeKey: stored.resumeKey, attempts: stored.attempts })
     assert.equal(plan.skipSuspect, false, `death ${death + 1}: no skip yet`)
     assert.equal(plan.start, 50)
-    stored = { page: plan.start, attempts: plan.attempts + 1 } // marker written, invocation dies at draft 50
+    stored = { resumeKey: keys[plan.start], attempts: plan.attempts + 1 } // marker written, invocation dies at draft 50
   }
-  const plan = planLocalImportBatch({ total: 62, page: stored.page, attempts: stored.attempts, fingerprintMatches: true })
+  const plan = planLocalImportBatch({ keys, resumeKey: stored.resumeKey, attempts: stored.attempts })
   assert.equal(plan.skipSuspect, true)
-  assert.equal(plan.start, 51, 'the suspect is behind the page now')
-  assert.equal(plan.attempts, 0, 'the counter restarts for the new page')
+  assert.equal(plan.start, 51, 'the suspect is behind the resume point now')
+  assert.equal(plan.attempts, 0, 'the counter restarts for the next draft')
   assert.equal(plan.end, 62)
   assert.equal(plan.completesWindow, true, 'the rest of the window can complete in the same invocation')
 })
 
-test('a single stall does not skip: progress past the draft resets the count', () => {
-  const first = planLocalImportBatch({ total: 62, page: 50, attempts: 1, fingerprintMatches: true })
-  assert.equal(first.skipSuspect, false)
-  assert.equal(first.attempts, 1, 'the surviving attempt count is carried into the plan')
+test('a single stall does not skip: the count stays bound to the stalled draft', () => {
+  const keys = draftKeys(62)
+  const plan = planLocalImportBatch({ keys, resumeKey: keys[50], attempts: 1 })
+  assert.equal(plan.skipSuspect, false)
+  assert.equal(plan.start, 50, 'an in-progress key resumes at itself, not after itself')
+  assert.equal(plan.attempts, 1, 'the surviving attempt count is carried into the plan')
 })
 
-test('window mark round-trips the window start and the fingerprint prefix inside the sweep id', () => {
-  const fingerprint = localImportWindowFingerprint(['import:aaa', 'import:bbb'])
-  const mark = localImportWindowMark(1_795_900_000, fingerprint)
-  assert.equal(mark.length, 40, 'the mark exactly fills the watermark sweep id')
-  assert.match(mark, /^[0-9a-f]{40}$/, 'digits and hex survive the watermark sanitisation untouched')
+test('an attempt count dies with a suspect that leaves the set', () => {
+  // The suspect aged out (or its bucket changed shape) between the
+  // death and the next run: its count must not land on the innocent
+  // draft that now sits after its key — even at the skip threshold.
+  const keys = draftKeys(62)
+  const gone = `import:${'0'.repeat(18)}2a` // sorts between keys[29] and keys[30]; not in the set
+  const plan = planLocalImportBatch({ keys, resumeKey: gone, attempts: LOCAL_IMPORT_MAX_BATCH_ATTEMPTS })
+  assert.equal(plan.skipSuspect, false)
+  assert.equal(plan.attempts, 0)
+  assert.equal(plan.start, 30, 'progress resumes at the first draft after the departed key')
+  const done = planLocalImportBatch({ keys, resumeKey: gone, attempts: 0 })
+  assert.equal(done.start, 30, 'a departed completed key resumes in the same place')
+})
+
+test('window mark round-trips the window start and the resume key inside the sweep id', () => {
+  const mark = localImportWindowMark(1_795_900_000, 'import:0123456789abcdef0123')
+  assert.equal(mark.length, 30, 'start (10 digits) + key suffix (20 hex) fits the watermark sweep id')
+  assert.match(mark, /^[0-9a-f]{30}$/, 'digits and hex survive the watermark sanitisation untouched')
   const parsed = parseLocalImportWindowMark(mark, 1_795_900_000 + 3_600)
   assert.equal(parsed?.windowStartSec, 1_795_900_000)
-  assert.equal(parsed?.fingerprintPrefix, fingerprint.slice(0, 30))
+  assert.equal(parsed?.resumeKey, 'import:0123456789abcdef0123')
   assert.equal(parseLocalImportWindowMark(null, 1_795_900_000), null)
   assert.equal(parseLocalImportWindowMark('', 1_795_900_000), null, 'a legacy empty sweep id is no mark')
   assert.equal(parseLocalImportWindowMark('z'.repeat(40), 1_795_900_000), null, 'a non-mark sweep id is ignored')
-  assert.equal(parseLocalImportWindowMark(localImportWindowMark(1, fingerprint), 1_795_900_000), null, 'an implausibly old start is not a mark')
-  assert.equal(parseLocalImportWindowMark(localImportWindowMark(1_795_900_000 + 200_000, fingerprint), 1_795_900_000), null, 'a start far in the future is not a mark')
+  assert.equal(parseLocalImportWindowMark(localImportWindowMark(1, 'import:0123456789abcdef0123'), 1_795_900_000), null, 'an implausibly old start is not a mark')
+  assert.equal(parseLocalImportWindowMark(localImportWindowMark(1_795_900_000 + 200_000, 'import:0123456789abcdef0123'), 1_795_900_000), null, 'a start far in the future is not a mark')
+  // The pre-fix mark format (start + 30 fingerprint chars, 40 total)
+  // is not a mark in the new shape: the window it belonged to restarts
+  // once, safely, because every draft is an idempotent upsert.
+  assert.equal(parseLocalImportWindowMark('1795900000' + 'a'.repeat(30), 1_795_900_000 + 3_600), null, 'a legacy fingerprint mark is not read as keyed progress')
+  // A key in an unexpected shape stores no suffix: a window, no progress.
+  const bare = parseLocalImportWindowMark(localImportWindowMark(1_795_900_000, 'some-other-key'), 1_795_900_000 + 3_600)
+  assert.equal(bare?.windowStartSec, 1_795_900_000)
+  assert.equal(bare?.resumeKey, null)
 })
 
 /**
  * Mirrors the caller's persist protocol in importLocalFromBoard: before
- * draft i the invocation stores a marker (i, attemptsAt(i) + 1) — where
- * attemptsAt is the plan's attempts for the batch's first draft and 0
- * after any completion — and completing draft i stores (i + 1, 0). A
- * death leaves the marker in place. Returns the stored state and whether
- * the window completed.
+ * draft i the invocation stores a marker naming that draft (attempts
+ * carried in for the batch's first draft, + 1), and completing draft i
+ * stores the same key with 0. A death leaves the marker in place.
+ * Returns the stored state, whether the window completed, and the keys
+ * this invocation processed.
  */
-function runInvocation(stored: { page: number; attempts: number }, total: number, dieAt: number | null) {
-  const plan = planLocalImportBatch({ total, page: stored.page, attempts: stored.attempts, fingerprintMatches: true })
-  let state = { page: stored.page, attempts: stored.attempts }
-  if (plan.skipSuspect) state = { page: plan.start, attempts: 0 }
+function runKeyedInvocation(stored: { resumeKey: string | null; attempts: number }, keys: string[], dieAtKey: string | null) {
+  const plan = planLocalImportBatch({ keys, resumeKey: stored.resumeKey, attempts: stored.attempts })
+  let state = { resumeKey: stored.resumeKey, attempts: stored.attempts }
+  if (plan.skipSuspect) state = { resumeKey: keys[plan.start - 1], attempts: 0 }
+  const processed: string[] = []
   for (let i = plan.start; i < plan.end; i++) {
-    state = { page: i, attempts: (i === plan.start ? plan.attempts : 0) + 1 }
-    if (dieAt === i) return { state, completed: false, skippedSuspect: plan.skipSuspect }
-    state = { page: i + 1, attempts: 0 }
+    state = { resumeKey: keys[i], attempts: (i === plan.start ? plan.attempts : 0) + 1 }
+    if (dieAtKey === keys[i]) return { state, completed: false, skippedSuspect: plan.skipSuspect, processed }
+    state = { resumeKey: keys[i], attempts: 0 }
+    processed.push(keys[i])
   }
-  return { state, completed: state.page >= total, skippedSuspect: plan.skipSuspect }
+  return { state, completed: plan.end >= keys.length, skippedSuspect: plan.skipSuspect, processed }
 }
 
 test('a poison draft mid-batch is skipped after exactly two deaths, wherever it sits', () => {
-  // Window of 62, progress already at 25, draft index 30 kills every
-  // invocation that reaches it (the marker-before-each-draft protocol:
-  // a marker written only at batch start would leave the first death
-  // at a mid-batch draft uncounted, needing a third death).
-  let stored = { page: 25, attempts: 0 }
-  let run = runInvocation(stored, 62, 30)
-  assert.deepEqual(run.state, { page: 30, attempts: 1 }, 'first death: marker for draft 30 survives')
+  // Window of 62, progress already at 25, the draft at index 30 kills
+  // every invocation that reaches it (the marker-before-each-draft
+  // protocol: a marker written only at batch start would leave the
+  // first death at a mid-batch draft uncounted, needing a third death).
+  const keys = draftKeys(62)
+  let stored = { resumeKey: keys[24], attempts: 0 }
+  let run = runKeyedInvocation(stored, keys, keys[30])
+  assert.deepEqual(run.state, { resumeKey: keys[30], attempts: 1 }, 'first death: the marker names draft 30 itself')
   stored = run.state
-  run = runInvocation(stored, 62, 30)
-  assert.deepEqual(run.state, { page: 30, attempts: 2 }, 'second death at the same page')
+  run = runKeyedInvocation(stored, keys, keys[30])
+  assert.deepEqual(run.state, { resumeKey: keys[30], attempts: 2 }, 'second death at the same draft')
   stored = run.state
-  run = runInvocation(stored, 62, null)
+  run = runKeyedInvocation(stored, keys, null)
   assert.equal(run.skippedSuspect, true, 'third invocation skips the suspect')
-  assert.equal(run.state.page, 56, 'and finishes its batch past it')
+  assert.deepEqual(run.state, { resumeKey: keys[55], attempts: 0 }, 'and finishes its batch past it')
   stored = run.state
-  run = runInvocation(stored, 62, null)
+  run = runKeyedInvocation(stored, keys, null)
   assert.equal(run.completed, true, 'the window completes on the next invocation')
 })
 
-test('a healthy window walks to completion in batch-sized invocations', () => {
-  let stored = { page: 0, attempts: 0 }
-  const pages: number[] = []
-  for (let n = 0; n < 5; n++) {
-    const run = runInvocation(stored, 62, null)
-    stored = run.state
-    pages.push(stored.page)
-    if (run.completed) break
-  }
-  assert.deepEqual(pages, [25, 50, 62], 'batches of 25, 25, then the last 12')
+test('a crash mid-batch resumes at the crashed draft, not at zero and not past it', () => {
+  const keys = draftKeys(62)
+  let stored = { resumeKey: keys[24], attempts: 0 }
+  const run = runKeyedInvocation(stored, keys, keys[41])
+  assert.deepEqual(run.processed, keys.slice(25, 41), 'the drafts before the crash stay processed')
+  const plan = planLocalImportBatch({ keys, resumeKey: run.state.resumeKey, attempts: run.state.attempts })
+  assert.equal(plan.start, 41, 'the crashed draft is retried first')
+  assert.equal(plan.attempts, 1)
 })
 
+test('a healthy window walks to completion in batch-sized invocations', () => {
+  const keys = draftKeys(62)
+  let stored = { resumeKey: null as string | null, attempts: 0 }
+  const resumePoints: (string | null)[] = []
+  for (let n = 0; n < 5; n++) {
+    const run = runKeyedInvocation(stored, keys, null)
+    stored = run.state
+    resumePoints.push(stored.resumeKey)
+    if (run.completed) break
+  }
+  assert.deepEqual(resumePoints, [keys[24], keys[49], keys[61]], 'batches of 25, 25, then the last 12')
+})
+
+test('a late-sorting draft is reached in bounded runs even when the set churns every run', () => {
+  // The 2026-11-30 starvation shape: 159 drafts, and between every
+  // pair of invocations the set changes (a processed low draft leaves,
+  // a new lower draft joins) — the churn that reset the old
+  // fingerprint-keyed progress to zero every single run. Keyed
+  // progress must still advance a full batch per run and reach the
+  // highest key (the Salamanca position) within ceil(159 / 25) runs.
+  let keys = draftKeys(159, 1, 1000)
+  const topKey = keys[keys.length - 1]
+  let stored = { resumeKey: null as string | null, attempts: 0 }
+  const processed = new Set<string>()
+  let runs = 0
+  let completed = false
+  while (runs < 10 && !completed) {
+    const run = runKeyedInvocation(stored, keys, null)
+    stored = run.state
+    for (const k of run.processed) processed.add(k)
+    runs++
+    completed = run.completed
+    // Churn: the lowest draft leaves; a new, lower one joins.
+    const minSuffix = Math.min(...keys.map((k) => Number(k.slice('import:'.length))))
+    keys = keys.slice(1)
+    keys.push(`import:${String(minSuffix - 1).padStart(20, '0')}`)
+    keys.sort()
+  }
+  assert.ok(processed.has(topKey), `the highest draft was processed after ${runs} runs`)
+  assert.ok(runs <= Math.ceil(159 / LOCAL_IMPORT_BATCH_SIZE), `reached in ${runs} runs, inside the un-churned bound`)
+  assert.ok(completed, 'the window completes despite the churn')
+})
 // ---------- dedupe grouping: precomputed facts + wall-clock brake ----------
 
 let dedupeSeq = 0
