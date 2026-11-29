@@ -19,9 +19,10 @@ import { isMoshtixPause } from '@/lib/moshtix-refresh'
 export const REFRESH_CYCLE_WINDOW_MS = 40 * 60 * 1000
 /**
  * Other hourly jobs that stay inside the same awake window as the listings burst.
- * 22 is sponsorships, 24 is owner alerts, 31 is price lookup (after finalize).
+ * 22 is sponsorships, 24 is owner alerts, 28 is synthetic checks, 31 is price
+ * lookup (after finalize).
  */
-export const HOURLY_SIDE_MINUTES = [22, 24, 31] as const
+export const HOURLY_SIDE_MINUTES = [22, 24, 28, 31] as const
 /** Stop starting another source once an HTTP invocation has been running this long. */
 export const REFRESH_INVOCATION_BUDGET_MS = 240_000
 /** Headroom under the 300s limit for the status write. */

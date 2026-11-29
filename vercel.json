@@ -91,7 +91,7 @@
     },
     {
       "path": "/api/cron/synthetic",
-      "schedule": "26 * * * *"
+      "schedule": "28 * * * *"
     },
     {
       "path": "/api/cron/sponsorships",
