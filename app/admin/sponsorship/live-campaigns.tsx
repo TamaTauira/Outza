@@ -32,6 +32,7 @@ export function LiveCampaigns() {
   useEffect(() => { load() }, [])
 
   const end = async (row: Row) => {
+    if (busy) return
     setBusy(row.eventId)
     try {
       const res = await fetch('/api/admin/promotions', {
