@@ -106,12 +106,13 @@ export function refreshSources(opts: RefreshSourcesOptions = {}): Promise<Refres
   return job
 }
 
-/** One cron chunk: a single source, or the finalize step. */
+/** One cron chunk: a single source, the finalize step, or the totals warm. */
 export function runRefreshChunk(id: string) {
   assertChunksCoverSources()
   const chunk = chunkById(id)
   if (!chunk) return Promise.reject(new Error(`Unknown refresh chunk: ${id}`))
   if (chunk.finalize) return refreshSources({ finalize: true, chunk: true })
+  if (chunk.warm) return runWithJobPrisma(() => runTotalsWarm())
   return refreshSources({ sources: chunk.sources, chunk: true, invocationBudgetMs: REFRESH_INVOCATION_BUDGET_MS })
 }
 
@@ -262,6 +263,23 @@ async function invalidatePublicListings() {
   }
 }
 
+/**
+ * The suburb-totals warm as its own cron invocation (minute 29, after
+ * finalize's latest possible end). It used to be finalize's last step,
+ * downstream of post-steps whose budgets are non-cancelling races —
+ * two of them with no internal brakes — and on saturated cycles the
+ * finalize invocation was killed before it ever ran. Here the
+ * invocation does nothing else, on the job pool like every other
+ * chunk: invalidate first, so the walk recomputes the fills instead
+ * of serving the cached ones, then warm. The warm never rejects, so
+ * this runner always returns a result for the cron route to record.
+ */
+export async function runTotalsWarm(): Promise<RefreshResult> {
+  await invalidatePublicListings()
+  await warmSuburbTotals()
+  return { eventsAdded: 0, errors: [], sourcesRun: [] }
+}
+
 export type TotalsWarmOutcome = { warmed: string[]; failed: string[]; skipped: string[] }
 
 /**
@@ -269,10 +287,11 @@ export type TotalsWarmOutcome = { warmed: string[]; failed: string[]; skipped: s
  * city's totals are a full chunked scan, and nine at once would crowd
  * the shared pool — warming each through `warmOne` with the smaller
  * of its per-city budget and what is left of the warm's wall clock.
- * A city that fails is recorded and the walk continues: the warm is a
- * finalize post-step, so one city's failure may not fail the cycle or
- * block the cities behind it. Cities the wall clock runs out on are
- * skipped, not failed. Outcomes are reported in catalogue order.
+ * A city that fails is recorded and the walk continues: the warm runs
+ * as its own cron chunk, so one city's failure may not fail the
+ * invocation or block the cities behind it. Cities the wall clock
+ * runs out on are skipped, not failed. Outcomes are reported in
+ * catalogue order.
  */
 export async function warmTotalsCities(
   cities: readonly CityDef[],
@@ -312,18 +331,19 @@ export async function warmTotalsCities(
 
 /**
  * Recompute the suburb totals the guide navigation prints, here in
- * finalize rather than leaving the recompute to guide renders. The
- * totals scan is the heaviest read on the site (a full-city chunked
- * gather), and under database saturation a render-triggered fill
- * could not complete — on 2026-11-28 every revalidation of the
- * Sydney entry failed from ~20:43 on, and the nav printed a
- * computation over an hour old before the totals read's age judgement
- * dropped it. Warming through the same cached path the renders read
- * fills the same cache entries, on the ingest cadence; between warms
- * the age judgement guarantees the counts degrade honestly (last good
- * for an hour from computation, then no count). Each city is isolated
- * in the budgeted post-step pattern: a failure or timeout logs and
- * never fails the cycle. Inside the warm the scan's per-chunk
+ * the warm's own cron invocation rather than leaving the recompute
+ * to guide renders. The totals scan is the heaviest read on the
+ * site (a full-city chunked gather), and under database saturation
+ * a render-triggered fill could not complete — on 2026-11-28 every
+ * revalidation of the Sydney entry failed from ~20:43 on, and the
+ * nav printed a computation over an hour old before the totals
+ * read's age judgement dropped it. Warming through the same cached
+ * path the renders read fills the same cache entries, on the
+ * ingest cadence; between warms the age judgement guarantees the
+ * counts degrade honestly (last good for an hour from computation,
+ * then no count). Each city is isolated
+ * in the budgeted source pattern: a failure or timeout logs and
+ * never fails the invocation. Inside the warm the scan's per-chunk
  * statement budget is the warm's longer one — the race there does
  * not cancel the SQL, so the longer wait is what lets chunks actually
  * finish in this context. The render path's budget is unchanged.
@@ -397,14 +417,18 @@ async function runPostSteps(startedAt = Date.now()) {
   const qualityBudget = postStepBudget(elapsed(), 'quality')
   if (qualityBudget == null) errors.push('Quality pass: time budget reached')
   else {
+    console.log('[refresh] quality pass started')
     const quality = await runWithSourceBudget('Quality pass', qualityBudget, () => runQualityPass())
+    console.log('[refresh] quality pass finished')
     if (quality.error) errors.push(`Quality pass: ${quality.error.message}`)
     else if (quality.timedOut) errors.push('Quality pass: time budget reached')
   }
   const localBudget = postStepBudget(elapsed(), 'local')
   if (localBudget == null) errors.push('Local import: time budget reached')
   else {
+    console.log('[refresh] local import started')
     const local = await runWithSourceBudget('Local import', localBudget, () => importLocalFromBoard())
+    console.log('[refresh] local import finished')
     if (local.error) errors.push(`Local import: ${local.error.message}`)
     else if (local.timedOut) errors.push('Local import: time budget reached')
   }
@@ -462,24 +486,31 @@ async function finalizeCycle(): Promise<RefreshResult> {
   // Retirement reads the finished chunks back from the log ledger, so it runs
   // after the post-steps it must not starve. Its own budget keeps it inside
   // the finalize invocation; a failure here never fails the cycle.
+  console.log('[refresh] retirement pass started')
   const retirement = await runWithSourceBudget('Retirement pass', RETIREMENT_PASS_BUDGET_MS, () => runRetirementPass())
+  console.log('[refresh] retirement pass finished')
   if (retirement.error) postErrors.push(`Retirement pass: ${retirement.error.message}`)
   else if (retirement.timedOut) postErrors.push('Retirement pass: time budget reached')
   if (postErrors.length) {
+    console.log('[refresh] cycle log update started')
     await prisma.refreshLog.update({
       where: { id: log.id },
       data: { errors: [...postErrors, ...sourceErrors].join('; ') },
     }).catch((err) => console.error('[refresh] cycle error update failed', (err as { message?: string })?.message))
+    console.log('[refresh] cycle log update finished')
   }
-  if (cycle.ok) await boundedImagePass()
+  if (cycle.ok) {
+    console.log('[refresh] image pass started')
+    await boundedImagePass()
+    console.log('[refresh] image pass finished')
+  }
+  console.log('[refresh] cache invalidation started')
   await invalidatePublicListings()
-  // Last, warm the suburb totals (see warmSuburbTotals): invalidation
-  // has just dropped the cached fills, and recomputing them here —
-  // budgeted, failure-isolated, on the ingest cadence — replaces the
-  // render-triggered recompute that saturation starved. Only the
-  // finalize cycle warms: it is the path that performs this
-  // invalidation at the end of a completed ingest cycle.
-  await warmSuburbTotals()
+  console.log('[refresh] cache invalidation finished')
+  // The suburb totals are not warmed here any more: the warm is its
+  // own cron chunk (minute 29, after this invocation's latest
+  // possible end), which invalidates again before it warms. This
+  // invalidation stays because renders need the tag dropped hourly.
   return {
     eventsAdded: cycle.eventsAdded,
     errors: [...postErrors, ...sourceErrors],

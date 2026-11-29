@@ -3,16 +3,19 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CITIES } from './cities'
 import { warmTotalsCities } from './refresh'
-import { FINALIZE_POST_BUDGET_MS, TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
+import { TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
 
-test('the totals warm budgets fit the finalize invocation alongside the other post-steps', () => {
+test('the totals warm budgets fit their own invocation, with nothing else drawing on them', () => {
   assert.ok(TOTALS_WARM_CITY_BUDGET_MS <= TOTALS_WARM_BUDGET_MS, 'a city can never be offered more than the whole warm')
-  // The steps before the warm can already draw ~205s of the 300s
-  // function limit in the worst case: the 150s post-step wall,
-  // retirement's 30s and the image pass's 25s. The warm takes what is
-  // left with at least 30s of margin for the cycle assessment, the
-  // log writes and the response.
-  assert.ok(FINALIZE_POST_BUDGET_MS + 30_000 + 25_000 + TOTALS_WARM_BUDGET_MS <= 270_000, 'worst-case finalize stays inside the function limit with margin')
+  // The warm is its own cron chunk now (minute 29), so its wall clock
+  // is the whole invocation: the 240s cap leaves 60s of the 300s
+  // function limit for the invalidation before the walk and the cron
+  // route's heartbeat and response after it. As finalize's last step
+  // the warm had only a 60s cap on whatever the post-steps left, and
+  // saturated cycles starved it to zero.
+  assert.equal(TOTALS_WARM_BUDGET_MS, 240_000)
+  assert.equal(TOTALS_WARM_CITY_BUDGET_MS, 120_000)
+  assert.ok(TOTALS_WARM_BUDGET_MS + 60_000 <= 300_000, 'the warm leaves headroom inside its own function limit')
 })
 
 test('the warm walks every catalogue city, two at a time', async () => {
@@ -74,32 +77,42 @@ test('cities the warm budget runs out on are skipped, not failed, and offers shr
   assert.deepEqual(outcome.skipped, CITIES.map((c) => c.name).slice(2))
 })
 
-test('finalize warms the totals after its invalidation, and only finalize does', () => {
-  // The warm belongs to the finalize cycle: it fills the cache
-  // entries that cycle's invalidation dropped, at the end of a
-  // completed ingest. The non-finalize refresh path also invalidates
-  // at its end, but it is a mid-cycle run of individual sources —
-  // warming there would recompute totals over a half-saved cycle.
-  // Pin the placement at source level: no CI step type-checks, and
-  // the ordering is the design.
+test('the warm runs as its own cron chunk: invalidate first, then warm, and finalize no longer warms', () => {
+  // The warm used to be finalize's last step, downstream of post-steps
+  // whose budgets are non-cancelling races; on saturated cycles the
+  // finalize invocation was killed before it ever ran, and the totals
+  // were never recomputed. As its own chunk (minute 29, after
+  // finalize's latest possible end) nothing upstream can starve it.
+  // The warm still runs after the quality and retirement passes —
+  // their merges, suburb fixes and hides are inputs to the totals —
+  // because minute 29 follows the whole finalize invocation. Pin the
+  // placement at source level: no CI step type-checks, and the
+  // ordering is the design.
   const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
   const fin = src.slice(src.indexOf('async function finalizeCycle'))
-  assert.ok(fin.includes('await invalidatePublicListings()'), 'finalize invalidates the public listings')
-  assert.ok(fin.includes('await warmSuburbTotals()'), 'finalize warms the suburb totals')
-  assert.ok(fin.indexOf('await invalidatePublicListings()') < fin.indexOf('await warmSuburbTotals()'), 'the warm runs after the invalidation, so it fills the entries the invalidation dropped')
+  assert.ok(fin.includes('await invalidatePublicListings()'), 'finalize still invalidates the public listings: renders need the tag dropped hourly')
+  assert.equal(fin.includes('warmSuburbTotals'), false, 'finalize no longer warms: the warm has its own invocation')
+  const runner = src.slice(src.indexOf('export async function runTotalsWarm'), src.indexOf('export type TotalsWarmOutcome'))
+  assert.ok(runner.includes('await invalidatePublicListings()'), 'the warm runner invalidates first')
+  assert.ok(runner.includes('await warmSuburbTotals()'), 'the warm runner warms the suburb totals')
+  assert.ok(runner.indexOf('await invalidatePublicListings()') < runner.indexOf('await warmSuburbTotals()'), 'invalidate-then-warm: the walk recomputes the fills the invalidation dropped instead of serving the cached ones')
+  const chunk = src.slice(src.indexOf('export function runRefreshChunk'), src.indexOf('export function refreshAllSources'))
+  assert.ok(chunk.includes('chunk.warm'), 'runRefreshChunk branches on the warm chunk flag')
+  assert.ok(chunk.includes('runTotalsWarm()'), 'the warm branch runs the warm runner')
+  assert.ok(chunk.includes('runWithJobPrisma'), 'the warm runs on the job pool like every other chunk')
   const execute = src.slice(src.indexOf('async function execute'), src.indexOf('async function boundedImagePass'))
   assert.equal(execute.includes('warmSuburbTotals'), false, 'the non-finalize refresh path never warms')
-  const invalidate = src.slice(src.indexOf('async function invalidatePublicListings'), src.indexOf('export type TotalsWarmOutcome'))
-  assert.equal(invalidate.includes('warmSuburbTotals'), false, 'the invalidation itself does not warm: both refresh paths call it, only finalize warms')
+  const invalidate = src.slice(src.indexOf('async function invalidatePublicListings'), src.indexOf('export async function runTotalsWarm'))
+  assert.equal(invalidate.includes('warmSuburbTotals'), false, 'the invalidation itself does not warm: several paths call it, only the warm chunk warms')
 })
 
 test('the warm can never reject: its whole body, dynamic import included, sits inside a try/catch', () => {
-  // finalizeCycle awaits warmSuburbTotals unwrapped, after the cycle
-  // log is recorded and the heartbeat written path depends on it
-  // returning — a rejection (e.g. the seo-server module failing to
-  // load) would cost finalizeCycle its result. Every other finalize
-  // post-step guards its own failures; the warm must too, at its top
-  // level, not just per city. Pin it at source level like the
+  // runTotalsWarm awaits warmSuburbTotals unwrapped and returns the
+  // cron route's result — a rejection (e.g. the seo-server module
+  // failing to load) would fail the warm invocation's response and
+  // lose the summary line the runtime logs are checked against. Every
+  // budgeted step guards its own failures; the warm must too, at its
+  // top level, not just per city. Pin it at source level like the
   // placement above.
   const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
   const warm = src.slice(src.indexOf('async function warmSuburbTotals'), src.indexOf('async function noteVolume'))
