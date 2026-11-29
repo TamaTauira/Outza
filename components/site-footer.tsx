@@ -56,7 +56,7 @@ export function SiteFooter() {
           <div className="vp-foot-brand">
             <LogoHomeLink size="sm" />
             <p className="mt-3 max-w-[16rem] text-sm leading-snug text-muted-foreground">{BRAND_TAGLINE}</p>
-            <ul className="mt-4 flex flex-wrap gap-1" aria-label="VibePeep on social">
+            <ul className="mt-4 flex flex-wrap gap-[0.125rem]" aria-label="VibePeep on social">
               {SITE_SOCIAL.map((item) => (
                 <li key={item.id}>
                   <a
@@ -64,7 +64,7 @@ export function SiteFooter() {
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`VibePeep on ${item.label}`}
-                    className={`vp-social vp-social-${item.id}`}
+                    className="vp-social"
                   >
                     <SocialIcon id={item.id} />
                   </a>
