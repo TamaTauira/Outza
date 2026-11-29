@@ -21,6 +21,8 @@ import {
   SOURCE_BUDGET_MAX_MS,
   TOTALS_WARM_BUDGET_MS,
   TOTALS_WARM_CITY_BUDGET_MS,
+  SUBURB_LIST_WARM_CITY_BUDGET_MS,
+  SUBURB_LIST_WARM_MIN_SLICE_MS,
   assessRefreshCycle,
   postStepBudget,
   chunkById,
@@ -376,68 +378,127 @@ export async function warmTotalsCities(
 }
 
 /**
+ * The suburb-list walk's city order for a given hour: the catalogue
+ * rotated so a different city leads each hour (offset = epoch hour
+ * mod the catalogue size). The lists walk runs on whatever wall the
+ * totals walk leaves, so on a saturated hour only the front of the
+ * order may be reached; rotating the front hourly means the cities
+ * a short phase cannot reach change every hour instead of being the
+ * same tail cities every time. Pure and clock-injected so the
+ * rotation is testable without waiting for the hour to turn.
+ */
+export function suburbWarmOrder(cities: readonly CityDef[], nowMs: number): CityDef[] {
+  if (cities.length === 0) return []
+  const offset = Math.floor(nowMs / 3_600_000) % cities.length
+  return [...cities.slice(offset), ...cities.slice(0, offset)]
+}
+
+/**
  * Recompute the suburb totals the guide navigation prints, here in
  * the warm's own cron invocation rather than leaving the recompute
- * to guide renders — and the suburb list counts with them: renders
- * no longer fill either cache (the fills refuse outside this
- * context), so this warm is the only place either is computed.
+ * to guide renders — and the suburb lists with them: renders no
+ * longer fill either cache (the fills refuse outside this context),
+ * so this warm is the only place either is computed.
+ *
+ * The warm runs in two phases inside one warm context and one
+ * 240s envelope. Phase one is the totals walk exactly as it ran
+ * before the suburb lists joined the warm: every city, catalogue
+ * order, the totals read alone in its city's budget. Phase two
+ * walks the suburb lists on whatever wall the totals walk leaves,
+ * in an order that rotates hourly (suburbWarmOrder). The split
+ * exists because the first combined warm (2026-11-29 23:29) ran
+ * each city's suburbs fill ahead of its totals read in the same
+ * city budget: the fill is a full-window scan that under
+ * saturation burns its whole 25s statement race, and the walk
+ * spent its 240s on five cities — one refreshed, four
+ * budget-dead, four never started — where the totals-only warm an
+ * hour earlier had refreshed eight of nine. The lists change
+ * slowly and degrade on last good, so they take the leftover
+ * wall; the totals take the envelope first and in full.
+ *
  * The totals scan is the heaviest read on the site (a full-city
- * chunked gather), and under database saturation
- * a render-triggered fill could not complete — on 2026-11-28 every
- * revalidation of the Sydney entry failed from ~20:43 on, and the
- * nav printed a computation over an hour old before the totals
- * read's age judgement dropped it. Warming through the same cached
- * path the renders read fills the same cache entries, on the
- * ingest cadence; between warms the age judgement guarantees the
- * counts degrade honestly (last good for an hour from computation,
- * then no count). Each city is isolated
- * in the budgeted source pattern: a failure or timeout logs and
- * never fails the invocation. Inside the warm the scan's per-chunk
- * statement budget is the warm's longer one — the race there does
- * not cancel the SQL, so the longer wait is what lets chunks actually
- * finish in this context. The render path's budget is unchanged.
+ * chunked gather), and under database saturation a render-triggered
+ * fill could not complete — on 2026-11-28 every revalidation of
+ * the Sydney entry failed from ~20:43 on, and the nav printed a
+ * computation over an hour old before the totals read's age
+ * judgement dropped it. Warming through the same cached path the
+ * renders read fills the same cache entries, on the ingest
+ * cadence; between warms the age judgement guarantees the counts
+ * degrade honestly (last good for an hour from computation, then
+ * no count). Each city is isolated in the budgeted source pattern:
+ * a failure or timeout logs and never fails the invocation.
+ * Inside the warm the scan's per-chunk statement budget is the
+ * warm's longer one — the race there does not cancel the SQL, so
+ * the longer wait is what lets chunks actually finish in this
+ * context. The render path's budget is unchanged.
  */
 async function warmSuburbTotals() {
   try {
     const { citySuburbs, citySuburbTotals, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
-    const outcome = await warmTotalsCities(CITIES, async (city, budgetMs) => {
-      const run = await runWithSourceBudget(`Suburb totals warm ${city.name}`, budgetMs, () =>
-        runWithTotalsScanBudget(TOTALS_WARM_STATEMENT_TIMEOUT_MS, async () => {
-          // The suburbs cache's only filler is this warm too, now
-          // that renders serve the warmed value or the degraded
-          // form: fill it first, while the city's budget is fresh,
-          // so a long totals scan cannot crowd it out. A suburbs
-          // failure is logged and the totals still run — the city's
-          // outcome below is the totals read's, as it always was.
-          // The read fails safe instead of rejecting (a refused,
-          // saturated or truncated fill returns the last good list,
-          // or none), so an empty result is the failure signal to
-          // log: without this line a suburbs fill that never lands
-          // would be invisible behind a green totals outcome.
+    // One warm context around both phases: the fills' marker and
+    // their 25s statement budget live in this single wrapper, so
+    // the context has exactly one call site in this file and no
+    // phase can run a fill at the render budget by accident.
+    await runWithTotalsScanBudget(TOTALS_WARM_STATEMENT_TIMEOUT_MS, async () => {
+      const startedAt = Date.now()
+      const outcome = await warmTotalsCities(CITIES, async (city, budgetMs) => {
+        const run = await runWithSourceBudget(`Suburb totals warm ${city.name}`, budgetMs, async () => {
+          return citySuburbTotals(city)
+        })
+        if (run.error) {
+          console.error(`[refresh] suburb totals warm failed for ${city.name}: ${run.error.message}`)
+          return false
+        }
+        if (run.timedOut) {
+          console.error(`[refresh] suburb totals warm for ${city.name} hit its time budget`)
+          return false
+        }
+        if (!run.value?.ok) {
+          console.error(`[refresh] suburb totals warm did not refresh ${city.name}: the totals read failed, last good totals kept`)
+          return false
+        }
+        return true
+      }, { budgetMs: TOTALS_WARM_BUDGET_MS, cityBudgetMs: TOTALS_WARM_CITY_BUDGET_MS })
+      console.log(`[refresh] suburb totals warm: ${outcome.warmed.length}/${CITIES.length} cities refreshed${outcome.failed.length ? `; failed: ${outcome.failed.join(', ')}` : ''}${outcome.skipped.length ? `; skipped: ${outcome.skipped.join(', ')}` : ''}`)
+      // Phase two: the suburb lists, on the wall the totals walk
+      // left in the same envelope. The read fails safe instead of
+      // rejecting (a refused, saturated or truncated fill returns
+      // the last good list, or none), so an empty result is the
+      // failure signal to log: without this line a suburbs fill
+      // that never lands would be invisible behind a green totals
+      // outcome. A phase that cannot start is logged too — the
+      // lists staying on last good for an hour is a designed
+      // outcome, but a silent one would hide a warm that never
+      // leaves them any wall.
+      const leftMs = TOTALS_WARM_BUDGET_MS - (Date.now() - startedAt)
+      if (leftMs < SUBURB_LIST_WARM_MIN_SLICE_MS) {
+        console.error(`[refresh] suburb list warm skipped: the totals walk left ${Math.max(0, leftMs)}ms of the warm's wall clock`)
+        return
+      }
+      const listOutcome = await warmTotalsCities(suburbWarmOrder(CITIES, Date.now()), async (city, budgetMs) => {
+        const run = await runWithSourceBudget(`Suburb list warm ${city.name}`, budgetMs, async () => {
           const suburbs = await citySuburbs(city, 1).catch((err) => {
             console.error(`[refresh] suburb list warm failed for ${city.name}: ${err instanceof Error ? err.message : err}`)
             return null
           })
-          if (!suburbs || suburbs.length === 0) {
-            console.error(`[refresh] suburb list warm produced no suburbs for ${city.name}: the fill was refused, saturated or truncated, or the city genuinely has none`)
-          }
-          return citySuburbTotals(city)
-        }))
-      if (run.error) {
-        console.error(`[refresh] suburb totals warm failed for ${city.name}: ${run.error.message}`)
-        return false
-      }
-      if (run.timedOut) {
-        console.error(`[refresh] suburb totals warm for ${city.name} hit its time budget`)
-        return false
-      }
-      if (!run.value?.ok) {
-        console.error(`[refresh] suburb totals warm did not refresh ${city.name}: the totals read failed, last good totals kept`)
-        return false
-      }
-      return true
-    }, { budgetMs: TOTALS_WARM_BUDGET_MS, cityBudgetMs: TOTALS_WARM_CITY_BUDGET_MS })
-    console.log(`[refresh] suburb totals warm: ${outcome.warmed.length}/${CITIES.length} cities refreshed${outcome.failed.length ? `; failed: ${outcome.failed.join(', ')}` : ''}${outcome.skipped.length ? `; skipped: ${outcome.skipped.join(', ')}` : ''}`)
+          return suburbs?.length ?? 0
+        })
+        if (run.error) {
+          console.error(`[refresh] suburb list warm failed for ${city.name}: ${run.error.message}`)
+          return false
+        }
+        if (run.timedOut) {
+          console.error(`[refresh] suburb list warm for ${city.name} hit its time budget`)
+          return false
+        }
+        if (!run.value) {
+          console.error(`[refresh] suburb list warm produced no suburbs for ${city.name}: the fill was refused, saturated or truncated, or the city genuinely has none`)
+          return false
+        }
+        return true
+      }, { budgetMs: leftMs, cityBudgetMs: SUBURB_LIST_WARM_CITY_BUDGET_MS })
+      console.log(`[refresh] suburb list warm: ${listOutcome.warmed.length}/${CITIES.length} cities refreshed${listOutcome.failed.length ? `; failed: ${listOutcome.failed.join(', ')}` : ''}${listOutcome.skipped.length ? `; skipped: ${listOutcome.skipped.join(', ')}` : ''}`)
+    })
   } catch (err) {
     console.error('[refresh] suburb totals warm failed', err instanceof Error ? err.message : err)
   }

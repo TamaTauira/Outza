@@ -78,6 +78,24 @@ export const TOTALS_WARM_BUDGET_MS = 240_000
  * the cap binds only a scan whose chunks all succeed slowly.
  */
 export const TOTALS_WARM_CITY_BUDGET_MS = 120_000
+/**
+ * One city's share of the warm's second phase, the suburb-list walk.
+ * A suburbs fill is a single statement raced at the warm's 25s, so a
+ * city needs that race plus slack for the cache write — never the
+ * totals' 120s, which exists for a two-statement read whose chunks
+ * can each be slow. The walk itself gets only what the totals walk
+ * leaves of TOTALS_WARM_BUDGET_MS: the lists are the deferrable
+ * output, the totals are not (see warmSuburbTotals in refresh.ts).
+ */
+export const SUBURB_LIST_WARM_CITY_BUDGET_MS = 30_000
+/**
+ * The smallest leftover of the warm's wall clock worth starting the
+ * suburb-list walk with. Below this, no city's single statement has
+ * a realistic chance to land, so the phase is skipped and the skip is
+ * logged instead of burning the tail of the envelope on attempts
+ * that cannot finish.
+ */
+export const SUBURB_LIST_WARM_MIN_SLICE_MS = 5_000
 
 /**
  * Budget for finalize's quality pass, or null when starting it would run
