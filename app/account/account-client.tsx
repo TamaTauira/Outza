@@ -333,6 +333,8 @@ function SecurityCard({ email }: { email: string }) {
     setConfirmClose(true)
   }
   const doClose = async () => {
+    if (busy) return
+    if (confirm.trim().toLowerCase() !== email.toLowerCase()) return
     setBusy(true)
     try {
       const res = await fetch('/api/me/close', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm }) })
