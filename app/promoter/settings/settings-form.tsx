@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { signOut } from 'next-auth/react'
 import { toast } from 'sonner'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 const field = 'mt-1 h-11 w-full rounded-md border border-border bg-background px-3 text-sm'
 
@@ -17,6 +18,7 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword }: {
   const [password, setPassword] = useState({ current: '', next: '' })
   const [closeEmail, setCloseEmail] = useState('')
   const [busy, setBusy] = useState('')
+  const [confirmClose, setConfirmClose] = useState(false)
 
   const saveProfile = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -53,9 +55,12 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword }: {
     } finally { setBusy('') }
   }
 
-  const closeAccount = async (event: React.FormEvent) => {
+  const closeAccount = (event: React.FormEvent) => {
     event.preventDefault()
-    if (!window.confirm('Close this account? This cannot be undone.')) return
+    setConfirmClose(true)
+  }
+
+  const doCloseAccount = async () => {
     setBusy('close')
     try {
       const res = await fetch('/api/me/close', {
@@ -115,6 +120,18 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword }: {
         </label>
         <button disabled={busy === 'close'} className="mt-4 h-11 rounded-md border border-border px-4 text-sm font-semibold disabled:opacity-60">Close account</button>
       </form>
+      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close this account?</AlertDialogTitle>
+            <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={doCloseAccount}>Close account</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   )
 }
