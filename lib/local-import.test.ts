@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createHash } from 'node:crypto'
-import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, groupDedupeRows, localImportWindowMark, parseLocalImportWindowMark, planBucketDrafts, planLocalImportBatch, priorCandidateKeys, windowFor, type DedupeGroupRow, type DedupeRowFacts, type PriorSeriesListing } from './local-import'
+import { LOCAL_IMPORT_BATCH_SIZE, LOCAL_IMPORT_MAX_BATCH_ATTEMPTS, dedupeRowFacts, firstUnprocessedKey, groupDedupeRows, localImportWindowMark, parseLocalImportWindowMark, planBucketDrafts, planLocalImportBatch, priorCandidateKeys, windowFor, type DedupeGroupRow, type DedupeRowFacts, type PriorSeriesListing } from './local-import'
 import { addDaysStr, diffDays, localDupKey, occurrences, todayIn } from './local-shared'
 
 /** Draft keys in ascending order: `import:` + a zero-padded 20-digit suffix, so index order is sort order. */
@@ -53,7 +53,7 @@ test('progress survives the draft set changing between invocations', () => {
   after.sort()
   const plan = planLocalImportBatch({ keys: after, resumeKey, attempts: 0 })
   assert.equal(after[plan.start], `import:${'0'.repeat(18)}49`, 'the first unprocessed draft is the one that joined above the resume key — not draft zero')
-  assert.equal(plan.start, 24, 'the 22 surviving processed drafts plus the 2 below-key joiners are all skipped as done')
+  assert.equal(plan.start, 24, 'the 22 surviving processed drafts plus the 2 below-key joiners are all behind the resume point')
   assert.equal(plan.skipSuspect, false)
 })
 
@@ -106,6 +106,19 @@ test('window mark round-trips the window start and the resume key inside the swe
   const parsed = parseLocalImportWindowMark(mark, 1_795_900_000 + 3_600)
   assert.equal(parsed?.windowStartSec, 1_795_900_000)
   assert.equal(parsed?.resumeKey, 'import:0123456789abcdef0123')
+  assert.equal(parsed?.checkedPrefix, null)
+  // A completion-check rewind appends the first 8 hex of the draft
+  // that caused it; the mark still fits and round-trips.
+  const rewound = localImportWindowMark(1_795_900_000, 'import:0123456789abcdef0123', '89abcdef')
+  assert.equal(rewound.length, 38)
+  const parsedRewound = parseLocalImportWindowMark(rewound, 1_795_900_000 + 3_600)
+  assert.equal(parsedRewound?.resumeKey, 'import:0123456789abcdef0123')
+  assert.equal(parsedRewound?.checkedPrefix, '89abcdef')
+  // A rewind before the window's first draft stores no key, only the
+  // checked prefix — and still parses unambiguously.
+  const bareRewound = parseLocalImportWindowMark(localImportWindowMark(1_795_900_000, '', '89abcdef'), 1_795_900_000 + 3_600)
+  assert.equal(bareRewound?.resumeKey, null)
+  assert.equal(bareRewound?.checkedPrefix, '89abcdef')
   assert.equal(parseLocalImportWindowMark(null, 1_795_900_000), null)
   assert.equal(parseLocalImportWindowMark('', 1_795_900_000), null, 'a legacy empty sweep id is no mark')
   assert.equal(parseLocalImportWindowMark('z'.repeat(40), 1_795_900_000), null, 'a non-mark sweep id is ignored')
@@ -215,6 +228,95 @@ test('a late-sorting draft is reached in bounded runs even when the set churns e
   assert.ok(processed.has(topKey), `the highest draft was processed after ${runs} runs`)
   assert.ok(runs <= Math.ceil(159 / LOCAL_IMPORT_BATCH_SIZE), `reached in ${runs} runs, inside the un-churned bound`)
   assert.ok(completed, 'the window completes despite the churn')
+})
+
+test('completion check flags only owed drafts with no listing', () => {
+  const facts = [
+    { sourceKey: 'import:done', owed: true }, // walked: has a listing
+    { sourceKey: 'import:joiner', owed: true }, // appeared below the resume point, never walked
+    { sourceKey: 'import:resaved', owed: false }, // row re-saved during the window: owed next window
+    { sourceKey: 'import:past', owed: false }, // past-dated: upsertDraft turns it away before any write
+    { sourceKey: 'import:alsodone', owed: true },
+  ]
+  const existing = new Set(['import:done', 'import:alsodone'])
+  assert.equal(firstUnprocessedKey(facts, existing), 'import:joiner', 'the first owed draft with no listing, in sorted order')
+  assert.equal(firstUnprocessedKey(facts, new Set([...existing, 'import:joiner'])), null, 'no flag once every owed draft has a listing')
+  assert.equal(firstUnprocessedKey([], existing), null)
+})
+
+/**
+ * Mirrors the caller's completion protocol in importLocalFromBoard on
+ * top of runKeyedInvocation's walk: an invocation that reaches the end
+ * of the list runs the completion check; a flagged draft rewinds the
+ * stored progress to just before it (remembering its key prefix), and
+ * a draft flagged twice — the rewind's retry pass has walked it and
+ * it still has no listing — completes the window anyway. `existing`
+ * models the listings table: walking a draft adds its key, except
+ * keys in `failForever`, whose upserts never leave one.
+ */
+function runGatedInvocation(
+  stored: { resumeKey: string | null; attempts: number; checkedPrefix: string },
+  keys: string[],
+  existing: Set<string>,
+  failForever: Set<string>,
+) {
+  const run = runKeyedInvocation(stored, keys, null)
+  for (const k of run.processed) if (!failForever.has(k)) existing.add(k)
+  let state = { resumeKey: run.state.resumeKey, attempts: run.state.attempts, checkedPrefix: stored.checkedPrefix }
+  if (!run.completed) return { state, completed: false, rewoundFor: null as string | null }
+  const failing = firstUnprocessedKey(keys.map((sourceKey) => ({ sourceKey, owed: true })), existing)
+  if (!failing) return { state, completed: true, rewoundFor: null as string | null }
+  const prefix = failing.slice('import:'.length, 'import:'.length + 8)
+  if (state.checkedPrefix && prefix === state.checkedPrefix) {
+    return { state, completed: true, rewoundFor: null as string | null } // second sighting: accept, with the caller's warning
+  }
+  const idx = keys.indexOf(failing)
+  state = { resumeKey: idx <= 0 ? null : keys[idx - 1], attempts: 0, checkedPrefix: prefix }
+  return { state, completed: false, rewoundFor: failing }
+}
+
+test('a weekly draft appearing below the resume point rewinds the window instead of being lost', () => {
+  // The shape-change case: a bucket's one-offs are walked in
+  // invocation 1; the listings that creates flip the bucket to a
+  // weekly draft whose key sorts BELOW the resume point, on rows that
+  // predate the window — the next window would never re-read them.
+  const keys = draftKeys(30, 2) // even suffixes 0..58
+  const weekly = `import:${'0'.repeat(18)}21` // sorts between keys[10] (20) and keys[11] (22)
+  const existing = new Set<string>()
+  const failForever = new Set<string>()
+  let stored = { resumeKey: null as string | null, attempts: 0, checkedPrefix: '' }
+  let run = runGatedInvocation(stored, keys, existing, failForever)
+  assert.equal(run.completed, false)
+  stored = run.state
+  assert.equal(stored.resumeKey, keys[24], 'the first batch walked to key 24')
+  // The flip: the weekly draft joins the set below the resume point.
+  const withWeekly = [...keys, weekly].sort()
+  run = runGatedInvocation(stored, withWeekly, existing, failForever)
+  assert.equal(run.completed, false, 'the walk reached the end, but the window must not complete past the unprocessed weekly draft')
+  assert.equal(run.rewoundFor, weekly)
+  stored = run.state
+  assert.equal(stored.resumeKey, keys[10], 'progress rewound to just before the weekly draft')
+  run = runGatedInvocation(stored, withWeekly, existing, failForever)
+  assert.equal(run.completed, true, 'the retry pass walks the weekly draft and the window completes')
+  assert.ok(existing.has(weekly), 'the weekly draft was processed, not bypassed')
+})
+
+test('a draft whose upsert never leaves a listing rewinds once, then the window completes', () => {
+  // The escape: a permanently erroring draft is walked, flagged,
+  // rewound for, walked again — and then accepted, so it cannot hold
+  // the window open forever.
+  const keys = draftKeys(10)
+  const broken = keys[5]
+  const existing = new Set<string>()
+  const failForever = new Set([broken])
+  let stored = { resumeKey: null as string | null, attempts: 0, checkedPrefix: '' }
+  let run = runGatedInvocation(stored, keys, existing, failForever)
+  assert.equal(run.completed, false)
+  assert.equal(run.rewoundFor, broken)
+  stored = run.state
+  run = runGatedInvocation(stored, keys, existing, failForever)
+  assert.equal(run.completed, true, 'the second sighting completes the window (the caller logs a warning)')
+  assert.equal(run.rewoundFor, null)
 })
 // ---------- dedupe grouping: precomputed facts + wall-clock brake ----------
 
