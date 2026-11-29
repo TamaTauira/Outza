@@ -162,6 +162,42 @@ export function parsePromoterListing(b: Record<string, unknown>, now = new Date(
   }
 }
 
+const TIME_TEXT = /^(\d{1,2})(?:\s*[:.]\s*(\d{1,2}))?\s*(am|pm)?$/i
+
+/**
+ * Parse a typed or pasted time ("7:30 pm", "19:30", "7pm", "7.30 pm") into
+ * the stored HH:MM shape. Null when the text is not a time we can read.
+ * The native time input this replaces could not be typed or pasted into
+ * segment by segment, and showed "--" for minutes until they were typed
+ * (PRO-06).
+ */
+export function parseTimeText(text: string): string | null {
+  const match = TIME_TEXT.exec(text.trim())
+  if (!match) return null
+  const [, hourRaw, minuteRaw, meridiemRaw] = match
+  if (minuteRaw === undefined && !meridiemRaw) return null
+  let hour = Number(hourRaw)
+  const minute = minuteRaw === undefined ? 0 : Number(minuteRaw)
+  if (minute > 59) return null
+  const meridiem = meridiemRaw?.toLowerCase()
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null
+    if (meridiem === 'pm' && hour !== 12) hour += 12
+    if (meridiem === 'am' && hour === 12) hour = 0
+  } else if (hour > 23) return null
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+/** Stored HH:MM as the "7:30 pm" text the time fields show. Empty when the value is not a stored time. */
+export function formatTimeText(time: string): string {
+  if (!TIME.test(time)) return ''
+  const hour = Number(time.slice(0, 2))
+  const minute = time.slice(3, 5)
+  const meridiem = hour >= 12 ? 'pm' : 'am'
+  const hour12 = hour % 12 === 0 ? 12 : hour % 12
+  return `${hour12}:${minute} ${meridiem}`
+}
+
 /** Same-day finish must be later than the start. A later end date may finish earlier in the clock. */
 export function finishTimeError(input: { startDate: string; endDate: string; time: string; endTime: string }): string | null {
   if (!TIME.test(input.time) || !TIME.test(input.endTime)) return null
