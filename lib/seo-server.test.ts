@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cityCoolingDown, clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { cityCoolingDown, clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, slugify } from './seo'
@@ -930,4 +930,75 @@ test('inTotalsWarmContext marks only the warm’s budget context', async () => {
   const inside = await runWithTotalsScanBudget(TOTALS_WARM_STATEMENT_TIMEOUT_MS, async () => inTotalsWarmContext())
   assert.equal(inside, true)
   assert.equal(inTotalsWarmContext(), false, 'the marker is restored when the warm context ends')
+})
+
+test('the suburbs and totals fills refuse to run outside the totals warm', () => {
+  // The warm is the only filler of the two caches: a render that
+  // finds an entry stale or missing must never start the scan —
+  // through the 2026-11-29 burst those render-triggered
+  // revalidations were the saturation load itself. Pin the refusal
+  // at source level, the way the fills' fetches are pinned above:
+  // both fills open with the warm-context check, ahead of any
+  // statement, and ahead of the totals fill's scan log line, so a
+  // refused render issues nothing and logs no scan.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const refusal = 'if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)'
+  const suburbsStart = src.indexOf('async function queryCitySuburbs')
+  assert.notEqual(suburbsStart, -1, 'seo-server.ts: queryCitySuburbs is where this test expects it')
+  const suburbsRegion = src.slice(suburbsStart, src.indexOf('const cachedSuburbs', suburbsStart))
+  assert.ok(suburbsRegion.includes(refusal), 'the suburbs fill refuses outside the warm')
+  assert.ok(suburbsRegion.indexOf(refusal) < suburbsRegion.indexOf('scanTotalsInOneStatement'), 'the suburbs refusal precedes the fill’s only statement')
+  const totalsStart = src.indexOf('async function queryCitySuburbTotals')
+  assert.notEqual(totalsStart, -1, 'seo-server.ts: queryCitySuburbTotals is where this test expects it')
+  const totalsRegion = src.slice(totalsStart, src.indexOf('export interface SuburbTotalsPayload', totalsStart))
+  assert.ok(totalsRegion.includes(refusal), 'the totals fill refuses outside the warm')
+  assert.ok(totalsRegion.indexOf(refusal) < totalsRegion.indexOf('scanTotalsInOneStatement'), 'the totals refusal precedes the fill’s statements')
+  assert.ok(totalsRegion.indexOf(refusal) < totalsRegion.indexOf('suburb totals scan'), 'the totals refusal precedes the scan log line: a refused render logs no scan')
+})
+
+test('the render wrappers serve their fail-safe on a refused fill, and a refusal is not saturation', () => {
+  // A refusal must reach the wrappers as its own signal: classified
+  // as database saturation it would start the very cooldowns whose
+  // expiry invites the next fill attempt, and thrown past the
+  // wrappers it would fail the page instead of degrading it. Pin
+  // the classification behaviourally and the wiring at source
+  // level: each wrapper catches the refusal ahead of its other
+  // fail-safe branches and serves the same last-good answer those
+  // branches serve.
+  const refusal = new RenderFillRefusedError('Sydney')
+  assert.equal(isDbSaturation(refusal), false, 'a refusal is not a database failure: no cooldown may start from one')
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const suburbsStart = src.indexOf('export const citySuburbs')
+  assert.notEqual(suburbsStart, -1, 'seo-server.ts: citySuburbs is where this test expects it')
+  const suburbsRegion = src.slice(suburbsStart, src.indexOf('export type SuburbGuideTotal', suburbsStart))
+  const suburbsRefusal = suburbsRegion.indexOf('err instanceof RenderFillRefusedError')
+  assert.notEqual(suburbsRefusal, -1, 'citySuburbs catches the refusal')
+  assert.ok(suburbsRefusal < suburbsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
+  assert.match(suburbsRegion, /return suburbMemo\.get\(key\) \?\? \[\]/, 'a refused suburbs read serves the memo, or the degraded empty list')
+  const totalsStart = src.indexOf('export const citySuburbTotals')
+  assert.notEqual(totalsStart, -1, 'seo-server.ts: citySuburbTotals is where this test expects it')
+  const totalsRegion = src.slice(totalsStart, src.indexOf('export function eventImageUrl', totalsStart))
+  const totalsRefusal = totalsRegion.indexOf('err instanceof RenderFillRefusedError')
+  assert.notEqual(totalsRefusal, -1, 'citySuburbTotals catches the refusal')
+  assert.ok(totalsRefusal < totalsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
+  assert.match(totalsRegion, /return suburbTotalsFallback\(suburbTotalsMemo\.get\(key\), Date\.now\(\)\)/, 'a refused totals read serves the totals fail-safe')
+})
+
+test('the warmed suburbs and totals entries stay fresh for the warm cadence', () => {
+  // With the fills refusing outside the warm, the data-cache
+  // window is the only thing standing between a render and the
+  // degraded form for most of the hour: at the old ten-minute
+  // window a warmed entry went stale mid-hour and every later
+  // render in a cold process served no counts until the next
+  // warm. Pin the window to the hourly cadence, and both caches
+  // to the shared constant.
+  assert.equal(WARMED_READ_REVALIDATE_SECONDS, 3600, 'the warmed window is the hourly warm cadence')
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const suburbsCache = src.slice(src.indexOf('const cachedSuburbs'), src.indexOf('const suburbMemo'))
+  assert.match(suburbsCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the suburbs entry uses the warmed window')
+  const totalsCache = src.slice(src.indexOf('const cachedSuburbTotals'), src.indexOf('const suburbTotalsMemo'))
+  assert.match(totalsCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the totals entry uses the warmed window')
 })

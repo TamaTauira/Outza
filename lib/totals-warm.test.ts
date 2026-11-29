@@ -107,6 +107,22 @@ test('the warm runs as its own cron chunk: invalidate first, then warm, and fina
   assert.equal(invalidate.includes('warmSuburbTotals'), false, 'the invalidation itself does not warm: several paths call it, only the warm chunk warms')
 })
 
+test('the warm fills the suburbs cache as well as the totals, inside the warm context', () => {
+  // Renders no longer fill either cache — the fills refuse outside
+  // the totals warm — so the warm is the suburbs cache's only
+  // filler as well. It fills the entry the renders read (min 1,
+  // the call both guide surfaces make) inside the same budgeted
+  // warm-context run as the totals read, ahead of it, so a long
+  // totals scan cannot crowd the cheaper fill out of the city's
+  // budget. Pin the wiring at source level like the placement
+  // above.
+  const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
+  const warm = src.slice(src.indexOf('async function warmSuburbTotals'), src.indexOf('async function noteVolume'))
+  assert.ok(warm.includes('citySuburbs(city, 1)'), 'the warm fills the suburbs entry the renders read')
+  assert.ok(warm.indexOf('citySuburbs(city, 1)') < warm.indexOf('return citySuburbTotals(city)'), 'the suburbs fill runs ahead of the totals read in the same run')
+  assert.ok(warm.indexOf('runWithTotalsScanBudget') < warm.indexOf('citySuburbs(city, 1)'), 'the suburbs fill runs inside the warm context, where the fill is not refused')
+})
+
 test('the warm can never reject: its whole body, dynamic import included, sits inside a try/catch', () => {
   // runTotalsWarm awaits warmSuburbTotals unwrapped and returns the
   // cron route's result — a rejection (e.g. the seo-server module

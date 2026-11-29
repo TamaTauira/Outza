@@ -671,6 +671,30 @@ export class SuburbScanTruncatedError extends Error {
 }
 
 /**
+ * A suburbs or totals fill was invoked outside the totals warm.
+ * The warm is the only filler of the two caches: a render that
+ * finds its entry stale or missing must serve the warmed value's
+ * last-good form, never start the scan itself — through the
+ * 2026-11-29 burst, render-triggered revalidations of these two
+ * caches were the load that kept the shared database saturated
+ * while the warm's own scan queued behind them, and the warm
+ * failed eight cycles running as a bystander. Throwing out of the
+ * cached function leaves the stored entry alone (the same
+ * reliance the truncated scan places on throwing), and the render
+ * wrappers catch this error specifically and serve their
+ * fail-safe: the last good value this process holds, or the
+ * degraded form when it holds none. The message carries no
+ * saturation signal, so isDbSaturation never mistakes a refusal
+ * for a database failure and no cooldown starts from one.
+ */
+export class RenderFillRefusedError extends Error {
+  constructor(cityName: string) {
+    super(`suburb scan for ${cityName} refused: fills run only inside the totals warm`)
+    this.name = 'RenderFillRefusedError'
+  }
+}
+
+/**
  * The suburbs fill's fetch: the whole set in ONE statement, where
  * this read used to walk it in offset chunks (scanInChunks). The
  * walk was the render path's remaining multi-statement gather after
@@ -689,6 +713,10 @@ export class SuburbScanTruncatedError extends Error {
  * discarded (SuburbScanTruncatedError), never served.
  */
 async function queryCitySuburbs(city: CityDef, today: string, min: number): Promise<SuburbCount[]> {
+  // The warm is the only filler (see RenderFillRefusedError): a
+  // render that reaches this fill — a stale or missing cache
+  // entry — is refused before any statement is issued.
+  if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
   const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(8_000, (tx) => tx.event.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] },
     select: suburbCountSelect,
@@ -699,6 +727,20 @@ async function queryCitySuburbs(city: CityDef, today: string, min: number): Prom
   return suburbCountsFromRows(rows, city, min)
 }
 
+/**
+ * How long a warmed suburbs or totals entry stays fresh in the
+ * data cache. The fills run only in the hourly totals warm, which
+ * recomputes after the finalize invalidation drops the tag, so
+ * the window is sized to the warm cadence: a warmed entry serves
+ * renders for the whole hour between warms, instead of going
+ * stale at the old ten-minute window and inviting the
+ * revalidation fills the refusal now turns away. The totals
+ * read's own age judgement (SUBURB_TOTALS_MEMO_MAX_AGE_MS) bounds
+ * how old a computation may be and still print, so the longer
+ * window can never make a count outlive that bound.
+ */
+export const WARMED_READ_REVALIDATE_SECONDS = 3600
+
 const cachedSuburbs = unstable_cache(
   async (cityName: string, today: string, min: number) => {
     const city = CITIES.find((c) => c.name === cityName)
@@ -706,7 +748,7 @@ const cachedSuburbs = unstable_cache(
     return queryCitySuburbs(city, today, min)
   },
   ['city-suburbs-v1'],
-  { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
 const suburbMemo = new Map<string, SuburbCount[]>()
@@ -720,9 +762,14 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
   // the read serves the last counts this process computed instead of
   // starting (or joining) another fill: the memo is the same answer
   // the saturation catch below returns, without the raced statement
-  // the attempt would have added to the pool.
+  // the attempt would have added to the pool. The totals warm is
+  // exempt, as it is for the totals read: it is this cache's only
+  // filler now, so no gate may suppress it — and a render that
+  // passes every gate still cannot fill, because the fill itself
+  // refuses outside the warm (RenderFillRefusedError, caught below).
+  const warm = inTotalsWarmContext()
   const deadline = renderDeadlineAt()
-  if ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now())) {
+  if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now()))) {
     return suburbMemo.get(key) ?? []
   }
   try {
@@ -731,6 +778,13 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
     clearFillCooldown(cooldownKey)
     return rows
   } catch (err) {
+    if (err instanceof RenderFillRefusedError) {
+      // Not the warm: the entry was stale or missing and the fill
+      // refused to scan from a render. Serve the last good counts
+      // this process holds, or none — the same degraded form the
+      // saturation catch below serves, so the page is unchanged.
+      return suburbMemo.get(key) ?? []
+    }
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburbs skipped, scan truncated', city.name)
       return suburbMemo.get(key) ?? []
@@ -840,6 +894,11 @@ export function inTotalsWarmContext(): boolean {
 }
 
 async function queryCitySuburbTotals(city: CityDef, today: string): Promise<SuburbGuideTotal[]> {
+  // The warm is the only filler (see RenderFillRefusedError): a
+  // render that reaches this fill — a stale or missing cache
+  // entry — is refused before any statement is issued, and before
+  // the budget line below can log a scan a render started.
+  if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
   // The statement budget in force where the scan actually runs. The warm
   // threads its 25s in via runWithTotalsScanBudget, but this function
   // executes inside unstable_cache's fill, and whether the ALS store
@@ -905,7 +964,7 @@ const cachedSuburbTotals = unstable_cache(
     return { totals, computedAt: Date.now() }
   },
   ['city-suburb-totals-v2'],
-  { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
 const suburbTotalsMemo = new Map<string, { at: number; totals: SuburbGuideTotal[] }>()
@@ -985,7 +1044,11 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
   // (inTotalsWarmContext): it is the designated filler, running at
   // its own budget — no cooldown ever suppresses it, and its
   // failures never start this read's own cooldown, though they do
-  // mark the city for renders (see the catch below).
+  // mark the city for renders (see the catch below). A render that
+  // passes every gate still cannot fill: the fill itself refuses
+  // outside the warm (RenderFillRefusedError), so a stale or
+  // missing entry serves the fail-safe rather than starting the
+  // scan — the gates above now only save the cache lookup.
   const warm = inTotalsWarmContext()
   const deadline = renderDeadlineAt()
   if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now()))) {
@@ -997,6 +1060,13 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
     clearFillCooldown(cooldownKey)
     return suburbTotalsResult(payload, Date.now())
   } catch (err) {
+    if (err instanceof RenderFillRefusedError) {
+      // Not the warm: the entry was stale or missing and the fill
+      // refused to scan from a render. Serve the fail-safe below —
+      // the last good totals inside their hour, or none — exactly
+      // what a saturated read serves, so no surface changes.
+      return suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
+    }
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburb totals skipped, scan truncated', city.name)
     } else if (isDbSaturation(err)) {

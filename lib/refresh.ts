@@ -378,8 +378,11 @@ export async function warmTotalsCities(
 /**
  * Recompute the suburb totals the guide navigation prints, here in
  * the warm's own cron invocation rather than leaving the recompute
- * to guide renders. The totals scan is the heaviest read on the
- * site (a full-city chunked gather), and under database saturation
+ * to guide renders — and the suburb list counts with them: renders
+ * no longer fill either cache (the fills refuse outside this
+ * context), so this warm is the only place either is computed.
+ * The totals scan is the heaviest read on the site (a full-city
+ * chunked gather), and under database saturation
  * a render-triggered fill could not complete — on 2026-11-28 every
  * revalidation of the Sydney entry failed from ~20:43 on, and the
  * nav printed a computation over an hour old before the totals
@@ -396,10 +399,21 @@ export async function warmTotalsCities(
  */
 async function warmSuburbTotals() {
   try {
-    const { citySuburbTotals, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
+    const { citySuburbs, citySuburbTotals, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
     const outcome = await warmTotalsCities(CITIES, async (city, budgetMs) => {
       const run = await runWithSourceBudget(`Suburb totals warm ${city.name}`, budgetMs, () =>
-        runWithTotalsScanBudget(TOTALS_WARM_STATEMENT_TIMEOUT_MS, () => citySuburbTotals(city)))
+        runWithTotalsScanBudget(TOTALS_WARM_STATEMENT_TIMEOUT_MS, async () => {
+          // The suburbs cache's only filler is this warm too, now
+          // that renders serve the warmed value or the degraded
+          // form: fill it first, while the city's budget is fresh,
+          // so a long totals scan cannot crowd it out. A suburbs
+          // failure is logged and the totals still run — the city's
+          // outcome below is the totals read's, as it always was.
+          await citySuburbs(city, 1).catch((err) => {
+            console.error(`[refresh] suburb list warm failed for ${city.name}: ${err instanceof Error ? err.message : err}`)
+          })
+          return citySuburbTotals(city)
+        }))
       if (run.error) {
         console.error(`[refresh] suburb totals warm failed for ${city.name}: ${run.error.message}`)
         return false
