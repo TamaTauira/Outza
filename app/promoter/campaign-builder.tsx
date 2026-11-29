@@ -72,7 +72,23 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
   }
 
   if (!upcoming.length) {
-    return <p className="text-sm text-muted-foreground">You don&apos;t have any upcoming events yet. Claim an existing listing or create a new event in the <strong>My events</strong> tab, then come back here to promote it.</p>
+    return (
+      <div className="vp-stack">
+        <p className="text-sm text-muted-foreground">You don&apos;t have any upcoming events yet. Claim an existing listing or create a new event in the <strong>My events</strong> tab, then come back here to promote it.</p>
+        <section>
+          <h3 className="font-semibold">What promotion costs</h3>
+          <ul className="mt-3 space-y-2">
+            {TIERS.map((t) => (
+              <li key={t.key} className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-border bg-background p-4">
+                <span><span className="font-semibold">{t.name}</span> <span className="text-sm text-muted-foreground">{t.tagline}</span></span>
+                <span className="font-semibold tabular-nums">{formatAud(t.prices[t.headlineDays])}<span className="text-xs font-normal text-muted-foreground"> / {t.headlineDays} days</span></span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs text-muted-foreground">One-off payment per event, for the length you pick. Placements are labelled Sponsored. Prices in AUD, GST included.</p>
+        </section>
+      </div>
+    )
   }
 
   const blocked = !selected ? 'Choose an event before you review the campaign.' : null
