@@ -44,6 +44,7 @@ interface EventData {
   venueAddress?: string | null
   city?: string | null
   ticketUrl: string | null
+  sourceUrl?: string | null
   organiserUrl?: string | null
   source?: string | null
   communityKey?: string | null
@@ -66,7 +67,7 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
   const saved = isSaved(event.id, event.seriesKey)
   // "Get tickets" only when the event's own outbound link is a ticket link —
   // the same rule the event page applies (lib/listing-link). Everything else
-  // is "More info", so a free event never promises tickets.
+  // is "More info".
   const ctaLabel = eventOutbound(event)?.label ?? 'More info'
   // A sub-tag that repeats the category (or an earlier tag) would render as a
   // duplicated chip ("Community, Community"). Drop repeats before slicing.
