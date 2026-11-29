@@ -356,7 +356,7 @@ export function LocalBrowse({
         )}
 
         {mode === 'board' && ordered.length > 0 && (
-          <div className="mt-4 overflow-hidden rounded-3xl bg-card shadow-[var(--vp-shadow-md)]">
+          <div className="mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
             {ordered.map(([day, rows]) => {
               const open = !closed[day]
               const shown = more[day] ? rows : rows.slice(0, PREVIEW)
@@ -381,7 +381,7 @@ export function LocalBrowse({
         )}
 
         {mode === 'list' && (
-          <div className="mt-4 overflow-hidden rounded-3xl bg-card shadow-[var(--vp-shadow-md)]">
+          <div className="mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
             <BoardHeadings />
             {ordered.map(([day, rows]) => {
               const open = !closed[day]
