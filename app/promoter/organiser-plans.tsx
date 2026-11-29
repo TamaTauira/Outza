@@ -8,6 +8,7 @@ import { ORGANISER_PLANS, type PlanId } from '@/lib/sponsorship'
 import { formatAud } from '@/lib/tiers'
 import { PAYMENTS_COPY } from '@/lib/payments-mode'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 type Plan = (typeof ORGANISER_PLANS)[number] & { priceConfigured?: boolean }
 type Current = {
@@ -33,6 +34,8 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
   const [consent, setConsent] = useState(false)
   const [agreePromoterTerms, setAgreePromoterTerms] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const [confirmRefund, setConfirmRefund] = useState(false)
   const [email, setEmail] = useState('')
   const [note, setNote] = useState('')
   const [quotePlan, setQuotePlan] = useState<PlanId>('LOCAL_PRO')
@@ -87,8 +90,7 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
     } finally { setBusy(null) }
   }
 
-  const cancel = async () => {
-    if (!window.confirm('Stop the renewal? You keep the plan until the date already paid.')) return
+  const doCancel = async () => {
     setBusy('cancel')
     const res = await fetch('/api/promoter/subscription', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'cancel' }) })
     const data = await res.json().catch(() => ({}))
@@ -98,8 +100,7 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
     load().catch(() => {})
   }
 
-  const refundNow = async () => {
-    if (!window.confirm('Refund the latest plan charge and end the plan now?')) return
+  const doRefund = async () => {
     setBusy('refund')
     const res = await fetch('/api/promoter/subscription', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'refund', consent: true }) })
     const data = await res.json().catch(() => ({}))
@@ -173,8 +174,8 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
       )}
       {current && (
         <div className="mt-4 flex flex-wrap gap-3 text-sm">
-          {!current.cancelAtPeriodEnd && <button type="button" onClick={cancel} disabled={busy === 'cancel'} className="underline text-muted-foreground">Cancel renewal</button>}
-          {refund.eligible && <button type="button" onClick={refundNow} disabled={busy === 'refund'} className="underline text-muted-foreground">Refund this period</button>}
+          {!current.cancelAtPeriodEnd && <button type="button" onClick={() => setConfirmCancel(true)} disabled={busy === 'cancel'} className="underline text-muted-foreground">Cancel renewal</button>}
+          {refund.eligible && <button type="button" onClick={() => setConfirmRefund(true)} disabled={busy === 'refund'} className="underline text-muted-foreground">Refund this period</button>}
         </div>
       )}
       {refund.reason && <p className="mt-2 text-xs text-muted-foreground">{refund.reason}</p>}
@@ -189,6 +190,29 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
           ))}
         </ul>
       )}
+      <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop the renewal?</AlertDialogTitle>
+            <AlertDialogDescription>You keep the plan until the date already paid.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={doCancel}>Cancel renewal</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={confirmRefund} onOpenChange={setConfirmRefund}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Refund the latest plan charge and end the plan now?</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={doRefund}>Refund this period</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   )
 }
