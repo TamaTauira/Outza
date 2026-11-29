@@ -73,12 +73,17 @@ export async function consumeDigestLink(opts: {
   }
   try {
     await opts.apply(item, checked.payload.action)
-    await opts.store.markItemTokensUsed(item.id, new Date(now))
   } catch (err) {
     await opts.store.releaseItem(item.id)
     await opts.store.releaseToken(row.id)
     throw err
   }
+  // Best effort, after the decision has landed: the item is decided either
+  // way (a spent item rejects its links), so a failure here must not put
+  // the item back to OPEN and invite a second apply.
+  await opts.store.markItemTokensUsed(item.id, new Date(now)).catch((err) => {
+    console.error('[ops] digest decision applied but tokens could not be spent', item.id, err)
+  })
   return { status: 'applied', action: checked.payload.action, item }
 }
 
