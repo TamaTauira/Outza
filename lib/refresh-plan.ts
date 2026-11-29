@@ -13,8 +13,10 @@
  * listing-page fetches ignored the budget, and on a saturated cycle it held
  * the finalize invocation until the platform killed it at 300s, so
  * retirement, the image pass and cache invalidation never ran. On its own
- * nothing upstream can starve it, and its job cursor makes a stopped run
- * resumable the next hour. Price lookup is not one of these chunks. It runs at
+ * it no longer waits for finalize: on a slow cycle the two invocations
+ * overlap and share the job pool, which the import's statement timeouts
+ * and budget gates are there to survive, and its job cursor makes a
+ * stopped run resumable the next hour. Price lookup is not one of these chunks. It runs at
  * minute 31, after that budget, and still leaves 30 minutes idle so Neon
  * can suspend before the next hour.
  * Events are still refreshed at least once an hour.

@@ -300,13 +300,28 @@ export async function runLocalImport(): Promise<RefreshResult> {
   const run = await runWithSourceBudget('Local import', LOCAL_IMPORT_BUDGET_MS, () => importLocalFromBoard())
   if (run.error) {
     console.error(`[refresh] local import failed: ${run.error.message}`)
+    await noteLocalImportOutcome(`Local import: ${run.error.message}`)
     return { eventsAdded: 0, errors: [`Local import: ${run.error.message}`], sourcesRun: [] }
   }
   if (run.timedOut) {
     console.log('[refresh] local import hit its time budget; the rest resumes next run')
+    await noteLocalImportOutcome('Local import: time budget reached')
     return { eventsAdded: 0, errors: ['Local import: time budget reached'], sourcesRun: [] }
   }
   return { eventsAdded: 0, errors: [], sourcesRun: [] }
+}
+
+/**
+ * The finalize cycle log used to carry the import's failures in its error
+ * text. As its own chunk the import writes its own log row instead, so a
+ * failing or budget-stopped import stays visible in the durable record:
+ * the chunk heartbeat only proves the invocation returned, not that the
+ * import worked. A failed write here is logged, never a rejection.
+ */
+async function noteLocalImportOutcome(message: string) {
+  await prisma.refreshLog.create({
+    data: { status: 'local-import', endedAt: new Date(), eventsAdded: 0, errors: message },
+  }).catch((err) => console.error('[refresh] local import log write failed', (err as { message?: string })?.message))
 }
 
 export type TotalsWarmOutcome = { warmed: string[]; failed: string[]; skipped: string[] }

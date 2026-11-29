@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { sanitizeDbText, sanitizeDbUrl } from '@/lib/db-text'
 import { imageFromListingPage, imageWillExpire, usableSourceImage } from '@/lib/local-images'
-import { hasSourceBudget, remainingBudgetMs, yieldIfBudget } from '@/lib/source-budget'
+import { hasSourceBudget, remainingBudgetMs, sourceOverBudget, yieldIfBudget } from '@/lib/source-budget'
 import { withStatementTimeout } from '@/lib/db-guard'
 import { readJobCursor, writeJobCursor } from '@/lib/job-watermark'
 import { CITIES, cityDef } from '@/lib/cities'
@@ -81,7 +81,7 @@ const PICTURE_FETCH_MIN_BUDGET_MS = 15_000
 
 export async function importLocalFromBoard(): Promise<{ upserted: number; skipped: number; rowsRead: number }> {
   const started = new Date()
-  const cursor = await readJobCursor('localImport').catch(() => null)
+  const cursor = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => readJobCursor('localImport')).catch(() => null)
   const since = new Date(Date.now() - 86400000)
   const narrow = { id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, city: true, isFree: true, price: true, ticketUrl: true, organiserName: true, organiserUrl: true, source: true, latitude: true, longitude: true, imageUrl: true, updatedAt: true } as const
   const loaded = await withStatementTimeout(SCAN_STATEMENT_TIMEOUT_MS, (db) => db.event.findMany({
@@ -191,18 +191,24 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
   // The dedupe tail is gated on the budget like the loop above: linking
   // copies is resumable (unlinked groups stay unlinked for the next run),
   // so a run out of time skips it instead of holding the invocation.
+  let dedupeStopped = false
   if (yieldIfBudget('local import dedupe')) {
+    dedupeStopped = true
     console.log('[local-import] dedupe skipped: time budget reached')
   } else {
     await dedupeLocalListings().catch((e) => console.error('[local-import] dedupe failed', e?.message))
+    // The dedupe's own brake may have cut its linking short; if the budget
+    // is gone by the time it returns, count the run as stopped too, so the
+    // cursor below is held and the scan is retried next run.
+    if (sourceOverBudget()) dedupeStopped = true
   }
-  if (!stoppedEarly) {
+  if (!stoppedEarly && !dedupeStopped) {
     const cap = cursor ? 2000 : 20000
     const mark = loaded.length >= cap
       ? loaded.reduce((max, row) => (row.updatedAt > max ? row.updatedAt : max), loaded[0].updatedAt)
       : started
     if (loaded.length || !cursor) {
-      await writeJobCursor('localImport', loaded.length ? mark : started).catch((err) => console.error('[local-import] watermark write failed', (err as { message?: string })?.message))
+      await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => writeJobCursor('localImport', loaded.length ? mark : started)).catch((err) => console.error('[local-import] watermark write failed', (err as { message?: string })?.message))
     }
   }
   console.log('[local-import] rows read', loaded.length, 'described', kept.length, 'cursor', cursor?.toISOString() ?? 'full')

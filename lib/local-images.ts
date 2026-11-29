@@ -33,9 +33,10 @@ export async function imageFromListingPage(pageUrl: string): Promise<string | nu
       const res = await fetch(dataUrl, {
         headers: { Accept: 'application/json,text/plain;q=0.9', 'User-Agent': PAGE_UA },
         redirect: 'follow',
-        // Capped by the caller's source budget when there is one, so a
-        // budgeted run (the local import) is never held past its deadline
-        // by this fetch. Outside a budget this is the plain 12s timeout.
+        // Capped by the caller's source budget when there is one (as are
+        // the page and image checks in findImageForPage), so a budgeted
+        // run (the local import) is not held past its deadline by the
+        // picture fetches. Outside a budget this is the plain 12s timeout.
         signal: sourceFetchSignal(12_000),
       })
       if (res.ok) {
