@@ -63,3 +63,4 @@ test('a hung attempt times out and the retry can still succeed', async () => {
   assert.equal(ok, true)
   assert.equal(calls, 2)
 })
+
