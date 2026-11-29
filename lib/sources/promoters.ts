@@ -13,10 +13,32 @@ function offerList(raw: unknown): any[] {
   return Array.isArray(raw) ? raw : [raw]
 }
 
+/** The one calendar date a startDate string names: the date as written. */
+function frontierDate(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const prefix = value.slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(prefix) ? prefix : ''
+}
+
 /** Schema.org Offer / AggregateOffer on a Frontier date, when the page actually publishes one. */
 function frontierPrice(it: any) {
   if (it?.isAccessibleForFree === true) return readPrice(null, true)
-  const offers = [...offerList(it?.offers), ...offerList(it?.subEvent).flatMap((s) => offerList(s?.offers))]
+  // Sub-events pool into this date's price only when they belong to this
+  // date. A subEvent carrying another date's startDate is another show of
+  // the tour, and its offers are not this date's price.
+  const ownDate = frontierDate(it?.startDate)
+  const subOffers = offerList(it?.subEvent)
+    .filter((s) => {
+      if (!ownDate) return true
+      // A subEvent with NO startDate carries no date evidence and pools
+      // as before; one CARRYING a startDate that is unreadable (any
+      // non-string, or a string with no date prefix) or names another
+      // date does not speak for this date.
+      if (s?.startDate == null || s.startDate === '') return true
+      return frontierDate(s.startDate) === ownDate
+    })
+    .flatMap((s) => offerList(s?.offers))
+  const offers = [...offerList(it?.offers), ...subOffers]
   const perOffer = offers.map((o) => {
     const nums: number[] = []
     for (const k of ['lowPrice', 'highPrice', 'price', 'minPrice', 'maxPrice']) {
