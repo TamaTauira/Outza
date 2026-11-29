@@ -19,7 +19,8 @@ import { cn } from '@/lib/utils'
 import { CampaignBuilder } from './campaign-builder'
 import { LocalAdsTab } from './local-ads-tab'
 import { EditEventPanel } from './edit-event-panel'
-import { EventImageUpload, EventImagePreview } from './event-image-field'
+import { EventImageUpload, EventImagePreview, EventImageAttestation, IMAGE_RIGHTS_ERROR } from './event-image-field'
+import { isEventImageUpload } from '@/lib/image-rights'
 import { promoterCanEditEvent } from '@/lib/quality'
 import { AudienceCard } from './audience-card'
 import { IntelTab } from './intel-tab'
@@ -553,6 +554,13 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   const [imageUploading, setImageUploading] = useState(false)
   const [showAllClaims, setShowAllClaims] = useState(false)
   const [form, setForm] = useState(() => blankListing(homeCity || 'Sydney'))
+  // Rights attestation (the Local listings ask): the checkbox and the submit
+  // gate apply while the image field holds an upload — this session's, or any
+  // upload URL pasted into the field — never a pasted link.
+  const [imageRights, setImageRights] = useState(false)
+  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null)
+  const imageUrlNow = form.imageUrl.trim()
+  const uploadedImageAttached = !!imageUrlNow && (imageUrlNow === uploadedImageUrl || isEventImageUpload(imageUrlNow))
   const cityTouched = useRef(false)
   useEffect(() => { if (!cityTouched.current && homeCity) setForm((f) => ({ ...f, city: homeCity })); setClaimCity((c) => cityTouched.current ? c : homeCity || c) }, [homeCity])
   const searchSeq = useRef(0)
@@ -592,13 +600,16 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     if (form.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
     const timeError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
     if (timeError) { toast.error(timeError); return }
+    if (uploadedImageAttached && !imageRights) { toast.error(IMAGE_RIGHTS_ERROR); return }
     setCreating(true)
     try {
-      const res = await fetch('/api/promoter/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(form.isFree, form.price), subTags: form.subTag ? [form.subTag] : [], publish }) })
+      const res = await fetch('/api/promoter/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, imageRights, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(form.isFree, form.price), subTags: form.subTag ? [form.subTag] : [], publish }) })
       const d = await res.json().catch(() => ({}))
       if (res.ok) {
         toast.success(publish ? 'Published. It’s on the public board.' : 'Draft saved. It stays off the public board until you publish it.')
         setForm(blankListing(form.city))
+        setUploadedImageUrl(null)
+        setImageRights(false)
         reload()
       } else toast.error(d?.error ?? 'Could not create event')
     } finally { setCreating(false) }
@@ -751,9 +762,14 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
             <label className="block text-sm font-medium sm:col-span-2">Ticket link<input value={form.ticketUrl} onChange={set('ticketUrl')} placeholder="https://" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium sm:col-span-2">Image link<input value={form.imageUrl} onChange={set('imageUrl')} placeholder="https:// — optional" className={`${field} mt-1 font-normal`} /></label>
             <div className="sm:col-span-2 -mt-1 flex items-center gap-3">
-              <EventImageUpload onUploaded={(url) => setForm((f) => ({ ...f, imageUrl: url }))} onBusyChange={setImageUploading} disabled={creating} />
+              <EventImageUpload onUploaded={(url) => { setForm((f) => ({ ...f, imageUrl: url })); setUploadedImageUrl(url); setImageRights(false) }} onBusyChange={setImageUploading} disabled={creating} />
               <EventImagePreview url={form.imageUrl} />
             </div>
+            {uploadedImageAttached && (
+              <div className="sm:col-span-2 -mt-1">
+                <EventImageAttestation checked={imageRights} onChange={setImageRights} />
+              </div>
+            )}
             <label className="block text-sm font-medium sm:col-span-2">Description<textarea value={form.description} onChange={set('description')} placeholder="What happens, in your own words" rows={3} className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm font-normal" /></label>
             <details className="sm:col-span-2 rounded-md border border-border px-3 py-2">
               <summary className="cursor-pointer text-sm font-medium">Visitor details (optional) — shown on your event page</summary>

@@ -39,7 +39,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     await prisma.event.update({ where: { id }, data: { hidden: false, organiserEditedAt: new Date() } })
     return NextResponse.json({ ok: true, hidden: false })
   }
-  const parsed = parsePromoterListing({ ...b, city: b.city ?? ev.city })
+  const parsed = parsePromoterListing({ ...b, city: b.city ?? ev.city }, new Date(), { currentImageUrl: ev.imageUrl })
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 })
   const listing = parsed.listing
   const place = await resolveListingPlace({ venueAddress: listing.venueAddress, venueName: listing.venueName, city: listing.city })

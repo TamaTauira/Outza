@@ -8,6 +8,7 @@ import { readPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { bestSourceUrl } from '@/lib/images/source-url-client'
 import { fakePublicUrl } from '@/lib/listing-moderation'
+import { imageRightsGate } from '@/lib/image-rights'
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const TIME = /^\d{2}:\d{2}$/
@@ -63,7 +64,7 @@ function httpsUrl(v: unknown, label: string): { url: string | null } | { error: 
   }
 }
 
-export function parsePromoterListing(b: Record<string, unknown>, now = new Date()): ParseResult {
+export function parsePromoterListing(b: Record<string, unknown>, now = new Date(), opts: { currentImageUrl?: string | null } = {}): ParseResult {
   const title = String(b.title ?? '').trim().replace(/\s+/g, ' ')
   if (!title) return { ok: false, error: 'Title is required' }
   if (title.length > 180) return { ok: false, error: 'Title must be 180 characters or fewer' }
@@ -114,6 +115,10 @@ export function parsePromoterListing(b: Record<string, unknown>, now = new Date(
     if (image.url && fakePublicUrl(image.url)) return { ok: false, error: 'Image link needs a real picture' }
     imageUrl = image.url ? bestSourceUrl(image.url) : null
   }
+  // Rights attestation for a newly attached upload — the rule Local listings
+  // enforce in parseCommunity, mirrored for the promoter upload pipeline.
+  const rightsError = imageRightsGate({ imageUrl, imageRights: b.imageRights, currentImageUrl: opts.currentImageUrl ?? null })
+  if (rightsError) return { ok: false, error: rightsError }
   let capacity: number | null = null
   const capRaw = b.capacity
   if (capRaw !== undefined && capRaw !== null && String(capRaw).trim() !== '') {
