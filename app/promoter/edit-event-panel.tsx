@@ -8,7 +8,8 @@ import { boardDisplayName, CITIES } from '@/lib/cities'
 import { auToIso, isoToAu } from '@/lib/au-date'
 import { applyListingField, finishTimeError, formatTimeText, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
 import { TimeField } from './time-field'
-import { EventImageUpload, EventImagePreview } from './event-image-field'
+import { EventImageUpload, EventImagePreview, EventImageAttestation, IMAGE_RIGHTS_ERROR } from './event-image-field'
+import { isEventImageUpload } from '@/lib/image-rights'
 
 export type EditableEvent = {
   id: string; title: string; date: string; endDate?: string | null; venueName: string; city?: string
@@ -31,6 +32,14 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
   })
   const [busy, setBusy] = useState(false)
   const [imageUploading, setImageUploading] = useState(false)
+  // Rights attestation (the Local listings ask): the checkbox and the submit
+  // gate apply while the image field holds an upload the listing doesn't
+  // already have — this session's, or any upload URL pasted into the field —
+  // never a pasted link, and never the image already stored on the event.
+  const [imageRights, setImageRights] = useState(false)
+  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null)
+  const imageUrlNow = f.imageUrl.trim()
+  const uploadedImageAttached = !!imageUrlNow && imageUrlNow !== (event.imageUrl ?? '') && (imageUrlNow === uploadedImageUrl || isEventImageUpload(imageUrlNow))
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const value = e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value
     setF((cur) => applyListingField(cur, k, value))
@@ -48,9 +57,10 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
     if (f.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
     const timeError = finishTimeError({ startDate: f.date, endDate: f.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
     if (timeError) { toast.error(timeError); return }
+    if (uploadedImageAttached && !imageRights) { toast.error(IMAGE_RIGHTS_ERROR); return }
     setBusy(true)
     try {
-      const res = await fetch(`/api/promoter/events/${event.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...f, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(f.isFree, f.price), subTags: f.subTag ? [f.subTag] : [] }) })
+      const res = await fetch(`/api/promoter/events/${event.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...f, imageRights, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(f.isFree, f.price), subTags: f.subTag ? [f.subTag] : [] }) })
       const d = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(d?.error ?? 'Could not save changes')
       toast.success('Listing updated'); onSaved()
@@ -87,9 +97,14 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
       <input value={f.ticketUrl} onChange={set('ticketUrl')} placeholder="Ticket link (https://...)" aria-label="Ticket link" className={`${field} sm:col-span-2`} />
       <input value={f.imageUrl} onChange={set('imageUrl')} placeholder="Paste an image link" aria-label="Image link" className={`${field} sm:col-span-2`} />
       <div className="sm:col-span-2 -mt-1 flex items-center gap-3">
-        <EventImageUpload onUploaded={(url) => setF((cur) => ({ ...cur, imageUrl: url }))} onBusyChange={setImageUploading} disabled={busy} />
+        <EventImageUpload onUploaded={(url) => { setF((cur) => ({ ...cur, imageUrl: url })); setUploadedImageUrl(url); setImageRights(false) }} onBusyChange={setImageUploading} disabled={busy} />
         <EventImagePreview url={f.imageUrl} />
       </div>
+      {uploadedImageAttached && (
+        <div className="sm:col-span-2 -mt-1">
+          <EventImageAttestation checked={imageRights} onChange={setImageRights} />
+        </div>
+      )}
       <textarea value={f.description} onChange={set('description')} placeholder="Description" aria-label="Description" rows={3} className={`${area} sm:col-span-2`} />
       <input value={f.organiserName} onChange={set('organiserName')} placeholder="Organiser name" aria-label="Organiser name" className={field} />
       <input value={f.organiserUrl} onChange={set('organiserUrl')} placeholder="Organiser website (https://...)" aria-label="Organiser website" className={field} />

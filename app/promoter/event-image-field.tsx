@@ -53,3 +53,21 @@ export function EventImagePreview({ url }: { url: string }) {
   if (!url || failed) return null
   return <img src={url} alt="Event image preview" onError={() => setFailed(true)} className="h-9 w-14 rounded border border-border object-cover" />
 }
+
+/** Submit error when an uploaded image has no rights attestation — Local's exact words. */
+export const IMAGE_RIGHTS_ERROR = 'Confirm you can publish this photo, or remove it.'
+
+/**
+ * The rights ask for an uploaded event image — the same attestation Local listings make.
+ * The parent forms show it only while the form's image is the one uploaded in this session
+ * and block submit until it is ticked. Like Local, it is a submit-time gate only: the
+ * answer is not sent with the listing and not stored.
+ */
+export function EventImageAttestation({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      I took this photo or I have permission to publish it.
+    </label>
+  )
+}
