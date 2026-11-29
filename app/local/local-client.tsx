@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 import { ChevronDown, ShieldCheck, Trash2 } from 'lucide-react'
 import { Navbar } from '@/components/navbar'
 import { type LocalMapPin } from '@/components/local-neighbourhood-map'
-import { LocalBrowse, type LocalItem } from './local-browse'
+import { LocalBrowse, localItemVenue, type LocalItem } from './local-browse'
 import { useSaved } from '@/lib/saved'
 import { CITY_NAMES, DEFAULT_CITY, cityDef } from '@/lib/cities'
 import { readCity, writeCity } from '@/lib/city-pref'
@@ -219,7 +219,8 @@ export function LocalClient() {
     endDate: null,
     time: ev.time,
     endTime: ev.endTime ?? null,
-    venueName: ev.suburb || ev.title,
+    venueName: localItemVenue(ev).venueName,
+    venueAddress: localItemVenue(ev).venueAddress,
     suburb: ev.suburb,
     category: sectionByKey(ev.section)?.boardCategory ?? 'Community',
     subTags: [],

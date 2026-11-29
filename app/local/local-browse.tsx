@@ -46,6 +46,12 @@ export type LocalItem = {
   lng?: number | null
   blurb?: string | null
   imageUrl?: string | null
+  /** Street address for a Local listing, as stored (from the feed). */
+  address?: string | null
+  /** Venue name for a community event, already redacted for public view. */
+  venueName?: string | null
+  /** Venue address for a community event, already redacted. */
+  venueAddress?: string | null
 }
 
 const PREVIEW = 4
@@ -451,8 +457,22 @@ function CategoryButton({ tile, on, onPick }: { tile: LocalTile; on: boolean; on
   )
 }
 
+/**
+ * The place a row should name for this item. Imported Local listings store
+ * the city name as their suburb and the real place as the address, so naming
+ * the suburb renders as "TBA" on the row; the detail page shows the address.
+ * Community events name their venue instead. Mirrors localToBoard in
+ * lib/local-shared. Used by the row, the itinerary add and the save snapshot
+ * so all three agree.
+ */
+export function localItemVenue(ev: LocalItem): { venueName: string; venueAddress: string | null } {
+  if (ev.kind === 'community') return { venueName: ev.venueName || ev.suburb || ev.title, venueAddress: ev.venueAddress ?? null }
+  return { venueName: ev.address || ev.suburb || ev.title, venueAddress: ev.address ?? null }
+}
+
 function toBoardEvent(ev: LocalItem): BoardEvent {
   const label = sectionByKey(ev.section)?.short ?? 'Local'
+  const place = localItemVenue(ev)
   return {
     id: ev.id,
     title: ev.title,
@@ -461,7 +481,8 @@ function toBoardEvent(ev: LocalItem): BoardEvent {
     endDate: null,
     time: ev.time,
     endTime: ev.endTime ?? null,
-    venueName: ev.suburb || ev.title,
+    venueName: place.venueName,
+    venueAddress: place.venueAddress,
     suburb: null,
     category: sectionByKey(ev.section)?.boardCategory ?? 'Community',
     subTags: [label],
@@ -521,7 +542,8 @@ function LocalPlus({ ev }: { ev: LocalItem }) {
         title: ev.title,
         date: ev.date,
         time: ev.time,
-        venueName: ev.suburb || ev.title,
+        venueName: localItemVenue(ev).venueName,
+        venueAddress: localItemVenue(ev).venueAddress,
         suburb: ev.suburb,
         city: ev.city,
         href: ev.href || '/local',
