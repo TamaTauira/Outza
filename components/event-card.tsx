@@ -9,6 +9,8 @@ import { eventPictureFrom } from '@/lib/images/display-spec'
 import { cn } from '@/lib/utils'
 import { CATEGORIES } from '@/lib/categories'
 import { ItineraryButton } from '@/components/itinerary-button'
+import { SaveButton } from '@/components/save-button'
+import { eventOutbound } from '@/lib/listing-link'
 import { eventPath } from '@/lib/seo'
 import { formatPrice } from '@/lib/board'
 import { displayTitle } from '@/lib/display-public'
@@ -42,6 +44,7 @@ interface EventData {
   venueAddress?: string | null
   city?: string | null
   ticketUrl: string | null
+  sourceUrl?: string | null
   organiserUrl?: string | null
   source?: string | null
   communityKey?: string | null
@@ -60,6 +63,19 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
   const price = formatPrice(event.isFree, event.price, event.priceMin, event.priceMax)
   const suburb = displaySuburb(event.suburb, event.venueAddress, event.city)
   const title = displayTitle(event.title)
+  const { isSaved, toggle } = useSaved()
+  const saved = isSaved(event.id, event.seriesKey)
+  // "Get tickets" only when the event's own outbound link is a ticket link —
+  // the same rule the event page applies (lib/listing-link). Everything else
+  // is "More info".
+  const ctaLabel = eventOutbound(event)?.label ?? 'More info'
+  // A sub-tag that repeats the category (or an earlier tag) would render as a
+  // duplicated chip ("Community, Community"). Drop repeats before slicing.
+  const tags = (event.subTags ?? []).filter((tag, i, all) => {
+    const key = tag.trim().toLowerCase()
+    if (!key || key === event.category.trim().toLowerCase()) return false
+    return all.findIndex((t) => t.trim().toLowerCase() === key) === i
+  }).slice(0, 2)
 
   return (
     <motion.div
@@ -98,7 +114,10 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
               </div>
             )}
 
-            <ItineraryButton event={event} compact className="absolute z-10 bottom-3 left-3" />
+            <div className="absolute z-10 bottom-3 left-3 flex items-center gap-2">
+              <ItineraryButton event={event} compact />
+              <SaveButton tone="media" saved={saved} onClick={() => toggle(guideToBoard(event, listingQuery))} label={saved ? 'Remove from saved' : 'Save event'} className="h-9 w-9" />
+            </div>
 
             {/* LGBTI badge */}
             {event.isLGBTI && (
@@ -118,7 +137,7 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
               >
                 {event.category}
               </span>
-              {(event.subTags ?? []).slice(0, 2).map((tag: string) => (
+              {tags.map((tag: string) => (
                 <span key={tag} className="px-2 py-0.5 rounded-md text-xs font-medium bg-muted text-muted-foreground">
                   {tag}
                 </span>
@@ -154,7 +173,7 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
                 </span>
               </span>
               <span className="flex items-center gap-1 text-xs font-semibold text-primary transition-all group-hover:gap-2">
-                Get tickets <ExternalLink className="w-3 h-3" />
+                {ctaLabel} <ExternalLink className="w-3 h-3" />
               </span>
             </div>
           </div>

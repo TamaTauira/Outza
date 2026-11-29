@@ -29,7 +29,7 @@ const RELATED_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
   venueName: true, venueAddress: true, suburb: true, city: true, isOnline: true,
   category: true, subTags: true, isLGBTI: true, isFree: true,
-  price: true, priceMin: true, priceMax: true, imageUrl: true, ...eventPictureSelect, ticketUrl: true, source: true,
+  price: true, priceMin: true, priceMax: true, imageUrl: true, ...eventPictureSelect, ticketUrl: true, sourceUrl: true, organiserUrl: true, source: true,
   latitude: true, longitude: true, seriesKey: true,
   communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true,
   imageAsset: { select: imageAssetSelect },
