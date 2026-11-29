@@ -13,6 +13,7 @@ export async function POST(req: Request) {
   const b = await req.json().catch(() => ({}))
   const current = String(b.current ?? '')
   const next = String(b.next ?? '')
+  if (typeof b.confirm === 'string' && b.confirm !== next) return NextResponse.json({ error: 'New passwords don’t match' }, { status: 400 })
   const weak = passwordError(next)
   if (weak) return NextResponse.json({ error: weak }, { status: 400 })
   const user = await prisma.user.findUnique({ where: { id: me.id }, select: { password: true } })

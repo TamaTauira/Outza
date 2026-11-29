@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 const SELECT = {
   id: true, name: true, email: true, image: true, role: true, orgName: true, bio: true, website: true, homeCity: true,
   preferredCategories: true, preferredCities: true, emailOptIn: true, emailFrequency: true, emailActivityPersonalisation: true, lastDigestAt: true,
-  reminderOptIn: true, lastWatchDigestAt: true,
+  reminderOptIn: true, lastWatchDigestAt: true, venueMonthlyOptOut: true,
   birthYear: true, homePostcode: true, vibeProfile: true,
 } as const
 
@@ -54,9 +54,11 @@ export async function PATCH(req: Request) {
   if (typeof b.emailOptIn === 'boolean') data.emailOptIn = b.emailOptIn
   if (typeof b.emailActivityPersonalisation === 'boolean') data.emailActivityPersonalisation = b.emailActivityPersonalisation
   if (typeof b.reminderOptIn === 'boolean') data.reminderOptIn = b.reminderOptIn
+  if (typeof b.venueMonthlyOptOut === 'boolean') data.venueMonthlyOptOut = b.venueMonthlyOptOut
   if (isQaAccountEmail(me.email)) {
     data.emailOptIn = false
     data.reminderOptIn = false
+    data.venueMonthlyOptOut = true
   }
   if (['daily', 'weekly', 'monthly'].includes(b.emailFrequency)) data.emailFrequency = b.emailFrequency
   if (typeof b.role === 'string' && b.role !== me.role && me.role === 'PARTNER') {
