@@ -772,6 +772,8 @@ test('the suburbs fill fetches its set in one statement, with the walk’s where
   const region = src.slice(start, src.indexOf('const cachedSuburbs', start))
   assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout\(8_000/, 'the suburbs set is fetched in one statement at the render budget')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the suburbs fill no longer walks its set in chunks')
+  assert.match(region, /boardCitiesFor\(city\.name\)/, 'the one fetch reads the board’s member cities, as the walk did')
+  assert.match(region, /suburb: \{ not: null \}/, 'the one fetch keeps the walk’s suburb filter')
   assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')
   assert.match(region, /orderBy: \[\{ date: 'asc' \}, \{ time: 'asc' \}, \{ id: 'asc' \}\]/, 'the one fetch keeps the scan’s (date, time, id) order')
 })
