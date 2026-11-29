@@ -154,6 +154,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
     })
   }
   const doBuyPro = async () => {
+    if (proBusy) return
     setProBusy(true)
     try {
       const res = await fetch('/api/promotions/checkout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plan: 'PRO', agreePromoterTerms: true }) })
@@ -258,6 +259,7 @@ function EndCampaignButton({ eventId, label, test, onEnded }: { eventId: string;
   const [confirmOpen, setConfirmOpen] = useState(false)
   const parts = endCampaignConfirmParts(label, test)
   const end = async () => {
+    if (busy) return
     setBusy(true)
     try {
       const res = await fetch('/api/promoter/promotions/end', {
@@ -754,9 +756,14 @@ function Billing({ events, passes, ads, account, onPro, proBusy, cardsLive, onEn
   }, [events, passes, ads])
   const statusLabel = (r: (typeof rows)[number]) => (r.status === 'CANCELLED' ? 'Cancelled' : r.endsAt && new Date(r.endsAt) > new Date() ? 'Active' : 'Completed')
   const [confirmEndPro, setConfirmEndPro] = useState(false)
+  const [endProBusy, setEndProBusy] = useState(false)
   const doEndPro = async () => {
-    const res = await fetch('/api/promoter/pro/cancel', { method: 'POST' })
-    if (res.ok) { toast.success('Pro ended'); onEnded() } else toast.error('Could not end Pro')
+    if (endProBusy) return
+    setEndProBusy(true)
+    try {
+      const res = await fetch('/api/promoter/pro/cancel', { method: 'POST' })
+      if (res.ok) { toast.success('Pro ended'); onEnded() } else toast.error('Could not end Pro')
+    } finally { setEndProBusy(false) }
   }
 
   return (
