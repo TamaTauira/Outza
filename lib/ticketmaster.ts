@@ -199,6 +199,11 @@ async function saveTmEvents(events: any[], city: CityDef): Promise<number> {
       const lng = parseFloat(venue?.location?.longitude ?? '')
       const hasPin = Number.isFinite(lat) && Number.isFinite(lng) && !!(lat || lng)
       const stateBits = [venue?.state?.name, venue?.state?.stateCode, venue?.address?.line1, venueCity].filter(Boolean).join(' ')
+      // The query asks for AU events, but the AU market can still surface a
+      // foreign venue (a trans-Tasman tour date). A venue Ticketmaster
+      // itself places outside Australia is never filed under an AU city.
+      const venueCountry = venue?.country?.countryCode
+      if (venueCountry && String(venueCountry).toUpperCase() !== 'AU') continue
       let filed = city
       if (hasPin && coordsInTasmania(lat, lng)) filed = CITIES.find((c) => c.name === 'Hobart') ?? city
       else if (addressInOtherState(stateBits, city)) continue

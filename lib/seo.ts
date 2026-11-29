@@ -217,6 +217,18 @@ export function namesAnotherTown(cityName: string, parts: { venueName?: string |
   return re.test(text)
 }
 
+/**
+ * The state an address finally states, as its trailing "STATE postcode"
+ * token. A street or suburb name that merely contains a state word
+ * (Victoria Road, Victoria Park) cannot fake this, which is why callers
+ * checking a free-form address pass the tail — not the whole string —
+ * to addressInOtherState, whose first match would otherwise win.
+ */
+export function addressStateTail(address: string | null | undefined): string | null {
+  const matches = [...(address ?? '').matchAll(/\b(NSW|VIC|QLD|WA|SA|TAS|ACT|NT|New South Wales|Victoria|Queensland|Western Australia|South Australia|Tasmania|Northern Territory|Australian Capital Territory)\s*,?\s+\d{4}\b/gi)]
+  return matches.length ? matches[matches.length - 1][0] : null
+}
+
 /** True when an address clearly names a different state (mis-filed listing). */
 export function addressInOtherState(address: string | null | undefined, city: CityDef): boolean {
   if (textMarksAct(address)) {

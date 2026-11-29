@@ -21,7 +21,8 @@ import { moshtixListingDescription, preferDescription } from '@/lib/description-
 import { moneyNumber, priceFromAmounts, priceFromTicketClasses, readPrice, type PriceRead } from '@/lib/price'
 import { siteUrl } from '@/lib/site-url'
 import { oztixGenreLabels } from '@/lib/oztix-labels'
-import { cityForIngest, cityFromPlace } from '@/lib/venue-city'
+import { cityForIngest, cityFromPlace, placeLooksForeign } from '@/lib/venue-city'
+import { addressInOtherState } from '@/lib/seo'
 
 const UA = () => `VibePeepEventsBot/1.0 (+${siteUrl()})`
 
@@ -225,15 +226,17 @@ export async function fetchMoshtixEvents(): Promise<{ saved: number; continuatio
           if (e?.status && e.status !== 'LIVE') continue
           const v = e?.venue ?? {}
           const a = v.address ?? {}
-          const city = cityFromPlace({
-            name: v.name,
-            address: a.line1,
-            locality: a.locality,
-            region: a.region,
-            postcode: a.postCode,
-            lat: v.location?.latitude,
-            lng: v.location?.longitude,
-          })
+          const city = placeLooksForeign({ address: a.line1, locality: a.locality, region: a.region })
+            ? null
+            : cityFromPlace({
+                name: v.name,
+                address: a.line1,
+                locality: a.locality,
+                region: a.region,
+                postcode: a.postCode,
+                lat: v.location?.latitude,
+                lng: v.location?.longitude,
+              })
           const sd = e?.startDate ? new Date(e.startDate) : null
           if (!city || !sd || isNaN(sd.getTime())) continue
           const ed = e?.endDate ? new Date(e.endDate) : null
@@ -361,7 +364,28 @@ async function fetchOztixSpan(city: CityDef, a: number, b: number, seen: Set<str
       const v = e.Venue ?? {}
       const pinLat = Number(e._geoloc?.lat)
       const pinLng = Number(e._geoloc?.lng)
-      const filed = Number.isFinite(pinLat) && Number.isFinite(pinLng) ? cityForIngest(pinLat, pinLng) : city
+      const hasPin = Number.isFinite(pinLat) && Number.isFinite(pinLng)
+      let filed: CityDef | null = hasPin ? cityForIngest(pinLat, pinLng) : city
+      if (!hasPin) {
+        // No pin: the queried city is only a guess. The venue's own stated
+        // place beats it — resolved when the catalogue can place it, and
+        // refused when the venue is positively elsewhere. The state veto
+        // reads the feed's own State field, never the locality, so a
+        // suburb like Victoria Park cannot fake another state.
+        if (placeLooksForeign({ address: v.Address, locality: v.Locality, region: v.State })) {
+          filed = null
+        } else {
+          const resolved = cityFromPlace({
+            name: v.Name,
+            address: v.Address,
+            locality: v.Locality,
+            region: v.State,
+            postcode: v.Postcode,
+          })
+          if (resolved) filed = resolved
+          else if (v.State && addressInOtherState([v.State, v.Postcode].filter(Boolean).join(' '), city)) filed = null
+        }
+      }
       if (!filed) continue
       const tz = v.Timezone || filed.tz
       const s = toSydneyParts(new Date(e.DateStartUnix * 1000), tz)
@@ -550,15 +574,21 @@ export async function fetchTicketekEvents(): Promise<{ saved: number; more: bool
       const lat = Number(field(r, 'latitude', 'lat', 'venuelatitude')), lng = Number(field(r, 'longitude', 'lng', 'lon', 'venuelongitude'))
       const hasGeo = Number.isFinite(lat) && Number.isFinite(lng) && !!(lat || lng)
       const venueName = field(r, 'venuename', 'venue', 'location')
-      const city = cityFromPlace({
-        name: venueName,
+      const city = placeLooksForeign({
         address: field(r, 'venueaddress', 'address', 'streetaddress'),
         locality: field(r, 'city', 'venuecity', 'locality'),
         region: field(r, 'state', 'venuestate', 'region'),
-        postcode: field(r, 'postcode', 'postalcode', 'venuepostcode', 'zip'),
-        lat: hasGeo ? lat : null,
-        lng: hasGeo ? lng : null,
       })
+        ? null
+        : cityFromPlace({
+            name: venueName,
+            address: field(r, 'venueaddress', 'address', 'streetaddress'),
+            locality: field(r, 'city', 'venuecity', 'locality'),
+            region: field(r, 'state', 'venuestate', 'region'),
+            postcode: field(r, 'postcode', 'postalcode', 'venuepostcode', 'zip'),
+            lat: hasGeo ? lat : null,
+            lng: hasGeo ? lng : null,
+          })
       const name = field(r, 'name', 'title', 'eventname', 'showname')
       if (!city || !name) continue
       const s = localParts(field(r, 'startdate', 'eventdate', 'startdatetime', 'datetime', 'performancedate', 'launchdate', 'date'), city.tz)
