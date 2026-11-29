@@ -97,7 +97,12 @@ function LegendSwatch({ row, small = false }: { row: LegendRow; small?: boolean 
   return (
     <span
       className={`se-marker shrink-0${row.ring === 'gold' ? ' se-marker-gold' : ''}${row.ring === 'bronze' ? ' se-marker-bronze' : ''}`}
-      style={{ width: size, height: size, backgroundColor: row.color, ...(row.ring === 'gold' ? { borderColor: '#F5B700', fontSize: Math.round(size * 0.62) } : null) }}
+      // The bronze entry replicates markerIcon exactly: markerIcon paints
+      // every non-GOLD ring inline as #fff, which overrides the bronze
+      // border colour in .se-marker-bronze — on the real pin that class
+      // contributes only its 3px width and 14px letter, so the swatch
+      // must show the same white ring rather than a bronze one.
+      style={{ width: size, height: size, backgroundColor: row.color, ...(row.ring === 'gold' ? { borderColor: '#F5B700', fontSize: Math.round(size * 0.71) } : null), ...(row.ring === 'bronze' ? { borderColor: '#fff' } : null) }}
       aria-hidden="true"
     >
       {row.letter}
@@ -513,10 +518,13 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   // marker effect does not trim before its lookup, so a padded name falls
   // back to brand orange there and must here), its letter is the stored
   // name's first character trimmed and upper-cased (as markerIcon does),
-  // a GOLD pin is the gold star, a BRONZE pin carries the bronze ring, and
-  // a pin whose event has no category is the '?' pin markerIcon falls back
-  // to. The tier rows use the tier names the pin's own popup badge prints
-  // (popupHtml renders the tier verbatim). Categories are listed in
+  // a GOLD pin is the gold star, a BRONZE pin is told apart by its wider
+  // ring and larger letter (see LegendSwatch), and a pin whose event has
+  // no category is the '?' pin markerIcon falls back to. Category rows
+  // are built only from pins that render in the plain style — a category
+  // drawn only as BRONZE pins gets no plain row, because no such pin
+  // exists on the map. The tier rows use the tier names the pin's own
+  // popup badge prints (popupHtml renders the tier verbatim). Categories are listed in
   // catalogue order, then any others in first-seen order; tier rows and
   // the no-category row follow. Cluster badges get no row: the badge
   // prints its own count, so there is nothing to translate, and a sample
@@ -533,8 +541,12 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       const raw = String(e?.category ?? '')
       const color = CATEGORIES.find((c) => c.name === raw)?.color ?? '#FF7A35'
       const letter = raw.trim().charAt(0).toUpperCase() || '?'
-      if (tier === 'BRONZE' && !bronze) {
-        bronze = { key: 'tier-bronze', name: 'BRONZE', color, letter, ring: 'bronze', size: 18 }
+      if (tier === 'BRONZE') {
+        // A BRONZE pin never renders in the plain style, so it is
+        // represented by the BRONZE row alone: it must not also mint a
+        // plain category (or no-category) row for a pin that is not drawn.
+        if (!bronze) bronze = { key: 'tier-bronze', name: 'BRONZE', color, letter, ring: 'bronze', size: 18 }
+        return
       }
       if (!raw.trim()) { uncategorised = true; return }
       if (byCategory.has(raw)) return
@@ -550,7 +562,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       ...CATEGORIES.filter((c) => byCategory.has(c.name)).map((c) => byCategory.get(c.name) as LegendRow),
       ...[...byCategory.values()].filter((entry) => !CATEGORIES.some((c) => c.name === entry.key)),
     ]
-    if (gold) rows.push({ key: 'tier-gold', name: 'GOLD', color: '#F5B700', letter: '★', ring: 'gold', size: 24 })
+    if (gold) rows.push({ key: 'tier-gold', name: 'GOLD', color: '#F5B700', letter: '★', ring: 'gold', size: 28 })
     if (bronze) rows.push(bronze)
     if (uncategorised) rows.push({ key: 'no-category', name: 'No category', color: '#FF7A35', letter: '?', ring: null, size: 18 })
     return rows
