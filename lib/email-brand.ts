@@ -464,7 +464,8 @@ function footerLink(href: string, label: string): string {
 
 function socialRow(): string {
   const cells = SITE_SOCIAL.map((item) => {
-    const src = emailAssetUrl(`/email-icons/${item.id}.png`)
+    // @3x assets (108px) behind the pinned 36px display size, so the discs stay crisp in retina inboxes.
+    const src = emailAssetUrl(`/email-icons/${item.id}@3x.png`)
     return `<td style="padding:0 5px;"><a href="${emailEscape(item.href)}" style="text-decoration:none;"><img src="${emailEscape(src)}" alt="${emailEscape(item.label)}" width="36" height="36" style="display:block;width:36px;height:36px;border:0;outline:none;text-decoration:none;"/></a></td>`
   }).join('')
   return `<table ${T} align="center" style="margin:20px auto 0;"><tr>${cells}</tr></table>`

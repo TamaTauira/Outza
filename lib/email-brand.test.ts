@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { EMAIL_BUTTON, emailButton, emailDocument, emailMetaLine } from './email-brand'
 
@@ -90,4 +91,16 @@ test('without a meta band, the header image and its cell round all four corners'
   assert.match(html, /email-headers\/account\.png"[^>]*border-radius:12px;/)
   assert.match(html, /class="hdr"[^>]*border-radius:12px;/)
   assert.doesNotMatch(html, /class="band px"/)
+})
+
+test('the footer social row uses the @3x icons at the pinned 36px size', () => {
+  const html = emailDocument({ title: 'Your account', rows: '', banner: 'account' })
+  for (const id of ['instagram', 'tiktok', 'threads', 'youtube', 'x', 'facebook', 'linkedin']) {
+    assert.match(html, new RegExp(`/email-icons/${id}@3x\\.png" alt="[^"]*" width="36" height="36"`))
+    assert.doesNotMatch(html, new RegExp(`/email-icons/${id}\\.png`))
+    assert.ok(
+      existsSync(new URL(`../public/email-icons/${id}@3x.png`, import.meta.url)),
+      `public/email-icons/${id}@3x.png must exist`,
+    )
+  }
 })
