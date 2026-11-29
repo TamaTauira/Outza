@@ -41,11 +41,12 @@ test('a profane title waits for review and a near-miss artist name does not (E2E
   assert.equal(listingModeration('FKJ — Live', 'French Kiwi Juice on tour with a full band and strings.').moderationStatus, 'approved')
 })
 
-test('residents-only listings and trade forms stay off the public board (E2E-12)', () => {
+test('residents-only listings and trade forms are held for review, off the board but reversible (E2E-12)', () => {
+  assert.equal(listingModeration('Rooftop Cinema Night', 'Residents only. Bring your fob for lift access to level 12.').moderationStatus, 'review')
   assert.equal(listingModeration('Rooftop Cinema Night', 'Residents only. Bring your fob for lift access to level 12.').hidden, true)
-  assert.equal(listingModeration('Vendor Registration — Summer Markets', 'Apply for a stall at the summer markets series.').hidden, true)
-  assert.equal(listingModeration('Stallholder Application Form', 'Applications close Friday for the December market.').hidden, true)
-  assert.equal(listingModeration('Private Party Bookings', 'Book the whole venue for your private party night.').hidden, true)
+  assert.equal(listingModeration('Vendor Registration — Summer Markets', 'Apply for a stall at the summer markets series.').moderationStatus, 'review')
+  assert.equal(listingModeration('Stallholder Application Form', 'Applications close Friday for the December market.').moderationStatus, 'review')
+  assert.equal(listingModeration('Private Party Bookings', 'Book the whole venue for your private party night.').moderationStatus, 'review')
   assert.equal(listingModeration('Riverside Christmas Market', 'Stallholder applications are open for our December market weekend.').hidden, false)
 })
 
