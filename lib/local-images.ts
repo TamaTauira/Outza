@@ -1,6 +1,7 @@
 import { findImageForPage } from '@/lib/images/discover'
 import { bestSourceUrl } from '@/lib/images/source-url'
 import { humanitixListingsFromJson } from '@/lib/humanitix-refresh'
+import { sourceFetchSignal } from '@/lib/source-budget'
 
 const STOCK = /picsum\.photos|placehold\.co|via\.placeholder\.com|source\.unsplash\.com|\/placeholders\//i
 const PRESIGNED = /X-Amz-Signature|X-Amz-Algorithm|X-Amz-Credential/i
@@ -32,7 +33,10 @@ export async function imageFromListingPage(pageUrl: string): Promise<string | nu
       const res = await fetch(dataUrl, {
         headers: { Accept: 'application/json,text/plain;q=0.9', 'User-Agent': PAGE_UA },
         redirect: 'follow',
-        signal: AbortSignal.timeout(12_000),
+        // Capped by the caller's source budget when there is one, so a
+        // budgeted run (the local import) is never held past its deadline
+        // by this fetch. Outside a budget this is the plain 12s timeout.
+        signal: sourceFetchSignal(12_000),
       })
       if (res.ok) {
         const listings = humanitixListingsFromJson(await res.text())

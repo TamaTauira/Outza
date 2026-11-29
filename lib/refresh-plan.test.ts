@@ -38,16 +38,39 @@ function row(partial: Partial<CycleLog> & Pick<CycleLog, 'status'>): CycleLog {
 }
 
 test('finalize post-steps stay well inside the 300s function limit', () => {
-  assert.equal(postStepBudget(0, 'quality'), QUALITY_PASS_BUDGET_MS)
-  assert.equal(postStepBudget(0, 'local'), LOCAL_IMPORT_BUDGET_MS)
-  assert.ok(QUALITY_PASS_BUDGET_MS + LOCAL_IMPORT_BUDGET_MS <= FINALIZE_POST_BUDGET_MS)
+  assert.equal(postStepBudget(0), QUALITY_PASS_BUDGET_MS)
+  assert.ok(QUALITY_PASS_BUDGET_MS <= FINALIZE_POST_BUDGET_MS)
   assert.ok(FINALIZE_POST_BUDGET_MS <= 180_000)
   assert.ok(300_000 - FINALIZE_POST_BUDGET_MS >= 90_000)
   assert.equal(REFRESH_CHUNKS.find((chunk) => chunk.finalize)?.budgetMs, FINALIZE_POST_BUDGET_MS)
-  const afterQuality = postStepBudget(QUALITY_PASS_BUDGET_MS, 'local')
-  assert.equal(afterQuality, LOCAL_IMPORT_BUDGET_MS)
-  assert.equal(postStepBudget(FINALIZE_POST_BUDGET_MS - 4_000, 'local'), null)
-  assert.equal(postStepBudget(FINALIZE_POST_BUDGET_MS - LOCAL_IMPORT_BUDGET_MS, 'quality'), null)
+  assert.equal(postStepBudget(QUALITY_PASS_BUDGET_MS), QUALITY_PASS_BUDGET_MS)
+  assert.equal(postStepBudget(FINALIZE_POST_BUDGET_MS - 4_000), null)
+  // The local import has its own invocation, budgeted at the same ceiling
+  // as a source chunk, so its walk plus the heartbeat write still fits.
+  const local = REFRESH_CHUNKS.find((chunk) => chunk.localImport)
+  assert.equal(local?.budgetMs, LOCAL_IMPORT_BUDGET_MS)
+  assert.ok(LOCAL_IMPORT_BUDGET_MS <= SOURCE_BUDGET_MAX_MS)
+})
+
+test('local import runs as its own cron chunk, not a finalize post-step', () => {
+  // The import used to be a finalize post-step whose unguarded queries and
+  // budget-blind page fetches could hold the finalize invocation until the
+  // platform killed it, taking retirement, the image pass and cache
+  // invalidation with it. Pin the placement at source level like the
+  // totals warm's: no CI step type-checks, and the placement is the design.
+  const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
+  const fin = src.slice(src.indexOf('async function finalizeCycle'))
+  assert.equal(fin.includes('importLocalFromBoard'), false, 'finalize no longer runs the local import')
+  const post = src.slice(src.indexOf('async function runPostSteps'), src.indexOf('async function reportFullRunFaults'))
+  assert.equal(post.includes('importLocalFromBoard'), false, 'the finalize post-steps no longer run the local import')
+  const chunk = src.slice(src.indexOf('export function runRefreshChunk'), src.indexOf('export function refreshAllSources'))
+  assert.ok(chunk.includes('chunk.localImport'), 'runRefreshChunk branches on the local-import chunk flag')
+  assert.ok(chunk.includes('runLocalImport()'), 'the local-import branch runs the local import runner')
+  assert.ok(chunk.includes('runWithJobPrisma'), 'the local import runs on the job pool like every other chunk')
+  const runner = src.slice(src.indexOf('export async function runLocalImport'), src.indexOf('export type TotalsWarmOutcome'))
+  assert.ok(runner.includes('runWithSourceBudget'), 'the import runs inside its source budget, which its loop and fetches cooperate with')
+  assert.ok(runner.includes('importLocalFromBoard()'), 'the runner runs the import')
+  assert.equal(runner.includes('throw'), false, 'the runner never rejects: a failed import is reported in the result so the route still records the run')
 })
 
 test('finalize records the cycle before the quality pass', () => {
@@ -81,21 +104,31 @@ test('an abort is a real failure and a budget stop is not', () => {
   assert.equal(REFRESH_CHUNKS.find((chunk) => chunk.id === 'moshtix')?.budgetMs, SOURCE_BUDGET_MAX_MS)
 })
 
-test('chunks list every source once, then the cycle step, then the totals warm', () => {
+test('chunks list every source once, then the cycle step, then local import, then the totals warm', () => {
   const listed = REFRESH_CHUNKS.flatMap((c) => c.sources ?? [])
   assert.deepEqual(listed, [...SOURCE_NAMES])
   assert.equal(REFRESH_CHUNKS.filter((c) => c.finalize).length, 1)
   assert.equal(REFRESH_CHUNKS.filter((c) => c.warm).length, 1)
+  assert.equal(REFRESH_CHUNKS.filter((c) => c.localImport).length, 1)
   assert.equal(REFRESH_CHUNKS.at(-1)?.id, 'totals-warm')
   const popular = REFRESH_CHUNKS.find((chunk) => chunk.id === 'popular-regulars')
   const brisbane = REFRESH_CHUNKS.find((chunk) => chunk.id === 'brisbane')
   const finalize = REFRESH_CHUNKS.find((chunk) => chunk.finalize)
   const warm = REFRESH_CHUNKS.find((chunk) => chunk.warm)
+  const local = REFRESH_CHUNKS.find((chunk) => chunk.localImport)
   assert.deepEqual(popular?.sources, ['Popular regulars'])
   assert.deepEqual(brisbane?.sources, ['Brisbane City Council'])
   assert.equal(popular?.minute, 18)
   assert.equal(brisbane?.minute, 20)
   assert.equal(finalize?.minute, 23)
+  // Local import is its own invocation at minute 25: after the source
+  // chunks (minute 20 plus their budgets) and finalize's start, on the
+  // first free minute that keeps it clear of synthetic (28) and the
+  // totals warm (29), whose scans it must not crowd.
+  assert.equal(local?.minute, 25)
+  assert.ok(REFRESH_CHUNKS.indexOf(local!) > REFRESH_CHUNKS.indexOf(finalize!))
+  assert.ok(REFRESH_CHUNKS.indexOf(local!) < REFRESH_CHUNKS.indexOf(warm!))
+  assert.equal(local?.budgetMs, LOCAL_IMPORT_BUDGET_MS)
   // The warm is its own invocation, after finalize's latest possible end
   // (minute 23 plus the 300s function limit is minute 28) and before
   // price lookup at minute 31, so no finalize post-step can starve it.
@@ -104,7 +137,7 @@ test('chunks list every source once, then the cycle step, then the totals warm',
   assert.equal(warm?.budgetMs, TOTALS_WARM_BUDGET_MS)
   // Each source has its own invocation, so a slow one cannot push the next past finalize.
   for (const chunk of REFRESH_CHUNKS) {
-    if (chunk.finalize || chunk.warm) continue
+    if (chunk.finalize || chunk.warm || chunk.localImport) continue
     assert.equal(chunk.sources?.length, 1)
     assert.ok(chunk.minute * 60_000 + chunk.budgetMs < finalize!.minute * 60_000, chunk.id)
   }
@@ -118,8 +151,10 @@ test('chunks list every source once, then the cycle step, then the totals warm',
   for (let i = 1; i < REFRESH_CHUNKS.length; i++) {
     const gap = REFRESH_CHUNKS[i].minute - REFRESH_CHUNKS[i - 1].minute
     // Finalize waits one extra minute so Brisbane's own budget ends before
-    // assessment. The warm waits out finalize's whole function limit.
-    assert.equal(gap, REFRESH_CHUNKS[i].finalize ? 3 : REFRESH_CHUNKS[i].warm ? 6 : 2)
+    // assessment. The warm follows local import by four minutes; the
+    // binding invariant — it starts after finalize's whole function
+    // limit — is asserted above, not by the gap.
+    assert.equal(gap, REFRESH_CHUNKS[i].finalize ? 3 : REFRESH_CHUNKS[i].warm ? 4 : 2)
   }
 })
 

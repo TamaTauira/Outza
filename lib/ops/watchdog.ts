@@ -23,6 +23,7 @@ export const CRON_EVERY_MS: Record<string, number> = {
   'refresh-popular-regulars': 60 * 60 * 1000,
   'refresh-brisbane': 60 * 60 * 1000,
   'refresh-finalize': 60 * 60 * 1000,
+  'refresh-local-import': 60 * 60 * 1000,
   'refresh-totals-warm': 60 * 60 * 1000,
 }
 
