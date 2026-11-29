@@ -267,6 +267,18 @@ const MELT_SIDES = ['top', 'bottom', 'left', 'right'] as const
  * — no measuring, no per-card script. The copies load from the stage's
  * plain src only: they are always shown blurred, so the responsive srcSet
  * would be wasted bytes in the HTML nine times over.
+ *
+ * Each copy is a span carrying the positioning, flip, filter and mask,
+ * holding two imgs of the photo: the main copy on the span's box and a
+ * twin mirrored across the seam edge (globals.css places it per side).
+ * A CSS blur fades an element's own alpha at its bitmap edges — the
+ * kernel averages the photo with the transparent exterior — and the band
+ * is painted entirely from the copy's edge rows, so a lone copy washes
+ * toward the surface colour across the whole band instead of reading as
+ * the photo's own edge. The twin gives the blur continuous mirrored
+ * content across that edge, so the band keeps full strength; the twin
+ * itself lands behind the sharp layer or outside the frame and is never
+ * seen directly.
  */
 function MeltImage({
   src,
@@ -280,13 +292,22 @@ function MeltImage({
   priority?: boolean
 }) {
   return (
-    <img
-      src={src}
-      alt=""
-      loading={priority ? 'eager' : 'lazy'}
-      decoding="async"
-      className={cn('vp-melt-img', `vp-melt-${side}`, `vp-melt-${depth}`)}
-    />
+    <span className={cn('vp-melt-img', `vp-melt-${side}`, `vp-melt-${depth}`)}>
+      <img
+        src={src}
+        alt=""
+        loading={priority ? 'eager' : 'lazy'}
+        decoding="async"
+        className="vp-melt-main"
+      />
+      <img
+        src={src}
+        alt=""
+        loading={priority ? 'eager' : 'lazy'}
+        decoding="async"
+        className="vp-melt-twin"
+      />
+    </span>
   )
 }
 
