@@ -3,7 +3,7 @@ import { sanitizeDbText, sanitizeDbUrl } from '@/lib/db-text'
 import { imageWillExpire, usableSourceImage } from '@/lib/local-images'
 import { sourceOverBudget, yieldIfBudget } from '@/lib/source-budget'
 import { withStatementTimeout } from '@/lib/db-guard'
-import { readJobCursor, writeJobCursor } from '@/lib/job-watermark'
+import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
 import { CITIES, cityDef } from '@/lib/cities'
 import { addDaysStr, diffDays, isTimeStr, lastDate, localDupKey, occurrences, todayIn, MAX_SPAN_DAYS, type RecurringShape } from '@/lib/local-shared'
 import { isCommunityGathering } from '@/lib/local-feed'
@@ -78,9 +78,129 @@ type Draft = Omit<RecurringShape, 'endDate' | 'recurUntil'> & { endDate: string 
 const SCAN_STATEMENT_TIMEOUT_MS = 20_000
 const WRITE_STATEMENT_TIMEOUT_MS = 10_000
 
+/**
+ * Batched progress on the incremental (cursor) path.
+ *
+ * Until now the cursor was written only by a run that finished every draft,
+ * so one draft that stalled the invocation froze the import forever: the
+ * cursor never moved, the next hour replayed the same window in the same
+ * order, and the same draft stalled it again. The watermark cursor has not
+ * advanced since 2026-11-25 23:09 UTC (console-verified 2026-11-29) —
+ * four days of replays — and on 2026-11-29 the runs died at draft 51 of 62
+ * with total timer starvation: no statement race, budget timer or alive
+ * canary fired.
+ *
+ * Now an invocation processes at most LOCAL_IMPORT_BATCH_SIZE drafts and
+ * persists its progress to the job watermark after every draft (page =
+ * drafts done, pageSize = consecutive stalled attempts at that page,
+ * sweepId = the window mark below: the window's start time plus a
+ * fingerprint of its draft set). The batch is blast-radius control, not
+ * a time bound — the 220s source budget still caps the run, and
+ * yieldIfBudget is still checked before every draft.
+ *
+ * Drafts are processed in sourceKey order on this path so the persisted
+ * page indexes a list that is stable for a given window: the scan itself
+ * still reads updatedAt asc, and shaping is untouched, but rows re-saved
+ * by the source chunks between invocations re-sort inside the window, so
+ * scan order is not stable enough to page through. If the window's draft
+ * set changes (a group turns weekly, a row ages out), the fingerprint
+ * stops matching, progress resets to zero and the window is reprocessed
+ * — always safe, because every draft's work is an idempotent upsert
+ * keyed by sourceKey (findFirst → update, adoptable → update, or
+ * create), and the dedupe tail relinks copies afterwards. Idempotent
+ * under the import's one-invocation-at-a-time operation, that is:
+ * sourceKey carries an index, not a unique constraint, so two
+ * invocations running at once could both create — an exposure that
+ * predates batching, with the dedupe tail linking any such copies.
+ *
+ * When the window completes, the cursor advances only to the window's
+ * start time (stored in the window mark), not to the completing run's
+ * start: a row re-saved mid-window (the image pass filling a picture is
+ * the routine case) has an updatedAt inside the window's span, and only
+ * a cursor at the span's start guarantees it is read again. The next
+ * window re-scans the span's updates once; once windows complete in a
+ * single invocation again, the two times coincide and this costs
+ * nothing.
+ *
+ * A draft that kills the invocation cannot report itself, so progress
+ * counts attempts: before each draft, the invocation writes an attempt
+ * marker (attempts + 1 at that draft's page); completing the draft
+ * resets the count to zero, so the count only survives when an
+ * invocation died at the same page as its predecessor. After
+ * LOCAL_IMPORT_MAX_BATCH_ATTEMPTS consecutive deaths at one page, the
+ * draft there is named in an error log and skipped for the rest of the
+ * window, so a single poison draft can burn at most a couple of
+ * invocations instead of freezing the cursor forever. The count cannot
+ * distinguish a draft-specific stall from an environmental one (a
+ * platform freeze at that moment looks the same), so the skipped draft
+ * is a suspect, not a proven culprit; it re-enters when its row is next
+ * updated, like any row that stops changing.
+ */
+export const LOCAL_IMPORT_BATCH_SIZE = 25
+export const LOCAL_IMPORT_MAX_BATCH_ATTEMPTS = 2
+
+/** Order-insensitive fingerprint of a window's draft set. */
+export function localImportWindowFingerprint(sourceKeys: string[]): string {
+  return createHash('sha1').update([...sourceKeys].sort().join('\n')).digest('hex')
+}
+
+/**
+ * The watermark's sweep id for a window: the window's start (epoch
+ * seconds, 10 digits) followed by the first 30 hex chars of the draft
+ * set's fingerprint — exactly the 40 alphanumeric characters the
+ * watermark stores. 120 bits of fingerprint is ample for set identity,
+ * and the start time is what the completed window's cursor advances to.
+ */
+export function localImportWindowMark(windowStartSec: number, fingerprint: string): string {
+  return `${windowStartSec}${fingerprint.slice(0, 30)}`
+}
+
+export function parseLocalImportWindowMark(sweepId: string | null, nowSec: number): { windowStartSec: number; fingerprintPrefix: string } | null {
+  if (!sweepId) return null
+  const m = /^(\d{10})([0-9a-f]{30})$/.exec(sweepId)
+  if (!m) return null
+  const windowStartSec = Number(m[1])
+  // Sanity range (2020 .. tomorrow): a value outside it is not one of
+  // these marks, however it got into the row.
+  if (windowStartSec < 1_577_836_800 || windowStartSec > nowSec + 86_400) return null
+  return { windowStartSec, fingerprintPrefix: m[2] }
+}
+
+export interface LocalImportBatchPlan {
+  /** Index of the first draft to process in this invocation. */
+  start: number
+  /** Index one past the last draft to process. */
+  end: number
+  /** The draft at the stored page stalled LOCAL_IMPORT_MAX_BATCH_ATTEMPTS consecutive invocations: skip it. */
+  skipSuspect: boolean
+  /** Attempts already recorded against the batch this plan starts (after any reset or skip). */
+  attempts: number
+  /** True when processing [start, end) leaves the window's drafts fully processed. */
+  completesWindow: boolean
+}
+
+export function planLocalImportBatch(input: { total: number; page: number; attempts: number; fingerprintMatches: boolean }): LocalImportBatchPlan {
+  let page = input.fingerprintMatches ? input.page : 0
+  let attempts = input.fingerprintMatches ? input.attempts : 0
+  if (page > input.total) { page = 0; attempts = 0 }
+  const skipSuspect = attempts >= LOCAL_IMPORT_MAX_BATCH_ATTEMPTS && page < input.total
+  if (skipSuspect) { page += 1; attempts = 0 }
+  const end = Math.min(page + LOCAL_IMPORT_BATCH_SIZE, input.total)
+  return { start: page, end, skipSuspect, attempts, completesWindow: end >= input.total }
+}
+
 export async function importLocalFromBoard(): Promise<{ upserted: number; skipped: number; rowsRead: number }> {
   const started = new Date()
-  const cursor = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => readJobCursor('localImport')).catch(() => null)
+  let markReadFailed = false
+  const mark = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => readJobMark('localImport')).catch(() => { markReadFailed = true; return null })
+  if (markReadFailed) {
+    // A failed read is not "no watermark yet": falling back to the full
+    // scan would silently restore the single-pass failure mode the
+    // batching exists to remove. Fail the run instead — the failure is
+    // recorded like any other import failure and the next hour retries.
+    throw new Error('local import: job watermark read failed; aborting this run rather than falling back to a full scan')
+  }
+  const cursor = mark?.at ?? null
   const since = new Date(Date.now() - 86400000)
   const narrow = { id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, city: true, isFree: true, price: true, ticketUrl: true, organiserName: true, organiserUrl: true, source: true, latitude: true, longitude: true, imageUrl: true, updatedAt: true } as const
   const loaded = await withStatementTimeout(SCAN_STATEMENT_TIMEOUT_MS, (db) => db.event.findMany({
@@ -147,13 +267,19 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
   for (const d of drafts) if (!unique.has(d.sourceKey)) unique.set(d.sourceKey, d)
   console.log('[local-import] drafts:', drafts.length, 'built,', unique.size, 'unique')
 
-  let upserted = 0
-  let attempted = 0
-  let stoppedEarly = false
-  for (const d of unique.values()) {
-    if (yieldIfBudget('local import')) { stoppedEarly = true; break }
+  /**
+   * One draft's upsert. Idempotent (with the one-invocation-at-a-time
+   * qualification in the batching note above): an existing listing is
+   * found by sourceKey (or adopted from a legacy key) and updated; only a
+   * genuine miss creates. Re-processing a draft — after a partial batch, a
+   * progress reset, or a platform kill — therefore lands on the same
+   * listing and writes the same data. Per-draft failures are recorded and
+   * counted as skipped, never thrown: that is the behaviour the single
+   * pass has always had, and batching keeps it.
+   */
+  const upsertDraft = async (d: Draft): Promise<'upserted' | 'skipped' | 'past'> => {
     const r = d.row
-    if (lastDate(d) < todayIn(cityDef(r.city).tz)) { skipped++; continue }
+    if (lastDate(d) < todayIn(cityDef(r.city).tz)) return 'past'
     const place = splitAddress(r.venueName, r.venueAddress, r.suburb ?? r.city)
     const picture = boardPicture(r)
     const data = {
@@ -179,13 +305,91 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       } else {
         await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...data, status: 'APPROVED', flags: ['IMPORTED'] } }))
       }
-      upserted++
+      return 'upserted'
     } catch (e: any) {
-      skipped++
       console.error('[local-import] failed for', r.id, e?.message)
+      return 'skipped'
     }
-    attempted++
-    if (attempted % 25 === 0) console.log('[local-import] upsert progress:', attempted, 'of', unique.size, `(${upserted} upserted)`)
+  }
+
+  let upserted = 0
+  let stoppedEarly = false
+  // Whether this invocation leaves the window's drafts fully processed.
+  // The final cursor write below stays gated on it, exactly as it used to
+  // be gated on the single pass finishing without a budget stop.
+  let windowComplete = false
+  // Start of the current window's first invocation (epoch seconds);
+  // the batched path below replaces it with the stored window mark's
+  // start when this run resumes a window already in progress.
+  let windowStartSec = Math.floor(started.getTime() / 1000)
+  const inScanOrder = [...unique.values()]
+
+  if (!cursor) {
+    // First-ever run (full scan, no cursor yet): a single pass over every
+    // draft, as before — batching governs the incremental path, where the
+    // cursor exists to advance. The budget brake still applies.
+    let attempted = 0
+    for (let i = 0; i < inScanOrder.length; i++) {
+      if (yieldIfBudget('local import')) { stoppedEarly = true; break }
+      const d = inScanOrder[i]
+      // Named before its first await, so a stall in this loop leaves the
+      // exact draft in the logs (see the batching note above).
+      console.log('[local-import] upsert attempt', i + 1, 'of', inScanOrder.length, d.sourceKey)
+      const outcome = await upsertDraft(d)
+      if (outcome === 'past') { skipped++; continue }
+      if (outcome === 'upserted') upserted++; else skipped++
+      attempted++
+      if (attempted % 25 === 0) console.log('[local-import] upsert progress:', attempted, 'of', inScanOrder.length, `(${upserted} upserted)`)
+    }
+    windowComplete = !stoppedEarly
+  } else {
+    // Incremental path: one bounded batch per invocation, with progress
+    // persisted per draft so a killed invocation resumes where it stopped
+    // instead of replaying the window from the top.
+    const sorted = [...inScanOrder].sort((a, b) => (a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0))
+    const fingerprint = localImportWindowFingerprint(sorted.map((d) => d.sourceKey))
+    const storedMark = parseLocalImportWindowMark(mark?.sweepId ?? null, Math.floor(Date.now() / 1000))
+    const fingerprintMatches = storedMark !== null && storedMark.fingerprintPrefix === fingerprint.slice(0, 30)
+    if (fingerprintMatches && storedMark) windowStartSec = storedMark.windowStartSec
+    else if (mark?.sweepId) console.log('[local-import] window shape changed since the last run; batch progress reset')
+    const plan = planLocalImportBatch({ total: sorted.length, page: mark?.page ?? 0, attempts: mark?.pageSize ?? 0, fingerprintMatches })
+    const windowMark = localImportWindowMark(windowStartSec, fingerprint)
+    const persistProgress = async (page: number, attempts: number) => {
+      // Best effort, and never at the expense of a saturated database:
+      // a missed write only means the next run reprocesses a few drafts
+      // (idempotent), while a write forced through saturation adds to
+      // the queueing that caused it. The budget race around the import
+      // still bounds the invocation as a whole.
+      if (sourceOverBudget()) return
+      await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => writeJobCursor('localImport', cursor, page, attempts, windowMark))
+        .catch((err) => console.error('[local-import] batch progress write failed', (err as { message?: string })?.message))
+    }
+    let nextPage = plan.start
+    if (plan.skipSuspect) {
+      const suspect = sorted[plan.start - 1]
+      console.error(`[local-import] skipping draft ${plan.start} of ${sorted.length} (${suspect.sourceKey}): ${LOCAL_IMPORT_MAX_BATCH_ATTEMPTS} consecutive invocations ended with this draft next in line; skipping it for the rest of this window — it re-enters when its row is next updated`)
+      skipped++
+      await persistProgress(plan.start, 0)
+    }
+    for (let i = plan.start; i < plan.end; i++) {
+      if (yieldIfBudget('local import')) { stoppedEarly = true; break }
+      const d = sorted[i]
+      // Named before its first await: if this draft stalls the
+      // invocation, this line is the last thing the logs will show.
+      console.log('[local-import] upsert attempt', i + 1, 'of', sorted.length, d.sourceKey)
+      // Attempt marker for THIS draft, written before its first await:
+      // if the invocation dies here, the stored count at this page
+      // rises; completing the draft (below) resets it to zero. The
+      // budget check above runs first, so a budget stop never counts
+      // as a death.
+      await persistProgress(i, (i === plan.start ? plan.attempts : 0) + 1)
+      const outcome = await upsertDraft(d)
+      if (outcome === 'upserted') upserted++; else skipped++
+      nextPage = i + 1
+      await persistProgress(nextPage, 0)
+    }
+    if (plan.start < plan.end) console.log('[local-import] batch:', nextPage, 'of', sorted.length, 'drafts done for this window')
+    windowComplete = !stoppedEarly && nextPage >= sorted.length
   }
   // The dedupe tail is gated on the budget like the loop above: linking
   // copies is resumable (unlinked groups stay unlinked for the next run),
@@ -201,13 +405,19 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     // cursor below is held and the scan is retried next run.
     if (sourceOverBudget()) dedupeStopped = true
   }
-  if (!stoppedEarly && !dedupeStopped) {
-    const cap = cursor ? 2000 : 20000
-    const mark = loaded.length >= cap
-      ? loaded.reduce((max, row) => (row.updatedAt > max ? row.updatedAt : max), loaded[0].updatedAt)
-      : started
-    if (loaded.length || !cursor) {
-      await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => writeJobCursor('localImport', loaded.length ? mark : started)).catch((err) => console.error('[local-import] watermark write failed', (err as { message?: string })?.message))
+  if (windowComplete && !dedupeStopped) {
+    if (!cursor) {
+      const cap = 20000
+      const markAt = loaded.length >= cap
+        ? loaded.reduce((max, row) => (row.updatedAt > max ? row.updatedAt : max), loaded[0].updatedAt)
+        : started
+      await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => writeJobCursor('localImport', loaded.length ? markAt : started)).catch((err) => console.error('[local-import] watermark write failed', (err as { message?: string })?.message))
+    } else if (loaded.length) {
+      // Batched window: advance only to the window's start, so rows
+      // re-saved during the window's span are read again next window
+      // (see the batching note above). The progress fields reset with
+      // the write's defaults, ready for the next window.
+      await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => writeJobCursor('localImport', new Date(windowStartSec * 1000))).catch((err) => console.error('[local-import] watermark write failed', (err as { message?: string })?.message))
     }
   }
   console.log('[local-import] rows read', loaded.length, 'described', kept.length, 'cursor', cursor?.toISOString() ?? 'full')
