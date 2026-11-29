@@ -16,8 +16,8 @@ const FAKE_PAGE = /(^|\.)example\.(com|org|net)$|localhost|\.test$/i
 const FAKE_IMAGE = /picsum\.photos|placehold\.co|via\.placeholder\.com|source\.unsplash\.com/i
 const OFF_BOARD = /\b(bni|regus|\d-day training|one-day training)\b/i
 const PROFANE_TITLE = /\b(?:fuck\w*|shit|cunt|bitch|whore|slut|nigger|faggot|fk)\b/i
-const RESIDENTS_ONLY = /\bresidents?[ -]?only\b/i
-const FORM_TITLE = /\b(?:vendor|stallholder|stall[ -]holder|exhibitor)\s+(?:registration|application|sign[ -]?up|booking)\b|\bprivate\s+(?:party|event|function)\s+bookings?\b/i
+const RESIDENTS_ONLY = /\bresidents?[ -]?only\b|\bresidents?\s+(?:&|and)\s+(?:their\s+)?guests?\s+only\b/i
+const FORM_TITLE = /\b(?:vendor|stallholder|stall[ -]holder|exhibitor)\s+(?:registrations?|applications?|sign[ -]?ups?|bookings?)\b|\bprivate\s+(?:party|event|function)\s+bookings?\b/i
 
 export function junkTitle(title: string): boolean {
   return JUNK_TITLE.test(title) || JUNK_REPEAT.test(title) || PRIVATE_EVENT.test(title) || MODEL_PENDING.test(title)
@@ -51,11 +51,7 @@ export function nonPublicListing(title: string, description?: string | null): bo
   return RESIDENTS_ONLY.test(`${title}\n${description ?? ''}`)
 }
 
-/** Feeds copy events between calendars and keep the working title: "Copy of X" is the listing X. */
-export function stripScrapePrefix(title: string): string {
-  const stripped = title.replace(/^(\s*copy of\s+)+/i, '').trim()
-  return stripped || title
-}
+
 
 export function isRally(title: string, description?: string | null): boolean {
   const text = `${title}\n${description ?? ''}`
