@@ -3,17 +3,38 @@ import { isPastEvent } from '@/lib/seo'
 
 export type Probe = { name: string; ok: boolean; detail: string }
 
-async function probe(name: string, url: string, fetchImpl: typeof fetch, expect: (res: Response, body: string) => boolean, init: RequestInit = {}): Promise<Probe> {
+/** A page probe gets 10s. A target slower than that is a failed check, not a hung run. */
+export const PROBE_TIMEOUT_MS = 10_000
+/** The Ask endpoint is LLM-backed, so it gets its own, slightly larger budget — still hard-bounded. */
+export const ASK_PROBE_TIMEOUT_MS = 15_000
+
+async function probe(name: string, url: string, fetchImpl: typeof fetch, expect: (res: Response, body: string) => boolean, init: RequestInit = {}, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<Probe> {
   try {
-    const { headers, ...rest } = init
-    const res = await fetchImpl(url, {
-      redirect: 'follow',
-      ...rest,
-      headers: { 'user-agent': 'VibePeep synthetic check', ...(headers as Record<string, string> | undefined) },
+    const { headers, signal, ...rest } = init
+    // The signal makes a real fetch give up and frees its connection. The race
+    // below guarantees the probe still settles if a fetch implementation
+    // ignores the signal, so one stuck target can never hold the whole run.
+    const timeoutSignal = AbortSignal.timeout(timeoutMs)
+    const attempt: Promise<Probe> = (async () => {
+      const res = await fetchImpl(url, {
+        redirect: 'follow',
+        ...rest,
+        signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+        headers: { 'user-agent': 'VibePeep synthetic check', ...(headers as Record<string, string> | undefined) },
+      })
+      const body = await res.text()
+      const ok = res.ok && expect(res, body)
+      return { name, ok, detail: ok ? `${res.status}` : `${res.status} ${url}` }
+    })()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<Probe>((resolve) => {
+      timer = setTimeout(() => resolve({ name, ok: false, detail: `timed out after ${timeoutMs}ms` }), timeoutMs)
     })
-    const body = await res.text()
-    const ok = res.ok && expect(res, body)
-    return { name, ok, detail: ok ? `${res.status}` : `${res.status} ${url}` }
+    try {
+      return await Promise.race([attempt, deadline])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   } catch (err) {
     return { name, ok: false, detail: err instanceof Error ? err.message : 'fetch failed' }
   }
@@ -24,21 +45,25 @@ export async function runSyntheticChecks(opts: {
   origin: string
   eventPath: string | null
   fetchImpl?: typeof fetch
+  probeTimeoutMs?: number
+  askTimeoutMs?: number
 }): Promise<Probe[]> {
   const fetchImpl = opts.fetchImpl ?? fetch
+  const probeTimeoutMs = opts.probeTimeoutMs ?? PROBE_TIMEOUT_MS
+  const askTimeoutMs = opts.askTimeoutMs ?? ASK_PROBE_TIMEOUT_MS
   const origin = opts.origin.replace(/\/$/, '')
   const checks = [
-    probe('home', `${origin}/`, fetchImpl, (_res, body) => /vibepeep/i.test(body)),
-    probe('sydney', `${origin}/sydney`, fetchImpl, (_res, body) => body.length > 200),
-    probe('sitemap', `${origin}/sitemap.xml`, fetchImpl, (_res, body) => /<sitemapindex|<urlset/i.test(body)),
-    probe('og', `${origin}/og-image.png`, fetchImpl, (res) => /image\//i.test(res.headers.get('content-type') ?? '')),
+    probe('home', `${origin}/`, fetchImpl, (_res, body) => /vibepeep/i.test(body), {}, probeTimeoutMs),
+    probe('sydney', `${origin}/sydney`, fetchImpl, (_res, body) => body.length > 200, {}, probeTimeoutMs),
+    probe('sitemap', `${origin}/sitemap.xml`, fetchImpl, (_res, body) => /<sitemapindex|<urlset/i.test(body), {}, probeTimeoutMs),
+    probe('og', `${origin}/og-image.png`, fetchImpl, (res) => /image\//i.test(res.headers.get('content-type') ?? ''), {}, probeTimeoutMs),
     probe('ask', `${origin}/api/ai-search`, fetchImpl, asyncExpect, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ q: 'jazz tonight in Sydney' }),
-    }),
+    }, askTimeoutMs),
   ]
-  if (opts.eventPath) checks.splice(2, 0, probe('event', `${origin}${opts.eventPath}`, fetchImpl, (_res, body) => body.length > 200))
+  if (opts.eventPath) checks.splice(2, 0, probe('event', `${origin}${opts.eventPath}`, fetchImpl, (_res, body) => body.length > 200, {}, probeTimeoutMs))
   return Promise.all(checks)
 }
 
