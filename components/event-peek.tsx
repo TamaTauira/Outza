@@ -102,16 +102,37 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
     longitude: event.longitude,
   }
 
+  const fallbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearFallback = () => {
+    if (!fallbackTimer.current) return
+    clearTimeout(fallbackTimer.current)
+    fallbackTimer.current = null
+  }
+
   const close = () => {
     if (closing.current) return
     closing.current = true
     router.back()
+    // If Back goes nowhere (no in-app history entry, a duplicated entry, or a
+    // router-state quirk) this controlled-open dialog can never unmount, so
+    // every close affordance is dead. If the peek is still mounted shortly
+    // after, escape with a hard document load of the full page for this same
+    // URL — the pattern the 'Open the full event page' link below already
+    // uses, because a same-path client navigation is a no-op. A successful
+    // Back clears this via the popstate listener / unmount cleanup below.
+    fallbackTimer.current = setTimeout(() => {
+      fallbackTimer.current = null
+      const href = new URL(path, window.location.href).href
+      if (fullPageNavigation(window.location.pathname, href) === 'reload') window.location.reload()
+      else window.location.assign(href)
+    }, 400)
   }
 
   useEffect(() => {
-    const onPop = () => { closing.current = true }
+    const onPop = () => { closing.current = true; clearFallback() }
     window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
+    return () => { window.removeEventListener('popstate', onPop); clearFallback() }
   }, [])
 
   const city = cityDef(event.city)
