@@ -14,6 +14,7 @@ import {
   priceKind,
   priceLabel,
   titleHeldBack,
+  titleHeldBackWhere,
   upcomingWhere,
 } from './partner-scope'
 
@@ -78,6 +79,36 @@ test('a test title is held back and a real title is not', () => {
   assert.equal(titleHeldBack('test gig'), true)
   assert.equal(titleHeldBack('[Test] Weekend'), true)
   assert.equal(titleHeldBack('Jazz at the Enmore'), false)
+})
+
+test('a QA programme title is held back and a Q&A title is not (E2E-51)', () => {
+  assert.equal(titleHeldBack('QA Test — Valley Late Set'), true)
+  assert.equal(titleHeldBack('[QA] Draft Gig'), true)
+  assert.equal(titleHeldBack('Q&A With the Director'), false)
+  assert.equal(titleHeldBack('A Q&A Test Screening'), false)
+  assert.equal(titleHeldBack('QA: Live at the Factory'), false)
+  assert.equal(titleHeldBack('QA Testing Workshop'), false)
+  assert.equal(titleHeldBack('[QAGOMA] After Dark'), false)
+})
+
+test('the held-back where clause carries the same QA arms (E2E-51)', () => {
+  const arms = (titleHeldBackWhere() as { OR: Array<{ title: Record<string, string> }> }).OR
+  const matches = (title: string) => {
+    const text = title.toLowerCase()
+    return arms.some((arm) => {
+      const c = arm.title
+      if (c.startsWith && text.startsWith(c.startsWith.toLowerCase())) return true
+      if (c.equals && text === c.equals.toLowerCase()) return true
+      if (c.contains && text.includes(c.contains.toLowerCase())) return true
+      return false
+    })
+  }
+  assert.equal(matches('QA Test — Valley Late Set'), true)
+  assert.equal(matches('[QA Test] Internal Run'), true)
+  assert.equal(matches('QA Testing Workshop'), false)
+  assert.equal(matches('[QAGOMA] After Dark'), false)
+  assert.equal(matches('Q&A With the Director'), false)
+  for (const arm of arms) assert.equal(arm.title.mode, 'insensitive')
 })
 
 test('price TBA stays TBA and a dollar amount stays priced', () => {

@@ -6,7 +6,7 @@ import { CITIES, cityDef } from '@/lib/cities'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
 import { addDaysStr, occurrences, recurrenceLabel, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
-import { filterCommunityListings, redactCommunityPublic, sectionByKey } from '@/lib/community-shared'
+import { filterCommunityListings, HELD_BACK_TITLE_NOT, redactCommunityPublic, sectionByKey } from '@/lib/community-shared'
 import { eventPath, isTonightSlot } from '@/lib/seo'
 import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, refineStoredSection, sectionCounts, sectionForLocal, type FeedItem } from '@/lib/local-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
@@ -120,7 +120,7 @@ export async function GET(req: Request) {
   const { from, to } = localOccurrenceWindow(range(zone.tz, when), parsed ? localDateBounds(q, parsed, today) : null, today)
   try {
   const rows = await prisma.localListing.findMany({
-    where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...(validCity ? { city } : {}) },
+    where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
     select: { ...PUBLIC, imagePath: true, sourceImageUrl: true, imageAsset: { select: imageAssetSelect } }, take: 600,
   })
   const seen = new Set<string>()
@@ -155,7 +155,7 @@ export async function GET(req: Request) {
       }
     })
   const events = await prisma.event.findMany({
-    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, ...(validCity ? { city } : {}) },
+    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
     select: {
       id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, suburb: true, city: true,
       venueName: true, venueAddress: true, isFree: true, price: true, priceMin: true, category: true, subTags: true, isLGBTI: true, status: true, recurrence: true, communityKey: true,

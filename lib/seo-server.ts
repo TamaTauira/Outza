@@ -15,7 +15,7 @@ import { evaluateSeasons, type SeasonDecision } from '@/lib/seasons'
 import { addDaysKey, addressInOtherState, cityToday, eventPath, isLandingSuburb, isPastEvent, isTonightSlot, namesAnotherTown, slugify, tzOffset, weekendRange, TOPICS, type GuideFact, type TopicDef, type TopicKey, type WhenKey } from '@/lib/seo'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { listingBucket, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 
@@ -294,7 +294,7 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   const from = opts.from ?? today
   const to = opts.to ?? addDaysStr(today, 60)
   const rows = await withStatementTimeout(8_000, (tx) => tx.localListing.findMany({
-    where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
+    where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
     select: localSelect,
     take: 400,
   })).catch((err) => {
@@ -615,7 +615,7 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
   // as the same fail-safe signal a truncated event scan raises, so it
   // reaches that fail-safe rather than escaping as the render's error.
   const localRows = await withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.localListing.findMany({
-    where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, sourceName: null },
+    where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, sourceName: null },
     select: localSelect,
     take: 4000,
   })).catch((err) => {
@@ -840,7 +840,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
       },
     }),
     tx.localListing.findMany({
-      where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() } },
+      where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT },
       select: { id: true, title: true, description: true, category: true, suburb: true, address: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true, sourceName: true },
     }),
   ]))

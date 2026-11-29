@@ -50,20 +50,54 @@ export function isHiddenFromPublic(event: { hidden?: boolean | null; moderationS
   return event.moderationStatus === 'review' || event.moderationStatus === 'hidden'
 }
 
+/**
+ * Titles held back from every public surface: test and QA rows — including
+ * the QA programme's own "QA Test — …" naming (E2E-51) — private events, and
+ * unconfirmed model rows. One arm list, shared by the event queries
+ * (PUBLIC_EVENT_AND) and the Local queries (HELD_BACK_TITLE_NOT) so the two
+ * can never drift apart.
+ *
+ * The QA arms are boundary-aware on purpose: "QA Test" must be the leading
+ * marker, set off by a space, a dash or a colon (or be the whole title), and
+ * the bracket arms are "[qa]", "[qa " and "[qa-". A plain contains or a bare
+ * "[qa" would also hold back real listings — "QA Testing Workshop",
+ * "SQA Test Prep Night", "[QAGOMA] After Dark" — and a bare "qa " prefix
+ * would catch a Q&A night billed "QA: …" (the ampersand spelling "Q&A"
+ * never matches any arm here). The one accepted cost mirrors the 'test '
+ * arm's existing trade with "Test Kitchen": a real listing literally
+ * billed "QA Test — …" would be held back too.
+ */
+const HELD_BACK_TITLE_ARMS = [
+  { title: { startsWith: 'test ', mode: 'insensitive' as const } },
+  { title: { equals: 'test', mode: 'insensitive' as const } },
+  { title: { startsWith: '[test', mode: 'insensitive' as const } },
+  { title: { contains: 'test test', mode: 'insensitive' as const } },
+  { title: { startsWith: 'qa test ', mode: 'insensitive' as const } },
+  { title: { startsWith: 'qa test-', mode: 'insensitive' as const } },
+  { title: { startsWith: 'qa test:', mode: 'insensitive' as const } },
+  { title: { startsWith: 'qa test–', mode: 'insensitive' as const } },
+  { title: { startsWith: 'qa test—', mode: 'insensitive' as const } },
+  { title: { equals: 'qa test', mode: 'insensitive' as const } },
+  { title: { startsWith: '[qa]', mode: 'insensitive' as const } },
+  { title: { startsWith: '[qa ', mode: 'insensitive' as const } },
+  { title: { startsWith: '[qa-', mode: 'insensitive' as const } },
+  { title: { contains: 'private event', mode: 'insensitive' as const } },
+  { title: { contains: '[model pending', mode: 'insensitive' as const } },
+  { title: { contains: '[model unconfirmed', mode: 'insensitive' as const } },
+]
+
+/**
+ * The held-back title rule as a standalone NOT, for public queries on a model
+ * PUBLIC_EVENT_AND does not fit (LocalListing has no approval-state fields).
+ */
+export const HELD_BACK_TITLE_NOT = { NOT: { OR: HELD_BACK_TITLE_ARMS } }
+
 export const PUBLIC_EVENT_AND = [
   { deletedAt: null },
   { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
   { hidden: false },
   { OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }] },
-  { NOT: { OR: [
-    { title: { startsWith: 'test ', mode: 'insensitive' as const } },
-    { title: { equals: 'test', mode: 'insensitive' as const } },
-    { title: { startsWith: '[test', mode: 'insensitive' as const } },
-    { title: { contains: 'test test', mode: 'insensitive' as const } },
-    { title: { contains: 'private event', mode: 'insensitive' as const } },
-    { title: { contains: '[model pending', mode: 'insensitive' as const } },
-    { title: { contains: '[model unconfirmed', mode: 'insensitive' as const } },
-  ] } },
+  HELD_BACK_TITLE_NOT,
 ]
 
 const TICKET_HOST = /ticketmaster|ticketek|eventbrite|humanitix|moshtix|oztix|trybooking|stickytickets|universe\.com|dice\.fm/i

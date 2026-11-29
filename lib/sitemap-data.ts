@@ -5,7 +5,7 @@ import { addDaysKey, cityPath, cityToday, eventPath, isPastEvent } from '@/lib/s
 import { loadCityGuideModels } from '@/lib/seo-server'
 import { siteUrl } from '@/lib/site-url'
 import { addDaysStr, localPath, occurrences, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { communitySitemapPaths } from '@/lib/community'
 import { footerPaths } from '@/lib/site-links'
@@ -85,7 +85,7 @@ export function guidesSitemapXml() {
     ]
     const [locals, models] = await Promise.all([
       prisma.localListing.findMany({
-        where: { status: 'APPROVED', expiresAt: { gte: now }, duplicateOfId: null },
+        where: { status: 'APPROVED', expiresAt: { gte: now }, duplicateOfId: null, ...HELD_BACK_TITLE_NOT },
         select: { id: true, title: true, city: true, updatedAt: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true },
         take: 2000,
       }).catch(() => []),
