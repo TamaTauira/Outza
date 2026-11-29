@@ -68,6 +68,33 @@ function truncateCodePoints(s: string, max: number): string {
 }
 
 /**
+ * One plain-text line from a feed line. Some feeds send markdown, not
+ * HTML: headings, bold, links and divider lines reached public pages as
+ * literal syntax (E2E-12). Turn the common marks into the text they
+ * mean and drop pure divider lines. Single asterisks are left alone —
+ * in prose they are as often a footnote or a sum as emphasis.
+ * A sentence that runs into the next ("workout.Complete") is the source
+ * dropping the space; repair the join unless the token is a link or an
+ * address, where the capital belongs to the name.
+ */
+function plainLine(line: string): string {
+  const trimmed = line.trim()
+  if (/^[-*_~=+]{3,}$/.test(trimmed.replace(/\s/g, ''))) return ''
+  const unmarked = trimmed
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^>\s?/, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+  return unmarked.replace(/([a-z][.!?])(?=[A-Z][a-z])/g, (join: string, _p1: string, offset: number, whole: string) => {
+    const token = `${whole.slice(0, offset + join.length).split(/\s/).pop() ?? ''}${whole.slice(offset + join.length).split(/\s/)[0] ?? ''}`
+    return /@|www\.|:\/\//i.test(token) ? join : `${join} `
+  })
+}
+
+/**
  * Turn source HTML or plain text into paragraphs.
  * Block tags become blank lines. Tags are removed. Nothing is executed.
  */
@@ -81,7 +108,7 @@ export function paragraphsFromHtml(input: unknown): string {
     .replace(/<\s*\/\s*(?:p|div|h[1-6]|li|tr|blockquote|section|article|ul|ol)\s*>/gi, '\n\n')
     .replace(/<[^>]+>/g, '')
   const decoded = decodeEntities(withBreaks).replace(/\u0000/g, '')
-  const lines = decoded.split('\n').map((line) => line.replace(/[ \t\f\v]+/g, ' ').trim())
+  const lines = decoded.split('\n').map((line) => plainLine(line).replace(/[ \t\f\v]+/g, ' ').trim())
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
