@@ -203,10 +203,14 @@ export function textMarksAct(text: string | null | undefined): boolean {
 }
 /**
  * Towns that are not the catalogue city. A Hobart page must not list a Launceston venue
- * just because the row was filed under Hobart.
+ * just because the row was filed under Hobart. Hobart is the only Tasmanian city in the
+ * catalogue, so every Tasmanian town files under it: the guard names the other towns,
+ * Launceston's suburbs (Invermay, Mowbray, …) and the Huon Valley, whose postcodes
+ * (7109–712x) sit outside the Hobart metro 70xx range the name list cannot cover.
+ * Greater Hobart names (Kingston, Sorell, Brighton, Margate) are deliberately absent.
  */
 const OTHER_TOWN: Record<string, RegExp> = {
-  Hobart: /\b(launceston|devonport|burnie|ulverstone|wynyard|scottsdale|george town|queenstown|strahan|smithton|longford|deloraine|st helens|stanley|penguin|latrobe)\b|\b72(?:[4-9]\d|3\d{2})\b/i,
+  Hobart: /\b(launceston|devonport|burnie|ulverstone|wynyard|scottsdale|george town|queenstown|strahan|smithton|longford|deloraine|st helens|stanley|penguin|latrobe|invermay|mowbray|newnham|kings meadows|trevallyn|summerhill|prospect vale|waverley|ravenswood|youngtown|norwood|newstead|punchbowl|st leonards|mayfield|rocherlea|huonville|ranelagh|geeveston|cygnet|dover|port huon|judbury|glen huon|mountain river|lucaston|crabtree|new norfolk|oatlands|campbell town|ross|bothwell|orford|triabunna|bicheno|swansea)\b|\b72(?:[4-9]\d|3\d{2})\b|\b71[0-2]\d\b/i,
 }
 
 /** True when the venue text names a different town from the page city. Display only. */
