@@ -12,6 +12,7 @@ import { aboutYouStatus, profileDigits, visibleAboutErrors } from '@/lib/profile
 import { VibeCard } from './vibe-card'
 import { AccountCardHeader, SettingsSection } from '@/components/settings-section'
 import { PasswordField } from '@/components/password-field'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { BrandedLoading } from '@/components/branded-loading'
 import { PageHeading } from '@/components/page-heading'
 import { Button } from '@/components/ui/button'
@@ -315,6 +316,7 @@ function SecurityCard({ email }: { email: string }) {
   const [next, setNext] = useState('')
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirmClose, setConfirmClose] = useState(false)
   const change = async (e: React.FormEvent) => {
     e.preventDefault()
     setBusy(true)
@@ -326,9 +328,11 @@ function SecurityCard({ email }: { email: string }) {
       toast.success('Password updated')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Could not change password') } finally { setBusy(false) }
   }
-  const close = async (e: React.FormEvent) => {
+  const close = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!window.confirm('Close this account permanently? Your listings stay on the site without an owner.')) return
+    setConfirmClose(true)
+  }
+  const doClose = async () => {
     setBusy(true)
     try {
       const res = await fetch('/api/me/close', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm }) })
@@ -352,6 +356,18 @@ function SecurityCard({ email }: { email: string }) {
           <button disabled={busy || confirm.trim().toLowerCase() !== email.toLowerCase()} className="h-control rounded-control border border-destructive px-4 text-sm font-semibold text-destructive disabled:opacity-40">Close account</button>
         </form>
       </SettingsSection>
+      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close this account permanently?</AlertDialogTitle>
+            <AlertDialogDescription>Your listings stay on the site without an owner.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={doClose}>Close account</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   )
 }
