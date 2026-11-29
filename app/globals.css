@@ -805,9 +805,36 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 }
 .vp-melt-img {
   position: absolute;
+  pointer-events: none;
+}
+/* The melt copy's two imgs: the main copy fills the span's box; the twin
+   is the same photo mirrored across the seam edge (the edge the copy
+   flips over, per side below). filter: blur() fades an element's alpha
+   at its bitmap edges, and a band is painted wholly from the copy's edge
+   rows, so without the twin the blur kernel averages the photo with
+   transparency and the band washes toward the surface colour instead of
+   reading as the photo's own edge. The twin feeds the kernel mirrored
+   content across that edge, keeping the band at full strength; the flip
+   transform parks the twin behind the sharp layer, where it is never
+   painted visibly. */
+.vp-melt-main {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+.vp-melt-twin {
+  position: absolute;
+  width: 100%;
+  height: 100%;
   object-fit: fill;
   pointer-events: none;
 }
+.vp-melt-top .vp-melt-twin { bottom: 100%; left: 0; transform: scaleY(-1); }
+.vp-melt-bottom .vp-melt-twin { top: 100%; left: 0; transform: scaleY(-1); }
+.vp-melt-left .vp-melt-twin { right: 100%; top: 0; transform: scaleX(-1); }
+.vp-melt-right .vp-melt-twin { left: 100%; top: 0; transform: scaleX(-1); }
 /* EventImage sets --vp-ratio (the photo's natural width / height) on the
    photo root once the size is known. Every melt copy shares the fit layer's
    box — same size, same centred position — and flips across one edge of
