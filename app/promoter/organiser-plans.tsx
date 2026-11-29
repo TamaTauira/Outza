@@ -141,11 +141,11 @@ export function OrganiserPlans({ cardsLive = false }: { cardsLive?: boolean }) {
             <p className="mt-1 text-2xl font-bold">{formatAud(plan.monthlyCents)}<span className="text-xs font-normal text-muted-foreground"> / month</span></p>
             <ul className="mt-2 flex-1 space-y-1 text-xs text-muted-foreground">{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
             {subsOn === false ? (
-              <button type="button" onClick={() => { setQuotePlan(plan.id); document.getElementById('plan-quote')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }} className="mt-3 flex h-10 w-full items-center justify-center rounded-md border border-border text-sm font-semibold">Request a quote</button>
+              <button type="button" onClick={() => { setQuotePlan(plan.id); document.getElementById('plan-quote')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) }} className="mt-3 flex h-10 w-full items-center justify-center rounded-md border border-border text-sm font-semibold">Request a quote for {plan.name}</button>
             ) : (
               <button type="button" disabled={busy === plan.id || current?.id === plan.id} onClick={() => choose(plan.id)} className="mt-3 flex h-10 w-full items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100">
                 {busy === plan.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {current?.id === plan.id ? 'Current plan' : current ? 'Switch to this' : 'Choose this plan'}
+                {current?.id === plan.id ? 'Current plan' : current ? `Switch to ${plan.name}` : `Choose ${plan.name}`}
               </button>
             )}
           </div>
