@@ -8,7 +8,7 @@ import { SaveButton } from '@/components/save-button'
 import { RailCard } from '@/components/rail-card'
 import { useSaved, type SavedEvent } from '@/lib/saved'
 import { displayTitle, parentCategory } from '@/lib/display-public'
-import { tierDef } from '@/lib/tiers'
+import { LOCAL_AD, TIERS, formatAud, tierDef } from '@/lib/tiers'
 import { ReachBeacon } from '@/components/reach-beacon'
 import type { ClientImage } from '@/lib/images/spec'
 
@@ -104,11 +104,14 @@ function FeaturedRailCard({ it }: { it: FeaturedItem }) {
 }
 
 function PromoteCard() {
+  const boost = TIERS.find((t) => t.key === 'SILVER')!
   return (
     <Link href="/promoters" className="flex w-[200px] shrink-0 snap-start flex-col justify-center gap-2 rounded-2xl border-2 border-dashed border-primary/60 p-4 transition hover:bg-primary/5 lg:w-auto">
+      <span className="self-start rounded bg-black px-1.5 py-0.5 text-xs font-bold text-white">HOUSE AD</span>
       <Megaphone className="w-6 h-6 text-primary" />
       <p className="font-semibold text-sm">This spot could be yours</p>
-      <p className="text-xs text-muted-foreground">From $19 to get eyes on it.</p>
+      <p className="text-xs text-muted-foreground">A {boost.name} package puts your event in this band: {formatAud(boost.prices[boost.headlineDays])} for {boost.headlineDays} days.</p>
+      <p className="text-xs text-muted-foreground">The {formatAud(LOCAL_AD.priceCents)} one is different: a business recommended under an event, until it ends.</p>
     </Link>
   )
 }
