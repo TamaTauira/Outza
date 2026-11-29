@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client'
+import { HELD_BACK_TITLE_NOT } from './community-shared'
 import type { AiFilters } from './ai-search-parse'
 import { tagForms } from './ai-search-rank'
 import { LGBTI_NEEDLES, isLgbtiTerm, searchSpellings } from './search-fold'
@@ -153,8 +154,11 @@ export function askNotEndedTodayWhere(today: string, nowMinutes: number): Prisma
  * event page 404s, so an Ask result would disclose a listing that is
  * public nowhere else, and a promoter draft saved before email
  * verification is exactly that row. Spreading PUBLIC_EVENT_AND itself
- * would also pull in its moderation-status and test-title arms, which
- * Ask has never applied — a wider change than closing this hole.
+ * would also pull in its moderation-status arm, which Ask has never
+ * applied — a wider change than closing this hole. The held-back title
+ * arms (HELD_BACK_TITLE_NOT) do apply, since E2E-51: a test or QA row
+ * Ask surfaced would be a public listing like any other, and every
+ * other public surface already holds those titles back.
  * Every query the route issues builds on the one base `where`, so
  * these arms cover the strict pass, the broadened-keyword retry and
  * the keyword-free fallback alike.
@@ -164,5 +168,6 @@ export function askPublicVisibilityAnd(): Prisma.EventWhereInput[] {
     { deletedAt: null },
     { hidden: false },
     { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
+    HELD_BACK_TITLE_NOT,
   ]
 }

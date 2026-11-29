@@ -96,7 +96,7 @@ test('before 1am the ended-today condition admits all of today, like the post-fi
   assert.equal(notEndedMatches(where, at(null)), true)
 })
 
-type VisibilityRow = { deletedAt: Date | null; hidden: boolean; approvalState: string | null }
+type VisibilityRow = { deletedAt: Date | null; hidden: boolean; approvalState: string | null; title?: string | null }
 
 /** Interprets the arms askPublicVisibilityAnd builds, the way the SQL would. */
 function visibilityMatches(arms: unknown, row: VisibilityRow): boolean {
@@ -105,6 +105,18 @@ function visibilityMatches(arms: unknown, row: VisibilityRow): boolean {
     const rec = arm as Record<string, unknown>
     if ('deletedAt' in rec) return row.deletedAt === rec.deletedAt
     if ('hidden' in rec) return row.hidden === rec.hidden
+    if ('NOT' in rec) {
+      // The held-back title NOT (E2E-51): the row passes when no arm matches its title.
+      const or = (rec.NOT as Record<string, unknown>).OR as Array<{ title: Record<string, string> }>
+      const text = (row.title ?? '').toLowerCase()
+      return !or.some((child) => {
+        const c = child.title
+        if (c.startsWith && text.startsWith(c.startsWith.toLowerCase())) return true
+        if (c.equals && text === c.equals.toLowerCase()) return true
+        if (c.contains && text.includes(c.contains.toLowerCase())) return true
+        return false
+      })
+    }
     if (Array.isArray(rec.OR)) {
       return rec.OR.some((child) => row.approvalState === (child as Record<string, unknown>).approvalState)
     }
@@ -117,11 +129,13 @@ test('the public-visibility arms keep hidden listings out of Ask', () => {
   // The hidden arm is in the built where itself, not just implied by a
   // neighbouring condition — it is the arm the route used to lack.
   assert.ok(JSON.stringify(arms).includes('"hidden":false'))
-  const row = (over: Partial<VisibilityRow>): VisibilityRow => ({ deletedAt: null, hidden: false, approvalState: null, ...over })
+  const row = (over: Partial<VisibilityRow>): VisibilityRow => ({ deletedAt: null, hidden: false, approvalState: null, title: 'Jazz at the Enmore', ...over })
   assert.equal(visibilityMatches(arms, row({})), true) // a public listing is in
   assert.equal(visibilityMatches(arms, row({ approvalState: 'APPROVED' })), true)
   assert.equal(visibilityMatches(arms, row({ hidden: true })), false) // a pre-verification draft stays out
   assert.equal(visibilityMatches(arms, row({ hidden: true, approvalState: 'APPROVED' })), false) // approval does not unhide
   assert.equal(visibilityMatches(arms, row({ deletedAt: new Date() })), false) // soft-deleted stays out
   assert.equal(visibilityMatches(arms, row({ approvalState: 'PENDING' })), false) // unapproved stays out
+  assert.equal(visibilityMatches(arms, row({ title: 'QA Test — Valley Late Set' })), false) // a QA row stays out (E2E-51)
+  assert.equal(visibilityMatches(arms, row({ title: 'QA Testing Workshop' })), true) // a real QA-careers event stays in
 })

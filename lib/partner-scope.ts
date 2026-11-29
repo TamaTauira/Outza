@@ -193,6 +193,15 @@ export function titleHeldBack(title: string | null | undefined): boolean {
     || text.startsWith('test ')
     || text.startsWith('[test')
     || text.includes('test test')
+    || text === 'qa test'
+    || text.startsWith('qa test ')
+    || text.startsWith('qa test-')
+    || text.startsWith('qa test:')
+    || text.startsWith('qa test–')
+    || text.startsWith('qa test—')
+    || text.startsWith('[qa]')
+    || text.startsWith('[qa ')
+    || text.startsWith('[qa-')
     || text.includes('private event')
     || text.includes('[model pending')
     || text.includes('[model unconfirmed')
@@ -204,6 +213,15 @@ export function titleHeldBackWhere(): Prisma.EventWhereInput {
     { title: { startsWith: 'test ', mode: 'insensitive' } },
     { title: { startsWith: '[test', mode: 'insensitive' } },
     { title: { contains: 'test test', mode: 'insensitive' } },
+    { title: { startsWith: 'qa test ', mode: 'insensitive' } },
+    { title: { startsWith: 'qa test-', mode: 'insensitive' } },
+    { title: { startsWith: 'qa test:', mode: 'insensitive' } },
+    { title: { startsWith: 'qa test–', mode: 'insensitive' } },
+    { title: { startsWith: 'qa test—', mode: 'insensitive' } },
+    { title: { equals: 'qa test', mode: 'insensitive' } },
+    { title: { startsWith: '[qa]', mode: 'insensitive' } },
+    { title: { startsWith: '[qa ', mode: 'insensitive' } },
+    { title: { startsWith: '[qa-', mode: 'insensitive' } },
     { title: { contains: 'private event', mode: 'insensitive' } },
     { title: { contains: '[model pending', mode: 'insensitive' } },
     { title: { contains: '[model unconfirmed', mode: 'insensitive' } },

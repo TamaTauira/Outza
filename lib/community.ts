@@ -13,7 +13,7 @@ import { eventPath, citySlug, cityToday, addDaysKey } from '@/lib/seo'
 import { makeSeriesKey } from '@/lib/event-store'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
-  defaultWindow, filterCommunityListings, isWhenKey, moderationResult, overRateLimit, parseCommunity, sectionByKey, suburbMatches,
+  defaultWindow, filterCommunityListings, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, sectionByKey, suburbMatches,
   type CommunityInput, type CommunityOccurrence, type CommunityPageKind,
 } from '@/lib/community-shared'
 
@@ -417,6 +417,7 @@ export async function communityOccurrences(opts: {
       approvalState: 'APPROVED',
       deletedAt: null,
       duplicateOfId: null,
+      ...HELD_BACK_TITLE_NOT,
       ...(city ? { city: city.name } : {}),
     },
     select: PUBLIC_SELECT,
