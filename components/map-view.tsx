@@ -227,8 +227,8 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
 
   // Create the map once Leaflet has loaded
   useEffect(() => {
-    // The basemap chunk is the map's biggest download; start it now so it
-    // loads in parallel with Leaflet and the events fetch.
+    // Start the basemap plugin chunk downloading now so it loads in
+    // parallel with Leaflet and the events fetch, not after them.
     preloadBasemap()
     let cancelled = false
     ;(async () => {
@@ -261,12 +261,16 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
         if (cancelled || !mapIsLive(map)) return
         if (tileRef.current) map.removeLayer(tileRef.current)
         tileRef.current = layer.addTo(map)
-        const paint = () => { if (!cancelled) setBasemapReady(true) }
+        const paint = () => {
+          if (cancelled) return
+          if (fallback !== undefined) window.clearTimeout(fallback)
+          setBasemapReady(true)
+        }
         // The layer never fires a Leaflet 'load' event (see onBasemapReady),
-        // so readiness comes from the GL map itself; the timer is only a
-        // fallback for a basemap that never reports.
-        offReady = onBasemapReady(layer, paint)
+        // so readiness comes from the GL map itself. The fallback timer is
+        // armed first, so even a subscription failure cannot trap the loader.
         fallback = window.setTimeout(paint, 2500)
+        offReady = onBasemapReady(layer, paint)
       } catch (err) {
         if (!isBareNetworkFault(err)) console.error('Map style failed to load:', err)
       }

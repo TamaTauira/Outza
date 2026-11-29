@@ -59,7 +59,10 @@ export async function createBasemap(L: any, dark: boolean) {
  */
 export function onBasemapReady(layer: any, cb: () => void): () => void {
   const gl = typeof layer?.getMaplibreMap === 'function' ? layer.getMaplibreMap() : layer?._glMap
-  if (!gl) { cb(); return () => { } }
+  // No GL map means the layer was never really added; stay silent and let
+  // the caller's fallback timer decide rather than claiming a paint that
+  // never happened.
+  if (!gl) return () => { }
   if (typeof gl.loaded === 'function' && gl.loaded()) { cb(); return () => { } }
   let fired = false
   const handler = () => { if (!fired) { fired = true; cb() } }
