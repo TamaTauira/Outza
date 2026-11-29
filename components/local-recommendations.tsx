@@ -6,7 +6,7 @@ import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { Car, Compass, ExternalLink, Loader2, MapPin, Store, Utensils, Wine, X } from 'lucide-react'
 import { LOCAL_AD, formatAud } from '@/lib/tiers'
-import { LIMITS, LOCAL_AD_KINDS, kindLabel, localAdSlotVisibility, type LocalAdKind } from '@/lib/local-ads-shared'
+import { LIMITS, LOCAL_AD_KINDS, kindLabel, localAdSlotVisibility, normaliseBlurb, type LocalAdKind } from '@/lib/local-ads-shared'
 import { cn } from '@/lib/utils'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 
@@ -46,7 +46,8 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
     if (!agreePromoterTerms) { toast.error('Tick that you agree to the Promoter Terms.'); return }
-    if (form.blurb.length > LIMITS.blurb) { toast.error(`Description must be 10–${LIMITS.blurb} characters`); return }
+    const blurbLength = normaliseBlurb(form.blurb).length
+    if (blurbLength < 10 || blurbLength > LIMITS.blurb) { toast.error(`Description must be 10–${LIMITS.blurb} characters`); return }
     setBusy(true)
     try {
       const res = await fetch('/api/local-ads/checkout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, eventId, agreePromoterTerms: true }) })
@@ -65,7 +66,7 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
   // in lib/local-ads-shared). The promoter requirement lives at the point
   // of sale — the checkout API — not in this render gate.
   const slot = localAdSlotVisibility({ adCount: ads.length, slotsLeft, youHaveOne })
-  const blurbOver = form.blurb.length > LIMITS.blurb
+  const blurbOver = normaliseBlurb(form.blurb).length > LIMITS.blurb
   if (!loaded || !slot.showSection) return null
   const canBuy = slot.showBuyButton
 
@@ -130,10 +131,10 @@ export function LocalRecommendations({ eventId, eventTitle, venue }: { eventId: 
             <label className="text-sm">Business name<input required maxLength={LIMITS.businessName} className={field} value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} placeholder="e.g. Bella Trattoria" /></label>
             <label className="text-sm">Website or booking link<input required maxLength={LIMITS.url} className={field} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder="bellatrattoria.com.au/book" /></label>
           </div>
-          <label className="text-sm block">Short description <span className={blurbOver ? 'text-destructive' : 'text-muted-foreground'}>({form.blurb.length}/{LIMITS.blurb})</span>
-            <textarea required minLength={10} rows={2} aria-invalid={blurbOver || undefined} className={field} value={form.blurb} onChange={(e) => setForm({ ...form, blurb: e.target.value })} placeholder="Pre-show set menu, 5 minutes’ walk from the venue." />
+          <label className="text-sm block">Short description <span className={blurbOver ? 'text-destructive' : 'text-muted-foreground'}>({normaliseBlurb(form.blurb).length}/{LIMITS.blurb})</span>
+            <textarea required minLength={10} rows={2} aria-invalid={blurbOver || undefined} aria-describedby={blurbOver ? 'local-ad-blurb-alert' : undefined} className={field} value={form.blurb} onChange={(e) => setForm({ ...form, blurb: e.target.value })} placeholder="Pre-show set menu, 5 minutes’ walk from the venue." />
           </label>
-          {blurbOver && <p className="text-sm text-destructive" role="alert">Description must be 10–{LIMITS.blurb} characters</p>}
+          {blurbOver && <p id="local-ad-blurb-alert" className="text-sm text-destructive" role="alert">Description must be 10–{LIMITS.blurb} characters</p>}
           <label className="text-sm block">Address <span className="text-muted-foreground">(optional)</span><input maxLength={LIMITS.address} className={field} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="12 Example St, Sydney" /></label>
           <p className="text-xs text-muted-foreground">Only describe what you actually offer. Listings that are misleading or unrelated to the event may be removed. See our <Link href="/disclaimer" className="underline">disclaimer</Link>.</p>
           <PromoterTermsCheck id="local-ad-promoter-terms" checked={agreePromoterTerms} onChange={setAgreePromoterTerms} />
