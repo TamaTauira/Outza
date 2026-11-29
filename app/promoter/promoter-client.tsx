@@ -24,6 +24,7 @@ import { AudienceCard } from './audience-card'
 import { IntelTab } from './intel-tab'
 import { BoostStudio } from './boost-studio'
 import { OrganiserPlans } from './organiser-plans'
+import { TimeField } from './time-field'
 import { InsightsPanel } from './insights-panel'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 import { ClaimListingForm } from '@/components/claim-form'
@@ -643,9 +644,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           <form onSubmit={create} className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm font-medium sm:col-span-2">Title<input required value={form.title} onChange={set('title')} placeholder="Harbour nights" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium">Start date<input required inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={form.date} onChange={set('date')} className={`${field} mt-1 font-normal`} /></label>
-            <label className="block text-sm font-medium">Start time<input type="time" value={form.time} onChange={set('time')} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
+            <label className="block text-sm font-medium">Start time<TimeField value={form.time} onChange={(v) => setForm((f) => applyListingField(f, 'time', v))} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
             <label className="block text-sm font-medium">End date<input inputMode="numeric" placeholder="dd/mm/yyyy" autoComplete="off" value={form.endDate} onChange={set('endDate')} className={`${field} mt-1 font-normal`} /></label>
-            <label className="block text-sm font-medium">Finish time<input type="time" value={form.endTime} onChange={set('endTime')} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
+            <label className="block text-sm font-medium">Finish time<TimeField value={form.endTime} onChange={(v) => setForm((f) => applyListingField(f, 'endTime', v))} className={`${field} mt-1 min-w-[9rem] font-normal`} /></label>
             <label className="block text-sm font-medium">Venue<input required value={form.venueName} onChange={set('venueName')} placeholder="Venue name" className={`${field} mt-1 font-normal`} /></label>
             <label className="block text-sm font-medium">City<select value={form.city} onChange={set('city')} className={`${field} mt-1 font-normal`}>{CITIES.map((c) => <option key={c.name} value={c.name}>{boardDisplayName(c.name)}</option>)}</select></label>
             <label className="block text-sm font-medium sm:col-span-2">Address<input value={form.venueAddress} onChange={set('venueAddress')} placeholder="Street, suburb, postcode" className={`${field} mt-1 font-normal`} /></label>
