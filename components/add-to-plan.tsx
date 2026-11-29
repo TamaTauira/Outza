@@ -42,9 +42,11 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
     }
     const onScroll = () => {
       // Focusing the panel's own name field can scroll it into view; that
-      // scroll must not dismiss the panel before the user can type.
+      // scroll must not dismiss the panel before the user can type. Only the
+      // editable field is exempt — the trigger button keeps focus after
+      // opening, and exempting it would defeat scroll dismissal entirely.
       const active = document.activeElement
-      if (active && wrapRef.current?.contains(active)) return
+      if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && wrapRef.current?.contains(active)) return
       setOpen(false)
     }
     window.addEventListener('keydown', onKey, true)
