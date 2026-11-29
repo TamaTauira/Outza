@@ -160,14 +160,14 @@ async function nextTargets(take: number, now: Date, skipTicketmaster: boolean): 
   return selectCandidates('past', take, now, skipTicketmaster)
 }
 
-export type OutcomeCandidate = { id: string; ticketUrl: string | null; sourceUrl: string | null }
+export type OutcomeCandidate = { id: string; ticketUrl: string | null; sourceUrl: string | null; date: Date }
 
 async function idsForGroup(group: PriceGroup, ticketPage: string | null): Promise<string[]> {
   const byId = new Map<string, OutcomeCandidate>()
-  for (const id of group.ids) byId.set(id, { id, ticketUrl: null, sourceUrl: null })
+  for (const id of group.ids) byId.set(id, { id, ticketUrl: null, sourceUrl: null, date: group.sample.date })
   const known = await withStatementTimeout(QUERY_TIMEOUT_MS, (tx) => tx.event.findMany({
     where: { id: { in: group.ids } },
-    select: { id: true, ticketUrl: true, sourceUrl: true },
+    select: { id: true, ticketUrl: true, sourceUrl: true, date: true },
   })).catch(() => [] as OutcomeCandidate[])
   for (const row of known) byId.set(row.id, row)
   if (group.urls.length) {
@@ -181,7 +181,7 @@ async function idsForGroup(group: PriceGroup, ticketPage: string | null): Promis
           { OR: group.urls.flatMap((url) => [{ ticketUrl: url }, { sourceUrl: url }]) },
         ],
       },
-      select: { id: true, ticketUrl: true, sourceUrl: true },
+      select: { id: true, ticketUrl: true, sourceUrl: true, date: true },
       take: 200,
     }))
     for (const row of more) if (!byId.has(row.id)) byId.set(row.id, row)
