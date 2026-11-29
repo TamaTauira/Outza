@@ -48,10 +48,19 @@ export function ruleMissingCoords(input: {
   geocoded: { lat: number; lng: number } | null
   failures: number
   centroid: { lat: number; lng: number } | null
-  /** Promoted or organiser-owned listings stay with a person when no pin can be placed. */
+  /** Promoted or organiser-owned listings stay with a person for any placement decision. */
   promoted?: boolean
 }): Ruling {
   if (input.hasPin) return act('close-audit', 'A pin is already stored.', 0.99)
+  if (input.promoted) {
+    return digest(
+      'Promoted or organiser-owned venue. Approve closes the flag and leaves the listing as it is. Decline leaves it in the queue.',
+      'A protected venue stays with a person.',
+      0.3,
+      'close-audit',
+      'leave-open',
+    )
+  }
   if (input.geocoded) {
     return act('set-coords', 'Geocode placed the venue. The listing stays.', 0.88, 'bot:rules', {
       patch: { lat: input.geocoded.lat, lng: input.geocoded.lng },
@@ -64,15 +73,6 @@ export function ruleMissingCoords(input: {
     })
   }
   if (failures >= 3) {
-    if (input.promoted) {
-      return digest(
-        'No geocode and no suburb centroid. Approve closes the flag and leaves the listing unpinned. Decline leaves it in the queue.',
-        'Could not place a promoted or organiser-owned venue.',
-        0.3,
-        'close-audit',
-        'leave-open',
-      )
-    }
     return act('close-audit', 'Geocode failed three times and there is no suburb centroid. The flag is closed; the listing stays unpinned and geocoding keeps retrying in the background.', 0.6)
   }
   return { outcome: 'skip', reason: 'Geocode will be tried again.' }
@@ -139,8 +139,10 @@ export type DeterministicPair = { action: 'link' | 'review' | 'separate'; confid
 export function ruleDuplicateReview(input: {
   score: number | null
   thresholds?: Thresholds
-  /** The kept listing the flag names no longer exists. */
+  /** The kept listing the flag names no longer exists. Only set when an id was parsed and its lookup missed. */
   primaryGone?: boolean
+  /** Either listing is organiser-owned or promoted right now. */
+  protectedPair?: boolean
   /** The deterministic matcher's verdict on the same pair, when it could be computed. */
   det?: DeterministicPair | null
   /** Distinct days on which the model failed to score this pair, today included. */
@@ -153,6 +155,18 @@ export function ruleDuplicateReview(input: {
     // ever coexist again.
     return act('dismiss-duplicate', 'The listing this pair was flagged against is gone, so there is nothing to link to. The flag is dismissed; the listing is unchanged.', 0.9)
   }
+  if (input.protectedPair) {
+    // Protection is re-checked at decision time, not just flag time: a
+    // listing claimed or promoted since the flag was raised is never
+    // auto-merged or auto-dismissed.
+    return digest(
+      'One of these listings is organiser-owned or promoted. Approve links the second listing as a duplicate. Decline leaves both public.',
+      'A protected listing is in this pair.',
+      0.5,
+      'link-duplicate',
+      'dismiss-duplicate',
+    )
+  }
   const det = input.det ?? null
   // Deterministic strength: a link verdict, or a review verdict at the
   // corroborate band (85+) leans link; a separate verdict leans separate;
@@ -160,12 +174,13 @@ export function ruleDuplicateReview(input: {
   const detLink = !!det && (det.action === 'link' || (det.action === 'review' && det.confidence >= 85))
   const detSeparate = !!det && det.action === 'separate'
   if (input.score == null || !Number.isFinite(input.score)) {
-    // The model did not score. The deterministic matcher is the floor:
-    // its decisive bands decide, its grey zone waits for the model, and
-    // only repeated model failure on separate days sends the pair to a
-    // person.
-    if (det?.action === 'link') {
-      return act('link-duplicate', `The model did not score this pair. The deterministic matcher links them (score ${det.confidence}). The duplicate row stays in the database and drops off public boards.`, det.confidence / 100)
+    // The model did not score. The deterministic matcher is the floor,
+    // on the same bands the scored path uses: its link-grade verdicts
+    // (link, or review at the corroborate band) link, its separate
+    // verdicts dismiss, its grey zone waits for the model, and only
+    // repeated model failure on separate days sends the pair to a person.
+    if (detLink) {
+      return act('link-duplicate', `The model did not score this pair. The deterministic matcher links them (score ${det?.confidence}). The duplicate row stays in the database and drops off public boards.`, (det?.confidence ?? 90) / 100)
     }
     if (det?.action === 'separate') {
       return act('dismiss-duplicate', `The model did not score this pair. The deterministic matcher keeps them separate (score ${det.confidence}). Both stay public.`, clamp01(1 - det.confidence / 100))
@@ -369,6 +384,8 @@ export function ruleClaim(input: {
   dispute: boolean
   promoted: boolean
   domainMatches: boolean
+  /** Another claim for the same listing or venue is also open. */
+  competing?: boolean
 }): Ruling {
   if (input.dispute || input.promoted) {
     return digest(
@@ -377,6 +394,17 @@ export function ruleClaim(input: {
         : 'This listing is promoted or paid. Approve grants the claim. Decline rejects it.',
       input.dispute ? 'Dispute stays with a person.' : 'Paid listing stays with a person.',
       0.3,
+      'approve-claim',
+      'reject-claim',
+    )
+  }
+  if (input.competing) {
+    // Two open claims for the same listing are a dispute in substance,
+    // even when each claimant individually looks legitimate.
+    return digest(
+      'More than one claim is open for this listing. Approve grants this claim. Decline rejects it.',
+      'Competing claims need a person.',
+      0.4,
       'approve-claim',
       'reject-claim',
     )

@@ -28,6 +28,9 @@ test('missing coordinates geocode, then a suburb centroid after three failures',
   if (stuck.outcome === 'act') assert.equal(stuck.action, 'close-audit')
   const stuckPromoted = ruleMissingCoords({ hasPin: false, geocoded: null, failures: 3, centroid: null, promoted: true })
   assert.equal(stuckPromoted.outcome, 'digest')
+  // Promoted venues stay with a person even when a placement exists.
+  assert.equal(ruleMissingCoords({ hasPin: false, geocoded: { lat: -33.87, lng: 151.2 }, failures: 0, centroid: null, promoted: true }).outcome, 'digest')
+  assert.equal(ruleMissingCoords({ hasPin: false, geocoded: null, failures: 3, centroid: { lat: -33.88, lng: 151.18 }, promoted: true }).outcome, 'digest')
 })
 
 test('time conflicts prefer the ticket host, then the newer source', () => {
@@ -103,6 +106,10 @@ test('duplicate review: model failure falls back to the deterministic matcher', 
   const detLink = ruleDuplicateReview({ score: null, det: { action: 'link', confidence: 96 } })
   assert.equal(detLink.outcome, 'act')
   if (detLink.outcome === 'act') assert.equal(detLink.action, 'link-duplicate')
+  // The corroborate band (review at 85+) is link-grade on the fallback too.
+  const detCorroborated = ruleDuplicateReview({ score: null, det: { action: 'review', confidence: 90 } })
+  assert.equal(detCorroborated.outcome, 'act')
+  if (detCorroborated.outcome === 'act') assert.equal(detCorroborated.action, 'link-duplicate')
   const detSeparate = ruleDuplicateReview({ score: null, det: { action: 'separate', confidence: 15 } })
   assert.equal(detSeparate.outcome, 'act')
   if (detSeparate.outcome === 'act') assert.equal(detSeparate.action, 'dismiss-duplicate')
@@ -130,6 +137,12 @@ test('duplicate review: scored pairs need the two scorers to agree', () => {
   assert.equal(ruleDuplicateReview({ score: 0.1, det: { action: 'review', confidence: 75 } }).outcome, 'digest')
   // A mid-band model score stays regardless of the deterministic verdict.
   assert.equal(ruleDuplicateReview({ score: 0.5, det: { action: 'link', confidence: 98 } }).outcome, 'digest')
+})
+
+test('duplicate review: a protected listing in the pair always stays with a person', () => {
+  assert.equal(ruleDuplicateReview({ score: 0.99, det: { action: 'link', confidence: 99 }, protectedPair: true }).outcome, 'digest')
+  assert.equal(ruleDuplicateReview({ score: null, det: { action: 'link', confidence: 99 }, protectedPair: true }).outcome, 'digest')
+  assert.equal(ruleDuplicateReview({ score: 0.05, det: { action: 'separate', confidence: 10 }, protectedPair: true }).outcome, 'digest')
 })
 
 test('held listings: rallies stay hidden, ordinary classes publish, harm is high risk', () => {
@@ -224,6 +237,11 @@ test('claims auto-approve a matching domain and ask unmatched claims for evidenc
     email: 'ada@pottery.example', organiserUrls: [], emailVerified: false, hasEvidence: false, dispute: false, promoted: false, domainMatches: false,
   })
   if (workNoEvidence.outcome === 'act') assert.equal(workNoEvidence.action, 'request-evidence')
+  // Competing claims for the same listing are a dispute in substance:
+  // they stay with a person even when the domain matches.
+  assert.equal(ruleClaim({
+    email: 'ada@pottery.example', organiserUrls: ['https://pottery.example/classes'], emailVerified: false, hasEvidence: false, dispute: false, promoted: false, domainMatches: true, competing: true,
+  }).outcome, 'digest')
   // Evidence attached but nothing matching: a person judges the evidence.
   assert.equal(ruleClaim({
     email: 'ada@pottery.example', organiserUrls: [], emailVerified: false, hasEvidence: true, dispute: false, promoted: false, domainMatches: false,

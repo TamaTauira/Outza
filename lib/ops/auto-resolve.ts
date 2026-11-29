@@ -166,8 +166,9 @@ export async function runAutoResolve(now = new Date()) {
   const budget = () => Date.now() - started >= BUDGET_MS || yieldIfBudget('ops resolve')
 
   while (!budget() && phase <= 5) {
+    const phaseAtLoad = phase
     const batch = await loadPhase(phase, afterId, liveSince, allowBacklog, enabled, thresholds, today, {
-      takeAi: () => ((aiLeft[phase] ?? 0) > 0 && llmConfigured() ? ((aiLeft[phase] as number) -= 1, true) : false),
+      takeAi: () => ((aiLeft[phaseAtLoad] ?? 0) > 0 && llmConfigured() ? ((aiLeft[phaseAtLoad] as number) -= 1, true) : false),
       takeGeo: () => (geoLeft > 0 ? (geoLeft -= 1, true) : false),
       takeFetch: () => (fetchLeft > 0 ? (fetchLeft -= 1, true) : false),
     })
@@ -260,7 +261,7 @@ async function loadAudits(
         select: {
           id: true, title: true, venueName: true, venueAddress: true, suburb: true, city: true, date: true, time: true,
           latitude: true, longitude: true, ticketUrl: true, organiserUrl: true, sourceUrl: true, source: true, sources: true,
-          organiserName: true, status: true, price: true,
+          organiserName: true, status: true, price: true, organiserEditedAt: true,
           promoterId: true, duplicateOfId: true,
           promotions: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 },
         },
@@ -327,6 +328,17 @@ async function prepareCoords(
   budget: BudgetFns,
 ): Promise<Ruling> {
   const failures = await prisma.opsDecision.count({ where: { targetType: 'quality_audit', targetId: auditId, action: 'geocode-failed', undoneAt: null } })
+  const promoted = event.promoterId != null || event.promotions.length > 0
+  if (promoted) {
+    // Protected venues stay with a person; don't spend a geocode on them.
+    return ruleMissingCoords({
+      hasPin: event.latitude != null && event.longitude != null,
+      geocoded: null,
+      failures,
+      centroid: null,
+      promoted: true,
+    })
+  }
   let geocoded: { lat: number; lng: number } | null = null
   let triedAndMissed = false
   if (event.latitude == null || event.longitude == null) {
@@ -360,7 +372,7 @@ async function prepareCoords(
     geocoded,
     failures: failures + (triedAndMissed ? 1 : 0),
     centroid: place.lat != null && place.lng != null ? { lat: place.lat, lng: place.lng } : null,
-    promoted: event.promoterId != null || event.promotions.length > 0,
+    promoted,
   })
 }
 
@@ -437,24 +449,32 @@ function asIdentity(row: IdentityRow): IdentityEvent {
 async function prepareDuplicate(
   auditId: string,
   detail: string | null,
-  event: IdentityRow & { id: string },
+  event: IdentityRow & { id: string; promoterId: string | null; organiserEditedAt: Date | null; promotions: { id: string }[] },
   thresholds: Awaited<ReturnType<typeof loadRuleConfig>>['thresholds'],
   budget: BudgetFns,
 ): Promise<Ruling> {
   const primaryId = duplicatePrimaryId(detail)
-  const primary = primaryId
-    ? await prisma.event.findUnique({
-      where: { id: primaryId },
-      select: {
-        title: true, venueName: true, city: true, date: true, time: true, source: true, organiserName: true,
-        venueAddress: true, status: true, price: true, sourceUrl: true, ticketUrl: true, latitude: true, longitude: true,
-      },
-    })
-    : null
+  if (!primaryId) {
+    // No id could be read out of the flag detail. That is a parse
+    // failure, never evidence the listing is gone: a person looks.
+    return ruleDuplicateReview({ score: null, det: null, modelFailedDays: 2, thresholds })
+  }
+  const primary = await prisma.event.findUnique({
+    where: { id: primaryId },
+    select: {
+      title: true, venueName: true, city: true, date: true, time: true, source: true, organiserName: true,
+      venueAddress: true, status: true, price: true, sourceUrl: true, ticketUrl: true, latitude: true, longitude: true,
+      promoterId: true, organiserEditedAt: true, promotions: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 },
+    },
+  })
   if (!primary) return ruleDuplicateReview({ score: null, primaryGone: true, thresholds })
   // The deterministic matcher runs on every pair now: it is the fallback
   // when the model fails and the second opinion when it scores.
   const det = decideDuplicate(asIdentity(primary), asIdentity(event))
+  const protectedPair =
+    primary.promoterId != null || primary.promotions.length > 0 || primary.organiserEditedAt != null ||
+    event.promoterId != null || event.promotions.length > 0 || event.organiserEditedAt != null
+  if (protectedPair) return ruleDuplicateReview({ score: null, det, protectedPair: true, thresholds })
   if (!budget.takeAi()) return { outcome: 'skip', reason: 'Model budget spent. Next run will try again.' }
   const when = (row: { date: Date; time: string | null }) => `${row.date.toISOString().slice(0, 16)} ${row.time ?? ''}`.trim()
   const score = await scoreDuplicate({
@@ -597,6 +617,14 @@ async function loadEventClaims(
       },
     })
   const out: Work[] = []
+  const claimCounts = events.length
+    ? await prisma.eventClaim.groupBy({
+      by: ['eventId'],
+      where: { status: 'PENDING', eventId: { in: events.map((row) => row.eventId) } },
+      _count: { _all: true },
+    })
+    : []
+  const pendingByEvent = new Map(claimCounts.map((row) => [row.eventId, row._count._all]))
   for (const row of events) {
     if (!shouldResolveExisting(row.createdAt, liveSince, allowBacklog)) continue
     const verified = await prisma.emailVerificationCode.findFirst({
@@ -618,6 +646,7 @@ async function loadEventClaims(
         emailVerified: !!verified,
         hasEvidence: !!row.evidenceUrl,
         dispute: false,
+        competing: (pendingByEvent.get(row.eventId) ?? 0) > 1,
         promoted: !!(row.event.promoterId || row.event.promotions.length),
         domainMatches: emailMatchesOrganiser(row.user.email, urls),
       }),
@@ -640,6 +669,14 @@ async function loadVenueClaims(
     include: { venue: { select: { website: true, officialDomain: true, claimStatus: true } } },
   })
   const out: Work[] = []
+  const venueClaimCounts = venues.length
+    ? await prisma.venueClaimRequest.groupBy({
+      by: ['venueId'],
+      where: { status: 'PENDING', venueId: { in: venues.map((row) => row.venueId) } },
+      _count: { _all: true },
+    })
+    : []
+  const pendingByVenue = new Map(venueClaimCounts.map((row) => [row.venueId, row._count._all]))
   for (const row of venues) {
     if (!shouldResolveExisting(row.submittedAt, liveSince, allowBacklog)) continue
     const verified = await prisma.emailVerificationCode.findFirst({
@@ -660,6 +697,7 @@ async function loadVenueClaims(
         emailVerified: !!verified,
         hasEvidence: !!row.evidenceReference,
         dispute: row.venue.claimStatus === 'CLAIMED',
+        competing: (pendingByVenue.get(row.venueId) ?? 0) > 1,
         promoted: false,
         domainMatches: emailMatchesOrganiser(row.businessEmail, [row.venue.website, row.venue.officialDomain ? `https://${row.venue.officialDomain}` : null]),
       }),
