@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
@@ -61,7 +61,7 @@ type Fields = {
   preset: string
 }
 
-export function CommunitySubmitForm({ category, preset, email }: { category?: string; preset?: string; email: string }) {
+export function CommunitySubmitForm({ category, preset, email, defaultCity }: { category?: string; preset?: string; email: string; defaultCity?: string }) {
   const startedAt = useRef(0)
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
@@ -75,7 +75,7 @@ export function CommunitySubmitForm({ category, preset, email }: { category?: st
     title: '',
     description: starter?.description || '',
     suburb: '',
-    city: 'Sydney',
+    city: defaultCity && CITY_NAMES.includes(defaultCity) ? defaultCity : 'Sydney',
     startDate: '',
     startTime: starter?.startTime || '09:00',
     endTime: starter?.endTime || '',
@@ -98,8 +98,26 @@ export function CommunitySubmitForm({ category, preset, email }: { category?: st
     preset: starter?.key || '',
   })
   const school = f.communityKey === 'school-fundraisers'
+  // The page resolves the visitor's city (stored pick) and the session
+  // email asynchronously, so both can arrive after this form has mounted —
+  // on a direct load of the submit tab they usually do. Follow them until
+  // the person touches the field; after that the field is theirs.
+  const cityTouched = useRef(false)
+  const emailTouched = useRef(false)
+  useEffect(() => {
+    if (defaultCity && CITY_NAMES.includes(defaultCity) && !cityTouched.current) {
+      setF((prev) => (prev.city === defaultCity ? prev : { ...prev, city: defaultCity }))
+    }
+  }, [defaultCity])
+  useEffect(() => {
+    if (email && !emailTouched.current) {
+      setF((prev) => (prev.contactEmail === email ? prev : { ...prev, contactEmail: email }))
+    }
+  }, [email])
   const set = (key: keyof Fields) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     if (!startedAt.current) startedAt.current = Date.now()
+    if (key === 'city') cityTouched.current = true
+    if (key === 'contactEmail') emailTouched.current = true
     const value = e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value
     setF({ ...f, [key]: value })
   }

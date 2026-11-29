@@ -11,7 +11,7 @@ import { type LocalMapPin } from '@/components/local-neighbourhood-map'
 import { LocalBrowse, localItemVenue, type LocalItem } from './local-browse'
 import { useSaved } from '@/lib/saved'
 import { CITY_NAMES, DEFAULT_CITY, cityDef } from '@/lib/cities'
-import { readCity, writeCity } from '@/lib/city-pref'
+import { readCity, readUserCity, resolveBoardCity, writeCity } from '@/lib/city-pref'
 import { LOCAL_SOURCES, fmtDay, fmtTime, localFeedSaveId, localPath } from '@/lib/local-shared'
 import { sectionByKey } from '@/lib/community-shared'
 import { CommunitySubmitForm } from './community-submit-form'
@@ -101,13 +101,46 @@ export function LocalClient() {
     return () => clearInterval(t)
   }, [city])
 
+  const cityResolvedFor = useRef<string | null>(null)
   useEffect(() => {
     const id = setTimeout(() => {
-      const savedCity = readCity()
-      if (savedCity && CITY_NAMES.includes(savedCity)) setCityState(savedCity)
+      const userId = (session?.user as { id?: string } | undefined)?.id ?? null
+      const key = userId ?? 'guest'
+      if (cityResolvedFor.current === key) return
+      cityResolvedFor.current = key
+      const device = readCity()
+      const own = userId ? readUserCity(userId) : null
+      // Same precedence as the board (resolveBoardCity): the person's own
+      // pick, then this device's pick, then their account home city. Only a
+      // signed-in person with nothing stored needs the /api/me round-trip
+      // for the home-city rung; a stored pick settles it on its own.
+      if (own !== null || device !== null || !userId) {
+        const next = resolveBoardCity({ userCity: own, guestCity: device, homeCity: null, signedIn: !!userId })
+        if (CITY_NAMES.includes(next)) setCityState(next)
+        return
+      }
+      fetch('/api/me')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          // The fetch was in flight a while. If the identity changed, or
+          // the person has since made a pick of their own, that wins —
+          // the home city only fills a gap that is still empty.
+          if (cityResolvedFor.current !== key) return
+          const deviceNow = readCity()
+          const ownNow = readUserCity(userId)
+          if (deviceNow !== null || ownNow !== null) {
+            const picked = resolveBoardCity({ userCity: ownNow, guestCity: deviceNow, homeCity: null, signedIn: true })
+            if (CITY_NAMES.includes(picked)) setCityState(picked)
+            return
+          }
+          const home = j?.user?.homeCity
+          const next = resolveBoardCity({ userCity: own, guestCity: device, homeCity: typeof home === 'string' ? home : null, signedIn: true })
+          if (CITY_NAMES.includes(next)) setCityState(next)
+        })
+        .catch(() => {})
     }, 0)
     return () => clearTimeout(id)
-  }, [])
+  }, [session?.user])
 
   useEffect(() => {
     const t = setTimeout(() => setQueryText(query), 250)
@@ -336,7 +369,7 @@ export function LocalClient() {
         {tab === 'submit' && (
           <div className="mt-6">
             <button type="button" onClick={() => setTab('browse')} className="text-sm font-semibold text-primary">Back to what’s nearby</button>
-            <CommunitySubmitForm category={params.get('category') ?? (category || undefined)} email={session?.user?.email ?? ''} />
+            <CommunitySubmitForm category={params.get('category') ?? (category || undefined)} email={session?.user?.email ?? ''} defaultCity={city} />
           </div>
         )}
 
