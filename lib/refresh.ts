@@ -477,11 +477,17 @@ async function warmSuburbTotals() {
       }
       const listOutcome = await warmTotalsCities(suburbWarmOrder(CITIES, Date.now()), async (city, budgetMs) => {
         const run = await runWithSourceBudget(`Suburb list warm ${city.name}`, budgetMs, async () => {
+          // A rejection is logged where it is caught, with its true
+          // cause, and carried back as the -1 sentinel: the outcome
+          // handling below must not report it a second time as an
+          // empty result, whose logged causes would all be wrong.
+          let rejected = false
           const suburbs = await citySuburbs(city, 1).catch((err) => {
             console.error(`[refresh] suburb list warm failed for ${city.name}: ${err instanceof Error ? err.message : err}`)
+            rejected = true
             return null
           })
-          return suburbs?.length ?? 0
+          return rejected ? -1 : (suburbs?.length ?? 0)
         })
         if (run.error) {
           console.error(`[refresh] suburb list warm failed for ${city.name}: ${run.error.message}`)
@@ -491,13 +497,30 @@ async function warmSuburbTotals() {
           console.error(`[refresh] suburb list warm for ${city.name} hit its time budget`)
           return false
         }
+        if (run.value === -1) {
+          // Already logged with its cause where the read was caught.
+          return false
+        }
         if (!run.value) {
           console.error(`[refresh] suburb list warm produced no suburbs for ${city.name}: the fill was refused, saturated or truncated, or the city genuinely has none`)
           return false
         }
         return true
       }, { budgetMs: leftMs, cityBudgetMs: SUBURB_LIST_WARM_CITY_BUDGET_MS })
-      console.log(`[refresh] suburb list warm: ${listOutcome.warmed.length}/${CITIES.length} cities refreshed${listOutcome.failed.length ? `; failed: ${listOutcome.failed.join(', ')}` : ''}${listOutcome.skipped.length ? `; skipped: ${listOutcome.skipped.join(', ')}` : ''}`)
+      // The lists walk runs in rotated order, but its outcome is
+      // reported in catalogue order like the totals line, so the
+      // two lines stay comparable from hour to hour and a skipped
+      // city reads as itself, not as a rotation artefact. The verb
+      // is "returned" rather than the totals line's "refreshed":
+      // this read has no ok discriminator, so a non-empty return
+      // (a fresh fill, or the last good list the fail-safe serves)
+      // is the strongest claim the evidence supports.
+      const catalogueOrder = new Map(CITIES.map((c, i) => [c.name, i] as const))
+      const byCatalogue = (a: string, b: string) => (catalogueOrder.get(a) ?? 0) - (catalogueOrder.get(b) ?? 0)
+      listOutcome.warmed.sort(byCatalogue)
+      listOutcome.failed.sort(byCatalogue)
+      listOutcome.skipped.sort(byCatalogue)
+      console.log(`[refresh] suburb list warm: ${listOutcome.warmed.length}/${CITIES.length} cities returned suburbs${listOutcome.failed.length ? `; failed: ${listOutcome.failed.join(', ')}` : ''}${listOutcome.skipped.length ? `; skipped: ${listOutcome.skipped.join(', ')}` : ''}`)
     })
   } catch (err) {
     console.error('[refresh] suburb totals warm failed', err instanceof Error ? err.message : err)

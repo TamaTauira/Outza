@@ -143,6 +143,12 @@ test('the warm fills the suburbs cache as well as the totals, inside the warm co
   // that, or a suburbs cache that stays empty behind a green
   // totals outcome is invisible.
   assert.ok(warm.includes('suburb list warm produced no suburbs'), 'an empty suburbs result in the warm is logged, not silently accepted')
+  // A rejected read is logged once, where it is caught, with its
+  // true cause — the sentinel carries it past the outcome handling
+  // so it is never reported a second time as an empty result,
+  // whose logged causes (refused, saturated, truncated, genuinely
+  // none) would all be wrong for a rejection.
+  assert.ok(warm.includes('run.value === -1'), 'a rejected suburbs read is carried past the outcome handling by its sentinel, not re-reported as an empty result')
   // The warm-context marker doubles as the fills' authorisation:
   // nothing else in refresh.ts may open that context, or a render
   // path added later could quietly regain the right to fill.
@@ -159,7 +165,16 @@ test('the suburb-list walk budgets fit inside the warm envelope the totals walk 
   // totals-sized budget.
   assert.ok(SUBURB_LIST_WARM_CITY_BUDGET_MS >= 25_000, 'a city\'s suburbs budget covers one full warm statement race')
   assert.ok(SUBURB_LIST_WARM_CITY_BUDGET_MS < TOTALS_WARM_CITY_BUDGET_MS, 'a suburbs fill never gets a totals-sized city budget')
-  assert.ok(SUBURB_LIST_WARM_MIN_SLICE_MS < SUBURB_LIST_WARM_CITY_BUDGET_MS, 'the smallest slice worth starting for is under one city\'s budget: the walk shrinks offers to what is left')
+  // The floor for starting the phase is one full city offer: a
+  // smaller leftover can only fund attempts whose 25s statement
+  // race plus the source budget's 2s grace cannot land inside what
+  // they were offered — guaranteed recorded failures and abandoned
+  // SQL in exactly the saturated conditions that leave slices
+  // small, and the rotation would then treat those cities as if
+  // they had had a real attempt. Pin the floor at the race plus
+  // the grace, and at the full city budget.
+  assert.ok(SUBURB_LIST_WARM_MIN_SLICE_MS >= 27_000, 'the lists phase never starts below one statement race plus the budget grace')
+  assert.ok(SUBURB_LIST_WARM_MIN_SLICE_MS >= SUBURB_LIST_WARM_CITY_BUDGET_MS, 'a started lists phase funds at least one city its full offer')
 })
 
 test('the suburb-list walk order rotates hourly through the whole catalogue', () => {

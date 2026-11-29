@@ -90,12 +90,16 @@ export const TOTALS_WARM_CITY_BUDGET_MS = 120_000
 export const SUBURB_LIST_WARM_CITY_BUDGET_MS = 30_000
 /**
  * The smallest leftover of the warm's wall clock worth starting the
- * suburb-list walk with. Below this, no city's single statement has
- * a realistic chance to land, so the phase is skipped and the skip is
- * logged instead of burning the tail of the envelope on attempts
- * that cannot finish.
+ * suburb-list walk with: one city's full offer. A phase that starts
+ * with less than a whole city budget can only make attempts whose
+ * 25s statement race plus the budget's 2s grace cannot land inside
+ * what they were offered — recorded failures and abandoned SQL, in
+ * exactly the saturated conditions that leave slices small. At one
+ * full city budget, at least the lead city gets a real attempt.
+ * Below the floor the phase is skipped and the skip is logged
+ * instead of burning the tail of the envelope on futile attempts.
  */
-export const SUBURB_LIST_WARM_MIN_SLICE_MS = 5_000
+export const SUBURB_LIST_WARM_MIN_SLICE_MS = 30_000
 
 /**
  * Budget for finalize's quality pass, or null when starting it would run
