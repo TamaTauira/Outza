@@ -84,6 +84,13 @@ export function mergeServerCollections<T extends CollectionShape>(server: T[], p
  * edited the collection on another device after this device queued its
  * edit. Those ops are retired before a drain, so a stale whole-list
  * snapshot can never overwrite the newer server version.
+ *
+ * The two stamps are not the same clock: a pending upsert carries the
+ * editing device's edit time, while the server row carries the
+ * server's receipt time (Prisma @updatedAt). Receipt is never earlier
+ * than the edit it stored, so comparisons are last-writer-wins by
+ * arrival — a deliberate approximation, exact enough on devices whose
+ * clocks are network-synced.
  */
 export function staleUpsertIds<T extends CollectionShape>(server: T[], pendingUpserts: T[]): string[] {
   const serverTs = new Map(server.map((c) => [c.id, ts(c)]))

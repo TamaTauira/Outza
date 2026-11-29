@@ -108,7 +108,7 @@ export async function GET(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   const owner = new URL(req.url).searchParams.get('owner')
-  if (owner && owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, collections: [] }, { status: 409 })
+  if (owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, collections: [] }, { status: 409 })
   return list(me.id)
 }
 
@@ -129,7 +129,7 @@ export async function POST(req: Request) {
   } catch {
     b = {}
   }
-  if (typeof b?.ownerId === 'string' && b.ownerId !== me.id) {
+  if (b?.ownerId !== me.id) {
     return NextResponse.json({ error: 'stale-owner' }, { status: 409 })
   }
   if (Array.isArray(b?.collections)) {

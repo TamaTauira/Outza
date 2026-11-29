@@ -173,14 +173,23 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
  * and a same-millisecond re-edit is kept when its content differs from
  * what was pushed.
  */
-async function drainPending(userId: string): Promise<void> {
+async function drainPending(userId: string): Promise<boolean> {
   const ops = readPending(userId)
-  if (!ops.upserts.length && !ops.deletes.length) return
+  if (!ops.upserts.length && !ops.deletes.length) return true
   const server = await fetchServerCollections(userId)
-  if (server.state !== 'ok') return
+  if (server.state !== 'ok') return false
+  // Upserts the server has moved past are never pushed — a newer edit
+  // from another device would be overwritten — and they are retired in
+  // the reconciliation at the end, not by an early write here: an early
+  // write from this pre-fetch snapshot would clobber anything queued
+  // while the guard read was in flight.
+  const serverTs = new Map(server.collections.map((c) => [c.id, c.updatedAt]))
+  const stillStale = (c: Collection) => {
+    const at = serverTs.get(c.id)
+    return at !== undefined && c.updatedAt < at
+  }
   const stale = new Set(staleUpsertIds(server.collections, ops.upserts))
   const liveUpserts = ops.upserts.filter((c) => !stale.has(c.id))
-  if (stale.size) writePending(userId, { upserts: liveUpserts, deletes: ops.deletes })
 
   const failedUpserts: Collection[] = []
   const failedDeletes: string[] = []
@@ -218,6 +227,10 @@ async function drainPending(userId: string): Promise<void> {
   const now = readPending(userId)
   const upserts = [...failedUpserts]
   for (const c of now.upserts) {
+    // Retire stale ops here, against the fresh queue: an edit of the
+    // same collection made during the drain carries a newer stamp and
+    // is kept; the stale snapshot itself is dropped.
+    if (stillStale(c)) continue
     const pushed = pushedUpserts.get(c.id)
     if (!pushed) {
       if (!upserts.some((x) => x.id === c.id)) upserts.push(c)
@@ -230,6 +243,7 @@ async function drainPending(userId: string): Promise<void> {
     if (!pushedDeletes.has(id) && !deletes.includes(id)) deletes.push(id)
   }
   writePending(userId, { upserts: upserts.filter((c) => !deletes.includes(c.id)), deletes })
+  return true
 }
 
 // Pushes and syncs for one account run one at a time, in call order.
@@ -259,7 +273,7 @@ export function syncCollectionsWithAccount(userId: string): Promise<void> {
   const running = syncInFlight.get(userId)
   if (running) return running
   const run = enqueueAccountTask(userId, async () => {
-    await drainPending(userId)
+    if (!(await drainPending(userId))) collectionsSyncMissed = true
     const server = await fetchServerCollections(userId)
     if (server.state === 'stale') return
     if (server.state !== 'ok') {
@@ -321,7 +335,9 @@ export function useCollections() {
       if (userId) {
         writeList(collectionsStorageKey(userId), next)
         queueOps(userId, changed, deletedIds)
-        void enqueueAccountTask(userId, () => drainPending(userId))
+        void enqueueAccountTask(userId, async () => {
+          if (!(await drainPending(userId))) collectionsSyncMissed = true
+        })
       } else {
         writeList(COLLECTIONS_GUEST_KEY, next)
       }
