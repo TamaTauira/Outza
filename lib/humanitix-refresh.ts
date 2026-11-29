@@ -439,8 +439,8 @@ function startsOf(event: Record<string, unknown>, schema: Record<string, unknown
   return pairs
 }
 
-/** Online attendance as the payload states it, or null when it states nothing either way -- a null verdict never overwrites a flag another pass derived, where a false one would. The location's own type decides first; then the schema's eventAttendanceMode (a mixed or offline mode means a physical component and wins over the schema's location, as in lib/listing-venue.ts); then, with no mode stated, the schema's location: a stated Place is a place, a VirtualLocation on its own is online. */
-export function humanitixIsOnline(location: Record<string, unknown>, schema: Record<string, unknown> | null): boolean | null {
+/** Online attendance as the payload's structured fields state it, or null when they state nothing either way -- a null verdict never overwrites a flag another pass derived, where a false one would. The location's own type decides first; then the schema's eventAttendanceMode (a mixed or offline mode means a physical component and wins over the schema's location, as in lib/listing-venue.ts); then, with no mode stated, the schema's location: a stated Place is a place, a VirtualLocation on its own is online. */
+function humanitixStructuredIsOnline(location: Record<string, unknown>, schema: Record<string, unknown> | null): boolean | null {
   const type = text(location.type)?.toLowerCase()
   if (type === 'online') return true
   if (type) return false
@@ -454,6 +454,46 @@ export function humanitixIsOnline(location: Record<string, unknown>, schema: Rec
   if (types.some((t) => /Place/i.test(t))) return false
   if (types.some((t) => /VirtualLocation/i.test(t))) return true
   return null
+}
+
+/**
+ * A title ending in an online marker -- "- online", "– online", "(online)" or
+ * "| online" as the title's last words -- is the organiser's own declaration
+ * that the event is online. Owner rule (2026-11-30): the marker is positive
+ * evidence, because an organiser can configure the event at Humanitix as a
+ * venue event (address, pin, offline schema) and declare it online only in
+ * the title. The surface is deliberately exact: the separator takes a space
+ * ("-online" and hyphenated compounds like "Getting-Online" are not markers),
+ * the parenthesised form is "(online)" itself, and other dashes (an em dash,
+ * say) are not markers. A mere mention of "online" anywhere else in a title
+ * counts for nothing.
+ */
+const TRAILING_ONLINE_TITLE_MARKER = /(?:[-–|]\s+online|\(online\))\s*$/i
+
+/** A stated Mixed attendance mode declares a hybrid: an in-person component exists alongside any online one. */
+function humanitixDeclaresMixed(schema: Record<string, unknown> | null): boolean {
+  if (!schema) return false
+  const mode = schema.eventAttendanceMode
+  const joined = (Array.isArray(mode) ? mode : [mode]).map((m) => text(m) ?? '').join(' ')
+  return /MixedEventAttendanceMode/i.test(joined)
+}
+
+/**
+ * Online attendance: the structured verdict, with a trailing title marker as
+ * positive evidence on top. A structured online verdict already stands. The
+ * marker overrides a structured physical-venue verdict (the misconfigured
+ * class above) and settles a verdict the payload left unstated. One
+ * exception: a stated Mixed mode is a hybrid declaration, not a
+ * physical-venue verdict -- the event has an in-person component by its own
+ * structured account, so the marker does not override it. With no marker,
+ * the structured verdict -- false or null -- is the whole answer, exactly as
+ * before this rule existed.
+ */
+export function humanitixIsOnline(location: Record<string, unknown>, schema: Record<string, unknown> | null, title?: string | null): boolean | null {
+  const structured = humanitixStructuredIsOnline(location, schema)
+  if (structured === true) return true
+  if (title && TRAILING_ONLINE_TITLE_MARKER.test(title) && !humanitixDeclaresMixed(schema)) return true
+  return structured
 }
 
 /** Listings on one event payload. Empty when the page is not an event. */
@@ -502,7 +542,7 @@ export function humanitixListingsFromPayload(payload: unknown): HumanitixListing
     passed: event.eventHasPassed === true,
     listed: event.published !== false && event.public !== false && event.showDraft !== true,
     status: statusOf(schema),
-    isOnline: humanitixIsOnline(location, schema),
+    isOnline: humanitixIsOnline(location, schema, title),
   }
   return starts.map((pair) => ({ ...shared, start: pair.start, end: pair.end }))
 }
