@@ -17,11 +17,13 @@ export const maxDuration = 300
  * session lookup, the opening query (statement timeout), each probe (its own
  * timeout), the fault report and the heartbeat write. This budget is the
  * backstop for anything left over. If it fires, the run stops and returns 500
- * WITHOUT the completion heartbeat — a run that never finishes must stay
- * visible to the watchdog — and reports the exhaustion as its own fault.
- * Before this, the cap was 60s, nothing inside was bounded, and the heartbeat
- * was the last statement: from 28 Nov 2026 every run died at the platform cap
- * with nothing written, and only the watchdog's lateness alert told anyone.
+ * and reports the exhaustion as its own fault — and the completion heartbeat
+ * is not written: it lives in run(), after the budget race, so a run that
+ * never finishes (including a zombie continuation of this one) has no path
+ * to it and stays visible to the watchdog. Before this, the cap was 60s,
+ * nothing inside was bounded, and the heartbeat was the last statement: from
+ * 28 Nov 2026 every run died at the platform cap with nothing written, and
+ * only the watchdog's lateness alert told anyone.
  */
 const RUN_BUDGET_MS = 45_000
 const SESSION_TIMEOUT_MS = 10_000
@@ -66,9 +68,13 @@ async function withinBudget<T>(work: Promise<T>): Promise<{ done: true; value: T
   }
 }
 
-async function doRun(req: Request, aborted: { current: boolean }): Promise<NextResponse> {
+type RunOutcome = { response: NextResponse; completed: boolean }
+
+async function doRun(req: Request): Promise<RunOutcome> {
   const me = await withStatementTimeout(SESSION_TIMEOUT_MS, () => getSessionUser()).catch(() => null)
-  if (!cronAuthorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
+  if (!cronAuthorized(req, me?.role)) {
+    return { response: NextResponse.json({ error: 'Not allowed' }, { status: 403 }), completed: false }
+  }
   // Take a few upcoming listings and keep the first the public page still serves. A same-day event that has
   // already finished is hidden from the public, so the earliest row by date is not always viewable.
   const candidates = await withStatementTimeout(QUERY_TIMEOUT_MS, (db) => db.event.findMany({
@@ -94,7 +100,7 @@ async function doRun(req: Request, aborted: { current: boolean }): Promise<NextR
     console.log(`[synthetic] check ${check.name} ${check.ok ? 'ok' : 'FAILED'} (${check.detail})`)
   }
   const failed = checks.filter((check) => !check.ok)
-  if (failed.length && !aborted.current) {
+  if (failed.length) {
     await reportBounded({
       area: 'Synthetic checks',
       key: `synthetic-${failed.map((check) => check.name).sort().join('-')}`,
@@ -103,28 +109,22 @@ async function doRun(req: Request, aborted: { current: boolean }): Promise<NextR
       detail: failed.map((check) => `${check.name}: ${check.detail}`).join('\n'),
     })
   }
-  // If the budget already fired, this continuation is zombie work: the caller
-  // has its answer, and a late completion heartbeat would hide the exhaustion
-  // from the watchdog. Only a run that finished inside its budget marks itself.
-  if (!aborted.current) await markHeartbeat()
   console.log(`[synthetic] done: ${checks.length - failed.length}/${checks.length} checks ok`)
-  return NextResponse.json({ ok: failed.length === 0, checks })
+  return { response: NextResponse.json({ ok: failed.length === 0, checks }), completed: true }
 }
 
 /** Hourly check of the public pages. A failure becomes a fault for the existing responder. */
 async function run(req: Request) {
   console.log('[synthetic] start')
-  const aborted = { current: false }
-  const work = (async (): Promise<{ response: NextResponse } | { error: unknown }> => {
+  const work = (async (): Promise<{ result: RunOutcome } | { error: unknown }> => {
     try {
-      return { response: await doRun(req, aborted) }
+      return { result: await doRun(req) }
     } catch (err) {
       return { error: err }
     }
   })()
   const outcome = await withinBudget(work)
   if (!outcome.done) {
-    aborted.current = true
     console.error(`[synthetic] run budget ${RUN_BUDGET_MS}ms exhausted; reporting the fault and returning`)
     await reportBounded({
       area: 'Synthetic checks',
@@ -136,7 +136,11 @@ async function run(req: Request) {
     return NextResponse.json({ ok: false, budgetExceeded: true }, { status: 500 })
   }
   if ('error' in outcome.value) throw outcome.value.error
-  return outcome.value.response
+  // Only a run that finished inside its budget marks itself finished. This is
+  // the one call to markHeartbeat, and a budget-loser's continuation of doRun
+  // cannot reach it — doRun has no heartbeat code path of its own.
+  if (outcome.value.result.completed) await markHeartbeat()
+  return outcome.value.result.response
 }
 
 export async function GET(req: Request) { return run(req) }
