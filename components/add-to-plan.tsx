@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, Users } from 'lucide-react'
 import { toast } from 'sonner'
@@ -17,6 +17,9 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [flipUp, setFlipUp] = useState(false)
+  const [capH, setCapH] = useState<number | undefined>(undefined)
 
   useEffect(() => {
     if (!open) return
@@ -40,13 +43,18 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
     const onPointer = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
     }
-    const onScroll = () => {
+    const onScroll = (e: Event) => {
       // Focusing the panel's own name field can scroll it into view; that
       // scroll must not dismiss the panel before the user can type. Only the
       // editable field is exempt — the trigger button keeps focus after
       // opening, and exempting it would defeat scroll dismissal entirely.
       const active = document.activeElement
       if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && wrapRef.current?.contains(active)) return
+      // The panel caps its height and scrolls internally when space is
+      // tight (see the placement effect below); scrolling inside it is
+      // using it, not scrolling past it.
+      const target = e.target as Node | null
+      if (target && target !== document && wrapRef.current?.contains(target)) return
       setOpen(false)
     }
     window.addEventListener('keydown', onKey, true)
@@ -58,6 +66,42 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
       if (icon) window.removeEventListener('scroll', onScroll, { capture: true })
     }
   }, [open, icon])
+
+  // The icon panel hangs off its trigger with absolute positioning. It used
+  // to open downward unconditionally, so from a row near the bottom of the
+  // screen it ran off the viewport edge and the create form could not be
+  // reached. On open — and again when the fetched plans land and the panel
+  // grows — measure the room on both sides of the trigger: flip upward
+  // when below does not fit but above does, and cap the height at the room
+  // in the chosen direction so the panel scrolls internally rather than
+  // clipping. The bottom reserve is the body padding the fixed bottom nav
+  // already claims, so the panel never slides under that bar; the top
+  // reserve is the sticky header bar.
+  useLayoutEffect(() => {
+    if (!open || !icon) return
+    const place = () => {
+      const wrap = wrapRef.current
+      const panel = panelRef.current
+      if (!wrap || !panel) return
+      const wr = wrap.getBoundingClientRect()
+      const natural = panel.scrollHeight
+      const bottomReserve = parseFloat(getComputedStyle(document.body).paddingBottom) || 0
+      const header = document.querySelector('.vp-header-bar')
+      const topReserve = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0
+      const margin = 8
+      // The panel hangs 48px (top-12 / bottom-12) off the 34px trigger's
+      // wrap, so its far edge sits 14px past the trigger on either side.
+      const availBelow = window.innerHeight - bottomReserve - margin - (wr.bottom + 14)
+      const availAbove = wr.top - 14 - topReserve - margin
+      const up = natural > availBelow && availAbove > availBelow
+      setFlipUp(up)
+      const room = up ? availAbove : availBelow
+      setCapH(natural > room ? Math.max(120, Math.floor(room)) : undefined)
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [open, icon, plans])
 
   const go = (token: string) => {
     setOpen(false)
@@ -104,7 +148,7 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
         </button>
       )}
       {open && (
-        <div className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? 'absolute right-0 top-12 z-30 w-72' : 'mt-3 bg-muted/40')}>
+        <div ref={panelRef} style={icon && capH ? { maxHeight: capH, overflowY: 'auto' } : undefined} className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? cn('absolute right-0 z-30 w-72', flipUp ? 'bottom-12' : 'top-12') : 'mt-3 bg-muted/40')}>
           <p className="text-sm text-muted-foreground">Shortlist it with friends. They open your link and vote. No friend list required.</p>
           {plans.map((plan) => (
             <button key={plan.token} type="button" disabled={busy} onClick={() => addTo(plan.token)} className={cn('w-full text-left rounded-md bg-card px-3 py-2 text-sm hover:bg-background', busy && 'opacity-60')}>

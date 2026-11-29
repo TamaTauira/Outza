@@ -149,3 +149,28 @@ test('on a board card the +1 superscript is pulled back inside the card edge', (
   // stays exactly as it was.
   assert.match(css, /\.vp-board-card \.vp-clock-note\s*\{[^}]*margin-left:\s*-5px/)
 })
+
+test('list row times read as one tight unit: no gap between the minutes and the am/pm', () => {
+  // Owner decision (2026-11-30): "10:00am", not "10:00  am". On a list row
+  // the meridiem column is content-sized with no column gap, so the digits
+  // and the am/pm sit adjacent and the unit as a whole stays flush right
+  // in the 74px column. The wide stack's meridiem likewise carries no
+  // left margin. Board cards keep their fixed column (pinned above).
+  assert.match(css, /\.vp-mrow \.vp-clock\s*\{[^}]*width:\s*74px/)
+  assert.match(css, /\.vp-mrow \.vp-clock\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto/)
+  assert.match(css, /\.vp-mrow \.vp-clock\s*\{[^}]*column-gap:\s*0;/)
+  assert.match(css, /\.vp-mrow \.vp-clock-ap\s*\{[^}]*width:\s*auto/)
+  assert.match(css, /\.vp-time i\s*\{[^}]*margin-left:\s*0;/)
+})
+
+test('the plan picker flips upward when the bottom of the screen is close', () => {
+  // The picker used to open downward unconditionally and ran off the
+  // viewport edge from a bottom row, leaving its create form unreachable.
+  // It now measures the trigger and the panel and can hang the panel
+  // above the trigger instead.
+  const plan = readFileSync(new URL('../components/add-to-plan.tsx', import.meta.url), 'utf8')
+  assert.match(plan, /bottom-12/)
+  assert.match(plan, /top-12/)
+  assert.match(plan, /scrollHeight/)
+  assert.match(plan, /getBoundingClientRect/)
+})
