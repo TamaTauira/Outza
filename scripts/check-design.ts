@@ -86,10 +86,11 @@ for (const abs of walk(root)) {
     const rules = text.split('}')
     for (const rule of rules) {
       if (rule.includes('vp-lockup')) continue
-      // Owner-approved exception (list row redesign, 2026-11-30): the
-      // cross-midnight "+1" marker before the end time is drawn at 9px on
-      // purpose — a deliberate design token, not a readability regression.
-      if (rule.includes('.vp-clock-pre')) continue
+      // Owner-approved exception (list row redesign v15, 2026-11-30): the
+      // cross-midnight "+1" marker floated above the end time's am/pm is
+      // drawn at 9px on purpose — a deliberate design token, not a
+      // readability regression.
+      if (rule.includes('.vp-clock-plus')) continue
       const size = rule.match(/font-size:\s*([0-9.]+)(px|rem)/)
       if (!size) continue
       const value = Number(size[1])

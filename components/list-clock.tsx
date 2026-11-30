@@ -40,10 +40,12 @@ export function NextDayLabel({ className }: { className?: string }) {
  * whole unit shares the edge (see .vp-mrow .vp-clock in globals.css).
  * Board cards opt in with supNote and keep the little superscript +1 after
  * the am/pm on a next-day finish (owner decision, 2026-11-29); list rows
- * opt in with preNote and wear a tiny grey "+1" immediately before the end
- * time instead (owner decision, 2026-11-30) — the "+1 DAY" label is gone.
+ * opt in with floatNote and float a tiny grey "+1" above the am/pm
+ * instead, centred on it, so the end unit stays one tight string
+ * (v15 M3 + P1, owner decision, 2026-11-30) — the "+1 DAY" label and the
+ * earlier before-the-digits marker are both gone from the row.
  */
-export function ListClock({ when, part, supNote, preNote }: { when: BoardRange; part: 'start' | 'end'; supNote?: boolean; preNote?: boolean }) {
+export function ListClock({ when, part, supNote, floatNote }: { when: BoardRange; part: 'start' | 'end'; supNote?: boolean; floatNote?: boolean }) {
   if (part === 'end') {
     const raw = when.endLine?.replace(/^–\s*/, '').trim() ?? ''
     if (!raw) return null
@@ -51,13 +53,14 @@ export function ListClock({ when, part, supNote, preNote }: { when: BoardRange; 
     const hm = space > 0 ? raw.slice(0, space) : raw
     const ampm = space > 0 ? raw.slice(space + 1) : ''
     const sup = supNote === true && when.endNote === '+1'
-    const pre = preNote === true && when.endNote === '+1'
+    const flt = floatNote === true && when.endNote === '+1'
     return (
       <span className="vp-clock vp-clock-end" data-part="end">
-        <span className="vp-clock-hm">{pre ? <sup className="vp-clock-pre" aria-hidden>+1</sup> : null}{hm}</span>
-        <span className={sup ? 'vp-clock-ap is-note' : 'vp-clock-ap'}>
+        <span className="vp-clock-hm">{hm}</span>
+        <span className={`vp-clock-ap${sup ? ' is-note' : ''}${flt ? ' has-plus' : ''}`}>
           {ampm}
           {sup ? <sup className="vp-clock-note">+1</sup> : null}
+          {flt ? <span className="vp-clock-plus" aria-hidden>+1</span> : null}
         </span>
       </span>
     )

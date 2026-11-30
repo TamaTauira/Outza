@@ -355,10 +355,12 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
  * Mobile list row. One fixed height. Title, venue and the chip line each
  * occupy one 20px track, so a long title cannot grow the row. Start time
  * shares the title baseline. End time shares the chip baseline.
- * The columns are the owner-approved grid (2026-11-30): rail, a 2px gap,
- * the 74px time column, a 7.7px gap, the flexible title column, a 3px gap
- * and the 42px actions column — the gaps ride as their own tracks so each
- * boundary keeps its own width. The three action buttons sit one per line
+ * The columns are the owner-approved grid (v15, 2026-11-30): the 74px
+ * time column, a 7.7px gap, the flexible title column, a 3px gap and
+ * the 42px actions column — the gaps ride as their own tracks so each
+ * boundary keeps its own width. The old rail column is gone: the time
+ * column carries its own gradient axis with a tick at each time
+ * (M3 "Timetable axis"). The three action buttons sit one per line
  * in the actions column, left-aligned so their right edge lands 12px
  * inside the row's right edge.
  */
@@ -370,7 +372,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     position: relative;
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: 8px 2px 74px 7.7px minmax(0, 1fr) 3px 42px;
+    grid-template-columns: 74px 7.7px minmax(0, 1fr) 3px 42px;
     grid-template-rows: var(--vp-list-line) var(--vp-list-line) var(--vp-list-line);
     column-gap: 0;
     row-gap: var(--vp-list-gap);
@@ -389,48 +391,57 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   .vp-mrow.is-active { background: hsl(var(--primary) / 0.1); }
   .vp-mrow.is-done { opacity: 0.75; }
 
-  .vp-mrow-rail {
+  /* The M3 axis lives inside the time column (the element spans all
+     three lines of column 1): a 2px gradient thread running from the
+     start time's ink centre to the end time's, with a 9px tick at each
+     end pointing at its time — orange at the start, pink at the finish.
+     The offsets are ink-centre geometry, not track geometry: the line
+     starts 13px below the content top (the start ink's centre) and ends
+     7px above the content bottom (the end ink's centre), so it tracks
+     both clocks even when a two-line title stretches the first track.
+     A start-only row wears a 16px stub centred on the start line. */
+  .vp-mrow-axis {
     grid-column: 1;
     grid-row: 1 / span 3;
     align-self: stretch;
     position: relative;
-    width: 8px;
   }
-  .vp-mrow-dot,
-  .vp-mrow-ring {
+  .vp-mrow-axis-line {
     position: absolute;
-    left: 0;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-  }
-  .vp-mrow-dot {
-    top: 9px;
-    background: var(--vp-brand-orange);
-  }
-  .vp-mrow-ring {
-    bottom: 3px;
-    border: 1.5px solid var(--vp-brand-pink);
-    background: transparent;
-  }
-  .vp-mrow-line {
-    position: absolute;
-    left: 3.25px;
-    top: 19px;
-    bottom: 13px;
-    width: 1.5px;
-    border-radius: 1px;
+    left: 4px;
+    top: 13px;
+    bottom: 7px;
+    width: 2px;
+    border-radius: 2px;
     background: linear-gradient(var(--vp-brand-orange), var(--vp-brand-pink));
   }
-  .vp-mrow.is-one .vp-mrow-line,
-  .vp-mrow.is-one .vp-mrow-ring { display: none; }
+  .vp-mrow.is-one .vp-mrow-axis-line {
+    top: 5px;
+    bottom: auto;
+    height: 16px;
+  }
+  .vp-mrow-axis-tick {
+    position: absolute;
+    left: 4px;
+    width: 9px;
+    height: 2px;
+    border-radius: 2px;
+  }
+  .vp-mrow-axis-tick.is-start {
+    top: 12px;
+    background: var(--vp-brand-orange);
+  }
+  .vp-mrow-axis-tick.is-end {
+    bottom: 6px;
+    background: var(--vp-brand-pink);
+  }
 
-  .vp-mrow-start { grid-column: 3; grid-row: 1; justify-self: end; }
-  .vp-mrow-end { grid-column: 3; grid-row: 3; justify-self: end; }
-  .vp-mrow-line1 { grid-column: 5; grid-row: 1; min-width: 0; }
-  .vp-mrow-venue { grid-column: 5; grid-row: 2; }
+  .vp-mrow-start { grid-column: 1; grid-row: 1; justify-self: end; }
+  .vp-mrow-end { grid-column: 1; grid-row: 3; justify-self: end; }
+  .vp-mrow-line1 { grid-column: 3; grid-row: 1; min-width: 0; }
+  .vp-mrow-venue { grid-column: 3; grid-row: 2; }
   .vp-mrow-meta {
-    grid-column: 5;
+    grid-column: 3;
     grid-row: 3;
     display: flex;
     align-items: baseline;
@@ -444,7 +455,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
      34px in a 42px column behind the row's 4px right padding puts every
      button's right edge exactly 12px inside the row. */
   .vp-mrow-actions {
-    grid-column: 7;
+    grid-column: 5;
     grid-row: 1 / span 3;
     align-self: stretch;
     display: grid;
@@ -553,17 +564,26 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   /* The list row's time column is 74px wide (the approved grid), narrower
      than the board cards' 4.75rem clock. */
   .vp-mrow .vp-clock { width: 74px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
-  /* The list row's next-day marker: a tiny grey "+1" raised just before
-     the end time (owner decision, 2026-11-30), 2.5px clear of the digits.
-     It inherits the end clock's muted colour through its own token so the
-     marker, the digits and the am/pm all read as one grey unit. */
-  .vp-mrow .vp-clock-pre {
+  /* The list row's next-day marker (v15 P1, owner decision, 2026-11-30):
+     a tiny grey "+1" floated above the end time's am/pm, centred on it,
+     so the end unit itself stays one tight string — the marker takes no
+     layout space and never touches the digits. Its grey is the approved
+     #B9C1BD in both themes (the rendered option the owner picked), and
+     its box bottom ends 3px above the am/pm's ink top, which leaves the
+     marker's own ink 2px clear of it. The positioning context rides on
+     the opt-in class, exactly like the card superscript's .is-note. */
+  .vp-mrow .vp-clock-ap.has-plus { position: relative; }
+  .vp-mrow .vp-clock-plus {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(100% - 3px);
     font-size: 9px;
     font-weight: 700;
-    line-height: 0;
+    line-height: 1;
     letter-spacing: 0;
-    color: hsl(var(--muted-foreground));
-    margin-right: 2.5px;
+    color: #B9C1BD;
+    pointer-events: none;
   }
   .vp-clock-start { color: hsl(var(--foreground)); font-weight: 700; }
   .vp-clock-end { color: hsl(var(--muted-foreground)); font-weight: 400; }
