@@ -32,6 +32,23 @@ const landingSelect = {
 
 export type LandingEvent = Prisma.EventGetPayload<{ select: typeof landingSelect }>
 
+/**
+ * The landing gather's scan select: landingSelect without the two
+ * payloads a whole-set read cannot afford on the shared database —
+ * the sources JSON and the imageAsset relation (a second, batched
+ * manifest read over the whole set). Neither feeds the shape core,
+ * the topic post-filter or the total (shaping reads scalars plus
+ * description; the post-filter reads title/subTags), so a scan row
+ * shapes, filters and counts exactly as the full row does. The
+ * displayed slice is re-read with the full landingSelect by id
+ * (at most `take` rows) before it is returned, so what renders —
+ * sources and image variants included — is unchanged.
+ */
+const landingScanSelect = (() => {
+  const { sources: _sources, imageAsset: _imageAsset, ...rest } = landingSelect
+  return rest
+})()
+
 export const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 const ci = (s: string) => ({ title: { contains: s, mode: 'insensitive' as const } })
 const POST_FILTER = new Set<TopicKey>(['markets', 'pop-up-sales', 'warehouse-sales', 'garage-sales', 'community-events', 'live-music'])
@@ -426,9 +443,10 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // it as the number of listings for the topic ("Showing the next N of
     // TOTAL", "N upcoming listings for this page"), so the full set is
     // read in one statement and shaped by the list's own rules — the
-    // totals fill's fetch, with the same where, select and
-    // (date, time, id) order, so the shaped result is the old walk's
-    // exactly; only the number of statements changes (Sydney: ~37
+    // totals fill's fetch, with the same where and (date, time, id)
+    // order and the lighter scan select above, so the shaped result
+    // is the old walk's exactly; only the number of statements
+    // changes (Sydney: ~37
     // chunk races to one). One statement needs one win of its race;
     // the walk needed every chunk's, and each chunk it abandoned
     // stayed on the shared database, queueing the next render behind
@@ -445,7 +463,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // the walk's own documented semantics.
     if (Date.now() >= deadlineAt) return degradedLandingResult(from, to)
     const { rows, truncated } = await scanTotalsInOneStatement((take) =>
-      withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: landingSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
+      withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: landingScanSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
     // A capped gather holds only part of the set. Its shaped count is
     // partial, so the read degrades exactly as a saturated one does
     // (degradedLandingResult) instead of printing the partial number
@@ -462,7 +480,31 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     }
     const total = clean.length
     const slice = clean.slice(0, take)
-    return { events: slice, total, from, to, titles: new Set(clean.map((e) => normTitle(e.title))), degraded: truncated }
+    // Re-read the displayed slice with the full landingSelect (the
+    // sources and image-manifest payloads the scan select omits) and
+    // present those rows: presentation reads only fields both
+    // selects carry, so a re-presented full row is the row the
+    // one-select gather would have produced, tonight annotation
+    // carried over. A saturated re-read keeps the scan rows with the
+    // two payloads nulled rather than degrading a gather that
+    // already won — a row without an image asset renders from
+    // imageUrl, as asset-less rows already do.
+    let events: LandingEvent[] = slice
+    if (slice.length) {
+      try {
+        const full = await withStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
+        const byId = new Map(full.map((r) => [r.id, r]))
+        events = slice.map((e) => {
+          const f = byId.get(e.id)
+          if (!f) return { ...e, sources: null, imageAsset: null } as LandingEvent
+          return { ...presentListing(f), availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent
+        })
+      } catch (err) {
+        if (!isDbSaturation(err)) throw err
+        events = slice.map((e) => ({ ...e, sources: null, imageAsset: null } as LandingEvent))
+      }
+    }
+    return { events, total, from, to, titles: new Set(clean.map((e) => normTitle(e.title))), degraded: truncated }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
