@@ -36,6 +36,13 @@ export function isStaleRunning(status: string, lastCheckedAt: Date | null, now =
   return now - lastCheckedAt.getTime() >= STALE_RUNNING_MS
 }
 
+export const STALE_JOB_ERROR = `Import job was still marked running after ${STALE_RUNNING_MS / 60000} minutes, so it was marked failed. The invocation ended before it could record an outcome. The last good dataset is still being served.`
+
+/** A job row a killed invocation left `running`. A live invocation is bounded by the 300s function limit, far inside the stale window, so a job older than the window can never still be running. */
+export function isStaleJob(startedAt: Date, now = Date.now()) {
+  return now - startedAt.getTime() >= STALE_RUNNING_MS
+}
+
 export type DueSource = {
   key: string
   status: string
