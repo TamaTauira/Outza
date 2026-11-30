@@ -79,7 +79,7 @@ function popupPhotoHtml(e: any, src: string): string {
     return `<img class="se-pop-img" src="${esc(src)}" alt="" />`
   }
   const copies = (['top', 'bottom', 'left', 'right'] as const)
-    .flatMap((side) => (['deep', 'soft'] as const).map((depth) => `<span class="vp-melt-img vp-melt-${side} vp-melt-${depth}"><img class="vp-melt-main" src="${esc(src)}" alt=""><img class="vp-melt-twin" src="${esc(src)}" alt=""></span>`))
+    .flatMap((side) => (['deep', 'soft'] as const).map((depth) => `<span class="vp-melt-img vp-melt-${side} vp-melt-${depth}"><span class="vp-melt-core"><img class="vp-melt-main" src="${esc(src)}" alt=""><img class="vp-melt-twin" src="${esc(src)}" alt=""></span></span>`))
     .join('')
   return `<div class="se-pop-photo"><span class="vp-photo has-ratio" style="--vp-ratio:${(w / h).toFixed(4)}"><span class="vp-photo-melt">${copies}</span><span class="vp-photo-fit"><img class="vp-photo-feather se-pop-fit" src="${esc(src)}" alt=""></span></span></div>`
 }
