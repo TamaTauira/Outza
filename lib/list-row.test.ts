@@ -8,6 +8,7 @@ const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8')
 const row = readFileSync(new URL('../components/board-row.tsx', import.meta.url), 'utf8')
 const clock = readFileSync(new URL('../components/list-clock.tsx', import.meta.url), 'utf8')
 const card = readFileSync(new URL('../components/listing-board-card.tsx', import.meta.url), 'utf8')
+const localBrowse = readFileSync(new URL('../app/local/local-browse.tsx', import.meta.url), 'utf8')
 
 test('the mobile list row is one fixed height and each line is clamped', () => {
   assert.match(css, /--vp-list-row-h:\s*92px/)
@@ -16,7 +17,20 @@ test('the mobile list row is one fixed height and each line is clamped', () => {
   assert.match(css, /\.vp-mrow\s*\{[^}]*overflow:\s*hidden/)
   assert.match(css, /\.vp-mrow-title,\s*\.vp-mrow-venue,\s*\.vp-mrow-venue-inline\s*\{[^}]*white-space:\s*nowrap/)
   assert.match(css, /\.vp-mrow-title,\s*\.vp-mrow-venue,\s*\.vp-mrow-venue-inline\s*\{[^}]*text-overflow:\s*ellipsis/)
-  assert.match(css, /\.vp-mrow\.is-title-2 \.vp-mrow-title\s*\{[^}]*-webkit-line-clamp:\s*2/)
+  // The two-line title is retired (owner call, 2026-12-01): Local once
+  // opted into a wrapTitle variant that let titles take a second line
+  // and stretched the row past 92px. The Local list now renders the
+  // shared row exactly as the home list does — one line, ellipsis — so
+  // the opt-in, its class and its rule must not come back.
+  assert.ok(!css.includes('.vp-mrow.is-title-2'), 'globals.css must not keep the retired two-line title rule')
+  assert.ok(!row.includes('wrapTitle'), 'board-row must not keep the retired wrapTitle opt-in')
+  assert.ok(!row.includes('is-title-2'), 'board-row must not render the retired two-line title class')
+  assert.ok(!localBrowse.includes('wrapTitle'), 'the Local list must not opt into a two-line title')
+  // Selector-independent guard (red review): a two-line clamp smuggled
+  // back under a different selector (e.g. scoped to the Local shell)
+  // would slip past the pins above, so the clamp itself is banned in
+  // the stylesheet — the deleted rule was its only occurrence.
+  assert.ok(!css.includes('-webkit-line-clamp: 2'), 'globals.css must not clamp a title to two lines under any selector')
   assert.match(css, /\.vp-board-title,\s*\.vp-board-venue\s*\{[^}]*white-space:\s*nowrap/)
   assert.match(css, /\.vp-board-title,\s*\.vp-board-venue\s*\{[^}]*text-overflow:\s*ellipsis/)
   assert.match(css, /\.vp-board-body\s*\{[^}]*max-height:\s*114px/)
