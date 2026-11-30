@@ -11,17 +11,20 @@ import { prisma } from '@/lib/prisma'
  *
  * The numbers are deliberately generous for real use — the edit form
  * uploads one image per pick, so a promoter reworking a whole catalogue
- * with retries stays well under them — while capping the cost of the
- * 8 MB sharp re-encode an abusive account could otherwise run up:
- * 30 uploads an hour, 200 a day, per account.
+ * event by event, retries included, stays under them — while capping the
+ * cost of the 8 MB sharp re-encode an abusive account could otherwise
+ * run up: 60 uploads an hour, 300 a day, per account. The scope is the
+ * account alone: minting fresh promoter accounts to multiply the quota
+ * is bounded by the account verification gates elsewhere, not by this
+ * counter, and is a moderation problem, not one a rate limit can solve.
  *
  * If the counter store itself fails, the take fails OPEN (and logs):
  * a broken counter must not take down a legitimate feature. The upload
  * still requires a signed-in promoter either way.
  */
 
-export const EVENT_IMAGE_UPLOAD_LIMIT_PER_HOUR = 30
-export const EVENT_IMAGE_UPLOAD_LIMIT_PER_DAY = 200
+export const EVENT_IMAGE_UPLOAD_LIMIT_PER_HOUR = 60
+export const EVENT_IMAGE_UPLOAD_LIMIT_PER_DAY = 300
 export const UPLOAD_WINDOW_HOUR_MS = 60 * 60 * 1000
 export const UPLOAD_WINDOW_DAY_MS = 24 * 60 * 60 * 1000
 
@@ -49,6 +52,19 @@ export function rateLimitVerdict(state: RateWindowState, now: Date, limit: numbe
 
 let tableReady: Promise<void> | null = null
 
+/**
+ * Postgres can raise a unique-violation for one of two concurrent
+ * CREATE TABLE IF NOT EXISTS calls (a known pg_class race) even though
+ * the statement is nominally idempotent. That error means the table now
+ * exists — which is all ensureTable needs — so it is treated as success.
+ */
+function isAlreadyExistsError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { code?: unknown; message?: unknown; meta?: { code?: unknown } }
+  if (e.code === '23505' || e.meta?.code === '23505') return true
+  return typeof e.message === 'string' && /23505|already exists/i.test(e.message)
+}
+
 function ensureTable(): Promise<void> {
   if (!tableReady) {
     tableReady = (async () => {
@@ -60,7 +76,7 @@ function ensureTable(): Promise<void> {
           "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
           CONSTRAINT "UploadRateLimit_pkey" PRIMARY KEY ("key")
         )
-      `
+      `.catch((err) => { if (!isAlreadyExistsError(err)) throw err })
     })().catch((err) => {
       tableReady = null
       throw err
