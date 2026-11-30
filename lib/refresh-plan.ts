@@ -100,6 +100,20 @@ export const SUBURB_LIST_WARM_CITY_BUDGET_MS = 30_000
  * instead of burning the tail of the envelope on futile attempts.
  */
 export const SUBURB_LIST_WARM_MIN_SLICE_MS = 30_000
+/**
+ * Phase three of the totals warm: the topic totals the guide pages
+ * print as counts, filled through topicTotal's data cache on the
+ * wall the totals and list walks leave. The counts are deferrable
+ * in the same way the lists are — renders fill a missing entry
+ * themselves and a stale one serves while it revalidates — so the
+ * phase takes only leftover wall, at the lists' per-city budget:
+ * a city's topic totals are a set of narrowed gathers, none of
+ * them the full two-statement suburb read the totals' 120s exists
+ * for. The minimum slice is one full city budget, for the same
+ * reason as the lists': less cannot land even the lead city.
+ */
+export const TOPIC_TOTALS_WARM_CITY_BUDGET_MS = 30_000
+export const TOPIC_TOTALS_WARM_MIN_SLICE_MS = 30_000
 
 /**
  * Budget for finalize's quality pass, or null when starting it would run

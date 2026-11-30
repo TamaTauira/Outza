@@ -49,6 +49,27 @@ const landingScanSelect = (() => {
   return rest
 })()
 
+/**
+ * The totals-only gather's scan select (a take of 1 — topicTotal,
+ * whose caller never reads events): suburbCountSelect's scalar set,
+ * which the suburb totals shape from, plus the fields the topic
+ * post-filter and the tonight window read (category/subTags/isFree/
+ * isLGBTI, status/duplicateOfId). Everything landingScanSelect adds
+ * beyond this is display payload (prices, image fields, organiser,
+ * coordinates, series and verification stamps) that no shaping,
+ * filtering, window or counting step reads, and a totals gather's
+ * rows are never rendered — the slice it notionally returns is
+ * discarded by its only caller. Dropping the payload cuts the
+ * per-row hydration the counts walk pays over ~35k rows on a cold
+ * generation (guide-latency fault, phase 4) without changing any
+ * total, title set or count the gather computes.
+ */
+const totalsScanSelect = {
+  id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true,
+  venueName: true, venueAddress: true, suburb: true, city: true, ticketUrl: true, source: true, description: true,
+  category: true, subTags: true, isFree: true, isLGBTI: true, status: true, duplicateOfId: true,
+} satisfies Prisma.EventSelect
+
 export const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 const ci = (s: string) => ({ title: { contains: s, mode: 'insensitive' as const } })
 const POST_FILTER = new Set<TopicKey>(['markets', 'pop-up-sales', 'warehouse-sales', 'garage-sales', 'community-events', 'live-music'])
@@ -468,8 +489,13 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // cost is attributed from production logs instead of inferred. The
     // timers are plain Date.now reads; nothing here changes behaviour.
     const gatherStartedAt = Date.now()
+    // A totals-only caller (take of 1, the re-read gate's own
+    // contract below) scans with the totals select: its rows are
+    // counted and titled, never rendered, so the display payload
+    // the scan select carries is pure hydration cost there.
+    const totalsOnly = take <= 1
     const { rows, truncated } = await scanTotalsInOneStatement((take) =>
-      withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: landingScanSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
+      withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: totalsOnly ? totalsScanSelect : landingScanSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
     const gatherFetchMs = Date.now() - gatherStartedAt
     // A capped gather holds only part of the set. Its shaped count is
     // partial, so the read degrades exactly as a saturated one does
@@ -677,65 +703,6 @@ export const landingData = cache(async function landingData(city: CityDef, topic
   })
 })
 
-const totalsCache = new Map<string, { at: number; n: number }>()
-
-/** Shaped listing total for one city/topic page (cached 10 minutes): the same total the page itself prints, gathered by landingEvents plus the page's own local arm. */
-export const topicTotal = cache(async function topicTotal(city: CityDef, topic: TopicDef): Promise<number> {
-  const k = `${city.name}|${topic.key}`
-  const hit = totalsCache.get(k)
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.n
-  const ev = await landingEvents(city, { topic: topic.key }, 1)
-  // The local arm counts what the topic page itself lists: landingLocal's
-  // next-occurrence, deduped rows, minus any whose title a board event
-  // already covers — the same construction landingData totals with, not a
-  // raw count of approved listings in the category.
-  const local = topic.local
-    ? (await landingLocal(city, topic)).filter((l) => !ev.titles.has(normTitle(l.title))).length
-    : 0
-  const n = ev.total + local
-  // A degraded gather's number is not the guide's total: it is the
-  // fail-safe answer for this one request (a saturated gather, a
-  // capped one, or one suppressed by the saturation cooldown), and
-  // caching it would print it as the exact count for the cache's
-  // whole 10 minutes — far past the 30s the saturation itself lasts.
-  // Only a real gather earns the cache; a degraded one is recomputed
-  // by the next caller once the database has drained.
-  if (!ev.degraded) totalsCache.set(k, { at: Date.now(), n })
-  return n
-})
-
-/** Listing counts for every topic in a city, in parallel. */
-export async function topicTotals(city: CityDef): Promise<Record<TopicKey, number>> {
-  const pairs = await Promise.all(TOPICS.map(async (t) => [t.key, await topicTotal(city, t)] as const))
-  return Object.fromEntries(pairs) as Record<TopicKey, number>
-}
-
-/**
- * Upcoming shaped listing counts per city, for the "other cities" links.
- * Each city's number is its own events guide's total, via topicTotal
- * (which carries the 10-minute totals cache): landingEvents with the
- * events topic already reads the region board's member cities —
- * Newcastle counts towards Sydney — and shapes the set the way the
- * guide list does, so the gate that shows a link can never be passed on
- * rows the destination page would drop or collapse. Two cities at a
- * time, the way loadCityGuideModels walks the catalogue: each count is
- * a full chunked gather, and nine at once would crowd the shared pool.
- */
-export const cityEventCounts = cache(async function cityEventCounts(): Promise<Record<string, number>> {
-  const eventsTopic = TOPICS.find((t) => t.key === 'events')!
-  const out: Record<string, number> = {}
-  const pending = [...CITIES]
-  const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
-    for (;;) {
-      const city = pending.shift()
-      if (!city) return
-      out[city.name] = await topicTotal(city, eventsTopic)
-    }
-  })
-  await Promise.all(workers)
-  return out
-})
-
 /** When listings were last refreshed from sources (for visible "updated" lines and dateModified). */
 export const lastRefreshAt = cache(async function lastRefreshAt(): Promise<Date | null> {
   const r = await withStatementTimeout(8_000, (tx) => tx.refreshLog.findFirst({ where: { status: 'completed' }, orderBy: { startedAt: 'desc' }, select: { endedAt: true, startedAt: true } })).catch(() => null)
@@ -872,6 +839,125 @@ const cachedSuburbs = unstable_cache(
   ['city-suburbs-v1'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
+
+const totalsCache = new Map<string, { at: number; n: number }>()
+
+/** A degraded gather's total, carried out of the data-cache fill as
+ * an error: the number is still served to the caller that computed
+ * it, but a fill that throws stores nothing, so a degraded number
+ * is never the one the shared cache holds (see topicTotal). */
+class DegradedTopicTotal extends Error {
+  constructor(readonly total: number, readonly local: number) {
+    super('degraded topic total')
+  }
+}
+
+/** One real gather of a topic total: the landingEvents total plus
+ * the page's own local arm, exactly as topicTotal has always
+ * computed it. */
+async function gatherTopicTotal(city: CityDef, topic: TopicDef): Promise<{ total: number; local: number; degraded: boolean }> {
+  const ev = await landingEvents(city, { topic: topic.key }, 1)
+  // The local arm counts what the topic page itself lists: landingLocal's
+  // next-occurrence, deduped rows, minus any whose title a board event
+  // already covers — the same construction landingData totals with, not a
+  // raw count of approved listings in the category.
+  const local = topic.local
+    ? (await landingLocal(city, topic)).filter((l) => !ev.titles.has(normTitle(l.title))).length
+    : 0
+  return { total: ev.total, local, degraded: ev.degraded }
+}
+
+/**
+ * The topic total in the shared data cache, on the warmed-read
+ * pattern the suburb reads use (WARMED_READ_REVALIDATE_SECONDS,
+ * PUBLIC_EVENT_TAG): a cold instance reads the number the last
+ * fill computed instead of walking the city's whole set again —
+ * on a cold guide generation the counts walk over the nine
+ * cities was the largest single arm (guide-latency fault,
+ * phase 4: countsMs ~34s of a ~35s generation). The totals warm
+ * fills these entries hourly; a render that finds one missing
+ * fills it the way topicTotal always has, and the in-process
+ * totalsCache still fronts every read at ten minutes. A degraded
+ * gather throws out of the fill, so it is never the value the
+ * cache stores.
+ */
+const cachedTopicTotal = unstable_cache(
+  async (cityName: string, topicKey: string, today: string): Promise<{ total: number; local: number }> => {
+    const city = CITIES.find((c) => c.name === cityName)
+    const topic = TOPICS.find((t) => t.key === topicKey)
+    if (!city || !topic) return { total: 0, local: 0 }
+    const gathered = await gatherTopicTotal(city, topic)
+    if (gathered.degraded) throw new DegradedTopicTotal(gathered.total, gathered.local)
+    return { total: gathered.total, local: gathered.local }
+  },
+  ['topic-total-v1'],
+  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+)
+
+/** Shaped listing total for one city/topic page (cached 10 minutes): the same total the page itself prints, gathered by landingEvents plus the page's own local arm. */
+export const topicTotal = cache(async function topicTotal(city: CityDef, topic: TopicDef): Promise<number> {
+  const k = `${city.name}|${topic.key}`
+  const hit = totalsCache.get(k)
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.n
+  let ev: { total: number; degraded: boolean }
+  let local = 0
+  try {
+    // The key carries the city's today, like the sibling warmed
+    // reads: the totals are date-windowed (tonight's window most
+    // sharply), so yesterday's entry must not be the one a render
+    // just past midnight is served from the shared cache.
+    const filled = await cachedTopicTotal(city.name, topic.key, cityToday(city))
+    ev = { total: filled.total, degraded: false }
+    local = filled.local
+  } catch (err) {
+    if (!(err instanceof DegradedTopicTotal)) throw err
+    ev = { total: err.total, degraded: true }
+    local = err.local
+  }
+  const n = ev.total + local
+  // A degraded gather's number is not the guide's total: it is the
+  // fail-safe answer for this one request (a saturated gather, a
+  // capped one, or one suppressed by the saturation cooldown), and
+  // caching it would print it as the exact count for the cache's
+  // whole 10 minutes — far past the 30s the saturation itself lasts.
+  // Only a real gather earns the cache; a degraded one is recomputed
+  // by the next caller once the database has drained.
+  if (!ev.degraded) totalsCache.set(k, { at: Date.now(), n })
+  return n
+})
+
+/** Listing counts for every topic in a city, in parallel. */
+export async function topicTotals(city: CityDef): Promise<Record<TopicKey, number>> {
+  const pairs = await Promise.all(TOPICS.map(async (t) => [t.key, await topicTotal(city, t)] as const))
+  return Object.fromEntries(pairs) as Record<TopicKey, number>
+}
+
+/**
+ * Upcoming shaped listing counts per city, for the "other cities" links.
+ * Each city's number is its own events guide's total, via topicTotal
+ * (which carries the 10-minute totals cache): landingEvents with the
+ * events topic already reads the region board's member cities —
+ * Newcastle counts towards Sydney — and shapes the set the way the
+ * guide list does, so the gate that shows a link can never be passed on
+ * rows the destination page would drop or collapse. Two cities at a
+ * time, the way loadCityGuideModels walks the catalogue: each count is
+ * a full chunked gather, and nine at once would crowd the shared pool.
+ */
+export const cityEventCounts = cache(async function cityEventCounts(): Promise<Record<string, number>> {
+  const eventsTopic = TOPICS.find((t) => t.key === 'events')!
+  const out: Record<string, number> = {}
+  const pending = [...CITIES]
+  const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
+    for (;;) {
+      const city = pending.shift()
+      if (!city) return
+      out[city.name] = await topicTotal(city, eventsTopic)
+    }
+  })
+  await Promise.all(workers)
+  return out
+})
+
 
 const suburbMemo = new Map<string, { at: number; rows: SuburbCount[] }>()
 
