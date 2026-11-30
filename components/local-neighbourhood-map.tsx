@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useTheme } from 'next-themes'
-import { Loader2, Maximize2, Minimize2 } from 'lucide-react'
+import { Loader2, Maximize2, Minimize2, Minus, Plus } from 'lucide-react'
 import { cityDef, CITY_NAMES } from '@/lib/cities'
 import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
@@ -244,6 +244,16 @@ export function LocalNeighbourhoodMap({ pins, city, hotKey, focusKey, onHot, onF
                   {CITY_NAMES.map((name) => <option key={name} value={name}>{name} and nearby</option>)}
                 </select>
               </label>
+              {ready && (
+                <div className="inline-flex items-center gap-1" role="group" aria-label="Map zoom">
+                  <button type="button" onClick={() => { const m = mapRef.current; if (m) m.setZoom(m.getZoom() - 1) }} aria-label="Zoom out" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
+                    <Minus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button type="button" onClick={() => { const m = mapRef.current; if (m) m.setZoom(m.getZoom() + 1) }} aria-label="Zoom in" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               <MapCredit className="ml-auto text-right" />
             </div>
           </>
