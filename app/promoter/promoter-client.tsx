@@ -69,6 +69,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
   const [passes, setPasses] = useState<Pass[]>([])
   const [ads, setAds] = useState<AdSpend[]>([])
   const [claims, setClaims] = useState<ClaimRow[]>([])
+  const [pendingVenueClaims, setPendingVenueClaims] = useState(0)
   const [loading, setLoading] = useState(true)
   const [promoteId, setPromoteId] = useState('')
   const [promoteTier, setPromoteTier] = useState('')
@@ -78,7 +79,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
   const load = useCallback(async () => {
     try {
       const d = await fetch('/api/promoter/events').then((r) => r.json())
-      setEvents(d?.events ?? []); setPasses(d?.passes ?? []); setAds(d?.ads ?? []); setClaims(d?.claims ?? [])
+      setEvents(d?.events ?? []); setPasses(d?.passes ?? []); setAds(d?.ads ?? []); setClaims(d?.claims ?? []); setPendingVenueClaims(d?.pendingVenueClaims ?? 0)
       if (d?.account) setAccount(d.account)
     } catch (err) { console.error('Failed to load promoter dashboard:', err) } finally { setLoading(false) }
   }, [])
@@ -154,6 +155,12 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
   // for purchase history.
   const dashboardEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
 
+  // Claims still waiting on review, across both kinds. Intelligence keys
+  // its empty state off these: a promoter whose only activity is a claim
+  // in the queue gets told so, not invited to claim again.
+  const pendingClaims = claims.filter((c) => c.status === 'PENDING')
+  const pendingClaimCount = pendingClaims.length + pendingVenueClaims
+
   const stats = useMemo(() => {
     const all = dashboardEvents.flatMap((e) => e.promotions ?? [])
     return {
@@ -220,7 +227,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
               </section>
             )}
             {tab === 'events' && <EventsTab events={events} claims={claims} pro={account.pro} homeCity={account.homeCity || 'Sydney'} onPromote={startPromote} reload={load} />}
-            {tab === 'intel' && <IntelTab events={dashboardEvents} onListEvent={goCreate} onClaimEvent={goClaim} />}
+            {tab === 'intel' && <IntelTab events={dashboardEvents} pendingClaims={pendingClaims} pendingClaimCount={pendingClaimCount} onListEvent={goCreate} onClaimEvent={goClaim} />}
             {tab === 'local' && <LocalAdsTab cardsLive={stripeEnabled} />}
             {tab === 'billing' && <Billing events={events} passes={passes} ads={ads} account={account} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} onEnded={load} />}
           </>
