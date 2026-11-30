@@ -3,7 +3,9 @@ import test from 'node:test'
 import {
   EVENT_IMAGE_ORPHAN_MIN_AGE_MS,
   planEventImageOrphans,
+  uploadHashFromKey,
   uploadHashFromUrl,
+  uploadHashesFromText,
   type StoredUploadObject,
 } from './event-image-orphans'
 
@@ -35,6 +37,24 @@ test('uploadHashFromUrl refuses anything that is not the upload shape', () => {
   assert.equal(uploadHashFromUrl('https://cdn.example.com/public/event-images/poster.webp'), null)
   assert.equal(uploadHashFromUrl(`https://cdn.example.com/public/event-images/${HASH_A}.png`), null)
   assert.equal(uploadHashFromUrl(`https://cdn.example.com/public/event-images/${'A'.repeat(40)}.webp`), null)
+})
+
+test('uploadHashesFromText finds every upload hash in a blob, once each', () => {
+  // A Postgres text[] literal, as the pass reads galleryUrls::text.
+  const pgText = `{"https://cdn.example.com/folder/public/event-images/${HASH_A}.webp","https://cdn.example.com/folder/public/event-images/${HASH_B}.webp"}`
+  assert.deepEqual(uploadHashesFromText(pgText).sort(), [HASH_A, HASH_B].sort())
+  // Duplicates collapse; folder URLs and non-uploads contribute nothing.
+  const mixed = `["https://x.example/event-images/${HASH_A}.webp", "https://x.example/event-images/${HASH_A}.webp", "https://x.example/event-images/${HASH_C}/original.webp", "https://x.example/poster.jpg"]`
+  assert.deepEqual(uploadHashesFromText(mixed), [HASH_A])
+  assert.deepEqual(uploadHashesFromText(''), [])
+  assert.deepEqual(uploadHashesFromText(null), [])
+})
+
+test('uploadHashFromKey reads top-level upload keys and nothing else', () => {
+  assert.equal(uploadHashFromKey(`${PREFIX}${HASH_A}.webp`, PREFIX), HASH_A)
+  assert.equal(uploadHashFromKey(`${PREFIX}${HASH_A}/original.webp`, PREFIX), null)
+  assert.equal(uploadHashFromKey(`folder/public/local-images/${HASH_A}.webp`, PREFIX), null)
+  assert.equal(uploadHashFromKey(`${PREFIX}poster.webp`, PREFIX), null)
 })
 
 test('an old, unreferenced upload is planned for deletion', () => {
