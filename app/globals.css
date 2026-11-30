@@ -179,7 +179,7 @@
 /* The tile licence credit: small print below the map, never over it. */
 .vp-map-credit { margin: 0; }
 .vp-map-credit a { color: inherit; text-decoration: underline; }
-@media (max-height: 520px) {
+@media (max-height: 520px) and (max-width: 1023px) {
   .vp-map-toolbar { padding-top: 0.35rem; padding-bottom: 0.35rem; }
   .vp-map-chips { padding-top: 0.25rem; padding-bottom: 0.25rem; }
   .vp-map-frame { height: max(190px, calc(100dvh - var(--vp-header-offset) - var(--vp-bottom-nav-offset) - 7.5rem)); }
