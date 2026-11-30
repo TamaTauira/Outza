@@ -100,7 +100,7 @@
     },
     {
       "path": "/api/cron/synthetic",
-      "schedule": "28 * * * *"
+      "schedule": "31 * * * *"
     },
     {
       "path": "/api/cron/sponsorships",

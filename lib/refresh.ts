@@ -27,6 +27,8 @@ import {
   SUBURB_LIST_WARM_MIN_SLICE_MS,
   TOPIC_TOTALS_WARM_CITY_BUDGET_MS,
   TOPIC_TOTALS_WARM_MIN_SLICE_MS,
+  GUIDE_MODEL_WARM_CITY_BUDGET_MS,
+  GUIDE_MODEL_WARM_MIN_SLICE_MS,
   assessRefreshCycle,
   postStepBudget,
   chunkById,
@@ -154,6 +156,7 @@ function readSourceRun(value: number | SourceFetchResult | null, fallbackSaved: 
 }
 
 async function runNamed(name: string, fn: () => Promise<number | SourceFetchResult>, budgetMs: number) {
+  console.log(`[refresh] starting ${name} (budget ${Math.round(budgetMs / 1000)}s)`)
   const run = await runWithSourceBudget(name, budgetMs, fn)
   const outcome = readSourceRun(run.value, run.saved, run.error)
   const added = outcome.saved
@@ -439,8 +442,8 @@ export function suburbWarmOrder(cities: readonly CityDef[], nowMs: number): City
  */
 async function warmSuburbTotals() {
   try {
-    const { citySuburbs, citySuburbTotals, topicTotals, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
-    // One warm context around both phases: the fills' marker and
+    const { cityGuideModel, citySuburbs, citySuburbTotals, topicTotals, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
+    // One warm context around every phase: the fills' marker and
     // their 25s statement budget live in this single wrapper, so
     // the context has exactly one call site in this file and no
     // phase can run a fill at the render budget by accident.
@@ -565,6 +568,46 @@ async function warmSuburbTotals() {
       // nothing), so a returned record is the strongest claim the
       // evidence supports.
       console.log(`[refresh] topic totals warm: ${topicOutcome.warmed.length}/${CITIES.length} cities returned totals${topicOutcome.failed.length ? `; failed: ${topicOutcome.failed.join(', ')}` : ''}${topicOutcome.skipped.length ? `; skipped: ${topicOutcome.skipped.join(', ')}` : ''}`)
+      // Phase four: the city guide models, on whatever wall the
+      // three walks leave. Filling them here, through
+      // cityGuideModel's shared data cache (on the warmed window,
+      // like the totals and suburbs), is what lets a cold guide
+      // render read its model instead of paying the full-city
+      // refill itself — the refill was the second arm of the cold
+      // generations behind the guide latency fault, the one that
+      // put the Sydney generation the hourly synthetic check
+      // probes past its budget. The phase is last because the
+      // model degrades the most honestly of the four: a render
+      // that finds the entry stale refills it and serves, so a
+      // warm that runs out of wall has lost nothing but freshness.
+      // A skipped phase is logged, like the others'.
+      const modelLeftMs = TOTALS_WARM_BUDGET_MS - (Date.now() - startedAt)
+      if (modelLeftMs < GUIDE_MODEL_WARM_MIN_SLICE_MS) {
+        console.error(`[refresh] guide model warm skipped: the earlier phases left ${Math.max(0, modelLeftMs)}ms of the warm's wall clock`)
+        return
+      }
+      const modelOutcome = await warmTotalsCities(CITIES, async (city, budgetMs) => {
+        const run = await runWithSourceBudget(`Guide model warm ${city.name}`, budgetMs, async () => {
+          return cityGuideModel(city)
+        })
+        if (run.error) {
+          console.error(`[refresh] guide model warm failed for ${city.name}: ${run.error.message}`)
+          return false
+        }
+        if (run.timedOut) {
+          console.error(`[refresh] guide model warm for ${city.name} hit its time budget`)
+          return false
+        }
+        if (!run.value?.ok) {
+          console.error(`[refresh] guide model warm did not refresh ${city.name}: the model load failed, last good model kept`)
+          return false
+        }
+        return true
+      }, { budgetMs: modelLeftMs, cityBudgetMs: GUIDE_MODEL_WARM_CITY_BUDGET_MS })
+      // The verb is "refreshed": cityGuideModel's ok flag is a
+      // real discriminator — a city counted here stored a fresh
+      // model in the shared cache during this warm.
+      console.log(`[refresh] guide model warm: ${modelOutcome.warmed.length}/${CITIES.length} cities refreshed${modelOutcome.failed.length ? `; failed: ${modelOutcome.failed.join(', ')}` : ''}${modelOutcome.skipped.length ? `; skipped: ${modelOutcome.skipped.join(', ')}` : ''}`)
     })
   } catch (err) {
     console.error('[refresh] suburb totals warm failed', err instanceof Error ? err.message : err)
@@ -614,7 +657,9 @@ async function runPostSteps(startedAt = Date.now()) {
   const qualityBudget = postStepBudget(elapsed())
   if (qualityBudget == null) errors.push('Quality pass: time budget reached')
   else {
+    console.log('[refresh] quality pass started')
     const quality = await runWithSourceBudget('Quality pass', qualityBudget, () => runQualityPass())
+    console.log('[refresh] quality pass finished')
     if (quality.error) errors.push(`Quality pass: ${quality.error.message}`)
     else if (quality.timedOut) errors.push('Quality pass: time budget reached')
   }
@@ -637,6 +682,7 @@ async function reportFullRunFaults(_logId: string, selected: number, sourceFaile
  * Completed even if a source failed or stopped at its time budget, as long as every chunk finished.
  */
 async function finalizeCycle(): Promise<RefreshResult> {
+  console.log('[refresh] finalize started')
   const since = new Date(Date.now() - REFRESH_CYCLE_WINDOW_MS)
   const logs = await prisma.refreshLog.findMany({
     where: { startedAt: { gte: since }, status: { startsWith: 'source:' } },
@@ -673,32 +719,44 @@ async function finalizeCycle(): Promise<RefreshResult> {
   // Retirement reads the finished chunks back from the log ledger, so it runs
   // after the post-steps it must not starve. Its own budget keeps it inside
   // the finalize invocation; a failure here never fails the cycle.
+  console.log('[refresh] retirement pass started')
   const retirement = await runWithSourceBudget('Retirement pass', RETIREMENT_PASS_BUDGET_MS, () => runRetirementPass())
+  console.log('[refresh] retirement pass finished')
   if (retirement.error) postErrors.push(`Retirement pass: ${retirement.error.message}`)
   else if (retirement.timedOut) postErrors.push('Retirement pass: time budget reached')
   // Link health runs after retirement for the same reason: it judges the
   // outbound URL itself (which retirement never fetches), its own budget
   // keeps it inside the invocation, and a failure here never fails the cycle.
+  console.log('[refresh] link health pass started')
   const linkHealth = await runWithSourceBudget('Link health pass', LINK_HEALTH_BUDGET_MS, () => runLinkHealthPass())
+  console.log('[refresh] link health pass finished')
   if (linkHealth.error) postErrors.push(`Link health pass: ${linkHealth.error.message}`)
   else if (linkHealth.timedOut) postErrors.push('Link health pass: time budget reached')
   // Orphaned promoter image uploads are reaped here for the same reasons:
   // the pass only judges stored objects against live references (the
   // source chunks have already settled those rows by now), its own budget
   // keeps it inside the invocation, and a failure never fails the cycle.
+  console.log('[refresh] event image orphan pass started')
   const orphans = await runWithSourceBudget('Event image orphan pass', EVENT_IMAGE_ORPHAN_BUDGET_MS, () => runEventImageOrphanPass())
+  console.log('[refresh] event image orphan pass finished')
   if (orphans.error) postErrors.push(`Event image orphan pass: ${orphans.error.message}`)
   else if (orphans.timedOut) postErrors.push('Event image orphan pass: time budget reached')
   if (postErrors.length) {
+    console.log('[refresh] cycle log update started')
     await prisma.refreshLog.update({
       where: { id: log.id },
       data: { errors: [...postErrors, ...sourceErrors].join('; ') },
     }).catch((err) => console.error('[refresh] cycle error update failed', (err as { message?: string })?.message))
+    console.log('[refresh] cycle log update finished')
   }
   if (cycle.ok) {
+    console.log('[refresh] image pass started')
     await boundedImagePass()
+    console.log('[refresh] image pass finished')
   }
+  console.log('[refresh] cache invalidation started')
   await invalidatePublicListings()
+  console.log('[refresh] cache invalidation finished')
   // The suburb totals are not warmed here any more: the warm is its
   // own cron chunk (minute 29, after this invocation's latest
   // possible end), which invalidates again before it warms. This

@@ -27,10 +27,13 @@ import { isMoshtixPause } from '@/lib/moshtix-refresh'
 export const REFRESH_CYCLE_WINDOW_MS = 40 * 60 * 1000
 /**
  * Other hourly jobs that stay inside the same awake window as the listings burst.
- * 22 is sponsorships, 24 is owner alerts, 28 is synthetic checks, 31 is price
- * lookup (after finalize).
+ * 22 is sponsorships, 24 is owner alerts, 31 is price lookup (after finalize)
+ * and the synthetic checks, which share that minute: the checks probe the
+ * warmed state of the public pages, so they run after the totals warm has
+ * refilled what finalize's invalidation dropped — at minute 28 the Sydney
+ * probe landed in that gap and paid the counts walk itself, past its budget.
  */
-export const HOURLY_SIDE_MINUTES = [22, 24, 28, 31] as const
+export const HOURLY_SIDE_MINUTES = [22, 24, 31] as const
 /** Stop starting another source once an HTTP invocation has been running this long. */
 export const REFRESH_INVOCATION_BUDGET_MS = 240_000
 /** Headroom under the 300s limit for the status write. */
@@ -114,6 +117,25 @@ export const SUBURB_LIST_WARM_MIN_SLICE_MS = 30_000
  */
 export const TOPIC_TOTALS_WARM_CITY_BUDGET_MS = 30_000
 export const TOPIC_TOTALS_WARM_MIN_SLICE_MS = 30_000
+/**
+ * Phase four of the totals warm: the city guide models, filled through
+ * cityGuideModel's data cache on the wall the earlier phases leave. A
+ * model refill is one full-city inventory read plus the guide
+ * evaluation — the largest single read a guide render can be made to
+ * pay — so the phase moves that cost into the warm, where the totals
+ * and counts already live: with the model's data-cache window on the
+ * same hourly cadence (WARMED_READ_REVALIDATE_SECONDS in seo-server),
+ * a warmed model serves every render until the next warm instead of
+ * going stale ten minutes in and charging the refill to the next
+ * render. The per-city budget is two of the warm's 25s statement
+ * races plus slack: the slowest observed refill (Melbourne, 16s
+ * under the refresh burst) lands well inside it, and the cap binds
+ * only a refill whose reads all succeed slowly. The minimum slice
+ * is one full city budget, for the same reason as the lists': less
+ * cannot land even the lead city.
+ */
+export const GUIDE_MODEL_WARM_CITY_BUDGET_MS = 60_000
+export const GUIDE_MODEL_WARM_MIN_SLICE_MS = 60_000
 
 /**
  * Budget for finalize's quality pass, or null when starting it would run
