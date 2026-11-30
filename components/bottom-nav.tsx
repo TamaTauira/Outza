@@ -10,7 +10,8 @@ import { useSession } from 'next-auth/react'
 import { AskSheet } from '@/components/ask-sheet'
 import { DecorativeGlow } from '@/components/decorative-glow'
 import { MenuSheet } from '@/components/menu-sheet'
-import { isTextEntryField, navShouldHide, obscuredBottomInset, shouldPopSaved } from '@/lib/bottom-nav'
+import { navShouldHide, shouldPopSaved } from '@/lib/bottom-nav'
+import { useBottomInsetPublisher } from '@/components/use-bottom-inset-publisher'
 import type { SearchHints } from '@/lib/search-hints'
 import { navItem } from '@/lib/nav'
 import './bottom-nav.css'
@@ -60,22 +61,6 @@ function fieldFocused() {
   if (document.documentElement.classList.contains('vp-ask-open') || document.documentElement.classList.contains('vp-menu-open')) return true
   const tag = el.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
-}
-
-/**
- * A text-entry field has focus, so the software keyboard is (or is about to
- * be) the overlay in play. Narrower than fieldFocused() on purpose: buttons,
- * checkboxes and focus resting inside a sheet open no keyboard, and the
- * bottom-inset sync must keep working while a sheet is open.
- */
-function keyboardLikely() {
-  const el = document.activeElement
-  if (!(el instanceof HTMLElement)) return false
-  return isTextEntryField({
-    tag: el.tagName,
-    type: el instanceof HTMLInputElement ? el.type : undefined,
-    isContentEditable: el.isContentEditable,
-  })
 }
 
 function sydneyToday() {
@@ -181,80 +166,9 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     }
   }, [askOpen, menuOpen])
 
-  // Chrome on iOS paints its expanded bottom toolbar over the page instead
-  // of shrinking the viewport, which buried the bar's label row at rest.
-  // Measure the covered strip and hand it to the CSS as --vp-bottom-inset so
-  // the bar pads itself clear of the toolbar. Safari resizes the viewport
-  // rather than covering it, so the inset stays 0 there.
-  useEffect(() => {
-    const root = document.documentElement
-    let last = -1
-    let blurTimer = 0
-    let blurredAt = 0
-    let navShown = true
-    const checkShown = () => {
-      const nav = navRef.current
-      navShown = !!nav && getComputedStyle(nav).display !== 'none'
-    }
-    const syncNow = () => {
-      const vv = window.visualViewport
-      const next = !navShown
-        ? 0
-        : obscuredBottomInset({
-            innerHeight: window.innerHeight,
-            vvHeight: vv ? vv.height : null,
-            vvOffsetTop: vv ? vv.offsetTop : 0,
-            vvScale: vv ? vv.scale : null,
-            keyboardLikely: keyboardLikely(),
-          })
-      if (next === last) return
-      last = next
-      root.style.setProperty('--vp-bottom-inset', `${next}px`)
-    }
-    // While a keyboard is animating away after a blur, the visual viewport
-    // is still keyboard-shaped; measuring then would clamp the bar to the
-    // cap. Hold viewport-driven syncs until the close has had time to
-    // finish, then measure once.
-    const sync = () => {
-      if (!keyboardLikely() && blurredAt && Date.now() - blurredAt < 500) return
-      syncNow()
-    }
-    const onFocusIn = () => {
-      blurredAt = 0
-      window.clearTimeout(blurTimer)
-      checkShown()
-      syncNow()
-    }
-    const onFocusOut = () => {
-      blurredAt = Date.now()
-      window.clearTimeout(blurTimer)
-      blurTimer = window.setTimeout(() => {
-        blurredAt = 0
-        syncNow()
-      }, 350)
-    }
-    const onResize = () => {
-      checkShown()
-      sync()
-    }
-    checkShown()
-    syncNow()
-    const vv = window.visualViewport
-    vv?.addEventListener('resize', sync)
-    vv?.addEventListener('scroll', sync)
-    window.addEventListener('resize', onResize)
-    document.addEventListener('focusin', onFocusIn)
-    document.addEventListener('focusout', onFocusOut)
-    return () => {
-      window.clearTimeout(blurTimer)
-      vv?.removeEventListener('resize', sync)
-      vv?.removeEventListener('scroll', sync)
-      window.removeEventListener('resize', onResize)
-      document.removeEventListener('focusin', onFocusIn)
-      document.removeEventListener('focusout', onFocusOut)
-      root.style.removeProperty('--vp-bottom-inset')
-    }
-  }, [])
+  // Publish the browser-chrome strip as --vp-bottom-inset while this bar
+  // is on the page. Shared with the promoter tab bar.
+  useBottomInsetPublisher(navRef)
 
   const openAsk = () => {
     setAskCity(pageCity())
