@@ -10,8 +10,12 @@ import type { ChunkStore } from './chunk-run'
 export type { ObsRow } from './rows'
 export { dedupeRows, versionOf } from './rows'
 
-/** Write a dataset version, then atomically point the dataset at it and clean up older versions. */
-export async function writeDataset(source: string, dataset: string, rows: ObsRow[]): Promise<{ version: string; changed: boolean; rows: number; latestPeriod: string | null }> {
+/**
+ * Write a dataset version, then atomically point the dataset at it and clean up older versions.
+ * With `stopBefore`, inserts and deletes stop at the deadline (BudgetStop before the pointer
+ * moves; best-effort after it) so a slow write defers instead of consuming the invocation.
+ */
+export async function writeDataset(source: string, dataset: string, rows: ObsRow[], stopBefore?: number): Promise<{ version: string; changed: boolean; rows: number; latestPeriod: string | null }> {
   const id = `${source}:${dataset}`
   if (!rows.length) throw new Error(`${dataset}: the source returned no rows`)
   const uniq = dedupeRows(rows)
@@ -21,8 +25,9 @@ export async function writeDataset(source: string, dataset: string, rows: ObsRow
   if (current?.activeVersion === version) return { version, changed: false, rows: uniq.length, latestPeriod: latest }
 
   // clear any half-written attempt of this same version, then insert
-  await deleteVersionRows(source, dataset, (v) => v === version)
+  if (!await deleteVersionRows(source, dataset, (v) => v === version, stopBefore)) throw new BudgetStop()
   for (let i = 0; i < uniq.length; i += 1000) {
+    if (stopBefore != null && stopBefore - Date.now() < MIN_CHUNK_MS) throw new BudgetStop()
     await prisma.intelObservation.createMany({
       data: uniq.slice(i, i + 1000).map((r) => ({
         source, dataset, version, measure: r.measure, geoType: r.geoType, geoCode: r.geoCode, period: r.period, value: r.value,
@@ -36,7 +41,10 @@ export async function writeDataset(source: string, dataset: string, rows: ObsRow
     update: { activeVersion: version, rows: uniq.length, latestPeriod: latest },
   })
   versionCache = null
-  await deleteVersionRows(source, dataset, (v) => v !== version)
+  // The pointer already moved, so a budget-stopped sweep is safe to leave unfinished:
+  // reads use the active version only. Orphaned rows are swept by the next CHANGED write
+  // of this dataset (an unchanged write returns early above and does not sweep).
+  await deleteVersionRows(source, dataset, (v) => v !== version, stopBefore)
   return { version, changed: true, rows: uniq.length, latestPeriod: latest }
 }
 
