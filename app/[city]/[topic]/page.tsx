@@ -7,7 +7,7 @@ import { cityEditorial } from '@/lib/editorial'
 import { seasonDef } from '@/lib/seasons'
 import { SeasonPage, seasonMetadata } from '@/lib/season-page'
 import { TOPICS, MIN_INDEX, guideFacts, topicDef, cityFromSlug, cityPath, suburbPath, type TopicDef } from '@/lib/seo'
-import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, suburbLinkCount } from '@/lib/seo-server'
+import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, LANDING_RENDER_DEADLINE_MS, runWithRenderDeadline, suburbLinkCount } from '@/lib/seo-server'
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
@@ -57,7 +57,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (seasonDef(topic)) return seasonMetadata(city, topic)
   const r = await resolve(city, topic)
   if (!r) return { title: 'Page not found', robots: { index: false }, openGraph: { title: 'Page not found · VibePeep' } }
-  const [data, model] = await Promise.all([landingData(r.city, r.topic, r.suburb ?? undefined, 1), cityGuideModel(r.city)])
+  // Metadata reads only the total, the range and the degraded flag,
+  // so it asks for the page's own gather (the default take) rather
+  // than a take of 1: landingData is request-cached on its arguments,
+  // and a different take would run the render's heaviest read twice.
+  const [data, model] = await Promise.all([landingData(r.city, r.topic, r.suburb ?? undefined), cityGuideModel(r.city)])
   const range = r.topic?.key === 'this-weekend' && data.to ? ` (${formatGuideSpan(data.from, data.to)})` : ''
   const path = r.topic ? cityPath(r.city, r.topic.key) : suburbPath(r.city, r.suburb!)
   const self = model.decisions.find((d) => d.path === path)
@@ -80,13 +84,20 @@ export default async function LandingPage({ params }: Props) {
   const r = await resolve(citySlug, topicSlug)
   if (!r) notFound()
   const { city, topic, suburb, suburbs } = r
-  const [data, model, refreshed, counts, suburbTotals] = await Promise.all([
+  // One render deadline over all five reads: cityEventCounts walks
+  // every city's gather, and without an enclosing deadline each of
+  // those gathers carried its own full budget, so a cold render
+  // stacked them past a minute. Under the shared deadline the
+  // gathers consult it (renderDeadlineAt) and degrade instead — a
+  // city whose count misses the deadline drops out of the links
+  // below, and the page still serves.
+  const [data, model, refreshed, counts, suburbTotals] = await runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => Promise.all([
     landingData(city, topic, suburb ?? undefined),
     cityGuideModel(city),
     lastRefreshAt(),
     cityEventCounts(),
     citySuburbTotals(city),
-  ])
+  ]))
   const { events, local, total, from, to, degraded } = data
   const path = topic ? cityPath(city, topic.key) : suburbPath(city, suburb!)
   const guides = !model.ok

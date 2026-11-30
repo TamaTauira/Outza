@@ -58,6 +58,11 @@ const TOPIC_FILTER: Partial<Record<TopicKey, (e: { title: string; subTags: strin
  * another chunk. The deadline gates ISSUING a chunk, never a chunk in
  * flight: a chunk already running keeps its own statement race, so the
  * scan can overrun its deadline by at most one statement budget.
+ *
+ * Retained as the reference walk: landingEvents, its last production
+ * caller, now reads its set in one statement (scanTotalsInOneStatement),
+ * the way the totals fill does — under saturation a walk must win
+ * every chunk's race, where one statement needs one win.
  */
 export async function scanInChunks<T>(fetchChunk: (skip: number, take: number) => Promise<T[]>, deadlineAt?: number): Promise<{ rows: T[]; truncated: boolean }> {
   const rows: T[] = []
@@ -321,13 +326,16 @@ export function cityCoolingDown(cityName: string, now: number): boolean {
 }
 
 /**
- * The overall budget for one landingEvents gather. A healthy walk of
- * the largest set (Sydney with Newcastle, ~40 chunks) costs well
- * under a second; the budget only binds when chunks stop finishing —
- * each chunk that loses its 8s statement race is a full 8s spent, so
- * 24s is three lost races, after which the gather degrades instead
- * of walking on. Without it the walk's cost was bounded only by the
- * raw-row cap: ~200 chunks × up to 8s of queueing each.
+ * The overall budget for one landingEvents gather. The gather reads
+ * its whole set in ONE statement (scanTotalsInOneStatement), and
+ * this budget is that statement's race: a healthy read of the
+ * largest set (Sydney with Newcastle) costs well under a second, so
+ * the budget only binds when the statement queues behind saturation
+ * — one loss, and the gather degrades instead of holding the
+ * render. The chunked walk this replaced needed a win in every one
+ * of its ~37 statement races (the totals fill's 2026-11-29 lesson),
+ * and every chunk it abandoned stayed on the shared database,
+ * queueing the next gather behind it.
  */
 export const LANDING_EVENTS_DEADLINE_MS = 24_000
 
@@ -407,24 +415,32 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
   const cooldownKey = `landing|${city.name}`
   if (fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now())) return degradedLandingResult(from, to)
   // The gather's overall deadline: its own budget, or the render
-  // deadline an enclosing landingData set, whichever comes first. The
-  // scan stops issuing chunks at it and reports the partial set as
-  // truncated, which degrades below exactly as the cap does.
+  // deadline an enclosing landingData set, whichever comes first. It
+  // is the single statement's race budget below: a deadline already
+  // spent issues nothing and degrades, exactly as the capped read
+  // does — a partial set is never shaped into a printed total.
   const deadlineAt = Math.min(Date.now() + LANDING_EVENTS_DEADLINE_MS, renderDeadlineAt() ?? Number.POSITIVE_INFINITY)
   try {
     // The total is the shaped count of the whole matching set — never a
     // raw count({ where }) and never the fetched slice. The page prints
     // it as the number of listings for the topic ("Showing the next N of
     // TOTAL", "N upcoming listings for this page"), so the full set is
-    // gathered in chunks, the way the board gathers its bounded queries,
-    // and shaped by the list's own rules. The id tiebreak keeps chunk
-    // boundaries stable, as in board-feed's gather.
-    const { rows, truncated } = await scanInChunks((skip, chunkTake) =>
-      withStatementTimeout(8_000, (tx) => tx.event.findMany({ where, select: landingSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], skip, take: chunkTake })), deadlineAt)
-    // A capped or deadline-stopped gather holds only part of the set.
-    // Its shaped count is partial, so the read degrades exactly as a
-    // saturated one does (degradedLandingResult) instead of printing
-    // the partial number as the guide's total.
+    // read in one statement and shaped by the list's own rules — the
+    // totals fill's fetch, with the same where, select and
+    // (date, time, id) order, so the shaped result is the old walk's
+    // exactly; only the number of statements changes (Sydney: ~37
+    // chunk races to one). One statement needs one win of its race;
+    // the walk needed every chunk's, and each chunk it abandoned
+    // stayed on the shared database, queueing the next render behind
+    // it — the cold guide renders that ran past 30s on 2026-11-30
+    // while the hourly Sydney check timed out at 10s.
+    if (Date.now() >= deadlineAt) return degradedLandingResult(from, to)
+    const { rows, truncated } = await scanTotalsInOneStatement((take) =>
+      withStatementTimeout(Math.max(1, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: landingSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
+    // A capped gather holds only part of the set. Its shaped count is
+    // partial, so the read degrades exactly as a saturated one does
+    // (degradedLandingResult) instead of printing the partial number
+    // as the guide's total.
     if (truncated) return degradedLandingResult(from, to)
     let clean = shapeLandingEvents(rows, city)
     if (post && opts.topic) clean = clean.filter((e) => matchesTopic(e, opts.topic!))
