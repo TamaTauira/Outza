@@ -156,7 +156,6 @@ function readSourceRun(value: number | SourceFetchResult | null, fallbackSaved: 
 }
 
 async function runNamed(name: string, fn: () => Promise<number | SourceFetchResult>, budgetMs: number) {
-  console.log(`[refresh] starting ${name} (budget ${Math.round(budgetMs / 1000)}s)`)
   const run = await runWithSourceBudget(name, budgetMs, fn)
   const outcome = readSourceRun(run.value, run.saved, run.error)
   const added = outcome.saved
@@ -657,9 +656,7 @@ async function runPostSteps(startedAt = Date.now()) {
   const qualityBudget = postStepBudget(elapsed())
   if (qualityBudget == null) errors.push('Quality pass: time budget reached')
   else {
-    console.log('[refresh] quality pass started')
     const quality = await runWithSourceBudget('Quality pass', qualityBudget, () => runQualityPass())
-    console.log('[refresh] quality pass finished')
     if (quality.error) errors.push(`Quality pass: ${quality.error.message}`)
     else if (quality.timedOut) errors.push('Quality pass: time budget reached')
   }
@@ -682,7 +679,6 @@ async function reportFullRunFaults(_logId: string, selected: number, sourceFaile
  * Completed even if a source failed or stopped at its time budget, as long as every chunk finished.
  */
 async function finalizeCycle(): Promise<RefreshResult> {
-  console.log('[refresh] finalize started')
   const since = new Date(Date.now() - REFRESH_CYCLE_WINDOW_MS)
   const logs = await prisma.refreshLog.findMany({
     where: { startedAt: { gte: since }, status: { startsWith: 'source:' } },
@@ -719,44 +715,32 @@ async function finalizeCycle(): Promise<RefreshResult> {
   // Retirement reads the finished chunks back from the log ledger, so it runs
   // after the post-steps it must not starve. Its own budget keeps it inside
   // the finalize invocation; a failure here never fails the cycle.
-  console.log('[refresh] retirement pass started')
   const retirement = await runWithSourceBudget('Retirement pass', RETIREMENT_PASS_BUDGET_MS, () => runRetirementPass())
-  console.log('[refresh] retirement pass finished')
   if (retirement.error) postErrors.push(`Retirement pass: ${retirement.error.message}`)
   else if (retirement.timedOut) postErrors.push('Retirement pass: time budget reached')
   // Link health runs after retirement for the same reason: it judges the
   // outbound URL itself (which retirement never fetches), its own budget
   // keeps it inside the invocation, and a failure here never fails the cycle.
-  console.log('[refresh] link health pass started')
   const linkHealth = await runWithSourceBudget('Link health pass', LINK_HEALTH_BUDGET_MS, () => runLinkHealthPass())
-  console.log('[refresh] link health pass finished')
   if (linkHealth.error) postErrors.push(`Link health pass: ${linkHealth.error.message}`)
   else if (linkHealth.timedOut) postErrors.push('Link health pass: time budget reached')
   // Orphaned promoter image uploads are reaped here for the same reasons:
   // the pass only judges stored objects against live references (the
   // source chunks have already settled those rows by now), its own budget
   // keeps it inside the invocation, and a failure never fails the cycle.
-  console.log('[refresh] event image orphan pass started')
   const orphans = await runWithSourceBudget('Event image orphan pass', EVENT_IMAGE_ORPHAN_BUDGET_MS, () => runEventImageOrphanPass())
-  console.log('[refresh] event image orphan pass finished')
   if (orphans.error) postErrors.push(`Event image orphan pass: ${orphans.error.message}`)
   else if (orphans.timedOut) postErrors.push('Event image orphan pass: time budget reached')
   if (postErrors.length) {
-    console.log('[refresh] cycle log update started')
     await prisma.refreshLog.update({
       where: { id: log.id },
       data: { errors: [...postErrors, ...sourceErrors].join('; ') },
     }).catch((err) => console.error('[refresh] cycle error update failed', (err as { message?: string })?.message))
-    console.log('[refresh] cycle log update finished')
   }
   if (cycle.ok) {
-    console.log('[refresh] image pass started')
     await boundedImagePass()
-    console.log('[refresh] image pass finished')
   }
-  console.log('[refresh] cache invalidation started')
   await invalidatePublicListings()
-  console.log('[refresh] cache invalidation finished')
   // The suburb totals are not warmed here any more: the warm is its
   // own cron chunk (minute 29, after this invocation's latest
   // possible end), which invalidates again before it warms. This
