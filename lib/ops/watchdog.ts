@@ -11,6 +11,7 @@ export const CRON_EVERY_MS: Record<string, number> = {
   sponsorships: 60 * 60 * 1000,
   'price-enrich': 60 * 60 * 1000,
   'ops-digest': 7 * 24 * 60 * 60 * 1000,
+  'ops-resolve': 60 * 60 * 1000,
   synthetic: 60 * 60 * 1000,
   'refresh-ticketmaster': 60 * 60 * 1000,
   'refresh-frontier': 60 * 60 * 1000,

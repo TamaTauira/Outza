@@ -21,6 +21,8 @@ test('approve and dismiss map onto the existing report and claim statuses', () =
 
 test('a flagged duplicate names the listing it should be linked to', () => {
   assert.equal(duplicatePrimaryId('Likely duplicate of cmabc123 (Jazz night). Left in place because it is organiser-owned or promoted.'), 'cmabc123')
+  // Review audits use the other wording the quality pass writes.
+  assert.equal(duplicatePrimaryId('Possible duplicate of cmxyz789 (Jazz night). Left public because the match is not certain.'), 'cmxyz789')
   assert.equal(duplicatePrimaryId('12 scheduled listings are before today.'), null)
 })
 

@@ -37,7 +37,10 @@ export function pendingTotal(counts: { reports: number; claims: number; flags: n
 
 /** Pulls the kept listing id out of a duplicate-flag audit line. */
 export function duplicatePrimaryId(detail: string | null | undefined): string | null {
-  const match = detail?.match(/Likely duplicate of ([A-Za-z0-9]+) \(/)
+  // The quality pass words the two duplicate audit kinds differently:
+  // DUPLICATE_FLAGGED lines say "Likely duplicate of", DUPLICATE_REVIEW
+  // lines say "Possible duplicate of". Both name the kept listing.
+  const match = detail?.match(/(?:Likely|Possible) duplicate of ([A-Za-z0-9]+) \(/)
   return match?.[1] ?? null
 }
 
