@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db'
-import { digestSubject, type SubjectFacts } from '@/lib/ops/describe'
+import { digestSubject, eventLine, type SubjectFacts } from '@/lib/ops/describe'
 import { BOOKKEEPING_ACTIONS, sampled } from '@/lib/ops/sample'
 import { duplicatePrimaryId } from '@/lib/trust-queue'
 
@@ -122,7 +122,10 @@ async function describeSample(rows: DecisionRow[]): Promise<Map<string, string>>
           changeField: change?.fieldName ?? null,
           changeValue: change?.proposedValue ?? null,
         }
+        // Kinds without a dedicated subject line (e.g. expired listings)
+        // still name the listing or venue whenever one was loaded.
         const subject = digestSubject({ kind: row.kind, targetType: row.targetType }, facts)
+          ?? (facts.event ? eventLine(facts.event) : facts.venueName ? `Venue: ${facts.venueName}${facts.venueCity ? `, ${facts.venueCity}` : ''}` : null)
         if (subject) out.set(row.id, subject)
       } catch {
         // One undescribable decision must not blank the rest of the sample.
