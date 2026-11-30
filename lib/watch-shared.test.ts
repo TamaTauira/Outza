@@ -41,9 +41,9 @@ test('the lockup is one icon and one wordmark, both PNG on the production host',
 
 test('a Saturday noon start reads the way the board does', () => {
   const when = emailWhen(row({ id: 'boat', title: 'Harbour Hoopla', date: '2026-11-07T00:00:00.000Z', time: '12:00', endTime: '16:00', city: 'Sydney', category: 'Community' }))
-  assert.equal(when, 'Sat 7 Nov · 12:00 pm – 4:00 pm')
+  assert.equal(when, 'Sat 7 Nov · 12:00pm – 4:00pm')
   const startOnly = emailWhen(row({ id: 'gig', title: 'Late show', date: '2026-11-07T00:00:00.000Z', time: '19:30', endTime: null, city: 'Sydney' }))
-  assert.equal(startOnly, 'Sat 7 Nov · 7:30 pm')
+  assert.equal(startOnly, 'Sat 7 Nov · 7:30pm')
 })
 
 test('the digest sent Sunday morning drops ended events and other cities', () => {
