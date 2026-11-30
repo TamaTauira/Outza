@@ -126,7 +126,34 @@ test('the twin sits inside the filtered core, so no engine has to include overfl
   assert.ok(css.includes('.vp-melt-soft > .vp-melt-core { filter: blur(3px) saturate(1.03); }'))
   // And each copy's painting is bounded to its own box, the bound one
   // engine's filter-region clipping used to supply for free.
-  assert.ok(css.includes('.vp-melt-img { clip-path: inset(-3px); }'))
+  assert.ok(css.includes('.vp-melt-img { -webkit-clip-path: inset(-3px); clip-path: inset(-3px); }'))
+  // The main copy and the twin each occupy their half of the core, per
+  // side — a swapped half would put the seam where the photo's edge is
+  // not while every other pin still matched.
+  assert.ok(css.includes('.vp-melt-top .vp-melt-main { left: 0; bottom: 0; width: 100%; height: 50%; }'))
+  assert.ok(css.includes('.vp-melt-top .vp-melt-twin { left: 0; top: 0; width: 100%; height: 50%; transform: scaleY(-1); }'))
+  assert.ok(css.includes('.vp-melt-bottom .vp-melt-main { left: 0; top: 0; width: 100%; height: 50%; }'))
+  assert.ok(css.includes('.vp-melt-bottom .vp-melt-twin { left: 0; bottom: 0; width: 100%; height: 50%; transform: scaleY(-1); }'))
+  assert.ok(css.includes('.vp-melt-left .vp-melt-main { top: 0; right: 0; width: 50%; height: 100%; }'))
+  assert.ok(css.includes('.vp-melt-left .vp-melt-twin { top: 0; left: 0; width: 50%; height: 100%; transform: scaleX(-1); }'))
+  assert.ok(css.includes('.vp-melt-right .vp-melt-main { top: 0; left: 0; width: 50%; height: 100%; }'))
+  assert.ok(css.includes('.vp-melt-right .vp-melt-twin { top: 0; right: 0; width: 50%; height: 100%; transform: scaleX(-1); }'))
+  // The per-axis and dark filter overrides ride on the core too — the
+  // base values above are superseded by these in every real render.
+  assert.ok(css.includes('.vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px)'))
+  assert.ok(css.includes('.dark .vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }'))
+  assert.ok(css.includes('.dark .vp-melt-bottom.vp-melt-soft > .vp-melt-core { filter: blur(calc(3px + var(--vp-wide-y, 0) * 14px)) saturate(1.05); }'))
+  // Each mask gradient is bound to its core selector: the same gradient
+  // string hung back on the copy span (the placement WebKit broke) must
+  // not satisfy these pins.
+  assert.ok(css.includes('.vp-melt-top.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-bottom.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-left.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-right.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-top.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-bottom.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-left.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-right.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%,'))
 })
 
 test('melt copies load eagerly only for priority images and never carry a srcSet', () => {
