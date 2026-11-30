@@ -29,6 +29,18 @@ export const EMAIL_SPACE = { xs: 8, sm: 12, md: 16, lg: 20, xl: 24 } as const
 export const EMAIL_RADIUS = { container: 12, card: 16, panel: 12, pill: 999 } as const
 /** Letterbox behind contained artwork when the listing has no imageColor. */
 export const EMAIL_IMAGE_FILL = '#141414'
+
+/**
+ * The dark brand ground carried as a background image as well as a colour.
+ * Gmail's dark mode ignores the dark-mode rules below and lightness-inverts
+ * plain background colours: it flipped this ground to near-white while
+ * leaving the lockup and icon images untouched, so the white "Vibe"
+ * vanished and the icon discs sat on white (owner screenshot, Dec 2026).
+ * Gmail's inversion leaves background images alone, so the ground holds
+ * there; the colour and bgcolor stay underneath for clients that strip
+ * background images (Outlook desktop renders the colour exactly as before).
+ */
+export const EMAIL_DARK_GROUND = 'linear-gradient(#141414,#141414)'
 /** Shown under the footer links on mail that can be turned off. */
 export const EMAIL_OPT_OUT_LINE = 'Opted in · Unsubscribe anytime'
 export const EMAIL_HEADER_W = 600
@@ -494,7 +506,7 @@ ${socialRow()}
 <div style="font-family:${EMAIL_FONT};font-size:12px;line-height:18px;color:#a1a1a6;padding-top:12px;">${emailEscape(EMAIL_DISCLAIMER)}</div>
 <div style="font-family:${EMAIL_FONT};font-size:12px;line-height:18px;color:#8e8e93;padding-top:10px;">${emailEscape(closing)}</div>
 </td></tr></table>`
-  return `<tr><td class="footbg" bgcolor="#141414" valign="top" style="background-color:#141414;border-radius:0 0 ${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px;">
+  return `<tr><td class="footbg" bgcolor="#141414" valign="top" style="background-color:#141414;background-image:${EMAIL_DARK_GROUND};border-radius:0 0 ${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px;">
 ${inner}
 </td></tr>`
 }
@@ -502,7 +514,7 @@ ${inner}
 function shellCss(): string {
   return `body{margin:0;padding:0;width:100%!important;-webkit-text-size-adjust:100%;}
 :root{color-scheme:light dark;supported-color-schemes:light dark;}
-.footbg,.band{background-color:#141414!important}
+.footbg,.band,.hdr{background-color:#141414!important;background-image:${EMAIL_DARK_GROUND}!important}
 .ft,.bandtxt{color:rgba(255,255,255,0.82)!important}
 .flink{color:#FFB088!important}
 .statsStack{display:none;max-height:0;overflow:hidden;mso-hide:all;}
@@ -589,12 +601,12 @@ export function emailDocument(opts: {
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;">${emailEscape(opts.preheader)}${'&#8204;&nbsp;'.repeat(24)}</div>`
     : ''
   const meta = opts.meta
-    ? `<tr><td class="band px" bgcolor="#141414" style="background:#141414;border-radius:0 0 ${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px;padding:4px 28px 20px;"><div class="bandtxt" style="font-family:${EMAIL_FONT};font-size:12px;line-height:1.3;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.82);">${emailEscape(opts.meta)}</div></td></tr>`
+    ? `<tr><td class="band px" bgcolor="#141414" style="background:#141414;background-image:${EMAIL_DARK_GROUND};border-radius:0 0 ${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px;padding:4px 28px 20px;"><div class="bandtxt" style="font-family:${EMAIL_FONT};font-size:12px;line-height:1.3;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.82);">${emailEscape(opts.meta)}</div></td></tr>`
     : ''
   const headerRadius = opts.meta ? `${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px 0 0` : `${EMAIL_RADIUS.container}px`
   const header = opts.banner === null
     ? ''
-    : `<tr><td class="hdr" bgcolor="${EMAIL_C.head}" style="background:${EMAIL_C.head};border-radius:${headerRadius};padding:0;line-height:0;font-size:0;">${emailHeader({ kind: opts.banner ?? 'general', homeHref: home, city: opts.bannerCity, roundedBottom: !opts.meta })}</td></tr>`
+    : `<tr><td class="hdr" bgcolor="${EMAIL_C.head}" style="background:${EMAIL_C.head};background-image:${EMAIL_DARK_GROUND};border-radius:${headerRadius};padding:0;line-height:0;font-size:0;">${emailHeader({ kind: opts.banner ?? 'general', homeHref: home, city: opts.bannerCity, roundedBottom: !opts.meta })}</td></tr>`
 
   return `<!DOCTYPE html><html lang="en-AU" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta http-equiv="X-UA-Compatible" content="IE=edge"/>
 <meta name="color-scheme" content="light dark"/><meta name="supported-color-schemes" content="light dark"/><title>${emailEscape(opts.title)}</title>

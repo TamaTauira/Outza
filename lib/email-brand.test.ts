@@ -104,3 +104,24 @@ test('the footer social row uses the @3x icons at the pinned 36px size', () => {
     )
   }
 })
+
+test('the dark grounds carry the gradient shield Gmail dark mode cannot invert', () => {
+  // Gmail dark mode lightness-inverts plain background colours but leaves
+  // background images alone; without the shield on each cell the #141414
+  // ground renders near-white and the white lockup text disappears into it.
+  // Each assertion pins one cell's inline style (not just the shell CSS),
+  // because the inline application is the part that survives Gmail.
+  const shield = 'background-image:linear-gradient\\(#141414,#141414\\)'
+  const html = emailDocument({ title: 'Your account', rows: '', banner: 'account' })
+  assert.match(html, new RegExp(`class="footbg"[^>]*${shield}`))
+  assert.match(html, new RegExp(`class="hdr"[^>]*${shield}`))
+  assert.match(html, /\.footbg,\.band,\.hdr\{[^}]*background-image:linear-gradient\(#141414,#141414\)!important\}/)
+  const banded = emailDocument({
+    title: 'The Daily Drop',
+    rows: '',
+    banner: 'daily-drop',
+    bannerCity: 'Sydney',
+    meta: 'SYDNEY & THE NSW COAST · SUN, 29 NOV',
+  })
+  assert.match(banded, new RegExp(`class="band px"[^>]*${shield}`))
+})
