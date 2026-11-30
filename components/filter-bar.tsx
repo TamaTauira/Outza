@@ -9,15 +9,16 @@ import { cn } from '@/lib/utils'
  * for brand orange with near-black ink (the pressed-chip colours), so the
  * active choice reads as VibePeep, not as a view switch. On narrow
  * screens the segments share the track width — the date segment takes a
- * wider share so its calendar icon and label never clip — and on wide
- * screens they size to their content, like the toggle itself.
+ * wider share, with a floor at its own content size so its calendar icon
+ * and label never clip or squeeze on long labels ("Wed, 31 Dec") — and
+ * on wide screens they size to their content, like the toggle itself.
  */
 function whenSegmentClass(pressed: boolean, wide: boolean) {
   return cn(
-    'inline-flex h-11 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 text-xs font-semibold transition-colors',
+    'inline-flex h-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 text-xs font-semibold transition-colors',
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
     'sm:gap-1.5 sm:px-4 sm:text-sm',
-    wide ? 'flex-[1.4_1_0%] lg:flex-none' : 'flex-1 lg:flex-none',
+    wide ? 'min-w-max flex-[1.45_1_0%] lg:flex-none [&>svg]:shrink-0' : 'min-w-0 flex-1 lg:flex-none',
     pressed ? 'bg-primary text-on-primary shadow-sm' : 'text-muted-foreground hover:text-foreground',
   )
 }
