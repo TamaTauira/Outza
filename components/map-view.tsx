@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef, useState, useCallback, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, useCallback, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { FilterState } from '@/components/filter-panel'
-import { ChevronDown, Loader2, LocateFixed, X } from 'lucide-react'
+import { ChevronDown, Loader2, LocateFixed, Minus, Plus, X } from 'lucide-react'
 import { eventPath } from '@/lib/seo'
 import { CATEGORIES, knownCategories } from '@/lib/categories'
 import { cityDef } from '@/lib/cities'
@@ -20,6 +20,7 @@ import { isPaidListing } from '@/lib/quality'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { isBareNetworkFault } from '@/lib/network-fault'
 import { ReachBeacon } from '@/components/reach-beacon'
+import { MapCredit } from '@/components/map-credit'
 import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { eventPictureSrc, type PlaceholderSlot } from '@/lib/placeholders'
 import { variantUrl, type ClientImage, type VariantKind } from '@/lib/images/spec'
@@ -171,8 +172,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   // never persisted or sent anywhere (see lib/map-near-me).
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null)
   const nearMe = loc === 'found' && !!userPos
-  const cardsRef = useRef<HTMLDivElement>(null)
-  const [dock, setDock] = useState(0)
   const [box, setBox] = useState<{ south: number; north: number; west: number; east: number } | null>(null)
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme !== 'light'
@@ -278,7 +277,10 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       if (cancelled || !mapRef.current || mapInstanceRef.current) return
       Lref.current = Leaflet
       const map = Leaflet.map(mapRef.current, { zoomControl: false, maxZoom: MAP_MAX_ZOOM }).setView([-33.8688, 151.2093], 12)
-      Leaflet.control.zoom({ position: 'bottomright' }).addTo(map)
+      // Nothing but pins lives inside the map: no zoom buttons (pinch,
+      // wheel and the below-map buttons do that job) and the attribution
+      // prints below the map as MapCredit. The Leaflet attribution
+      // control still receives the line; CSS keeps it out of the tiles.
       map.attributionControl?.addAttribution(MAP_ATTRIBUTION)
       mapInstanceRef.current = map
       setReady(true)
@@ -649,22 +651,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     : null
   const pinned = visiblePins.slice(0, 40)
   const showCards = bleed && pinned.length > 0
-  useEffect(() => {
-    const el = cardsRef.current
-    if (!showCards || !el) { setDock(0); return }
-    const measure = () => {
-      const hidden = getComputedStyle(el).display === 'none' || el.getClientRects().length === 0
-      setDock(hidden ? 0 : Math.ceil(el.getBoundingClientRect().height))
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    window.addEventListener('resize', measure)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', measure)
-    }
-  }, [showCards, pinned.length])
   const focus = (e: any) => {
     const map = mapInstanceRef.current
     if (!map || !e?.latitude || !e?.longitude) return
@@ -684,21 +670,31 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     const id = requestAnimationFrame(() => map?.invalidateSize())
     return () => cancelAnimationFrame(id)
   }, [ready, bleed, pinned.length])
-  const stageStyle = { '--vp-map-dock': `${dock}px` } as CSSProperties
+  // A pin tap (or a rail row) focuses an event: bring its card in the
+  // below-map strip into view inside the strip.
+  useEffect(() => {
+    if (!focusId) return
+    const el = document.querySelector(`[data-map-card="${focusId}"]`)
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }, [focusId])
+  const zoomBy = (delta: number) => {
+    const map = mapInstanceRef.current
+    if (map) map.setZoom(map.getZoom() + delta)
+  }
   return (
-    <div className={bleed ? 'relative flex h-full min-h-0 w-full' : 'relative h-[70vh] min-h-[420px] w-full sm:h-[calc(100vh-200px)] sm:min-h-[500px]'}>
+    <div className="w-full">
       <ReachBeacon surface={searchQuery ? 'search' : 'map'} ids={events.map((event) => event.id)} term={searchQuery} />
-      <div className={bleed ? 'flex min-h-0 min-w-0 flex-1' : 'h-full min-h-0'}>
+      <div className={bleed ? 'flex w-full overflow-hidden rounded-2xl border border-border bg-background' : undefined}>
       {bleed && (
-        <aside className="vp-map-rail hidden h-full w-80 shrink-0 flex-col overflow-hidden border-r border-border bg-background lg:flex">
+        <aside className="vp-map-rail hidden w-80 shrink-0 flex-col overflow-hidden border-r border-border bg-background lg:flex">
           <div className="shrink-0 border-b border-border px-4 py-3">
             <p className="font-display text-lg font-bold">In view</p>
-            <p className="text-xs text-muted-foreground">{loading ? 'Loading pins…' : `${count} ${countNoun} in view`}</p>
+            <p className="text-xs text-muted-foreground">{loading ? 'Loading pins\u2026' : `${count} ${countNoun} in view`}</p>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {pinned.map((e) => {
               const price = formatPrice(e.isFree, e.price, e.priceMin, e.priceMax)
-              const when = `${boardClockLine(e) || 'All day'} · ${e.venueName} · ${[price.prefix, price.value].filter(Boolean).join(' ')}`
+              const when = `${boardClockLine(e) || 'All day'} \u00b7 ${e.venueName} \u00b7 ${[price.prefix, price.value].filter(Boolean).join(' ')}`
               return (
                 <button key={e.id} type="button" onClick={() => { onSelect?.(e.id); focus(e) }} title={e.title} className={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5 overflow-hidden border-b border-border px-4 py-3 text-left hover:bg-muted ${focusId === e.id ? 'bg-primary/10' : ''}`}>
                   <span className="truncate font-semibold">{e.title}</span>
@@ -710,71 +706,20 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           </div>
         </aside>
       )}
-      <div className={bleed ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'relative h-full min-h-0 min-w-0'}>
+      <div className={bleed ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'min-w-0'}>
       {bleed && chips ? (
         <div className="vp-map-chips flex min-w-0 shrink-0 touch-pan-x items-center gap-1.5 overflow-x-auto overscroll-x-contain border-b border-border bg-background px-3 py-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden" role="toolbar" aria-label="When and what">
           {chips}
         </div>
       ) : null}
-      <div className={bleed ? 'vp-map-stage relative min-h-0 w-full flex-1' : 'vp-map-stage relative h-full min-h-0 w-full'} style={stageStyle}>
+      <div className={bleed ? 'vp-map-stage vp-map-frame relative w-full' : 'vp-map-stage relative h-[70vh] min-h-[420px] w-full overflow-hidden rounded-2xl border border-border sm:h-[calc(100vh-200px)] sm:min-h-[500px]'}>
       {!basemapReady && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#151a19] text-[#f5f5f2]" role="status">
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
           <p className="text-sm font-semibold">Pulling the map into place…</p>
         </div>
       )}
-      <div ref={mapRef} className={bleed ? 'se-map absolute inset-0 overflow-hidden' : 'se-map absolute inset-0 overflow-hidden rounded-2xl'} />
-      <div className={bleed ? 'vp-map-float vp-map-count absolute left-3 top-3 z-20 max-w-[calc(100%-4.75rem)] truncate rounded-full bg-white/80 px-3 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white lg:hidden' : 'vp-map-float absolute left-1/2 top-4 z-20 max-w-[calc(100%-7rem)] -translate-x-1/2 truncate rounded-full bg-white/80 px-4 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white sm:left-4 sm:max-w-none sm:translate-x-0'}>
-        {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{pillCount}</span> {countNoun} on map{offline ? ' · last loaded' : ''}</>}
-      </div>
-      {ready && legendRows.length > 0 && (
-        <div className={bleed ? 'absolute left-3 top-[3.75rem] z-20' : 'absolute left-3 top-16 z-20 sm:left-4'}>
-          <button
-            type="button"
-            onClick={() => setLegendOpen((open) => !open)}
-            onKeyDown={(ev) => { if (ev.key === 'Escape') setLegendOpen(false) }}
-            aria-expanded={legendOpen}
-            aria-controls={legendPanelId}
-            aria-label="Map pin key"
-            className="inline-flex items-center gap-2 rounded-full bg-white/80 px-3 py-2 text-sm font-medium text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/75 dark:text-white"
-          >
-            <LegendSwatch row={legendRows[0]} small />
-            Key
-            <ChevronDown className={`h-4 w-4 transition-transform ${legendOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-          </button>
-          <div id={legendPanelId} hidden={!legendOpen} className="mt-2 max-h-[55vh] w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-white/85 p-3 shadow-xl backdrop-blur-xl dark:bg-neutral-900/85" role="group" aria-label="Map pin key">
-            <ul className="space-y-1.5">
-              {legendRows.map((row) => (
-                <li key={row.key} className="flex items-center gap-2.5 text-sm text-neutral-900 dark:text-white">
-                  <LegendSwatch row={row} />
-                  <span className="truncate" title={row.name}>{row.name}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-      {!loading && offline && count === 0 && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-6">
-          <div className="pointer-events-auto max-w-sm rounded-2xl bg-card/95 px-5 py-4 text-center text-card-foreground shadow-xl ring-1 ring-border" role="status">
-            <p className="font-display text-lg font-bold">The signal dropped.</p>
-            <p className="mt-1 text-sm text-muted-foreground">The map is fine. We just couldn&apos;t load the pins.</p>
-            <button type="button" onClick={() => { void fetchEvents() }} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Try again</button>
-          </div>
-        </div>
-      )}
-      {!loading && !offline && count === 0 && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-6">
-          <div className="pointer-events-auto max-w-sm rounded-2xl bg-card/95 px-5 py-4 text-center text-card-foreground shadow-xl ring-1 ring-border">
-            <VibePeepMascot className="mx-auto mb-2 w-20" alt="" />
-            <p className="font-display text-lg font-bold">No pins from up here.</p>
-            <p className="mt-1 text-sm text-muted-foreground">{searchQuery ? emptyMessage : 'Nothing with a map pin matches these filters. Try another city or loosen the filters.'}</p>
-            {emptyKind === 'out-of-frame' && (
-              <button type="button" onClick={() => fitToPoints(displayPoints)} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Zoom to them</button>
-            )}
-          </div>
-        </div>
-      )}
+      <div ref={mapRef} className="se-map absolute inset-0 overflow-hidden" />
       {ready && (
         <button
           onClick={nearMe ? recentre : () => locate()}
@@ -787,8 +732,16 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           <span className="hidden sm:inline">Near Me</span>
         </button>
       )}
+      </div>
+      </div>
+      </div>
+      {/* Below the map: everything that used to float over the tiles —
+          the count, the pin key, the cards, the notices and the credit —
+          in the page flow under it. The map itself holds only pins,
+          clusters, popups and the Near Me button. */}
+      <div className="vp-map-below mt-3">
       {(loc === 'denied' || loc === 'unavailable') && (
-        <div className={bleed ? 'vp-map-ask absolute bottom-[calc(var(--vp-map-dock,0px)+3.4rem)] left-3 right-3 z-30 rounded-xl bg-card p-3 pr-9 text-sm shadow-xl ring-1 ring-border lg:bottom-4 lg:left-auto lg:right-16 lg:w-[340px]' : 'vp-map-ask absolute bottom-24 left-4 right-4 z-30 rounded-xl bg-card p-3 pr-9 text-sm text-card-foreground shadow-xl ring-1 ring-border sm:bottom-4 sm:left-auto sm:right-16 sm:w-[340px]'}>
+        <div className="relative mb-3 rounded-xl bg-card p-3 pr-9 text-sm text-card-foreground shadow-sm ring-1 ring-border">
           <button onClick={() => setLoc('idle')} className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Dismiss">
             <X className="h-4 w-4" />
           </button>
@@ -797,13 +750,72 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
             : 'We couldn\'t pin you down just now. Give Near Me another tap in a moment.'}
         </div>
       )}
-      <p className="vp-map-credit" dangerouslySetInnerHTML={{ __html: MAP_ATTRIBUTION }} />
+      {!loading && offline && count === 0 && (
+        <div className="mb-3 rounded-2xl bg-card px-5 py-4 text-center text-card-foreground shadow-sm ring-1 ring-border" role="status">
+          <p className="font-display text-lg font-bold">The signal dropped.</p>
+          <p className="mt-1 text-sm text-muted-foreground">The map is fine. We just couldn\'t load the pins.</p>
+          <button type="button" onClick={() => { void fetchEvents() }} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Try again</button>
+        </div>
+      )}
+      {!loading && !offline && count === 0 && (
+        <div className="mb-3 rounded-2xl bg-card px-5 py-4 text-center text-card-foreground shadow-sm ring-1 ring-border">
+          <VibePeepMascot className="mx-auto mb-2 w-20" alt="" />
+          <p className="font-display text-lg font-bold">No pins from up here.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{searchQuery ? emptyMessage : 'Nothing with a map pin matches these filters. Try another city or loosen the filters.'}</p>
+          {emptyKind === 'out-of-frame' && (
+            <button type="button" onClick={() => fitToPoints(displayPoints)} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Zoom to them</button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="vp-map-below-count text-sm text-muted-foreground">
+          {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{pillCount}</span> {countNoun} on map{offline ? ' \u00b7 last loaded' : ''}</>}
+        </p>
+        {ready && legendRows.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setLegendOpen((open) => !open)}
+            onKeyDown={(ev) => { if (ev.key === 'Escape') setLegendOpen(false) }}
+            aria-expanded={legendOpen}
+            aria-controls={legendPanelId}
+            aria-label="Map pin key"
+            className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-sm font-medium text-card-foreground shadow-sm"
+          >
+            <LegendSwatch row={legendRows[0]} small />
+            Key
+            <ChevronDown className={`h-4 w-4 transition-transform ${legendOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </button>
+        )}
+        <span className="flex-1" />
+        {ready && (
+          <div className="hidden items-center gap-1 lg:inline-flex" role="group" aria-label="Map zoom">
+            <button type="button" onClick={() => zoomBy(-1)} aria-label="Zoom out" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
+              <Minus className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button type="button" onClick={() => zoomBy(1)} aria-label="Zoom in" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+      {ready && legendRows.length > 0 && (
+        <div id={legendPanelId} hidden={!legendOpen} className="mt-2 w-full max-w-sm rounded-2xl border border-border bg-card p-3 shadow-sm" role="group" aria-label="Map pin key">
+          <ul className="space-y-1.5">
+            {legendRows.map((row) => (
+              <li key={row.key} className="flex items-center gap-2.5 text-sm text-card-foreground">
+                <LegendSwatch row={row} />
+                <span className="truncate" title={row.name}>{row.name}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {showCards && (
-        <div ref={cardsRef} className="vp-map-cards pointer-events-none absolute inset-x-0 bottom-0 z-20 flex gap-2 overflow-x-auto bg-gradient-to-t from-background via-background/85 to-transparent px-3 pb-3 pt-4 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden">
+        <div className="vp-map-below-cards mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden">
           {pinned.slice(0, 12).map((e) => {
             const price = formatPrice(e.isFree, e.price, e.priceMin, e.priceMax)
             return (
-              <button key={e.id} type="button" onClick={() => { onSelect?.(e.id); focus(e) }} title={e.title} className={`pointer-events-auto w-44 shrink-0 rounded-xl border bg-card p-3 text-left shadow-lg ${focusId === e.id ? 'border-primary' : 'border-border'}`}>
+              <button key={e.id} type="button" data-map-card={e.id} onClick={() => { onSelect?.(e.id); focus(e) }} title={e.title} className={`w-44 shrink-0 rounded-xl border bg-card p-3 text-left shadow-sm ${focusId === e.id ? 'border-primary' : 'border-border'}`}>
                 <span className="block truncate text-sm font-semibold">{e.title}</span>
                 <span className="vp-map-card-venue block truncate text-xs text-muted-foreground">{e.venueName}</span>
                 <span className="mt-1 block truncate font-mono text-xs">{[price.prefix, price.value].filter(Boolean).join(' ')}</span>
@@ -812,8 +824,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           })}
         </div>
       )}
-      </div>
-      </div>
+      <MapCredit className="mt-2" />
       </div>
     </div>
   )
