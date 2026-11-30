@@ -462,13 +462,21 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // in-flight statement overrunning it by one statement budget is
     // the walk's own documented semantics.
     if (Date.now() >= deadlineAt) return degradedLandingResult(from, to)
+    // Generation timing (guide-latency fault, phase 4): the statement,
+    // the shaping and the slice re-read are timed separately and logged
+    // once per real gather at the return below, so a slow generation's
+    // cost is attributed from production logs instead of inferred. The
+    // timers are plain Date.now reads; nothing here changes behaviour.
+    const gatherStartedAt = Date.now()
     const { rows, truncated } = await scanTotalsInOneStatement((take) =>
       withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: landingScanSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
+    const gatherFetchMs = Date.now() - gatherStartedAt
     // A capped gather holds only part of the set. Its shaped count is
     // partial, so the read degrades exactly as a saturated one does
     // (degradedLandingResult) instead of printing the partial number
     // as the guide's total.
     if (truncated) return degradedLandingResult(from, to)
+    const shapeStartedAt = Date.now()
     let clean = shapeLandingEvents(rows, city)
     if (post && opts.topic) clean = clean.filter((e) => matchesTopic(e, opts.topic!))
     if (tonight) {
@@ -478,6 +486,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
         availabilityKind: listingBucket(e, tonightWindow) === 'possibly' ? 'possibly' as const : undefined,
       }))
     }
+    const gatherShapeMs = Date.now() - shapeStartedAt
     const total = clean.length
     const slice = clean.slice(0, take)
     // Re-read the displayed slice with the full landingSelect (the
@@ -491,12 +500,15 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // imageUrl, as asset-less rows already do.
     const nulled = (e: LandingEvent) => ({ ...e, sources: null, imageAsset: null, availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent)
     let events: LandingEvent[] = slice.map(nulled)
+    let gatherRereadMs = 0
     // The re-read is gated like every other statement in the gather:
     // not for a totals-only caller (take of 1 — topicTotal never
     // reads events), and not once the gather's deadline is spent.
     if (slice.length && take > 1 && Date.now() < deadlineAt) {
       try {
+        const rereadStartedAt = Date.now()
         const full = await withStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
+        gatherRereadMs = Date.now() - rereadStartedAt
         const byId = new Map(full.map((r) => [r.id, r]))
         events = slice.map((e) => {
           const f = byId.get(e.id)
@@ -515,7 +527,10 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
         events = slice.map(nulled)
       }
     }
-    return { events, total, from, to, titles: new Set(clean.map((e) => normTitle(e.title))), degraded: truncated }
+    const titlesStartedAt = Date.now()
+    const titles = new Set(clean.map((e) => normTitle(e.title)))
+    console.info('[guide-gather]', JSON.stringify({ city: city.name, topic: opts.topic ?? null, suburb: opts.suburb ?? null, take, rows: rows.length, total, fetchMs: gatherFetchMs, shapeMs: gatherShapeMs, rereadMs: gatherRereadMs, titlesMs: Date.now() - titlesStartedAt, totalMs: Date.now() - gatherStartedAt }))
+    return { events, total, from, to, titles, degraded: truncated }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
@@ -1418,7 +1433,13 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
   if (pending) return pending
   const job = (async (): Promise<CityGuideModel> => {
     try {
+      // Generation timing (phase 4): a module-cache miss reaches here;
+      // the await covers the data-cache read and, when that is cold
+      // too, the full-city inventory read and guide evaluation. Logged
+      // once per real load so a generation's model cost is attributable.
+      const modelStartedAt = Date.now()
       const cached = await cachedGuideModel(city.name, today)
+      console.info('[guide-model]', JSON.stringify({ city: city.name, loadMs: Date.now() - modelStartedAt, decisions: cached.decisions.length }))
       const model: CityGuideModel = { ok: true, decisions: cached.decisions, suburbs: cached.suburbs, seasons: cached.seasons }
       guideMemory.set(key, cached)
       modelCache.set(key, { at: Date.now(), model })
