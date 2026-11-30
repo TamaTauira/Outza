@@ -275,7 +275,7 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active,
       </div>
 
       {/* Actions */}
-      <div className="vp-drow-actions hidden xl:flex items-center justify-end gap-1">
+      <div className="vp-drow-actions hidden xl:flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
         <SaveButton saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className={cn('relative z-20 rounded-md bg-transparent hover:bg-background', saved ? 'text-primary' : 'text-muted-foreground hover:text-foreground')} />
         <ItineraryButton lineup event={ev} className="hover:bg-background" />
         <AddToPlanButton eventId={ev.id} city={ev.city} icon className="vp-row-plan" />
