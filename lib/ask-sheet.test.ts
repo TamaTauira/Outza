@@ -11,7 +11,10 @@ import test from 'node:test'
 // of components/bottom-nav.css; below that breakpoint the sheet still
 // docks on the bottom nav exactly as before. These pins hold both halves:
 // the desktop panel keeps its large centred geometry, and the phone sheet
-// keeps its docked geometry.
+// keeps its docked geometry. The dock rides on --vp-safe-bottom (the safe
+// area, or the strip browser chrome paints over in Chrome on iOS, whichever
+// is larger), and the Ask sheet's own height cap leaves room for that strip;
+// the menu sheet covers the bar instead and keeps the shared cap.
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -38,12 +41,20 @@ test('the small bottom-docked desktop dialog does not come back', () => {
 
 test('the phone sheet still docks on the bottom nav', () => {
   assert.ok(
-    base.includes('bottom: calc(var(--vp-bottom-nav-bar) + env(safe-area-inset-bottom, 0px)) !important;'),
+    base.includes('bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom)) !important;'),
     'the base sheet must stay docked on the bottom nav',
   )
   assert.ok(
     base.includes('max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - 1rem), 40rem);'),
     'the base sheet must keep its docked height cap',
+  )
+  assert.ok(
+    base.includes('.vp-ask-sheet:not(.vp-menu-sheet)'),
+    'the Ask sheet must keep its own height-cap override',
+  )
+  assert.ok(
+    base.includes('max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - var(--vp-safe-bottom) - 1rem), 40rem);'),
+    'the Ask height cap must leave room for the whole strip under its dock',
   )
 })
 

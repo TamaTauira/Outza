@@ -5,6 +5,14 @@
 :root {
   --vp-bottom-nav-bar: 0px;
   --vp-bottom-nav-offset: 0px;
+  /* The strip under the bar: the device safe area, or whatever the
+     browser's own chrome paints over at the bottom of the layout viewport
+     (--vp-bottom-inset, measured from the visual viewport in bottom-nav.tsx;
+     0 in Safari, which shrinks the viewport instead of covering it). The
+     covered strip is measured from the layout viewport's bottom edge, so it
+     already spans the home-indicator zone the safe area describes — take
+     the larger of the two, never the sum. */
+  --vp-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--vp-bottom-inset, 0px));
 }
 
 .vp-bottom-nav {
@@ -35,7 +43,7 @@
   :root {
     --vp-bottom-nav-bar: 3.5rem;
     --vp-ask-raise: 1.65rem;
-    --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + env(safe-area-inset-bottom, 0px));
+    --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + var(--vp-safe-bottom));
   }
 
   .vp-bottom-nav {
@@ -46,7 +54,7 @@
     right: 0;
     bottom: 0;
     padding-top: var(--vp-ask-raise);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-bottom: var(--vp-safe-bottom);
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
     /* Clip sideways only. The Ask face sits in the padding above the bar,
@@ -66,7 +74,7 @@
   }
 
   .vp-ticket-bar {
-    bottom: calc(var(--vp-bottom-nav-bar) + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom));
     transition: transform 220ms ease;
   }
 
@@ -127,19 +135,19 @@
 
   [data-sonner-toaster][data-y-position='bottom'] {
     top: auto !important;
-    bottom: calc(var(--vp-bottom-nav-bar) + env(safe-area-inset-bottom, 0px) + 0.75rem) !important;
+    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom) + 0.75rem) !important;
   }
 
   body:has(.vp-ticket-bar) [data-sonner-toaster][data-y-position='bottom'] {
-    bottom: calc(var(--vp-bottom-nav-bar) + 4.75rem + env(safe-area-inset-bottom, 0px) + 0.75rem) !important;
+    bottom: calc(var(--vp-bottom-nav-bar) + 4.75rem + var(--vp-safe-bottom) + 0.75rem) !important;
   }
 
   html.vp-nav-away [data-sonner-toaster][data-y-position='bottom'] {
-    bottom: max(16px, env(safe-area-inset-bottom)) !important;
+    bottom: max(16px, var(--vp-safe-bottom)) !important;
   }
 
   html.vp-nav-away body:has(.vp-ticket-bar) [data-sonner-toaster][data-y-position='bottom'] {
-    bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px) + 0.75rem) !important;
+    bottom: calc(4.75rem + var(--vp-safe-bottom) + 0.75rem) !important;
   }
 
   .vp-map-screen {
@@ -358,7 +366,7 @@
 .vp-menu-sheet {
   left: 0 !important;
   right: 0 !important;
-  bottom: calc(var(--vp-bottom-nav-bar) + env(safe-area-inset-bottom, 0px)) !important;
+  bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom)) !important;
   z-index: 80 !important;
   width: auto !important;
   max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - 1rem), 40rem);
@@ -372,6 +380,13 @@
   padding-bottom: 1.25rem;
 }
 
+/* The Ask sheet docks on the bar, so its height cap leaves room for the
+   whole strip under it. The menu sheet covers the bar instead (its
+   bottom: 0 override is below), so it keeps the shared cap. */
+.vp-ask-sheet:not(.vp-menu-sheet) {
+  max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - var(--vp-safe-bottom) - 1rem), 40rem);
+}
+
 .dark .vp-ask-sheet,
 .dark .vp-menu-sheet {
   border-bottom-color: hsl(var(--border));
@@ -379,7 +394,7 @@
 
 /* Ask sits on the nav. The scrim stops at the nav, so the bar stays bright and Ask stays active. */
 html.vp-ask-open:not(.vp-menu-open) .vp-sheet-overlay {
-  bottom: calc(var(--vp-bottom-nav-bar) + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom));
 }
 
 html.vp-ask-open:not(.vp-menu-open) .vp-bottom-nav {
@@ -396,7 +411,7 @@ html.vp-ask-open:not(.vp-menu-open) .vp-bottom-nav {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(1.25rem + var(--vp-safe-bottom));
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
@@ -588,7 +603,7 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
 html[data-vp-fold='side'] {
   --vp-bottom-nav-bar: 3.5rem;
   --vp-ask-raise: 1.65rem;
-  --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + env(safe-area-inset-bottom, 0px));
+  --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + var(--vp-safe-bottom));
   background: hsl(var(--background));
 }
 
@@ -622,7 +637,7 @@ html[data-vp-fold='side'] .vp-bottom-nav {
   bottom: 0;
   width: calc((100% - 24px) / 2);
   padding-top: var(--vp-ask-raise);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--vp-safe-bottom);
   overflow-x: clip;
   overflow-y: visible;
 }
@@ -709,7 +724,7 @@ html[data-vp-fold='side'] .vp-hinge {
 html[data-vp-fold='stack'] {
   --vp-bottom-nav-bar: 3.5rem;
   --vp-ask-raise: 1.65rem;
-  --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + env(safe-area-inset-bottom, 0px));
+  --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + var(--vp-safe-bottom));
   height: calc((100dvh - 24px) / 2);
   max-height: calc((100dvh - 24px) / 2);
   overflow: auto;

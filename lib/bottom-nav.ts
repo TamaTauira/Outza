@@ -43,6 +43,54 @@ export function shouldPopSaved(prev: number | null, next: number, ready: boolean
   return next > prev
 }
 
+/**
+ * Pixels at the bottom of the layout viewport that the browser's own chrome
+ * paints over, leaving a fixed bottom bar's lowest rows unreachable. Chrome
+ * on iOS expands its bottom toolbar across the page instead of shrinking the
+ * viewport the way Safari does, and the bar's label row sat behind it: the
+ * labels showed while scrolling (toolbar collapsed) and vanished at rest.
+ * The visual viewport is the part of the layout viewport actually shown, so
+ * whatever it does not cover at the bottom is covered by chrome. The strip
+ * is measured from the layout viewport's bottom edge, so it already spans
+ * the home-indicator zone — the CSS takes the larger of this and the safe
+ * area, never the sum. Pinch zoom also shrinks the visual viewport, but in
+ * layout units: that gap is page beyond the zoom window, not chrome, so a
+ * non-1 scale zeroes the inset. A likely keyboard (text-entry focus) zeroes
+ * it too — the bar's locked state handles the keyboard — and any gap is
+ * capped, so a keyboard-sized reading can never lift the bar by itself.
+ */
+export function obscuredBottomInset(input: {
+  innerHeight: number
+  vvHeight: number | null
+  vvOffsetTop: number
+  vvScale: number | null
+  keyboardLikely: boolean
+}): number {
+  if (input.keyboardLikely) return 0
+  if (input.vvHeight == null || !(input.vvHeight > 0)) return 0
+  if (input.vvScale == null || !Number.isFinite(input.vvScale) || Math.abs(input.vvScale - 1) > 0.01) return 0
+  const raw = input.innerHeight - input.vvHeight - input.vvOffsetTop
+  if (!Number.isFinite(raw) || raw <= 0) return 0
+  return Math.min(Math.round(raw), 160)
+}
+
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'range', 'file', 'button', 'submit', 'reset', 'color', 'hidden', 'image'])
+
+/**
+ * Whether an element is a text-entry field — the kind that opens the
+ * software keyboard. Buttons, checkboxes, ranges and focus resting on a
+ * sheet do not count: they open no keyboard, so the bottom inset must keep
+ * tracking while they hold focus. Pure descriptor in, boolean out, so the
+ * rule is testable without a DOM.
+ */
+export function isTextEntryField(el: { tag: string; type?: string; isContentEditable: boolean } | null): boolean {
+  if (!el) return false
+  if (el.isContentEditable) return true
+  if (el.tag === 'TEXTAREA' || el.tag === 'SELECT') return true
+  if (el.tag === 'INPUT') return !NON_TEXT_INPUT_TYPES.has((el.type ?? 'text').toLowerCase())
+  return false
+}
+
 export function wantsBottomNav(input: BottomNavInput): boolean {
   if (input.horizontalSegments >= 2) return true
   return input.width <= BOTTOM_NAV_MAX_WIDTH
