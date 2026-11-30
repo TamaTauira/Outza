@@ -1,10 +1,31 @@
 import type { ReactNode } from 'react'
-import { Chip, chipClass } from '@/components/ui/chip'
 import { SearchField } from '@/components/ui/search-field'
+import { cn } from '@/lib/utils'
 
-/** Date chips and the search field share one height, radius and gap on every page. */
+/**
+ * The When control is one segmented bar in the Board/List/Map toggle's
+ * language: a muted pill track with 2px padding and 44px segments in the
+ * toggle's type. The selected segment swaps the toggle's foreground fill
+ * for brand orange with near-black ink (the pressed-chip colours), so the
+ * active choice reads as VibePeep, not as a view switch. On narrow
+ * screens the segments share the track width — the date segment takes a
+ * wider share, with a floor at its own content size so its calendar icon
+ * and label never clip or squeeze on long labels ("Wed, 31 Dec") — and
+ * on wide screens they size to their content, like the toggle itself.
+ */
+function whenSegmentClass(pressed: boolean, wide: boolean) {
+  return cn(
+    'inline-flex h-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 text-xs font-semibold transition-colors',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
+    'sm:gap-1.5 sm:px-4 sm:text-sm',
+    wide ? 'min-w-max flex-[1.45_1_0%] lg:flex-none [&>svg]:shrink-0' : 'min-w-0 flex-1 lg:flex-none',
+    pressed ? 'bg-primary text-on-primary shadow-sm' : 'text-muted-foreground hover:text-foreground',
+  )
+}
+
+/** Class for the date-picker trigger, which renders as the bar's last segment. */
 export function filterChipClass(pressed: boolean) {
-  return chipClass(pressed)
+  return whenSegmentClass(pressed, true)
 }
 
 export function FilterBar({
@@ -35,9 +56,11 @@ export function FilterBar({
   return (
     <div className="px-3 sm:px-4">
       <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-        <div className="flex flex-wrap gap-2 lg:shrink-0" role="group" aria-label="When">
+        <div className="flex items-center gap-1 rounded-full bg-muted p-0.5 lg:shrink-0" role="group" aria-label="When">
           {dates.map((chip) => (
-            <Chip key={chip.key} pressed={chip.pressed} onClick={chip.onClick}>{chip.label}</Chip>
+            <button key={chip.key} type="button" aria-pressed={chip.pressed} onClick={chip.onClick} className={whenSegmentClass(chip.pressed, false)}>
+              <span className="truncate">{chip.label}</span>
+            </button>
           ))}
           {picker}
         </div>

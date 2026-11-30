@@ -290,7 +290,7 @@ export function LocalBrowse({
             dates={[
               { key: 'today', label: 'Today', pressed: when === 'today', onClick: () => setWhen('today') },
               { key: 'tonight', label: 'Tonight', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
-              { key: 'weekend', label: 'This weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
+              { key: 'weekend', label: 'Weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
             ]}
             picker={(
               <Popover modal open={calOpen} onOpenChange={setCalOpen}>
