@@ -26,6 +26,11 @@ test('the mobile list row is one fixed height and each line is clamped', () => {
   assert.ok(!row.includes('wrapTitle'), 'board-row must not keep the retired wrapTitle opt-in')
   assert.ok(!row.includes('is-title-2'), 'board-row must not render the retired two-line title class')
   assert.ok(!localBrowse.includes('wrapTitle'), 'the Local list must not opt into a two-line title')
+  // Selector-independent guard (red review): a two-line clamp smuggled
+  // back under a different selector (e.g. scoped to the Local shell)
+  // would slip past the pins above, so the clamp itself is banned in
+  // the stylesheet — the deleted rule was its only occurrence.
+  assert.ok(!css.includes('-webkit-line-clamp: 2'), 'globals.css must not clamp a title to two lines under any selector')
   assert.match(css, /\.vp-board-title,\s*\.vp-board-venue\s*\{[^}]*white-space:\s*nowrap/)
   assert.match(css, /\.vp-board-title,\s*\.vp-board-venue\s*\{[^}]*text-overflow:\s*ellipsis/)
   assert.match(css, /\.vp-board-body\s*\{[^}]*max-height:\s*114px/)
