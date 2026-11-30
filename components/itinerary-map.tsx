@@ -5,7 +5,7 @@ import { useTheme } from 'next-themes'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
-import { MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
+import { MAP_MAX_ZOOM } from '@/lib/map-style'
 import { coordsFitCity, fmtMin, planLeg } from '@/lib/travel'
 import { eventPath } from '@/lib/seo'
 import type { ItineraryItem } from '@/lib/itinerary'
@@ -53,9 +53,8 @@ export function ItineraryMap({
       const Leaflet = await loadLeaflet()
       if (cancelled || !mapRef.current || mapInstance.current) return
       Lref.current = Leaflet
-      const map = Leaflet.map(mapRef.current, { zoomControl: false, maxZoom: MAP_MAX_ZOOM }).setView([-33.8688, 151.2093], 12)
-      Leaflet.control.zoom({ position: 'bottomright' }).addTo(map)
-      map.attributionControl?.addAttribution(MAP_ATTRIBUTION)
+      const map = Leaflet.map(mapRef.current, { zoomControl: false, attributionControl: false, maxZoom: MAP_MAX_ZOOM }).setView([-33.8688, 151.2093], 12)
+      
       mapInstance.current = map
       const paint = () => { if (mapIsLive(map)) map.invalidateSize() }
       requestAnimationFrame(paint)
