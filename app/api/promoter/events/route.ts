@@ -53,6 +53,7 @@ export async function GET() {
     prisma.eventClaim.findMany({
       where: { userId: me.id, status: 'PENDING' },
       orderBy: { createdAt: 'desc' },
+      take: 100,
       select: { id: true, status: true, createdAt: true, reviewNote: true, event: { select: { id: true, title: true, date: true, city: true, venueName: true } } },
     }),
     // A count only, and guarded: this cosmetic signal must never take the
