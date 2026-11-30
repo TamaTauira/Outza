@@ -141,16 +141,92 @@ export function listingScore(ev: PublicSession): number {
   return (ev.ticketUrl ? 8 : 0) + (namesThisNight ? 4 : 0) + (SOURCES[ev.source ?? '']?.trust ?? 0) + ((ev.description ?? '').length > 80 ? 1 : 0)
 }
 
+/**
+ * The per-row facts sameShowing compares, computed once per row.
+ * collapseShowings used to recompute them for every pair it compared:
+ * scanning the whole kept set per row makes a 10k-row city set cost
+ * tens of millions of comparisons, each re-normalising titles and
+ * venues — tens of seconds of synchronous CPU on the shared Fluid
+ * event loop. While the loop is blocked, in-flight query promises
+ * cannot resolve, so the client-side statement races in
+ * lib/db-guard.ts fired as "statement timeout" against an idle
+ * database (the guide-timeout fault chased through the database, the
+ * pooler and the compute size across 2026-11-29/30; the statements
+ * themselves execute in ~0.25s). A match requires the same day, so
+ * bucketing kept rows by day and comparing profiles instead is
+ * output-identical at a small fraction of the cost.
+ */
+type ShowingProfile = {
+  city: string | null | undefined
+  dayKey: string
+  start: number | null
+  venueNorm: string
+  core: string
+}
+
+function showingProfile(ev: PublicSession): ShowingProfile {
+  return {
+    city: ev.city,
+    dayKey: sessionDateKey(ev.date),
+    start: minutes(ev.time),
+    venueNorm: normalizeVenue(ev.venueName ?? ''),
+    core: coreTitle(ev.title ?? ''),
+  }
+}
+
+/** venuesAlike on already-normalised venue names. */
+function venuesAlikeNorm(left: string, right: string): boolean {
+  if (!left || !right) return false
+  if (left === right || similarity(left, right) >= 0.5) return true
+  const home = (name: string) => name === 'home' || name === 'home main'
+  return home(left) && home(right)
+}
+
+/** sameShowing on profiles: the same checks in the same order. */
+function sameShowingProfile(a: ShowingProfile, b: ShowingProfile): boolean {
+  if (a.city && b.city && a.city !== b.city) return false
+  if (!a.dayKey || a.dayKey !== b.dayKey) return false
+  if (a.start != null && b.start != null && Math.abs(a.start - b.start) > 45) return false
+  if (!venuesAlikeNorm(a.venueNorm, b.venueNorm)) return false
+  if (!a.core || !b.core) return false
+  if (a.core === b.core || similarity(a.core, b.core) >= 0.6) return true
+  if (a.core.includes(b.core) || b.core.includes(a.core)) return true
+  return sharesDistinctiveToken(a.core, b.core)
+}
+
 /** Keep one row per real night. The higher score replaces an earlier copy in the same slot. */
 export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
   const kept: T[] = []
+  const profiles: ShowingProfile[] = []
+  const byDay = new Map<string, number[]>()
   for (const row of rows) {
-    const index = kept.findIndex((earlier) => sameShowing(earlier, row))
+    const profile = showingProfile(row)
+    let index = -1
+    // A row with no day key can never match (sameShowing refuses it),
+    // and a match must share the day, so only the day's bucket is
+    // scanned — in kept order, exactly as the full scan found it.
+    if (profile.dayKey) {
+      for (const k of byDay.get(profile.dayKey) ?? []) {
+        if (sameShowingProfile(profiles[k], profile)) {
+          index = k
+          break
+        }
+      }
+    }
     if (index < 0) {
+      if (profile.dayKey) {
+        const bucket = byDay.get(profile.dayKey)
+        if (bucket) bucket.push(kept.length)
+        else byDay.set(profile.dayKey, [kept.length])
+      }
       kept.push(row)
+      profiles.push(profile)
       continue
     }
-    if (listingScore(row) > listingScore(kept[index])) kept[index] = row
+    if (listingScore(row) > listingScore(kept[index])) {
+      kept[index] = row
+      profiles[index] = profile
+    }
   }
   return kept
 }
