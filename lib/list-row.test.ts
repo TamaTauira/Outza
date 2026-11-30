@@ -69,6 +69,15 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*font-weight:\s*700/)
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*color:\s*#B9C1BD/)
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*position:\s*absolute/)
+  // The float's placement numbers are the design: centred on the am/pm
+  // (left 50% + the -50% self-shift), box bottom 3px above the am/pm's
+  // ink top via the calc against the ap box, on a positioning context the
+  // opt-in class provides — pin them all, so the marker cannot drift.
+  assert.match(css, /\.vp-mrow \.vp-clock-ap\.has-plus\s*\{[^}]*position:\s*relative/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*left:\s*50%/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*transform:\s*translateX\(-50%\)/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*bottom:\s*calc\(100% - 3px\)/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*line-height:\s*1/)
   assert.ok(!css.includes('.vp-clock-pre'), 'globals.css must not keep the retired .vp-clock-pre rule')
   assert.ok(!clock.includes('vp-clock-pre'), 'list-clock must not render the retired pre marker')
   assert.ok(!clock.includes('preNote'), 'list-clock must not keep the retired preNote opt-in')
@@ -107,10 +116,26 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*background:\s*linear-gradient\(var\(--vp-brand-orange\), var\(--vp-brand-pink\)\)/)
   assert.match(css, /\.vp-mrow-axis-tick\.is-start\s*\{[^}]*background:\s*var\(--vp-brand-orange\)/)
   assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*background:\s*var\(--vp-brand-pink\)/)
+  // The axis geometry itself, not just its colours: the line's offsets,
+  // the ticks' size and placement, and the start-only stub are the
+  // load-bearing numbers of the design (ink-centre geometry — see the
+  // axis comment in globals.css).
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*left:\s*4px/)
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*top:\s*13px/)
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*bottom:\s*7px/)
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*width:\s*2px/)
+  assert.match(css, /\.vp-mrow-axis-tick\s*\{[^}]*width:\s*9px/)
+  assert.match(css, /\.vp-mrow-axis-tick\s*\{[^}]*height:\s*2px/)
+  assert.match(css, /\.vp-mrow-axis-tick\.is-start\s*\{[^}]*top:\s*12px/)
+  assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*bottom:\s*6px/)
+  assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*top:\s*5px/)
+  assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*height:\s*16px/)
   // The columns the children actually land in after the renumbering.
   assert.match(css, /\.vp-mrow-start\s*\{[^}]*grid-column:\s*1;/)
   assert.match(css, /\.vp-mrow-end\s*\{[^}]*grid-column:\s*1;/)
   assert.match(css, /\.vp-mrow-line1\s*\{[^}]*grid-column:\s*3;/)
+  assert.match(css, /\.vp-mrow-venue\s*\{[^}]*grid-column:\s*3;/)
+  assert.match(css, /\.vp-mrow-meta\s*\{[^}]*grid-column:\s*3;/)
   assert.match(css, /\.vp-mrow-actions\s*\{[^}]*grid-column:\s*5;/)
 })
 
