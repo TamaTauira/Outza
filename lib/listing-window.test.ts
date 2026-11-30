@@ -194,6 +194,22 @@ test('overnight finishes keep a later date, and a backwards morning clock is not
   assert.equal(resolveSchedule({ ...base, time: '06:15', endTime: '06:00' }, day).bogusEnd, true)
 })
 
+test('a published 11:59pm finish is a real finish, not a placeholder', () => {
+  const verao = formatBoardRange({ ...base, time: '15:00', endTime: '23:59' })
+  assert.equal(verao.label, '3:00pm – 11:59pm')
+  assert.equal(verao.endLine, '– 11:59 pm')
+  assert.equal(verao.endNote, null)
+  assert.equal(boardClockLine({ ...base, time: '17:00', endTime: '23:59' }), '5:00pm – 11:59pm')
+  const run = formatBoardRange({ ...base, time: '15:00', endTime: '23:59', endDate: '2026-11-02T00:00:00.000Z' })
+  assert.equal(run.label, '3:00pm – 11:59pm')
+  assert.equal(run.endLine, '– 11:59 pm')
+  assert.equal(run.endNote, '2 Nov')
+  // A 23:59 start with a 23:59 finish is a backwards clock, not a finish.
+  const backwards = formatBoardRange({ ...base, time: '23:59', endTime: '23:59' })
+  assert.equal(backwards.label, '11:59pm')
+  assert.equal(backwards.endLine, null)
+})
+
 test('the public clock line is the board formatter, in the event timezone', () => {
   assert.equal(boardClockLine({ ...base, time: '19:00' }), '7:00pm')
   assert.equal(boardClockLine({ ...base, time: '19:30', endTime: '22:30' }), '7:30pm – 10:30pm')
