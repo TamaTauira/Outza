@@ -241,9 +241,14 @@ export function formatBoardRange(ev: SlotInput): BoardRange {
   const startLabel = `${start.hm}${start.ampm}`
   const startOnly = { hm: start.hm, ampm: start.ampm, endLine: null, endNote: null, label: startLabel }
   if (sched.end == null || sched.bogusEnd) return startOnly
-  const endClockMins = ((sched.end % 1440) + 1440) % 1440
-  // 23:59 is a placeholder for "no finish was listed", not a real clock time.
-  if (endClockMins === 23 * 60 + 59 && sched.start !== 0) return startOnly
+  // A stored 23:59 finish is shown. Every other layer already treats it as
+  // the finish (scheduleFields emits it as endsAt; the finished check runs
+  // to it), and sources publish real 11:59pm finishes — City of Sydney's
+  // daily listings run "3pm to 11:59pm". Some upstream 23:59s are platform
+  // end-of-day defaults rather than a printed finish; showing the stored
+  // clock is still the consistent reading, and the one synthetic 23:59 in
+  // our own pipeline (the all-day encoding, a midnight start) has already
+  // returned above and never reaches this line.
   if ((sched.end % 1440) <= sched.start && !sched.endKey) return startOnly
   const end = clockParts(sched.end)
   // endLine keeps its space: the row clocks split it back into hm + ampm.
