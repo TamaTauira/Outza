@@ -29,7 +29,11 @@ import { sourceOverBudget } from '@/lib/source-budget'
  * - References are gathered TWICE: once to plan, and again immediately
  *   before deleting. A reference created while the pass runs — an event
  *   saved mid-pass pointing at an older upload — lands in the second
- *   gathering and protects its image.
+ *   gathering and protects its image. The accepted residual is a
+ *   reference created during the delete loop itself (bounded by the
+ *   delete deadline below): it would take a ≥7-day-old, currently
+ *   unreferenced upload acquiring a reference inside that ≤45-second
+ *   window, and the next pass cannot restore a file already gone.
  * - Age is the second lock: nothing younger than
  *   EVENT_IMAGE_ORPHAN_MIN_AGE_MS (7 days) is deleted, however
  *   unreferenced — an edit form holds the returned URL in the browser
@@ -148,6 +152,15 @@ export function planEventImageOrphans(opts: {
  * (the one source that is not itself URL-shaped).
  */
 async function referencedUploadHashes(candidateHashes: ReadonlySet<string>, now: Date): Promise<Set<string>> {
+  // A local listing that displays — or is queued to display — its
+  // picture: not rejected or removed, not a duplicate (the primary
+  // carries its own reference), and still in date. Mirrors the
+  // live-listing shape lib/local-import.ts uses, widened to PENDING: a
+  // listing in the moderation queue can be approved at any moment while
+  // it is in date, and its picture must survive until then. Anything
+  // outside this shape never displays, so it must not pin an upload
+  // forever.
+  const liveListing = { status: { in: ['PENDING', 'APPROVED'] }, duplicateOfId: null, expiresAt: { gte: now } }
   const hashes = new Set<string>()
   const add = (url: string | null | undefined) => {
     const h = uploadHashFromUrl(url)
@@ -170,7 +183,7 @@ async function referencedUploadHashes(candidateHashes: ReadonlySet<string>, now:
     prisma.imageAsset.findMany({
       where: {
         sourceUrl: { contains: '/event-images/' },
-        OR: [{ events: { some: { deletedAt: null } } }, { localListings: { some: {} } }],
+        OR: [{ events: { some: { deletedAt: null } } }, { localListings: { some: liveListing } }],
       },
       select: { sourceUrl: true },
     }),
@@ -178,7 +191,7 @@ async function referencedUploadHashes(candidateHashes: ReadonlySet<string>, now:
       ? prisma.imageAsset.findMany({
           where: {
             contentHash: { in: [...candidateHashes] },
-            OR: [{ events: { some: { deletedAt: null } } }, { localListings: { some: {} } }],
+            OR: [{ events: { some: { deletedAt: null } } }, { localListings: { some: liveListing } }],
           },
           select: { contentHash: true },
         })
@@ -188,7 +201,7 @@ async function referencedUploadHashes(candidateHashes: ReadonlySet<string>, now:
       select: { image: true },
     }),
     prisma.localListing.findMany({
-      where: { sourceImageUrl: { contains: '/event-images/' }, expiresAt: { gte: now } },
+      where: { sourceImageUrl: { contains: '/event-images/' }, ...liveListing },
       select: { sourceImageUrl: true },
     }),
   ])
@@ -228,6 +241,10 @@ export async function runEventImageOrphanPass(now = new Date()): Promise<OrphanP
     if (h) candidateHashes.add(h)
   }
   const referencedHashes = await referencedUploadHashes(candidateHashes, now)
+  if (sourceOverBudget()) {
+    console.log('[event-image-orphans] budget reached during reference gathering; deleting nothing this pass')
+    return { listed: listing.objects.length, deleted: 0, referenced: 0, tooYoung: 0, otherShape: 0, capped: 0 }
+  }
   const plan = planEventImageOrphans({ objects: listing.objects, referencedHashes, prefix, now })
   let deleteKeys = plan.deleteKeys
   if (deleteKeys.length && sourceOverBudget()) {
@@ -236,11 +253,13 @@ export async function runEventImageOrphanPass(now = new Date()): Promise<OrphanP
   } else if (deleteKeys.length) {
     // Fresh eyes immediately before deleting: a reference created while
     // this pass was gathering (an event saved with an older upload, a
-    // listing imported) protects its image after all.
+    // listing imported) protects its image after all. The filter fails
+    // closed — a key whose hash cannot be read back is kept, never
+    // deleted on a guess.
     const fresh = await referencedUploadHashes(candidateHashes, now)
     deleteKeys = deleteKeys.filter((key) => {
       const h = uploadHashFromKey(key, prefix)
-      return !h || !fresh.has(h)
+      return !!h && !fresh.has(h)
     })
   }
   let deleted = 0
