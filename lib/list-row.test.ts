@@ -70,13 +70,14 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*color:\s*#B9C1BD/)
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*position:\s*absolute/)
   // The float's placement numbers are the design: centred on the am/pm
-  // (left 50% + the -50% self-shift), box bottom 3px above the am/pm's
-  // ink top via the calc against the ap box, on a positioning context the
-  // opt-in class provides — pin them all, so the marker cannot drift.
+  // (left 50% + the -50% self-shift), box bottom 1px above the am/pm
+  // span's box top via the calc against that box (3px above its ink —
+  // the measured anchor chain in globals.css), on a positioning context
+  // the opt-in class provides — pin them all, so the marker cannot drift.
   assert.match(css, /\.vp-mrow \.vp-clock-ap\.has-plus\s*\{[^}]*position:\s*relative/)
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*left:\s*50%/)
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*transform:\s*translateX\(-50%\)/)
-  assert.match(css, /\.vp-clock-plus\s*\{[^}]*bottom:\s*calc\(100% - 3px\)/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*bottom:\s*calc\(100% \+ 1px\)/)
   assert.match(css, /\.vp-clock-plus\s*\{[^}]*line-height:\s*1/)
   assert.ok(!css.includes('.vp-clock-pre'), 'globals.css must not keep the retired .vp-clock-pre rule')
   assert.ok(!clock.includes('vp-clock-pre'), 'list-clock must not render the retired pre marker')

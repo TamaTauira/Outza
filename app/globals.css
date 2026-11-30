@@ -568,16 +568,20 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
      a tiny grey "+1" floated above the end time's am/pm, centred on it,
      so the end unit itself stays one tight string — the marker takes no
      layout space and never touches the digits. Its grey is the approved
-     #B9C1BD in both themes (the rendered option the owner picked), and
-     its box bottom ends 3px above the am/pm's ink top, which leaves the
-     marker's own ink 2px clear of it. The positioning context rides on
-     the opt-in class, exactly like the card superscript's .is-note. */
+     #B9C1BD in both themes (the rendered option the owner picked). The
+     vertical anchor is measured geometry, not track geometry: the am/pm
+     span's box top sits at row-relative 66 (baseline-aligned with the
+     meta line) and its ink starts 2px below that, so ending the marker's
+     box 1px above the span's box top puts the box 3px above the ink —
+     and the marker's own ink, which spills 1px past its box, lands the
+     approved 2px clear of the am/pm ink. The positioning context rides
+     on the opt-in class, exactly like the card superscript's .is-note. */
   .vp-mrow .vp-clock-ap.has-plus { position: relative; }
   .vp-mrow .vp-clock-plus {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    bottom: calc(100% - 3px);
+    bottom: calc(100% + 1px);
     font-size: 9px;
     font-weight: 700;
     line-height: 1;
