@@ -112,7 +112,7 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
 
             <div className="border-t border-border pt-6 mt-6">
               <h2 className="font-display font-semibold text-lg mb-3 flex items-center gap-2"><MapIcon className="w-5 h-5 text-primary" />Map</h2>
-              <div className="relative aspect-[16/9] md:aspect-[21/9] rounded-lg overflow-hidden bg-muted">
+              <div className="relative h-72 overflow-hidden rounded-lg bg-muted md:h-96">
                 <VenueMap lat={l.lat} lng={l.lng} query={place} city={l.city} label={l.title} />
               </div>
             </div>
