@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useTheme } from 'next-themes'
-import { Loader2, MapPinOff } from 'lucide-react'
+import { Loader2, MapPinOff, Minus, Plus } from 'lucide-react'
 import { MapCredit } from '@/components/map-credit'
 import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
@@ -110,7 +110,19 @@ export function VenueMap({ lat, lng, query, city, color = '#FF7A35', letter = 'â
         {!ready && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>}
         <div ref={elRef} className="se-map absolute inset-0" aria-label={label ? `Map of ${label}` : 'Map'} />
       </div>
-      <MapCredit className="px-1 pt-1.5" />
+      <div className="flex items-center gap-2 px-1 pt-1.5">
+        <MapCredit className="min-w-0 flex-1" />
+        {ready && (
+          <div className="inline-flex shrink-0 items-center gap-1" role="group" aria-label="Map zoom">
+            <button type="button" onClick={() => { const m = mapRef.current; if (m) m.setZoom(m.getZoom() - 1) }} aria-label="Zoom out" className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
+              <Minus className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button type="button" onClick={() => { const m = mapRef.current; if (m) m.setZoom(m.getZoom() + 1) }} aria-label="Zoom in" className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
+              <Plus className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
