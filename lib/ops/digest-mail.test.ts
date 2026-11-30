@@ -28,6 +28,9 @@ test('the digest leads with the bot summary and the spot-check sample', () => {
   assert.ok(mail.html.includes('Spot-check sample'))
   assert.ok(mail.text.includes('Possible duplicates judged: 12'))
   assert.ok(mail.text.includes('Same listing (model 0.95; the deterministic matcher agrees).'))
+  const textSummaryAt = mail.text.indexOf('What the bots decided')
+  const textItemAt = mail.text.indexOf('A claim needs a person.')
+  assert.ok(textSummaryAt >= 0 && textItemAt > textSummaryAt, 'summary must lead the text version too')
 })
 
 test('a week with nothing waiting still sends, with an adapted subject', () => {
