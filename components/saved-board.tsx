@@ -153,9 +153,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
           ) : resultsView === 'map' ? (
             <div className="mt-4">
               {pins.length < visible.length && <p className="mb-2 text-sm text-muted-foreground">{visible.length - pins.length} of these haven’t got a spot on the map yet.</p>}
-              <div className="h-[70vh] min-h-[420px] overflow-hidden rounded-2xl border border-border">
-                <MapView filters={QUIET_FILTERS} searchQuery="" city="" bleed eventsOverride={pins} focusId={focusId} onSelect={setFocusId} countNoun="saved events" />
-              </div>
+              <MapView filters={QUIET_FILTERS} searchQuery="" city="" bleed eventsOverride={pins} focusId={focusId} onSelect={setFocusId} countNoun="saved events" />
             </div>
           ) : (
             <div className="vp-card-grid mt-[var(--vp-card-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,var(--vp-card-min)),1fr))]">

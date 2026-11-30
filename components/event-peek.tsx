@@ -292,7 +292,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                   {paragraphs.slice(0, 4).map((paragraph) => <p key={paragraph.slice(0, 32)} className="whitespace-pre-line">{paragraph}</p>)}
                 </div>
               )}
-              <div className="relative h-44 overflow-hidden rounded-2xl border border-border bg-muted">
+              <div className="relative h-64 overflow-hidden rounded-2xl border border-border bg-muted">
                 <VenueMap
                   lat={event.latitude}
                   lng={event.longitude}

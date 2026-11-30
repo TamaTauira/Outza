@@ -11,6 +11,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useSession } from 'next-auth/react'
 import { useSaved } from '@/lib/saved'
 import { PageHero } from '@/components/page-hero'
+import { MapCredit } from '@/components/map-credit'
 import { ViewToggle } from '@/components/view-toggle'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -478,8 +479,11 @@ export default function ItineraryPage() {
                 </div>
               )}
               {showMap && (
-                <div id="itinerary-map" className={`relative scroll-mt-28 overflow-hidden rounded-3xl border border-border bg-muted ${mapFull ? 'h-[100dvh]' : 'h-[70vh] min-h-[420px]'} lg:sticky lg:top-24`}>
-                  <ItineraryMap stops={arranged} activeId={activeId} onSelect={selectStop} />
+                <div className="lg:sticky lg:top-24">
+                  <div id="itinerary-map" className={`relative scroll-mt-28 overflow-hidden rounded-3xl border border-border bg-muted ${mapFull ? 'h-[100dvh]' : 'h-[70vh] min-h-[420px]'}`}>
+                    <ItineraryMap stops={arranged} activeId={activeId} onSelect={selectStop} />
+                  </div>
+                  <MapCredit className="mt-1.5 px-1" />
                 </div>
               )}
             </div>

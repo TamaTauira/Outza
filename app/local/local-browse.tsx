@@ -326,7 +326,7 @@ export function LocalBrowse({
         <p className="mt-3 text-xs text-muted-foreground" aria-live="polite"><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
 
         {mode === 'map' && (
-          <div className="mt-3 h-[28rem] sm:h-[36rem]">
+          <div className="mt-3 h-[38rem] sm:h-[44rem]">
             <LocalNeighbourhoodMap pins={pins} city={city} hotKey={hotKey} focusKey={focusKey} onHot={setHotKey} onFocus={reveal} onCity={setCity} loading={!items && !error} className="h-full" />
           </div>
         )}

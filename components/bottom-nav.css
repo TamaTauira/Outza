@@ -150,11 +150,14 @@
     bottom: calc(4.75rem + var(--vp-safe-bottom) + 0.75rem) !important;
   }
 
+  /* The map screen is a scrolling page now, not a locked screen: the
+     count, pin key, cards and tile credit live below the map in the
+     page flow, so the screen must be free to grow past 100dvh. */
   .vp-map-screen {
-    height: 100dvh;
-    max-height: 100dvh;
+    height: auto;
+    max-height: none;
     min-height: 0;
-    overflow: hidden;
+    overflow: visible;
   }
 
   /* The map fills one screen. The shared footer sits after it, so the page can scroll to it. */
