@@ -149,7 +149,6 @@ export function LocalBrowse({
 }) {
   const router = useRouter()
   const [mode, setMode] = useState<'board' | 'map' | 'list'>('list')
-  const [sort, setSort] = useState<'soon' | 'name'>('soon')
   const [calOpen, setCalOpen] = useState(false)
   const pickedDate = /^\d{4}-\d{2}-\d{2}$/.test(when)
   const whenLabel = when === 'today' ? 'today' : when === 'tonight' ? 'tonight' : when === 'weekend' ? 'this weekend' : pickedDate ? new Date(`${when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'soon'
@@ -180,7 +179,7 @@ export function LocalBrowse({
   const picksLine = !items || featured.length >= 4
     ? 'Four picks. Swipe across, then the full list is below.'
     : `${['One', 'Two', 'Three'][featured.length - 1]} pick${featured.length === 1 ? '' : 's'}. Swipe across, then the full list is below.`
-  const ordered = useMemo(() => days.map(([day, rows]) => [day, sort === 'name' ? [...rows].sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base', ignorePunctuation: true })) : rows] as [string, LocalItem[]]), [days, sort])
+  const ordered = days
 
   const pick = (key: string) => setCategory(category === key ? '' : key)
   const openListing = (href: string) => router.push(href || '/local', { scroll: false })
@@ -283,12 +282,6 @@ export function LocalBrowse({
             options={[{ key: 'list', text: 'List', Icon: List }, { key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'map', text: 'Map', Icon: MapIcon }]}
           />
           <div className="flex gap-2">
-            {mode === 'list' && (
-              <select value={sort} onChange={(event) => setSort(event.target.value === 'name' ? 'name' : 'soon')} aria-label="Sort the list" className="h-11 rounded-full border border-border bg-card px-3 text-sm">
-                <option value="soon">Soonest</option>
-                <option value="name">Name</option>
-              </select>
-            )}
             {filtered && <button type="button" onClick={reset} className="h-11 shrink-0 rounded-full px-3 text-sm font-semibold text-primary">Reset</button>}
           </div>
         </div>
