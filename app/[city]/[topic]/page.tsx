@@ -52,6 +52,14 @@ function blurbFor(r: Resolved) {
     : `Upcoming gigs, shows, markets and things to do in ${r.suburb}, ${r.city.name}, with times, venues, prices and links to the organiser.`
 }
 
+// Generation timing (guide-latency fault, phase 4): per-read wall
+// times for one guide generation, logged once per pass below. The
+// helper only attaches a finally timer; values and order are unchanged.
+function timed<T>(seg: Record<string, number>, name: string, p: Promise<T>): Promise<T> {
+  const startedAt = Date.now()
+  return p.finally(() => { seg[name] = Date.now() - startedAt })
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { city, topic } = await params
   if (seasonDef(topic)) return seasonMetadata(city, topic)
@@ -61,7 +69,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // so it asks for the page's own gather (the default take) rather
   // than a take of 1: landingData is request-cached on its arguments,
   // and a different take would run the render's heaviest read twice.
-  const [data, model] = await Promise.all([landingData(r.city, r.topic, r.suburb ?? undefined), cityGuideModel(r.city)])
+  const metaSeg: Record<string, number> = {}
+  const metaStartedAt = Date.now()
+  const [data, model] = await Promise.all([timed(metaSeg, 'landingDataMs', landingData(r.city, r.topic, r.suburb ?? undefined)), timed(metaSeg, 'modelMs', cityGuideModel(r.city))])
+  console.info('[guide-meta]', JSON.stringify({ city: r.city.name, topic: r.topic?.key ?? null, suburb: r.suburb, totalMs: Date.now() - metaStartedAt, ...metaSeg }))
   const range = r.topic?.key === 'this-weekend' && data.to ? ` (${formatGuideSpan(data.from, data.to)})` : ''
   const path = r.topic ? cityPath(r.city, r.topic.key) : suburbPath(r.city, r.suburb!)
   const self = model.decisions.find((d) => d.path === path)
@@ -81,8 +92,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function LandingPage({ params }: Props) {
   const { city: citySlug, topic: topicSlug } = await params
   if (seasonDef(topicSlug)) return SeasonPage({ citySlug, seasonSlug: topicSlug })
+  const pageStartedAt = Date.now()
   const r = await resolve(citySlug, topicSlug)
   if (!r) notFound()
+  const resolveMs = Date.now() - pageStartedAt
   const { city, topic, suburb, suburbs } = r
   // One render deadline over all five reads: cityEventCounts walks
   // every city's gather, and without an enclosing deadline each of
@@ -91,13 +104,15 @@ export default async function LandingPage({ params }: Props) {
   // gathers consult it (renderDeadlineAt) and degrade instead — a
   // city whose count misses the deadline drops out of the links
   // below, and the page still serves.
+  const pageSeg: Record<string, number> = {}
   const [data, model, refreshed, counts, suburbTotals] = await runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => Promise.all([
-    landingData(city, topic, suburb ?? undefined),
-    cityGuideModel(city),
-    lastRefreshAt(),
-    cityEventCounts(),
-    citySuburbTotals(city),
+    timed(pageSeg, 'landingDataMs', landingData(city, topic, suburb ?? undefined)),
+    timed(pageSeg, 'modelMs', cityGuideModel(city)),
+    timed(pageSeg, 'refreshedMs', lastRefreshAt()),
+    timed(pageSeg, 'countsMs', cityEventCounts()),
+    timed(pageSeg, 'suburbTotalsMs', citySuburbTotals(city)),
   ]))
+  console.info('[guide-page]', JSON.stringify({ city: city.name, topic: topic?.key ?? null, suburb, resolveMs, dataMs: Date.now() - pageStartedAt - resolveMs, ...pageSeg }))
   const { events, local, total, from, to, degraded } = data
   const path = topic ? cityPath(city, topic.key) : suburbPath(city, suburb!)
   const guides = !model.ok
