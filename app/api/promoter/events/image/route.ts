@@ -22,19 +22,22 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
-  const rate = await takeEventImageUpload(me.id)
-  if (!rate.allowed) {
-    return NextResponse.json(
-      { error: 'You’ve uploaded a lot of images in a short stretch. Give it a bit, then try again.' },
-      { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
-    )
-  }
   try {
     const form = await req.formData().catch(() => null)
     const file = form?.get('image')
     if (!file || typeof file === 'string') return NextResponse.json({ error: 'Choose an image.' }, { status: 400 })
     if (!TYPES.includes(file.type)) return NextResponse.json({ error: 'Upload a JPG, PNG, WebP or HEIC image.' }, { status: 400 })
     if (file.size > MAX_BYTES) return NextResponse.json({ error: 'That image is over 8 MB. Choose a smaller one.' }, { status: 400 })
+    // The rate limit is taken here — after the cheap rejections above, so
+    // a wrong file type or an oversize file never burns quota, and before
+    // the sharp decode below, whose cost is what the limit exists to cap.
+    const rate = await takeEventImageUpload(me.id)
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: rate.retryAfterSec > 3600 ? 'You’ve hit the daily upload limit. Try again tomorrow.' : 'You’ve uploaded a lot of images in a short stretch. Give it a bit, then try again.' },
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
+      )
+    }
     const input = Buffer.from(await file.arrayBuffer())
     const out = await sharp(input).rotate().resize({ width: 2400, height: 2400, fit: 'inside', withoutEnlargement: true }).webp({ quality: 92 }).toBuffer()
       .catch(() => null)
