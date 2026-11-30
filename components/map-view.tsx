@@ -670,12 +670,20 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     const id = requestAnimationFrame(() => map?.invalidateSize())
     return () => cancelAnimationFrame(id)
   }, [ready, bleed, pinned.length])
-  // A pin tap (or a rail row) focuses an event: bring its card in the
-  // below-map strip into view inside the strip.
+  // A rail row (or a card tap) focuses an event: slide its card in the
+  // below-map strip into view — but only when the strip is already on
+  // screen. A pin tap keeps the visitor on the map (the popup surfaces
+  // the event there), and a focus restored on load must not jump the
+  // page back to where they left off mid-scroll.
+  const focusScrollArmed = useRef(false)
   useEffect(() => {
     if (!focusId) return
-    const el = document.querySelector(`[data-map-card="${focusId}"]`)
-    el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+    if (!focusScrollArmed.current) { focusScrollArmed.current = true; return }
+    const el = document.querySelector(`[data-map-card="${CSS.escape(focusId)}"]`)
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (r.bottom < 0 || r.top > window.innerHeight) return
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
   }, [focusId])
   const zoomBy = (delta: number) => {
     const map = mapInstanceRef.current
