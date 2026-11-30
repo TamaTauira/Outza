@@ -487,7 +487,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     <div className={view === 'map' ? 'vp-map-screen min-h-screen bg-background text-foreground overflow-x-clip' : 'min-h-screen bg-background text-foreground overflow-x-clip'}>
       <Navbar savedCount={saved.length} />
 
-      <main className={view === 'map' ? 'vp-map-main relative flex h-[calc(100dvh-var(--vp-header-offset)-var(--vp-bottom-nav-offset))] min-h-0 flex-col' : ''}>
+      <main className={view === 'map' ? 'vp-map-main relative flex min-h-[calc(100dvh-var(--vp-header-offset)-var(--vp-bottom-nav-offset))] flex-col' : ''}>
         {view === 'board' ? (
           <div className="vp-wrap vp-page-top px-4 sm:px-6">
           <HeroCard
@@ -530,7 +530,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           />
         )}
         {view === 'map' && (
-          <div className="vp-wrap flex min-h-0 w-full flex-1 flex-col px-4 pb-3 sm:px-6">
+          <div className="vp-wrap flex w-full flex-col px-4 pb-[calc(var(--vp-bottom-nav-offset)+0.75rem)] sm:px-6">
             <h1 className="sr-only">Map</h1>
             <div className="vp-map-toolbar flex shrink-0 flex-col gap-[var(--vp-card-gap)] bg-background py-[var(--vp-page-top)] sm:flex-row sm:items-center">
               <div className="w-full shrink-0 sm:w-[46%] sm:max-w-[19rem] lg:w-80 lg:max-w-none">
@@ -540,8 +540,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 <SearchField id="map-search" value={searchInput} onChange={setSearchInput} onClear={() => setSearchInput('')} placeholder="Search the map" label="Search events" />
               </div>
             </div>
-            <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl border border-border">
-              <div className="absolute inset-0">
               <MapView
                 filters={mapFilters}
                 searchQuery={searchQuery}
@@ -567,8 +565,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </>
                 )}
               />
-              </div>
-            </div>
           </div>
         )}
 
