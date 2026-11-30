@@ -174,7 +174,7 @@
    map in the page flow instead. */
 .vp-map-frame { height: max(430px, 72dvh); }
 @media (min-width: 1024px) {
-  .vp-map-frame { height: max(480px, calc(100dvh - var(--vp-header-offset) - var(--vp-bottom-nav-offset) - 9rem)); }
+  .vp-map-frame { height: max(640px, calc(100dvh - var(--vp-header-offset))); }
 }
 /* The tile licence credit: small print below the map, never over it. */
 .vp-map-credit { margin: 0; }
