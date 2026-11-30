@@ -22,12 +22,12 @@ const eventSelect = {
   _count: { select: { savedBy: true, attendees: true } },
 }
 
-/** The promoter's events, pending claims, Pro status and billing (campaigns, Pro and local ads). */
+/** The promoter's events, pending claims (event claims, plus a count of pending venue claims), Pro status and billing (campaigns, Pro and local ads). */
 export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
-  const [events, user, passes, ads, claims] = await Promise.all([
+  const [events, user, passes, ads, claims, pendingVenueClaims] = await Promise.all([
     prisma.event.findMany({
       where: { promoterId: me.id },
       orderBy: { date: 'asc' },
@@ -47,6 +47,7 @@ export async function GET() {
       take: 20,
       select: { id: true, status: true, createdAt: true, reviewNote: true, event: { select: { id: true, title: true, date: true, city: true, venueName: true } } },
     }),
+    prisma.venueClaimRequest.count({ where: { claimantUserId: me.id, status: 'PENDING' } }),
   ])
   const ids = events.map((event) => event.id)
   const reactionCounts = new Map<string, number>()
@@ -66,6 +67,7 @@ export async function GET() {
   return NextResponse.json({
     events: events.map((event) => ({ ...event, reactionCount: reactionCounts.get(event.id) ?? 0 })),
     claims,
+    pendingVenueClaims,
     ads,
     account: {
       proUntil: user?.proUntil ?? null,
