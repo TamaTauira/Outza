@@ -560,7 +560,12 @@ async function warmSuburbTotals() {
         }
         return true
       }, { budgetMs: topicLeftMs, cityBudgetMs: TOPIC_TOTALS_WARM_CITY_BUDGET_MS })
-      console.log(`[refresh] topic totals warm: ${topicOutcome.warmed.length}/${CITIES.length} cities refreshed${topicOutcome.failed.length ? `; failed: ${topicOutcome.failed.join(', ')}` : ''}${topicOutcome.skipped.length ? `; skipped: ${topicOutcome.skipped.join(', ')}` : ''}`)
+      // The verb is "returned" rather than "refreshed", as with the
+      // lists line: topicTotals has no ok discriminator — a city
+      // whose gathers degraded still returns numbers (which cache
+      // nothing), so a returned record is the strongest claim the
+      // evidence supports.
+      console.log(`[refresh] topic totals warm: ${topicOutcome.warmed.length}/${CITIES.length} cities returned totals${topicOutcome.failed.length ? `; failed: ${topicOutcome.failed.join(', ')}` : ''}${topicOutcome.skipped.length ? `; skipped: ${topicOutcome.skipped.join(', ')}` : ''}`)
     })
   } catch (err) {
     console.error('[refresh] suburb totals warm failed', err instanceof Error ? err.message : err)

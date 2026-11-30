@@ -882,7 +882,7 @@ async function gatherTopicTotal(city: CityDef, topic: TopicDef): Promise<{ total
  * cache stores.
  */
 const cachedTopicTotal = unstable_cache(
-  async (cityName: string, topicKey: string): Promise<{ total: number; local: number }> => {
+  async (cityName: string, topicKey: string, today: string): Promise<{ total: number; local: number }> => {
     const city = CITIES.find((c) => c.name === cityName)
     const topic = TOPICS.find((t) => t.key === topicKey)
     if (!city || !topic) return { total: 0, local: 0 }
@@ -902,7 +902,11 @@ export const topicTotal = cache(async function topicTotal(city: CityDef, topic: 
   let ev: { total: number; degraded: boolean }
   let local = 0
   try {
-    const filled = await cachedTopicTotal(city.name, topic.key)
+    // The key carries the city's today, like the sibling warmed
+    // reads: the totals are date-windowed (tonight's window most
+    // sharply), so yesterday's entry must not be the one a render
+    // just past midnight is served from the shared cache.
+    const filled = await cachedTopicTotal(city.name, topic.key, cityToday(city))
     ev = { total: filled.total, degraded: false }
     local = filled.local
   } catch (err) {
