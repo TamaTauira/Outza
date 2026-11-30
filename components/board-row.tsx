@@ -136,17 +136,17 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
       className={cn('vp-mrow', wrapTitle && 'is-title-2', !hasEnd && 'is-one', done && 'is-done', active && 'is-active', className)}
     >
       <span className="sr-only">{listClockLabel(when)}</span>
-      <span className="vp-mrow-rail" aria-hidden>
-        <span className="vp-mrow-dot" />
-        {hasEnd ? <span className="vp-mrow-line" /> : null}
-        {hasEnd ? <span className="vp-mrow-ring" /> : null}
+      <span className="vp-mrow-axis" aria-hidden>
+        <span className="vp-mrow-axis-line" />
+        <span className="vp-mrow-axis-tick is-start" />
+        {hasEnd ? <span className="vp-mrow-axis-tick is-end" /> : null}
       </span>
       <span className="vp-mrow-start" title={when.label}>
         <ListClock when={when} part="start" />
       </span>
       {hasEnd ? (
         <span className="vp-mrow-end" title={when.label}>
-          <ListClock when={when} part="end" preNote />
+          <ListClock when={when} part="end" floatNote />
         </span>
       ) : null}
       <span className="vp-mrow-line1">

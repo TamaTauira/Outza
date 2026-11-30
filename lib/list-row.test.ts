@@ -29,11 +29,15 @@ test('the mobile list row is one fixed height and each line is clamped', () => {
   assert.match(card, /data-vp-card="board"/)
 })
 
-test('a next-day finish on a mobile list row wears a tiny grey +1 before the end time, not the Option D label', () => {
-  // Owner redesign (2026-11-30): the "+1 DAY" label is gone from the mobile
-  // row — it opts into the shared end clock's preNote marker instead. The
-  // wide stack keeps its label line (pinned below).
-  assert.match(row, /<ListClock when=\{when\} part="end" preNote \/>/)
+test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/pm, not the Option D label', () => {
+  // Owner redesign v15 (2026-11-30): the "+1 DAY" label is gone from the
+  // mobile row, and so is the v14 marker that sat before the end digits —
+  // the row opts into the shared end clock's floatNote marker instead,
+  // which floats the +1 above the am/pm, centred on it, so the end unit
+  // stays one tight string. The wide stack keeps its label line (pinned
+  // below).
+  assert.match(row, /<ListClock when=\{when\} part="end" floatNote \/>/)
+  assert.ok(!row.includes('preNote'), 'the mobile row must not opt into the retired before-the-digits marker')
   assert.ok(!row.includes('vp-mrow-nextday'), 'the mobile row must not render the Option D label')
   assert.ok(!css.includes('.vp-mrow-nextday'), 'globals.css must not keep the .vp-mrow-nextday rule')
   // The label text still lives in one shared component in the clock module,
@@ -56,28 +60,84 @@ test('a next-day finish on a mobile list row wears a tiny grey +1 before the end
   assert.match(css, /\.vp-time-note\s*\{[^}]*text-align:\s*right/)
   assert.match(css, /\.vp-time-nextday\s*\{[^}]*color:\s*var\(--vp-brand-pink\)/)
   assert.match(css, /\.vp-time-ring\s*\{[^}]*top:\s*calc\(var\(--lh\) \* 1\.5 \+ var\(--nlh\)/)
-  // The marker's dress: 9px bold in the end clock's muted grey, with 2.5px
-  // of air before the digits (the 9px size is the owner-approved exception
-  // to the design check's 12px floor — see scripts/check-design.ts).
-  assert.match(css, /\.vp-clock-pre\s*\{[^}]*font-size:\s*9px/)
-  assert.match(css, /\.vp-clock-pre\s*\{[^}]*font-weight:\s*700/)
-  assert.match(css, /\.vp-clock-pre\s*\{[^}]*color:\s*hsl\(var\(--muted-foreground\)\)/)
-  assert.match(css, /\.vp-clock-pre\s*\{[^}]*margin-right:\s*2\.5px/)
-  // Rendered behaviour: with preNote the +1 renders ahead of the end
+  // The marker's dress (P1, owner pick 2026-11-30): 9px bold in the
+  // approved muted grey #B9C1BD, held in both themes, floated absolutely
+  // over the am/pm (the 9px size is the owner-approved exception to the
+  // design check's 12px floor — see scripts/check-design.ts). The v14
+  // before-the-digits marker is retired everywhere.
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*font-size:\s*9px/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*font-weight:\s*700/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*color:\s*#B9C1BD/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*position:\s*absolute/)
+  // The float's placement numbers are the design: centred on the am/pm
+  // (left 50% + the -50% self-shift), box bottom 1px above the am/pm
+  // span's box top via the calc against that box (3px above its ink —
+  // the measured anchor chain in globals.css), on a positioning context
+  // the opt-in class provides — pin them all, so the marker cannot drift.
+  assert.match(css, /\.vp-mrow \.vp-clock-ap\.has-plus\s*\{[^}]*position:\s*relative/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*left:\s*50%/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*transform:\s*translateX\(-50%\)/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*bottom:\s*calc\(100% \+ 1px\)/)
+  assert.match(css, /\.vp-clock-plus\s*\{[^}]*line-height:\s*1/)
+  assert.ok(!css.includes('.vp-clock-pre'), 'globals.css must not keep the retired .vp-clock-pre rule')
+  assert.ok(!clock.includes('vp-clock-pre'), 'list-clock must not render the retired pre marker')
+  assert.ok(!clock.includes('preNote'), 'list-clock must not keep the retired preNote opt-in')
+  // Rendered behaviour: with floatNote the +1 renders inside the am/pm
+  // span — it floats above the pm, so in DOM order it follows the end
   // digits; with no opt-in the end clock shows no marker at all (the card
   // superscript case is pinned separately below).
   const overnight = formatBoardRange({ date: '2026-11-24', time: '22:00', endTime: '02:00' })
-  const rowEnd = ListClock({ when: overnight, part: 'end', preNote: true })
-  assert.ok(renderedClasses(rowEnd).includes('vp-clock-pre'), 'the list end clock must render the pre marker')
+  const rowEnd = ListClock({ when: overnight, part: 'end', floatNote: true })
+  assert.ok(renderedClasses(rowEnd).includes('vp-clock-plus'), 'the list end clock must render the floated marker')
   const text = renderedText(rowEnd)
   assert.ok(text.includes('+1'), 'the list end clock must show the +1')
-  assert.ok(text.indexOf('+1') < text.indexOf('2:00'), 'the +1 must sit before the end digits')
+  assert.ok(text.indexOf('+1') > text.indexOf('2:00'), 'the floated +1 follows the end digits inside the am/pm span')
   const bare = ListClock({ when: overnight, part: 'end' })
   assert.ok(!renderedText(bare).includes('+1'), 'an end clock with no opt-in shows no marker')
   // The spoken range still names the next day even though the visual
   // marker shrank to the tiny +1.
   assert.equal(overnight.endNote, '+1')
   assert.equal(listClockLabel(overnight), '10:00 pm to 2:00 am, next day')
+})
+
+test('the mobile list row carries the M3 timetable axis inside the time column', () => {
+  // v15 (owner pick, 2026-11-30): the rail column is deleted — the grid is
+  // the 74px time column, the 7.7px gap, the title column, a 3px gap and
+  // the 42px actions column. A gradient axis with a tick at each time
+  // lives inside the time column; the retired rail's dot, line and ring
+  // are gone from both the markup and the stylesheet.
+  assert.match(css, /\.vp-mrow\s*\{[^}]*grid-template-columns:\s*74px 7\.7px minmax\(0, 1fr\) 3px 42px/)
+  assert.match(row, /vp-mrow-axis/)
+  assert.ok(!row.includes('vp-mrow-rail'), 'board-row must not render the retired rail')
+  assert.ok(!row.includes('vp-mrow-dot'), 'board-row must not render the retired rail dot')
+  assert.ok(!row.includes('vp-mrow-ring'), 'board-row must not render the retired rail ring')
+  assert.ok(!css.includes('.vp-mrow-rail'), 'globals.css must not keep the retired rail rule')
+  assert.ok(!css.includes('.vp-mrow-dot'), 'globals.css must not keep the retired rail dot rule')
+  assert.ok(!css.includes('.vp-mrow-ring'), 'globals.css must not keep the retired rail ring rule')
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*background:\s*linear-gradient\(var\(--vp-brand-orange\), var\(--vp-brand-pink\)\)/)
+  assert.match(css, /\.vp-mrow-axis-tick\.is-start\s*\{[^}]*background:\s*var\(--vp-brand-orange\)/)
+  assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*background:\s*var\(--vp-brand-pink\)/)
+  // The axis geometry itself, not just its colours: the line's offsets,
+  // the ticks' size and placement, and the start-only stub are the
+  // load-bearing numbers of the design (ink-centre geometry — see the
+  // axis comment in globals.css).
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*left:\s*4px/)
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*top:\s*13px/)
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*bottom:\s*7px/)
+  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*width:\s*2px/)
+  assert.match(css, /\.vp-mrow-axis-tick\s*\{[^}]*width:\s*9px/)
+  assert.match(css, /\.vp-mrow-axis-tick\s*\{[^}]*height:\s*2px/)
+  assert.match(css, /\.vp-mrow-axis-tick\.is-start\s*\{[^}]*top:\s*12px/)
+  assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*bottom:\s*6px/)
+  assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*top:\s*5px/)
+  assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*height:\s*16px/)
+  // The columns the children actually land in after the renumbering.
+  assert.match(css, /\.vp-mrow-start\s*\{[^}]*grid-column:\s*1;/)
+  assert.match(css, /\.vp-mrow-end\s*\{[^}]*grid-column:\s*1;/)
+  assert.match(css, /\.vp-mrow-line1\s*\{[^}]*grid-column:\s*3;/)
+  assert.match(css, /\.vp-mrow-venue\s*\{[^}]*grid-column:\s*3;/)
+  assert.match(css, /\.vp-mrow-meta\s*\{[^}]*grid-column:\s*3;/)
+  assert.match(css, /\.vp-mrow-actions\s*\{[^}]*grid-column:\s*5;/)
 })
 
 test('a finish is spoken with to, and the place line stays one field', () => {
