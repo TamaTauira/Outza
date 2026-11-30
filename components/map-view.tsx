@@ -684,28 +684,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   return (
     <div className="w-full">
       <ReachBeacon surface={searchQuery ? 'search' : 'map'} ids={events.map((event) => event.id)} term={searchQuery} />
-      <div className={bleed ? 'flex w-full overflow-hidden rounded-2xl border border-border bg-background' : undefined}>
-      {bleed && (
-        <aside className="vp-map-rail hidden w-80 shrink-0 flex-col overflow-hidden border-r border-border bg-background lg:flex">
-          <div className="shrink-0 border-b border-border px-4 py-3">
-            <p className="font-display text-lg font-bold">In view</p>
-            <p className="text-xs text-muted-foreground">{loading ? 'Loading pins\u2026' : `${count} ${countNoun} in view`}</p>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {pinned.map((e) => {
-              const price = formatPrice(e.isFree, e.price, e.priceMin, e.priceMax)
-              const when = `${boardClockLine(e) || 'All day'} \u00b7 ${e.venueName} \u00b7 ${[price.prefix, price.value].filter(Boolean).join(' ')}`
-              return (
-                <button key={e.id} type="button" onClick={() => { onSelect?.(e.id); focus(e) }} title={e.title} className={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5 overflow-hidden border-b border-border px-4 py-3 text-left hover:bg-muted ${focusId === e.id ? 'bg-primary/10' : ''}`}>
-                  <span className="truncate font-semibold">{e.title}</span>
-                  <span className="truncate text-xs text-muted-foreground">{when}</span>
-                </button>
-              )
-            })}
-            {!loading && pinned.length === 0 && <p className="px-4 py-8 text-sm text-muted-foreground">{searchQuery && displayPoints.length > 0 ? 'No pins in this part of the map.' : 'No pins match these filters.'}</p>}
-          </div>
-        </aside>
-      )}
+      <div className={bleed ? 'flex w-full flex-col overflow-hidden rounded-2xl border border-border bg-background' : undefined}>
       <div className={bleed ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'min-w-0'}>
       {bleed && chips ? (
         <div className="vp-map-chips flex min-w-0 shrink-0 touch-pan-x items-center gap-1.5 overflow-x-auto overscroll-x-contain border-b border-border bg-background px-3 py-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden" role="toolbar" aria-label="When and what">
@@ -822,6 +801,27 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
               </button>
             )
           })}
+        </div>
+      )}
+      {bleed && (
+        <div className="vp-map-below-rail mt-4 hidden lg:block">
+          <div className="flex items-baseline justify-between gap-3 border-b border-border pb-2">
+            <p className="font-display text-lg font-bold">In view</p>
+            <p className="text-xs text-muted-foreground">{loading ? 'Loading pins…' : `${count} ${countNoun} in view`}</p>
+          </div>
+          <div className="mt-2 grid max-h-[26rem] gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+            {pinned.map((e) => {
+              const price = formatPrice(e.isFree, e.price, e.priceMin, e.priceMax)
+              const when = `${boardClockLine(e) || 'All day'} · ${e.venueName} · ${[price.prefix, price.value].filter(Boolean).join(' ')}`
+              return (
+                <button key={e.id} type="button" onClick={() => { onSelect?.(e.id); focus(e) }} title={e.title} className={`grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5 overflow-hidden rounded-xl border border-border bg-card px-4 py-3 text-left shadow-sm hover:bg-muted ${focusId === e.id ? 'border-primary bg-primary/10' : ''}`}>
+                  <span className="truncate font-semibold">{e.title}</span>
+                  <span className="truncate text-xs text-muted-foreground">{when}</span>
+                </button>
+              )
+            })}
+            {!loading && pinned.length === 0 && <p className="px-1 py-4 text-sm text-muted-foreground">{searchQuery && displayPoints.length > 0 ? 'No pins in this part of the map.' : 'No pins match these filters.'}</p>}
+          </div>
         </div>
       )}
       <MapCredit className="mt-2" />
