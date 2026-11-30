@@ -44,3 +44,111 @@ test('a finish instant already past is hidden, a later finish is not', () => {
   assert.equal(hiddenFromPublic({ ...base, endsAt: '2026-11-20T16:00:00.000Z' }, new Date('2026-11-20T22:00:00.000Z')), true)
   assert.equal(hiddenFromPublic({ ...base, endsAt: '2026-11-21T16:00:00.000Z' }, new Date('2026-11-20T22:00:00.000Z')), false)
 })
+
+test('the same showing on a different night is a different showing', () => {
+  const a = { ...night, id: 'a', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue' }
+  const b = { ...night, id: 'b', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', date: '2026-11-28' }
+  assert.deepEqual(collapseShowings([a, b]).map((row) => row.id), ['a', 'b'])
+})
+
+test('a session with no date never collapses into another', () => {
+  const a = { ...night, id: 'a', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', date: undefined }
+  const b = { ...night, id: 'b', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', date: undefined }
+  assert.deepEqual(collapseShowings([a, b]).map((row) => row.id), ['a', 'b'])
+})
+
+test('the same showing filed under two cities is kept for both', () => {
+  const a = { ...night, id: 'a', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', city: 'Sydney' }
+  const b = { ...night, id: 'b', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', city: 'Melbourne' }
+  assert.deepEqual(collapseShowings([a, b]).map((row) => row.id), ['a', 'b'])
+})
+
+test('a higher-scored copy replaces in place and is the copy later rows meet', () => {
+  const other = { ...night, id: 'other', title: 'AN ENTIRELY DIFFERENT EVENING', venueName: 'Elsewhere Rooms' }
+  const plain = { ...night, id: 'plain', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', ticketUrl: null }
+  const linked = { ...night, id: 'linked', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue' }
+  const plainAgain = { ...night, id: 'plain-again', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', ticketUrl: null }
+  assert.deepEqual(collapseShowings([other, plain, linked, plainAgain]).map((row) => row.id), ['other', 'linked'])
+})
+
+test('later rows meet the replacement profile, not the replaced row', () => {
+  // a (20:00, no ticket link) is replaced by b (20:40, ticket link):
+  // they are 40 minutes apart, so they are the same showing and b
+  // scores higher. c at 21:20 is 80 minutes from a — not a's showing —
+  // but 40 from b, so c collapses only if it is compared against b's
+  // facts, not a's stale ones.
+  const base = { city: 'Sydney', date: '2026-11-21', title: 'Harbour Lights', venueName: 'Home The Venue', source: 'eventbrite' }
+  const a = { ...base, id: 'a', time: '20:00', ticketUrl: null }
+  const b = { ...base, id: 'b', time: '20:40', ticketUrl: 'https://tickets.example/1' }
+  const c = { ...base, id: 'c', time: '21:20', ticketUrl: null }
+  assert.deepEqual(collapseShowings([a, b, c]).map((row) => row.id), ['b'])
+  // And with no replacement in between, c does not collapse into a.
+  assert.deepEqual(collapseShowings([a, c]).map((row) => row.id), ['a', 'c'])
+})
+
+test('an equal score does not replace the earlier copy', () => {
+  const first = { ...night, id: 'first', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue' }
+  const second = { ...night, id: 'second', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue' }
+  assert.deepEqual(collapseShowings([first, second]).map((row) => row.id), ['first'])
+})
+
+test('a missing city on either side does not block a collapse', () => {
+  const filed = { ...night, id: 'filed', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', city: 'Sydney' }
+  const unfiled = { ...night, id: 'unfiled', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', city: null, ticketUrl: null }
+  assert.deepEqual(collapseShowings([unfiled, filed]).map((row) => row.id), ['filed'])
+  assert.deepEqual(collapseShowings([filed, unfiled]).map((row) => row.id), ['filed'])
+})
+
+test('Date objects and date strings key the same day', () => {
+  const asDate = { ...night, id: 'date', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', date: new Date('2026-11-21T00:00:00.000Z'), ticketUrl: null }
+  const asString = { ...night, id: 'string', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', date: '2026-11-21' }
+  assert.deepEqual(collapseShowings([asDate, asString]).map((row) => row.id), ['string'])
+  assert.deepEqual(collapseShowings([asString, asDate]).map((row) => row.id), ['string'])
+})
+
+test('an invalid Date is treated as no date and never collapses', () => {
+  const broken = { ...night, id: 'broken', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue', date: new Date('invalid') }
+  const dated = { ...night, id: 'dated', title: 'GLASSHOUSE - HOME THE VENUE', venueName: 'Home The Venue' }
+  assert.deepEqual(collapseShowings([broken]).map((row) => row.id), ['broken'])
+  assert.deepEqual(collapseShowings([broken, dated]).map((row) => row.id), ['broken', 'dated'])
+})
+
+test('the 45-minute window is inclusive at 45 and closed at 46', () => {
+  const base = { city: 'Sydney', date: '2026-11-21', title: 'Harbour Lights', venueName: 'Home The Venue', source: 'eventbrite', ticketUrl: null }
+  const a = { ...base, id: 'a', time: '20:00' }
+  const at45 = { ...base, id: 'at45', time: '20:45' }
+  const at46 = { ...base, id: 'at46', time: '20:46' }
+  assert.deepEqual(collapseShowings([a, at45]).map((row) => row.id), ['a'])
+  assert.deepEqual(collapseShowings([a, at46]).map((row) => row.id), ['a', 'at46'])
+})
+
+test('collapse at guide scale: duplicates fall on every day, order and winners unchanged', () => {
+  // 60 days x (30 showings + a second copy of the first 10). The copy
+  // never carries the ticket link, so the original always wins: on odd
+  // days the copy arrives second and is dropped; on even days it
+  // arrives first and is replaced in place. Kept is the 30 originals
+  // per day, in first-seen order — the full-scan result, produced by
+  // the day-bucketed scan.
+  type Row = { id: string; city: string; date: string; time: string; title: string; venueName: string; ticketUrl: string | null; source: string }
+  const rows: Row[] = []
+  for (let d = 0; d < 60; d++) {
+    const date = new Date(Date.UTC(2027, 0, 1 + d)).toISOString().slice(0, 10)
+    const originals: Row[] = Array.from({ length: 30 }, (_, i) => ({
+      id: `orig-${d}-${i}`,
+      city: 'Sydney',
+      date,
+      time: '20:00',
+      title: `Show Alpha ${i}`,
+      venueName: `Venue ${i}`,
+      ticketUrl: 'https://tickets.example/x',
+      source: 'eventbrite',
+    }))
+    const copies: Row[] = originals.slice(0, 10).map((row, i) => ({ ...row, id: `copy-${d}-${i}`, ticketUrl: null }))
+    rows.push(...(d % 2 === 0 ? [...copies, ...originals] : [...originals, ...copies]))
+  }
+  const kept = collapseShowings(rows)
+  assert.equal(kept.length, 60 * 30)
+  assert.ok(kept.every((row) => row.id.startsWith('orig-')))
+  assert.equal(kept[0].id, 'orig-0-0')
+  assert.equal(kept[kept.length - 1].id, 'orig-59-29')
+})
