@@ -61,6 +61,10 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   assert.match(css, /\.vp-time\s*\{[^}]*grid-template-rows:\s*var\(--lh\) var\(--nlh\) var\(--lh\)/)
   assert.match(css, /\.vp-time-start\s*\{[^}]*grid-row:\s*1/)
   assert.match(css, /\.vp-time-end\s*\{[^}]*grid-row:\s*3/)
+  // A date end-note keeps its seat below the finish: pinned to row 4,
+  // since auto-placement would otherwise pull it up into the empty
+  // middle track now that the label line's element is gone.
+  assert.match(css, /\.vp-time-day\s*\{[^}]*grid-row:\s*4/)
   // The marker's dress (P1, owner pick 2026-11-30): 9px bold in the
   // approved muted grey #B9C1BD, held in both themes, floated absolutely
   // over the am/pm (the 9px size is the owner-approved exception to the

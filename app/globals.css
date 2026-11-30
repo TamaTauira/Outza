@@ -372,7 +372,11 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   pointer-events: none;
 }
 .vp-time-day {
+  /* Pinned below the finish: with the retired label line's element gone,
+     auto-placement would pull the day note up into the empty middle
+     track — it has always sat under the finish (red review, PR #466). */
   grid-column: 2;
+  grid-row: 4;
   font-size: 12px;
   font-weight: 700;
   line-height: 1.1;

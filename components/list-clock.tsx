@@ -26,7 +26,10 @@ export function listPlaceLine(place: string, endNote?: string | null): string {
  * opt in with floatNote and float a tiny grey "+1" above the am/pm
  * instead, centred on it, so the end unit stays one tight string
  * (v15 M3 + P1, owner decision, 2026-11-30) — the "+1 DAY" label and the
- * earlier before-the-digits marker are both gone from the row.
+ * earlier before-the-digits marker are both gone from every row. The
+ * desktop stack floats the same marker from its own ClockFace in
+ * board-row.tsx (desktop parity, 2026-11-30); it does not come through
+ * this component.
  */
 export function ListClock({ when, part, supNote, floatNote }: { when: BoardRange; part: 'start' | 'end'; supNote?: boolean; floatNote?: boolean }) {
   if (part === 'end') {
