@@ -4,7 +4,7 @@ import { rateLimitVerdict, UPLOAD_WINDOW_DAY_MS, UPLOAD_WINDOW_HOUR_MS } from '.
 
 const NOW = new Date(Date.UTC(2026, 10, 30, 12, 0, 0))
 const HOUR = UPLOAD_WINDOW_HOUR_MS
-const LIMIT = 30
+const LIMIT = 60
 
 test('takes under the limit are allowed, with no retry delay', () => {
   const v = rateLimitVerdict({ windowStart: NOW, count: 1 }, NOW, LIMIT, HOUR)
@@ -46,6 +46,6 @@ test('a take one millisecond before expiry is still judged by the old window', (
 
 test('windows are independent: an exhausted hour says nothing about the day window', () => {
   const start = new Date(NOW.getTime() - 10 * 60 * 1000)
-  assert.equal(rateLimitVerdict({ windowStart: start, count: 31 }, NOW, 30, UPLOAD_WINDOW_HOUR_MS).allowed, false)
-  assert.equal(rateLimitVerdict({ windowStart: start, count: 31 }, NOW, 200, UPLOAD_WINDOW_DAY_MS).allowed, true)
+  assert.equal(rateLimitVerdict({ windowStart: start, count: 61 }, NOW, 60, UPLOAD_WINDOW_HOUR_MS).allowed, false)
+  assert.equal(rateLimitVerdict({ windowStart: start, count: 61 }, NOW, 300, UPLOAD_WINDOW_DAY_MS).allowed, true)
 })
