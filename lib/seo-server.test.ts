@@ -951,7 +951,7 @@ test('the landing gather runs under a deadline and the landing read under the re
   assert.match(region, /scanTotalsInOneStatement\(/, 'the gather reads its set in one statement, the totals fill’s fetch')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the gather no longer walks its set in offset chunks: under saturation a walk must win every chunk’s race, and each abandoned chunk stays on the shared database')
   assert.match(region, /Math\.max\(8_000, deadlineAt - Date\.now\(\)\)/, 'the one statement races the gather’s remaining deadline, floored at the 8s a single chunk of the walk always got')
-  assert.match(region, /select: landingScanSelect/, 'the scan reads the light scan select (no sources JSON, no image-manifest relation over the whole set)')
+  assert.match(region, /select: totalsOnly \? totalsScanSelect : landingScanSelect/, 'the scan reads a light select (no sources JSON, no image-manifest relation over the whole set); a totals-only gather reads the totals select, lighter still')
   assert.match(region, /id: \{ in: slice\.map/, 'the displayed slice is re-read with the full select by id')
   assert.match(region, /take > 1 && Date\.now\(\) < deadlineAt/, 'the re-read is gated: not for totals-only callers, and not past the gather deadline')
   assert.match(region, /if \(Date\.now\(\) >= deadlineAt\) return degradedLandingResult\(from, to\)/, 'a gather whose deadline is already spent issues nothing and degrades')
