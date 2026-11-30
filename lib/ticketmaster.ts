@@ -125,7 +125,6 @@ async function fetchCity(city: CityDef, apiKey: string, stats: TicketmasterAttem
     saved += await fetchWindow(city, apiKey, cursor, end, stats, coverage)
     cursor = end
   }
-  console.log(`Ticketmaster ${city.name}: added/updated ${saved} events`)
   return saved
 }
 

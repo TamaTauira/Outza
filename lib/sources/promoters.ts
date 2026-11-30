@@ -269,7 +269,6 @@ async function saveCosHit(h: any): Promise<boolean> {
 
 /** City of Sydney "What's On" guide – homepage sections plus every date the public search will return. */
 export async function fetchCityOfSydneyEvents(): Promise<{ saved: number; more: boolean }> {
-  console.log('[cityofsydney] starting')
   let saved = 0
   // Set when any window was skipped after a failed fetch or stayed truncated
   // at a single day: the run under-covered and must not read as a completed
@@ -353,11 +352,8 @@ export async function fetchCityOfSydneyEvents(): Promise<{ saved: number; more: 
 
   const today = toSydneyParts(new Date(), 'Australia/Sydney').date
   const horizon = cosAddDays(today, COS_HORIZON_DAYS)
-  let windows = 0
   for (let start = today; start <= horizon;) {
     if (yieldIfBudget('date windows')) break
-    windows++
-    if (windows === 1 || windows % 10 === 0) console.log(`[cityofsydney] window ${start} (${windows}, saved ${saved})`)
     const windowEnd = cosAddDays(start, COS_WINDOW_DAYS - 1)
     const end = windowEnd > horizon ? horizon : windowEnd
     await ingest(start, end)

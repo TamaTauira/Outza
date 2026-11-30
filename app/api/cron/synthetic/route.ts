@@ -94,10 +94,9 @@ async function doRun(req: Request): Promise<RunOutcome> {
   })).catch(() => [])
   const event = pickPublicEvent(candidates)
   const pickedPath = event ? eventPath(event) : null
-  console.log(`[synthetic] picked event ${pickedPath ?? '(none)'} from ${candidates.length} candidates`)
   const checks = await runSyntheticChecks({ origin: siteUrl(), eventPath: pickedPath })
   for (const check of checks) {
-    console.log(`[synthetic] check ${check.name} ${check.ok ? 'ok' : 'FAILED'} (${check.detail})`)
+    if (!check.ok) console.log(`[synthetic] check ${check.name} FAILED (${check.detail})`)
   }
   const failed = checks.filter((check) => !check.ok)
   if (failed.length) {
@@ -115,7 +114,6 @@ async function doRun(req: Request): Promise<RunOutcome> {
 
 /** Hourly check of the public pages. A failure becomes a fault for the existing responder. */
 async function run(req: Request) {
-  console.log('[synthetic] start')
   const work = (async (): Promise<{ result: RunOutcome } | { error: unknown }> => {
     try {
       return { result: await doRun(req) }
@@ -131,7 +129,7 @@ async function run(req: Request) {
       key: 'synthetic-budget-exceeded',
       route: '/admin/ops',
       title: 'Synthetic checks did not finish inside their budget',
-      detail: `The hourly synthetic run exceeded its ${RUN_BUDGET_MS}ms internal budget and was cut short, so no check results were recorded for this run. The [synthetic] lines in the runtime logs show the last step reached.`,
+      detail: `The hourly synthetic run exceeded its ${RUN_BUDGET_MS}ms internal budget and was cut short, so no check results were recorded for this run.`,
     })
     return NextResponse.json({ ok: false, budgetExceeded: true }, { status: 500 })
   }
