@@ -268,17 +268,21 @@ const MELT_SIDES = ['top', 'bottom', 'left', 'right'] as const
  * plain src only: they are always shown blurred, so the responsive srcSet
  * would be wasted bytes in the HTML nine times over.
  *
- * Each copy is a span carrying the positioning, flip, filter and mask,
- * holding two imgs of the photo: the main copy on the span's box and a
- * twin mirrored across the seam edge (globals.css places it per side).
- * A CSS blur fades an element's own alpha at its bitmap edges — the
- * kernel averages the photo with the transparent exterior — and the band
- * is painted entirely from the copy's edge rows, so a lone copy washes
- * toward the surface colour across the whole band instead of reading as
- * the photo's own edge. The twin gives the blur continuous mirrored
- * content across that edge, so the band keeps full strength; the twin
- * itself lands behind the sharp layer or outside the frame and is never
- * seen directly.
+ * Each copy is a span carrying the positioning and the flip, holding a
+ * .vp-melt-core span with two imgs of the photo: the main copy on the
+ * half of the core that matches the span's box and a twin mirrored
+ * across the seam edge on the other half (globals.css places them per
+ * side). The core carries the filter and the mask. A CSS blur fades an
+ * element's own alpha at its bitmap edges — the kernel averages the
+ * photo with the transparent exterior — and the band is painted
+ * entirely from the copy's edge rows, so a lone copy washes toward the
+ * surface colour across the whole band instead of reading as the
+ * photo's own edge. The twin gives the blur continuous mirrored
+ * content across that edge, so the band keeps full strength — and
+ * because the twin sits inside the filtered core's own box, engines
+ * that clip overflowing content out of a filter group (WebKit) blur
+ * the same group as everyone else. The twin itself lands behind the
+ * sharp layer and is never seen directly.
  */
 function MeltImage({
   src,
@@ -293,20 +297,22 @@ function MeltImage({
 }) {
   return (
     <span className={cn('vp-melt-img', `vp-melt-${side}`, `vp-melt-${depth}`)}>
-      <img
-        src={src}
-        alt=""
-        loading={priority ? 'eager' : 'lazy'}
-        decoding="async"
-        className="vp-melt-main"
-      />
-      <img
-        src={src}
-        alt=""
-        loading={priority ? 'eager' : 'lazy'}
-        decoding="async"
-        className="vp-melt-twin"
-      />
+      <span className="vp-melt-core">
+        <img
+          src={src}
+          alt=""
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          className="vp-melt-main"
+        />
+        <img
+          src={src}
+          alt=""
+          loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
+          className="vp-melt-twin"
+        />
+      </span>
     </span>
   )
 }

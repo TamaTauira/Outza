@@ -64,15 +64,17 @@ test('each melt side flips across its seam edge and the deep copies stretch by t
 test('the soft copies mask out with distance from the seam, on all four sides', () => {
   const css = read('../app/globals.css')
   assert.ok(css.includes('.vp-melt-top.vp-melt-soft'))
-  // The stop is the nearest of the frame edge, the copy's own end and the
-  // wide-regime reach cap, so the soft copy never ends mid-band with a
-  // step when the gap outgrows it — and never spans a hero band either.
+  // The mask sits on the melt core, whose doubled box puts the seam at
+  // the gradient's 50% point: full strength is held to the seam, then the
+  // stop — the nearest of the frame edge, the copy's own end and the
+  // wide-regime reach cap — so the soft copy never ends mid-band with a
+  // step when the gap outgrows it, and never spans a hero band either.
   // At card geometry the cap (120px) sits past the frame edge, so the
   // stop there is still the nearer of gap and image size, as shipped.
-  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))))'))
 })
 
 test('wide bands strengthen the melt with distance; card geometry is untouched', () => {
@@ -85,13 +87,14 @@ test('wide bands strengthen the melt with distance; card geometry is untouched',
   assert.ok(css.includes('--vp-wide-y: clamp(0, calc((var(--vp-gap-y) - 40px) / 40px), 1)'))
   // The deep copies fade toward the frame edge in the wide regime (both
   // stops opaque when the factor is 0, so the mask is a no-op on cards).
-  // The full gradient is pinned per side: direction, axis vars and the
-  // stretch-corrected stop (the gap divided by the copy's flip stretch,
-  // so the fade completes at the frame edge, not past it).
-  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))))'))
+  // The full gradient is pinned per side: direction, axis vars, the
+  // full-strength hold to the core's seam (its 50% point) and the
+  // stretch-corrected stop past it (the gap divided by the copy's flip
+  // stretch, so the fade completes at the frame edge, not past it).
+  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))))'))
   // The dark vignette dim relaxes in the wide regime, so the seam does
   // not read as a brightness step; on cards it stays the shipped 0.8.
   assert.ok(css.includes('brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12))'))
@@ -100,6 +103,57 @@ test('wide bands strengthen the melt with distance; card geometry is untouched',
   // term is 0 and they keep their shipped 3px.
   assert.ok(css.includes('blur(calc(3px + var(--vp-wide-y, 0) * 14px))'))
   assert.ok(css.includes('blur(calc(3px + var(--vp-wide-x, 0) * 14px))'))
+})
+
+test('the twin sits inside the filtered core, so no engine has to include overflowing content in the filter group', () => {
+  const tsx = read('../components/event-image.tsx')
+  const map = read('../components/map-view.tsx')
+  const css = read('../app/globals.css')
+  // Both melt emitters wrap main + twin in the core span.
+  assert.ok(tsx.includes('className="vp-melt-core"'))
+  assert.ok(map.includes('class="vp-melt-core"'))
+  // The core's box spans both halves of the copy, per side, so the twin
+  // is inside the filtered element's own box (WebKit clips content that
+  // overflows a filtered element out of the filter group; the band
+  // washed toward the surface colour on iPhone Safari while the twin
+  // parked outside the filtered span).
+  assert.ok(css.includes('.vp-melt-top .vp-melt-core { left: 0; top: -100%; width: 100%; height: 200%; }'))
+  assert.ok(css.includes('.vp-melt-bottom .vp-melt-core { left: 0; top: 0; width: 100%; height: 200%; }'))
+  assert.ok(css.includes('.vp-melt-left .vp-melt-core { top: 0; left: -100%; width: 200%; height: 100%; }'))
+  assert.ok(css.includes('.vp-melt-right .vp-melt-core { top: 0; left: 0; width: 200%; height: 100%; }'))
+  // The filters ride on the core, not the copy span.
+  assert.ok(css.includes('.vp-melt-deep > .vp-melt-core { filter: blur(24px) saturate(1.06); }'))
+  assert.ok(css.includes('.vp-melt-soft > .vp-melt-core { filter: blur(3px) saturate(1.03); }'))
+  // And each copy's painting is bounded to its own box, the bound one
+  // engine's filter-region clipping used to supply for free.
+  assert.ok(css.includes('.vp-melt-img { -webkit-clip-path: inset(-3px); clip-path: inset(-3px); }'))
+  // The main copy and the twin each occupy their half of the core, per
+  // side — a swapped half would put the seam where the photo's edge is
+  // not while every other pin still matched.
+  assert.ok(css.includes('.vp-melt-top .vp-melt-main { left: 0; bottom: 0; width: 100%; height: 50%; }'))
+  assert.ok(css.includes('.vp-melt-top .vp-melt-twin { left: 0; top: 0; width: 100%; height: 50%; transform: scaleY(-1); }'))
+  assert.ok(css.includes('.vp-melt-bottom .vp-melt-main { left: 0; top: 0; width: 100%; height: 50%; }'))
+  assert.ok(css.includes('.vp-melt-bottom .vp-melt-twin { left: 0; bottom: 0; width: 100%; height: 50%; transform: scaleY(-1); }'))
+  assert.ok(css.includes('.vp-melt-left .vp-melt-main { top: 0; right: 0; width: 50%; height: 100%; }'))
+  assert.ok(css.includes('.vp-melt-left .vp-melt-twin { top: 0; left: 0; width: 50%; height: 100%; transform: scaleX(-1); }'))
+  assert.ok(css.includes('.vp-melt-right .vp-melt-main { top: 0; left: 0; width: 50%; height: 100%; }'))
+  assert.ok(css.includes('.vp-melt-right .vp-melt-twin { top: 0; right: 0; width: 50%; height: 100%; transform: scaleX(-1); }'))
+  // The per-axis and dark filter overrides ride on the core too — the
+  // base values above are superseded by these in every real render.
+  assert.ok(css.includes('.vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px)'))
+  assert.ok(css.includes('.dark .vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }'))
+  assert.ok(css.includes('.dark .vp-melt-bottom.vp-melt-soft > .vp-melt-core { filter: blur(calc(3px + var(--vp-wide-y, 0) * 14px)) saturate(1.05); }'))
+  // Each mask gradient is bound to its core selector: the same gradient
+  // string hung back on the copy span (the placement WebKit broke) must
+  // not satisfy these pins.
+  assert.ok(css.includes('.vp-melt-top.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-bottom.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-left.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-right.vp-melt-deep > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-top.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-bottom.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-left.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%,'))
+  assert.ok(css.includes('.vp-melt-right.vp-melt-soft > .vp-melt-core {\n  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%,'))
 })
 
 test('melt copies load eagerly only for priority images and never carry a srcSet', () => {
