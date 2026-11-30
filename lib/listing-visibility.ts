@@ -145,8 +145,12 @@ export function listingScore(ev: PublicSession): number {
  * The per-row facts sameShowing compares, computed once per row.
  * collapseShowings used to recompute them for every pair it compared:
  * scanning the whole kept set per row makes a 10k-row city set cost
- * tens of millions of comparisons, each re-normalising titles and
- * venues — tens of seconds of synchronous CPU on the shared Fluid
+ * tens of millions of comparisons. Every comparison recomputes both
+ * rows' day keys — Date.toISOString() on the Date objects Prisma
+ * returns for the DateTime columns — and a same-day comparison goes
+ * on to re-normalise both venues and titles and re-run their token
+ * similarity, with no memoisation anywhere. That is seconds to tens
+ * of seconds of synchronous CPU per shaping on the shared Fluid
  * event loop. While the loop is blocked, in-flight query promises
  * cannot resolve, so the client-side statement races in
  * lib/db-guard.ts fired as "statement timeout" against an idle
@@ -164,10 +168,27 @@ type ShowingProfile = {
   core: string
 }
 
+/**
+ * sessionDateKey throws on an invalid Date (toISOString's RangeError).
+ * The old scan only reached that throw when the row was actually
+ * compared; a profile is computed for every row, compared or not, so
+ * an invalid date is treated as no date here — the row simply never
+ * matches, exactly as a dateless row behaves. Prisma's DateTime
+ * values are always valid, so this is a guard, not a behaviour the
+ * data can reach.
+ */
+function dayKeyOf(value: string | Date | null | undefined): string {
+  try {
+    return sessionDateKey(value)
+  } catch {
+    return ''
+  }
+}
+
 function showingProfile(ev: PublicSession): ShowingProfile {
   return {
     city: ev.city,
-    dayKey: sessionDateKey(ev.date),
+    dayKey: dayKeyOf(ev.date),
     start: minutes(ev.time),
     venueNorm: normalizeVenue(ev.venueName ?? ''),
     core: coreTitle(ev.title ?? ''),
