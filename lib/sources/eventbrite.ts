@@ -295,7 +295,6 @@ export async function fetchEventbriteEvents(): Promise<{ saved: number; more: bo
     // when the same event is in both feeds (a same-source update overwrites isFree).
     const all = await scrapeListing(city, 'all-events', false)
     const free = await scrapeListing(city, 'free--events', true)
-    console.log(`[eventbrite] ${city.name}: saved ${free.saved + all.saved} events`)
     total += free.saved + all.saved
     incomplete = incomplete || all.incomplete || free.incomplete
     noteSourceSaved(total)

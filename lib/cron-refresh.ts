@@ -30,32 +30,10 @@ export async function handleRefreshRequest(req: Request, chunkId: string | null)
     return NextResponse.json({ error: `Unknown refresh chunk: ${id}`, chunks: REFRESH_CHUNKS.map((c) => c.id) }, { status: 400 })
   }
 
-  console.log(`[refresh] chunk ${chunk.id}`)
-  // Alive canary: while the chunk runs, log every 15s. Every rescue in
-  // the chunk stack (statement races, budget grace, fetch aborts) is a
-  // timer in this same sandbox, and a stalled invocation whose timers
-  // stop being scheduled shows none of them firing — on 2026-11-29 a
-  // local-import run sat silent for 298s before the platform's kill,
-  // indistinguishable from a live-but-quiet run. If a future stall's
-  // alive lines stop too, the sandbox's timers froze with it; if they
-  // continue, the loop is alive and a specific await is at fault. The
-  // interval is unref'd and always cleared before this handler returns,
-  // so it can neither hold the invocation open nor leak past it.
-  const chunkStartedAt = Date.now()
-  const aliveTimer = setInterval(() => {
-    console.log(`[refresh] chunk ${chunk.id} alive ${Math.round((Date.now() - chunkStartedAt) / 1000)}s`)
-  }, 15_000)
-  if (typeof aliveTimer === 'object' && 'unref' in aliveTimer) aliveTimer.unref()
-  let result
-  try {
-    result = await runRefreshChunk(chunk.id)
-  } finally {
-    clearInterval(aliveTimer)
-  }
+  const result = await runRefreshChunk(chunk.id)
   // Raced like every other post-chunk write: this was the one unbounded
   // await left in the refresh route — a heartbeat that hangs would hold
-  // the invocation open past the chunk's own completion, invisible to
-  // the alive canary above (already cleared by then).
+  // the invocation open past the chunk's own completion.
   await withStatementTimeout(10_000, () => writeHeartbeat(`refresh-${chunk.id}`)).catch((err) => console.error(`[refresh] heartbeat write failed for ${chunk.id}`, err instanceof Error ? err.message : err))
   const index = REFRESH_CHUNKS.findIndex((c) => c.id === chunk.id)
   const next = REFRESH_CHUNKS[index + 1] ?? null
@@ -83,12 +61,10 @@ async function dispatchChunk(req: Request, chunkId: string): Promise<boolean> {
     // so give the next invocation time to be accepted, then stop waiting.
     const res = await fetch(url, { headers, signal: ac.signal, cache: 'no-store' })
     await res.body?.cancel().catch(() => {})
-    console.log(`[refresh] dispatched ${chunkId} (${res.status})`)
     return res.ok
   } catch (e: unknown) {
     const name = e && typeof e === 'object' && 'name' in e ? String(e.name) : ''
     if (name === 'AbortError' || ac.signal.aborted) {
-      console.log(`[refresh] dispatched ${chunkId}; this invocation is not waiting for it`)
       return true
     }
     const message = e instanceof Error ? e.message : 'dispatch failed'

@@ -490,7 +490,6 @@ async function fetchPriorSeriesListings(buckets: readonly { g: string; dow: numb
     }
   }
   if (!budgetStopped && order.length > checked) console.log('[local-import] prior-series lookup capped:', checked, 'of', order.length, 'buckets checked; the rest behave as before')
-  if (out.size) console.log('[local-import] prior-series listings found for', out.size, 'buckets')
   return out
 }
 
@@ -521,7 +520,6 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     orderBy: cursor ? { updatedAt: 'asc' } : { date: 'asc' },
     take: cursor ? 2000 : 20000,
   }))
-  console.log('[local-import] scan:', loaded.length, 'rows read,', cursor ? `cursor ${cursor.toISOString()}` : 'full scan')
   const rows: Row[] = loaded.map((row) => ({ ...row, description: null, imageUrl: row.imageUrl ?? null }))
 
   let skipped = 0
@@ -543,8 +541,6 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     const byId = new Map(descriptions.map((row) => [row.id, row.description]))
     for (const row of kept) row.description = byId.get(row.id) ?? null
   }
-  console.log('[local-import] described:', kept.length, 'kept rows,', skipped, 'skipped')
-
   // Weekly runs (same weekday, 7 days apart) become one recurring listing; everything else stays one-off.
   interface Bucket { g: string; dow: number; rows: Row[]; dates: string[] }
   const buckets: Bucket[] = []
@@ -578,8 +574,6 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
   // Same key twice in one run (e.g. several board rows for one multi-day event): keep the earliest start.
   const unique = new Map<string, Draft>()
   for (const d of drafts) if (!unique.has(d.sourceKey)) unique.set(d.sourceKey, d)
-  console.log('[local-import] drafts:', drafts.length, 'built,', unique.size, 'unique')
-
   /**
    * One draft's upsert. Idempotent (with the one-invocation-at-a-time
    * qualification in the batching note above): an existing listing is
@@ -661,18 +655,12 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     // First-ever run (full scan, no cursor yet): a single pass over every
     // draft, as before — batching governs the incremental path, where the
     // cursor exists to advance. The budget brake still applies.
-    let attempted = 0
     for (let i = 0; i < inScanOrder.length; i++) {
       if (yieldIfBudget('local import')) { stoppedEarly = true; break }
       const d = inScanOrder[i]
-      // Named before its first await, so a stall in this loop leaves the
-      // exact draft in the logs (see the batching note above).
-      console.log('[local-import] upsert attempt', i + 1, 'of', inScanOrder.length, d.sourceKey)
       const outcome = await upsertDraft(d)
       if (outcome === 'past') { skipped++; continue }
       if (outcome === 'upserted') upserted++; else skipped++
-      attempted++
-      if (attempted % 25 === 0) console.log('[local-import] upsert progress:', attempted, 'of', inScanOrder.length, `(${upserted} upserted)`)
     }
     windowComplete = !stoppedEarly
   } else {
@@ -732,9 +720,6 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     for (let i = plan.start; i < plan.end; i++) {
       if (yieldIfBudget('local import')) { stoppedEarly = true; break }
       const d = sorted[i]
-      // Named before its first await: if this draft stalls the
-      // invocation, this line is the last thing the logs will show.
-      console.log('[local-import] upsert attempt', i + 1, 'of', sorted.length, d.sourceKey)
       // Attempt marker for THIS draft, written before its first await:
       // if the invocation dies here, the stored count against this
       // draft's key rises; completing the draft (below) resets it to
@@ -763,7 +748,6 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => writeJobCursor('localImport', cursor, repair.page, 0, localImportWindowMark(windowStartSec, repair.sourceKey, checkedPrefix)))
         .catch((err) => console.error('[local-import] batch ledger repair failed', (err as { message?: string })?.message))
     }
-    if (plan.start < plan.end) console.log('[local-import] batch:', nextPage, 'of', sorted.length, 'drafts done for this window')
     windowComplete = !stoppedEarly && nextPage >= sorted.length
     if (windowComplete && sorted.length) {
       // Completion check (see the batching note at the top of this
@@ -833,7 +817,7 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => writeJobCursor('localImport', new Date(windowStartSec * 1000))).catch((err) => console.error('[local-import] watermark write failed', (err as { message?: string })?.message))
     }
   }
-  console.log('[local-import] rows read', loaded.length, 'described', kept.length, 'cursor', cursor?.toISOString() ?? 'full')
+  console.log('[local-import] rows read', loaded.length, 'described', kept.length, 'upserted', upserted, 'skipped', skipped, 'cursor', cursor?.toISOString() ?? 'full')
   return { upserted, skipped, rowsRead: loaded.length + kept.length }
 }
 
@@ -1040,7 +1024,6 @@ export async function dedupeLocalListings(): Promise<{ linked: number; braked: b
     select: { id: true, title: true, suburb: true, city: true, startTime: true, startDate: true, endDate: true, recurrence: true, recurUntil: true, sourceName: true, updatedAt: true },
     take: 5000,
   }))
-  console.log('[local-import] dedupe scan:', rows.length, 'approved listings')
   // One clock for the whole synchronous phase — fact precompute plus
   // grouping — so neither half can hold the invocation the way the
   // unbraked grouping did on 2026-11-29.
@@ -1054,10 +1037,6 @@ export async function dedupeLocalListings(): Promise<{ linked: number; braked: b
   const keyOf = (r: (typeof rows)[number]) => `${localDupKey(r)}|${r.startTime}`
   const groupSizes = new Map<string, number>()
   for (const r of rows) groupSizes.set(keyOf(r), (groupSizes.get(keyOf(r)) ?? 0) + 1)
-  // The group census prints before any braked phase, so even a run
-  // that defers its dedupe still reports the group responsible.
-  const topGroups = [...groupSizes.entries()].map(([key, size]) => ({ key, size })).sort((a, b) => b.size - a.size).slice(0, 5)
-  if (topGroups.length) console.log('[local-import] dedupe top groups:', topGroups.map((g) => `${g.key} ×${g.size}`).join('; '))
   const facts = new Map<string, DedupeRowFacts>()
   const windows = new Map<string, readonly [string, string]>()
   let factsExamined = 0
@@ -1074,8 +1053,6 @@ export async function dedupeLocalListings(): Promise<{ linked: number; braked: b
   }
   const grouping = groupDedupeRows(rows, facts, { startedAt: phaseStartedAt })
   const { links } = grouping
-  console.log('[local-import] dedupe grouping:', rows.length, 'listings,', grouping.groupCount, 'keys,', grouping.comparisons, 'comparisons,', `${Date.now() - phaseStartedAt}ms${grouping.braked ? ` — BRAKED at ${DEDUPE_GROUPING_BRAKE_MS}ms: remaining groups left unlinked for the next run` : ''}`)
-  console.log('[local-import] dedupe:', rows.length, 'approved listings,', links.size, 'duplicate groups')
   let n = 0
   let linked = 0
   for (const [canon, ids] of links) {

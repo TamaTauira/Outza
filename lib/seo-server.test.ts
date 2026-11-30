@@ -1001,8 +1001,7 @@ test('the suburbs and totals fills refuse to run outside the totals warm', () =>
   // revalidations were the saturation load itself. Pin the refusal
   // at source level, the way the fills' fetches are pinned above:
   // both fills open with the warm-context check, ahead of any
-  // statement, and ahead of the totals fill's scan log line, so a
-  // refused render issues nothing and logs no scan.
+  // statement, so a refused render issues nothing.
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
   const refusal = 'if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)'
@@ -1016,7 +1015,6 @@ test('the suburbs and totals fills refuse to run outside the totals warm', () =>
   const totalsRegion = src.slice(totalsStart, src.indexOf('export interface SuburbTotalsPayload', totalsStart))
   assert.ok(totalsRegion.includes(refusal), 'the totals fill refuses outside the warm')
   assert.ok(totalsRegion.indexOf(refusal) < totalsRegion.indexOf('scanTotalsInOneStatement'), 'the totals refusal precedes the fill’s statements')
-  assert.ok(totalsRegion.indexOf(refusal) < totalsRegion.indexOf('suburb totals scan'), 'the totals refusal precedes the scan log line: a refused render logs no scan')
 })
 
 test('the render wrappers serve their fail-safe on a refused fill, and a refusal is not saturation', () => {
