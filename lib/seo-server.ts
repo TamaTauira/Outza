@@ -489,19 +489,30 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // two payloads nulled rather than degrading a gather that
     // already won — a row without an image asset renders from
     // imageUrl, as asset-less rows already do.
-    let events: LandingEvent[] = slice
-    if (slice.length) {
+    const nulled = (e: LandingEvent) => ({ ...e, sources: null, imageAsset: null, availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent)
+    let events: LandingEvent[] = slice.map(nulled)
+    // The re-read is gated like every other statement in the gather:
+    // not for a totals-only caller (take of 1 — topicTotal never
+    // reads events), and not once the gather's deadline is spent.
+    if (slice.length && take > 1 && Date.now() < deadlineAt) {
       try {
         const full = await withStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
         const byId = new Map(full.map((r) => [r.id, r]))
         events = slice.map((e) => {
           const f = byId.get(e.id)
-          if (!f) return { ...e, sources: null, imageAsset: null } as LandingEvent
+          if (!f) return nulled(e)
           return { ...presentListing(f), availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent
         })
       } catch (err) {
         if (!isDbSaturation(err)) throw err
-        events = slice.map((e) => ({ ...e, sources: null, imageAsset: null } as LandingEvent))
+        // Saturation is a database condition, not a read condition:
+        // a saturated re-read sets the same marks as a saturated
+        // scan (see the city-cooldown contract above) — it only
+        // spares the result, which the scan already won.
+        noteFillSaturation(cooldownKey, Date.now())
+        noteCitySaturation(city.name, Date.now())
+        console.error('landing slice re-read skipped, database saturated', city.name, err instanceof Error ? err.message : err)
+        events = slice.map(nulled)
       }
     }
     return { events, total, from, to, titles: new Set(clean.map((e) => normTitle(e.title))), degraded: truncated }

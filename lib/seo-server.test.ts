@@ -953,6 +953,7 @@ test('the landing gather runs under a deadline and the landing read under the re
   assert.match(region, /Math\.max\(8_000, deadlineAt - Date\.now\(\)\)/, 'the one statement races the gather’s remaining deadline, floored at the 8s a single chunk of the walk always got')
   assert.match(region, /select: landingScanSelect/, 'the scan reads the light scan select (no sources JSON, no image-manifest relation over the whole set)')
   assert.match(region, /id: \{ in: slice\.map/, 'the displayed slice is re-read with the full select by id')
+  assert.match(region, /take > 1 && Date\.now\(\) < deadlineAt/, 'the re-read is gated: not for totals-only callers, and not past the gather deadline')
   assert.match(region, /if \(Date\.now\(\) >= deadlineAt\) return degradedLandingResult\(from, to\)/, 'a gather whose deadline is already spent issues nothing and degrades')
   assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated gather starts the city’s cooldown')
   assert.match(region, /if \(fillCoolingDown\(cooldownKey, Date\.now\(\)\) \|\| cityCoolingDown\(city\.name, Date\.now\(\)\)\) return degradedLandingResult\(from, to\)/, 'a cooling city’s gather serves the degraded result without walking')
