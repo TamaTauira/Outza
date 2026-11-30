@@ -263,6 +263,7 @@ async function loadAudits(
           latitude: true, longitude: true, ticketUrl: true, organiserUrl: true, sourceUrl: true, source: true, sources: true,
           organiserName: true, status: true, price: true, organiserEditedAt: true,
           promoterId: true, duplicateOfId: true,
+          fieldOverrides: { where: { active: true }, select: { id: true }, take: 1 },
           promotions: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 },
         },
       })
@@ -324,11 +325,11 @@ async function loadAudits(
 
 async function prepareCoords(
   auditId: string,
-  event: { id: string; title: string; venueName: string; venueAddress: string | null; suburb: string | null; city: string; latitude: number | null; longitude: number | null; promoterId: string | null; promotions: { id: string }[] },
+  event: { id: string; title: string; venueName: string; venueAddress: string | null; suburb: string | null; city: string; latitude: number | null; longitude: number | null; promoterId: string | null; promotions: { id: string }[]; organiserEditedAt: Date | null; fieldOverrides: { id: string }[] },
   budget: BudgetFns,
 ): Promise<Ruling> {
   const failures = await prisma.opsDecision.count({ where: { targetType: 'quality_audit', targetId: auditId, action: 'geocode-failed', undoneAt: null } })
-  const promoted = event.promoterId != null || event.promotions.length > 0
+  const promoted = event.promoterId != null || event.promotions.length > 0 || event.organiserEditedAt != null || event.fieldOverrides.length > 0
   if (promoted) {
     // Protected venues stay with a person; don't spend a geocode on them.
     return ruleMissingCoords({
@@ -449,7 +450,7 @@ function asIdentity(row: IdentityRow): IdentityEvent {
 async function prepareDuplicate(
   auditId: string,
   detail: string | null,
-  event: IdentityRow & { id: string; promoterId: string | null; organiserEditedAt: Date | null; promotions: { id: string }[] },
+  event: IdentityRow & { id: string; promoterId: string | null; organiserEditedAt: Date | null; promotions: { id: string }[]; fieldOverrides: { id: string }[] },
   thresholds: Awaited<ReturnType<typeof loadRuleConfig>>['thresholds'],
   budget: BudgetFns,
 ): Promise<Ruling> {
@@ -465,15 +466,23 @@ async function prepareDuplicate(
       title: true, venueName: true, city: true, date: true, time: true, source: true, organiserName: true,
       venueAddress: true, status: true, price: true, sourceUrl: true, ticketUrl: true, latitude: true, longitude: true,
       promoterId: true, organiserEditedAt: true, promotions: { where: { status: 'ACTIVE' }, select: { id: true }, take: 1 },
+      fieldOverrides: { where: { active: true }, select: { id: true }, take: 1 },
     },
   })
-  if (!primary) return ruleDuplicateReview({ score: null, primaryGone: true, thresholds })
+  if (!primary) {
+    // Even with the kept listing gone, a protected listing in the pair
+    // is never auto-dismissed: a person closes protected pairs.
+    const eventProtected =
+      event.promoterId != null || event.promotions.length > 0 || event.organiserEditedAt != null || event.fieldOverrides.length > 0
+    if (eventProtected) return ruleDuplicateReview({ score: null, det: null, protectedPair: true, thresholds })
+    return ruleDuplicateReview({ score: null, primaryGone: true, thresholds })
+  }
   // The deterministic matcher runs on every pair now: it is the fallback
   // when the model fails and the second opinion when it scores.
   const det = decideDuplicate(asIdentity(primary), asIdentity(event))
   const protectedPair =
-    primary.promoterId != null || primary.promotions.length > 0 || primary.organiserEditedAt != null ||
-    event.promoterId != null || event.promotions.length > 0 || event.organiserEditedAt != null
+    primary.promoterId != null || primary.promotions.length > 0 || primary.organiserEditedAt != null || primary.fieldOverrides.length > 0 ||
+    event.promoterId != null || event.promotions.length > 0 || event.organiserEditedAt != null || event.fieldOverrides.length > 0
   if (protectedPair) return ruleDuplicateReview({ score: null, det, protectedPair: true, thresholds })
   if (!budget.takeAi()) return { outcome: 'skip', reason: 'Model budget spent. Next run will try again.' }
   const when = (row: { date: Date; time: string | null }) => `${row.date.toISOString().slice(0, 16)} ${row.time ?? ''}`.trim()
