@@ -61,7 +61,9 @@ function InsightCard({ i }: { i: Insight }) {
   )
 }
 
-export function IntelTab({ events, onListEvent, onClaimEvent }: { events: Ev[]; onListEvent?: () => void; onClaimEvent?: () => void }) {
+type PendingClaim = { id: string; event: { title: string } }
+
+export function IntelTab({ events, pendingClaims = [], pendingClaimCount, onListEvent, onClaimEvent }: { events: Ev[]; pendingClaims?: PendingClaim[]; pendingClaimCount?: number; onListEvent?: () => void; onClaimEvent?: () => void }) {
   const [eventId, setEventId] = useState(events[0]?.id ?? '')
   const [data, setData] = useState<VenueIntel | null>(null)
   const [loading, setLoading] = useState(false)
@@ -89,6 +91,34 @@ export function IntelTab({ events, onListEvent, onClaimEvent }: { events: Ev[]; 
   }, [eventId, attempt])
 
   if (!events.length) {
+    // A promoter whose only activity is a claim still in the queue has
+    // done the thing the generic empty state asks for — claiming again is
+    // not their next step. Same card, same heading; the body names where
+    // things stand (the dashboard's own words for it are "Waiting for
+    // review") and keeps the approved closing line. Listing an event is
+    // still offered; claiming is not.
+    const pendingTotal = pendingClaimCount ?? pendingClaims.length
+    if (pendingTotal > 0) {
+      const named = pendingTotal === 1 && pendingClaims.length === 1 ? pendingClaims[0].event.title : null
+      return (
+        <div className={cn(card, 'text-center py-12')}>
+          <Brain className="w-8 h-8 text-primary mx-auto" />
+          <p className="font-semibold mt-3">No events, no intel (yet)</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            {named
+              ? <>Your claim for &ldquo;{named}&rdquo; is waiting for review. Once it&apos;s approved, we&apos;ll size up who lives near the venue, what else is on that night, and where the ad should go.</>
+              : pendingTotal === 1
+                ? <>Your claim is waiting for review. Once it&apos;s approved, we&apos;ll size up who lives near the venue, what else is on that night, and where the ad should go.</>
+                : <>Your claims are waiting for review. Once they&apos;re approved, we&apos;ll size up who lives near the venue, what else is on that night, and where the ad should go.</>}
+          </p>
+          {onListEvent && (
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button type="button" onClick={onListEvent} className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold">List an event</button>
+            </div>
+          )}
+        </div>
+      )
+    }
     return (
       <div className={cn(card, 'text-center py-12')}>
         <Brain className="w-8 h-8 text-primary mx-auto" />
