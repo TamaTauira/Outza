@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
@@ -10,6 +10,7 @@ import { Logo } from '@/components/logo'
 import { VerifyEmailBanner } from '@/components/verify-email-banner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { PROMOTER_NAV_EVENT } from '@/lib/promoter-nav'
+import { useBottomInsetPublisher } from '@/components/use-bottom-inset-publisher'
 import { cn } from '@/lib/utils'
 
 const PRIMARY = [
@@ -79,6 +80,8 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
   const { data: session } = useSession()
   const [search, setSearch] = useState('')
   const [more, setMore] = useState(false)
+  const tabbarRef = useRef<HTMLElement>(null)
+  useBottomInsetPublisher(tabbarRef)
   const accountName = session?.user?.name || ''
   const accountEmail = session?.user?.email || ''
   const signOutPromoter = () => { void signOutAndRedirect('/promoters') }
@@ -176,7 +179,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
           {children}
         </div>
       </div>
-      <nav className="vp-promoter-tabbar fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card text-foreground print:hidden lg:hidden" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="Promoter">
+      <nav ref={tabbarRef} className="vp-promoter-tabbar fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card text-foreground print:hidden lg:hidden" style={{ paddingBottom: 'var(--vp-safe-bottom)' }} aria-label="Promoter">
         <div className="grid grid-cols-5">
           {MOBILE.map((item) => (
             <Link
@@ -203,7 +206,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
         </div>
       </nav>
       <Sheet open={more} onOpenChange={setMore}>
-        <SheetContent side="bottom" className="border-border bg-card text-foreground">
+        <SheetContent side="bottom" className="border-border bg-card text-foreground" style={{ paddingBottom: 'calc(1.5rem + var(--vp-safe-bottom))' }}>
           <SheetHeader>
             <SheetTitle>More</SheetTitle>
             <SheetDescription>Everything else in your promoter tools.</SheetDescription>
