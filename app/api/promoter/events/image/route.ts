@@ -3,6 +3,7 @@ import { createHash } from 'crypto'
 import sharp from 'sharp'
 import { publicUrl, putObject, storagePath } from '@/lib/s3'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+import { takeEventImageUpload } from '@/lib/upload-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,12 +14,21 @@ const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/hei
  * POST multipart `image`: the promoter's own event photo or flyer. Same pipeline as the Local
  * listing upload (app/api/local/image): re-encoded to near-lossless WebP (max 2400px, EXIF/GPS
  * stripped) and stored publicly under event-images/<sha1>.webp. Returns { cloud_storage_path, url };
- * the form keeps the returned url as the event's image link.
+ * the form keeps the returned url as the event's image link. Uploads are rate-limited per account
+ * (lib/upload-rate-limit), and an upload no saved event ever references is reaped by the finalize
+ * sweep once it is a week old (lib/event-image-orphans).
  */
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const rate = await takeEventImageUpload(me.id)
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'You’ve uploaded a lot of images in a short stretch. Give it a bit, then try again.' },
+      { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
+    )
+  }
   try {
     const form = await req.formData().catch(() => null)
     const file = form?.get('image')
