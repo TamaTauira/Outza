@@ -34,7 +34,7 @@ export async function POST(req: Request) {
     const rate = await takeEventImageUpload(me.id)
     if (!rate.allowed) {
       return NextResponse.json(
-        { error: rate.retryAfterSec > 3600 ? 'You’ve hit the daily upload limit. Try again tomorrow.' : 'You’ve uploaded a lot of images in a short stretch. Give it a bit, then try again.' },
+        { error: rate.limitedBy === 'day' ? 'You’ve hit the daily upload limit. Try again tomorrow.' : 'You’ve uploaded a lot of images in a short stretch. Give it a bit, then try again.' },
         { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } },
       )
     }
