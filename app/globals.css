@@ -282,10 +282,13 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   padding-top: 0;
 }
 
-/* List time column. Hairline from the start dot to the finish ring.
-   Three fixed lines — start, the next-day label line (Option D; empty when
-   the finish is the same day), finish — so every finish shares one baseline
-   and the label sits above it, flush right, inside the column. */
+/* List time column. Gradient axis with a tick at each time (v15 M3,
+   desktop parity 2026-11-30 — the same design the mobile row shipped in
+   #460). Three fixed lines — start, an empty middle line, finish — so
+   every finish shares one baseline; the middle line is the retired
+   Option D label line's track, kept empty so the row's rhythm is
+   unchanged now that the "+1 DAY" label is gone and the cross-midnight
+   marker floats above the finish's am/pm instead (see .vp-time-plus). */
 .vp-time {
   --lh: 20px;
   --g: 4px;
@@ -300,10 +303,34 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   font-variant-numeric: tabular-nums;
 }
 .vp-time.is-one { grid-template-rows: var(--lh); }
-.vp-time-rail { grid-column: 1; grid-row: 1 / -1; position: relative; }
+.vp-time-axis { grid-column: 1; grid-row: 1 / -1; position: relative; }
+/* The axis geometry is ink-centre geometry, measured on the live desktop
+   row at 1440px (2026-11-30): in the 84x60 stack the start ink runs
+   t3-b19 (centre 11) and the finish ink t43-b59 (centre 51). The 2px
+   gradient line spans ink centre to ink centre (top 11, bottom 9) on the
+   centre the retired dot, ring and hairline all shared (x=5: left 4,
+   width 2); the 9x2 ticks sit centred on the same ink centres (start
+   top 10, finish bottom 8) and run from the line's left edge toward the
+   times, crossing the 10px axis column and stopping 3px short of the
+   text column. A start-only row wears a 16px stub centred on the start
+   ink (top 3, spanning exactly the ink's t3-b19). */
+.vp-time-axis-line {
+  position: absolute;
+  left: 4px;
+  top: 11px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(var(--vp-brand-orange), var(--vp-brand-pink));
+}
+.vp-time.is-one .vp-time-axis-line { top: 3px; bottom: auto; height: 16px; }
+.vp-time-axis-tick { position: absolute; left: 4px; width: 9px; height: 2px; border-radius: 2px; }
+.vp-time-axis-tick.is-start { top: 10px; background: var(--vp-brand-orange); }
+.vp-time-axis-tick.is-end { bottom: 8px; background: var(--vp-brand-pink); }
 .vp-time-start,
 .vp-time-end { grid-column: 2; display: block; height: var(--lh); line-height: var(--lh); white-space: nowrap; text-align: right; }
-.vp-time-note { grid-column: 2; display: block; height: var(--nlh); line-height: var(--nlh); white-space: nowrap; text-align: right; }
+.vp-time-start { grid-row: 1; }
+.vp-time-end { grid-row: 3; }
 .vp-time b { font-weight: 500; font-size: 13px; letter-spacing: -0.005em; }
 /* Two-digit hour column. 9: and 10: put the colon on the same x, on both lines and every row. */
 .vp-time-hm {
@@ -320,27 +347,29 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 .vp-time i { font-style: normal; margin-left: 0; font-size: 12px; color: hsl(var(--muted-foreground)); }
 .vp-time-start b { color: hsl(var(--foreground)); }
 .vp-time-end b { color: hsl(var(--muted-foreground)); }
-.vp-time-dot,
-.vp-time-ring { position: absolute; left: 1px; width: 8px; height: 8px; border-radius: 50%; }
-.vp-time-dot { top: calc(var(--lh) / 2 - 4px); background: var(--vp-brand-orange); box-shadow: 0 0 0 3px hsl(20 100% 60% / 0.16); }
-.vp-time-ring { top: calc(var(--lh) * 1.5 + var(--nlh) + var(--g) * 2 - 4px); border: 1.5px solid var(--vp-brand-pink); background: hsl(var(--card)); }
-.vp-time.is-one .vp-time-line,
-.vp-time.is-one .vp-time-ring { display: none; }
-.vp-time-line {
+/* The desktop stack's next-day marker (v15 P1, desktop parity
+   2026-11-30): the same tiny grey "+1" the mobile row floats above its
+   end am/pm — 9px bold in the approved #B9C1BD in both themes, centred
+   on the am/pm, taking no layout space. The vertical anchor is measured
+   geometry: on the desktop stack the am/pm's box top coincides with its
+   ink top (both at t44 in the 60px stack, measured at 1440px — unlike
+   the mobile span, whose box sits 2px above its ink), so ending the
+   marker's box 3px above the am/pm's box top puts the box 3px above the
+   ink, and the marker's own ink, which spills 1px past its box, lands
+   the approved 2px clear of the am/pm ink. The positioning context
+   rides on the opt-in class, exactly like the mobile float's. */
+.vp-time-end i.has-plus { position: relative; }
+.vp-time-plus {
   position: absolute;
-  left: 4.25px;
-  width: 1.5px;
-  border-radius: 1px;
-  top: calc(var(--lh) / 2 + 6px);
-  bottom: calc(var(--lh) / 2 + 6px);
-  background: linear-gradient(var(--vp-brand-orange), var(--vp-brand-pink));
-}
-.vp-time-nextday {
-  font-size: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 3px);
+  font-size: 9px;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: 0.09em;
-  color: var(--vp-brand-pink);
+  letter-spacing: 0;
+  color: #B9C1BD;
+  pointer-events: none;
 }
 .vp-time-day {
   grid-column: 2;
@@ -618,13 +647,6 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
      back inside (margin-left -5px, a 6px shift): still hanging off the
      am/pm, but within the card's edge. */
   .vp-board-card .vp-clock-note { margin-left: -5px; }
-  /* The next-day label's final glyph carries no trailing letter-spacing
-     (NextDayLabel in list-clock.tsx splits it out), so the label's ink
-     lands exactly on the clocks' right edge instead of sitting one
-     tracking step (0.09em) inside it. Used by .vp-time-nextday on the
-     wide stack. */
-  .vp-nextday-tail { letter-spacing: 0; }
-
   .vp-chip {
     display: inline-flex;
     align-items: center;
@@ -1211,6 +1233,36 @@ a[class*="w-9"] {
   background: hsl(var(--muted));
 }
 .vp-mrow-actions .vp-row-plan > button > span {
+  display: none;
+}
+
+/* The desktop row's Plan button (desktop parity, 2026-11-30) wears the
+   same icon-only form as its neighbours in the actions cell: the
+   Itinerary button's 28px-wide, 44px-tall box, no border, no label —
+   the EventActionButton stack dress stripped the same way the mobile
+   row strips it above. The wrapper takes the same z-20 its sibling
+   buttons wear, so the title link's row-covering ::after can never
+   paint over it, and its hover wash matches theirs. */
+.vp-drow-actions .vp-row-plan {
+  position: relative;
+  z-index: 20;
+}
+.vp-drow-actions .vp-row-plan > button {
+  width: 28px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+.vp-drow-actions .vp-row-plan > button:not([aria-pressed="true"]) {
+  color: hsl(var(--muted-foreground));
+}
+.vp-drow-actions .vp-row-plan > button:hover {
+  background: hsl(var(--background));
+}
+.vp-drow-actions .vp-row-plan > button > span {
   display: none;
 }
 

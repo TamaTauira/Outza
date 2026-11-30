@@ -89,8 +89,10 @@ for (const abs of walk(root)) {
       // Owner-approved exception (list row redesign v15, 2026-11-30): the
       // cross-midnight "+1" marker floated above the end time's am/pm is
       // drawn at 9px on purpose — a deliberate design token, not a
-      // readability regression.
-      if (rule.includes('.vp-clock-plus')) continue
+      // readability regression. The marker exists on both row forms:
+      // .vp-clock-plus on the mobile row, .vp-time-plus on the desktop
+      // stack (desktop parity, 2026-11-30).
+      if (rule.includes('.vp-clock-plus') || rule.includes('.vp-time-plus')) continue
       const size = rule.match(/font-size:\s*([0-9.]+)(px|rem)/)
       if (!size) continue
       const value = Number(size[1])

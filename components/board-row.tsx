@@ -10,7 +10,7 @@ import { eventPath } from '@/lib/seo'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcon, checkedAgo, formatPrice, latestIso } from '@/lib/board'
 import { listPriceLabel } from '@/lib/price'
-import { ListClock, NextDayLabel, listClockLabel, listPlaceLine } from '@/components/list-clock'
+import { ListClock, listClockLabel, listPlaceLine } from '@/components/list-clock'
 import { formatBoardRange, liveStatus, type BoardRange } from '@/lib/listing-window'
 import type { SavedEvent } from '@/lib/saved'
 import { cn } from '@/lib/utils'
@@ -36,7 +36,7 @@ const STATUS_CLASS: Record<Status['tone'], string> = {
   tbc: 'text-muted-foreground',
 }
 
-export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,250px)_8.5rem_6.5rem_6.5rem_5.5rem]'
+export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,250px)_8.5rem_6.5rem_6.5rem_7rem]'
 
 function timeLabel(when: BoardRange, end: string): string {
   if (!end) {
@@ -48,7 +48,7 @@ function timeLabel(when: BoardRange, end: string): string {
 }
 
 /** Hour in a fixed right-aligned cell so 9:00 and 10:30 share one colon. */
-function ClockFace({ hm, ampm }: { hm: string; ampm: string }) {
+function ClockFace({ hm, ampm, floatNote }: { hm: string; ampm: string; floatNote?: boolean }) {
   const parts = /^(\d{1,2}):(\d{2})$/.exec(hm)
   if (!parts) return <b>{hm}</b>
   return (
@@ -58,32 +58,32 @@ function ClockFace({ hm, ampm }: { hm: string; ampm: string }) {
         <span className="vp-time-colon">:</span>
         <span className="vp-time-min">{parts[2]}</span>
       </b>
-      {ampm ? <i>{ampm}</i> : null}
+      {ampm ? (
+        <i className={floatNote ? 'has-plus' : undefined}>
+          {ampm}
+          {floatNote ? <span className="vp-time-plus" aria-hidden>+1</span> : null}
+        </i>
+      ) : null}
     </>
   )
 }
 
-/** Gradient thread: filled start, hairline, hollow finish. Left aligned, no dash. */
+/** Gradient axis with a tick at each time (v15 M3, desktop parity 2026-11-30). */
 function TimeStack({ when }: { when: BoardRange }) {
   const end = when.endLine?.replace(/^–\s*/, '') ?? ''
   const [endHm, endAmpm = ''] = end ? end.split(' ') : ['', '']
   const hasEnd = !!endHm
   return (
     <div className={cn('vp-time', !hasEnd && 'is-one')} aria-label={timeLabel(when, end)}>
-      <span className="vp-time-rail" aria-hidden>
-        <span className="vp-time-dot" />
-        {hasEnd && <span className="vp-time-line" />}
-        {hasEnd && <span className="vp-time-ring" />}
+      <span className="vp-time-axis" aria-hidden>
+        <span className="vp-time-axis-line" />
+        <span className="vp-time-axis-tick is-start" />
+        {hasEnd && <span className="vp-time-axis-tick is-end" />}
       </span>
       <span className="vp-time-start"><ClockFace hm={when.hm} ampm={when.ampm} /></span>
       {hasEnd ? (
-        <span className="vp-time-note">
-          {when.endNote === '+1' ? <NextDayLabel className="vp-time-nextday" /> : null}
-        </span>
-      ) : null}
-      {hasEnd ? (
         <span className="vp-time-end">
-          <ClockFace hm={endHm} ampm={endAmpm} />
+          <ClockFace hm={endHm} ampm={endAmpm} floatNote={when.endNote === '+1'} />
         </span>
       ) : null}
       {when.endNote && when.endNote !== '+1' ? <span className="vp-time-day">{when.endNote}</span> : null}
@@ -275,9 +275,10 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active,
       </div>
 
       {/* Actions */}
-      <div className="hidden xl:flex items-center justify-end gap-1">
+      <div className="vp-drow-actions hidden xl:flex items-center justify-end gap-1">
         <SaveButton saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className={cn('relative z-20 rounded-md bg-transparent hover:bg-background', saved ? 'text-primary' : 'text-muted-foreground hover:text-foreground')} />
         <ItineraryButton lineup event={ev} className="hover:bg-background" />
+        <AddToPlanButton eventId={ev.id} city={ev.city} icon className="vp-row-plan" />
       </div>
     </div>
     </>
@@ -293,7 +294,7 @@ export function BoardHeadings() {
       <span>Type</span>
       <span>Price</span>
       <span>Status</span>
-      <span />
+      <span className="text-right">Quick Actions</span>
     </div>
   )
 }

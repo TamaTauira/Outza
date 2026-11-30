@@ -34,18 +34,20 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   // mobile row, and so is the v14 marker that sat before the end digits —
   // the row opts into the shared end clock's floatNote marker instead,
   // which floats the +1 above the am/pm, centred on it, so the end unit
-  // stays one tight string. The wide stack keeps its label line (pinned
-  // below).
+  // stays one tight string. The desktop stack wears the same floated
+  // marker now (desktop parity, pinned in the next test).
   assert.match(row, /<ListClock when=\{when\} part="end" floatNote \/>/)
   assert.ok(!row.includes('preNote'), 'the mobile row must not opt into the retired before-the-digits marker')
   assert.ok(!row.includes('vp-mrow-nextday'), 'the mobile row must not render the Option D label')
   assert.ok(!css.includes('.vp-mrow-nextday'), 'globals.css must not keep the .vp-mrow-nextday rule')
-  // The label text still lives in one shared component in the clock module,
-  // and the wide stack still renders it on its own label line.
-  assert.match(clock, /export function NextDayLabel/)
-  assert.match(clock, /\+1 DAY/)
-  assert.match(row, /vp-time-note/)
-  assert.match(row, /<NextDayLabel className="vp-time-nextday" \/>/)
+  // The label component is retired entirely: no surface renders the
+  // "+1 DAY" label any more (desktop parity removed the wide stack's
+  // label line too), so the shared clock module no longer carries it.
+  assert.ok(!clock.includes('NextDayLabel'), 'list-clock must not keep the retired NextDayLabel')
+  assert.ok(!row.includes('NextDayLabel'), 'board-row must not render the retired label')
+  assert.ok(!row.includes('vp-time-note'), 'board-row must not render the retired label line')
+  assert.ok(!css.includes('.vp-time-note'), 'globals.css must not keep the retired label line rule')
+  assert.ok(!css.includes('.vp-time-nextday'), 'globals.css must not keep the retired label rule')
   // The list rows themselves never wear the card superscript: board-row
   // renders no sup of its own and does not opt into the one the shared end
   // clock still carries for board cards (pinned separately below), and the
@@ -53,13 +55,12 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   assert.ok(!row.includes('<sup'), 'board-row must not render a superscript marker')
   assert.ok(!row.includes('supNote'), 'board-row must not opt into the card superscript')
   assert.ok(!css.includes('.vp-time-next {'), 'globals.css must not keep the .vp-time-next rule')
-  // The desktop time column is three fixed lines — start, label, finish —
-  // so finishes share one baseline whether or not the label is showing,
-  // and the finish ring tracks the finish line past the label line.
+  // The desktop time column is still three fixed lines — start, the (now
+  // always empty) middle line, finish — so finishes share one baseline
+  // exactly as they did when the label line carried the marker.
   assert.match(css, /\.vp-time\s*\{[^}]*grid-template-rows:\s*var\(--lh\) var\(--nlh\) var\(--lh\)/)
-  assert.match(css, /\.vp-time-note\s*\{[^}]*text-align:\s*right/)
-  assert.match(css, /\.vp-time-nextday\s*\{[^}]*color:\s*var\(--vp-brand-pink\)/)
-  assert.match(css, /\.vp-time-ring\s*\{[^}]*top:\s*calc\(var\(--lh\) \* 1\.5 \+ var\(--nlh\)/)
+  assert.match(css, /\.vp-time-start\s*\{[^}]*grid-row:\s*1/)
+  assert.match(css, /\.vp-time-end\s*\{[^}]*grid-row:\s*3/)
   // The marker's dress (P1, owner pick 2026-11-30): 9px bold in the
   // approved muted grey #B9C1BD, held in both themes, floated absolutely
   // over the am/pm (the 9px size is the owner-approved exception to the
@@ -138,6 +139,78 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   assert.match(css, /\.vp-mrow-venue\s*\{[^}]*grid-column:\s*3;/)
   assert.match(css, /\.vp-mrow-meta\s*\{[^}]*grid-column:\s*3;/)
   assert.match(css, /\.vp-mrow-actions\s*\{[^}]*grid-column:\s*5;/)
+})
+
+test('the desktop stack carries the same M3 axis and P1 floated +1 (desktop parity)', () => {
+  // Desktop parity (owner directive, 2026-11-30): a key visual design
+  // change lands on both form factors. The wide stack's dot, hairline
+  // and ring are retired for the same gradient axis and ticks the mobile
+  // row wears, and its cross-midnight marker is the same floated P1 +1 —
+  // the "+1 DAY" label line is gone (its track stays, empty, so finish
+  // baselines do not move).
+  assert.match(row, /vp-time-axis/)
+  assert.match(row, /vp-time-axis-line/)
+  assert.match(row, /vp-time-axis-tick is-start/)
+  assert.match(row, /vp-time-axis-tick is-end/)
+  assert.ok(!row.includes('vp-time-rail'), 'board-row must not render the retired stack rail')
+  assert.ok(!row.includes('vp-time-dot'), 'board-row must not render the retired stack dot')
+  assert.ok(!row.includes('vp-time-ring'), 'board-row must not render the retired stack ring')
+  assert.ok(!css.includes('.vp-time-rail'), 'globals.css must not keep the retired stack rail rule')
+  assert.ok(!css.includes('.vp-time-dot'), 'globals.css must not keep the retired stack dot rule')
+  assert.ok(!css.includes('.vp-time-ring'), 'globals.css must not keep the retired stack ring rule')
+  assert.ok(!css.includes('.vp-time-line'), 'globals.css must not keep the retired stack hairline rule')
+  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*background:\s*linear-gradient\(var\(--vp-brand-orange\), var\(--vp-brand-pink\)\)/)
+  assert.match(css, /\.vp-time-axis-tick\.is-start\s*\{[^}]*background:\s*var\(--vp-brand-orange\)/)
+  assert.match(css, /\.vp-time-axis-tick\.is-end\s*\{[^}]*background:\s*var\(--vp-brand-pink\)/)
+  // The axis geometry itself: ink-centre offsets measured on the live
+  // desktop row at 1440px (start ink centre 11, finish ink centre 51 in
+  // the 60px stack — see the axis comment in globals.css).
+  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*left:\s*4px/)
+  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*top:\s*11px/)
+  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*bottom:\s*9px/)
+  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*width:\s*2px/)
+  assert.match(css, /\.vp-time-axis-tick\s*\{[^}]*width:\s*9px/)
+  assert.match(css, /\.vp-time-axis-tick\s*\{[^}]*height:\s*2px/)
+  assert.match(css, /\.vp-time-axis-tick\.is-start\s*\{[^}]*top:\s*10px/)
+  assert.match(css, /\.vp-time-axis-tick\.is-end\s*\{[^}]*bottom:\s*8px/)
+  assert.match(css, /\.vp-time\.is-one \.vp-time-axis-line\s*\{[^}]*top:\s*3px/)
+  assert.match(css, /\.vp-time\.is-one \.vp-time-axis-line\s*\{[^}]*height:\s*16px/)
+  // The floated +1: the end clock face opts in exactly when the range
+  // crosses midnight, and the marker wears the P1 dress — 9px bold in
+  // #B9C1BD (the owner-approved exception to the design check's 12px
+  // floor), centred on the am/pm, its box 3px above the am/pm's box top
+  // (the desktop anchor chain in globals.css: that box top coincides
+  // with the ink top, so the marker's ink lands 2px clear).
+  assert.match(row, /floatNote=\{when\.endNote === '\+1'\}/)
+  assert.match(row, /className="vp-time-plus"/)
+  assert.match(css, /\.vp-time-end i\.has-plus\s*\{[^}]*position:\s*relative/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*position:\s*absolute/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*left:\s*50%/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*transform:\s*translateX\(-50%\)/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*bottom:\s*calc\(100% \+ 3px\)/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*font-size:\s*9px/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*font-weight:\s*700/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*color:\s*#B9C1BD/)
+  assert.match(css, /\.vp-time-plus\s*\{[^}]*line-height:\s*1/)
+  // The spoken label still names the next day (pinned in the mobile test).
+})
+
+test('the desktop row carries the Plan button and the Quick Actions heading', () => {
+  // Desktop parity (owner directive, 2026-11-30): the desktop actions
+  // cell gains the same AddToPlanButton the mobile row carries — the
+  // shared component with the same props, no forked logic — dressed
+  // icon-only at the Itinerary button's box (28px wide, 44px tall), and
+  // the actions column widens from 5.5rem to 7rem to hold all three
+  // controls. The column's heading reads "Quick Actions" (owner pick,
+  // 2026-11-30), right-aligned over the right-aligned controls.
+  const planButtons = row.match(/<AddToPlanButton eventId=\{ev\.id\} city=\{ev\.city\} icon className="vp-row-plan" \/>/g) ?? []
+  assert.equal(planButtons.length, 2, 'mobile and desktop rows each render the shared Plan button')
+  assert.match(row, /vp-drow-actions/)
+  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*width:\s*28px/)
+  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*height:\s*44px/)
+  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button > span\s*\{[^}]*display:\s*none/)
+  assert.match(row, /6\.5rem_7rem/)
+  assert.match(row, /<span className="text-right">Quick Actions<\/span>/)
 })
 
 test('a finish is spoken with to, and the place line stays one field', () => {
