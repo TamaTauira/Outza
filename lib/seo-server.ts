@@ -508,13 +508,13 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
       try {
         const rereadStartedAt = Date.now()
         const full = await withStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
-        gatherRereadMs = Date.now() - rereadStartedAt
         const byId = new Map(full.map((r) => [r.id, r]))
         events = slice.map((e) => {
           const f = byId.get(e.id)
           if (!f) return nulled(e)
           return { ...presentListing(f), availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent
         })
+        gatherRereadMs = Date.now() - rereadStartedAt
       } catch (err) {
         if (!isDbSaturation(err)) throw err
         // Saturation is a database condition, not a read condition:
