@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { absRegionChunks, absSeifaChunks, chunkProgressMessage, isOpenImport, mapChunkRows, newCursor, type AbsChunk } from './abs-plan'
 import { runChunkPlan } from './chunk-run'
 import { BudgetStop, fetchBudgetMs } from './budget'
-import { BUDGET_HEADROOM_MS, FUNCTION_LIMIT_MS, IMPORT_BUDGET_MS, IMPORT_RESUME_STEPS, STALE_RUNNING_MS, isStaleRunning, resumeStep, shouldResumeImport, sourceIsDue, sourceRunRank } from './schedule'
+import { BUDGET_HEADROOM_MS, FUNCTION_LIMIT_MS, IMPORT_BUDGET_MS, IMPORT_RESUME_STEPS, STALE_RUNNING_MS, isStaleJob, isStaleRunning, resumeStep, shouldResumeImport, sourceIsDue, sourceRunRank } from './schedule'
 import { SEIFA_PREFERENCE, loadSeifaIndexes, seifaCandidates, seifaRowsToIndexes } from './seifa'
 import { INTEL_SOURCES } from './sources'
 import type { ObsRow } from './rows'
@@ -24,6 +24,17 @@ test('running longer than 20 minutes is stale and due even on a weekly schedule'
   }
   assert.equal(sourceIsDue(weekly, 24 * 7, now), true)
   assert.equal(sourceIsDue({ ...weekly, status: 'running', lastCheckedAt: fresh }, 24 * 7, now), false)
+})
+
+test('a job row is a zombie only once it is older than the stale window', () => {
+  const now = Date.parse('2026-11-30T16:22:00Z')
+  // A live invocation is bounded by the 300s function limit, so anything inside
+  // the stale window could still be running and must be left alone.
+  assert.equal(isStaleJob(new Date(now - FUNCTION_LIMIT_MS), now), false)
+  assert.equal(isStaleJob(new Date(now - STALE_RUNNING_MS + 1), now), false)
+  assert.equal(isStaleJob(new Date(now - STALE_RUNNING_MS), now), true)
+  // The 28 Nov footfall casualty: started 2026-11-28 16:22:47 UTC, still `running` a day later.
+  assert.equal(isStaleJob(at('2026-11-28T16:22:47Z'), now), true)
 })
 
 test('partial imports and retryNow skip the weekly wait', () => {

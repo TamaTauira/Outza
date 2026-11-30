@@ -3,6 +3,8 @@ import { completeJson, llmConfigured } from '@/lib/llm'
 import { prisma } from '@/lib/prisma'
 import { siteUrl } from '@/lib/site-url'
 import { mapChunkRows, type AbsChunk } from './abs-plan'
+import { BudgetStop, intelDeadline } from './budget'
+import { MIN_CHUNK_MS } from './schedule'
 import { fetchRetry, fetchText, htmlToText, normStation, parseCsv, parseDnswHeadline, sha } from './util'
 import type { ObsRow } from './store'
 
@@ -77,9 +79,17 @@ export async function tfnsw(): Promise<ConnectorResult> {
     .filter((s) => s.name && isFinite(s.lat) && isFinite(s.lng) && inNsw(s.lat, s.lng))
   if (stops.length < 100) throw new Error(`TfNSW locations returned too few NSW stops (${stops.length})`)
   const extra = async () => {
+    // ~1,500 sequential upserts: stop at the import deadline instead of consuming the
+    // invocation. Upserts are idempotent, so the next run safely redoes the whole loop.
+    let n = 0
     for (const s of stops) {
+      if (n % 100 === 0) {
+        const d = intelDeadline()
+        if (d != null && d - Date.now() < MIN_CHUNK_MS) throw new BudgetStop()
+      }
       const data = { ...s, normName: normStation(s.name) }
       await prisma.intelTransportStop.upsert({ where: { tsn: s.tsn }, create: data, update: data })
+      n++
     }
     return stops.length
   }

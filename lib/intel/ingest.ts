@@ -12,8 +12,8 @@ import { writeDataset } from './store'
 import { googleConfigured, syncAllConnections } from './google'
 import { sha } from './util'
 import {
-  asConfig, compareSourceRun, IMPORT_BUDGET_MS, isStaleRunning, NATIONAL_COVERAGE, NATIONAL_SOURCES,
-  sourceIsDue, STALE_RUNNING_ERROR, STALE_RUNNING_MS,
+  asConfig, compareSourceRun, IMPORT_BUDGET_MS, isStaleJob, isStaleRunning, NATIONAL_COVERAGE, NATIONAL_SOURCES,
+  sourceIsDue, STALE_JOB_ERROR, STALE_RUNNING_ERROR, STALE_RUNNING_MS,
 } from './schedule'
 
 const RUNNERS: Record<Exclude<SourceKey, 'google_bp' | 'abs_region' | 'abs_seifa' | 'tra' | 'footfall'>, (cfg: Record<string, string> | null) => Promise<ConnectorResult>> = {
@@ -26,6 +26,33 @@ const jsonConfig = (value: Record<string, unknown>) => value as Prisma.InputJson
 export async function ensureSources() {
   for (const key of Object.keys(INTEL_SOURCES)) await prisma.intelSource.upsert({ where: { key }, create: { key }, update: {} })
   await recoverStaleRunningSources()
+  // Cosmetic cleanup must never be able to fail the run it rides along with.
+  await closeOutZombieJobs().catch((e) => console.log(`[intel] zombie job close-out failed: ${e instanceof Error ? e.message : e}`))
+}
+
+/**
+ * A killed invocation leaves its job row `running` forever. Close out any job older than the
+ * stale window: a live invocation is bounded by the 300s function limit, so it can never be that old.
+ * The update re-checks `status: 'running'` so a row that finished in the meantime is never overwritten.
+ */
+export async function closeOutZombieJobs(now = Date.now()) {
+  const cutoff = new Date(now - STALE_RUNNING_MS)
+  const stale = await prisma.intelIngestJob.findMany({
+    where: { status: 'running', startedAt: { lt: cutoff } },
+    select: { id: true, startedAt: true },
+    orderBy: { startedAt: 'asc' },
+    take: 50,
+  })
+  let closed = 0
+  for (const j of stale) {
+    if (!isStaleJob(j.startedAt, now)) continue
+    const updated = await prisma.intelIngestJob.updateMany({
+      where: { id: j.id, status: 'running' },
+      data: { status: 'failed', endedAt: new Date(now), message: STALE_JOB_ERROR },
+    })
+    closed += updated.count
+  }
+  if (closed) console.log(`[intel] closed out ${closed} job row(s) left running by killed invocations`)
 }
 
 /** A killed invocation stays `running` until something notices. Mark it failed so cron and admin can retry. */
@@ -88,7 +115,7 @@ async function runSourceAt(key: SourceKey, trigger: 'schedule' | 'admin' | 'cron
       if (key === 'abs_region' || key === 'abs_seifa') return await runAbs(key, before?.config, resume, deadline, job.id, before?.latestPeriod ?? null)
       if (key === 'tra' || key === 'footfall') return await runCrowd(key, before?.config, resume, deadline, job.id, before?.latestPeriod ?? null)
       const result = await RUNNERS[key]((before?.config as Record<string, string> | null) ?? null)
-      return await finishConnector(key, job.id, before?.config, result)
+      return await finishConnector(key, job.id, before?.config, result, deadline)
     } catch (e) {
       if (isBudgetStop(e)) return await markBudgetPartial(key, job.id)
       const msg = e instanceof Error ? e.message : String(e)
@@ -109,6 +136,10 @@ async function markBudgetPartial(key: SourceKey, jobId: string) {
   const message = 'Import paused at the time budget. The next run continues. The last good dataset is still being served.'
   await prisma.intelSource.update({ where: { key }, data: { status: 'partial', lastError: message, config: jsonConfig(cfg) } })
   await prisma.intelIngestJob.update({ where: { id: jobId }, data: { status: 'partial', endedAt: new Date(), message } })
+  // A budget stop can land after a dataset pointer already moved (a later dataset in
+  // finishConnector's loop, or tfnsw's extra()), so drop derived cache rows like the
+  // chunked partial path does instead of serving them against the new version.
+  await prisma.intelCache.deleteMany({})
   console.log(`[intel] ${key} paused at the time budget`)
   return { status: 'partial' as const, message }
 }
@@ -172,11 +203,11 @@ async function runGoogle(key: 'google_bp', jobId: string) {
   return { status, message }
 }
 
-async function finishConnector(key: Exclude<SourceKey, 'google_bp' | 'abs_region' | 'abs_seifa' | 'tra' | 'footfall'>, jobId: string, config: unknown, result: ConnectorResult) {
+async function finishConnector(key: Exclude<SourceKey, 'google_bp' | 'abs_region' | 'abs_seifa' | 'tra' | 'footfall'>, jobId: string, config: unknown, result: ConnectorResult, deadline: number) {
   let changed = false, rows = 0, latest: string | null = null
   const versions: string[] = []
   for (const d of result.datasets) {
-    const w = await writeDataset(key, d.dataset, d.rows)
+    const w = await writeDataset(key, d.dataset, d.rows, deadline)
     changed ||= w.changed; rows += w.rows; versions.push(w.version)
     if (w.latestPeriod && (!latest || w.latestPeriod > latest)) latest = w.latestPeriod
   }
