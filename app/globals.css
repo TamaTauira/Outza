@@ -962,7 +962,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
    otherwise lay one side's mirrored content over another side's band.
    The bound used to come for free from one engine's filter-region
    clipping, which WebKit does not share; it is stated explicitly now. */
-.vp-melt-img { clip-path: inset(-3px); }
+.vp-melt-img { -webkit-clip-path: inset(-3px); clip-path: inset(-3px); }
 /* The soft copies mask out with distance from the seam. In the wide
    regime a third stop caps their reach well inside the band, so the
    lightly blurred mirror never spans a hero band; at card geometry
