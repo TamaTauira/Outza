@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { navShouldHide, roamBottomChrome, shouldPopSaved, wantsBottomNav } from './bottom-nav'
+import { navShouldHide, obscuredBottomInset, roamBottomChrome, shouldPopSaved, wantsBottomNav } from './bottom-nav'
 
 const phone = { pointerCoarse: true, horizontalSegments: 1 }
 const tablet = { pointerCoarse: true, horizontalSegments: 1 }
@@ -55,6 +55,17 @@ test('the saved badge pops only when a live count grows', () => {
   assert.equal(shouldPopSaved(2, 1, true), false)
   assert.equal(shouldPopSaved(0, 1, true), true)
   assert.equal(shouldPopSaved(4, 5, true), true)
+})
+
+test('browser chrome over the viewport bottom becomes a bar inset, keyboards do not', () => {
+  const base = { innerHeight: 844, vvOffsetTop: 0, fieldFocused: false }
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 844 }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 782 }), 62)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 800, vvOffsetTop: 20 }), 24)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 900 }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: null }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 500, fieldFocused: true }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 400 }), 160)
 })
 
 test('mascot chrome clears the bar and stays put on desktop', () => {

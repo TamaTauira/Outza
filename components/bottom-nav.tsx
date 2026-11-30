@@ -10,7 +10,7 @@ import { useSession } from 'next-auth/react'
 import { AskSheet } from '@/components/ask-sheet'
 import { DecorativeGlow } from '@/components/decorative-glow'
 import { MenuSheet } from '@/components/menu-sheet'
-import { navShouldHide, shouldPopSaved } from '@/lib/bottom-nav'
+import { navShouldHide, obscuredBottomInset, shouldPopSaved } from '@/lib/bottom-nav'
 import type { SearchHints } from '@/lib/search-hints'
 import { navItem } from '@/lib/nav'
 import './bottom-nav.css'
@@ -164,6 +164,43 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
       document.documentElement.classList.remove('vp-nav-away')
     }
   }, [askOpen, menuOpen])
+
+  // Chrome on iOS paints its expanded bottom toolbar over the page instead
+  // of shrinking the viewport, which buried the bar's label row at rest.
+  // Measure the covered strip and hand it to the CSS as --vp-bottom-inset so
+  // the bar pads itself clear of the toolbar. Safari resizes the viewport
+  // rather than covering it, so the inset stays 0 there.
+  useEffect(() => {
+    const root = document.documentElement
+    let last = -1
+    const sync = () => {
+      const vv = window.visualViewport
+      const next = obscuredBottomInset({
+        innerHeight: window.innerHeight,
+        vvHeight: vv ? vv.height : null,
+        vvOffsetTop: vv ? vv.offsetTop : 0,
+        fieldFocused: fieldFocused(),
+      })
+      if (next === last) return
+      last = next
+      root.style.setProperty('--vp-bottom-inset', `${next}px`)
+    }
+    sync()
+    const vv = window.visualViewport
+    vv?.addEventListener('resize', sync)
+    vv?.addEventListener('scroll', sync)
+    window.addEventListener('resize', sync)
+    document.addEventListener('focusin', sync)
+    document.addEventListener('focusout', sync)
+    return () => {
+      vv?.removeEventListener('resize', sync)
+      vv?.removeEventListener('scroll', sync)
+      window.removeEventListener('resize', sync)
+      document.removeEventListener('focusin', sync)
+      document.removeEventListener('focusout', sync)
+      root.style.removeProperty('--vp-bottom-inset')
+    }
+  }, [])
 
   const openAsk = () => {
     setAskCity(pageCity())

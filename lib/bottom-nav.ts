@@ -43,6 +43,30 @@ export function shouldPopSaved(prev: number | null, next: number, ready: boolean
   return next > prev
 }
 
+/**
+ * Pixels at the bottom of the layout viewport that the browser's own chrome
+ * paints over, leaving a fixed bottom bar's lowest rows unreachable. Chrome
+ * on iOS expands its bottom toolbar across the page instead of shrinking the
+ * viewport the way Safari does, and the bar's label row sat behind it: the
+ * labels showed while scrolling (toolbar collapsed) and vanished at rest.
+ * The visual viewport is the part of the layout viewport actually shown, so
+ * whatever it does not cover at the bottom is covered by chrome. A focused
+ * field means the software keyboard is the overlay in play, which the bar's
+ * locked state already handles; a keyboard-sized gap is capped out anyway.
+ */
+export function obscuredBottomInset(input: {
+  innerHeight: number
+  vvHeight: number | null
+  vvOffsetTop: number
+  fieldFocused: boolean
+}): number {
+  if (input.fieldFocused) return 0
+  if (input.vvHeight == null) return 0
+  const raw = input.innerHeight - input.vvHeight - input.vvOffsetTop
+  if (!Number.isFinite(raw) || raw <= 0) return 0
+  return Math.min(Math.round(raw), 160)
+}
+
 export function wantsBottomNav(input: BottomNavInput): boolean {
   if (input.horizontalSegments >= 2) return true
   return input.width <= BOTTOM_NAV_MAX_WIDTH
