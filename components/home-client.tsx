@@ -480,7 +480,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     { key: 'today', label: 'Today', detail: shortDate(today) },
     { key: 'tonight', label: 'Tonight', detail: 'From 5pm' },
     { key: 'tomorrow', label: 'Tomorrow', detail: shortDate(addDays(today, 1)) },
-    { key: 'weekend', label: 'This weekend', detail: weekend ? `${shortDate(weekend.from)} – ${shortDate(weekend.to)}` : 'Fri – Sun' },
+    { key: 'weekend', label: 'Weekend', detail: weekend ? `${shortDate(weekend.from)} – ${shortDate(weekend.to)}` : 'Fri – Sun' },
     { key: 'next', label: 'Next week', detail: nextWeek ? `${shortDate(nextWeek.from)} – ${shortDate(nextWeek.to)}` : 'Next week' },
   ] : [];
   return (
@@ -587,7 +587,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 dates={[
                   { key: 'today', label: 'Today', pressed: planKey === 'today', onClick: () => applyPlan('today') },
                   { key: 'tonight', label: 'Tonight', pressed: planKey === 'tonight', onClick: () => applyPlan('tonight') },
-                  { key: 'weekend', label: 'This weekend', pressed: planKey === 'weekend', onClick: () => applyPlan('weekend') },
+                  { key: 'weekend', label: 'Weekend', pressed: planKey === 'weekend', onClick: () => applyPlan('weekend') },
                 ]}
                 picker={(
                   <Popover modal open={calOpen} onOpenChange={(open) => {
