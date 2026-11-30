@@ -8,7 +8,7 @@ import { MAP_ATTRIBUTION } from '@/lib/map-style'
 export function MapCredit({ className = '' }: { className?: string }) {
   return (
     <p
-      className={`vp-map-credit text-[11px] leading-snug text-muted-foreground [&_a]:underline ${className}`}
+      className={`vp-map-credit text-xs leading-snug text-muted-foreground [&_a]:underline ${className}`}
       dangerouslySetInnerHTML={{ __html: MAP_ATTRIBUTION }}
     />
   )
