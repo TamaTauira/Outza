@@ -25,7 +25,7 @@ export const maxDuration = 300
  * 28 Nov 2026 every run died at the platform cap with nothing written, and
  * only the watchdog's lateness alert told anyone.
  */
-const RUN_BUDGET_MS = 45_000
+const RUN_BUDGET_MS = 60_000
 const SESSION_TIMEOUT_MS = 10_000
 const QUERY_TIMEOUT_MS = 15_000
 const REPORT_TIMEOUT_MS = 15_000

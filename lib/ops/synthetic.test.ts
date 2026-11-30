@@ -37,6 +37,7 @@ test('a target that never answers becomes a failed check, not a hung run', async
     fetchImpl: (() => new Promise<Response>(() => {})) as typeof fetch,
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
+    guideTimeoutMs: 50,
   })
   const elapsed = Date.now() - started
   assert.equal(checks.length, 5)
@@ -52,6 +53,7 @@ test('a rejecting fetch is a failed check with the error as its detail', async (
     fetchImpl: (async () => { throw new Error('connection reset') }) as typeof fetch,
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
+    guideTimeoutMs: 50,
   })
   assert.ok(checks.every((check) => !check.ok && check.detail === 'connection reset'), JSON.stringify(checks))
 })
@@ -71,6 +73,7 @@ test('each probe fetch receives a timeout signal that actually aborts', async ()
     }) as typeof fetch,
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
+    guideTimeoutMs: 50,
   })
   assert.ok(checks.every((check) => !check.ok), JSON.stringify(checks))
   // The abort rejection is normalised to the same detail the deadline race gives.
@@ -94,6 +97,7 @@ test('a response whose body never arrives still times out', async () => {
     fetchImpl: (async () => hangingBody) as typeof fetch,
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
+    guideTimeoutMs: 50,
   })
   assert.ok(checks.every((check) => !check.ok && check.detail === 'timed out after 50ms'), JSON.stringify(checks))
 })
@@ -106,11 +110,29 @@ test('the Ask probe runs on its own, longer timeout', async () => {
     fetchImpl: (() => new Promise<Response>(() => {})) as typeof fetch,
     probeTimeoutMs: 40,
     askTimeoutMs: 400,
+    guideTimeoutMs: 40,
   })
   const elapsed = Date.now() - started
   const ask = checks.find((check) => check.name === 'ask')
   assert.equal(ask?.detail, 'timed out after 400ms')
   assert.ok(checks.filter((check) => check.name !== 'ask').every((check) => check.detail === 'timed out after 40ms'), JSON.stringify(checks))
+  assert.ok(elapsed >= 350 && elapsed < 2_000, `run took ${elapsed}ms`)
+})
+
+test('the Sydney guide probe runs on its own, longer timeout', async () => {
+  const started = Date.now()
+  const checks = await runSyntheticChecks({
+    origin: 'https://example.test',
+    eventPath: null,
+    fetchImpl: (() => new Promise<Response>(() => {})) as typeof fetch,
+    probeTimeoutMs: 40,
+    askTimeoutMs: 40,
+    guideTimeoutMs: 400,
+  })
+  const elapsed = Date.now() - started
+  const sydney = checks.find((check) => check.name === 'sydney')
+  assert.equal(sydney?.detail, 'timed out after 400ms')
+  assert.ok(checks.filter((check) => check.name !== 'sydney').every((check) => check.detail === 'timed out after 40ms'), JSON.stringify(checks))
   assert.ok(elapsed >= 350 && elapsed < 2_000, `run took ${elapsed}ms`)
 })
 
@@ -124,6 +146,7 @@ test('one stuck target does not block the other checks', async () => {
     }) as typeof fetch,
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
+    guideTimeoutMs: 50,
   })
   const sydney = checks.find((check) => check.name === 'sydney')
   assert.equal(sydney?.ok, false)
