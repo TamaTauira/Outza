@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { createS3Client, getBucketConfig } from '@/lib/aws-config'
 
@@ -56,4 +56,33 @@ export async function getFileUrl(cloud_storage_path: string, contentType: string
 
 export async function deleteFile(cloud_storage_path: string): Promise<void> {
   await s3().send(new DeleteObjectCommand({ Bucket: getBucketConfig().bucketName, Key: cloud_storage_path }))
+}
+
+export type ListedObject = { key: string; lastModified: Date }
+
+/**
+ * Every object under a prefix, paged. With `delimiter: '/'`, only keys
+ * directly under the prefix come back as objects — deeper keys collapse
+ * into common prefixes and are not returned — which is what a caller
+ * sweeping top-level files (the upload orphan pass) wants: its page cap
+ * then counts its own files, not a folder tree's. `complete` is false
+ * when the listing stopped early (page cap reached while still
+ * truncated): callers that act on absence — like the orphan sweep —
+ * must treat an incomplete listing as no listing at all.
+ */
+export async function listObjects(prefix: string, opts: { maxPages?: number; delimiter?: string } = {}): Promise<{ objects: ListedObject[]; complete: boolean }> {
+  const { bucketName } = getBucketConfig()
+  const maxPages = opts.maxPages ?? 20
+  const objects: ListedObject[] = []
+  let token: string | undefined
+  for (let page = 0; page < maxPages; page++) {
+    const res = await s3().send(new ListObjectsV2Command({ Bucket: bucketName, Prefix: prefix, ContinuationToken: token, Delimiter: opts.delimiter }))
+    for (const o of res.Contents ?? []) {
+      if (o.Key) objects.push({ key: o.Key, lastModified: o.LastModified ?? new Date() })
+    }
+    if (!res.IsTruncated) return { objects, complete: true }
+    token = res.NextContinuationToken
+    if (!token) return { objects, complete: false }
+  }
+  return { objects, complete: false }
 }

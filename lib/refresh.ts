@@ -2,6 +2,7 @@ import { prisma, runWithJobPrisma } from '@/lib/prisma'
 import { writeHeartbeat } from '@/lib/job-watermark'
 import { runRetirementPass, RETIREMENT_PASS_BUDGET_MS } from '@/lib/retirement'
 import { runLinkHealthPass, LINK_HEALTH_BUDGET_MS } from '@/lib/link-health'
+import { runEventImageOrphanPass, EVENT_IMAGE_ORPHAN_BUDGET_MS } from '@/lib/event-image-orphans'
 import { fetchTicketmasterEvents } from '@/lib/ticketmaster'
 import { fetchEventbriteEvents } from '@/lib/sources/eventbrite'
 import { fetchFrontierEvents, fetchCityOfSydneyEvents, fetchHumanitixEvents } from '@/lib/sources/promoters'
@@ -646,6 +647,15 @@ async function finalizeCycle(): Promise<RefreshResult> {
   console.log('[refresh] link health pass finished')
   if (linkHealth.error) postErrors.push(`Link health pass: ${linkHealth.error.message}`)
   else if (linkHealth.timedOut) postErrors.push('Link health pass: time budget reached')
+  // Orphaned promoter image uploads are reaped here for the same reasons:
+  // the pass only judges stored objects against live references (the
+  // source chunks have already settled those rows by now), its own budget
+  // keeps it inside the invocation, and a failure never fails the cycle.
+  console.log('[refresh] event image orphan pass started')
+  const orphans = await runWithSourceBudget('Event image orphan pass', EVENT_IMAGE_ORPHAN_BUDGET_MS, () => runEventImageOrphanPass())
+  console.log('[refresh] event image orphan pass finished')
+  if (orphans.error) postErrors.push(`Event image orphan pass: ${orphans.error.message}`)
+  else if (orphans.timedOut) postErrors.push('Event image orphan pass: time budget reached')
   if (postErrors.length) {
     console.log('[refresh] cycle log update started')
     await prisma.refreshLog.update({
