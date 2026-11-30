@@ -8,6 +8,7 @@ import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { EVENT_PIN_ANCHOR, EVENT_PIN_SIZE, eventPinHtml, MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
 import { loadLeaflet } from '@/lib/load-leaflet'
+import { MapCredit } from '@/components/map-credit'
 import { cn } from '@/lib/utils'
 import 'leaflet/dist/leaflet.css'
 
@@ -69,6 +70,7 @@ export function LocalNeighbourhoodMap({ pins, city, hotKey, focusKey, onHot, onF
   const onFocusRef = useRef(onFocus)
   const cityRef = useRef(city)
   const focusSeen = useRef<string | null>(null)
+  const attribRef = useRef<any>(null)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -87,10 +89,11 @@ export function LocalNeighbourhoodMap({ pins, city, hotKey, focusKey, onHot, onF
         if (cancelled || !elRef.current || mapRef.current) return
         Lref.current = Leaflet
         const here = cityDef(cityRef.current)
-        const map = Leaflet.map(elRef.current, { zoomControl: false, scrollWheelZoom: false, maxZoom: MAP_MAX_ZOOM }).setView([here.lat, here.lng], 12)
-        Leaflet.control.zoom({ position: 'bottomright' }).addTo(map)
-        map.attributionControl?.setPrefix('')
-        map.attributionControl?.addAttribution(MAP_ATTRIBUTION)
+        // No zoom buttons and no attribution bar inside the map: the
+        // credit prints below it. Expanded (fixed) mode has no below, so
+        // the effect under this one adds the Leaflet attribution control
+        // back for exactly as long as the map is expanded.
+        const map = Leaflet.map(elRef.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: false, maxZoom: MAP_MAX_ZOOM }).setView([here.lat, here.lng], 12)
         mapRef.current = map
         setReady(true)
       } catch (err) {
@@ -128,6 +131,21 @@ export function LocalNeighbourhoodMap({ pins, city, hotKey, focusKey, onHot, onF
       tileRef.current = null
     }
   }, [ready, dark])
+
+  useEffect(() => {
+    const map = mapRef.current
+    const L = Lref.current
+    if (!ready || !map || !L) return
+    if (expanded && !attribRef.current) {
+      const control = L.control.attribution({ prefix: '' })
+      control.addAttribution(MAP_ATTRIBUTION)
+      control.addTo(map)
+      attribRef.current = control
+    } else if (!expanded && attribRef.current) {
+      attribRef.current.remove()
+      attribRef.current = null
+    }
+  }, [expanded, ready])
 
   useEffect(() => {
     const map = mapRef.current
@@ -195,32 +213,41 @@ export function LocalNeighbourhoodMap({ pins, city, hotKey, focusKey, onHot, onF
   return (
     <>
       {expanded && <button type="button" aria-label="Close the map" className="fixed inset-0 z-30 bg-black/40" onClick={() => setExpanded(false)} />}
-      <div className={cn('overflow-hidden rounded-2xl border border-border bg-[#e7e2d8] dark:bg-card', expanded ? 'fixed z-40 left-3 right-3 top-[4.5rem] bottom-[calc(var(--vp-bottom-nav-offset,0px)+0.75rem)] shadow-2xl' : cn('relative', className))}>
-        <div ref={elRef} className="se-map vp-local-map absolute inset-0" role="application" aria-label={`Map of ${city} and nearby`} />
-        {!ready && !failed && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>}
-        {failed && <p className="absolute inset-x-6 top-16 rounded-2xl bg-card/95 px-4 py-3 text-center text-sm">The map is taking a breather. The list still has everything.</p>}
-        {ready && pins.length === 0 && !failed && !loading && (
-          <p className="pointer-events-none absolute inset-x-6 top-14 z-[500] rounded-2xl bg-card/92 px-4 py-3 text-center text-sm shadow-sm">No pins for this filter yet. The list still has the goods.</p>
-        )}
-        <button
-          type="button"
-          onClick={() => setExpanded((open) => !open)}
-          aria-label={expanded ? 'Shrink the map' : 'Expand the map'}
-          className="absolute right-3 top-3 z-[500] grid h-11 w-11 place-items-center rounded-full bg-white/95 text-neutral-900 shadow-md backdrop-blur dark:bg-neutral-900/90 dark:text-white"
-        >
-          {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-        </button>
-        <label className="absolute bottom-9 left-3 z-[500]">
-          <span className="sr-only">Area</span>
-          <select
-            value={CITY_NAMES.includes(city) ? city : CITY_NAMES[0]}
-            onChange={(e) => onCity(e.target.value)}
-            aria-label="Area"
-            className="h-11 max-w-[14rem] rounded-full border border-black/5 bg-white/95 pl-3 pr-8 text-sm font-medium text-neutral-900 shadow-md backdrop-blur dark:border-white/10 dark:bg-neutral-900/90 dark:text-white"
+      <div className={cn('flex flex-col', !expanded && className)}>
+        <div className={cn('overflow-hidden rounded-2xl border border-border bg-[#e7e2d8] dark:bg-card', expanded ? 'fixed z-40 left-3 right-3 top-[4.5rem] bottom-[calc(var(--vp-bottom-nav-offset,0px)+0.75rem)] shadow-2xl' : 'relative min-h-0 flex-1')}>
+          <div ref={elRef} className="se-map vp-local-map absolute inset-0" role="application" aria-label={`Map of ${city} and nearby`} />
+          {!ready && !failed && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>}
+          {failed && <p className="absolute inset-x-6 top-16 rounded-2xl bg-card/95 px-4 py-3 text-center text-sm">The map is taking a breather. The list still has everything.</p>}
+          <button
+            type="button"
+            onClick={() => setExpanded((open) => !open)}
+            aria-label={expanded ? 'Shrink the map' : 'Expand the map'}
+            className="absolute right-3 top-3 z-[500] grid h-11 w-11 place-items-center rounded-full bg-white/95 text-neutral-900 shadow-md backdrop-blur dark:bg-neutral-900/90 dark:text-white"
           >
-            {CITY_NAMES.map((name) => <option key={name} value={name}>{name} and nearby</option>)}
-          </select>
-        </label>
+            {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+        </div>
+        {!expanded && (
+          <>
+            {ready && pins.length === 0 && !failed && !loading && (
+              <p className="mt-2 text-sm text-muted-foreground">No pins for this filter yet. The list still has the goods.</p>
+            )}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <label>
+                <span className="sr-only">Area</span>
+                <select
+                  value={CITY_NAMES.includes(city) ? city : CITY_NAMES[0]}
+                  onChange={(e) => onCity(e.target.value)}
+                  aria-label="Area"
+                  className="h-11 max-w-[14rem] rounded-full border border-border bg-card pl-3 pr-8 text-sm font-medium text-card-foreground shadow-sm"
+                >
+                  {CITY_NAMES.map((name) => <option key={name} value={name}>{name} and nearby</option>)}
+                </select>
+              </label>
+              <MapCredit className="ml-auto text-right" />
+            </div>
+          </>
+        )}
       </div>
     </>
   )
