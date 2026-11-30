@@ -54,15 +54,19 @@ let tableReady: Promise<void> | null = null
 
 /**
  * Postgres can raise a unique-violation for one of two concurrent
- * CREATE TABLE IF NOT EXISTS calls (a known pg_class race) even though
- * the statement is nominally idempotent. That error means the table now
- * exists — which is all ensureTable needs — so it is treated as success.
+ * CREATE TABLE IF NOT EXISTS calls (a known pg_class/pg_type race) even
+ * though the statement is nominally idempotent. That error means the
+ * table now exists — which is all ensureTable needs — so it is treated
+ * as success, but only after a probe confirms the table really is
+ * there: a swallowed error that left it missing would otherwise be
+ * memoised as success and silently disable the limit for the life of
+ * the process.
  */
 function isAlreadyExistsError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false
   const e = err as { code?: unknown; message?: unknown; meta?: { code?: unknown } }
   if (e.code === '23505' || e.meta?.code === '23505') return true
-  return typeof e.message === 'string' && /23505|already exists/i.test(e.message)
+  return typeof e.message === 'string' && /pg_(class|type)/i.test(e.message) && /duplicate|already exists/i.test(e.message)
 }
 
 function ensureTable(): Promise<void> {
@@ -76,7 +80,10 @@ function ensureTable(): Promise<void> {
           "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
           CONSTRAINT "UploadRateLimit_pkey" PRIMARY KEY ("key")
         )
-      `.catch((err) => { if (!isAlreadyExistsError(err)) throw err })
+      `.catch(async (err) => {
+        if (!isAlreadyExistsError(err)) throw err
+        await prisma.$queryRaw`SELECT 1 FROM "UploadRateLimit" LIMIT 1`
+      })
     })().catch((err) => {
       tableReady = null
       throw err
@@ -108,18 +115,25 @@ export async function takeRateLimit(key: string, limit: number, windowMs: number
   return rateLimitVerdict({ windowStart: new Date(row.windowStart), count: row.count }, now, limit, windowMs)
 }
 
+export type EventImageUploadVerdict = RateLimitVerdict & { limitedBy?: 'hour' | 'day' }
+
 /**
  * The event image upload's two windows, hour first (the burst guard a
- * runaway client hits soonest). A rejection from either is the verdict;
- * the hour take is spent either way, which is the usual fixed-window
+ * runaway client hits soonest). A rejection names the window that
+ * produced it in `limitedBy` — the caller phrases its message from
+ * that, never from the retry-after length (a day-window rejection late
+ * in its window has a short retry-after but is still the day limit).
+ * The hour take is spent either way, which is the usual fixed-window
  * behaviour and keeps a rejected client from probing for free.
  * Fails open on store errors — see the module comment.
  */
-export async function takeEventImageUpload(userId: string): Promise<RateLimitVerdict> {
+export async function takeEventImageUpload(userId: string): Promise<EventImageUploadVerdict> {
   try {
     const hour = await takeRateLimit(`event-image:${userId}:hour`, EVENT_IMAGE_UPLOAD_LIMIT_PER_HOUR, UPLOAD_WINDOW_HOUR_MS)
-    if (!hour.allowed) return hour
-    return await takeRateLimit(`event-image:${userId}:day`, EVENT_IMAGE_UPLOAD_LIMIT_PER_DAY, UPLOAD_WINDOW_DAY_MS)
+    if (!hour.allowed) return { ...hour, limitedBy: 'hour' }
+    const day = await takeRateLimit(`event-image:${userId}:day`, EVENT_IMAGE_UPLOAD_LIMIT_PER_DAY, UPLOAD_WINDOW_DAY_MS)
+    if (!day.allowed) return { ...day, limitedBy: 'day' }
+    return day
   } catch (err) {
     console.error('[upload-rate-limit] counter failed; allowing upload', err instanceof Error ? err.message : err)
     return { allowed: true, retryAfterSec: 0, count: 0 }
