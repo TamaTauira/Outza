@@ -369,7 +369,7 @@
   bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom)) !important;
   z-index: 80 !important;
   width: auto !important;
-  max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - var(--vp-bottom-inset, 0px) - 1rem), 40rem);
+  max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - 1rem), 40rem);
   overflow: auto;
   border-top-left-radius: 1.5rem;
   border-top-right-radius: 1.5rem;
@@ -378,6 +378,13 @@
   border-bottom: 1px solid #e4e0d6;
   padding-top: 0.5rem;
   padding-bottom: 1.25rem;
+}
+
+/* The Ask sheet docks on the bar, so its height cap leaves room for the
+   whole strip under it. The menu sheet covers the bar instead (its
+   bottom: 0 override is below), so it keeps the shared cap. */
+.vp-ask-sheet:not(.vp-menu-sheet) {
+  max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - var(--vp-safe-bottom) - 1rem), 40rem);
 }
 
 .dark .vp-ask-sheet,

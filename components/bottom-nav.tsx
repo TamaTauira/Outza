@@ -10,7 +10,7 @@ import { useSession } from 'next-auth/react'
 import { AskSheet } from '@/components/ask-sheet'
 import { DecorativeGlow } from '@/components/decorative-glow'
 import { MenuSheet } from '@/components/menu-sheet'
-import { navShouldHide, obscuredBottomInset, shouldPopSaved } from '@/lib/bottom-nav'
+import { isTextEntryField, navShouldHide, obscuredBottomInset, shouldPopSaved } from '@/lib/bottom-nav'
 import type { SearchHints } from '@/lib/search-hints'
 import { navItem } from '@/lib/nav'
 import './bottom-nav.css'
@@ -62,8 +62,6 @@ function fieldFocused() {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
 }
 
-const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'range', 'file', 'button', 'submit', 'reset', 'color', 'hidden', 'image'])
-
 /**
  * A text-entry field has focus, so the software keyboard is (or is about to
  * be) the overlay in play. Narrower than fieldFocused() on purpose: buttons,
@@ -73,11 +71,11 @@ const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'range', 'file', 'but
 function keyboardLikely() {
   const el = document.activeElement
   if (!(el instanceof HTMLElement)) return false
-  if (el.isContentEditable) return true
-  const tag = el.tagName
-  if (tag === 'TEXTAREA' || tag === 'SELECT') return true
-  if (tag === 'INPUT') return !NON_TEXT_INPUT_TYPES.has((el as HTMLInputElement).type)
-  return false
+  return isTextEntryField({
+    tag: el.tagName,
+    type: el instanceof HTMLInputElement ? el.type : undefined,
+    isContentEditable: el.isContentEditable,
+  })
 }
 
 function sydneyToday() {
@@ -192,10 +190,15 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     const root = document.documentElement
     let last = -1
     let blurTimer = 0
-    const sync = () => {
+    let blurredAt = 0
+    let navShown = true
+    const checkShown = () => {
       const nav = navRef.current
+      navShown = !!nav && getComputedStyle(nav).display !== 'none'
+    }
+    const syncNow = () => {
       const vv = window.visualViewport
-      const next = !nav || getComputedStyle(nav).display === 'none'
+      const next = !navShown
         ? 0
         : obscuredBottomInset({
             innerHeight: window.innerHeight,
@@ -208,28 +211,45 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
       last = next
       root.style.setProperty('--vp-bottom-inset', `${next}px`)
     }
+    // While a keyboard is animating away after a blur, the visual viewport
+    // is still keyboard-shaped; measuring then would clamp the bar to the
+    // cap. Hold viewport-driven syncs until the close has had time to
+    // finish, then measure once.
+    const sync = () => {
+      if (!keyboardLikely() && blurredAt && Date.now() - blurredAt < 500) return
+      syncNow()
+    }
     const onFocusIn = () => {
+      blurredAt = 0
       window.clearTimeout(blurTimer)
-      sync()
+      checkShown()
+      syncNow()
     }
     const onFocusOut = () => {
-      // Blur fires while the keyboard is still animating away; measure once
-      // it has had a moment to move rather than clamping its full height.
+      blurredAt = Date.now()
       window.clearTimeout(blurTimer)
-      blurTimer = window.setTimeout(sync, 150)
+      blurTimer = window.setTimeout(() => {
+        blurredAt = 0
+        syncNow()
+      }, 350)
     }
-    sync()
+    const onResize = () => {
+      checkShown()
+      sync()
+    }
+    checkShown()
+    syncNow()
     const vv = window.visualViewport
     vv?.addEventListener('resize', sync)
     vv?.addEventListener('scroll', sync)
-    window.addEventListener('resize', sync)
+    window.addEventListener('resize', onResize)
     document.addEventListener('focusin', onFocusIn)
     document.addEventListener('focusout', onFocusOut)
     return () => {
       window.clearTimeout(blurTimer)
       vv?.removeEventListener('resize', sync)
       vv?.removeEventListener('scroll', sync)
-      window.removeEventListener('resize', sync)
+      window.removeEventListener('resize', onResize)
       document.removeEventListener('focusin', onFocusIn)
       document.removeEventListener('focusout', onFocusOut)
       root.style.removeProperty('--vp-bottom-inset')

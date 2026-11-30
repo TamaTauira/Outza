@@ -67,11 +67,28 @@ export function obscuredBottomInset(input: {
   keyboardLikely: boolean
 }): number {
   if (input.keyboardLikely) return 0
-  if (input.vvHeight == null) return 0
-  if (input.vvScale != null && (!Number.isFinite(input.vvScale) || Math.abs(input.vvScale - 1) > 0.01)) return 0
+  if (input.vvHeight == null || !(input.vvHeight > 0)) return 0
+  if (input.vvScale == null || !Number.isFinite(input.vvScale) || Math.abs(input.vvScale - 1) > 0.01) return 0
   const raw = input.innerHeight - input.vvHeight - input.vvOffsetTop
   if (!Number.isFinite(raw) || raw <= 0) return 0
   return Math.min(Math.round(raw), 160)
+}
+
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'range', 'file', 'button', 'submit', 'reset', 'color', 'hidden', 'image'])
+
+/**
+ * Whether an element is a text-entry field — the kind that opens the
+ * software keyboard. Buttons, checkboxes, ranges and focus resting on a
+ * sheet do not count: they open no keyboard, so the bottom inset must keep
+ * tracking while they hold focus. Pure descriptor in, boolean out, so the
+ * rule is testable without a DOM.
+ */
+export function isTextEntryField(el: { tag: string; type?: string; isContentEditable: boolean } | null): boolean {
+  if (!el) return false
+  if (el.isContentEditable) return true
+  if (el.tag === 'TEXTAREA' || el.tag === 'SELECT') return true
+  if (el.tag === 'INPUT') return !NON_TEXT_INPUT_TYPES.has((el.type ?? 'text').toLowerCase())
+  return false
 }
 
 export function wantsBottomNav(input: BottomNavInput): boolean {

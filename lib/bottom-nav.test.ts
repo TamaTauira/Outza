@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { navShouldHide, obscuredBottomInset, roamBottomChrome, shouldPopSaved, wantsBottomNav } from './bottom-nav'
+import { isTextEntryField, navShouldHide, obscuredBottomInset, roamBottomChrome, shouldPopSaved, wantsBottomNav } from './bottom-nav'
 
 const phone = { pointerCoarse: true, horizontalSegments: 1 }
 const tablet = { pointerCoarse: true, horizontalSegments: 1 }
@@ -69,9 +69,28 @@ test('browser chrome over the viewport bottom becomes a bar inset, keyboards and
   assert.equal(obscuredBottomInset({ ...base, vvHeight: Number.NaN }), 0)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 500, keyboardLikely: true }), 0)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 400, vvScale: 2 }), 0)
-  assert.equal(obscuredBottomInset({ ...base, vvHeight: 400, vvScale: null }), 160)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 782, vvScale: 0.5 }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 782, vvScale: 1.02 }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 782, vvScale: Number.NaN }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 782, vvScale: null }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 782, vvScale: 1.005 }), 62)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 400 }), 160)
-  assert.equal(obscuredBottomInset({ ...base, vvHeight: 0 }), 160)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 0 }), 0)
+})
+
+test('only text-entry fields count as a likely keyboard', () => {
+  assert.equal(isTextEntryField(null), false)
+  assert.equal(isTextEntryField({ tag: 'INPUT', type: 'text', isContentEditable: false }), true)
+  assert.equal(isTextEntryField({ tag: 'INPUT', type: 'search', isContentEditable: false }), true)
+  assert.equal(isTextEntryField({ tag: 'INPUT', type: undefined, isContentEditable: false }), true)
+  assert.equal(isTextEntryField({ tag: 'INPUT', type: 'checkbox', isContentEditable: false }), false)
+  assert.equal(isTextEntryField({ tag: 'INPUT', type: 'radio', isContentEditable: false }), false)
+  assert.equal(isTextEntryField({ tag: 'INPUT', type: 'range', isContentEditable: false }), false)
+  assert.equal(isTextEntryField({ tag: 'TEXTAREA', type: undefined, isContentEditable: false }), true)
+  assert.equal(isTextEntryField({ tag: 'SELECT', type: undefined, isContentEditable: false }), true)
+  assert.equal(isTextEntryField({ tag: 'BUTTON', type: 'button', isContentEditable: false }), false)
+  assert.equal(isTextEntryField({ tag: 'A', type: undefined, isContentEditable: false }), false)
+  assert.equal(isTextEntryField({ tag: 'DIV', type: undefined, isContentEditable: true }), true)
 })
 
 test('mascot chrome clears the bar and stays put on desktop', () => {
