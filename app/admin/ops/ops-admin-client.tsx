@@ -147,6 +147,38 @@ export function OpsAdminClient() {
         )}
       </section>
 
+      {data.sample.length > 0 && (
+        <section className="mt-12">
+          <h2 className="font-display text-xl tracking-tight">Spot-check</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            A random sample of this week&apos;s bot decisions, drawn the same way as the sample in the Monday email. If one looks wrong, undo it.
+          </p>
+          <ul className="mt-4 divide-y divide-border">
+            {data.sample.map((row) => (
+              <li key={row.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  {row.subject ? <p className="text-sm font-semibold leading-snug">{row.subject}</p> : null}
+                  <p className="text-sm leading-snug">{row.reason}</p>
+                  <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                    {when(row.createdAt)} AEDT · {row.kind.replace(/_/g, ' ').toLowerCase()} · {row.action} · {Math.round(row.confidence * 100)}%
+                  </p>
+                </div>
+                {row.undoable ? (
+                  <button
+                    type="button"
+                    disabled={busy === row.id}
+                    onClick={() => post({ action: 'undo', id: row.id }, row.id)}
+                    className="inline-flex h-11 shrink-0 items-center rounded-full border border-border px-4 text-sm font-semibold"
+                  >
+                    Undo
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="mt-12">
         <h2 className="font-display text-xl tracking-tight">Rules</h2>
         <p className="mt-1 text-sm text-muted-foreground">On by default. Turning one off leaves those items for the Monday email.</p>
