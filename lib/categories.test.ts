@@ -40,3 +40,33 @@ test('a physical event keeps its venue and address', () => {
   assert.equal(legacy.venueName, 'The Conservatorium of Intuitive Music')
   assert.equal(legacy.venueAddress, '1 Example Street, Wangara WA 6065')
 })
+
+// Idempotency across the refinement branches. The guide gather
+// (PR #463) presents the displayed slice separately from the full
+// set; for post-filter topics the slice rows have already been
+// presented once by shapeLandingEvents, so the slice pass is a
+// second application — the gather's output is unchanged only if a
+// second pass is a no-op. Pin that here, over rows chosen to fire
+// the refineStoredCategory branches (business networking,
+// Wellness→Sports, Music→Family, photo-shoot tag surgery, Contiki,
+// Dating reset, Arts tag pushes), the suburb/venue reconciliation,
+// and the online nulling.
+const idempotencyRows = [
+  { title: 'Founders Networking Breakfast', description: 'Meet other founders and investors over coffee. Networking for startups and small business.', category: 'Community', subTags: [] as string[], venueName: 'WeWork', venueAddress: '1 Market Street, Sydney NSW 2000', suburb: 'Sydney', city: 'Sydney' },
+  { title: 'Sunrise Run Club', description: 'A friendly 5k run along the harbour, all paces welcome.', category: 'Wellness', subTags: [] as string[], venueName: 'Hyde Park', venueAddress: 'Elizabeth Street, Sydney NSW 2000', suburb: 'Sydney', city: 'Sydney' },
+  { title: 'Kids Dance Class — Beginners', description: 'A fun dance class for kids aged 5 to 8, no experience needed.', category: 'Music', subTags: [] as string[], venueName: 'Dance Studio', venueAddress: '10 King Street, Newtown NSW 2042', suburb: 'Newtown', city: 'Sydney' },
+  { title: 'Spring Photo Shoot Day', description: 'Book a mini photo shoot session in the gardens.', category: 'Arts & Culture', subTags: ['Film'], venueName: 'Botanic Gardens', venueAddress: 'Mrs Macquaries Road, Sydney NSW 2000', suburb: 'Sydney', city: 'Sydney' },
+  { title: 'Contiki Europe Trip Info Night', description: 'Plan your Europe trip with the Contiki team.', category: 'Arts & Culture', subTags: ['Film'], venueName: 'Travel Hub', venueAddress: '55 George Street, Sydney NSW 2000', suburb: 'Sydney', city: 'Sydney' },
+  { title: 'Singles Dating Night', description: 'Speed dating for singles in their 30s, hosted drinks on arrival.', category: 'Nightlife', subTags: [] as string[], venueName: 'The Basement Bar', venueAddress: '29 Reiby Place, Sydney NSW 2000', suburb: 'Sydney', city: 'Sydney' },
+  { title: 'Stand-Up Comedy at the Basement', description: 'A night of stand-up comedy with local comedians.', category: 'Arts & Culture', subTags: [] as string[], venueName: 'The Basement', venueAddress: '29 Reiby Place, Sydney NSW 2000', suburb: 'Sydney', city: 'Sydney' },
+  { title: 'River Festival Opening', description: 'Live music and food stalls by the river.', category: 'Community', subTags: [] as string[], venueName: 'Riverside Theatre', venueAddress: '1 Market Street, Parramatta NSW 2150', suburb: 'Sydney', city: 'Sydney' },
+  { title: 'Online Meditation Session', description: 'A guided meditation over video call.', category: 'Wellness', subTags: [] as string[], venueName: 'Some Studio', venueAddress: '1 Crown Street, Surry Hills NSW 2010', suburb: 'Surry Hills', city: 'Sydney', isOnline: true, latitude: -33.8688, longitude: 151.2093 },
+]
+
+test('presentListing is idempotent across the refinement branches', () => {
+  for (const row of idempotencyRows) {
+    const once = presentListing({ ...row })
+    const twice = presentListing(once)
+    assert.deepEqual(twice, once, `second presentation changed the row: ${row.title}`)
+  }
+})

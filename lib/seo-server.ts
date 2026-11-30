@@ -463,8 +463,8 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // the walk's own documented semantics.
     if (Date.now() >= deadlineAt) return degradedLandingResult(from, to)
     // Generation timing (guide-latency fault, phase 4): the statement,
-    // the shaping and the slice re-read are timed separately and logged
-    // once per real gather at the return below, so a slow generation's
+    // the shaping and the slice re-read are timed separately and a
+    // slow gather is logged at the return below, so a slow generation's
     // cost is attributed from production logs instead of inferred. The
     // timers are plain Date.now reads; nothing here changes behaviour.
     const gatherStartedAt = Date.now()
@@ -477,7 +477,22 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // as the guide's total.
     if (truncated) return degradedLandingResult(from, to)
     const shapeStartedAt = Date.now()
-    let clean = shapeLandingEvents(rows, city)
+    // Present only where presentation is read. presentListing refines
+    // every row's category/subTags/suburb/venue with regex passes over
+    // its title and description; over a whole city set that is the
+    // gather's dominant CPU (phase-4 timings: a cold Sydney generation
+    // spent ~24s in this gather and ~35s in the nine-city counts walk,
+    // most of it this refinement applied to rows that are then only
+    // counted). The shaped count, the title set and the slice's ids
+    // are computed from fields presentListing never touches — it adds,
+    // drops and reorders no rows and leaves title, date and time
+    // alone — so the full set is shaped by the shared core only, and
+    // presentation happens at its two real readers: the topic
+    // post-filter, which matches on refined subTags (post-filter
+    // topics keep the full present, exactly as before), and the
+    // displayed slice below. The tonight window reads only
+    // temporal/status fields, so it runs identically on core rows.
+    let clean = post && opts.topic ? shapeLandingEvents(rows, city) : shapeLandingRows(rows, city)
     if (post && opts.topic) clean = clean.filter((e) => matchesTopic(e, opts.topic!))
     if (tonight) {
       const tonightWindow = { window: 'tonight' as const, day: today, nowMinutes: minutesNow(city.name), dropEnded: true }
@@ -488,7 +503,12 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     }
     const gatherShapeMs = Date.now() - shapeStartedAt
     const total = clean.length
-    const slice = clean.slice(0, take)
+    // The slice is presented here (at most `take` rows): the re-read
+    // below re-presents its full rows the same way, and the nulled
+    // fallback must carry the same presented rows it always has.
+    // presentListing is idempotent, so a post-filter topic's slice —
+    // already presented above — is unchanged by this second pass.
+    const slice = clean.slice(0, take).map((e) => presentListing(e) as LandingEvent)
     // Re-read the displayed slice with the full landingSelect (the
     // sources and image-manifest payloads the scan select omits) and
     // present those rows: presentation reads only fields both
@@ -529,7 +549,10 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     }
     const titlesStartedAt = Date.now()
     const titles = new Set(clean.map((e) => normTitle(e.title)))
-    console.info('[guide-gather]', JSON.stringify({ city: city.name, topic: opts.topic ?? null, suburb: opts.suburb ?? null, take, rows: rows.length, total, fetchMs: gatherFetchMs, shapeMs: gatherShapeMs, rereadMs: gatherRereadMs, titlesMs: Date.now() - titlesStartedAt, totalMs: Date.now() - gatherStartedAt }))
+    // Kept past the phase-4 fix as a slow-gather diagnostic only:
+    // a gather under the threshold is a healthy read and stays silent.
+    const gatherTotalMs = Date.now() - gatherStartedAt
+    if (gatherTotalMs >= 250) console.info('[guide-gather]', JSON.stringify({ city: city.name, topic: opts.topic ?? null, suburb: opts.suburb ?? null, take, rows: rows.length, total, fetchMs: gatherFetchMs, shapeMs: gatherShapeMs, rereadMs: gatherRereadMs, titlesMs: Date.now() - titlesStartedAt, totalMs: gatherTotalMs }))
     return { events, total, from, to, titles, degraded: truncated }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
@@ -1435,11 +1458,12 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
     try {
       // Generation timing (phase 4): a module-cache miss reaches here;
       // the await covers the data-cache read and, when that is cold
-      // too, the full-city inventory read and guide evaluation. Logged
-      // once per real load so a generation's model cost is attributable.
+      // too, the full-city inventory read and guide evaluation. A slow
+      // load is logged so a generation's model cost stays attributable.
       const modelStartedAt = Date.now()
       const cached = await cachedGuideModel(city.name, today)
-      console.info('[guide-model]', JSON.stringify({ city: city.name, loadMs: Date.now() - modelStartedAt, decisions: cached.decisions.length }))
+      const modelLoadMs = Date.now() - modelStartedAt
+      if (modelLoadMs >= 250) console.info('[guide-model]', JSON.stringify({ city: city.name, loadMs: modelLoadMs, decisions: cached.decisions.length }))
       const model: CityGuideModel = { ok: true, decisions: cached.decisions, suburbs: cached.suburbs, seasons: cached.seasons }
       guideMemory.set(key, cached)
       modelCache.set(key, { at: Date.now(), model })
