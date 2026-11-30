@@ -95,10 +95,12 @@ export function IntelTab({ events, pendingClaims = [], pendingClaimCount, onList
     // done the thing the generic empty state asks for — claiming again is
     // not their next step. Same card, same heading; the body names where
     // things stand (the dashboard's own words for it are "Waiting for
-    // review") and keeps the approved closing line. Listing an event is
-    // still offered; claiming is not.
+    // review") and keeps the approved closing line.
     const pendingTotal = pendingClaimCount ?? pendingClaims.length
-    if (pendingTotal > 0) {
+    if (pendingTotal > 0 && pendingClaims.length > 0) {
+      // An event claim is in the queue: approving it makes the event
+      // theirs and unlocks this tab, so the closing line stands as-is.
+      // Listing another event is still offered; claiming is not.
       const named = pendingTotal === 1 && pendingClaims.length === 1 ? pendingClaims[0].event.title : null
       return (
         <div className={cn(card, 'text-center py-12')}>
@@ -114,6 +116,29 @@ export function IntelTab({ events, pendingClaims = [], pendingClaimCount, onList
           {onListEvent && (
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               <button type="button" onClick={onListEvent} className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold">List an event</button>
+            </div>
+          )}
+        </div>
+      )
+    }
+    if (pendingTotal > 0) {
+      // Venue claims only: approval hands over the venue, not an event,
+      // so this tab stays empty until they claim or list one — the body
+      // says that instead of promising intel approval alone can't unlock,
+      // and both next steps stay on offer, as in the generic state.
+      return (
+        <div className={cn(card, 'text-center py-12')}>
+          <Brain className="w-8 h-8 text-primary mx-auto" />
+          <p className="font-semibold mt-3">No events, no intel (yet)</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            {pendingTotal === 1
+              ? <>Your venue claim is waiting for review. Once it&apos;s approved, claim or list an event here and we&apos;ll size up who lives near the venue, what else is on that night, and where the ad should go.</>
+              : <>Your venue claims are waiting for review. Once they&apos;re approved, claim or list an event here and we&apos;ll size up who lives near the venue, what else is on that night, and where the ad should go.</>}
+          </p>
+          {(onListEvent || onClaimEvent) && (
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              {onListEvent && <button type="button" onClick={onListEvent} className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold">List an event</button>}
+              {onClaimEvent && <button type="button" onClick={onClaimEvent} className="h-10 px-4 rounded-md border border-border text-sm font-medium hover:bg-muted">Claim a listing</button>}
             </div>
           )}
         </div>
