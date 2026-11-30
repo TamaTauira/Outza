@@ -123,7 +123,7 @@ test('chunks list every source once, then the cycle step, then local import, the
   assert.equal(finalize?.minute, 23)
   // Local import is its own invocation at minute 25: after the source
   // chunks (minute 20 plus their budgets) and finalize's start, on the
-  // first free minute that keeps it clear of synthetic (28) and the
+  // first free minute that keeps it clear of synthetic (31) and the
   // totals warm (29), whose scans it must not crowd.
   assert.equal(local?.minute, 25)
   assert.ok(REFRESH_CHUNKS.indexOf(local!) > REFRESH_CHUNKS.indexOf(finalize!))

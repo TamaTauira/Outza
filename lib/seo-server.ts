@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { unstable_cache } from 'next/cache'
 import { cache } from 'react'
-import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS } from '@/lib/http-cache'
+import { PUBLIC_EVENT_TAG } from '@/lib/http-cache'
 import type { Prisma } from '@prisma/client'
 import { isDbSaturation, withStatementTimeout } from '@/lib/db-guard'
 import { CITIES, boardCitiesFor, cityDef, type CityDef } from '@/lib/cities'
@@ -483,6 +483,12 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // in-flight statement overrunning it by one statement budget is
     // the walk's own documented semantics.
     if (Date.now() >= deadlineAt) return degradedLandingResult(from, to)
+    // Generation timing (guide-latency fault, phase 4): the statement,
+    // the shaping and the slice re-read are timed separately and a
+    // slow gather is logged at the return below, so a slow generation's
+    // cost is attributed from production logs instead of inferred. The
+    // timers are plain Date.now reads; nothing here changes behaviour.
+    const gatherStartedAt = Date.now()
     // A totals-only caller (take of 1, the re-read gate's own
     // contract below) scans with the totals select: its rows are
     // counted and titled, never rendered, so the display payload
@@ -490,11 +496,13 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     const totalsOnly = take <= 1
     const { rows, truncated } = await scanTotalsInOneStatement((take) =>
       withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: totalsOnly ? totalsScanSelect : landingScanSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
+    const gatherFetchMs = Date.now() - gatherStartedAt
     // A capped gather holds only part of the set. Its shaped count is
     // partial, so the read degrades exactly as a saturated one does
     // (degradedLandingResult) instead of printing the partial number
     // as the guide's total.
     if (truncated) return degradedLandingResult(from, to)
+    const shapeStartedAt = Date.now()
     // Present only where presentation is read. presentListing refines
     // every row's category/subTags/suburb/venue with regex passes over
     // its title and description; over a whole city set that is the
@@ -519,6 +527,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
         availabilityKind: listingBucket(e, tonightWindow) === 'possibly' ? 'possibly' as const : undefined,
       }))
     }
+    const gatherShapeMs = Date.now() - shapeStartedAt
     const total = clean.length
     // The slice is presented here (at most `take` rows): the re-read
     // below re-presents its full rows the same way, and the nulled
@@ -537,11 +546,13 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // imageUrl, as asset-less rows already do.
     const nulled = (e: LandingEvent) => ({ ...e, sources: null, imageAsset: null, availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent)
     let events: LandingEvent[] = slice.map(nulled)
+    let gatherRereadMs = 0
     // The re-read is gated like every other statement in the gather:
     // not for a totals-only caller (take of 1 — topicTotal never
     // reads events), and not once the gather's deadline is spent.
     if (slice.length && take > 1 && Date.now() < deadlineAt) {
       try {
+        const rereadStartedAt = Date.now()
         const full = await withStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
         const byId = new Map(full.map((r) => [r.id, r]))
         events = slice.map((e) => {
@@ -549,6 +560,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
           if (!f) return nulled(e)
           return { ...presentListing(f), availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent
         })
+        gatherRereadMs = Date.now() - rereadStartedAt
       } catch (err) {
         if (!isDbSaturation(err)) throw err
         // Saturation is a database condition, not a read condition:
@@ -561,7 +573,12 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
         events = slice.map(nulled)
       }
     }
+    const titlesStartedAt = Date.now()
     const titles = new Set(clean.map((e) => normTitle(e.title)))
+    // Kept past the phase-4 fix as a slow-gather diagnostic only:
+    // a gather under the threshold is a healthy read and stays silent.
+    const gatherTotalMs = Date.now() - gatherStartedAt
+    if (gatherTotalMs >= 250) console.info('[guide-gather]', JSON.stringify({ city: city.name, topic: opts.topic ?? null, suburb: opts.suburb ?? null, take, rows: rows.length, total, fetchMs: gatherFetchMs, shapeMs: gatherShapeMs, rereadMs: gatherRereadMs, titlesMs: Date.now() - titlesStartedAt, totalMs: gatherTotalMs }))
     return { events, total, from, to, titles, degraded: truncated }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
@@ -1104,8 +1121,20 @@ export function inTotalsWarmContext(): boolean {
 async function queryCitySuburbTotals(city: CityDef, today: string): Promise<SuburbGuideTotal[]> {
   // The warm is the only filler (see RenderFillRefusedError): a
   // render that reaches this fill — a stale or missing cache
-  // entry — is refused before any statement is issued.
+  // entry — is refused before any statement is issued, and before
+  // the budget line below can log a scan a render started.
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
+  // The statement budget in force where the scan actually runs. The warm
+  // threads its 25s in via runWithTotalsScanBudget, but this function
+  // executes inside unstable_cache's fill, and whether the ALS store
+  // survives that boundary could not be settled from outside (the
+  // 2026-11-29 Sydney totals diagnosis): a ~40s time-to-failure
+  // decomposes plausibly under either budget. Log it on every fill, so
+  // a warm whose scan is really running at the render budget (8000)
+  // says so in its own logs instead of failing like one. Diagnostic:
+  // once a warm has been observed running at its threaded budget, this
+  // line has done its job and can come out.
+  console.log(`[seo] suburb totals scan ${city.name}: statement budget ${totalsScanStatementTimeoutMs()}ms`)
   const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] }
   const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
     where: totalsWhere,
@@ -1490,8 +1519,14 @@ const cachedGuideModel = unstable_cache(
   ['guide-model-v4'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
-  // The model still refreshes on the same 10 minute window as the other public pages.
-  { revalidate: PUBLIC_REVALIDATE_SECONDS },
+  // The window is the warmed one, like the suburbs and totals reads: the
+  // totals warm's fourth phase refills every city's model hourly, so a
+  // warmed entry serves renders for the whole hour between warms. At the
+  // old ten-minute window the entry went stale mid-hour and the next
+  // render paid the full-city refill itself — the Sydney model's 10.7s
+  // refill under the refresh burst was the second arm of the cold
+  // generations the hourly synthetic check kept timing out on.
+  { revalidate: WARMED_READ_REVALIDATE_SECONDS },
 )
 
 export interface CityGuideModel {
@@ -1513,7 +1548,14 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
   if (pending) return pending
   const job = (async (): Promise<CityGuideModel> => {
     try {
+      // Generation timing (phase 4): a module-cache miss reaches here;
+      // the await covers the data-cache read and, when that is cold
+      // too, the full-city inventory read and guide evaluation. A slow
+      // load is logged so a generation's model cost stays attributable.
+      const modelStartedAt = Date.now()
       const cached = await cachedGuideModel(city.name, today)
+      const modelLoadMs = Date.now() - modelStartedAt
+      if (modelLoadMs >= 250) console.info('[guide-model]', JSON.stringify({ city: city.name, loadMs: modelLoadMs, decisions: cached.decisions.length }))
       const model: CityGuideModel = { ok: true, decisions: cached.decisions, suburbs: cached.suburbs, seasons: cached.seasons }
       guideMemory.set(key, cached)
       modelCache.set(key, { at: Date.now(), model })

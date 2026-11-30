@@ -1049,14 +1049,14 @@ test('the render wrappers serve their fail-safe on a refused fill, and a refusal
   assert.match(totalsRegion, /return suburbTotalsFallback\(suburbTotalsMemo\.get\(key\), Date\.now\(\)\)/, 'a refused totals read serves the totals fail-safe')
 })
 
-test('the warmed suburbs and totals entries stay fresh for the warm cadence', () => {
+test('the warmed suburbs, totals and guide model entries stay fresh for the warm cadence', () => {
   // With the fills refusing outside the warm, the data-cache
   // window is the only thing standing between a render and the
   // degraded form for most of the hour: at the old ten-minute
   // window a warmed entry went stale mid-hour and every later
   // render in a cold process served no counts until the next
-  // warm. Pin the window to the hourly cadence, and both caches
-  // to the shared constant.
+  // warm. Pin the window to the hourly cadence, and every warmed
+  // cache to the shared constant.
   assert.equal(WARMED_READ_REVALIDATE_SECONDS, 3600, 'the warmed window is the hourly warm cadence')
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
@@ -1064,4 +1064,6 @@ test('the warmed suburbs and totals entries stay fresh for the warm cadence', ()
   assert.match(suburbsCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the suburbs entry uses the warmed window')
   const totalsCache = src.slice(src.indexOf('const cachedSuburbTotals'), src.indexOf('const suburbTotalsMemo'))
   assert.match(totalsCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the totals entry uses the warmed window')
+  const modelCache = src.slice(src.indexOf('const cachedGuideModel'), src.indexOf('export interface CityGuideModel'))
+  assert.match(modelCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the guide model entry uses the warmed window')
 })
