@@ -177,7 +177,7 @@ export function prepareWatchLists<T extends WatchRow>(input: {
   return { saved: outSaved, matches: outMatches }
 }
 
-/** Same clock the board uses, in front of a short date. Example: Sat 7 Nov · 12:00 pm. */
+/** Same clock the board uses, in front of a short date. Example: Sat 7 Nov · 12:00pm. */
 export function emailWhen(ev: WatchRow): string {
   const key = dateKeyOf(ev.date)
   if (!key) return ''

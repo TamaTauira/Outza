@@ -41,10 +41,10 @@ test('a stop with only an end time counts at that end time', () => {
   assert.equal(finish, '21:15')
 })
 
-test('a midnight finish renders as 12:00 am, not All day', () => {
+test('a midnight finish renders as 12:00am, not All day', () => {
   const finish = itineraryFinish([{ time: '22:00', endTime: null }])
   assert.equal(finish, '00:00')
-  assert.equal(formatTime(finish), '12:00 am')
+  assert.equal(formatTime(finish), '12:00am')
 })
 
 test('malformed times do not poison the finish', () => {

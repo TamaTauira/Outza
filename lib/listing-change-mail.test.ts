@@ -11,6 +11,6 @@ test('cancelled mail goes to savers and itinerary adders once each', () => {
     { userId: 'd', email: 'dee@example.com', name: 'Dee' },
   ])
   assert.deepEqual(people.map((row) => row.userId), ['a', 'd'])
-  assert.equal(emailClock('19:30'), '7:30 pm')
+  assert.equal(emailClock('19:30'), '7:30pm')
   assert.equal(emailDay(new Date('2026-11-07T00:00:00.000Z')), 'Sat 7 Nov')
 })
