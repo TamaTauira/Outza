@@ -208,7 +208,7 @@ export function parseTimeText(text: string): string | null {
   return buildTime(Number(hourRaw), minuteRaw === undefined ? 0 : Number(minuteRaw), meridiemRaw)
 }
 
-/** Stored HH:MM as the "7:30 pm" text the time fields show. Empty when the value is not a stored time. */
+/** Stored HH:MM as the "7:30pm" text the time fields show — one unit, no space. Empty when the value is not a stored time. */
 export function formatTimeText(time: string): string {
   if (!TIME.test(time)) return ''
   const hour = Number(time.slice(0, 2))
@@ -216,7 +216,7 @@ export function formatTimeText(time: string): string {
   const minute = time.slice(3, 5)
   const meridiem = hour >= 12 ? 'pm' : 'am'
   const hour12 = hour % 12 === 0 ? 12 : hour % 12
-  return `${hour12}:${minute} ${meridiem}`
+  return `${hour12}:${minute}${meridiem}`
 }
 
 /** Same-day finish must be later than the start. A later end date may finish earlier in the clock. */

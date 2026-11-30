@@ -16,7 +16,7 @@ export function emailClock(t: string | null | undefined): string {
   if (!match) return 'the listed time'
   const hour = Number(match[1])
   const h12 = hour % 12 === 0 ? 12 : hour % 12
-  return `${h12}:${match[2]} ${hour < 12 ? 'am' : 'pm'}`
+  return `${h12}:${match[2]}${hour < 12 ? 'am' : 'pm'}`
 }
 
 export function uniqueRecipients(people: { userId: string; email: string; name: string | null }[]) {
