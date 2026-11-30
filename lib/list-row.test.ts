@@ -210,6 +210,13 @@ test('the desktop row carries the Plan button and the Quick Actions heading', ()
   const planButtons = row.match(/<AddToPlanButton eventId=\{ev\.id\} city=\{ev\.city\} icon className="vp-row-plan" \/>/g) ?? []
   assert.equal(planButtons.length, 2, 'mobile and desktop rows each render the shared Plan button')
   assert.match(row, /vp-drow-actions/)
+  // The desktop Plan button sits inside the desktop actions cell, and the
+  // cell stops click propagation like the mobile actions cell does: the
+  // open picker's dead surface (its intro text, padding, form gaps) is
+  // not a button, so without the guard a click there would bubble to
+  // the row and navigate away mid-pick (red review, PR #466).
+  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<AddToPlanButton/)
+  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*border:\s*0/)
   assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*width:\s*28px/)
   assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*height:\s*44px/)
   assert.match(css, /\.vp-drow-actions \.vp-row-plan > button > span\s*\{[^}]*display:\s*none/)
