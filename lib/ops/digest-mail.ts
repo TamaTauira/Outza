@@ -11,7 +11,7 @@ export type DigestMailItem = {
 export type DigestBotSummary = {
   total: number
   lines: { label: string; count: number }[]
-  sample: { label: string; reason: string }[]
+  sample: { label: string; subject?: string | null; reason: string }[]
   adminUrl: string
 }
 
@@ -41,14 +41,14 @@ export function digestEmail(input: { items: DigestMailItem[]; handled: number; e
   const summaryHtml = summary
     ? `<h3 class="tx" style="margin:20px 0 8px;font-size:16px;font-weight:800;color:${EMAIL_C.ink};">What the bots decided</h3>
     <ul style="margin:0 0 4px;padding-left:18px;">${summary.lines.map((line) => `<li class="tx" style="color:${EMAIL_C.ink};">${escapeHtml(line.label)}: ${line.count}</li>`).join('')}</ul>
-    ${summary.sample.length ? `<p class="tx" style="margin:12px 0 8px;color:${EMAIL_C.ink};"><strong>Spot-check sample</strong> — a random few of those decisions. Anything look wrong, undo it from the Operations page.</p>${summary.sample.map((card) => emailPanel(`<p class="tx" style="margin:0 0 6px;color:${EMAIL_C.ink};"><strong>${escapeHtml(card.label)}</strong></p><p class="tx" style="margin:0;white-space:pre-wrap;color:${EMAIL_C.ink};">${escapeHtml(card.reason)}</p>`)).join('')}<p class="tx" style="margin:0 0 4px;">${emailLink(summary.adminUrl, 'Review the sample in Operations')}</p>` : ''}`
+    ${summary.sample.length ? `<p class="tx" style="margin:12px 0 8px;color:${EMAIL_C.ink};"><strong>Spot-check sample</strong> — a random few of those decisions. Anything look wrong, undo it from the Operations page.</p>${summary.sample.map((card) => emailPanel(`${card.subject ? `<p class="tx" style="margin:0 0 6px;color:${EMAIL_C.ink};"><strong>${escapeHtml(card.subject)}</strong></p>` : ''}<p class="tx" style="margin:0 0 6px;color:${EMAIL_C.ink};">${escapeHtml(card.label)}</p><p class="tx" style="margin:0;white-space:pre-wrap;color:${EMAIL_C.ink};">${escapeHtml(card.reason)}</p>`)).join('')}<p class="tx" style="margin:0 0 4px;">${emailLink(summary.adminUrl, 'Review the sample in Operations')}</p>` : ''}`
     : ''
   const summaryText = summary
     ? [
       'What the bots decided',
       ...summary.lines.map((line) => `${line.label}: ${line.count}`),
       ...(summary.sample.length
-        ? ['Spot-check sample (undo any of these from the Operations page):', ...summary.sample.map((card) => `${card.label} — ${card.reason}`), `Operations: ${summary.adminUrl}`]
+        ? ['Spot-check sample (undo any of these from the Operations page):', ...summary.sample.map((card) => `${card.subject ? `${card.subject} — ` : ''}${card.label} — ${card.reason}`), `Operations: ${summary.adminUrl}`]
         : []),
     ]
     : []

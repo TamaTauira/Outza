@@ -23,8 +23,13 @@ export async function runWeeklyDigest(now = new Date()) {
     data: { status: 'OPEN' },
   })
   const waiting = await prisma.opsDigestItem.count({ where: { status: 'OPEN' } })
-  const summary = await loadBotWeekSummary(now)
-  if (!waiting && summary.total === 0) return { sent: false, reason: 'nothing-to-approve', waiting: 0 }
+  // The bot summary is a safeguard, not a gate: if it fails, the classic
+  // approvals email still goes out.
+  const summary = await loadBotWeekSummary(now).catch((err) => {
+    console.error('[ops-digest] bot summary failed', err instanceof Error ? err.message : err)
+    return null
+  })
+  if (!waiting && !summary?.total) return { sent: false, reason: 'nothing-to-approve', waiting: 0 }
   if (!emailSendingEnabled()) return { sent: false, reason: 'email off', waiting }
   if (!digestTokenSecretConfigured()) return { sent: false, reason: 'OPS_DIGEST_SECRET or CRON_SECRET is not set', waiting }
 
@@ -54,18 +59,20 @@ export async function runWeeklyDigest(now = new Date()) {
   const notes = await majorDependencyTitles()
   const mail = digestEmail({
     items: links,
-    handled: summary.total,
+    handled: summary?.total ?? 0,
     extra: Math.max(0, waiting - items.length),
     undoUrl: `${home}/admin/ops`,
     notes,
-    botSummary: {
-      total: summary.total,
-      lines: summary.byKind.map((row) => ({ label: row.label, count: row.count })),
-      sample: summary.sample.map((row) => ({ label: botKindLabel(row.kind), reason: row.reason })),
-      adminUrl: `${home}/admin/ops`,
-    },
+    botSummary: summary
+      ? {
+        total: summary.total,
+        lines: summary.byKind.map((row) => ({ label: row.label, count: row.count })),
+        sample: summary.sample.map((row) => ({ label: botKindLabel(row.kind), subject: row.subject, reason: row.reason })),
+        adminUrl: `${home}/admin/ops`,
+      }
+      : undefined,
   })
   const sent = await sendEmail({ to: OWNER_EMAIL, subject: mail.subject, html: mail.html, text: mail.text, kind: 'transactional' })
   if (!sent.ok) return { sent: false, reason: sent.error ?? 'send failed', waiting }
-  return { sent: true, waiting, shown: items.length, handled: summary.total }
+  return { sent: true, waiting, shown: items.length, handled: summary?.total ?? 0 }
 }

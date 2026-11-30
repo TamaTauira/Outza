@@ -2,9 +2,12 @@
  * Deterministic spot-check sampling for bot decisions, plus the pure
  * tallies the undo tripwire reads.
  *
- * The same decision id always lands in or out of the sample, so the
- * Monday digest, the admin page and the tripwire all agree on which
- * decisions were sampled without storing a flag anywhere.
+ * The same decision id always lands in or out of the sample, so every
+ * surface that samples the same population agrees on the set without
+ * storing a flag anywhere. The Monday digest and the admin page share
+ * one loader (lib/ops/bot-summary.ts) over the same 7-day window; the
+ * tripwire tallies its own 28-day population — undone decisions
+ * included — with the same hash.
  */
 import type { RuleKey } from '@/lib/ops/types'
 
