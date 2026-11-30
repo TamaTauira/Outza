@@ -809,34 +809,49 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   position: absolute;
   pointer-events: none;
 }
-/* The melt copy's two imgs: the main copy fills the span's box; the twin
-   is the same photo mirrored across the seam edge (the edge the copy
-   flips over, per side below). filter: blur() fades an element's alpha
-   at its bitmap edges, and a band is painted wholly from the copy's edge
-   rows, so without the twin the blur kernel averages the photo with
-   transparency and the band washes toward the surface colour instead of
-   reading as the photo's own edge. The twin feeds the kernel mirrored
-   content across that edge, keeping the band at full strength; the flip
-   transform parks the twin behind the sharp layer, where it is never
-   painted visibly. */
+/* The melt copy's two imgs sit inside a .vp-melt-core span: the main copy
+   on the half of the core that matches the copy's own box, the twin on
+   the other half, mirrored across the seam edge (the edge the copy flips
+   over, per side below). The core — never the copy span — carries the
+   filter and the mask, and its box spans both halves, so nothing the
+   blur or the mask acts on ever overflows the element they are applied
+   to. That containment is load-bearing: filter: blur() fades an
+   element's alpha at its bitmap edges, and a band is painted wholly
+   from the copy's edge rows, so the kernel needs mirrored content
+   across the seam edge — the twin feeds it exactly that. Parking the
+   twin OUTSIDE the filtered span instead relied on the engine including
+   overflowing content in the filter group; WebKit clips that overflow
+   away, the kernel averaged the photo with transparency, and on iPhone
+   Safari the band washed toward the surface colour as a separate strip
+   (owner's screenshots, 2026-11-30). With the twin inside the core's
+   own box every engine blurs the same group. The flip transform on the
+   copy span parks the twin half behind the sharp layer, where it is
+   never painted visibly. */
+.vp-melt-core {
+  position: absolute;
+  pointer-events: none;
+}
+.vp-melt-top .vp-melt-core { left: 0; top: -100%; width: 100%; height: 200%; }
+.vp-melt-bottom .vp-melt-core { left: 0; top: 0; width: 100%; height: 200%; }
+.vp-melt-left .vp-melt-core { top: 0; left: -100%; width: 200%; height: 100%; }
+.vp-melt-right .vp-melt-core { top: 0; left: 0; width: 200%; height: 100%; }
 .vp-melt-main {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
   object-fit: fill;
 }
 .vp-melt-twin {
   position: absolute;
-  width: 100%;
-  height: 100%;
   object-fit: fill;
   pointer-events: none;
 }
-.vp-melt-top .vp-melt-twin { bottom: 100%; left: 0; transform: scaleY(-1); }
-.vp-melt-bottom .vp-melt-twin { top: 100%; left: 0; transform: scaleY(-1); }
-.vp-melt-left .vp-melt-twin { right: 100%; top: 0; transform: scaleX(-1); }
-.vp-melt-right .vp-melt-twin { left: 100%; top: 0; transform: scaleX(-1); }
+.vp-melt-top .vp-melt-main { left: 0; bottom: 0; width: 100%; height: 50%; }
+.vp-melt-top .vp-melt-twin { left: 0; top: 0; width: 100%; height: 50%; transform: scaleY(-1); }
+.vp-melt-bottom .vp-melt-main { left: 0; top: 0; width: 100%; height: 50%; }
+.vp-melt-bottom .vp-melt-twin { left: 0; bottom: 0; width: 100%; height: 50%; transform: scaleY(-1); }
+.vp-melt-left .vp-melt-main { top: 0; right: 0; width: 50%; height: 100%; }
+.vp-melt-left .vp-melt-twin { top: 0; left: 0; width: 50%; height: 100%; transform: scaleX(-1); }
+.vp-melt-right .vp-melt-main { top: 0; left: 0; width: 50%; height: 100%; }
+.vp-melt-right .vp-melt-twin { top: 0; right: 0; width: 50%; height: 100%; transform: scaleX(-1); }
 /* EventImage sets --vp-ratio (the photo's natural width / height) on the
    photo root once the size is known. Every melt copy shares the fit layer's
    box — same size, same centred position — and flips across one edge of
@@ -868,8 +883,8 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     height: var(--vp-img-h);
   }
 }
-.vp-melt-deep { filter: blur(24px) saturate(1.06); }
-.dark .vp-melt-deep { filter: blur(24px) saturate(1.1) brightness(0.8); }
+.vp-melt-deep > .vp-melt-core { filter: blur(24px) saturate(1.06); }
+.dark .vp-melt-deep > .vp-melt-core { filter: blur(24px) saturate(1.1) brightness(0.8); }
 /* The deep blur grows with the band it has to dissolve: a fixed radius
    leaves mirrored detail readable in a tall band and over-washes a thin
    one. The floor keeps thin bands fully soft. Past the 46px cap the
@@ -880,14 +895,14 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
    exactly the shipped value. In dark the deep copies dim (the vignette); in the wide
    regime the dim relaxes toward the photo's own brightness, so the seam
    between the sharp layer and the band does not read as a step. */
-.vp-melt-top.vp-melt-deep,
-.vp-melt-bottom.vp-melt-deep { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px))) saturate(1.06); }
-.vp-melt-left.vp-melt-deep,
-.vp-melt-right.vp-melt-deep { filter: blur(calc(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px))) saturate(1.06); }
-.dark .vp-melt-top.vp-melt-deep,
-.dark .vp-melt-bottom.vp-melt-deep { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }
-.dark .vp-melt-left.vp-melt-deep,
-.dark .vp-melt-right.vp-melt-deep { filter: blur(calc(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-x, 0) * 0.12)); }
+.vp-melt-top.vp-melt-deep > .vp-melt-core,
+.vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px))) saturate(1.06); }
+.vp-melt-left.vp-melt-deep > .vp-melt-core,
+.vp-melt-right.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px))) saturate(1.06); }
+.dark .vp-melt-top.vp-melt-deep > .vp-melt-core,
+.dark .vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }
+.dark .vp-melt-left.vp-melt-deep > .vp-melt-core,
+.dark .vp-melt-right.vp-melt-deep > .vp-melt-core { filter: blur(calc(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-x, 0) * 0.12)); }
 /* Wide bands also fade the deep copy with distance from the seam: each
    mask runs from full strength at the seam to a partial alpha at the
    frame edge, scaled by the wide-band factor, so what the extra blur
@@ -896,36 +911,40 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
    flip stretch — masks are painted before the transform, so an
    uncorrected stop at the gap would only be reached past the frame
    edge and the fade would never land. At card geometry the factor is
-   0, both stops are opaque, and the mask changes nothing. */
-.vp-melt-top.vp-melt-deep {
-  -webkit-mask-image: linear-gradient(to bottom, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
-  mask-image: linear-gradient(to bottom, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
+   0, both stops are opaque, and the mask changes nothing. The masks
+   live on the core, whose doubled box puts the seam at the gradient's
+   50% point: each gradient holds full strength up to the seam, and the
+   stretch-corrected stop lands the same distance past it as it did
+   when the mask sat on the copy span. */
+.vp-melt-top.vp-melt-deep > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
+  mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
 }
-.vp-melt-bottom.vp-melt-deep {
-  -webkit-mask-image: linear-gradient(to top, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
-  mask-image: linear-gradient(to top, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
+.vp-melt-bottom.vp-melt-deep > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
+  mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / (1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)), var(--vp-img-h, 0px))));
 }
-.vp-melt-left.vp-melt-deep {
-  -webkit-mask-image: linear-gradient(to right, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
-  mask-image: linear-gradient(to right, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
+.vp-melt-left.vp-melt-deep > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
+  mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
 }
-.vp-melt-right.vp-melt-deep {
-  -webkit-mask-image: linear-gradient(to left, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
-  mask-image: linear-gradient(to left, #000 0, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
+.vp-melt-right.vp-melt-deep > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
+  mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / (1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), var(--vp-img-w, 0px))));
 }
-.vp-melt-soft { filter: blur(3px) saturate(1.03); }
-.dark .vp-melt-soft { filter: blur(3px) saturate(1.05); }
+.vp-melt-soft > .vp-melt-core { filter: blur(3px) saturate(1.03); }
+.dark .vp-melt-soft > .vp-melt-core { filter: blur(3px) saturate(1.05); }
 /* In the wide regime the soft copies blur harder too: at 3px a mirrored
    letterform stays legible across a hero band. The factor is 0 at card
    geometry, where the soft copies keep their shipped 3px. */
-.vp-melt-top.vp-melt-soft,
-.vp-melt-bottom.vp-melt-soft { filter: blur(calc(3px + var(--vp-wide-y, 0) * 14px)) saturate(1.03); }
-.vp-melt-left.vp-melt-soft,
-.vp-melt-right.vp-melt-soft { filter: blur(calc(3px + var(--vp-wide-x, 0) * 14px)) saturate(1.03); }
-.dark .vp-melt-top.vp-melt-soft,
-.dark .vp-melt-bottom.vp-melt-soft { filter: blur(calc(3px + var(--vp-wide-y, 0) * 14px)) saturate(1.05); }
-.dark .vp-melt-left.vp-melt-soft,
-.dark .vp-melt-right.vp-melt-soft { filter: blur(calc(3px + var(--vp-wide-x, 0) * 14px)) saturate(1.05); }
+.vp-melt-top.vp-melt-soft > .vp-melt-core,
+.vp-melt-bottom.vp-melt-soft > .vp-melt-core { filter: blur(calc(3px + var(--vp-wide-y, 0) * 14px)) saturate(1.03); }
+.vp-melt-left.vp-melt-soft > .vp-melt-core,
+.vp-melt-right.vp-melt-soft > .vp-melt-core { filter: blur(calc(3px + var(--vp-wide-x, 0) * 14px)) saturate(1.03); }
+.dark .vp-melt-top.vp-melt-soft > .vp-melt-core,
+.dark .vp-melt-bottom.vp-melt-soft > .vp-melt-core { filter: blur(calc(3px + var(--vp-wide-y, 0) * 14px)) saturate(1.05); }
+.dark .vp-melt-left.vp-melt-soft > .vp-melt-core,
+.dark .vp-melt-right.vp-melt-soft > .vp-melt-core { filter: blur(calc(3px + var(--vp-wide-x, 0) * 14px)) saturate(1.05); }
 /* The deep copies stretch along the flip axis by the gap they must cross
    (plus overscan), so the melt reaches the frame edge however wide the
    band is — a fixed stretch runs out of picture when the gap is wider
@@ -935,29 +954,46 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 .vp-melt-bottom { transform: scale(1.2, calc(-1 - (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))); transform-origin: 50% 100%; }
 .vp-melt-left { transform: scale(calc(-1 - (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), 1.2); transform-origin: 0 50%; }
 .vp-melt-right { transform: scale(calc(-1 - (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)), 1.2); transform-origin: 100% 50%; }
+/* A copy's painting is bounded to its own box (+3px overscan): paint
+   outside the box is never part of the treatment — the twin's visible
+   paint lands behind the sharp layer anyway (its real job, feeding the
+   blur kernel, happens inside the core's filter, before this clip), and
+   the cross-axis overshoot of the copies' secondary scale would
+   otherwise lay one side's mirrored content over another side's band.
+   The bound used to come for free from one engine's filter-region
+   clipping, which WebKit does not share; it is stated explicitly now. */
+.vp-melt-img { clip-path: inset(-3px); }
 /* The soft copies mask out with distance from the seam. In the wide
    regime a third stop caps their reach well inside the band, so the
    lightly blurred mirror never spans a hero band; at card geometry
    the cap sits past the frame edge and the stop is the shipped one. */
 .vp-melt-top.vp-melt-soft {
   transform: scaleY(-1) scale(1.05);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
-  mask-image: linear-gradient(to bottom, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
+}
+.vp-melt-top.vp-melt-soft > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
+  mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
 }
 .vp-melt-bottom.vp-melt-soft {
   transform: scaleY(-1) scale(1.05);
-  -webkit-mask-image: linear-gradient(to top, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
-  mask-image: linear-gradient(to top, #000 0, transparent calc(min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
+}
+.vp-melt-bottom.vp-melt-soft > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
+  mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
 }
 .vp-melt-left.vp-melt-soft {
   transform: scaleX(-1) scale(1.05);
-  -webkit-mask-image: linear-gradient(to right, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
-  mask-image: linear-gradient(to right, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
+}
+.vp-melt-left.vp-melt-soft > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
+  mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
 }
 .vp-melt-right.vp-melt-soft {
   transform: scaleX(-1) scale(1.05);
-  -webkit-mask-image: linear-gradient(to left, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
-  mask-image: linear-gradient(to left, #000 0, transparent calc(min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
+}
+.vp-melt-right.vp-melt-soft > .vp-melt-core {
+  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
+  mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
 }
 .vp-photo-fit,
 .vp-photo-fit.is-open {
