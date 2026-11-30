@@ -431,7 +431,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
      The offsets are ink-centre geometry, not track geometry: the line
      starts 13px below the content top (the start ink's centre) and ends
      7px above the content bottom (the end ink's centre), so it tracks
-     both clocks even when a two-line title stretches the first track.
+     both clocks.
      A start-only row wears a 16px stub centred on the start line. */
   .vp-mrow-axis {
     grid-column: 1;
@@ -483,8 +483,8 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     overflow: hidden;
   }
   /* One button per line. The cell's tracks mirror the row's own lines —
-     the first track flexes so a two-line title (Local) still centres its
-     button on the title's centre. Buttons align to the column's left edge:
+     the first track flexes so its button stays centred on the title's
+     line. Buttons align to the column's left edge:
      34px in a 42px column behind the row's 4px right padding puts every
      button's right edge exactly 12px inside the row. */
   .vp-mrow-actions {
@@ -536,18 +536,6 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     line-height: 20px;
     letter-spacing: -0.011em;
     color: hsl(var(--foreground));
-  }
-  /* Local titles get a second line. The shared row stays one line and 92px. */
-  .vp-mrow.is-title-2 {
-    height: auto;
-    max-height: none;
-    grid-template-rows: auto var(--vp-list-line) var(--vp-list-line);
-  }
-  .vp-mrow.is-title-2 .vp-mrow-title {
-    display: -webkit-box;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
   }
   .vp-mrow-title:hover { color: hsl(var(--primary)); }
   .vp-mrow-venue,
