@@ -434,9 +434,18 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // stayed on the shared database, queueing the next render behind
     // it — the cold guide renders that ran past 30s on 2026-11-30
     // while the hourly Sydney check timed out at 10s.
+    // The statement's race is that remaining deadline floored at
+    // the 8s a single chunk of the walk always got: a gather issued
+    // just inside its deadline (the late cityEventCounts cities
+    // under a render deadline) must still get one fair statement,
+    // not a sub-second race whose near-certain loss would also note
+    // a saturation cooldown the database never earned. The deadline
+    // still gates issuing (the spent-deadline check just below); an
+    // in-flight statement overrunning it by one statement budget is
+    // the walk's own documented semantics.
     if (Date.now() >= deadlineAt) return degradedLandingResult(from, to)
     const { rows, truncated } = await scanTotalsInOneStatement((take) =>
-      withStatementTimeout(Math.max(1, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: landingSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
+      withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: landingSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
     // A capped gather holds only part of the set. Its shaped count is
     // partial, so the read degrades exactly as a saturated one does
     // (degradedLandingResult) instead of printing the partial number

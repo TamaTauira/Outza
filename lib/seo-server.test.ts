@@ -950,7 +950,7 @@ test('the landing gather runs under a deadline and the landing read under the re
   assert.match(region, /const deadlineAt = Math\.min\(Date\.now\(\) \+ LANDING_EVENTS_DEADLINE_MS/, 'the gather deadline is its own budget or the enclosing render deadline, whichever is first')
   assert.match(region, /scanTotalsInOneStatement\(/, 'the gather reads its set in one statement, the totals fill’s fetch')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the gather no longer walks its set in offset chunks: under saturation a walk must win every chunk’s race, and each abandoned chunk stays on the shared database')
-  assert.match(region, /deadlineAt - Date\.now\(\)/, 'the one statement races the gather’s remaining deadline')
+  assert.match(region, /Math\.max\(8_000, deadlineAt - Date\.now\(\)\)/, 'the one statement races the gather’s remaining deadline, floored at the 8s a single chunk of the walk always got')
   assert.match(region, /if \(Date\.now\(\) >= deadlineAt\) return degradedLandingResult\(from, to\)/, 'a gather whose deadline is already spent issues nothing and degrades')
   assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated gather starts the city’s cooldown')
   assert.match(region, /if \(fillCoolingDown\(cooldownKey, Date\.now\(\)\) \|\| cityCoolingDown\(city\.name, Date\.now\(\)\)\) return degradedLandingResult\(from, to\)/, 'a cooling city’s gather serves the degraded result without walking')
