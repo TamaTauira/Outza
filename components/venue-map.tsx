@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme } from 'next-themes'
 import { Loader2, MapPinOff } from 'lucide-react'
+import { MapCredit } from '@/components/map-credit'
 import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
-import { EVENT_PIN_ANCHOR, EVENT_PIN_SIZE, eventPinHtml, MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
+import { EVENT_PIN_ANCHOR, EVENT_PIN_SIZE, eventPinHtml, MAP_MAX_ZOOM } from '@/lib/map-style'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
@@ -48,10 +49,9 @@ export function VenueMap({ lat, lng, query, city, color = '#FF7A35', letter = 'â
         const Leaflet = await loadLeaflet()
         if (cancelled || !elRef.current || mapRef.current) return
         Lref.current = Leaflet
-        const map = Leaflet.map(elRef.current, { zoomControl: false, scrollWheelZoom: false, maxZoom: MAP_MAX_ZOOM }).setView([geo.lat, geo.lng], 16)
-        Leaflet.control.zoom({ position: 'bottomright' }).addTo(map)
-        map.attributionControl?.setPrefix('')
-        map.attributionControl?.addAttribution(MAP_ATTRIBUTION)
+        // Nothing over the tiles: no zoom buttons (pinch and drag do the
+        // job) and no attribution bar â€” the credit prints below the map.
+        const map = Leaflet.map(elRef.current, { zoomControl: false, scrollWheelZoom: false, attributionControl: false, maxZoom: MAP_MAX_ZOOM }).setView([geo.lat, geo.lng], 16)
         mapRef.current = map
         setReady(true)
       } catch (err) {
@@ -99,15 +99,18 @@ export function VenueMap({ lat, lng, query, city, color = '#FF7A35', letter = 'â
 
   if (failed && !geo) {
     return (
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+      <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
         <MapPinOff className="w-6 h-6" />Couldn&apos;t pin this one on the map. Use the address below.
       </div>
     )
   }
   return (
-    <>
-      {!ready && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>}
-      <div ref={elRef} className="se-map absolute inset-0" aria-label={label ? `Map of ${label}` : 'Map'} />
-    </>
+    <div className="flex h-full w-full flex-col">
+      <div className="relative min-h-0 flex-1">
+        {!ready && <div className="absolute inset-0 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div>}
+        <div ref={elRef} className="se-map absolute inset-0" aria-label={label ? `Map of ${label}` : 'Map'} />
+      </div>
+      <MapCredit className="px-1 pt-1.5" />
+    </div>
   )
 }
