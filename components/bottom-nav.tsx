@@ -62,6 +62,24 @@ function fieldFocused() {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
 }
 
+const NON_TEXT_INPUT_TYPES = new Set(['checkbox', 'radio', 'range', 'file', 'button', 'submit', 'reset', 'color', 'hidden', 'image'])
+
+/**
+ * A text-entry field has focus, so the software keyboard is (or is about to
+ * be) the overlay in play. Narrower than fieldFocused() on purpose: buttons,
+ * checkboxes and focus resting inside a sheet open no keyboard, and the
+ * bottom-inset sync must keep working while a sheet is open.
+ */
+function keyboardLikely() {
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement)) return false
+  if (el.isContentEditable) return true
+  const tag = el.tagName
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true
+  if (tag === 'INPUT') return !NON_TEXT_INPUT_TYPES.has((el as HTMLInputElement).type)
+  return false
+}
+
 function sydneyToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 }
@@ -173,31 +191,47 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   useEffect(() => {
     const root = document.documentElement
     let last = -1
+    let blurTimer = 0
     const sync = () => {
+      const nav = navRef.current
       const vv = window.visualViewport
-      const next = obscuredBottomInset({
-        innerHeight: window.innerHeight,
-        vvHeight: vv ? vv.height : null,
-        vvOffsetTop: vv ? vv.offsetTop : 0,
-        fieldFocused: fieldFocused(),
-      })
+      const next = !nav || getComputedStyle(nav).display === 'none'
+        ? 0
+        : obscuredBottomInset({
+            innerHeight: window.innerHeight,
+            vvHeight: vv ? vv.height : null,
+            vvOffsetTop: vv ? vv.offsetTop : 0,
+            vvScale: vv ? vv.scale : null,
+            keyboardLikely: keyboardLikely(),
+          })
       if (next === last) return
       last = next
       root.style.setProperty('--vp-bottom-inset', `${next}px`)
+    }
+    const onFocusIn = () => {
+      window.clearTimeout(blurTimer)
+      sync()
+    }
+    const onFocusOut = () => {
+      // Blur fires while the keyboard is still animating away; measure once
+      // it has had a moment to move rather than clamping its full height.
+      window.clearTimeout(blurTimer)
+      blurTimer = window.setTimeout(sync, 150)
     }
     sync()
     const vv = window.visualViewport
     vv?.addEventListener('resize', sync)
     vv?.addEventListener('scroll', sync)
     window.addEventListener('resize', sync)
-    document.addEventListener('focusin', sync)
-    document.addEventListener('focusout', sync)
+    document.addEventListener('focusin', onFocusIn)
+    document.addEventListener('focusout', onFocusOut)
     return () => {
+      window.clearTimeout(blurTimer)
       vv?.removeEventListener('resize', sync)
       vv?.removeEventListener('scroll', sync)
       window.removeEventListener('resize', sync)
-      document.removeEventListener('focusin', sync)
-      document.removeEventListener('focusout', sync)
+      document.removeEventListener('focusin', onFocusIn)
+      document.removeEventListener('focusout', onFocusOut)
       root.style.removeProperty('--vp-bottom-inset')
     }
   }, [])

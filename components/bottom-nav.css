@@ -5,11 +5,14 @@
 :root {
   --vp-bottom-nav-bar: 0px;
   --vp-bottom-nav-offset: 0px;
-  /* The strip under the bar: the device safe area plus whatever the
+  /* The strip under the bar: the device safe area, or whatever the
      browser's own chrome paints over at the bottom of the layout viewport
      (--vp-bottom-inset, measured from the visual viewport in bottom-nav.tsx;
-     0 in Safari, which shrinks the viewport instead of covering it). */
-  --vp-safe-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--vp-bottom-inset, 0px));
+     0 in Safari, which shrinks the viewport instead of covering it). The
+     covered strip is measured from the layout viewport's bottom edge, so it
+     already spans the home-indicator zone the safe area describes — take
+     the larger of the two, never the sum. */
+  --vp-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--vp-bottom-inset, 0px));
 }
 
 .vp-bottom-nav {
@@ -366,7 +369,7 @@
   bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom)) !important;
   z-index: 80 !important;
   width: auto !important;
-  max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - 1rem), 40rem);
+  max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - var(--vp-bottom-inset, 0px) - 1rem), 40rem);
   overflow: auto;
   border-top-left-radius: 1.5rem;
   border-top-right-radius: 1.5rem;

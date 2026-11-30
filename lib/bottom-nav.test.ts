@@ -57,15 +57,21 @@ test('the saved badge pops only when a live count grows', () => {
   assert.equal(shouldPopSaved(4, 5, true), true)
 })
 
-test('browser chrome over the viewport bottom becomes a bar inset, keyboards do not', () => {
-  const base = { innerHeight: 844, vvOffsetTop: 0, fieldFocused: false }
+test('browser chrome over the viewport bottom becomes a bar inset, keyboards and zoom do not', () => {
+  const base = { innerHeight: 844, vvOffsetTop: 0, vvScale: 1, keyboardLikely: false }
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 844 }), 0)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 782 }), 62)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 800, vvOffsetTop: 20 }), 24)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 782.6 }), 61)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 684.6 }), 159)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 900 }), 0)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: null }), 0)
-  assert.equal(obscuredBottomInset({ ...base, vvHeight: 500, fieldFocused: true }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: Number.NaN }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 500, keyboardLikely: true }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 400, vvScale: 2 }), 0)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 400, vvScale: null }), 160)
   assert.equal(obscuredBottomInset({ ...base, vvHeight: 400 }), 160)
+  assert.equal(obscuredBottomInset({ ...base, vvHeight: 0 }), 160)
 })
 
 test('mascot chrome clears the bar and stays put on desktop', () => {

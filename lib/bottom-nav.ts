@@ -50,18 +50,25 @@ export function shouldPopSaved(prev: number | null, next: number, ready: boolean
  * viewport the way Safari does, and the bar's label row sat behind it: the
  * labels showed while scrolling (toolbar collapsed) and vanished at rest.
  * The visual viewport is the part of the layout viewport actually shown, so
- * whatever it does not cover at the bottom is covered by chrome. A focused
- * field means the software keyboard is the overlay in play, which the bar's
- * locked state already handles; a keyboard-sized gap is capped out anyway.
+ * whatever it does not cover at the bottom is covered by chrome. The strip
+ * is measured from the layout viewport's bottom edge, so it already spans
+ * the home-indicator zone — the CSS takes the larger of this and the safe
+ * area, never the sum. Pinch zoom also shrinks the visual viewport, but in
+ * layout units: that gap is page beyond the zoom window, not chrome, so a
+ * non-1 scale zeroes the inset. A likely keyboard (text-entry focus) zeroes
+ * it too — the bar's locked state handles the keyboard — and any gap is
+ * capped, so a keyboard-sized reading can never lift the bar by itself.
  */
 export function obscuredBottomInset(input: {
   innerHeight: number
   vvHeight: number | null
   vvOffsetTop: number
-  fieldFocused: boolean
+  vvScale: number | null
+  keyboardLikely: boolean
 }): number {
-  if (input.fieldFocused) return 0
+  if (input.keyboardLikely) return 0
   if (input.vvHeight == null) return 0
+  if (input.vvScale != null && (!Number.isFinite(input.vvScale) || Math.abs(input.vvScale - 1) > 0.01)) return 0
   const raw = input.innerHeight - input.vvHeight - input.vvOffsetTop
   if (!Number.isFinite(raw) || raw <= 0) return 0
   return Math.min(Math.round(raw), 160)
