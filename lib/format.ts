@@ -32,7 +32,7 @@ export function displayClock(time: string | null | undefined, endTime?: string |
   return formatTime(time)
 }
 
-/** "7:30 pm". Keeps :00. Empty when the listing has no clock time. */
+/** "7:30pm" — one unit, no space before the meridiem. Keeps :00. Empty when the listing has no clock time. */
 export function formatTime(t: string | null | undefined): string {
   if (!t) return ''
   const match = t.match(/^(\d{1,2}):(\d{2})/)
@@ -40,7 +40,7 @@ export function formatTime(t: string | null | undefined): string {
   const hour = Number(match[1])
   if (!Number.isFinite(hour)) return ''
   const h12 = hour % 12 === 0 ? 12 : hour % 12
-  return `${h12}:${match[2]} ${hour < 12 ? 'am' : 'pm'}`
+  return `${h12}:${match[2]}${hour < 12 ? 'am' : 'pm'}`
 }
 
 /** "Sat 21 Nov" on a card, "Saturday 21 November 2026" on a detail page. The calendar day is the stored date, not the viewer's timezone. */

@@ -237,7 +237,8 @@ export function formatBoardRange(ev: SlotInput): BoardRange {
   }
   if (sched.start == null) return { hm: '--:--', ampm: '', endLine: null, endNote: null, label: 'Time not listed' }
   const start = clockParts(sched.start)
-  const startLabel = `${start.hm} ${start.ampm}`
+  // The public label is one unit — "6:30pm", never "6:30 pm" (owner rule).
+  const startLabel = `${start.hm}${start.ampm}`
   const startOnly = { hm: start.hm, ampm: start.ampm, endLine: null, endNote: null, label: startLabel }
   if (sched.end == null || sched.bogusEnd) return startOnly
   const endClockMins = ((sched.end % 1440) + 1440) % 1440
@@ -245,8 +246,10 @@ export function formatBoardRange(ev: SlotInput): BoardRange {
   if (endClockMins === 23 * 60 + 59 && sched.start !== 0) return startOnly
   if ((sched.end % 1440) <= sched.start && !sched.endKey) return startOnly
   const end = clockParts(sched.end)
+  // endLine keeps its space: the row clocks split it back into hm + ampm.
+  // Only the label — the string every other surface prints — is one unit.
   const clock = `${end.hm} ${end.ampm}`
-  const finish = shownFinish(ev, sched, clock)
+  const finish = shownFinish(ev, sched, `${end.hm}${end.ampm}`)
   return { hm: start.hm, ampm: start.ampm, endLine: `– ${clock}`, endNote: finish.endNote, label: `${startLabel} – ${finish.endLabel}` }
 }
 
