@@ -72,6 +72,7 @@ export function FeaturedTurnstile({ city }: { city: string }) {
   const focusRef = useRef(false)
   const touchRef = useRef(false)
   const inViewRef = useRef(true)
+  const reducedRef = useRef(false)
   const idleTimer = useRef<number | null>(null)
 
   const updateEnds = () => {
@@ -91,16 +92,40 @@ export function FeaturedTurnstile({ city }: { city: string }) {
   const scrollByPage = (dir: 1 | -1) => {
     const el = trackRef.current
     if (!el) return
+    if (dir < 0 && !canLeft) return
+    if (dir > 0 && !canRight) return
     noteManualInteraction()
-    el.scrollBy({ left: dir * el.clientWidth, behavior: 'smooth' })
+    el.scrollBy({ left: dir * el.clientWidth, behavior: reducedRef.current ? 'auto' : 'smooth' })
   }
 
   // Readers who prefer reduced motion get a still rail: the auto-scroll
-  // starts stopped (the Play control can still start it deliberately).
+  // starts stopped (the Play control can still start it deliberately —
+  // the controls sit outside the track, so their hover/focus never
+  // trips the reader guards below).
   useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setStopped(true)
-    return () => { if (idleTimer.current) window.clearTimeout(idleTimer.current) }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      reducedRef.current = true
+      setStopped(true)
+    }
+    // A window blur can swallow the pointerup/blur that would clear a
+    // guard ref; reset them all rather than latch the auto-scroll off.
+    const resetGuards = () => { hoverRef.current = false; focusRef.current = false; touchRef.current = false }
+    window.addEventListener('blur', resetGuards)
+    return () => {
+      window.removeEventListener('blur', resetGuards)
+      if (idleTimer.current) window.clearTimeout(idleTimer.current)
+    }
   }, [])
+
+  // A new city starts the rail at its first card, with the reader
+  // guards cleared (a hovered/focused card may unmount without ever
+  // firing the leave/blur that would clear them).
+  useEffect(() => {
+    hoverRef.current = false
+    focusRef.current = false
+    touchRef.current = false
+    trackRef.current?.scrollTo({ left: 0, behavior: 'auto' })
+  }, [city])
 
   // Keep the chevron end states honest on scroll, resize and new cards.
   useEffect(() => {
@@ -110,7 +135,9 @@ export function FeaturedTurnstile({ city }: { city: string }) {
     const onScroll = () => updateEnds()
     el.addEventListener('scroll', onScroll, { passive: true })
     window.addEventListener('resize', onScroll)
-    return () => { el.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onScroll) }
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onScroll) : null
+    ro?.observe(el)
+    return () => { el.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onScroll); ro?.disconnect() }
   }, [loaded, items])
 
   // The rail only advances while it is actually on screen.
@@ -150,11 +177,7 @@ export function FeaturedTurnstile({ city }: { city: string }) {
   const spotlightIds = items.filter((item) => item.sponsored || (item.tier && item.tier !== 'HOT')).map((item) => item.id)
   return (
     // Full-bleed band: breaks out of the 1280px page container to span the whole viewport
-    <section ref={sectionRef} className="vp-spotlight relative mb-8" aria-label="Coming up next" data-peep-rail
-      onMouseEnter={() => { hoverRef.current = true }}
-      onMouseLeave={() => { hoverRef.current = false }}
-      onFocus={() => { focusRef.current = true }}
-      onBlur={() => { focusRef.current = false }}>
+    <section ref={sectionRef} className="vp-spotlight relative mb-8" aria-label="Coming up next" data-peep-rail>
       <ReachBeacon surface="hot" ids={items.map((item) => item.id)} spotlightIds={spotlightIds} />
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <div>
@@ -165,14 +188,14 @@ export function FeaturedTurnstile({ city }: { city: string }) {
           <Link href="/promoters" className="mr-1 text-sm font-semibold text-primary hover:underline">Put your gig up here</Link>
           {loaded && items.length > 0 && (
             <div className="flex items-center gap-2" role="group" aria-label="Coming up next scroll controls">
-              <button type="button" onClick={() => { setStopped((s) => !s); setIdlePaused(false) }} aria-pressed={!stopped} aria-label={stopped ? 'Play auto-scroll' : 'Pause auto-scroll'} className="flex h-11 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-sm font-semibold text-foreground shadow-sm transition hover:border-primary">
+              <button type="button" onClick={() => { if (idleTimer.current) window.clearTimeout(idleTimer.current); setStopped((s) => !s); setIdlePaused(false) }} aria-label={stopped ? 'Play auto-scroll' : 'Pause auto-scroll'} className="flex h-11 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-sm font-semibold text-foreground shadow-sm transition hover:border-primary">
                 {stopped ? <Play className="h-4 w-4" aria-hidden /> : <Pause className="h-4 w-4" aria-hidden />}
                 <span>{stopped ? 'Play' : 'Pause'}</span>
               </button>
-              <button type="button" onClick={() => scrollByPage(-1)} disabled={!canLeft} aria-label="Scroll left" className="grid h-11 w-11 place-items-center rounded-full border border-border bg-card text-foreground shadow-sm transition hover:border-primary disabled:opacity-40">
+              <button type="button" onClick={() => scrollByPage(-1)} aria-disabled={!canLeft} aria-label="Scroll left" className={`grid h-11 w-11 place-items-center rounded-full border border-border bg-card text-foreground shadow-sm transition hover:border-primary ${canLeft ? '' : 'opacity-40'}`}>
                 <ChevronLeft className="h-5 w-5" aria-hidden />
               </button>
-              <button type="button" onClick={() => scrollByPage(1)} disabled={!canRight} aria-label="Scroll right" className="grid h-11 w-11 place-items-center rounded-full border border-border bg-card text-foreground shadow-sm transition hover:border-primary disabled:opacity-40">
+              <button type="button" onClick={() => scrollByPage(1)} aria-disabled={!canRight} aria-label="Scroll right" className={`grid h-11 w-11 place-items-center rounded-full border border-border bg-card text-foreground shadow-sm transition hover:border-primary ${canRight ? '' : 'opacity-40'}`}>
                 <ChevronRight className="h-5 w-5" aria-hidden />
               </button>
             </div>
@@ -180,9 +203,14 @@ export function FeaturedTurnstile({ city }: { city: string }) {
         </div>
       </div>
       <div ref={trackRef} className="vp-rail-track flex snap-x gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:thin]"
-        onWheel={noteManualInteraction}
+        onMouseEnter={() => { hoverRef.current = true }}
+        onMouseLeave={() => { hoverRef.current = false }}
+        onFocus={() => { focusRef.current = true }}
+        onBlur={() => { focusRef.current = false }}
+        onWheel={(e) => { if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) noteManualInteraction() }}
         onPointerDown={() => { touchRef.current = true; noteManualInteraction() }}
         onPointerUp={() => { touchRef.current = false }}
+        onPointerCancel={() => { touchRef.current = false }}
         onPointerLeave={() => { touchRef.current = false }}>
         {loaded ? cards : <div className="vp-rail-hold animate-pulse" aria-hidden />}
       </div>

@@ -90,18 +90,30 @@ test('coming up next: click-to-scroll chevrons, latching pause and a guarded aut
   // states driven by the track's real scroll position.
   assert.match(featured, /aria-label="Scroll left"/)
   assert.match(featured, /aria-label="Scroll right"/)
-  assert.match(featured, /disabled=\{!canLeft\}/)
-  assert.match(featured, /disabled=\{!canRight\}/)
-  assert.match(featured, /scrollBy\(\{ left: dir \* el\.clientWidth, behavior: 'smooth' \}\)/)
-  // The pause control is a labelled toggle that latches until resumed.
+  // End states use aria-disabled, never the disabled attribute, so a
+  // chevron at its end never drops a keyboard user's focus to the body.
+  assert.match(featured, /aria-disabled=\{!canLeft\}/)
+  assert.match(featured, /aria-disabled=\{!canRight\}/)
+  assert.ok(!featured.includes(' disabled={'), 'chevrons must not use the disabled attribute')
+  assert.match(featured, /scrollBy\(\{ left: dir \* el\.clientWidth, behavior: reducedRef\.current \? 'auto' : 'smooth' \}\)/)
+  // The pause control is a labelled action button (no aria-pressed: its
+  // name changes with the action, so a pressed state would contradict it).
   assert.match(featured, /aria-label=\{stopped \? 'Play auto-scroll' : 'Pause auto-scroll'\}/)
+  assert.ok(!featured.includes('aria-pressed'), 'the pause toggle must not carry aria-pressed')
   assert.match(featured, /<span>\{stopped \? 'Play' : 'Pause'\}<\/span>/)
   // Auto-scroll: one card per dwell, looping at the end, and it stands
   // down for reduced-motion readers and for anyone hovering, focusing,
-  // touching or reading off screen.
+  // touching or reading off screen. The guards live on the track, so
+  // the header controls never trip them, and a cancelled pointer
+  // gesture cannot latch the touch guard on.
   assert.match(featured, /AUTO_ADVANCE_MS = 3600/)
   assert.match(featured, /matchMedia\('\(prefers-reduced-motion: reduce\)'\)/)
   assert.match(featured, /scrollTo\(\{ left: 0, behavior: 'auto' \}\)/)
   assert.match(featured, /hoverRef\.current \|\| focusRef\.current \|\| touchRef\.current/)
+  assert.match(featured, /onPointerCancel=\{\(\) => \{ touchRef\.current = false \}\}/)
   assert.match(featured, /IDLE_RESUME_MS = 5000/)
+  // Both card wrappers carry the desktop calc width (parity is pinned
+  // per wrapper, not just on the first match in the file).
+  assert.match(featured, /function PromoteCard[\s\S]*?lg:w-\[calc\(\(100%-4\*var\(--vp-card-gap\)\)\/5\)\]/)
+  assert.ok(!featured.includes('lg:overflow-visible'), 'the featured track never un-clips at desktop widths')
 })
