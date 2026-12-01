@@ -74,12 +74,18 @@ export const CATEGORY_PIN_GLYPHS: Record<string, string> = {
   "Education": "<path d=\"M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z\"></path><path d=\"M22 10v6\"></path><path d=\"M6 12.5V16a6 3 0 0 0 12 0v-3.5\"></path>",
 }
 
+/** The fallback glyph for a pin whose category has no glyph of its
+ * own: Lucide Sparkles — the same fallback `categoryIcon` in lib/board
+ * gives the category chips for a name outside the catalogue (owner,
+ * 2026-12-02). */
+export const UNCATEGORISED_PIN_GLYPH = '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path><path d="M20 3v4"></path><path d="M22 5h-4"></path><path d="M4 17v2"></path><path d="M5 18H3"></path>'
+
 /**
  * One board-map pin as an HTML string. `color` is the category colour
  * (the caller falls back to brand orange for an unknown category); the
  * glyph is looked up by the category name exactly as stored, and a name
- * with no glyph — no category, or one outside the catalogue — keeps the
- * old '?' fallback mark on a brand-orange tile.
+ * with no glyph — no category, or one outside the catalogue — carries
+ * the Sparkles fallback on a brand-orange tile.
  *
  * A promoted pin is the same tile with a 3px ring in its tier colour
  * (owner's Option 1, 2026-12-01): the caller passes the tier colour
@@ -89,9 +95,7 @@ export const CATEGORY_PIN_GLYPHS: Record<string, string> = {
 export function categoryPinHtml(category: string | null | undefined, color: string, tier?: { color: string; halo?: boolean }): string {
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(color.trim()) ? color.trim() : '#FF7A35'
   const glyph = category ? CATEGORY_PIN_GLYPHS[category] : undefined
-  const mark = glyph
-    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true">${glyph}</svg>`
-    : '<span style="font-size:16px;font-weight:700;line-height:1">?</span>'
+  const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true">${glyph ?? UNCATEGORISED_PIN_GLYPH}</svg>`
   const rawRing = tier && typeof tier.color === 'string' ? tier.color.trim() : ''
   const ringColor = /^#[0-9a-fA-F]{6}$/.test(rawRing) ? rawRing : null
   const border = ringColor ? `border-color:${ringColor};border-width:3px` : 'border-color:#fff'

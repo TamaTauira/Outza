@@ -106,9 +106,16 @@ test('the map wires tier rings from the tier definitions, halo on GOLD only', ()
   assert.match(mapView, /halo: tier === 'GOLD'/)
 })
 
-test('a pin with no category keeps the ? fallback on a brand-orange tile', () => {
+test('a pin with no category carries the Sparkles fallback on a brand-orange tile', () => {
   const html = categoryPinHtml(null, '#FF7A35')
-  assert.match(html, />\?</)
+  assert.doesNotMatch(html, />\?</)
+  assert.match(html, /<svg/)
+  // The Sparkles glyph, exactly as the category chips render it.
+  assert.match(html, /M9\.937 15\.5/)
   assert.match(html, /background-color:rgb\(255, 238, 229\)/)
   assert.match(html, /color:#FF7A35/)
+  // A stored name outside the catalogue gets the same fallback.
+  const unknown = categoryPinHtml('Not A Category', '#FF7A35')
+  assert.doesNotMatch(unknown, />\?</)
+  assert.match(unknown, /M9\.937 15\.5/)
 })

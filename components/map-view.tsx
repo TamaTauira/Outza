@@ -108,7 +108,14 @@ function popupHtml(e: any, tier?: string) {
   const titleHtml = title.trim()
     ? `<a class="se-pop-title" data-event-peek="1" href="${esc(detailHref)}">${esc(title)}</a>`
     : `<div class="se-pop-title">${esc(title)}</div>`
-  return `<div class="se-pop">${tier ? `<span class="se-pop-tier se-${tier.toLowerCase()}">${esc(tierDef(tier)?.name ?? tier)}</span>` : ''}
+  // A short boost (Evening / Day pass) has no tier definition; its chip
+  // reads "Sponsored" in the neutral Boost silver — the same fallback
+  // the featured cards use for a sponsored badge with no tier colour —
+  // instead of printing the raw inventory key (owner, 2026-12-02).
+  const boostChip = tier === 'EVENING' || tier === 'DAY_PASS'
+  const tierName = tier ? (tierDef(tier)?.name ?? (boostChip ? 'Sponsored' : tier)) : ''
+  const tierClass = boostChip ? 'se-silver' : tier ? `se-${tier.toLowerCase()}` : ''
+  return `<div class="se-pop">${tier ? `<span class="se-pop-tier ${tierClass}">${esc(tierName)}</span>` : ''}
     ${photo}
     ${titleHtml}
     <div class="se-pop-meta">${esc(date)}${clock ? ` · ${esc(clock)}` : ''}<br/>${esc(e?.venueName)}</div>
