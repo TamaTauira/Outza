@@ -138,7 +138,7 @@ test('Gay 2027 in Sydney returns BIG GAY BLOCK PARTY and does not invent a listi
 })
 
 test('topic words are the catalogue’s own words, not a sentence’s other nouns', () => {
-  for (const word of ['market', 'markets', 'yoga', 'classical', 'comedy', 'festival', 'workshop']) {
+  for (const word of ['market', 'markets', 'yoga', 'classical', 'comedy', 'festival', 'workshop', 'movie', 'movies']) {
     assert.equal(isTopicWord(word), true, word)
   }
   for (const word of ['lunch', 'dinner', 'food', 'wine', 'class', 'basket', 'truck', 'asdfgh']) {
@@ -183,6 +183,61 @@ test('a yoga ask broadened past "classes" still leads with yoga', () => {
   assert.deepEqual(filters.keywords, ['yoga', 'class'])
   const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
   assert.deepEqual(results.map((r) => r.id), ['yoga', 'ballet'])
+})
+
+test('a film row answers the movie leg of a dinner-and-a-movie ask', () => {
+  const row = (over: Partial<AskRow> & Pick<AskRow, 'id' | 'title' | 'date'>): AskRow => ({
+    time: '19:00', venueName: 'Somewhere', suburb: 'CBD', city: 'Sydney', category: 'Food & Drink', subTags: [],
+    isFree: false, price: '$40', priceMin: 40, description: '',
+    ...over,
+  })
+  const rows: AskRow[] = [
+    row({ id: 'cruise', title: 'Harbour Dinner Cruise', date: '2026-12-05', time: '19:30', description: 'A two-hour dinner cruise on the harbour.' }),
+    row({ id: 'film', title: 'Moonlight Cinema in the Park', date: '2026-12-05', time: '20:00', category: 'Arts & Culture', subTags: ['Film'], description: 'An open-air film screening under the stars.' }),
+  ]
+  const filters = interpretQuery('dinner and a movie on Saturday night', '2026-12-01')
+  assert.deepEqual(filters.keywords, ['dinner', 'movie'])
+  // The film row matches "movie" only through its Film tag — before the
+  // movie→Film form existed it matched nothing at all and the ask was
+  // a dinner list with a two-point category nudge as the movie leg's
+  // only representation.
+  const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
+  assert.deepEqual(results.map((r) => r.id), ['film', 'cruise'])
+})
+
+test('a tag-only topic match does not outscore two of the person’s words', () => {
+  const row = (over: Partial<AskRow> & Pick<AskRow, 'id' | 'title' | 'date'>): AskRow => ({
+    time: '10:00', venueName: 'Somewhere', suburb: 'CBD', city: 'Sydney', category: 'Community', subTags: [],
+    isFree: false, price: '$20', priceMin: 20, description: '',
+    ...over,
+  })
+  const rows: AskRow[] = [
+    row({ id: 'yoga', title: 'Sunrise Session', date: '2026-12-06', time: '07:00', subTags: ['Yoga'], description: 'A gentle start to the day.' }),
+    row({ id: 'feast', title: 'Harbour Cruise', date: '2026-12-05', time: '12:00', description: 'Lunch and dinner included on board.' }),
+  ]
+  const filters = { keywords: ['yoga', 'lunch', 'dinner'], category: '', subTag: '', dateFrom: '2026-12-01', dateTo: '2026-12-14', city: 'Sydney', suburb: '', isFree: false, lgbtiq: false }
+  // Both rows are partials worth two word-units (one topic word vs two
+  // generic words), so the earlier day wins. A flat extra boost for the
+  // tag hit — the same evidence the units already count — put the
+  // tag-only row first.
+  const results = rankAskRows(rows, filters, 50)
+  assert.deepEqual(results.map((r) => r.id), ['feast', 'yoga'])
+})
+
+test('equal market title matches order by start time, tagged or not', () => {
+  const row = (over: Partial<AskRow> & Pick<AskRow, 'id' | 'title' | 'date'>): AskRow => ({
+    time: '09:00', venueName: 'Somewhere', suburb: 'CBD', city: 'Sydney', category: 'Community', subTags: [],
+    isFree: true, price: 'Free', priceMin: 0, description: '',
+    ...over,
+  })
+  const rows: AskRow[] = [
+    row({ id: 'late', title: 'Burwood Spring Market', date: '2026-12-05', time: '10:00', subTags: ['Market'] }),
+    row({ id: 'early', title: 'EQ Markets', date: '2026-12-05', time: '08:00' }),
+  ]
+  const filters = interpretQuery('markets this weekend', '2026-12-01')
+  assert.deepEqual(filters.keywords, ['market'])
+  const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
+  assert.deepEqual(results.map((r) => r.id), ['early', 'late'])
 })
 
 test('relaxedKeywords falls back to the longest topic word, short topics included', () => {
