@@ -1072,10 +1072,10 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   min-width: 0;
   max-width: 100%;
 }
-.vp-rail-track { min-height: 13rem; }
+.vp-rail-track { min-height: 14.5rem; }
 .vp-rail-hold {
   width: 200px;
-  height: 13rem;
+  height: 14.5rem;
   border-radius: var(--vp-radius-card);
   background: hsl(var(--card));
 }

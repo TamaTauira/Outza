@@ -77,7 +77,7 @@ export function RailCard({
   // the board card carries in its foot, derived from the event's own
   // category (parent category, as the board grid labels it) so every
   // rail — featured, Tonight, This weekend — shows it identically.
-  const typeName = parentCategory(ev.category) || ev.category
+  const typeName = parentCategory(ev.category)
   const typeColor = CATEGORIES.find((c) => c.name === typeName)?.color ?? '#FF7A35'
   const TypeIcon = categoryIcon(typeName)
   return (
