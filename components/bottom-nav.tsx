@@ -18,7 +18,7 @@ import './bottom-nav.css'
 
 const LEFT = [
   { key: 'board', label: navItem('board').label, href: '/', Icon: PeepIcon },
-  { key: 'map', label: navItem('map').label, href: '/map', Icon: MapPin },
+  { key: 'map', label: navItem('map').label, href: '/?view=map', Icon: MapPin },
   { key: 'local', label: navItem('local').label, href: '/local', Icon: House },
 ] as const
 
@@ -29,7 +29,10 @@ const RIGHT = [
 
 type TabKey = (typeof LEFT)[number]['key'] | (typeof RIGHT)[number]['key']
 
-function tabCurrent(key: TabKey, pathname: string | null) {
+function tabCurrent(key: TabKey, pathname: string | null, activeView?: 'board' | 'map' | 'saved') {
+  // Discover's in-page map mode: the address is '/', but the Map tab is
+  // the current one and Explore is not.
+  if (activeView === 'map' && pathname === '/') return key === 'map'
   if (pathname?.startsWith('/account') || pathname?.startsWith('/together')) return false
   if (key === 'local') return pathname?.startsWith('/local') ?? false
   if (key === 'itinerary') return pathname?.startsWith('/itinerary') ?? false
@@ -74,7 +77,7 @@ function pageCity() {
 }
 
 /** Fixed destination bar. Hidden from desktop and tablet landscape in CSS. */
-export function BottomNav({ savedCount, ready = true }: { savedCount: number; ready?: boolean }) {
+export function BottomNav({ savedCount, ready = true, activeView }: { savedCount: number; ready?: boolean; activeView?: 'board' | 'map' | 'saved' }) {
   const pathname = usePathname()
   const navRef = useRef<HTMLElement>(null)
   const [askOpen, setAskOpen] = useState(false)
@@ -177,7 +180,7 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   }
 
   const tab = (item: (typeof LEFT)[number] | (typeof RIGHT)[number]) => {
-    const current = tabCurrent(item.key, pathname)
+    const current = tabCurrent(item.key, pathname, activeView)
     const name = item.key === 'saved' ? (savedCount > 0 ? `Saved, ${savedCount}` : 'Saved') : item.key === 'local' ? 'VibePeep Local' : item.label === 'Itinerary' ? 'Itinerary' : item.label
     const { Icon } = item
     return (
