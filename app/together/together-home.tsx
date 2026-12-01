@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Loader2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { CITIES } from '@/lib/cities'
+import { PageHero } from '@/components/page-hero'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Surface } from '@/components/ui/surface'
@@ -44,12 +45,10 @@ export function TogetherHome() {
 
   return (
     <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
-      <p className="vp-eyebrow text-primary">VibePeep Together</p>
-      <h1 className="font-display text-h1 mt-2">Plan it with your people.</h1>
-      <p className="mt-3 text-muted-foreground text-base sm:text-lg">Shortlist a few events, send one link, and vote. Guests can join without making an account.</p>
+      <PageHero variant="together" />
 
-      <div className="vp-card-grid mt-[var(--vp-card-gap)] items-stretch lg:grid-cols-2">
-      <Surface pad="lg">
+      <div className="mt-6 grid min-w-0 items-stretch gap-6 lg:grid-cols-2">
+      <Surface pad="lg" radius="hero" className="min-w-0 border-0">
       <form onSubmit={create} className="space-y-3">
         <label className="block text-sm font-semibold" htmlFor="plan-name">Plan name</label>
         <input id="plan-name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} placeholder="Saturday in Newtown" className="h-control w-full rounded-control border border-border bg-background px-3 text-base" />
@@ -69,8 +68,8 @@ export function TogetherHome() {
       </form>
       </Surface>
 
-      <section>
-        <h2 className="mb-3 font-display text-h3">Your plans</h2>
+      <section className="min-w-0">
+        <h2 className="mb-3 font-display text-2xl font-bold">Your plans</h2>
         {plans === null && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
         {plans?.length === 0 && (
           <EmptyState
@@ -84,7 +83,7 @@ export function TogetherHome() {
         <ul className="space-y-2">
           {plans?.map((plan) => (
             <li key={plan.token}>
-              <Link href={`/together/${plan.token}`} className="block rounded-xl border border-border bg-card px-4 py-3 hover:bg-muted">
+              <Link href={`/together/${plan.token}`} className="block rounded-hero border border-border bg-card p-5 hover:bg-muted">
                 <span className="font-semibold">{plan.name}</span>
                 <span className="block text-sm text-muted-foreground mt-0.5">
                   {[plan.city, plan.planDate, `${plan.items} options`, `${plan.votes} votes`].filter(Boolean).join(' · ')}
