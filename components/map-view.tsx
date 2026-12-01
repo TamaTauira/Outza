@@ -100,9 +100,17 @@ function popupHtml(e: any, tier?: string) {
   const p = formatPrice(e?.isFree, e?.price, e?.priceMin, e?.priceMax)
   const img = pictureSrc(e, 'popup')
   const photo = holdingPicture(e, 'popup') ? `<img class="se-pop-hold" src="${esc(img)}" alt="" />` : popupPhotoHtml(e, img)
+  // The name is a link to the same details destination as the Details
+  // link below (owner, 2026-12-01). A record with no title keeps the
+  // plain heading div — an empty anchor would be a focusable link with
+  // no accessible name.
+  const title = String(e?.title ?? '')
+  const titleHtml = title.trim()
+    ? `<a class="se-pop-title" data-event-peek="1" href="${esc(detailHref)}">${esc(title)}</a>`
+    : `<div class="se-pop-title">${esc(title)}</div>`
   return `<div class="se-pop">${tier ? `<span class="se-pop-tier se-${tier.toLowerCase()}">${esc(tierDef(tier)?.name ?? tier)}</span>` : ''}
     ${photo}
-    <div class="se-pop-title">${esc(e?.title)}</div>
+    ${titleHtml}
     <div class="se-pop-meta">${esc(date)}${clock ? ` · ${esc(clock)}` : ''}<br/>${esc(e?.venueName)}</div>
     <div class="se-pop-row"><span class="se-pop-price ${p.kind === 'free' ? 'free' : ''}">${esc(p.prefix ? `${p.prefix} ` : '')}${esc(p.value)}</span>
     <a data-event-peek="1" href="${esc(detailHref)}">Details →</a></div></div>`
