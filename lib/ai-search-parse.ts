@@ -39,7 +39,7 @@ export interface AiFilters {
   pastIntent?: boolean
 }
 
-const GENERIC = new Set(['live', 'music', 'live music', 'event', 'events', 'things', 'fun', 'stuff', 'show', 'shows', 'activities'])
+const GENERIC = new Set(['live', 'music', 'live music', 'event', 'events', 'things', 'fun', 'stuff', 'show', 'shows', 'activities', 'followed', 'following', 'then', 'afterwards', 'after', 'before', 'plus', 'nearby', 'plan'])
 const SOFT = new Set(['upcoming', 'coming', 'soon', 'later', 'future', 'year', 'years'])
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 const clean = (s: unknown, n = 40) => (typeof s === 'string' ? s.replace(/[^\p{L}\p{N} '&-]/gu, '').trim().slice(0, n) : '')
@@ -320,6 +320,7 @@ const WEEKDAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', '
 const DATE_WORDS = new Set([
   'next', 'week', 'weeks', 'month', 'night', 'nights', 'christmas', 'xmas', 'saturday', 'sunday',
   'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'tonight', 'today', 'tomorrow', 'weekend',
+  'morning', 'afternoon', 'evening',
 ])
 
 /** Common misspellings and names for the same thing, applied before the rules run. */
@@ -394,7 +395,7 @@ function hasTerm(haystack: string, term: string): boolean {
 }
 
 function categoryFromQuery(s: string): { category: string; subTag: string } {
-  if (/\b(films?|cinema|screenings?|documentary|documentaries)\b/.test(s)) return { category: 'Arts & Culture', subTag: 'Film' }
+  if (/\b(films?|movies?|cinema|screenings?|documentary|documentaries)\b/.test(s)) return { category: 'Arts & Culture', subTag: 'Film' }
   if (/\bworkshops?\b/.test(s)) return { category: 'Business', subTag: 'Workshop' }
   if (/\b(exhibitions?|gallery|galleries)\b/.test(s)) return { category: 'Arts & Culture', subTag: 'Exhibition' }
   if (/\b(comedy|comedian)\b/.test(s)) return { category: 'Arts & Culture', subTag: 'Comedy' }
@@ -491,6 +492,16 @@ export function fallbackParse(q: string, today: string) {
     out.timeOfDay = 'evening'
     if (out.maxPrice == null) out.maxPrice = 80
   }
+  // Time-of-day words are filters, not text needles: "markets in the
+  // morning" asks for morning markets, and "free afternoon" is the
+  // preset chip's own words. Left as keywords they ANDed the search
+  // onto the handful of listings whose titles happen to say the word.
+  // The route's SQL windows and post-filters for all three already exist.
+  if (!out.timeOfDay) {
+    if (/\bmorning\b/.test(s)) out.timeOfDay = 'morning'
+    else if (/\bafternoon\b/.test(s)) out.timeOfDay = 'afternoon'
+    else if (/\bevening\b/.test(s)) out.timeOfDay = 'evening'
+  }
   const cat = categoryFromQuery(s)
   if (!dateNight && cat.category) out.category = cat.category
   if (!dateNight && cat.subTag) out.subTag = cat.subTag
@@ -503,7 +514,7 @@ export function fallbackParse(q: string, today: string) {
   if (place?.suburb) out.suburb = place.suburb
   else if (folded) out.suburb = folded
   const city = String(out.city || '')
-  const stop = new Set(['the', 'and', 'for', 'with', 'this', 'that', 'what', 'whats', 'events', 'event', 'near', 'free', 'paid', 'under', 'something', 'things', 'thing', 'some', 'show', 'find', 'me', 'on', 'in', 'to', 'do', 'a', 'an', 'of', 'at', 'live', 'music', 'nye', 'new', 'year', 'eve', 'bar', ...DATE_WORDS, ...SOFT, ...Object.keys(MONTH_FULL), ...Object.keys(MONTH_ABBR), 'may'])
+  const stop = new Set(['the', 'and', 'for', 'with', 'this', 'that', 'what', 'whats', 'events', 'event', 'near', 'free', 'paid', 'under', 'something', 'things', 'thing', 'some', 'show', 'find', 'me', 'on', 'in', 'to', 'do', 'a', 'an', 'of', 'at', 'live', 'music', 'nye', 'new', 'year', 'eve', 'bar', 'followed', 'following', 'then', 'afterwards', 'after', 'before', 'plus', 'nearby', 'plan', ...DATE_WORDS, ...SOFT, ...Object.keys(MONTH_FULL), ...Object.keys(MONTH_ABBR), 'may'])
   if (city) city.toLowerCase().split(/\s+/).forEach((w) => stop.add(w))
   const focus = place?.suburb || folded
   if (focus) focus.toLowerCase().split(/\s+/).forEach((w) => stop.add(w))
@@ -511,6 +522,32 @@ export function fallbackParse(q: string, today: string) {
   if (out.pastIntent) { stop.add('last'); stop.add('yesterday'); stop.add('just'); stop.add('gone'); stop.add('passed') }
   const words = s.replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !stop.has(w) && !/^\d+$/.test(w)).map(stemKeyword)
   out.keywords = [...new Set(words)].slice(0, 4)
+  // A category word the parser itself inferred is a filter, not a second
+  // text needle: "Family Sunday" ANDed the word "family" against the
+  // Family catalogue and thinned a whole Sunday of stock to four rows.
+  // The comparison is exact, not stemmed, so "art" survives an
+  // Arts & Culture inference — only the category's own name is spent.
+  if (cat.category) {
+    const catWords = new Set(cat.category.toLowerCase().split(/[^a-z]+/).filter(Boolean))
+    out.keywords = (out.keywords as string[]).filter((w) => !catWords.has(w))
+  }
+  // A capitalised place word after a preposition that nothing resolved —
+  // not a catalogue suburb, not a named or folded city, not a known
+  // uncovered place — is a place guess, not a topic ("food trucks near
+  // Central"). Left as a keyword it is ANDed as text, and a rescue pass
+  // can carry it onto the wrong map entirely (Central Coast). Resolved
+  // places are filters already; their words never need this drop.
+  const resolvedWords = new Set<string>()
+  for (const name of [place?.suburb ?? '', folded, city, ...uncoveredPlacesInQuery(q)]) {
+    name.toLowerCase().split(/[^a-z]+/).filter(Boolean).forEach((w) => resolvedWords.add(w))
+  }
+  const placeDrops = new Set<string>()
+  for (const m of q.matchAll(/\b(?:near|in|at|around)\s+([A-Z][a-z]+)\b/g)) {
+    const w = m[1].toLowerCase()
+    if (resolvedWords.has(w) || stop.has(w) || MONTH_FULL[w] || MONTH_ABBR[w] || (WEEKDAY_NAMES as readonly string[]).includes(w)) continue
+    placeDrops.add(stemKeyword(w))
+  }
+  if (placeDrops.size) out.keywords = (out.keywords as string[]).filter((w) => !placeDrops.has(w))
   return out
 }
 
@@ -550,10 +587,15 @@ export function normalise(raw: any, today: string, explicitDates = false): AiFil
       return true
     })
     .slice(0, 4)
+  const category = CAT_NAMES.includes(raw?.category) ? raw.category : ''
+  // The model's own category word is the filter, not a keyword — the
+  // same double-count the fallback drop above prevents.
+  const catWords = new Set(category.toLowerCase().split(/[^a-z]+/).filter(Boolean))
+  const dedupedKeywords = catWords.size ? keywords.filter((k: string) => !catWords.has(k)) : keywords
   const maxPrice = Number(raw?.maxPrice)
   return {
     dateFrom: from, dateTo: to,
-    category: CAT_NAMES.includes(raw?.category) ? raw.category : '',
+    category,
     isFree: raw?.isFree === true,
     maxPrice: Number.isFinite(maxPrice) && maxPrice > 0 ? Math.min(maxPrice, 2000) : null,
     lgbtiq: raw?.lgbtiq === true,
@@ -561,7 +603,7 @@ export function normalise(raw: any, today: string, explicitDates = false): AiFil
     suburb,
     subTag: typeof raw?.subTag === 'string' ? raw.subTag : '',
     paidOnly: raw?.paidOnly === true,
-    keywords,
+    keywords: dedupedKeywords,
     soon: false,
     city,
     nearMe: false,
