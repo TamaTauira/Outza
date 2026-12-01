@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CalendarDays, Heart, LayoutGrid, LayoutList, MapPin, Plus } from 'lucide-react'
@@ -12,7 +13,6 @@ import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName } from '@/lib/cities'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Calendar } from '@/components/ui/calendar'
-import { LocalNeighbourhoodMap, type LocalMapPin } from '@/components/local-neighbourhood-map'
 import { HeroCard } from '@/components/hero-card'
 import { CityPicker } from '@/components/city-picker'
 import { SearchBar } from '@/components/search-bar'
@@ -30,6 +30,16 @@ import { cn } from '@/lib/utils'
 import { ItineraryButton } from '@/components/itinerary-button'
 import { ListingBoardCard } from '@/components/listing-board-card'
 import { BoardHeadings, BoardRow, GroupBar, getStatus, type BoardEvent } from '@/components/board-row'
+import type { FilterState } from '@/components/filter-panel'
+
+const MapView = dynamic(() => import('@/components/map-view').then((m) => m.MapView), {
+  ssr: false,
+  loading: () => <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Unfolding the map…</div>,
+})
+
+// MapView's filters prop is required even in locked (eventsOverride) mode,
+// where it is never read — the same stub Saved passes (saved-board.tsx).
+const QUIET_FILTERS: FilterState = { category: '', categories: [], subTag: '', suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: '' }
 
 export type LocalItem = {
   id: string
@@ -113,7 +123,7 @@ function priceLine(ev: LocalItem) {
 
 export function LocalBrowse({
   city, setCity, query, setQuery, applyQuery, appliedQuery, suburb, setSuburb, category, setCategory, when, setWhen,
-  items, error, onRetry, days, pins, today, hotKey, setHotKey, focusKey, focusPin,
+  items, error, onRetry, days, today, hotKey, setHotKey,
   closed, setClosed, more, setMore, isSaved, save, onList, onMine, onHow, nowMinutes, updatedAt,
 }: {
   city: string
@@ -132,12 +142,9 @@ export function LocalBrowse({
   error: string | null
   onRetry?: () => void
   days: [string, LocalItem[]][]
-  pins: LocalMapPin[]
   today: string | null
   hotKey: string | null
   setHotKey: (key: string | null) => void
-  focusKey: string | null
-  focusPin: (key: string) => void
   closed: Record<string, boolean>
   setClosed: (next: Record<string, boolean> | ((current: Record<string, boolean>) => Record<string, boolean>)) => void
   more: Record<string, boolean>
@@ -185,14 +192,26 @@ export function LocalBrowse({
     ? 'Four picks. Swipe across, then the full list is below.'
     : `${['One', 'Two', 'Three'][featured.length - 1]} pick${featured.length === 1 ? '' : 's'}. Swipe across, then the full list is below.`
   const ordered = days
+  // The shared map reads latitude/longitude, so Local items go through the
+  // board adapter rather than the old map's lat/lng pin records. One record
+  // per listing id (first occurrence in the current filtered set): MapView
+  // keys its markers by raw id, and a recurring listing shares its id
+  // across dates, so later occurrences of the same listing get no marker
+  // of their own — the first occurrence's pin stands for the listing.
+  const mapPins = useMemo(() => {
+    const seen = new Set<string>()
+    const out: BoardEvent[] = []
+    for (const ev of items ?? []) {
+      if (typeof ev.lat !== 'number' || typeof ev.lng !== 'number' || !Number.isFinite(ev.lat) || !Number.isFinite(ev.lng)) continue
+      if (seen.has(ev.id)) continue
+      seen.add(ev.id)
+      out.push(toBoardEvent(ev))
+    }
+    return out
+  }, [items])
 
   const pick = (key: string) => setCategory(category === key ? '' : key)
   const openListing = (href: string) => router.push(href || '/local', { scroll: false })
-  const reveal = (key: string) => {
-    setMode('board')
-    focusPin(key)
-  }
-
   return (
     <div className="min-w-0">
       <HeroCard
@@ -347,7 +366,11 @@ export function LocalBrowse({
 
         {mode === 'map' && (
           <div className="mt-3 h-[38rem] sm:h-[44rem]">
-            <LocalNeighbourhoodMap pins={pins} city={city} hotKey={hotKey} focusKey={focusKey} onHot={setHotKey} onFocus={reveal} onCity={setCity} loading={!items && !error} className="h-full" />
+            {mapPins.length > 0 ? (
+              <MapView filters={QUIET_FILTERS} searchQuery="" city={city} bleed eventsOverride={mapPins} countNoun="listings" />
+            ) : (
+              <p className="text-sm text-muted-foreground">No pins for this filter yet. The list still has the goods.</p>
+            )}
           </div>
         )}
 
@@ -391,7 +414,7 @@ export function LocalBrowse({
                   <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
                   {open && (
                     <div className="vp-board-grid is-local">
-                      {shown.map((ev) => <BoardCard key={rowKey(ev)} ev={ev} hot={hotKey === rowKey(ev) || focusKey === rowKey(ev)} onHot={setHotKey} saved={isSaved(localFeedSaveId(ev))} onSave={() => save(ev)} onOpen={() => openListing(ev.href)} />)}
+                      {shown.map((ev) => <BoardCard key={rowKey(ev)} ev={ev} hot={hotKey === rowKey(ev)} onHot={setHotKey} saved={isSaved(localFeedSaveId(ev))} onSave={() => save(ev)} onOpen={() => openListing(ev.href)} />)}
                     </div>
                   )}
                   {open && hidden > 0 && (
@@ -425,7 +448,7 @@ export function LocalBrowse({
                           status={getStatus(board, ev.date, today, nowMinutes)}
                           saved={isSaved(localFeedSaveId(ev))}
                           onToggleSave={() => save(ev)}
-                          active={hotKey === key || focusKey === key}
+                          active={hotKey === key}
                         />
                       </div>
                     )
