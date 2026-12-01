@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react'
 import { holdScrollRestore } from '@/lib/scroll-memory'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
-import { areasForCity } from '@/lib/categories'
 import { addDays } from '@/lib/board'
 import { minutesNow, orderedWindow } from '@/lib/listing-window'
 import { RailCard } from '@/components/rail-card'
@@ -68,13 +67,11 @@ export function HomeRails({
   today,
   onSeeAll,
   onShown,
-  onSuburb,
 }: {
   city: string
   today: string | null
   onSeeAll: (kind: 'tonight' | 'weekend') => void
   onShown?: (ids: string[]) => void
-  onSuburb?: (suburb: string) => void
 }) {
   const [rows, setRows] = useState<RailEvent[]>([])
   const [featured, setFeatured] = useState<RailEvent[]>([])
@@ -83,10 +80,9 @@ export function HomeRails({
   const [reloadKey, setReloadKey] = useState(0)
   // A new city means the rows on screen belong to the old one. Clear them as
   // well as the ready flag during render, not in an effect: an effect runs
-  // after the first paint with the new city, so the old city's cards — and
-  // the neighbourhood counts derived from the old rows — showed under the
-  // new city's heading ("Tonight in …") for a beat while the refetch was in
-  // flight (E2E-13; transition leak).
+  // after the first paint with the new city, so the old city's cards
+  // showed under the new city's heading ("Tonight in …") for a beat while
+  // the refetch was in flight (E2E-13; transition leak).
   const [prevCity, setPrevCity] = useState(city)
   const [prevToday, setPrevToday] = useState(today)
   if (prevCity !== city || prevToday !== today) {
@@ -171,16 +167,6 @@ export function HomeRails({
   ]
   const shown = rails.flatMap((r) => r.items.map((ev) => ev.id))
 
-  const areas = areasForCity(city)
-  const counts = new Map<string, number>()
-  for (const ev of rows) {
-    const blob = `${ev.suburb ?? ''} ${ev.venueAddress ?? ''} ${ev.venueName ?? ''}`.toLowerCase()
-    for (const area of areas) {
-      if (blob.includes(area.toLowerCase())) counts.set(area, (counts.get(area) ?? 0) + 1)
-    }
-  }
-  const neighbourhoods = [...counts.entries()].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 14)
-
   return (
     <div className="mb-8 space-y-6">
       {offline && (rows.length > 0 || featured.length > 0) && (
@@ -209,19 +195,6 @@ export function HomeRails({
         </section>
         )
       })}
-      {neighbourhoods.length > 0 && (
-        <section id="neighbourhoods" aria-label="A peep around the neighbourhoods">
-          <h2 className="font-display text-h2">A peep around the neighbourhoods</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Tap a suburb to filter the list. No extra posters.</p>
-          <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {neighbourhoods.map(([name, count]) => (
-              <button key={name} type="button" onClick={() => onSuburb?.(name)} className="h-10 shrink-0 rounded-full border border-border bg-card px-3 text-sm font-medium hover:border-primary">
-                {name} <span className="text-muted-foreground">{count}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
       <Shown ids={shown} onShown={onShown} />
     </div>
   )
