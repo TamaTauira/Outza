@@ -1,8 +1,11 @@
 /**
- * Genre holding art in public/placeholders/<slug>/<slot>.webp.
- * Each slot is drawn at that slot's aspect ratio, so the page shows the file
- * whole (object-contain) instead of cropping one poster into every frame.
- * Files are the 2× size of the largest box that slot is shown in.
+ * Holding art in public/placeholders/<slug>/<slot>.webp.
+ * The 2026-12 set is full-bleed mascot scenes with no baked-in text or
+ * wordmark: the scene fills its frame edge to edge, so every surface shows
+ * it with object-cover at the slot's own aspect ratio. Files are the 2×
+ * size of the largest box that slot is shown in (board is the master
+ * frame itself). Holding art never gets the edge-melt treatment — that is
+ * for real photos only.
  */
 
 export const PLACEHOLDER_SLUGS = [
@@ -29,7 +32,16 @@ export const LOCAL_HOLDING_SLUGS = [
 ] as const
 
 export type LocalHoldingSlug = (typeof LOCAL_HOLDING_SLUGS)[number]
-export type HoldingSlug = PlaceholderSlug | LocalHoldingSlug
+
+/**
+ * Scenes added by the 2026-12 holding-art programme: `markets` and `stage`
+ * are subTag-level scenes (see the hint table in placeholderSlug), and
+ * `generic` is the neutral fallback for anything unrecognised.
+ */
+export const EXTRA_HOLDING_SLUGS = ['markets', 'stage', 'generic'] as const
+
+export type ExtraHoldingSlug = (typeof EXTRA_HOLDING_SLUGS)[number]
+export type HoldingSlug = PlaceholderSlug | LocalHoldingSlug | ExtraHoldingSlug
 
 const LOCAL_HOLDING = new Set<string>(LOCAL_HOLDING_SLUGS)
 
@@ -39,7 +51,11 @@ export const PLACEHOLDER_SLOTS = {
   hero: { w: 1600, h: 900 },
   /** Event hero from 640px up. 3:1. */
   'hero-wide': { w: 2400, h: 800 },
-  /** Board cards, home rails, promoter preview. 4:3. */
+  /** Event peek sheet from 640px up, where the frame is 2:1. */
+  'peek-wide': { w: 2000, h: 1000 },
+  /** Board grid cards (Discover + Local boards). 16:10 — the master frame. */
+  board: { w: 1664, h: 1040 },
+  /** Home rails, Saved, guides, promoter preview. 4:3. */
   card: { w: 1600, h: 1200 },
   /** Hot right now. 16:9. */
   featured: { w: 1920, h: 1080 },
@@ -57,10 +73,10 @@ export const PLACEHOLDER_SLOTS = {
 
 export type PlaceholderSlot = keyof typeof PLACEHOLDER_SLOTS
 
-const SLUGS = new Set<string>(PLACEHOLDER_SLUGS)
+const SLUGS = new Set<string>([...PLACEHOLDER_SLUGS, ...EXTRA_HOLDING_SLUGS])
 
-/** Names and slugs that are not already one of the ten file stems. */
-const ALIAS: Record<string, PlaceholderSlug> = {
+/** Names and slugs that are not already one of the file stems. */
+const ALIAS: Record<string, HoldingSlug> = {
   arts: 'arts-culture',
   culture: 'arts-culture',
   theatre: 'arts-culture',
@@ -71,8 +87,8 @@ const ALIAS: Record<string, PlaceholderSlug> = {
   food: 'food-drink',
   drink: 'food-drink',
   dining: 'food-drink',
-  market: 'community',
-  markets: 'community',
+  market: 'markets',
+  markets: 'markets',
   sport: 'sports',
   kids: 'family',
   children: 'family',
@@ -84,40 +100,79 @@ const ALIAS: Record<string, PlaceholderSlug> = {
   warehouse: 'community',
   'warehouse-sales': 'community',
   'school-fundraisers': 'family',
-  'farmers-markets': 'community',
+  'farmers-markets': 'markets',
   'community-sport': 'sports',
   'community-events': 'community',
   'local-art': 'arts-culture',
 }
 
-const DEFAULT_SLUG: PlaceholderSlug = 'community'
+/**
+ * The fallback is the neutral `generic` scene, never a specific scene
+ * presented as if it were right: an unmapped category getting, say, the
+ * market stall would be a silent wrong picture. The fallback is loud in
+ * development instead — see fallbackSlug.
+ */
+const DEFAULT_SLUG: HoldingSlug = 'generic'
 
-export function placeholderSlug(category?: string | null): HoldingSlug {
-  const raw = (category ?? '').trim().toLowerCase()
-  if (!raw) return DEFAULT_SLUG
-  if (LOCAL_HOLDING.has(raw)) return raw as LocalHoldingSlug
-  if (ALIAS[raw]) return ALIAS[raw]
-  const slug = raw.replace(/&/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  if (LOCAL_HOLDING.has(slug)) return slug as LocalHoldingSlug
-  if (SLUGS.has(slug)) return slug as PlaceholderSlug
-  if (ALIAS[slug]) return ALIAS[slug]
+const warnedFallbacks = new Set<string>()
+
+function fallbackSlug(raw: string): HoldingSlug {
+  if (!warnedFallbacks.has(raw)) {
+    warnedFallbacks.add(raw)
+    console.warn(
+      `[placeholders] no holding-art mapping for category "${raw || '(empty)'}" — using the generic scene. Add an alias or slug so this category gets its own art.`,
+    )
+  }
   return DEFAULT_SLUG
 }
 
-/** Site-relative path for one slot of a genre. */
-export function placeholderPath(category?: string | null, slot: PlaceholderSlot = 'hero'): string {
-  return `/placeholders/${placeholderSlug(category)}/${slot}.webp`
+const slugifyTag = (value: string): string =>
+  value.trim().toLowerCase().replace(/&/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+/** subTags that mark a listing as a market, whichever of the two parent categories carries it. */
+const MARKET_TAGS = new Set(['market', 'markets'])
+/** Arts & Culture subTags that are stage performances, not gallery art. Film stays with arts-culture. */
+const STAGE_TAGS = new Set(['theatre', 'dance', 'comedy', 'opera', 'circus', 'spoken-word'])
+
+function resolveSlug(category?: string | null): HoldingSlug {
+  const raw = (category ?? '').trim().toLowerCase()
+  if (!raw) return fallbackSlug(raw)
+  if (LOCAL_HOLDING.has(raw)) return raw as LocalHoldingSlug
+  if (ALIAS[raw]) return ALIAS[raw]
+  const slug = slugifyTag(raw)
+  if (LOCAL_HOLDING.has(slug)) return slug as LocalHoldingSlug
+  if (SLUGS.has(slug)) return slug as HoldingSlug
+  if (ALIAS[slug]) return ALIAS[slug]
+  return fallbackSlug(raw)
 }
 
-export function placeholderAbsolute(category: string | null | undefined, slot: PlaceholderSlot, origin: string): string {
+export function placeholderSlug(category?: string | null, subTags?: string[] | null): HoldingSlug {
+  const base = resolveSlug(category)
+  if (subTags?.length) {
+    const tags = subTags.map(slugifyTag)
+    // The only subTag-level scenes, per the 2026-12 taxonomy: a Market tag
+    // on Food & Drink or Community is a market, not dinner or a meetup;
+    // a stage tag on Arts & Culture is a performance, not a painter.
+    if ((base === 'food-drink' || base === 'community') && tags.some((t) => MARKET_TAGS.has(t))) return 'markets'
+    if (base === 'arts-culture' && tags.some((t) => STAGE_TAGS.has(t))) return 'stage'
+  }
+  return base
+}
+
+/** Site-relative path for one slot of a genre. */
+export function placeholderPath(category?: string | null, slot: PlaceholderSlot = 'hero', subTags?: string[] | null): string {
+  return `/placeholders/${placeholderSlug(category, subTags)}/${slot}.webp`
+}
+
+export function placeholderAbsolute(category: string | null | undefined, slot: PlaceholderSlot, origin: string, subTags?: string[] | null): string {
   const base = origin.replace(/\/+$/, '')
-  return `${base}${placeholderPath(category, slot)}`
+  return `${base}${placeholderPath(category, slot, subTags)}`
 }
 
 /** A real http(s) picture, otherwise the genre holding image for the slot. */
-export function eventPictureSrc(imageUrl: string | null | undefined, category: string | null | undefined, slot: PlaceholderSlot = 'hero'): string {
+export function eventPictureSrc(imageUrl: string | null | undefined, category: string | null | undefined, slot: PlaceholderSlot = 'hero', subTags?: string[] | null): string {
   if (imageUrl && /^https?:\/\//i.test(imageUrl)) return imageUrl
-  return placeholderPath(category, slot)
+  return placeholderPath(category, slot, subTags)
 }
 
 /** True when the listing has its own picture, so the frame can stay a photo crop. */

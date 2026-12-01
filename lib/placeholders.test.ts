@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
-import { eventPictureSrc, hasListingPhoto, placeholderAbsolute, placeholderPath, placeholderSlug, LOCAL_HOLDING_SLUGS, PLACEHOLDER_SLOTS, PLACEHOLDER_SLUGS } from './placeholders'
+import { eventPictureSrc, hasListingPhoto, placeholderAbsolute, placeholderPath, placeholderSlug, EXTRA_HOLDING_SLUGS, LOCAL_HOLDING_SLUGS, PLACEHOLDER_SLOTS, PLACEHOLDER_SLUGS } from './placeholders'
 
-test('category names map onto the ten holding-image folders, and unknown categories use community', () => {
+test('category names map onto the ten holding-image folders, and unknown categories use the generic scene', () => {
   const expected: Record<string, string> = {
     Music: 'music',
     'Arts & Culture': 'arts-culture',
@@ -31,8 +31,8 @@ test('category names map onto the ten holding-image folders, and unknown categor
     'garage-sales': 'garage-sales',
     'dog-friendly': 'dog-friendly',
     'charity-events': 'charity-events',
-    'farmers-markets': 'community',
-    markets: 'community',
+    'farmers-markets': 'markets',
+    markets: 'markets',
     'warehouse-sales': 'community',
     'community-events': 'community',
     'school-fundraisers': 'family',
@@ -40,14 +40,37 @@ test('category names map onto the ten holding-image folders, and unknown categor
     'local-art': 'arts-culture',
   }
   for (const [key, slug] of Object.entries(local)) assert.equal(placeholderSlug(key), slug, key)
-  assert.equal(placeholderSlug('something-else'), 'community')
-  assert.equal(placeholderSlug(null), 'community')
+  // Unrecognised and empty categories get the neutral generic scene, never
+  // a specific scene presented as if it were the right one.
+  assert.equal(placeholderSlug('something-else'), 'generic')
+  assert.equal(placeholderSlug(null), 'generic')
+  assert.equal(placeholderSlug(''), 'generic')
   assert.equal(PLACEHOLDER_SLUGS.length, 10)
-  for (const slug of [...PLACEHOLDER_SLUGS, ...LOCAL_HOLDING_SLUGS]) {
+  for (const slug of [...PLACEHOLDER_SLUGS, ...LOCAL_HOLDING_SLUGS, ...EXTRA_HOLDING_SLUGS]) {
     for (const slot of Object.keys(PLACEHOLDER_SLOTS)) {
       assert.equal(existsSync(`public/placeholders/${slug}/${slot}.webp`), true, `${slug}/${slot}`)
     }
   }
+})
+
+test('subTag hints pick the markets and stage scenes over their parent categories', () => {
+  assert.equal(placeholderSlug('Food & Drink', ['Market']), 'markets')
+  assert.equal(placeholderSlug('Community', ['Markets']), 'markets')
+  assert.equal(placeholderSlug('Food & Drink', ['Dining Experience']), 'food-drink')
+  assert.equal(placeholderSlug('Arts & Culture', ['Theatre']), 'stage')
+  assert.equal(placeholderSlug('Arts & Culture', ['Dance']), 'stage')
+  assert.equal(placeholderSlug('Arts & Culture', ['Comedy']), 'stage')
+  assert.equal(placeholderSlug('Arts & Culture', ['Opera']), 'stage')
+  assert.equal(placeholderSlug('Arts & Culture', ['Circus']), 'stage')
+  assert.equal(placeholderSlug('Arts & Culture', ['Spoken Word']), 'stage')
+  // Film and the gallery kinds stay with the painter.
+  assert.equal(placeholderSlug('Arts & Culture', ['Film']), 'arts-culture')
+  assert.equal(placeholderSlug('Arts & Culture', ['Exhibition']), 'arts-culture')
+  // The hint only fires on its own parent categories.
+  assert.equal(placeholderSlug('Music', ['Market']), 'music')
+  assert.equal(placeholderSlug('Sports', ['Theatre']), 'sports')
+  assert.equal(placeholderPath('Food & Drink', 'board', ['Market']), '/placeholders/markets/board.webp')
+  assert.equal(placeholderPath('Arts & Culture', 'hero', ['Theatre']), '/placeholders/stage/hero.webp')
 })
 
 test('a missing picture uses the slot file, and emails get an absolute URL', () => {
@@ -62,6 +85,8 @@ test('each holding slot is a distinct aspect, at the size the file is stored', (
   assert.equal(aspects.size, Object.keys(PLACEHOLDER_SLOTS).length)
   assert.equal(PLACEHOLDER_SLOTS.hero.w / PLACEHOLDER_SLOTS.hero.h, 16 / 9)
   assert.equal(PLACEHOLDER_SLOTS['hero-wide'].w / PLACEHOLDER_SLOTS['hero-wide'].h, 3)
+  assert.equal(PLACEHOLDER_SLOTS['peek-wide'].w / PLACEHOLDER_SLOTS['peek-wide'].h, 2)
+  assert.equal(PLACEHOLDER_SLOTS.board.w / PLACEHOLDER_SLOTS.board.h, 16 / 10)
   assert.equal(PLACEHOLDER_SLOTS.card.w / PLACEHOLDER_SLOTS.card.h, 4 / 3)
   assert.equal(PLACEHOLDER_SLOTS.popup.w / PLACEHOLDER_SLOTS.popup.h, 5 / 2)
   assert.equal(PLACEHOLDER_SLOTS.og.w, 2400)
