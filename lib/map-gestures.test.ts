@@ -11,12 +11,12 @@ test('a mouse or trackpad keeps drag-panning', () => {
   const options = mapGestureOptions(false)
   assert.equal(options.dragging, true)
   assert.equal(options.touchZoom, true)
-  assert.equal(options.doubleTapZoom, true)
+  assert.equal(options.doubleClickZoom, true)
 })
 
 test('one finger on touch scrolls the page instead of dragging the map, while pinch and double-tap zoom stay', () => {
   const options = mapGestureOptions(true)
   assert.equal(options.dragging, false)
   assert.equal(options.touchZoom, true)
-  assert.equal(options.doubleTapZoom, true)
+  assert.equal(options.doubleClickZoom, true)
 })
