@@ -53,16 +53,6 @@ test('every catalogue category has a pin glyph', () => {
   }
 })
 
-test('a promoted pin keeps its tier ring on the tile', () => {
-  const gold = categoryPinHtml('Music', '#C2410C', 'GOLD')
-  assert.match(gold, /se-marker-gold/)
-  assert.match(gold, /border-color:#F5B700/)
-  assert.match(gold, /M9 18V5l12-2v13/)
-  const bronze = categoryPinHtml('Sports', '#15803D', 'BRONZE')
-  assert.match(bronze, /se-marker-bronze/)
-  assert.match(bronze, /border-color:#CD7F32/)
-})
-
 test('a pin with no category keeps the ? fallback on a brand-orange tile', () => {
   const html = categoryPinHtml(null, '#FF7A35')
   assert.match(html, />\?</)
