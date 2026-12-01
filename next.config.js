@@ -46,6 +46,11 @@ const nextConfig = {
   async redirects() {
     const local = [
       { source: '/watchlist', destination: '/account', statusCode: 308 },
+      // The map is an in-page mode of Discover now: /map permanently
+      // redirects to the hand-off, and HomeClient engages the map mode
+      // from ?view=map and cleans the parameter off the URL. The old
+      // /map page (and its canonical) is gone with the route.
+      { source: '/map', destination: '/?view=map', statusCode: 308 },
       { source: '/outings', destination: '/', statusCode: 308 },
       { source: '/outings/:slug', destination: '/', statusCode: 308 },
       // Dead routes found by the readiness audit (E2E-58, PRO-16, E2E-24):

@@ -5,14 +5,13 @@ import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Navbar, viewForPath } from '@/components/navbar';
-import { FilterPanel, FilterState } from '@/components/filter-panel';
+import { FilterState } from '@/components/filter-panel';
 import { EventList, type BoardSeed } from '@/components/event-list';
 import { SavedBoard } from '@/components/saved-board';
-import { CATEGORIES, areaGroupLabels, filterAreasForCity, knownCategories, withCategories } from '@/lib/categories';
+import { CATEGORIES, filterAreasForCity, knownCategories, withCategories } from '@/lib/categories';
 import { addDays, categoryIcon, listSpan, sydneyNow, type SydneyNow, type TimeWindow } from '@/lib/board';
 import { useSaved } from '@/lib/saved';
-import { CalendarDays, Check, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin, Search, SlidersHorizontal, Ticket } from 'lucide-react';
-import { SearchField } from '@/components/ui/search-field';
+import { CalendarDays, Check, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin, Search, SlidersHorizontal } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
 import { FilterBar, filterChipClass } from '@/components/filter-bar';
 import { ActiveBadge, AreaMenu, FilterMenuPanel, MenuChip, ResetFiltersButton, WhenMenu } from '@/components/filter-menu';
@@ -24,7 +23,6 @@ import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { HomeRails } from '@/components/home-rails';
-import { PageScrollLock } from '@/components/page-scroll-lock';
 import { ViewToggle } from '@/components/view-toggle';
 import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
@@ -50,25 +48,21 @@ const FILTER_OWNER = 'outza-filter-owner';
 const DAYS_AHEAD = 30;
 
 export function HomeClient({ initialNow, initialBoard = null }: { initialNow: SydneyNow; initialBoard?: BoardSeed | null }) {
-  // Board, Map and Saved are real addresses (/, /map, /saved) sharing this layout.
-  // City is shared. Category, date and area filters are per view, so Music on the board does not filter the map.
+  // Board (/) and Saved (/saved) are real addresses sharing this layout;
+  // Map is a third in-page mode of the board — the /map address redirects
+  // to /?view=map, which this page ingests and then cleans (see
+  // applyUrlParams). City is shared. Category, date and area filters are
+  // per view, so Music on the board does not filter the map.
   const router = useRouter();
   const view = viewForPath(usePathname()) ?? 'board';
-  const goView = (v: 'board' | 'map' | 'saved') => router.push(v === 'board' ? '/' : `/${v}`);
+  const goView = (v: 'board' | 'map' | 'saved') => router.push(v === 'board' ? '/' : v === 'map' ? '/?view=map' : `/${v}`);
   // Board choices are remembered so Back from an event returns to the same board and scroll spot.
   const [searchInput, setSearchInput] = useBackState('home:search', '');
   const [searchQuery, setSearchQuery] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
-  useEffect(() => {
-    if (!showFilters) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setShowFilters(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showFilters]);
   const [lastRefresh, setLastRefresh] = useState<string | null>(null);
   // List and map share one filter set, one search and one date, so toggling views does not start again.
   const [filters, setFilters] = useBackState<FilterState>('home:filters', EMPTY_FILTERS);
-  const [resultsView, setResultsViewState] = useState<'list' | 'board'>('list');
+  const [resultsView, setResultsViewState] = useState<'list' | 'board' | 'map'>('list');
   const [focusId, setFocusId] = useState<string | null>(null);
   const [askRequest, setAskRequest] = useState<{ id: number; text: string } | null>(null);
   const askSeq = useRef(0);
@@ -276,8 +270,19 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // ?city= link wins outright in both arrivals.
   const applyUrlParams = (search: string, withCity: boolean) => {
     const parsed = parseBoardUrlParams(search);
-    // Old ?view=map|saved links forward to their own addresses.
-    if (parsed.view) router.replace(`/${parsed.view}`);
+    // ?view=saved links forward to Saved's own address. ?view=map is the
+    // map hand-off (the /map redirect lands here too): it engages the
+    // in-page map mode, is remembered like the other modes, and the
+    // parameter is then cleaned off the URL, keeping any others.
+    if (parsed.view === 'saved') router.replace('/saved');
+    if (parsed.view === 'map') {
+      setResultsViewState('map');
+      try { sessionStorage.setItem('vp-results-view', 'map'); } catch {}
+      const rest = new URLSearchParams(search);
+      rest.delete('view');
+      const qs = rest.toString();
+      router.replace(`${window.location.pathname}${qs ? `?${qs}` : ''}`, { scroll: false });
+    }
     if (parsed.hasPatch) setFilters((f) => ({ ...f, ...parsed.patch }));
     if (parsed.day) setDay(parsed.day);
     if (parsed.q) setSearchInput(parsed.q);
@@ -299,11 +304,12 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     setNow(sydneyNow());
     const id = setInterval(() => setNow(sydneyNow()), 1000);
     lastIngestedSearch.current = window.location.search;
-    applyUrlParams(window.location.search, false);
     try {
       const remembered = sessionStorage.getItem('vp-results-view');
-      if (lineupView(remembered) === 'board') setResultsViewState('board');
+      const rememberedView = lineupView(remembered);
+      if (rememberedView !== 'list') setResultsViewState(rememberedView);
     } catch {}
+    applyUrlParams(window.location.search, false);
     return () => clearInterval(id);
   }, []);
 
@@ -405,16 +411,13 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   }, [days, day]);
 
   const update = (p: Partial<FilterState>) => setFilters((f) => ({ ...f, ...p }));
-  const advancedCount = [filters.subTag, filters.suburb, filters.dateFrom || filters.dateTo].filter(Boolean).length;
   const picked = knownCategories(Array.isArray(filters.categories) ? filters.categories : filters.category ? [filters.category] : []);
 
-  const rememberView = (next: 'list' | 'map') => {
-    if (next !== 'list') return;
-    setResultsViewState('list');
-    try { sessionStorage.setItem('vp-results-view', 'list'); } catch {}
-    if (view === 'map') goView('board');
+  const rememberView = (next: 'list') => {
+    setResultsViewState(next);
+    try { sessionStorage.setItem('vp-results-view', next); } catch {}
   };
-  const rememberLineup = (next: 'list' | 'board') => {
+  const rememberLineup = (next: 'list' | 'board' | 'map') => {
     setResultsViewState(next);
     try { sessionStorage.setItem('vp-results-view', next); } catch {}
   };
@@ -535,18 +538,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     setTimeWindow('now');
     setWindowPinned(false);
   };
-  const planChips: { key: 'today' | 'tonight' | 'tomorrow' | 'weekend' | 'next'; label: string; detail: string }[] = today ? [
-    { key: 'today', label: 'Today', detail: shortDate(today) },
-    { key: 'tonight', label: 'Tonight', detail: 'From 5pm' },
-    { key: 'tomorrow', label: 'Tomorrow', detail: shortDate(addDays(today, 1)) },
-    { key: 'weekend', label: 'Weekend', detail: weekend ? `${shortDate(weekend.from)} – ${shortDate(weekend.to)}` : 'Fri – Sun' },
-    { key: 'next', label: 'Next week', detail: nextWeek ? `${shortDate(nextWeek.from)} – ${shortDate(nextWeek.to)}` : 'Next week' },
-  ] : [];
   return (
-    <div className={view === 'map' ? 'vp-map-screen min-h-screen bg-background text-foreground overflow-x-clip' : 'min-h-screen bg-background text-foreground overflow-x-clip'}>
-      <Navbar savedCount={saved.length} />
+    <div className="min-h-screen bg-background text-foreground overflow-x-clip">
+      <Navbar savedCount={saved.length} activeView={view === 'board' && resultsView === 'map' ? 'map' : undefined} />
 
-      <main className={view === 'map' ? 'vp-map-main relative flex min-h-[calc(100dvh-var(--vp-header-offset)-var(--vp-bottom-nav-offset))] flex-col' : ''}>
+      <main>
         {view === 'board' ? (
           <div className="vp-wrap vp-page-top px-4 sm:px-6">
           <HeroCard
@@ -574,7 +570,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           </div>
         ) : null}
 
-        <div className={view === 'map' ? 'contents' : view === 'board' ? 'vp-wrap px-4 pt-hero sm:px-6' : 'vp-wrap vp-page-top px-4 sm:px-6'}>
+        <div className={view === 'board' ? 'vp-wrap px-4 pt-hero sm:px-6' : 'vp-wrap vp-page-top px-4 sm:px-6'}>
         {/* The city-data surfaces mount only once the client resolution has
             run, so none of them can fetch or paint the Sydney seed's events
             under another city's heading in the meantime (E2E-13 fix-up). */}
@@ -588,45 +584,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             onSuburb={(suburb) => { setFilters((f) => ({ ...f, suburb })); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); }}
           />
         )}
-        {view === 'map' && (
-          <div className="vp-wrap flex w-full flex-col px-4 pb-[calc(var(--vp-bottom-nav-offset)+0.75rem)] sm:px-6">
-            <h1 className="sr-only">Map</h1>
-            <div className="vp-map-toolbar flex shrink-0 flex-col gap-[var(--vp-card-gap)] bg-background py-[var(--vp-page-top)] sm:flex-row sm:items-center">
-              <div className="w-full shrink-0 sm:w-[46%] sm:max-w-[19rem] lg:w-80 lg:max-w-none">
-                <CityPicker value={cityResolved ? (city || DEFAULT_CITY) : ''} onChange={setCity} />
-              </div>
-              <div className="min-w-0 w-full sm:flex-1">
-                <SearchField id="map-search" value={searchInput} onChange={setSearchInput} onClear={() => setSearchInput('')} placeholder="Search the map" label="Search events" />
-              </div>
-            </div>
-              <MapView
-                filters={mapFilters}
-                searchQuery={searchQuery}
-                city={city}
-                bleed
-                focusId={focusId}
-                onSelect={setFocusId}
-                chips={(
-                  <>
-                    <button type="button" onClick={() => setShowFilters(true)} aria-label="Filters" className={cn('inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-semibold', advancedCount ? 'border-primary text-primary' : 'border-border')}>
-                      <SlidersHorizontal className="h-4 w-4" /> Filters
-                      {advancedCount > 0 && <span className="font-mono text-xs">{advancedCount}</span>}
-                    </button>
-                    {planChips.map((chip) => (
-                      <button key={chip.key} type="button" aria-pressed={planKey === chip.key} onClick={() => applyPlan(chip.key)} className={cn('inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-sm font-semibold', planKey === chip.key ? 'bg-foreground text-background' : 'bg-muted text-foreground')}>{chip.label}</button>
-                    ))}
-                    <span aria-hidden className="mx-1 h-5 w-px shrink-0 self-center bg-border" />
-                    <CategoryChip active={!picked.length} onClick={() => setFilters((f) => withCategories(f, []))} label="All" Icon={LayoutGrid} />
-                    {CATEGORIES.map((c) => (
-                      <CategoryChip key={c.name} active={picked.includes(c.name)} onClick={() => setFilters((f) => withCategories(f, picked.includes(c.name) ? picked.filter((n) => n !== c.name) : [...picked, c.name]))} label={c.name} Icon={categoryIcon(c.name)} color={c.color} />
-                    ))}
-                    <CategoryChip active={filters.isFree} onClick={() => update({ isFree: !filters.isFree })} label="Free" Icon={Ticket} />
-                  </>
-                )}
-              />
-          </div>
-        )}
-
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
         {view === 'board' && <div ref={boardRef} id="line-up" className="mb-10 scroll-mt-28 overflow-hidden rounded-3xl bg-card shadow-[var(--vp-shadow-md)]">
           {view === 'board' && (
@@ -637,7 +594,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   {freshLine}
                 </p>
               </div>
-              <ViewToggle compact value={resultsView} label="Board, list or map" options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]} onChange={(next) => { if (next === 'map') { goView('map'); return } rememberLineup(next) }} />
+              <ViewToggle compact value={resultsView} label="Board, list or map" options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]} onChange={(next) => rememberLineup(next)} />
             </div>
           )}
           {view === 'board' &&
@@ -701,7 +658,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               </FilterBar>
 
               {/* The filters, embedded in the section: a dropdown chip row on
-                  desktop. The drawer is retired here — it still serves the map. */}
+                  desktop. These controls govern all three modes, the map
+                  included — the map has no toolbar of its own any more. */}
               <div className="mt-2.5 hidden flex-wrap items-center gap-2 px-3 sm:px-4 md:flex">
                 <button
                   type="button"
@@ -847,10 +805,20 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             </>
           }
 
-          {view === 'board' && cityResolved &&
+          {view === 'board' && cityResolved && resultsView === 'map' ? (
+            <div className="px-3 pb-4 pt-1 sm:px-4">
+              <MapView
+                filters={mapFilters}
+                searchQuery={searchQuery}
+                city={city}
+                focusId={focusId}
+                onSelect={setFocusId}
+              />
+            </div>
+          ) : view === 'board' && cityResolved &&
           <>
           <EventList
-            layout={resultsView}
+            layout={resultsView === 'board' ? 'board' : 'list'}
             filters={filters}
             searchQuery={searchQuery}
             day={day}
@@ -875,34 +843,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         </div>}
         </div>
       </main>
-
-      {/* Filters drawer */}
-      {showFilters && <PageScrollLock />}
-      {showFilters &&
-      <div className="fixed inset-0 z-[60]">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setShowFilters(false)} />
-          <div className="absolute inset-x-0 bottom-0 max-h-[min(85dvh,40rem)] overflow-auto rounded-t-[var(--vp-radius-xl)] border-t border-border bg-background p-4 pb-[calc(var(--vp-bottom-nav-offset)+1rem)] md:inset-y-0 md:bottom-auto md:left-auto md:right-0 md:max-h-none md:w-full md:max-w-[380px] md:rounded-none md:border-l md:border-t-0 md:pb-4">
-            <FilterPanel
-              filters={filters}
-              onChange={setFilters}
-              onClose={() => setShowFilters(false)}
-              isMobile
-              areas={filterAreasForCity(city)}
-              groups={areaGroupLabels(city)}
-              when={day === today ? timeWindow : ''}
-              onWhen={(w) => {
-                if (!today) return;
-                setDay(today);
-                setWindowPinned(true);
-                setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
-                pinWindow(w);
-                setShowFilters(false);
-                requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-              }}
-            />
-          </div>
-        </div>
-      }
 
     </div>);
 

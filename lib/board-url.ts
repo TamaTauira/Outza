@@ -28,7 +28,11 @@ export interface BoardFilterPatch {
 }
 
 export interface BoardUrlParams {
-  /** Legacy ?view= links forward to the view's own address. */
+  /**
+   * Legacy ?view= links. 'saved' still forwards to its own address;
+   * 'map' is the map hand-off — Discover engages its in-page map mode
+   * (the /map redirect lands on /?view=map) and cleans the parameter.
+   */
   view: 'map' | 'saved' | null
   patch: BoardFilterPatch
   hasPatch: boolean

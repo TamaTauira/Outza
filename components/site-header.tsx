@@ -29,12 +29,16 @@ export type AppView = 'board' | 'map' | 'saved'
 
 const TABS: { key: AppView; label: string; Icon: ComponentType<{ className?: string }>; href: string }[] = [
   { key: 'board', label: navItem('board').label, Icon: PeepIcon, href: '/' },
-  { key: 'map', label: navItem('map').label, Icon: MapPin, href: '/map' },
+  { key: 'map', label: navItem('map').label, Icon: MapPin, href: '/?view=map' },
   { key: 'saved', label: navItem('saved').label, Icon: Bookmark, href: '/saved' },
 ]
 
 export function viewForPath(pathname: string | null): AppView | null {
   if (!pathname) return null
+  // The /map address itself redirects into Discover's map mode; it is
+  // still recognised here so anything that lands on it mid-redirect
+  // reads as the map. Discover-with-map-mode arrives via the activeView
+  // override instead (the pathname there is '/').
   if (pathname === '/map') return 'map'
   if (pathname === '/saved') return 'saved'
   if (pathname.startsWith('/local') || pathname.startsWith('/itinerary')) return null
@@ -104,10 +108,10 @@ function AppearanceMenu() {
   )
 }
 
-function AppHeader({ savedCount }: { savedCount: number }) {
+function AppHeader({ savedCount, activeView }: { savedCount: number; activeView?: AppView }) {
   const mounted = useMounted()
   const pathname = usePathname()
-  const view = viewForPath(pathname)
+  const view = activeView ?? viewForPath(pathname)
   const { data: session, status, update } = useSession()
   const sessionStuck = useSessionStuck(status, update)
   const user = session?.user
@@ -216,7 +220,7 @@ function AppHeader({ savedCount }: { savedCount: number }) {
           ))}
         </div>
       </SiteHeaderFrame>
-      <BottomNav savedCount={mounted ? savedCount : 0} ready={mounted} />
+      <BottomNav savedCount={mounted ? savedCount : 0} ready={mounted} activeView={activeView} />
     </>
   )
 }
@@ -270,7 +274,7 @@ function AuthHeader() {
 }
 
 type SiteHeaderProps =
-  | { variant?: 'app'; savedCount?: number; accountHref?: never }
+  | { variant?: 'app'; savedCount?: number; activeView?: AppView; accountHref?: never }
   | { variant: 'marketing'; accountHref: string; savedCount?: never }
   | { variant: 'auth'; accountHref?: never; savedCount?: never }
 
@@ -279,10 +283,10 @@ export function SiteHeader(props: SiteHeaderProps = {}) {
   const { saved } = useSaved()
   if (props.variant === 'marketing') return <MarketingHeader accountHref={props.accountHref} />
   if (props.variant === 'auth') return <AuthHeader />
-  return <AppHeader savedCount={props.savedCount ?? saved.length} />
+  return <AppHeader savedCount={props.savedCount ?? saved.length} activeView={props.activeView} />
 }
 
 /** Pages that already pass a saved count. Same header as SiteHeader variant="app". */
-export function Navbar({ savedCount }: { savedCount: number }) {
-  return <SiteHeader variant="app" savedCount={savedCount} />
+export function Navbar({ savedCount, activeView }: { savedCount: number; activeView?: AppView }) {
+  return <SiteHeader variant="app" savedCount={savedCount} activeView={activeView} />
 }
