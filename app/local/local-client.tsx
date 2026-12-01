@@ -7,7 +7,6 @@ import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { ChevronDown, ShieldCheck, Trash2 } from 'lucide-react'
 import { Navbar } from '@/components/navbar'
-import { type LocalMapPin } from '@/components/local-neighbourhood-map'
 import { LocalBrowse, localItemVenue, type LocalItem } from './local-browse'
 import { useSaved } from '@/lib/saved'
 import { CITY_NAMES, DEFAULT_CITY, cityDef } from '@/lib/cities'
@@ -29,8 +28,6 @@ function nowIn(tz: string) {
   const g = (t: string) => p.find((x) => x.type === t)?.value ?? '00'
   return { date: `${g('year')}-${g('month')}-${g('day')}`, minutes: Number(g('hour')) * 60 + Number(g('minute')) }
 }
-
-const rowKey = (ev: Item) => `${ev.kind ?? 'row'}:${ev.id}:${ev.date}`
 
 export function LocalClient() {
   const router = useRouter()
@@ -76,7 +73,6 @@ export function LocalClient() {
   const [closed, setClosed] = useState<Record<string, boolean>>({})
   const [more, setMore] = useState<Record<string, boolean>>({})
   const [hotKey, setHotKey] = useState<string | null>(null)
-  const [focusKey, setFocusKey] = useState<string | null>(null)
   const [howOpen, setHowOpen] = useState(params.get('tab') === 'how')
   const paramQ = params.get('q') ?? ''
   const paramCategory = params.get('category') ?? ''
@@ -223,29 +219,6 @@ export function LocalClient() {
     return [...m.entries()]
   }, [view])
 
-  const pins = useMemo<LocalMapPin[]>(() => (view?.items ?? []).flatMap((ev) => {
-    if (typeof ev.lat !== 'number' || typeof ev.lng !== 'number' || !Number.isFinite(ev.lat) || !Number.isFinite(ev.lng)) return []
-    return [{ key: rowKey(ev), title: ev.title, suburb: ev.suburb, lat: ev.lat, lng: ev.lng }]
-  }), [view])
-
-  const focusPin = (key: string) => {
-    const item = view?.items.find((ev) => rowKey(ev) === key)
-    if (item) {
-      setClosed((c) => (c[item.date] ? { ...c, [item.date]: false } : c))
-      setMore((m) => (m[item.date] ? m : { ...m, [item.date]: true }))
-    }
-    setHotKey(key)
-    setFocusKey(key)
-  }
-
-  useEffect(() => {
-    if (!focusKey) return
-    const id = requestAnimationFrame(() => {
-      document.querySelector(`[data-row="${CSS.escape(focusKey)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-    })
-    return () => cancelAnimationFrame(id)
-  }, [focusKey, view])
-
   const remove = async (id: string) => {
     if (!confirm('Take this listing down? This removes every upcoming date.')) return
     const res = await fetch(`/api/local/${id}`, { method: 'DELETE' })
@@ -309,12 +282,9 @@ export function LocalClient() {
             error={error}
             onRetry={() => setAttempt((n) => n + 1)}
             days={days}
-            pins={pins}
             today={now?.date ?? null}
             hotKey={hotKey}
             setHotKey={setHotKey}
-            focusKey={focusKey}
-            focusPin={focusPin}
             closed={closed}
             setClosed={setClosed}
             more={more}
