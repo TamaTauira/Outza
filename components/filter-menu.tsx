@@ -138,20 +138,20 @@ export function WhenMenu({
           <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Date range</p>
         </>
       ) : null}
-      <div className="mt-3 flex gap-2.5">
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
         {(
           [
             ['dateFrom', 'From'],
             ['dateTo', 'To'],
           ] as const
         ).map(([field, label]) => (
-          <label key={field} className="block min-w-0 flex-1">
+          <label key={field} className="block min-w-0">
             <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
             <input
               type="date"
               value={filters[field]}
               onChange={(e) => onChange({ ...filters, [field]: e.target.value, datePreset: '' })}
-              className="h-9 w-full rounded-[10px] border border-input bg-background px-2.5 text-xs text-foreground"
+              className="block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2.5 text-xs text-foreground"
             />
           </label>
         ))}
