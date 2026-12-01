@@ -240,26 +240,45 @@ test('equal market title matches order by start time, tagged or not', () => {
   assert.deepEqual(results.map((r) => r.id), ['early', 'late'])
 })
 
-test('broadened rows must cover the topic, or at least two of the words', () => {
+test('broadened rows must cover the topic, or a fair share of the words', () => {
   const row = (over: Partial<AskRow> & Pick<AskRow, 'id' | 'title' | 'date'>): AskRow => ({
     time: '10:00', venueName: 'Somewhere', suburb: 'CBD', city: 'Sydney', category: 'Community', subTags: [],
     isFree: false, price: '$20', priceMin: 20, description: '',
     ...over,
   })
-  // A topic sentence: the market row qualifies, the lunch-only row and
-  // the no-match row do not — they were the filler behind the markets.
+  // A topic sentence: the market row qualifies, the lunch-only row does
+  // not — it was the filler behind the markets. The topic can be
+  // covered by the tag alone, with the word nowhere in the text.
   const market = row({ id: 'm', title: 'Carriageworks Farmers Market', date: '2026-12-05', subTags: ['Market'] })
+  const taggedOnly = row({ id: 't', title: 'Spring Fair', date: '2026-12-05', subTags: ['Markets'] })
   const cruise = row({ id: 'c', title: 'Harbour Lunch Cruise', date: '2026-12-05', description: 'Lunch on the harbour.' })
   assert.equal(broadenedRowQualifies(market, ['market', 'lunch'], false), true)
+  assert.equal(broadenedRowQualifies(taggedOnly, ['market', 'lunch'], false), true)
   assert.equal(broadenedRowQualifies(cruise, ['market', 'lunch'], false), false)
-  // No topic word in the sentence: two of the person's words or nothing.
-  // One generic word ("weaving" in a description) is how a nonsense ask
-  // came back with arts listings under a near-miss note.
+  // When a topic exists it governs, even over a row matching both of
+  // the sentence's other words.
+  const feast = row({ id: 'f', title: 'Harbour Cruise', date: '2026-12-05', description: 'Lunch and dinner included.' })
+  assert.equal(broadenedRowQualifies(feast, ['market', 'lunch', 'dinner'], false), false)
+  // A category name is a topic word too, and a row filed under that
+  // category covers it without repeating the word; a row in another
+  // category matching only the generic word does not.
+  const spa = row({ id: 's', title: 'Spa Day Retreat', date: '2026-12-05', category: 'Wellness', description: 'A relaxation day.' })
+  const hall = row({ id: 'h', title: 'Community Hall Social', date: '2026-12-05', description: 'A relaxation morning.' })
+  assert.equal(broadenedRowQualifies(spa, ['wellness', 'relaxation'], false), true)
+  assert.equal(broadenedRowQualifies(hall, ['wellness', 'relaxation'], false), false)
+  // No topic word in the sentence: a fair share — half the words,
+  // rounded up. One word of two is a near-miss (food-only and
+  // wine-only rows both answer "food and wine"); one word of three is
+  // a coincidence ("weaving" in an unrelated description is how a
+  // nonsense ask came back with arts listings under a near-miss note).
+  const streetFood = row({ id: 'sf', title: 'Street Food Night', date: '2026-12-05' })
+  assert.equal(broadenedRowQualifies(streetFood, ['food', 'wine'], false), true)
   const weavingOnly = row({ id: 'w', title: 'Movement Session', date: '2026-12-05', description: 'Weaving stories through movement.' })
   const basketWeaving = row({ id: 'b', title: 'Basket Weaving Workshop', date: '2026-12-05' })
   assert.equal(broadenedRowQualifies(weavingOnly, ['underwater', 'basket', 'weaving'], false), false)
   assert.equal(broadenedRowQualifies(basketWeaving, ['underwater', 'basket', 'weaving'], false), true)
-  // The LGBTIQ+ flag admits its rows even when no word matches.
+  // The LGBTIQ+ flag admits its rows even when no word matches; without
+  // the flag the same row must cover the topic like any other.
   const flagged = row({ id: 'q', title: 'Rooftop Social', date: '2026-12-05', isLGBTI: true })
   assert.equal(broadenedRowQualifies(flagged, ['queer', 'comedy'], true), true)
   assert.equal(broadenedRowQualifies(flagged, ['queer', 'comedy'], false), false)
