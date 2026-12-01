@@ -144,6 +144,36 @@ export function rowMatchesWords(row: AskRow, keywords: string[]): boolean {
   return matchedWordCount(row, required) === required.length
 }
 
+/**
+ * Whether a rescued row earns its place in the results. The broadened
+ * pass and the keyword-free fallback exist to rescue a sentence whose
+ * strict AND failed; a row that matched only one generic word of three
+ * is not a rescue, it is noise wearing a near-miss note — "underwater
+ * basket weaving" returned arts listings whose descriptions happen to
+ * say "weaving". So a rescued row must cover the ask: when the sentence
+ * has a topic word, the row must match one — in its text or tags, or by
+ * being filed under that category (a Wellness row need not repeat the
+ * word "wellness" to be about wellness). When the sentence has no topic
+ * word, the row must match a fair share of it — half its words, rounded
+ * up: one word of two is a near-miss ("food and wine" answers with
+ * food-only and wine-only rows), one word of three is a coincidence.
+ * The strict pass is untouched (its rows matched every word by
+ * definition), and an LGBTIQ+ ask keeps the rows its flag admitted —
+ * the flag is that leg of the ask, the way the widen clause treats it
+ * everywhere else.
+ */
+export function broadenedRowQualifies(row: AskRow, keywords: string[], lgbtiq: boolean): boolean {
+  const required = keywords.map((word) => word.toLowerCase()).filter((word) => !isLgbtiTerm(word))
+  if (!required.length) return true
+  if (lgbtiq && row.isLGBTI) return true
+  const topics = required.filter((word) => isTopicWord(word))
+  if (topics.length) {
+    if (topics.some((word) => word === row.category.toLowerCase())) return true
+    return matchedWordCount(row, topics) >= 1
+  }
+  return matchedWordCount(row, required) >= Math.ceil(required.length / 2)
+}
+
 const TOPIC_TAGS = new Set(CATEGORIES.flatMap((c) => c.subTags.map((t) => t.toLowerCase())))
 
 /**
