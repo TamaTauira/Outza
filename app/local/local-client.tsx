@@ -151,6 +151,7 @@ export function LocalClient() {
   const requestKey = `${city}|${category}|${when}|${suburb}|${sentQuery}`
   const requestRef = useRef(0)
   const [attempt, setAttempt] = useState(0)
+  const [loadedAt, setLoadedAt] = useState<number | null>(null)
   useEffect(() => {
     if (tab === 'submit' || tab === 'mine') return
     const key = requestKey
@@ -169,6 +170,7 @@ export function LocalClient() {
           return
         }
         setData({ key, items: d?.items ?? [], counts: d?.counts ?? {} })
+        setLoadedAt(Date.now())
         setLoadError(null)
       })
       .catch((e) => {
@@ -322,6 +324,7 @@ export function LocalClient() {
             }}
             hasListings={!!session?.user && !!mine && mine.length + mineCommunity.length > 0}
             nowMinutes={now?.minutes ?? 0}
+            updatedAt={loadedAt}
           />
           <section id="local-how" className="mt-10 scroll-mt-24 rounded-3xl border border-border bg-card">
             <button type="button" aria-expanded={howOpen} onClick={() => setHowOpen((open) => !open)} className="flex w-full items-center gap-3 px-5 py-4 text-left">
