@@ -102,8 +102,8 @@ const MOODS: { title: string; category: string; rank: (ev: NearbyEvent) => numbe
   },
 ]
 
-function TilePhoto({ src, category, slot = 'card' }: { src: string | null; category: string; slot?: 'card' | 'featured' }) {
-  return <EventImage src={src} category={category} kind={slot} slot={slot} alt="" sizes="(min-width: 1280px) 30vw, 45vw" />
+function TilePhoto({ src, category, subTags, slot = 'card' }: { src: string | null; category: string; subTags?: string[] | null; slot?: 'card' | 'featured' }) {
+  return <EventImage src={src} category={category} subTags={subTags} kind={slot} slot={slot} alt="" sizes="(min-width: 1280px) 30vw, 45vw" />
 }
 
 export function HomeDiscover({
@@ -150,7 +150,11 @@ export function HomeDiscover({
       .map((ev) => ({ ev, score: rank(ev) }))
       .filter((row) => row.score > 0 && usablePhoto(row.ev.imageUrl) && !used.has(row.ev.imageUrl!))
       .sort((a, b) => b.score - a.score || photoRank(b.ev) - photoRank(a.ev) || listingText(a.ev).localeCompare(listingText(b.ev)))
-    return claim(ranked[0]?.ev)
+    const top = ranked[0]?.ev
+    // Keep the winning event's subTags with its photo: if the photo turns
+    // out low-quality or broken, EventImage falls back to holding art and
+    // routes it by these tags (markets / stage) like every other surface.
+    return { src: claim(top), subTags: top?.subTags }
   }
   const moodPhotos = MOODS.map((mood) => best(mood.rank))
 
@@ -177,7 +181,7 @@ export function HomeDiscover({
         <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           {MOODS.map((mood, index) => (
             <button key={mood.title} type="button" data-photo-tile="mood" onClick={() => onMood(mood.action)} className="group relative aspect-[4/3] overflow-hidden rounded-2xl text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-              <TilePhoto src={moodPhotos[index]} category={mood.category} />
+              <TilePhoto src={moodPhotos[index].src} category={mood.category} subTags={moodPhotos[index].subTags} />
               <span className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
               <span className="absolute inset-x-0 bottom-0 p-3 font-display text-base font-bold leading-snug text-white drop-shadow-sm">{mood.title}</span>
             </button>
@@ -197,7 +201,7 @@ export function HomeDiscover({
                 <article key={row.suburb} data-photo-tile="nearby" className="overflow-hidden rounded-2xl border border-border bg-card">
                   <button type="button" onClick={() => onSuburb(row.suburb)} className="group block w-full text-left">
                     <div className="relative aspect-[16/9]">
-                      <TilePhoto src={photo} category={row.sample.category} slot="featured" />
+                      <TilePhoto src={photo} category={row.sample.category} subTags={row.sample.subTags} slot="featured" />
                     </div>
                     <div className="flex items-end justify-between gap-3 p-4">
                       <div>
