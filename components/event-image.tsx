@@ -156,6 +156,21 @@ export function EventImage({
     setProbeRatio(nextRatio)
   }
 
+  // The melt copies load a fixed-width rendition through the same image
+  // optimizer the sharp layer uses, never the stage's raw source: for an
+  // optimizable source that source is the full-size original (a
+  // multi-megapixel file), and the copies are lazy-loaded, so on a slow
+  // connection the original was still in flight long after the sharp
+  // layer's small rendition had painted — leaving the bands bare surface
+  // (a white slab in light theme) until it landed. A blurred fill never
+  // needs more than the slot's own width. When the optimizer has been
+  // bypassed after an error (directFor), the copies follow the sharp
+  // layer back to the direct source.
+  const meltWidth = kind === 'hero' ? 1200 : kind === 'featured' ? 1080 : 640
+  const meltSrc = optimized
+    ? `/_next/image?url=${encodeURIComponent(stage.src)}&w=${meltWidth}&q=75`
+    : stage.src
+
   const photoStyle: Record<string, string> = {}
   if (modest && width) photoStyle['--vp-nat'] = String(width)
   if (ratio) photoStyle['--vp-ratio'] = String(ratio)
@@ -169,8 +184,8 @@ export function EventImage({
     >
       <span className="vp-photo-melt" aria-hidden>
         {MELT_SIDES.flatMap((side) => [
-          <MeltImage key={`${side}-deep`} src={stage.src} side={side} depth="deep" priority={priority} />,
-          <MeltImage key={`${side}-soft`} src={stage.src} side={side} depth="soft" priority={priority} />,
+          <MeltImage key={`${side}-deep`} src={meltSrc} side={side} depth="deep" priority={priority} />,
+          <MeltImage key={`${side}-soft`} src={meltSrc} side={side} depth="soft" priority={priority} />,
         ])}
       </span>
       <span className={cn('vp-photo-fit', !ratio && 'is-open')}>
@@ -264,9 +279,11 @@ const MELT_SIDES = ['top', 'bottom', 'left', 'right'] as const
  * to cross, so the melt always reaches the frame edge; the soft copy is
  * blurred lightly and masked out with distance from the seam. Together
  * they read as the blur ramping up as the melt travels. Pure CSS geometry
- * — no measuring, no per-card script. The copies load from the stage's
- * plain src only: they are always shown blurred, so the responsive srcSet
- * would be wasted bytes in the HTML nine times over.
+ * — no measuring, no per-card script. The copies load one fixed-width
+ * rendition of the stage's source (built in EventImage): they are always
+ * shown blurred, so the responsive srcSet would be wasted bytes in the
+ * HTML nine times over, and the raw original would leave the bands
+ * unpainted while a multi-megapixel file downloads.
  *
  * Each copy is a span carrying the positioning and the flip, holding a
  * .vp-melt-core span with two imgs of the photo: the main copy on the
