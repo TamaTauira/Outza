@@ -39,6 +39,11 @@ export const EVENT_PIN_ANCHOR: [number, number] = [18, 44]
 export const CATEGORY_PIN_SIZE = 30
 export const CATEGORY_PIN_ANCHOR: [number, number] = [15, 15]
 
+/** The Headliner halo: the tier gold at 28% as a ring around the tile,
+ * plus the lift shadow — the halo the old gold disc carried, kept
+ * identical for the tile rendering. */
+export const TIER_PIN_HALO_SHADOW = '0 0 0 6px rgba(245,183,0,.28), 0 6px 18px rgba(0,0,0,.3)'
+
 /** The category colour blended 13% over white — the home-page tile tint. */
 export function categoryTint(color: string): string {
   const hex = /^#([0-9a-fA-F]{6})$/.exec(color.trim())
@@ -74,15 +79,22 @@ export const CATEGORY_PIN_GLYPHS: Record<string, string> = {
  * (the caller falls back to brand orange for an unknown category); the
  * glyph is looked up by the category name exactly as stored, and a name
  * with no glyph — no category, or one outside the catalogue — keeps the
- * old '?' fallback mark on a brand-orange tile. This is for plain
- * (non-tier) pins only: tier-marked pins keep their previous rendering
- * in map-view.tsx and never reach this function.
+ * old '?' fallback mark on a brand-orange tile.
+ *
+ * A promoted pin is the same tile with a 3px ring in its tier colour
+ * (owner's Option 1, 2026-12-01): the caller passes the tier colour
+ * from the tier definition in lib/tiers, and Headliner additionally
+ * carries the gold halo over the tile's base shadow.
  */
-export function categoryPinHtml(category: string | null | undefined, color: string): string {
+export function categoryPinHtml(category: string | null | undefined, color: string, tier?: { color: string; halo?: boolean }): string {
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(color.trim()) ? color.trim() : '#FF7A35'
   const glyph = category ? CATEGORY_PIN_GLYPHS[category] : undefined
   const mark = glyph
     ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true">${glyph}</svg>`
     : '<span style="font-size:16px;font-weight:700;line-height:1">?</span>'
-  return `<div class="se-marker se-marker-tile" style="width:${CATEGORY_PIN_SIZE}px;height:${CATEGORY_PIN_SIZE}px;background-color:${categoryTint(safeColor)};color:${safeColor};border-color:#fff">${mark}</div>`
+  const rawRing = tier && typeof tier.color === 'string' ? tier.color.trim() : ''
+  const ringColor = /^#[0-9a-fA-F]{6}$/.test(rawRing) ? rawRing : null
+  const border = ringColor ? `border-color:${ringColor};border-width:3px` : 'border-color:#fff'
+  const shadow = ringColor && tier?.halo ? `;box-shadow:${TIER_PIN_HALO_SHADOW}` : ''
+  return `<div class="se-marker se-marker-tile" style="width:${CATEGORY_PIN_SIZE}px;height:${CATEGORY_PIN_SIZE}px;background-color:${categoryTint(safeColor)};color:${safeColor};${border}${shadow}">${mark}</div>`
 }

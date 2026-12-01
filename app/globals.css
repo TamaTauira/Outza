@@ -129,8 +129,6 @@
   box-shadow: 0 1px 4px rgba(15,23,20,.35);
 }
 .se-marker:hover { transform: scale(1.12); }
-.se-marker-bronze { border-color: #CD7F32; border-width: 3px; font-size: 14px; }
-.se-marker-gold { color: #1a1a1a; font-size: 20px; border-width: 3px; box-shadow: 0 0 0 6px rgba(245,183,0,.28), 0 6px 18px rgba(0,0,0,.3); }
 .se-cluster-wrap { background: transparent; border: 0; }
 .se-cluster {
   width: 40px; height: 40px; border-radius: 9999px; display: flex; align-items: center; justify-content: center;

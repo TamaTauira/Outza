@@ -13,6 +13,7 @@ import { boardClockLine } from '@/lib/listing-window'
 import { createBasemap, onBasemapReady, preloadBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { categoryPinHtml, CATEGORY_PIN_ANCHOR, CATEGORY_PIN_SIZE, MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
+import { tierDef } from '@/lib/tiers'
 import { hasCoarsePointer, mapGestureOptions } from '@/lib/map-gestures'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { areaJumpTarget, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
@@ -108,26 +109,19 @@ function popupHtml(e: any, tier?: string) {
 }
 
 function markerIcon(L: any, e: { category?: string | null }, color: string, tier?: string) {
-  // Tier-marked (promoted) pins keep their exact pre-tile rendering —
-  // the owner's approved Option 1 renders covered category pins only,
-  // so GOLD/BRONZE/SILVER are not converted to tiles in this PR.
-  if (tier) {
-    const size = tier === 'GOLD' ? 28 : 18
-    const ring = tier === 'GOLD' ? '#F5B700' : '#fff'
-    const mark = tier === 'GOLD' ? '★' : (e.category || '?').trim().charAt(0).toUpperCase() || '?'
-    return L.divIcon({
-      className: 'se-marker-wrap',
-      html: `<div class="se-marker ${tier ? `se-marker-${tier.toLowerCase()}` : ''}" style="width:${size}px;height:${size}px;background-color:${color};border-color:${ring}">${esc(mark)}</div>`,
-      iconSize: [size, size],
-      iconAnchor: [size / 2, size / 2],
-    })
-  }
-  // Plain pins are the category tile itself (lib/map-style): a 30px
+  // Every pin is the category tile itself (lib/map-style): a 30px
   // tinted rounded square carrying the category glyph, centred on the
-  // event's true position.
+  // event's true position. A promoted pin is the same tile with a 3px
+  // ring in its tier colour — Boost silver-grey, Spotlight bronze,
+  // Headliner gold with the gold halo (owner's Option 1, 2026-12-01).
+  // The ring colour comes from the tier definition in lib/tiers, so
+  // the map never carries a second copy of it. Tier keys are the DB
+  // keys from lib/tiers; an unrecognised tier string is not a
+  // promotion this map knows and renders as a plain tile.
+  const def = tier ? tierDef(tier) : undefined
   return L.divIcon({
     className: 'se-marker-wrap',
-    html: categoryPinHtml(e?.category, color),
+    html: categoryPinHtml(e?.category, color, def ? { color: def.color, halo: tier === 'GOLD' } : undefined),
     iconSize: [CATEGORY_PIN_SIZE, CATEGORY_PIN_SIZE],
     iconAnchor: CATEGORY_PIN_ANCHOR,
   })
@@ -520,7 +514,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
 
     const addMarker = (e: any, tier?: string) => {
       if (!e?.latitude || !e?.longitude) return
-      const color = tier === 'GOLD' ? '#F5B700' : (CATEGORIES.find((c) => c.name === e?.category)?.color ?? '#FF7A35')
+      const color = CATEGORIES.find((c) => c.name === e?.category)?.color ?? '#FF7A35'
       const m = L.marker([e.latitude, e.longitude], {
         icon: markerIcon(L, e, color, tier),
         title: e?.title,
