@@ -538,7 +538,11 @@ export function fallbackParse(q: string, today: string) {
   if (!dateNight && cat.category) {
     const catWords = new Set(cat.category.toLowerCase().split(/[^a-z]+/).filter(Boolean))
     const rest = (out.keywords as string[]).filter((w) => !catWords.has(w))
-    if (!rest.length || out.isFree || out.timeOfDay !== 'any') out.keywords = rest
+    // out.timeOfDay is undefined here when no time branch set it —
+    // normalise coerces it to 'any' only later — so the signal test
+    // names the three real values instead of comparing against 'any'.
+    const hasTimeSignal = out.timeOfDay === 'morning' || out.timeOfDay === 'afternoon' || out.timeOfDay === 'evening'
+    if (!rest.length || out.isFree || hasTimeSignal) out.keywords = rest
   }
   // A place word after a preposition that nothing resolved — not a
   // catalogue suburb, not a named or folded city, not a known uncovered
