@@ -3,16 +3,19 @@
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { CalendarDays, Heart, LayoutGrid, List, Map as MapIcon, Plus } from 'lucide-react'
+import { CalendarDays, Heart, LayoutGrid, LayoutList, MapPin, Plus } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
 import { FilterBar, filterChipClass } from '@/components/filter-bar'
+import { ViewToggle } from '@/components/view-toggle'
+import { CategoryChip } from '@/components/filter-chips'
+import { CATEGORIES } from '@/lib/categories'
+import { boardDisplayName } from '@/lib/cities'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Calendar } from '@/components/ui/calendar'
 import { LocalNeighbourhoodMap, type LocalMapPin } from '@/components/local-neighbourhood-map'
 import { HeroCard } from '@/components/hero-card'
 import { CityPicker } from '@/components/city-picker'
 import { SearchBar } from '@/components/search-bar'
-import { SegmentedControl } from '@/components/ui/segmented-control'
 import { sectionByKey } from '@/lib/community-shared'
 import { categoryIcon, dayLabel } from '@/lib/board'
 import { listPriceLabel } from '@/lib/price'
@@ -111,7 +114,7 @@ function priceLine(ev: LocalItem) {
 export function LocalBrowse({
   city, setCity, query, setQuery, applyQuery, appliedQuery, suburb, setSuburb, category, setCategory, when, setWhen,
   items, error, onRetry, days, pins, today, hotKey, setHotKey, focusKey, focusPin,
-  closed, setClosed, more, setMore, isSaved, save, onList, onMine, onHow, nowMinutes,
+  closed, setClosed, more, setMore, isSaved, save, onList, onMine, onHow, nowMinutes, updatedAt,
 }: {
   city: string
   setCity: (city: string) => void
@@ -146,6 +149,7 @@ export function LocalBrowse({
   onHow: () => void
   hasListings: boolean
   nowMinutes: number
+  updatedAt: number | null
 }) {
   const router = useRouter()
   const [mode, setMode] = useState<'board' | 'map' | 'list'>('list')
@@ -153,6 +157,7 @@ export function LocalBrowse({
   const pickedDate = /^\d{4}-\d{2}-\d{2}$/.test(when)
   const whenLabel = when === 'today' ? 'today' : when === 'tonight' ? 'tonight' : when === 'weekend' ? 'this weekend' : pickedDate ? new Date(`${when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'soon'
   const searching = appliedQuery.trim()
+  const freshLine = `${updatedAt ? `Updated ${new Date(updatedAt).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${boardDisplayName(city)}`
   const filtered = category || suburb || query.trim() || searching || when !== 'weekend'
   const clearQuery = () => { setQuery(''); applyQuery('') }
   const reset = () => { setCategory(''); clearQuery(); setSuburb(''); setWhen('weekend') }
@@ -268,62 +273,77 @@ export function LocalBrowse({
       </section>
 
       <section id="local-board" className="vp-local-grid mt-section scroll-mt-24" aria-labelledby="local-results">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 id="local-results" tabIndex={-1} className="font-display text-h2 outline-none">Your weekend, laid out.</h2>
-            <p className="mt-1 text-muted-foreground">Everything happening around you. All in one place.</p>
+        <div className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
+          <div className="min-w-0">
+            <h2 id="local-results" tabIndex={-1} className="font-display text-lg font-bold leading-tight outline-none sm:text-xl">Your weekend, laid out.</h2>
+            <p className="mt-0.5 text-xs leading-tight text-muted-foreground" title={freshLine}>{freshLine}</p>
           </div>
-        </div>
-        <div className="mt-4 flex flex-col gap-2 px-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
-          <SegmentedControl
-            value={mode}
-            onChange={setMode}
-            label="Local board view"
-            options={[{ key: 'list', text: 'List', Icon: List }, { key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'map', text: 'Map', Icon: MapIcon }]}
-          />
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             {filtered && <button type="button" onClick={reset} className="h-11 shrink-0 rounded-full px-3 text-sm font-semibold text-primary">Reset</button>}
+            <ViewToggle
+              compact
+              value={mode}
+              onChange={setMode}
+              label="Local board view"
+              options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]}
+            />
           </div>
         </div>
-        <div className="mt-2">
-          <FilterBar
-            dates={[
-              { key: 'today', label: 'Today', pressed: when === 'today', onClick: () => setWhen('today') },
-              { key: 'tonight', label: 'Tonight', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
-              { key: 'weekend', label: 'Weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
-            ]}
-            picker={(
-              <Popover modal open={calOpen} onOpenChange={setCalOpen}>
-                <PopoverTrigger asChild>
-                  <button type="button" aria-pressed={pickedDate} className={filterChipClass(pickedDate)}>
-                    <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
-                    disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
-                    onSelect={(d) => {
-                      if (!d) return
-                      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                      setWhen(iso)
-                      setCalOpen(false)
-                    }}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
-            )}
-            searchId="local-board-search"
-            searchValue={query}
-            onSearch={setQuery}
-            onClear={clearQuery}
-            searchPlaceholder="Search listings"
-            searchLabel="Search local listings"
-          />
+        <FilterBar
+          dates={[
+            { key: 'today', label: 'Today', pressed: when === 'today', onClick: () => setWhen('today') },
+            { key: 'tonight', label: 'Tonight', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
+            { key: 'weekend', label: 'Weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
+          ]}
+          picker={(
+            <Popover modal open={calOpen} onOpenChange={setCalOpen}>
+              <PopoverTrigger asChild>
+                <button type="button" aria-pressed={pickedDate} className={filterChipClass(pickedDate)}>
+                  <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <Calendar
+                  mode="single"
+                  selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
+                  disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                  onSelect={(d) => {
+                    if (!d) return
+                    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                    setWhen(iso)
+                    setCalOpen(false)
+                  }}
+                  initialFocus
+                />
+              </PopoverContent>
+            </Popover>
+          )}
+          searchId="local-board-search"
+          searchValue={query}
+          onSearch={setQuery}
+          onClear={clearQuery}
+          searchPlaceholder="Search events or venues"
+          searchLabel="Search local listings"
+        >
+          <CategoryChip active={!category} onClick={() => setCategory('')} label="All" Icon={LayoutGrid} />
+          {LOCAL_TILES.map((tile) => {
+            const tileCategory = sectionByKey(tile.key)?.boardCategory ?? 'Community'
+            return (
+              <CategoryChip
+                key={tile.key}
+                active={category === tile.key}
+                onClick={() => pick(tile.key)}
+                label={tile.label}
+                Icon={categoryIcon(tileCategory)}
+                color={CATEGORIES.find((c) => c.name === tileCategory)?.color}
+              />
+            )
+          })}
+        </FilterBar>
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground sm:px-4" aria-live="polite">
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-free" />
+          <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground" aria-live="polite"><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
 
         {mode === 'map' && (
           <div className="mt-3 h-[38rem] sm:h-[44rem]">

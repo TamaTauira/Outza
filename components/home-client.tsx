@@ -25,6 +25,7 @@ import { Calendar } from '@/components/ui/calendar';
 import { HomeRails } from '@/components/home-rails';
 import { PageScrollLock } from '@/components/page-scroll-lock';
 import { ViewToggle } from '@/components/view-toggle';
+import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
 import { HeroCard, cityHeroSrc } from '@/components/hero-card';
 import { FeaturedTurnstile } from '@/components/featured-turnstile';
@@ -719,23 +720,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       }
 
     </div>);
-
-}
-
-function CategoryChip({ active, onClick, label, Icon, color }: {active: boolean;onClick: () => void;label: string;Icon?: typeof LayoutGrid;color?: string;}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors',
-        active ? 'bg-muted text-foreground ring-1 ring-border' : 'text-foreground'
-      )}>
-      
-      {Icon ? <Icon className="h-3.5 w-3.5 shrink-0" style={color ? { color } : undefined} /> : null}
-      {label}
-    </button>);
 
 }
 
