@@ -13,6 +13,7 @@ import { boardClockLine } from '@/lib/listing-window'
 import { createBasemap, onBasemapReady, preloadBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
+import { hasCoarsePointer, mapGestureOptions } from '@/lib/map-gestures'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { areaJumpTarget, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
 import { searchEmptyKind, searchEmptyMessage, searchFitDue, searchPinPoints, searchScopeLabel, type SearchFitArm } from '@/lib/map-search'
@@ -272,13 +273,27 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     // parallel with Leaflet and the events fetch, not after them.
     preloadBasemap()
     let cancelled = false
+    // Hybrid devices can switch their primary pointer after load (dock,
+    // flip, attach a mouse): follow later switches so dragging always
+    // matches the pointer currently in charge.
+    const coarseQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)')
+      : null
+    const onCoarseChange = (event: MediaQueryListEvent) => {
+      const map = mapInstanceRef.current
+      if (!map) return
+      if (event.matches) map.dragging.disable()
+      else map.dragging.enable()
+    }
+    coarseQuery?.addEventListener('change', onCoarseChange)
     ;(async () => {
       const Leaflet = await loadLeaflet()
       if (cancelled || !mapRef.current || mapInstanceRef.current) return
       Lref.current = Leaflet
-      const map = Leaflet.map(mapRef.current, { zoomControl: false, maxZoom: MAP_MAX_ZOOM }).setView([-33.8688, 151.2093], 12)
+      const map = Leaflet.map(mapRef.current, { zoomControl: false, maxZoom: MAP_MAX_ZOOM, ...mapGestureOptions(hasCoarsePointer()) }).setView([-33.8688, 151.2093], 12)
       // Nothing but pins lives inside the map: no zoom buttons (pinch,
-      // wheel and the below-map buttons do that job) and the attribution
+      // double-tap and the below-map buttons do that job — page scroll
+      // over the map never zooms it, the Local map's rule) and the attribution
       // prints below the map as MapCredit. The Leaflet attribution
       // control still receives the line; CSS keeps it out of the tiles.
       map.attributionControl?.addAttribution(MAP_ATTRIBUTION)
@@ -287,6 +302,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     })()
     return () => {
       cancelled = true
+      coarseQuery?.removeEventListener('change', onCoarseChange)
       destroyLeafletMap(mapInstanceRef.current)
       mapInstanceRef.current = null
     }
