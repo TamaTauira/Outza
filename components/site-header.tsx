@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { Bookmark, Building2, Contrast, House, List, LogOut, MapPin, Megaphone, Monitor, Moon, Settings, ShieldCheck, Sparkles, Sun, User, Users } from 'lucide-react'
+import { Bookmark, Building2, Contrast, House, List, LogOut, Megaphone, Monitor, Moon, Settings, ShieldCheck, Sparkles, Sun, User, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentType } from 'react'
 import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
@@ -25,22 +25,22 @@ import { navItem } from '@/lib/nav'
 import { useSaved } from '@/lib/saved'
 import { cn } from '@/lib/utils'
 
-export type AppView = 'board' | 'map' | 'saved'
+export type AppView = 'board' | 'saved' | 'together'
 
 const TABS: { key: AppView; label: string; Icon: ComponentType<{ className?: string }>; href: string }[] = [
   { key: 'board', label: navItem('board').label, Icon: PeepIcon, href: '/' },
-  { key: 'map', label: navItem('map').label, Icon: MapPin, href: '/?view=map' },
+  { key: 'together', label: navItem('together').label, Icon: Users, href: '/together' },
   { key: 'saved', label: navItem('saved').label, Icon: Bookmark, href: '/saved' },
 ]
 
 export function viewForPath(pathname: string | null): AppView | null {
   if (!pathname) return null
-  // The /map address itself redirects into Discover's map mode; it is
-  // still recognised here so anything that lands on it mid-redirect
-  // reads as the map. Discover-with-map-mode arrives via the activeView
-  // override instead (the pathname there is '/').
-  if (pathname === '/map') return 'map'
+  // The /map address itself redirects into Discover's map mode, and the
+  // map is a mode of the board, so it reads as the board — as does
+  // Discover-with-map-mode, whose pathname is '/'.
+  if (pathname === '/map') return 'board'
   if (pathname === '/saved') return 'saved'
+  if (pathname.startsWith('/together')) return 'together'
   if (pathname.startsWith('/local') || pathname.startsWith('/itinerary')) return null
   if (pathname === '/' || pathname.startsWith('/events')) return 'board'
   const head = pathname.split('/').filter(Boolean)[0]?.toLowerCase()
@@ -108,10 +108,10 @@ function AppearanceMenu() {
   )
 }
 
-function AppHeader({ savedCount, activeView }: { savedCount: number; activeView?: AppView }) {
+function AppHeader({ savedCount }: { savedCount: number }) {
   const mounted = useMounted()
   const pathname = usePathname()
-  const view = activeView ?? viewForPath(pathname)
+  const view = viewForPath(pathname)
   const { data: session, status, update } = useSession()
   const sessionStuck = useSessionStuck(status, update)
   const user = session?.user
@@ -126,7 +126,7 @@ function AppHeader({ savedCount, activeView }: { savedCount: number; activeView?
           {/* Active-tab underlines render only once mounted: a cached server render can be
               produced for a different request form than the client's (e.g. /index for /), and an
               underline the server omitted — or added — is an element-level hydration mismatch (#418). */}
-          {(['board', 'map', 'local', 'saved'] as const).map((key) => {
+          {(['board', 'local', 'together', 'saved'] as const).map((key) => {
             if (key === 'local') {
               return (
                 <Link key="local" href="/local" aria-current={pathname?.startsWith('/local') ? 'page' : undefined} className={cn('relative flex shrink-0 items-center gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm', pathname?.startsWith('/local') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-label="VibePeep Local">
@@ -141,7 +141,7 @@ function AppHeader({ savedCount, activeView }: { savedCount: number; activeView?
                 key={key}
                 href={href}
                 aria-current={view === key ? 'page' : undefined}
-                aria-label={key === 'saved' ? (mounted && savedCount > 0 ? `Saved, ${savedCount}` : 'Saved') : label}
+                aria-label={key === 'saved' ? (mounted && savedCount > 0 ? `Saved, ${savedCount}` : 'Saved') : key === 'together' ? 'VibePeep Together' : label}
                 className={cn(
                   'relative flex shrink-0 items-center gap-1 px-2 text-xs transition-colors sm:gap-1.5 sm:px-4 sm:text-sm',
                   view === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
@@ -220,7 +220,7 @@ function AppHeader({ savedCount, activeView }: { savedCount: number; activeView?
           ))}
         </div>
       </SiteHeaderFrame>
-      <BottomNav savedCount={mounted ? savedCount : 0} ready={mounted} activeView={activeView} />
+      <BottomNav savedCount={mounted ? savedCount : 0} ready={mounted} />
     </>
   )
 }
@@ -274,7 +274,7 @@ function AuthHeader() {
 }
 
 type SiteHeaderProps =
-  | { variant?: 'app'; savedCount?: number; activeView?: AppView; accountHref?: never }
+  | { variant?: 'app'; savedCount?: number; accountHref?: never }
   | { variant: 'marketing'; accountHref: string; savedCount?: never }
   | { variant: 'auth'; accountHref?: never; savedCount?: never }
 
@@ -283,10 +283,10 @@ export function SiteHeader(props: SiteHeaderProps = {}) {
   const { saved } = useSaved()
   if (props.variant === 'marketing') return <MarketingHeader accountHref={props.accountHref} />
   if (props.variant === 'auth') return <AuthHeader />
-  return <AppHeader savedCount={props.savedCount ?? saved.length} activeView={props.activeView} />
+  return <AppHeader savedCount={props.savedCount ?? saved.length} />
 }
 
 /** Pages that already pass a saved count. Same header as SiteHeader variant="app". */
-export function Navbar({ savedCount, activeView }: { savedCount: number; activeView?: AppView }) {
-  return <SiteHeader variant="app" savedCount={savedCount} activeView={activeView} />
+export function Navbar({ savedCount }: { savedCount: number }) {
+  return <SiteHeader variant="app" savedCount={savedCount} />
 }
