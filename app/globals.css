@@ -124,6 +124,10 @@
   background-image: none;
   box-shadow: 0 4px 12px rgba(0,0,0,.22), 0 1px 2px rgba(0,0,0,.2); transition: transform .15s ease;
 }
+.se-marker-tile {
+  border-radius: 9px; border-width: 1.5px;
+  box-shadow: 0 1px 4px rgba(15,23,20,.35);
+}
 .se-marker:hover { transform: scale(1.12); }
 .se-marker-bronze { border-color: #CD7F32; border-width: 3px; font-size: 14px; }
 .se-marker-gold { color: #1a1a1a; font-size: 20px; border-width: 3px; box-shadow: 0 0 0 6px rgba(245,183,0,.28), 0 6px 18px rgba(0,0,0,.3); }
@@ -170,7 +174,7 @@
 .vp-map-stage .leaflet-control-attribution { display: none; }
 /* The map gets the room. On the /map screen the stage takes most of the
    viewport height, and everything that used to float over the tiles —
-   the count, the pin key, the cards and this credit — sits below the
+   the count, the cards and this credit — sits below the
    map in the page flow instead. */
 .vp-map-frame { height: max(430px, 72dvh); }
 @media (min-width: 1024px) {

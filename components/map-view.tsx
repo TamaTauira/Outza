@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef, useState, useCallback, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
 import { FilterState } from '@/components/filter-panel'
-import { ChevronDown, Loader2, LocateFixed, Minus, Plus, X } from 'lucide-react'
+import { Loader2, LocateFixed, Minus, Plus, X } from 'lucide-react'
 import { eventPath } from '@/lib/seo'
 import { CATEGORIES, knownCategories } from '@/lib/categories'
 import { cityDef } from '@/lib/cities'
@@ -12,7 +12,7 @@ import { formatPrice, sydneyNow } from '@/lib/board'
 import { boardClockLine } from '@/lib/listing-window'
 import { createBasemap, onBasemapReady, preloadBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
-import { MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
+import { categoryPinHtml, CATEGORY_PIN_ANCHOR, CATEGORY_PIN_SIZE, MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
 import { hasCoarsePointer, mapGestureOptions } from '@/lib/map-gestures'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { areaJumpTarget, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
@@ -108,35 +108,29 @@ function popupHtml(e: any, tier?: string) {
 }
 
 function markerIcon(L: any, e: { category?: string | null }, color: string, tier?: string) {
-  const size = tier === 'GOLD' ? 28 : 18
-  const ring = tier === 'GOLD' ? '#F5B700' : '#fff'
-  const mark = tier === 'GOLD' ? '★' : (e.category || '?').trim().charAt(0).toUpperCase() || '?'
+  // Tier-marked (promoted) pins keep their exact pre-tile rendering —
+  // the owner's approved Option 1 renders covered category pins only,
+  // so GOLD/BRONZE/SILVER are not converted to tiles in this PR.
+  if (tier) {
+    const size = tier === 'GOLD' ? 28 : 18
+    const ring = tier === 'GOLD' ? '#F5B700' : '#fff'
+    const mark = tier === 'GOLD' ? '★' : (e.category || '?').trim().charAt(0).toUpperCase() || '?'
+    return L.divIcon({
+      className: 'se-marker-wrap',
+      html: `<div class="se-marker ${tier ? `se-marker-${tier.toLowerCase()}` : ''}" style="width:${size}px;height:${size}px;background-color:${color};border-color:${ring}">${esc(mark)}</div>`,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+    })
+  }
+  // Plain pins are the category tile itself (lib/map-style): a 30px
+  // tinted rounded square carrying the category glyph, centred on the
+  // event's true position.
   return L.divIcon({
     className: 'se-marker-wrap',
-    html: `<div class="se-marker ${tier ? `se-marker-${tier.toLowerCase()}` : ''}" style="width:${size}px;height:${size}px;background-color:${color};border-color:${ring}">${esc(mark)}</div>`,
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
+    html: categoryPinHtml(e?.category, color),
+    iconSize: [CATEGORY_PIN_SIZE, CATEGORY_PIN_SIZE],
+    iconAnchor: CATEGORY_PIN_ANCHOR,
   })
-}
-
-type LegendRow = { key: string; name: string; color: string; letter: string; ring: 'gold' | 'bronze' | null; size: number }
-
-function LegendSwatch({ row, small = false }: { row: LegendRow; small?: boolean }) {
-  const size = small ? 18 : row.size
-  return (
-    <span
-      className={`se-marker shrink-0${row.ring === 'gold' ? ' se-marker-gold' : ''}${row.ring === 'bronze' ? ' se-marker-bronze' : ''}`}
-      // The bronze entry replicates markerIcon exactly: markerIcon paints
-      // every non-GOLD ring inline as #fff, which overrides the bronze
-      // border colour in .se-marker-bronze — on the real pin that class
-      // contributes only its 3px width and 14px letter, so the swatch
-      // must show the same white ring rather than a bronze one.
-      style={{ width: size, height: size, backgroundColor: row.color, ...(row.ring === 'gold' ? { borderColor: '#F5B700', fontSize: Math.round(size * 0.71) } : null), ...(row.ring === 'bronze' ? { borderColor: '#fff' } : null) }}
-      aria-hidden="true"
-    >
-      {row.letter}
-    </span>
-  )
 }
 
 const LOC_KEY = 'outza-location-v1' // 'granted' | 'declined' (consent only, coordinates are never stored)
@@ -156,8 +150,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const [offline, setOffline] = useState(false)
   const [ready, setReady] = useState(false)
   const [basemapReady, setBasemapReady] = useState(false)
-  const [legendOpen, setLegendOpen] = useState(false)
-  const legendPanelId = useId()
   const youRef = useRef<any>(null)
   const Lref = useRef<any>(null)
   const fetchSeq = useRef(0)
@@ -559,68 +551,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
 
   const displayPoints = useMemo(() => searchPinPoints(events), [events])
 
-  // The pin key: exactly the pins the marker effect above can draw, nothing
-  // more. This mirrors that effect's logic value for value: a letter pin's
-  // colour is looked up with the category string exactly as stored (the
-  // marker effect does not trim before its lookup, so a padded name falls
-  // back to brand orange there and must here), its letter is the stored
-  // name's first character trimmed and upper-cased (as markerIcon does),
-  // a GOLD pin is the gold star, a BRONZE pin is told apart by its wider
-  // ring and larger letter (see LegendSwatch), and a pin whose event has
-  // no category is the '?' pin markerIcon falls back to. Category rows
-  // are built only from pins that render in the plain style — a category
-  // drawn only as BRONZE pins gets no plain row, because no such pin
-  // exists on the map. The tier rows use the tier names the pin's own
-  // popup badge prints (popupHtml renders the tier verbatim). Categories are listed in
-  // catalogue order, then any others in first-seen order; tier rows and
-  // the no-category row follow. Cluster badges get no row: the badge
-  // prints its own count, so there is nothing to translate, and a sample
-  // number could assert a grouping that is not on screen.
-  const legendRows = useMemo<LegendRow[]>(() => {
-    const tierById = new Map<string, string>(featured.map((f: any) => [f.id, f.tier]))
-    const byCategory = new Map<string, LegendRow>()
-    let gold = false
-    let bronze: LegendRow | null = null
-    let uncategorised = false
-    const notePin = (e: any, tier?: string) => {
-      if (!e?.latitude || !e?.longitude) return
-      if (tier === 'GOLD') { gold = true; return }
-      const raw = String(e?.category ?? '')
-      const color = CATEGORIES.find((c) => c.name === raw)?.color ?? '#FF7A35'
-      const letter = raw.trim().charAt(0).toUpperCase() || '?'
-      if (tier === 'BRONZE') {
-        // A BRONZE pin never renders in the plain style, so it is
-        // represented by the BRONZE row alone: it must not also mint a
-        // plain category (or no-category) row for a pin that is not drawn.
-        if (!bronze) bronze = { key: 'tier-bronze', name: 'BRONZE', color, letter, ring: 'bronze', size: 18 }
-        return
-      }
-      if (!raw.trim()) { uncategorised = true; return }
-      if (byCategory.has(raw)) return
-      byCategory.set(raw, { key: raw, name: raw.trim(), color, letter, ring: null, size: 18 })
-    }
-    for (const e of events) {
-      const tier = e.promoTier ?? tierById.get(e.id)
-      if (tier === 'GOLD' && !locked) continue
-      notePin(e, tier)
-    }
-    for (const f of featured) if (f.tier === 'GOLD') notePin(f, 'GOLD')
-    const rows: LegendRow[] = [
-      ...CATEGORIES.filter((c) => byCategory.has(c.name)).map((c) => byCategory.get(c.name) as LegendRow),
-      ...[...byCategory.values()].filter((entry) => !CATEGORIES.some((c) => c.name === entry.key)),
-    ]
-    if (gold) rows.push({ key: 'tier-gold', name: 'GOLD', color: '#F5B700', letter: '★', ring: 'gold', size: 28 })
-    if (bronze) rows.push(bronze)
-    if (uncategorised) rows.push({ key: 'no-category', name: 'No category', color: '#FF7A35', letter: '?', ring: null, size: 18 })
-    return rows
-  }, [events, featured, locked])
-
-  // If the pins behind an open key go away, close it: the key must never
-  // reappear already open over a new pin set.
-  useEffect(() => {
-    if (legendRows.length === 0) setLegendOpen(false)
-  }, [legendRows.length])
-
   // Frame a pin set the way locked mode frames its pins: the whole set in
   // view with a margin, the zoom capped so a single match doesn't slam to
   // street level. A single point (or several on one spot) has a zero-size
@@ -759,9 +689,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       </div>
       </div>
       </div>
-      {/* Below the map: the pin key, the mobile cards, the notices and
-          the credit, in the page flow under it. The count and the zoom
-          buttons live in the map itself, as overlays. */}
+      {/* Below the map: the mobile cards, the notices and the credit,
+          in the page flow under it. The count and the zoom buttons live
+          in the map itself, as overlays. */}
       <div className="vp-map-below mt-3">
       {(loc === 'denied' || loc === 'unavailable') && (
         <div className="relative mb-3 rounded-xl bg-card p-3 pr-9 text-sm text-card-foreground shadow-sm ring-1 ring-border">
@@ -788,35 +718,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           {emptyKind === 'out-of-frame' && (
             <button type="button" onClick={() => fitToPoints(displayPoints)} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Zoom to them</button>
           )}
-        </div>
-      )}
-      {ready && legendRows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setLegendOpen((open) => !open)}
-            onKeyDown={(ev) => { if (ev.key === 'Escape') setLegendOpen(false) }}
-            aria-expanded={legendOpen}
-            aria-controls={legendPanelId}
-            aria-label="Map pin key"
-            className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-sm font-medium text-card-foreground shadow-sm"
-          >
-            <LegendSwatch row={legendRows[0]} small />
-            Key
-            <ChevronDown className={`h-4 w-4 transition-transform ${legendOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
-          </button>
-        </div>
-      )}
-      {ready && legendRows.length > 0 && (
-        <div id={legendPanelId} hidden={!legendOpen} className="mt-2 w-full max-w-sm rounded-2xl border border-border bg-card p-3 shadow-sm" role="group" aria-label="Map pin key">
-          <ul className="space-y-1.5">
-            {legendRows.map((row) => (
-              <li key={row.key} className="flex items-center gap-2.5 text-sm text-card-foreground">
-                <LegendSwatch row={row} />
-                <span className="truncate" title={row.name}>{row.name}</span>
-              </li>
-            ))}
-          </ul>
         </div>
       )}
       {showCards && (
