@@ -8,7 +8,8 @@ import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
 import { applyHints } from '@/lib/search-hints'
-import { isTopicWord, rankAskRows, rowMatchesWords, ASK_LIMIT } from '@/lib/ai-search-rank'
+import { isTopicWord, matchedWordCount, rankAskRows, rowMatchesWords, ASK_LIMIT } from '@/lib/ai-search-rank'
+import { isLgbtiTerm } from '@/lib/search-fold'
 import { isPaidListing } from '@/lib/quality'
 import { nearestCity } from '@/lib/travel'
 import { completeJson, llmConfigured } from '@/lib/llm'
@@ -81,10 +82,13 @@ export async function POST(req: NextRequest) {
         // the morning followed by lunch nearby") is not a location
         // request: answer it for the board city instead of returning an
         // empty needs-location response. A bare "near me" with nothing
-        // to search for still asks for the location, as before.
+        // to search for still asks for the location, as before — and so
+        // does a filter-only ask ("free events near me", "tonight near
+        // me"): a price or a time window is not a topic, and silently
+        // substituting the board city for an explicit location request
+        // would answer a different question than the one asked.
         const hasTopic = !!(
-          filters.keywords.length || filters.category || filters.subTag || filters.suburb ||
-          filters.isFree || filters.maxPrice != null || filters.lgbtiq || filters.timeOfDay !== 'any'
+          filters.keywords.length || filters.category || filters.subTag || filters.suburb || filters.lgbtiq
         )
         if (!hasTopic) {
           return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], needsLocation: true, uncoveredPlace, pastIntent, degraded: false, noSignal: false })
@@ -180,7 +184,7 @@ export async function POST(req: NextRequest) {
     // still returns [], but the response says it was degraded so the
     // client can own the failure instead of reporting "nothing matches".
     let degraded = false
-    const run = async (where: Prisma.EventWhereInput) => {
+    const run = async (where: Prisma.EventWhereInput, takeScale = 1) => {
       // The ended-today condition is part of the SQL, before the take:
       // the candidate set is earliest-first, so the post-filter below
       // dropping today's finished rows in memory lets a broad ask spend
@@ -189,7 +193,7 @@ export async function POST(req: NextRequest) {
       const live: Prisma.EventWhereInput = { AND: [where, askNotEndedTodayWhere(today, now.minutes)] }
       const rows = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('statement_timeout', '4000', true)`
-        return tx.event.findMany({ where: live, select, take: askCandidateTake(filters.dateFrom, filters.dateTo), orderBy: [{ date: 'asc' }, { time: 'asc' }] })
+        return tx.event.findMany({ where: live, select, take: Math.min(askCandidateTake(filters.dateFrom, filters.dateTo) * takeScale, 500), orderBy: [{ date: 'asc' }, { time: 'asc' }] })
       }, { timeout: 6000 }).catch((err) => {
         degraded = true
         console.error('ai-search query timed out or failed', err instanceof Error ? err.message : err)
@@ -214,14 +218,24 @@ export async function POST(req: NextRequest) {
     const load = async (words: string[], mode: 'and' | 'or' = 'and') => {
       const text = askTextWhere(words, filters.lgbtiq, mode)
       const where = Object.keys(text).length ? { AND: [base, text] } : base
-      const presented = (await run(where)).map((e) => presentListing(e))
+      // Multi-word passes fetch with headroom: the whole-word hold below
+      // discards substring rows after the take, so a take-sized pool of
+      // "Marketing" courses could still crowd the topic's own rows out
+      // of the candidate set before the hold ever sees them.
+      const presented = (await run(where, words.length >= 2 ? 2 : 1)).map((e) => presentListing(e))
       // The SQL scan is substring-based; the ranker is whole-word. Hold
       // the strict pass to the ranker's test, so "Marketing" cannot
       // impersonate "market" — substring rows used to satisfy the AND,
       // spend the candidate budget and fill the result list while the
-      // topic's own rows were never fetched. The broadened pass is
-      // exempt: its rows are partial by design and the ranker tiers them.
-      const held = mode === 'and' ? presented.filter((row) => rowMatchesWords(row, words)) : presented
+      // topic's own rows were never fetched. The broadened pass is held
+      // to the floor version of the same test — at least one word must
+      // whole-word match (or the row carries the LGBTIQ+ flag the widen
+      // clause admitted it for) — so substring-only rows cannot spend
+      // its budget either; rows passing the floor are partial by design
+      // and the ranker tiers them.
+      const held = mode === 'and'
+        ? presented.filter((row) => rowMatchesWords(row, words))
+        : presented.filter((row) => matchedWordCount(row, words.map((w) => w.toLowerCase())) >= 1 || row.isLGBTI === true || !words.some((w) => !isLgbtiTerm(w)))
       return focusMusic(held)
     }
     let rows = await load(filters.keywords)
@@ -235,11 +249,13 @@ export async function POST(req: NextRequest) {
     // "food"/"truck", "class" (5) over "yoga" (4). Music queries broaden
     // too: the strict AND is exactly what zeroes gig and concert asks
     // ("classical concerts and theatre"). focusMusic still narrows them.
+    let broadenedIds = new Set<string>()
     if (rows.length < 3 && filters.keywords.length >= 2) {
       const extra = await load(filters.keywords, 'or')
       const seen = new Set(rows.map((row) => row.id))
+      broadenedIds = new Set(extra.filter((row) => !seen.has(row.id)).map((row) => row.id))
       rows = [...rows, ...extra.filter((row) => !seen.has(row.id))]
-      relaxed = extra.length > 0
+      relaxed = broadenedIds.size > 0
     }
     // Keyword-free last resort: the strict and broadened passes found
     // nothing, so drop the words and rank everything the base filters
@@ -260,8 +276,12 @@ export async function POST(req: NextRequest) {
 
     const matched = rankAskRows(rows, { ...filters, city: searchCity }, Math.max(rows.length, 1))
     // If every pass came back empty-handed, nothing was broadened into:
-    // the response must not claim a near-miss over an empty list.
+    // the response must not claim a near-miss over an empty list. The
+    // same honesty applies when the broadened pass contributed rows but
+    // none of them survived ranking — the note describes the results
+    // actually shown, not the pool that was fetched.
     if (!matched.length) relaxed = false
+    if (relaxed && broadenedIds.size && !matched.some((row) => broadenedIds.has(row.id))) relaxed = false
     const { noteAsk } = await import('@/lib/ops/ask-stats')
     await noteAsk(!(degraded && matched.length === 0))
 
