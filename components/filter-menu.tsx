@@ -151,7 +151,7 @@ export function WhenMenu({
               type="date"
               value={filters[field]}
               onChange={(e) => onChange({ ...filters, [field]: e.target.value, datePreset: '' })}
-              className="block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2.5 text-xs text-foreground"
+              className="vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 text-xs text-foreground sm:px-2.5"
             />
           </label>
         ))}
