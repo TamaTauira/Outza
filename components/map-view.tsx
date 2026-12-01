@@ -35,7 +35,9 @@ interface MapViewProps {
   filters: FilterState
   searchQuery: string
   city?: string
-  /** Fill the parent. Desktop gets a side list; mobile gets a card strip. */
+  /** Fill the parent (Saved's full panel, with the chips row). Without it
+   * the map is an embedded panel in page flow (Discover's map mode). Both
+   * get the in-map count and zoom overlays and the mobile card strip. */
   bleed?: boolean
   /** Category chips. They sit in the map column, never over the list. */
   chips?: ReactNode
@@ -291,11 +293,13 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       if (cancelled || !mapRef.current || mapInstanceRef.current) return
       Lref.current = Leaflet
       const map = Leaflet.map(mapRef.current, { zoomControl: false, maxZoom: MAP_MAX_ZOOM, ...mapGestureOptions(hasCoarsePointer()) }).setView([-33.8688, 151.2093], 12)
-      // Nothing but pins lives inside the map: no zoom buttons (pinch,
-      // double-tap and the below-map buttons do that job — page scroll
-      // over the map never zooms it, the Local map's rule) and the attribution
-      // prints below the map as MapCredit. The Leaflet attribution
-      // control still receives the line; CSS keeps it out of the tiles.
+      // Inside the map: pins, clusters, popups, the Near Me button and
+      // the count and +/− zoom overlays (the zoom buttons are React
+      // overlays, never Leaflet controls — page scroll over the map
+      // never zooms it, the Local map's rule, so zooming is the buttons,
+      // pinch and double-tap). The attribution prints below the map as
+      // MapCredit. The Leaflet attribution control still receives the
+      // line; CSS keeps it out of the tiles.
       map.attributionControl?.addAttribution(MAP_ATTRIBUTION)
       mapInstanceRef.current = map
       setReady(true)
@@ -645,10 +649,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   }
   const visiblePins = events.filter(inView)
   const count = visiblePins.length
-  // While a search is applied the pill counts the matches the map holds,
-  // not just the ones in frame — the same total the empty card cites when
-  // the matches sit out of frame, so the two never contradict. The rail
-  // keeps the in-view count under its own "in view" label.
+  // While a search is applied the count chip counts the matches the map
+  // holds, not just the ones in frame — the same total the empty card
+  // cites when the matches sit out of frame, so the two never contradict.
   const pillCount = searchQuery ? displayPoints.length : count
   // The honest search empty state (lib/map-search): which of the three
   // ways "no pins here" is true, and the line that says exactly that —
@@ -666,7 +669,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       })
     : null
   const pinned = visiblePins.slice(0, 40)
-  const showCards = bleed && pinned.length > 0
+  const showCards = pinned.length > 0
   const focus = (e: any) => {
     const map = mapInstanceRef.current
     if (!map || !e?.latitude || !e?.longitude) return
@@ -735,13 +738,25 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           <span className="hidden sm:inline">Near Me</span>
         </button>
       )}
+      <p className="vp-map-count absolute left-4 top-4 z-20 inline-flex items-center rounded-full bg-white/90 px-4 py-2 text-sm text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/80 dark:text-white">
+        {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{pillCount}</span>&nbsp;{countNoun} on map{offline ? ' \u00b7 last loaded' : ''}</>}
+      </p>
+      {ready && (
+        <div className="absolute bottom-4 right-4 z-20 flex flex-col gap-2" role="group" aria-label="Map zoom">
+          <button type="button" onClick={() => zoomBy(1)} aria-label="Zoom in" className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-neutral-900 shadow-lg backdrop-blur-xl hover:bg-white dark:bg-neutral-900/80 dark:text-white dark:hover:bg-neutral-900">
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => zoomBy(-1)} aria-label="Zoom out" className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-neutral-900 shadow-lg backdrop-blur-xl hover:bg-white dark:bg-neutral-900/80 dark:text-white dark:hover:bg-neutral-900">
+            <Minus className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       </div>
       </div>
       </div>
-      {/* Below the map: everything that used to float over the tiles —
-          the count, the pin key, the cards, the notices and the credit —
-          in the page flow under it. The map itself holds only pins,
-          clusters, popups and the Near Me button. */}
+      {/* Below the map: the pin key, the mobile cards, the notices and
+          the credit, in the page flow under it. The count and the zoom
+          buttons live in the map itself, as overlays. */}
       <div className="vp-map-below mt-3">
       {(loc === 'denied' || loc === 'unavailable') && (
         <div className="relative mb-3 rounded-xl bg-card p-3 pr-9 text-sm text-card-foreground shadow-sm ring-1 ring-border">
@@ -770,11 +785,8 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="vp-map-below-count text-sm text-muted-foreground">
-          {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{pillCount}</span> {countNoun} on map{offline ? ' \u00b7 last loaded' : ''}</>}
-        </p>
-        {ready && legendRows.length > 0 && (
+      {ready && legendRows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setLegendOpen((open) => !open)}
@@ -788,19 +800,8 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
             Key
             <ChevronDown className={`h-4 w-4 transition-transform ${legendOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
           </button>
-        )}
-        <span className="flex-1" />
-        {ready && (
-          <div className="hidden items-center gap-1 lg:inline-flex" role="group" aria-label="Map zoom">
-            <button type="button" onClick={() => zoomBy(-1)} aria-label="Zoom out" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
-              <Minus className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button type="button" onClick={() => zoomBy(1)} aria-label="Zoom in" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">
-              <Plus className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
       {ready && legendRows.length > 0 && (
         <div id={legendPanelId} hidden={!legendOpen} className="mt-2 w-full max-w-sm rounded-2xl border border-border bg-card p-3 shadow-sm" role="group" aria-label="Map pin key">
           <ul className="space-y-1.5">
@@ -825,27 +826,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
               </button>
             )
           })}
-        </div>
-      )}
-      {bleed && (
-        <div className="vp-map-below-rail mt-4 hidden lg:block">
-          <div className="flex items-baseline justify-between gap-3 border-b border-border pb-2">
-            <p className="font-display text-lg font-bold">In view</p>
-            <p className="text-xs text-muted-foreground">{loading ? 'Loading pins…' : `${count} ${countNoun} in view`}</p>
-          </div>
-          <div className="mt-2 grid max-h-[26rem] gap-2 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
-            {pinned.map((e) => {
-              const price = formatPrice(e.isFree, e.price, e.priceMin, e.priceMax)
-              const when = `${boardClockLine(e) || 'All day'} · ${e.venueName} · ${[price.prefix, price.value].filter(Boolean).join(' ')}`
-              return (
-                <button key={e.id} type="button" onClick={() => { onSelect?.(e.id); focus(e) }} title={e.title} className={`grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5 overflow-hidden rounded-xl border border-border bg-card px-4 py-3 text-left shadow-sm hover:bg-muted ${focusId === e.id ? 'border-primary bg-primary/10' : ''}`}>
-                  <span className="truncate font-semibold">{e.title}</span>
-                  <span className="truncate text-xs text-muted-foreground">{when}</span>
-                </button>
-              )
-            })}
-            {!loading && pinned.length === 0 && <p className="px-1 py-4 text-sm text-muted-foreground">{searchQuery && displayPoints.length > 0 ? 'No pins in this part of the map.' : 'No pins match these filters.'}</p>}
-          </div>
         </div>
       )}
       <MapCredit className="mt-2" />
