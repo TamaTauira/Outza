@@ -242,7 +242,13 @@ export function runAskPop(sheet: HTMLElement): () => void {
       sheet.style.setProperty('right', 'auto', 'important')
       sheet.style.setProperty('bottom', 'auto', 'important')
       sheet.style.setProperty('margin', '0', 'important')
-      sheet.style.setProperty('transform', 'none', 'important')
+      // The transform pin must NOT be !important: an !important declaration
+      // outranks the WAAPI animation in the cascade, so the pop's scale
+      // and tilt would never render (the panel would just appear, as the
+      // first production audit caught). A plain inline style still beats
+      // the stylesheet's centring translate, and the animation overrides
+      // it while the pop runs.
+      sheet.style.setProperty('transform', 'none')
       pinned = true
 
       // If the sheet grows mid-pop (the real search bar swapping in for

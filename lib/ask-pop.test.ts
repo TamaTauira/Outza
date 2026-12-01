@@ -36,6 +36,14 @@ test('the pop keeps the staged Option 3 motion', () => {
 test('the desktop pin and the mode-aware trigger stay in place', () => {
   assert.ok(pop.includes("matchMedia('(min-width: 1024px) and (pointer: fine)')"), 'the centred mode is still the desktop panel media query')
   assert.ok(pop.includes('const PIN_PROPS'), 'the pin property set still exists')
+  assert.ok(
+    pop.includes("setProperty('transform', 'none')"),
+    'the pin transform is a plain inline style, so the WAAPI pop can override it while it runs',
+  )
+  assert.ok(
+    !pop.includes("setProperty('transform', 'none', 'important')"),
+    'an !important pin transform outranks the WAAPI animation and the pop would never render',
+  )
   assert.ok(pop.includes('for (const prop of PIN_PROPS) sheet.style.removeProperty(prop)'), 'the pin is still fully released')
   assert.ok(pop.includes('aria-label="Ask: search in your own words"'), 'the header trigger selector still matches the header button')
   assert.ok(pop.includes("querySelector<HTMLElement>('.vp-ask')"), 'the bottom-nav trigger is still looked up')
