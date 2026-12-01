@@ -40,6 +40,10 @@ test('the desktop pin and the mode-aware trigger stay in place', () => {
   assert.ok(pop.includes('aria-label="Ask: search in your own words"'), 'the header trigger selector still matches the header button')
   assert.ok(pop.includes("querySelector<HTMLElement>('.vp-ask')"), 'the bottom-nav trigger is still looked up')
   assert.ok(pop.includes('centred ? [headerBtn, navBtn] : [navBtn, headerBtn]'), 'the trigger order still follows the sheet mode')
+  assert.ok(
+    pop.includes("(midPop && pinned ? 'translate(-50%, -50%) ' : '') + cs.transform"),
+    'a mid-pop close still freezes the live pose with the centring translate composed back in',
+  )
 })
 
 test('sparkles take the brand pair from the token file', () => {
