@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { interpretQuery } from './ai-search-parse'
-import { rankAskRows, relaxedKeywords, type AskRow } from './ai-search-rank'
+import { isTopicWord, rankAskRows, relaxedKeywords, rowMatchesWords, type AskRow } from './ai-search-rank'
 import { SANS_BOLD_UPPER, styleLetters } from './search-fold'
 
 const FRIDAY = '2026-10-30'
@@ -135,6 +135,54 @@ test('Gay 2027 in Sydney returns BIG GAY BLOCK PARTY and does not invent a listi
 
   const prideFirst = rankAskRows(pool, { ...interpretQuery('pride 2027', '2026-11-03'), city: 'Sydney' })
   assert.equal(prideFirst[0]?.id, 'pride')
+})
+
+test('topic words are the catalogue’s own words, not a sentence’s other nouns', () => {
+  for (const word of ['market', 'markets', 'yoga', 'classical', 'comedy', 'festival', 'workshop']) {
+    assert.equal(isTopicWord(word), true, word)
+  }
+  for (const word of ['lunch', 'dinner', 'food', 'wine', 'class', 'basket', 'truck', 'asdfgh']) {
+    assert.equal(isTopicWord(word), false, word)
+  }
+})
+
+test('the owner’s markets sentence ranks markets first in the broadened pool', () => {
+  const row = (over: Partial<AskRow> & Pick<AskRow, 'id' | 'title' | 'date'>): AskRow => ({
+    time: '10:00', venueName: 'Somewhere', suburb: 'CBD', city: 'Sydney', category: 'Community', subTags: [],
+    isFree: false, price: '$20', priceMin: 20, description: '',
+    ...over,
+  })
+  const rows: AskRow[] = [
+    row({ id: 'market', title: 'Carriageworks Farmers Market', date: '2026-12-05', time: '08:00', venueName: 'Carriageworks', suburb: 'Eveleigh', category: 'Food & Drink', subTags: ['Market'], isFree: true, price: 'Free', priceMin: 0 }),
+    row({ id: 'cruise', title: 'Sydney Harbour Seafood & Carvery Lunch Cruise', date: '2026-12-05', time: '12:30', venueName: 'King Street Wharf', category: 'Food & Drink', description: 'A two-hour lunch cruise on the harbour.' }),
+    row({ id: 'course', title: 'Digital Marketing for Small Business', date: '2026-12-05', time: '09:00', venueName: 'TAFE', suburb: 'Ultimo', category: 'Business', subTags: ['Course'], description: 'A full-day marketing course. Lunch is provided, then hands-on exercises.', price: '$120', priceMin: 120 }),
+  ]
+  const filters = interpretQuery('markets on saturday, followed by lunch near the market', '2026-12-01')
+  assert.deepEqual(filters.keywords, ['market', 'lunch'])
+  // The strict pass is held to the whole-word test: "Marketing" is not
+  // "market", so the course never satisfies the AND.
+  assert.equal(rowMatchesWords(rows[2], filters.keywords), false)
+  assert.equal(rowMatchesWords(rows[0], ['market']), true)
+  // In the broadened (OR) pool all three are partials; the topic word
+  // and its tag carry the market home above the lunch-only rows.
+  const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
+  assert.deepEqual(results.map((r) => r.id), ['market', 'cruise', 'course'])
+})
+
+test('a yoga ask broadened past "classes" still leads with yoga', () => {
+  const row = (over: Partial<AskRow> & Pick<AskRow, 'id' | 'title' | 'date'>): AskRow => ({
+    time: '10:00', venueName: 'St Helen’s Community Centre', suburb: 'Glebe', city: 'Sydney', category: 'Wellness', subTags: [],
+    isFree: false, price: '$20', priceMin: 20, description: '',
+    ...over,
+  })
+  const rows: AskRow[] = [
+    row({ id: 'ballet', title: 'Ballet Classes for Beginners', date: '2026-12-05', category: 'Arts & Culture', description: 'A weekly class for all levels.' }),
+    row({ id: 'yoga', title: 'Yoga at St Helen’s', date: '2026-12-05', time: '09:00', subTags: ['Yoga'], description: 'Morning yoga by the harbour.' }),
+  ]
+  const filters = interpretQuery('yoga classes near Glebe', '2026-12-01')
+  assert.deepEqual(filters.keywords, ['yoga', 'class'])
+  const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
+  assert.deepEqual(results.map((r) => r.id), ['yoga', 'ballet'])
 })
 
 test('relaxedKeywords falls back to the longest topic word, short topics included', () => {
