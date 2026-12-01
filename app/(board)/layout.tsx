@@ -7,7 +7,7 @@ import { getBoardFeed } from '@/lib/board-feed'
 
 export const revalidate = 600
 
-// Board (/), Map (/map) and Saved (/saved) share this layout so the board state survives switching views.
+// Board (/) and Saved (/saved) share this layout so the board state survives switching views. Map is an in-page mode of the board — /map redirects to /?view=map.
 export default async function BoardLayout({ children }: { children: React.ReactNode }) {
   const now = sydneyNow()
   let initialBoard: BoardSeed | null = null
