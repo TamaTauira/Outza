@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { useEffect } from 'react'
 import Link from 'next/link'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
+import { runAskPop } from '@/components/ask-pop'
 import type { SearchHints } from '@/lib/search-hints'
 
 const AiSearchBar = dynamic(
@@ -42,6 +43,32 @@ export function AskSheet({
     }
     tick()
     return () => { stopped = true }
+  }, [open])
+
+  // Pop-out entrance (Option 3, owner pick 2026-12-01): the panel springs
+  // from the Ask button with a sparkle burst. The engine lives in
+  // ask-pop.ts; this only wires it to the open state, polling briefly for
+  // the sheet to mount the way the focus effect above does, and tears it
+  // down on close so the sheet's own exit animation runs clean.
+  useEffect(() => {
+    if (!open) return
+    let stopped = false
+    let tries = 0
+    let teardown: (() => void) | undefined
+    const tick = () => {
+      if (stopped) return
+      const sheet = document.getElementById('vp-ask-sheet')
+      if (sheet instanceof HTMLElement) {
+        teardown = runAskPop(sheet)
+        return
+      }
+      if (tries++ < 40) window.setTimeout(tick, 50)
+    }
+    tick()
+    return () => {
+      stopped = true
+      teardown?.()
+    }
   }, [open])
 
   return (
