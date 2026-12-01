@@ -76,8 +76,13 @@ function wordClause(word: string): Prisma.EventWhereInput {
 /**
  * Keyword filter for Ask. An inferred LGBTIQ+ topic is a union with the flag
  * and with queer synonyms, never an extra AND that drops an untagged title.
+ *
+ * Mode 'and' is the strict pass: a row must satisfy every word's clause.
+ * Mode 'or' is the broadened pass: a row matching ANY word enters the
+ * pool, and the ranker's partial tiers sort it by how many words hit —
+ * one junk or second-intent word can no longer zero the whole sentence.
  */
-export function askTextWhere(keywords: string[], lgbtiq: boolean): Prisma.EventWhereInput {
+export function askTextWhere(keywords: string[], lgbtiq: boolean, mode: 'and' | 'or' = 'and'): Prisma.EventWhereInput {
   const words = keywords.map((word) => word.toLowerCase()).filter(Boolean)
   const required = words.filter((word) => !isLgbtiTerm(word))
   const widen = lgbtiq || words.some((word) => isLgbtiTerm(word))
@@ -94,7 +99,7 @@ export function askTextWhere(keywords: string[], lgbtiq: boolean): Prisma.EventW
     })
   }
   if (!parts.length) return {}
-  return { AND: parts }
+  return mode === 'or' ? { OR: parts } : { AND: parts }
 }
 
 /** Inclusive calendar days. A listing dated the last day of the year still counts. */

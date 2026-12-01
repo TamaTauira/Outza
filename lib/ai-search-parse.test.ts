@@ -464,6 +464,109 @@ test('relative dates still resolve when no year is named', () => {
   assert.equal(loose.keywords.includes('upcoming'), false)
 })
 
+test('sentence glue never becomes a keyword', () => {
+  // The owner's sentence: "followed" was a keyword, the strict AND of
+  // market+followed+lunch matched nothing, and the rescue kept the
+  // longest word — the glue — so markets were never fetched at all.
+  const owner = interpretQuery('markets on saturday, followed by lunch near the market', '2026-12-01')
+  assert.equal(owner.dateFrom, '2026-12-05')
+  assert.equal(owner.dateTo, '2026-12-05')
+  assert.deepEqual(owner.keywords, ['market', 'lunch'])
+
+  assert.deepEqual(interpretQuery('markets and then lunch', '2026-12-01').keywords, ['market', 'lunch'])
+  assert.deepEqual(interpretQuery('dinner afterwards', '2026-12-01').keywords, ['dinner'])
+  // A plan-shaped sentence that missed the plan matcher searches for the
+  // day's events, not for the word "plan".
+  const plan = interpretQuery('plan my Saturday', '2026-12-01')
+  assert.deepEqual(plan.keywords, [])
+  assert.equal(plan.dateFrom, '2026-12-05')
+})
+
+test('time-of-day words are filters, not keywords', () => {
+  const morning = interpretQuery('markets in the morning followed by lunch nearby', '2026-12-01')
+  assert.equal(morning.timeOfDay, 'morning')
+  assert.deepEqual(morning.keywords, ['market', 'lunch'])
+  assert.equal(morning.nearMe, true)
+  // A recognised time of day is itself a rescue-gate signal (the route
+  // clears nearMe first when it falls back to the board city).
+  assert.equal(keywordFreeFallbackAllowed(interpretQuery('markets in the morning', '2026-12-01')), true)
+
+  // The preset chip's own words, typed as a search: "Free afternoon"
+  // used to return only listings with "Afternoon" in the title.
+  const afternoon = interpretQuery('Free afternoon', '2026-12-01')
+  assert.equal(afternoon.isFree, true)
+  assert.equal(afternoon.timeOfDay, 'afternoon')
+  assert.deepEqual(afternoon.keywords, [])
+
+  const evening = interpretQuery('comedy in the evening', '2026-12-01')
+  assert.equal(evening.timeOfDay, 'evening')
+  assert.deepEqual(evening.keywords, ['comedy'])
+})
+
+test('a category word is a filter, not a second text needle', () => {
+  // "Family Sunday" kept "family" as a keyword ANDed against the Family
+  // catalogue and returned four rows for a whole Sunday of stock.
+  const family = interpretQuery('Family Sunday', FRIDAY)
+  assert.equal(family.category, 'Family')
+  assert.equal(family.dateFrom, '2026-11-01')
+  assert.deepEqual(family.keywords, [])
+  // The comparison is exact, not stemmed: "art" survives Arts & Culture.
+  const art = interpretQuery('art exhibition', FRIDAY)
+  assert.equal(art.category, 'Arts & Culture')
+  assert.ok(art.keywords.includes('art'))
+})
+
+test('"movie" names the film category like "film" does', () => {
+  const movie = interpretQuery('dinner and a movie on Saturday night', '2026-12-01')
+  assert.equal(movie.category, 'Arts & Culture')
+  assert.equal(movie.subTag, 'Film')
+  assert.equal(movie.timeOfDay, 'evening')
+  assert.deepEqual(movie.keywords, ['dinner', 'movie'])
+})
+
+test('an unresolved place word after a preposition is dropped, not searched', () => {
+  // "Central" is not a catalogue area. As a keyword it matched
+  // "Central Coast" text and sent a Central Station ask to Gosford.
+  const trucks = interpretQuery('food trucks near Central', '2026-12-01')
+  assert.equal(trucks.suburb, '')
+  assert.deepEqual(trucks.keywords, ['food', 'truck'])
+  // Resolved places keep their handling: suburb, city, month.
+  const newtown = interpretQuery('gigs in Newtown', '2026-12-01')
+  assert.equal(newtown.suburb, 'Newtown')
+  assert.deepEqual(newtown.keywords, ['gig'])
+  assert.deepEqual(interpretQuery('concerts in December', '2026-12-01').keywords, ['concert'])
+  assert.deepEqual(interpretQuery('gigs in Perth', '2026-12-01').keywords, ['gig'])
+})
+
+test('the category-word drop only fires when the category will filter', () => {
+  // Date night deliberately leaves the category unassigned, so the word
+  // is the ask's only topic signal and stays a keyword.
+  const dateNight = interpretQuery('date night with comedy', '2026-12-01')
+  assert.equal(dateNight.category, '')
+  assert.deepEqual(dateNight.keywords, ['comedy'])
+  // "Wellness retreat": with keywords remaining and no free/time signal
+  // the category is a ranking hint, never a filter — dropping "wellness"
+  // left any corporate "retreat" title ahead of actual wellness rows.
+  const retreat = interpretQuery('wellness retreat', '2026-12-01')
+  assert.equal(retreat.category, 'Wellness')
+  assert.deepEqual(retreat.keywords, ['wellness', 'retreat'])
+  // With a free signal the category does filter, and the word goes.
+  const free = interpretQuery('free family picnic', '2026-12-01')
+  assert.equal(free.category, 'Family')
+  assert.deepEqual(free.keywords, ['picnic'])
+})
+
+test('a place word is kept when the sentence cannot spare it', () => {
+  // A venue ask: the unresolved place word is the only locational
+  // signal, and one topic word cannot carry the answer without it.
+  const attica = interpretQuery('dinner at Attica', '2026-12-01')
+  assert.deepEqual(attica.keywords, ['dinner', 'attica'])
+  // Lowercase does not save the hijack when the topic can spare the word.
+  assert.deepEqual(interpretQuery('food trucks near central', '2026-12-01').keywords, ['food', 'truck'])
+  // The full region name goes too, not just its first word.
+  assert.deepEqual(interpretQuery('food trucks near Central Coast', '2026-12-01').keywords, ['food', 'truck'])
+})
+
 test('the keyword-free fallback needs a real filter, never a keyword count', () => {
   const bare = { category: '', suburb: '', isFree: false, lgbtiq: false, timeOfDay: 'any' as const, soon: false, nearMe: false }
   // Gibberish or a bare browse with no filter signal stays an empty result.

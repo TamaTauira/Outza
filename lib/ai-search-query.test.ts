@@ -27,6 +27,21 @@ test('inferred LGBTIQ+ widens the query instead of requiring the flag', () => {
   assert.equal(flagIsRequired(askTextWhere(['jazz', 'gay'], true)), false)
 })
 
+test('the broadened pass ORs the word clauses instead of ANDing them', () => {
+  const or = askTextWhere(['market', 'lunch'], false, 'or') as Record<string, unknown>
+  assert.ok(Array.isArray(or.OR))
+  assert.equal(or.AND, undefined)
+  const orBlob = JSON.stringify(or)
+  assert.match(orBlob, /"contains":"market"/)
+  assert.match(orBlob, /"contains":"lunch"/)
+
+  // The default stays the strict AND, and an empty word list stays empty.
+  const and = askTextWhere(['market', 'lunch'], false) as Record<string, unknown>
+  assert.ok(Array.isArray(and.AND))
+  assert.equal(and.OR, undefined)
+  assert.deepEqual(askTextWhere([], false, 'or'), {})
+})
+
 test('a named year includes the first morning and the last night', () => {
   const bounds = askDateBounds('2027-01-01', '2027-12-31')
   const inside = (day: string) => {

@@ -1,6 +1,6 @@
 import { isPaidListing } from '@/lib/quality'
 import type { AiFilters } from '@/lib/ai-search-parse'
-import { areaGroupForPlace, matchesAreaGroup, type BoardAreaGroup } from '@/lib/categories'
+import { areaGroupForPlace, CATEGORIES, matchesAreaGroup, type BoardAreaGroup } from '@/lib/categories'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { foldSearchText, hasLgbtiText, isLgbtiTerm } from '@/lib/search-fold'
 
@@ -45,6 +45,11 @@ export function tagForms(word: string): string[] {
   if (stem === 'market' || stem === 'markets') {
     forms.add('Market')
     forms.add('Markets')
+  }
+  // The catalogue files films under "Film"; the word people type is "movie".
+  if (stem === 'movie' || stem === 'movies') {
+    forms.add('film')
+    forms.add('Film')
   }
   for (const form of [...forms]) {
     if (form.length > 1) forms.add(form[0].toUpperCase() + form.slice(1).toLowerCase())
@@ -120,10 +125,50 @@ function strengthFor(row: AskRow, keywords: string[], widen: boolean): Strength 
 }
 
 /** How many of the person's topic words a row matches at all (any field or tag). */
-function matchedWordCount(row: AskRow, required: string[]): number {
+export function matchedWordCount(row: AskRow, required: string[]): number {
   if (!required.length) return 0
   const blobs = [titleBlob(row), fold(row.description), placeBlob(row), tagBlob(row)]
   return required.filter((word) => wordInRow(row, blobs, word)).length
+}
+
+/**
+ * True when a row whole-word matches every non-LGBTI keyword somewhere —
+ * the ranker's own test, exported so SQL retrieval can be held to it.
+ * The SQL `contains` scan alone lets "Marketing" impersonate "market":
+ * business courses passed the strict AND on substrings and consumed the
+ * candidate budget while the topic's own rows were never fetched.
+ */
+export function rowMatchesWords(row: AskRow, keywords: string[]): boolean {
+  const required = keywords.map((word) => word.toLowerCase()).filter((word) => !isLgbtiTerm(word))
+  if (!required.length) return true
+  return matchedWordCount(row, required) === required.length
+}
+
+const TOPIC_TAGS = new Set(CATEGORIES.flatMap((c) => c.subTags.map((t) => t.toLowerCase())))
+
+/**
+ * A word that names something the catalogue files events under — a
+ * subTag (market, yoga, comedy, classical) or a category. Topic words
+ * are what a sentence is *about*; the sentence's other content words
+ * (lunch, dinner, class) are not, and the two must not be weighted —
+ * or rescued — as if they were interchangeable.
+ */
+export function isTopicWord(word: string): boolean {
+  const w = word.toLowerCase()
+  if (CATEGORIES.some((c) => c.name.toLowerCase() === w)) return true
+  return tagForms(w).some((form) => TOPIC_TAGS.has(form.toLowerCase()))
+}
+
+/**
+ * Partial-match credit in word units: a matched topic word counts two,
+ * a matched generic word one. A markets ask broadened to an OR pool
+ * therefore ranks its markets (topic) above rows that only matched the
+ * sentence's second, generic word (lunch) — by score, not by luck.
+ */
+function matchedWordUnits(row: AskRow, required: string[]): number {
+  if (!required.length) return 0
+  const blobs = [titleBlob(row), fold(row.description), placeBlob(row), tagBlob(row)]
+  return required.reduce((units, word) => units + (wordInRow(row, blobs, word) ? (isTopicWord(word) ? 2 : 1) : 0), 0)
 }
 
 function inRange(row: AskRow, filters: Pick<AiFilters, 'dateFrom' | 'dateTo' | 'city' | 'suburb' | 'isFree'>, focusGroup?: BoardAreaGroup): boolean {
@@ -191,7 +236,16 @@ export function rankAskRows<T extends AskRow>(rows: T[], filters: Pick<AiFilters
       const synonym = widen && hasLgbtiText(title) ? 1 : 0
       const categoryBoost = filters.category && item.row.category === filters.category ? 1 : 0
       const subTagBoost = filters.subTag && (item.row.subTags ?? []).includes(filters.subTag) ? 1 : 0
-      const partialHits = item.strength === 'partial' ? matchedWordCount(item.row, required) * 30 : 0
+      // Topic weighting lives in matchedWordUnits alone (a topic word's
+      // tag hit already counts there, via wordInRow). A second flat
+      // boost for the same tag evidence double-counted it: a row
+      // matching one topic word by tag alone outscored a row matching
+      // two of the person's actual words, and on full matches it
+      // reordered equal title hits by invisible tag metadata instead
+      // of start time — an untagged 8am market lost to a tagged 10am
+      // one. Markets' soft home is the unit weighting: in a broadened
+      // pool a market row's topic units (2) beat a generic word's (1).
+      const partialHits = item.strength === 'partial' ? matchedWordUnits(item.row, required) * 30 : 0
       const pop = (item.row._count?.savedBy ?? 0) + (item.row._count?.attendees ?? 0) + Math.min(item.row.views ?? 0, 50) / 50
       return { item, score: strengthScore[item.strength] * 100 + hits * 10 + synonym + categoryBoost + subTagBoost + partialHits + pop }
     })
