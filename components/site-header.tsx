@@ -189,7 +189,6 @@ function AppHeader({ savedCount }: { savedCount: number }) {
                 <DropdownMenuLabel className="truncate">{user.name || user.email}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {!isPromoter && <DropdownMenuItem asChild><Link href="/itinerary"><CalendarPlusIcon className="mr-2 h-4 w-4" />Itinerary</Link></DropdownMenuItem>}
-                {!isPromoter && <DropdownMenuItem asChild><Link href="/together"><Users className="mr-2 h-4 w-4" />Plan with your crew</Link></DropdownMenuItem>}
                 <DropdownMenuItem asChild><Link href={isPromoter ? '/promoter/settings' : '/account'}><Settings className="mr-2 h-4 w-4" />{isPromoter ? 'Promoter settings' : 'Your account'}</Link></DropdownMenuItem>
                 {hasListings && <DropdownMenuItem asChild><Link href="/local?tab=mine"><List className="mr-2 h-4 w-4" />Your listings</Link></DropdownMenuItem>}
                 {user.role === 'PARTNER'
