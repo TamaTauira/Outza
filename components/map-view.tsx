@@ -100,7 +100,7 @@ function popupHtml(e: any, tier?: string) {
   const p = formatPrice(e?.isFree, e?.price, e?.priceMin, e?.priceMax)
   const img = pictureSrc(e, 'popup')
   const photo = holdingPicture(e, 'popup') ? `<img class="se-pop-hold" src="${esc(img)}" alt="" />` : popupPhotoHtml(e, img)
-  return `<div class="se-pop">${tier ? `<span class="se-pop-tier se-${tier.toLowerCase()}">${esc(tier)}</span>` : ''}
+  return `<div class="se-pop">${tier ? `<span class="se-pop-tier se-${tier.toLowerCase()}">${esc(tierDef(tier)?.name ?? tier)}</span>` : ''}
     ${photo}
     <div class="se-pop-title">${esc(e?.title)}</div>
     <div class="se-pop-meta">${esc(date)}${clock ? ` · ${esc(clock)}` : ''}<br/>${esc(e?.venueName)}</div>
