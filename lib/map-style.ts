@@ -28,3 +28,65 @@ export function eventPinHtml(color = '#FF7A35', letter = ''): string {
 
 export const EVENT_PIN_SIZE: [number, number] = [36, 46]
 export const EVENT_PIN_ANCHOR: [number, number] = [18, 44]
+
+/** The board map's category pin: the home-page category tile itself
+ * (owner's Option 1, 2026-12-01). A 30x30 rounded square (9px radius) in
+ * the category tint — the category colour blended 13% over white, in
+ * both themes — carrying the category's Lucide glyph at 19px in the full
+ * category colour, with a 1.5px white border and a soft drop shadow
+ * (the .se-marker-tile rules in globals.css). The pin is centred on the
+ * event's true position, so the anchor is the tile's centre. */
+export const CATEGORY_PIN_SIZE = 30
+export const CATEGORY_PIN_ANCHOR: [number, number] = [15, 15]
+
+/** The category colour blended 13% over white — the home-page tile tint. */
+export function categoryTint(color: string): string {
+  const hex = /^#([0-9a-fA-F]{6})$/.exec(color.trim())
+  if (!hex) return color
+  const n = parseInt(hex[1], 16)
+  const mix = (c: number) => Math.round(c * 0.13 + 255 * 0.87)
+  return `rgb(${mix((n >> 16) & 255)}, ${mix((n >> 8) & 255)}, ${mix(n & 255)})`
+}
+
+/**
+ * The categories' Lucide glyphs, keyed by category name: the exact inner
+ * SVG the category chips render (the same icons `categoryIcon` in
+ * lib/board maps each name to — Music, Palette, Trophy, UtensilsCrossed,
+ * Baby, PartyPopper, Users, Briefcase, Leaf, GraduationCap). Leaflet
+ * markers are HTML strings, so the glyph is inlined as SVG here rather
+ * than mounted as a Lucide component.
+ */
+export const CATEGORY_PIN_GLYPHS: Record<string, string> = {
+  "Music": "<path d=\"M9 18V5l12-2v13\"></path><circle cx=\"6\" cy=\"18\" r=\"3\"></circle><circle cx=\"18\" cy=\"16\" r=\"3\"></circle>",
+  "Arts & Culture": "<circle cx=\"13.5\" cy=\"6.5\" r=\".5\" fill=\"currentColor\"></circle><circle cx=\"17.5\" cy=\"10.5\" r=\".5\" fill=\"currentColor\"></circle><circle cx=\"8.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"></circle><circle cx=\"6.5\" cy=\"12.5\" r=\".5\" fill=\"currentColor\"></circle><path d=\"M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z\"></path>",
+  "Sports": "<path d=\"M6 9H4.5a2.5 2.5 0 0 1 0-5H6\"></path><path d=\"M18 9h1.5a2.5 2.5 0 0 0 0-5H18\"></path><path d=\"M4 22h16\"></path><path d=\"M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22\"></path><path d=\"M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22\"></path><path d=\"M18 2H6v7a6 6 0 0 0 12 0V2Z\"></path>",
+  "Food & Drink": "<path d=\"m16 2-2.3 2.3a3 3 0 0 0 0 4.2l1.8 1.8a3 3 0 0 0 4.2 0L22 8\"></path><path d=\"M15 15 3.3 3.3a4.2 4.2 0 0 0 0 6l7.3 7.3c.7.7 2 .7 2.8 0L15 15Zm0 0 7 7\"></path><path d=\"m2.1 21.8 6.4-6.3\"></path><path d=\"m19 5-7 7\"></path>",
+  "Family": "<path d=\"M9 12h.01\"></path><path d=\"M15 12h.01\"></path><path d=\"M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5\"></path><path d=\"M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1\"></path>",
+  "Nightlife": "<path d=\"M5.8 11.3 2 22l10.7-3.79\"></path><path d=\"M4 3h.01\"></path><path d=\"M22 8h.01\"></path><path d=\"M15 2h.01\"></path><path d=\"M22 20h.01\"></path><path d=\"m22 2-2.24.75a2.9 2.9 0 0 0-1.96 3.12c.1.86-.57 1.63-1.45 1.63h-.38c-.86 0-1.6.6-1.76 1.44L14 10\"></path><path d=\"m22 13-.82-.33c-.86-.34-1.82.2-1.98 1.11c-.11.7-.72 1.22-1.43 1.22H17\"></path><path d=\"m11 2 .33.82c.34.86-.2 1.82-1.11 1.98C9.52 4.9 9 5.52 9 6.23V7\"></path><path d=\"M11 13c1.93 1.93 2.83 4.17 2 5-.83.83-3.07-.07-5-2-1.93-1.93-2.83-4.17-2-5 .83-.83 3.07.07 5 2Z\"></path>",
+  "Community": "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"></path><circle cx=\"9\" cy=\"7\" r=\"4\"></circle><path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"></path><path d=\"M16 3.13a4 4 0 0 1 0 7.75\"></path>",
+  "Business": "<path d=\"M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16\"></path><rect width=\"20\" height=\"14\" x=\"2\" y=\"6\" rx=\"2\"></rect>",
+  "Wellness": "<path d=\"M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z\"></path><path d=\"M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12\"></path>",
+  "Education": "<path d=\"M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z\"></path><path d=\"M22 10v6\"></path><path d=\"M6 12.5V16a6 3 0 0 0 12 0v-3.5\"></path>",
+}
+
+/**
+ * One board-map pin as an HTML string. `color` is the category colour
+ * (the caller falls back to brand orange for an unknown category); the
+ * glyph is looked up by the category name exactly as stored, and a name
+ * with no glyph — no category, or one outside the catalogue — keeps the
+ * old '?' fallback mark on a brand-orange tile. Promoted tiers keep
+ * their ring on the tile: GOLD gets its gold border and halo (the
+ * .se-marker-gold rules), BRONZE its bronze border and SILVER a silver
+ * one, so a promoted pin still reads as promoted.
+ */
+export function categoryPinHtml(category: string | null | undefined, color: string, tier?: string): string {
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(color.trim()) ? color.trim() : '#FF7A35'
+  const t = (tier ?? '').toUpperCase()
+  const tierClass = t === 'GOLD' ? ' se-marker-gold' : t === 'BRONZE' ? ' se-marker-bronze' : t === 'SILVER' ? ' se-marker-silver' : ''
+  const ring = t === 'GOLD' ? '#F5B700' : t === 'BRONZE' ? '#CD7F32' : t === 'SILVER' ? '#C0C7D1' : '#fff'
+  const glyph = category ? CATEGORY_PIN_GLYPHS[category] : undefined
+  const mark = glyph
+    ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true">${glyph}</svg>`
+    : '<span style="font-size:16px;font-weight:700;line-height:1">?</span>'
+  return `<div class="se-marker se-marker-tile${tierClass}" style="width:${CATEGORY_PIN_SIZE}px;height:${CATEGORY_PIN_SIZE}px;background-color:${categoryTint(safeColor)};color:${safeColor};border-color:${ring}">${mark}</div>`
+}
