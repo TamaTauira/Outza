@@ -22,6 +22,7 @@ export function cityHeroSrc(city: string | null | undefined): string {
 
 export const SAVED_HERO_SRC = '/heroes/saved-option-2-hq.webp'
 export const ITINERARY_HERO_SRC = '/heroes/itinerary-bike-1-hq.webp'
+export const TOGETHER_HERO_SRC = '/heroes/together-crew-1-hq.webp'
 
 /**
  * Shared header card for Home, Local, Saved and Itinerary.

@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
-import { HeroCard, ITINERARY_HERO_SRC, SAVED_HERO_SRC } from '@/components/hero-card'
+import { HeroCard, ITINERARY_HERO_SRC, SAVED_HERO_SRC, TOGETHER_HERO_SRC } from '@/components/hero-card'
 
 /**
- * Picture, gradient title and one lede. Plan and Saved both use this, so the
- * padding, title size and lede size cannot drift. Home and Local keep HeroCard
- * because their heroes also carry search.
+ * Picture, gradient title and one lede. Plan, Saved and Together all use
+ * this, so the padding, title size and lede size cannot drift. Home and
+ * Local keep HeroCard because their heroes also carry search.
  */
 const PAGES = {
   itinerary: {
@@ -16,6 +16,11 @@ const PAGES = {
     title: 'The keepers.',
     lede: 'Your little collection of good times. All the things you’ve spotted, loved and don’t want to forget.',
     image: SAVED_HERO_SRC,
+  },
+  together: {
+    title: 'Plan it with your people.',
+    lede: 'Shortlist a few events, send one link, and vote. Guests can join without making an account.',
+    image: TOGETHER_HERO_SRC,
   },
 } as const
 
