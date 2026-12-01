@@ -5,12 +5,16 @@ import { BRAND_ORANGE, BRAND_PINK } from '@/lib/brand'
  * out of the Ask button itself — a spring pop whose transform-origin sits
  * on the button, a slight tilt (-3.2deg) that settles flat, and a burst of
  * brand sparkles from the button, fanned into the screen (down from the
- * desktop header button, up from the phone's bottom-nav button).
+ * desktop header button, up from the phone's bottom-nav button). The
+ * scrim ramps up over the pop the way the staging framed it.
  *
  * The curves are the staged design's, sampled into WAAPI keyframes:
  * scale 0.05 -> 1 on easeOutBack(1.7), tilt on easeOutCubic, opacity
- * ramped over the first ~40%. Sparkles are decorative: under
- * prefers-reduced-motion the whole treatment collapses to a plain fade.
+ * ramped over the first ~40%. POP_MS is 650ms — the rig staged the
+ * motion in discrete steps rather than real time, and 650ms sits in
+ * that range while staying snappy. Sparkles are decorative: under
+ * prefers-reduced-motion the whole treatment collapses to a plain fade,
+ * and without WAAPI the panel simply appears.
  *
  * The sheet's own CSS entrance (tailwindcss-animate slide/fade) is
  * suppressed inline for the lifetime of the open, so the pop owns the
@@ -18,7 +22,9 @@ import { BRAND_ORANGE, BRAND_PINK } from '@/lib/brand'
  * centred by a translate(-50%, -50%), which would fight a scale about
  * the button, so for the length of the pop the sheet is pinned to its
  * measured visual box (the staging's trick) and unpinned as it settles —
- * the stylesheet centring then resumes with no visible step.
+ * the stylesheet centring then resumes with no visible step. If the
+ * sheet grows while the pop runs (the search bar swapping in), a
+ * ResizeObserver re-pins around the same centre so nothing snaps.
  */
 
 const POP_MS = 650
@@ -43,23 +49,36 @@ const rectOf = (el: Element): Rect => {
   return { x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2 }
 }
 
-const isVisible = (el: HTMLElement | null): el is HTMLElement => {
+/** On screen and usable as an anchor: real size, not hidden, and its
+ *  centre inside the viewport (a scrolled-away bottom nav fails this). */
+const isUsableTrigger = (el: HTMLElement | null): el is HTMLElement => {
   if (!el) return false
   const r = el.getBoundingClientRect()
   if (r.width <= 0 || r.height <= 0) return false
   const s = window.getComputedStyle(el)
-  return s.display !== 'none' && s.visibility !== 'hidden'
+  if (s.display === 'none' || s.visibility === 'hidden') return false
+  const cx = r.x + r.width / 2
+  const cy = r.y + r.height / 2
+  return cx >= -8 && cx <= window.innerWidth + 8 && cy >= -8 && cy <= window.innerHeight + 8
 }
 
-/** The Ask control that opened the sheet: header button on desktop, the
- *  bottom-nav button on phones. Whichever one is actually on screen. */
-function findAskTrigger(): HTMLElement | null {
-  const headerBtn = document.querySelector<HTMLElement>(
-    'header.vp-site-header button[aria-label="Ask: search in your own words"]',
-  )
-  if (isVisible(headerBtn)) return headerBtn
+/**
+ * The Ask control that opened the sheet. Which one leads depends on the
+ * sheet's own mode: the centred desktop panel belongs to the header
+ * button; the docked sheet belongs to the bottom-nav button — on tablets
+ * both can be visible at once, and the wrong one would put the pop at
+ * the far end of the screen from the tap.
+ */
+function findAskTrigger(centred: boolean): HTMLElement | null {
+  const headerBtn =
+    document.querySelector<HTMLElement>(
+      'header.vp-site-header button[aria-label="Ask: search in your own words"]',
+    ) ?? document.querySelector<HTMLElement>('header.vp-site-header button[aria-label^="Ask"]')
   const navBtn = document.querySelector<HTMLElement>('.vp-ask')
-  if (isVisible(navBtn)) return navBtn
+  const order = centred ? [headerBtn, navBtn] : [navBtn, headerBtn]
+  for (const candidate of order) {
+    if (isUsableTrigger(candidate)) return candidate
+  }
   return null
 }
 
@@ -72,28 +91,37 @@ const PIN_PROPS = ['left', 'top', 'right', 'bottom', 'margin', 'transform'] as c
  */
 export function runAskPop(sheet: HTMLElement): () => void {
   let cancelled = false
+  let started = false
   let pollTimer = 0
   let settleTimer = 0
   const animations: Animation[] = []
   let sparkleLayer: HTMLDivElement | null = null
   let pinned = false
+  let sheetAnim: Animation | null = null
+  let overlay: HTMLElement | null = null
+  let overlayAnim: Animation | null = null
+  let resizeObs: ResizeObserver | null = null
 
   // The pop owns the entrance: silence the sheet's CSS animation and
   // transition, and hold it invisible until the pop starts, so it never
-  // flashes up in its resting place first.
+  // flashes up in its resting place first. The hold is `visibility`, so
+  // the unseen sheet is also out of the tab order and hit-testing.
   sheet.style.setProperty('animation', 'none', 'important')
   sheet.style.setProperty('transition', 'none', 'important')
-  sheet.style.opacity = '0'
+  sheet.style.visibility = 'hidden'
 
-  const clearInline = () => {
-    sheet.style.removeProperty('animation')
-    sheet.style.removeProperty('transition')
-    sheet.style.removeProperty('opacity')
-    sheet.style.removeProperty('transform-origin')
-    if (pinned) {
-      for (const prop of PIN_PROPS) sheet.style.removeProperty(prop)
-      pinned = false
-    }
+  const unpin = () => {
+    if (!pinned) return
+    for (const prop of PIN_PROPS) sheet.style.removeProperty(prop)
+    pinned = false
+  }
+
+  const releaseOverlay = () => {
+    overlayAnim?.cancel()
+    overlayAnim = null
+    overlay?.style.removeProperty('animation')
+    overlay?.style.removeProperty('transition')
+    overlay = null
   }
 
   const dropSparkles = () => {
@@ -107,7 +135,7 @@ export function runAskPop(sheet: HTMLElement): () => void {
     const layer = document.createElement('div')
     layer.id = SPARKLE_LAYER_ID
     layer.setAttribute('aria-hidden', 'true')
-    layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:100'
+    layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:99999'
     document.body.appendChild(layer)
     sparkleLayer = layer
 
@@ -151,18 +179,46 @@ export function runAskPop(sheet: HTMLElement): () => void {
     settleTimer = window.setTimeout(dropSparkles, POP_MS + 60)
   }
 
+  /** The scrim ramps up over the pop, as staged, instead of snapping to
+   *  full darkness on its own CSS fade while the panel is still small. */
+  const rampOverlay = () => {
+    const found =
+      sheet.parentElement?.querySelector<HTMLElement>('.vp-sheet-overlay') ??
+      document.querySelector<HTMLElement>('.vp-sheet-overlay')
+    if (!found || typeof found.animate !== 'function') return
+    overlay = found
+    overlay.style.setProperty('animation', 'none', 'important')
+    overlay.style.setProperty('transition', 'none', 'important')
+    const frames: Keyframe[] = []
+    for (let s = 0; s <= PANEL_STEPS; s++) {
+      const t = s / PANEL_STEPS
+      frames.push({ offset: t, opacity: String(clamp(t * 1.7, 0, 1)) })
+    }
+    overlayAnim = overlay.animate(frames, { duration: POP_MS, easing: 'linear', fill: 'both' })
+    animations.push(overlayAnim)
+    overlayAnim.onfinish = () => {
+      // The ramp's end state is the scrim's natural opacity, so handing
+      // back is invisible — but the inline suppression stays until
+      // teardown, or the overlay's own CSS fade would replay from zero.
+      overlayAnim?.cancel()
+      overlayAnim = null
+    }
+  }
+
   const start = () => {
     if (cancelled) return
-    const trigger = findAskTrigger()
+    started = true
+    const centred = window.matchMedia('(min-width: 1024px) and (pointer: fine)').matches
+    const trigger = findAskTrigger(centred)
     const F = rectOf(sheet)
-    const anchor = trigger
-      ? rectOf(trigger)
-      : { cx: F.x + F.w / 2, cy: F.y }
+    const anchor = trigger ? rectOf(trigger) : { cx: F.x + F.w / 2, cy: F.y }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
+    sheet.style.removeProperty('visibility')
+
     if (reduced || typeof sheet.animate !== 'function') {
-      // Reduced motion (or no WAAPI): a plain fade, nothing else.
-      sheet.style.opacity = ''
+      // Reduced motion: a plain fade, nothing else. No WAAPI at all:
+      // the panel simply appears (its CSS entrance stays suppressed).
       if (reduced && typeof sheet.animate === 'function') {
         const fade = sheet.animate([{ opacity: '0' }, { opacity: '1' }], {
           duration: 180,
@@ -170,12 +226,12 @@ export function runAskPop(sheet: HTMLElement): () => void {
           fill: 'both',
         })
         animations.push(fade)
+        sheetAnim = fade
         fade.onfinish = () => fade.cancel()
       }
       return
     }
 
-    const centred = window.matchMedia('(min-width: 1024px) and (pointer: fine)').matches
     if (centred) {
       // Pin the layout box onto the visual box so the pop's transform
       // composes from the true final geometry instead of fighting the
@@ -187,45 +243,73 @@ export function runAskPop(sheet: HTMLElement): () => void {
       sheet.style.setProperty('margin', '0', 'important')
       sheet.style.setProperty('transform', 'none', 'important')
       pinned = true
+
+      // If the sheet grows mid-pop (the real search bar swapping in for
+      // the loading line), re-pin around the same centre and re-anchor
+      // the origin, so the settle does not snap to a new height.
+      let lastW = sheet.offsetWidth
+      let lastH = sheet.offsetHeight
+      resizeObs = new ResizeObserver(() => {
+        if (!pinned) return
+        const w = sheet.offsetWidth
+        const h = sheet.offsetHeight
+        if (w === lastW && h === lastH) return
+        lastW = w
+        lastH = h
+        const left = F.cx - w / 2
+        const top = F.cy - h / 2
+        sheet.style.setProperty('left', `${left}px`, 'important')
+        sheet.style.setProperty('top', `${top}px`, 'important')
+        sheet.style.setProperty('transform-origin', `${anchor.cx - left}px ${anchor.cy - top}px`)
+      })
+      resizeObs.observe(sheet)
     }
     sheet.style.setProperty('transform-origin', `${anchor.cx - F.x}px ${anchor.cy - F.y}px`)
+
+    // The tilt is staged for a pivot just outside the panel. A pivot far
+    // from the box would swing the far edge in a wide arc, so the tilt
+    // is damped as the pivot's distance outside the box grows.
+    const outsideX = Math.max(F.x - anchor.cx, anchor.cx - (F.x + F.w), 0)
+    const outsideY = Math.max(F.y - anchor.cy, anchor.cy - (F.y + F.h), 0)
+    const outside = Math.hypot(outsideX, outsideY)
+    const tiltAmp = 3.2 * (outside <= 90 ? 1 : Math.max(0.45, 90 / outside))
 
     const frames: Keyframe[] = []
     for (let s = 0; s <= PANEL_STEPS; s++) {
       const t = s / PANEL_STEPS
       const scale = lerp(0.05, 1, easeOutBack(t, 1.7))
-      const rot = lerp(-3.2, 0, easeOutCubic(t))
+      const rot = lerp(-tiltAmp, 0, easeOutCubic(t))
       frames.push({
         offset: t,
         transform: `scale(${scale}) rotate(${rot}deg)`,
         opacity: String(clamp(t * 2.6, 0, 1)),
       })
     }
-    sheet.style.opacity = ''
     const pop = sheet.animate(frames, { duration: POP_MS, easing: 'linear', fill: 'both' })
     animations.push(pop)
+    sheetAnim = pop
     pop.onfinish = () => {
       // Settle: hand the sheet back to its stylesheet geometry. The
       // entrance suppression stays until close so the CSS entrance
       // animation cannot replay underneath.
+      resizeObs?.disconnect()
       pop.cancel()
       sheet.style.removeProperty('transform-origin')
-      if (pinned) {
-        for (const prop of PIN_PROPS) sheet.style.removeProperty(prop)
-        pinned = false
-      }
+      unpin()
     }
 
+    rampOverlay()
     if (trigger) burstSparkles(anchor, anchor.cy <= window.innerHeight / 2)
   }
 
   // Wait until the search bar has mounted (its height is the sheet's
   // resting height) before measuring, but never wait long: a slow chunk
-  // still gets its pop, measured on whatever is on screen by then.
+  // still gets its pop, measured on whatever is on screen by then, and
+  // the ResizeObserver above absorbs a late swap-in on desktop.
   let tries = 0
   const awaitContent = () => {
     if (cancelled) return
-    if (document.getElementById('ask-search') || tries++ >= 30) {
+    if (document.getElementById('ask-search') || tries++ >= 14) {
       start()
       return
     }
@@ -237,8 +321,40 @@ export function runAskPop(sheet: HTMLElement): () => void {
     cancelled = true
     window.clearTimeout(pollTimer)
     window.clearTimeout(settleTimer)
+    resizeObs?.disconnect()
+
+    if (!started) {
+      // Closed before the pop ever ran: the sheet was never seen. Keep
+      // the visibility hold on the departing node so it cannot flash
+      // into view just to perform its exit; the node unmounts with the
+      // exit and takes the hold with it.
+      for (const anim of animations) anim.cancel()
+      dropSparkles()
+      releaseOverlay()
+      sheet.style.removeProperty('animation')
+      sheet.style.removeProperty('transition')
+      return
+    }
+
+    // Closed mid-pop: freeze the live pose inline before cancelling, so
+    // the exit animation (whose keyframes only set the end state) sets
+    // off from where the panel actually is instead of snapping to full
+    // size first. If the pop already settled, this is a no-op handover.
+    const midPop = sheetAnim && (sheetAnim.playState === 'running' || sheetAnim.playState === 'paused')
+    const frozen = midPop
+      ? { transform: window.getComputedStyle(sheet).transform, opacity: window.getComputedStyle(sheet).opacity }
+      : null
     for (const anim of animations) anim.cancel()
     dropSparkles()
-    clearInline()
+    releaseOverlay()
+    sheet.style.removeProperty('transform-origin')
+    unpin()
+    if (frozen) {
+      sheet.style.setProperty('transform', frozen.transform, 'important')
+      sheet.style.opacity = frozen.opacity
+    }
+    sheet.style.removeProperty('animation')
+    sheet.style.removeProperty('transition')
+    sheet.style.removeProperty('visibility')
   }
 }
