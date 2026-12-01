@@ -273,6 +273,19 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     // parallel with Leaflet and the events fetch, not after them.
     preloadBasemap()
     let cancelled = false
+    // Hybrid devices can switch their primary pointer after load (dock,
+    // flip, attach a mouse): follow later switches so dragging always
+    // matches the pointer currently in charge.
+    const coarseQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)')
+      : null
+    const onCoarseChange = (event: MediaQueryListEvent) => {
+      const map = mapInstanceRef.current
+      if (!map) return
+      if (event.matches) map.dragging.disable()
+      else map.dragging.enable()
+    }
+    coarseQuery?.addEventListener('change', onCoarseChange)
     ;(async () => {
       const Leaflet = await loadLeaflet()
       if (cancelled || !mapRef.current || mapInstanceRef.current) return
@@ -289,6 +302,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     })()
     return () => {
       cancelled = true
+      coarseQuery?.removeEventListener('change', onCoarseChange)
       destroyLeafletMap(mapInstanceRef.current)
       mapInstanceRef.current = null
     }
