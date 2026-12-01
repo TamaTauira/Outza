@@ -538,6 +538,17 @@ test('an unresolved place word after a preposition is dropped, not searched', ()
   assert.deepEqual(interpretQuery('gigs in Perth', '2026-12-01').keywords, ['gig'])
 })
 
+test('a place word is kept when the sentence cannot spare it', () => {
+  // A venue ask: the unresolved place word is the only locational
+  // signal, and one topic word cannot carry the answer without it.
+  const attica = interpretQuery('dinner at Attica', '2026-12-01')
+  assert.deepEqual(attica.keywords, ['dinner', 'attica'])
+  // Lowercase does not save the hijack when the topic can spare the word.
+  assert.deepEqual(interpretQuery('food trucks near central', '2026-12-01').keywords, ['food', 'truck'])
+  // The full region name goes too, not just its first word.
+  assert.deepEqual(interpretQuery('food trucks near Central Coast', '2026-12-01').keywords, ['food', 'truck'])
+})
+
 test('the keyword-free fallback needs a real filter, never a keyword count', () => {
   const bare = { category: '', suburb: '', isFree: false, lgbtiq: false, timeOfDay: 'any' as const, soon: false, nearMe: false }
   // Gibberish or a bare browse with no filter signal stays an empty result.
