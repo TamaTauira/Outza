@@ -144,6 +144,26 @@ export function rowMatchesWords(row: AskRow, keywords: string[]): boolean {
   return matchedWordCount(row, required) === required.length
 }
 
+/**
+ * Whether a broadened-pass row earns its place in the results. The OR
+ * pass exists to rescue a sentence whose strict AND failed; a row that
+ * matched only one generic word of three is not a rescue, it is noise
+ * wearing a near-miss note — "underwater basket weaving" returned arts
+ * listings whose descriptions happen to say "weaving". So: when the
+ * sentence has a topic word, a broadened row must match one; when it
+ * has none, it must match at least two of the person's words. The
+ * strict pass is untouched (its rows matched every word by definition),
+ * and an LGBTIQ+ ask keeps the rows its flag admitted.
+ */
+export function broadenedRowQualifies(row: AskRow, keywords: string[], lgbtiq: boolean): boolean {
+  const required = keywords.map((word) => word.toLowerCase()).filter((word) => !isLgbtiTerm(word))
+  if (!required.length) return true
+  if (lgbtiq && row.isLGBTI) return true
+  const topics = required.filter((word) => isTopicWord(word))
+  if (topics.length) return matchedWordCount(row, topics) >= 1
+  return matchedWordCount(row, required) >= 2
+}
+
 const TOPIC_TAGS = new Set(CATEGORIES.flatMap((c) => c.subTags.map((t) => t.toLowerCase())))
 
 /**
