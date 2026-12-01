@@ -98,6 +98,7 @@ export function runAskPop(sheet: HTMLElement): () => void {
   let sparkleLayer: HTMLDivElement | null = null
   let pinned = false
   let sheetAnim: Animation | null = null
+  let popAnim: Animation | null = null
   let overlay: HTMLElement | null = null
   let overlayAnim: Animation | null = null
   let resizeObs: ResizeObserver | null = null
@@ -288,6 +289,7 @@ export function runAskPop(sheet: HTMLElement): () => void {
     const pop = sheet.animate(frames, { duration: POP_MS, easing: 'linear', fill: 'both' })
     animations.push(pop)
     sheetAnim = pop
+    popAnim = pop
     pop.onfinish = () => {
       // Settle: hand the sheet back to its stylesheet geometry. The
       // entrance suppression stays until close so the CSS entrance
@@ -339,19 +341,30 @@ export function runAskPop(sheet: HTMLElement): () => void {
     // Closed mid-pop: freeze the live pose inline before cancelling, so
     // the exit animation (whose keyframes only set the end state) sets
     // off from where the panel actually is instead of snapping to full
-    // size first. If the pop already settled, this is a no-op handover.
-    const midPop = sheetAnim && (sheetAnim.playState === 'running' || sheetAnim.playState === 'paused')
-    const frozen = midPop
-      ? { transform: window.getComputedStyle(sheet).transform, opacity: window.getComputedStyle(sheet).opacity }
-      : null
+    // size first. Two compositions matter: the frozen matrix was made
+    // on the pinned box, which carries no centring translate, so for
+    // the centred case the translate is composed back in; and the
+    // button transform-origin stays in place, or the same matrix would
+    // render a different pose. Both frozen values are plain inline
+    // styles, so the exit animation overrides them as it runs. If the
+    // pop already settled, this is a no-op handover.
+    const cs = window.getComputedStyle(sheet)
+    const midPop = popAnim !== null && (popAnim.playState === 'running' || popAnim.playState === 'paused')
+    const midFade =
+      !midPop && sheetAnim !== null && (sheetAnim.playState === 'running' || sheetAnim.playState === 'paused')
+    const frozen =
+      midPop || midFade
+        ? { transform: (midPop && pinned ? 'translate(-50%, -50%) ' : '') + cs.transform, opacity: cs.opacity }
+        : null
     for (const anim of animations) anim.cancel()
     dropSparkles()
     releaseOverlay()
-    sheet.style.removeProperty('transform-origin')
     unpin()
     if (frozen) {
-      sheet.style.setProperty('transform', frozen.transform, 'important')
+      sheet.style.transform = frozen.transform
       sheet.style.opacity = frozen.opacity
+    } else {
+      sheet.style.removeProperty('transform-origin')
     }
     sheet.style.removeProperty('animation')
     sheet.style.removeProperty('transition')
