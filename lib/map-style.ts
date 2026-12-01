@@ -74,19 +74,15 @@ export const CATEGORY_PIN_GLYPHS: Record<string, string> = {
  * (the caller falls back to brand orange for an unknown category); the
  * glyph is looked up by the category name exactly as stored, and a name
  * with no glyph — no category, or one outside the catalogue — keeps the
- * old '?' fallback mark on a brand-orange tile. Promoted tiers keep
- * their ring on the tile: GOLD gets its gold border and halo (the
- * .se-marker-gold rules), BRONZE its bronze border and SILVER a silver
- * one, so a promoted pin still reads as promoted.
+ * old '?' fallback mark on a brand-orange tile. This is for plain
+ * (non-tier) pins only: tier-marked pins keep their previous rendering
+ * in map-view.tsx and never reach this function.
  */
-export function categoryPinHtml(category: string | null | undefined, color: string, tier?: string): string {
+export function categoryPinHtml(category: string | null | undefined, color: string): string {
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(color.trim()) ? color.trim() : '#FF7A35'
-  const t = (tier ?? '').toUpperCase()
-  const tierClass = t === 'GOLD' ? ' se-marker-gold' : t === 'BRONZE' ? ' se-marker-bronze' : t === 'SILVER' ? ' se-marker-silver' : ''
-  const ring = t === 'GOLD' ? '#F5B700' : t === 'BRONZE' ? '#CD7F32' : t === 'SILVER' ? '#C0C7D1' : '#fff'
   const glyph = category ? CATEGORY_PIN_GLYPHS[category] : undefined
   const mark = glyph
     ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true">${glyph}</svg>`
     : '<span style="font-size:16px;font-weight:700;line-height:1">?</span>'
-  return `<div class="se-marker se-marker-tile${tierClass}" style="width:${CATEGORY_PIN_SIZE}px;height:${CATEGORY_PIN_SIZE}px;background-color:${categoryTint(safeColor)};color:${safeColor};border-color:${ring}">${mark}</div>`
+  return `<div class="se-marker se-marker-tile" style="width:${CATEGORY_PIN_SIZE}px;height:${CATEGORY_PIN_SIZE}px;background-color:${categoryTint(safeColor)};color:${safeColor};border-color:#fff">${mark}</div>`
 }
