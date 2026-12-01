@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { interpretQuery } from './ai-search-parse'
-import { isTopicWord, rankAskRows, relaxedKeywords, rowMatchesWords, type AskRow } from './ai-search-rank'
+import { broadenedRowQualifies, isTopicWord, rankAskRows, relaxedKeywords, rowMatchesWords, type AskRow } from './ai-search-rank'
 import { SANS_BOLD_UPPER, styleLetters } from './search-fold'
 
 const FRIDAY = '2026-10-30'
@@ -238,6 +238,31 @@ test('equal market title matches order by start time, tagged or not', () => {
   assert.deepEqual(filters.keywords, ['market'])
   const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
   assert.deepEqual(results.map((r) => r.id), ['early', 'late'])
+})
+
+test('broadened rows must cover the topic, or at least two of the words', () => {
+  const row = (over: Partial<AskRow> & Pick<AskRow, 'id' | 'title' | 'date'>): AskRow => ({
+    time: '10:00', venueName: 'Somewhere', suburb: 'CBD', city: 'Sydney', category: 'Community', subTags: [],
+    isFree: false, price: '$20', priceMin: 20, description: '',
+    ...over,
+  })
+  // A topic sentence: the market row qualifies, the lunch-only row and
+  // the no-match row do not — they were the filler behind the markets.
+  const market = row({ id: 'm', title: 'Carriageworks Farmers Market', date: '2026-12-05', subTags: ['Market'] })
+  const cruise = row({ id: 'c', title: 'Harbour Lunch Cruise', date: '2026-12-05', description: 'Lunch on the harbour.' })
+  assert.equal(broadenedRowQualifies(market, ['market', 'lunch'], false), true)
+  assert.equal(broadenedRowQualifies(cruise, ['market', 'lunch'], false), false)
+  // No topic word in the sentence: two of the person's words or nothing.
+  // One generic word ("weaving" in a description) is how a nonsense ask
+  // came back with arts listings under a near-miss note.
+  const weavingOnly = row({ id: 'w', title: 'Movement Session', date: '2026-12-05', description: 'Weaving stories through movement.' })
+  const basketWeaving = row({ id: 'b', title: 'Basket Weaving Workshop', date: '2026-12-05' })
+  assert.equal(broadenedRowQualifies(weavingOnly, ['underwater', 'basket', 'weaving'], false), false)
+  assert.equal(broadenedRowQualifies(basketWeaving, ['underwater', 'basket', 'weaving'], false), true)
+  // The LGBTIQ+ flag admits its rows even when no word matches.
+  const flagged = row({ id: 'q', title: 'Rooftop Social', date: '2026-12-05', isLGBTI: true })
+  assert.equal(broadenedRowQualifies(flagged, ['queer', 'comedy'], true), true)
+  assert.equal(broadenedRowQualifies(flagged, ['queer', 'comedy'], false), false)
 })
 
 test('relaxedKeywords falls back to the longest topic word, short topics included', () => {
