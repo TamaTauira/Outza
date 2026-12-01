@@ -540,7 +540,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   };
   return (
     <div className="min-h-screen bg-background text-foreground overflow-x-clip">
-      <Navbar savedCount={saved.length} activeView={view === 'board' && resultsView === 'map' ? 'map' : undefined} />
+      <Navbar savedCount={saved.length} />
 
       <main>
         {view === 'board' ? (

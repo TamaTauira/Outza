@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { Bookmark, House, MapPin, Sparkles, User } from 'lucide-react'
+import { Bookmark, House, Sparkles, User, Users } from 'lucide-react'
 import { CalendarPlusIcon } from '@/components/calendar-plus-icon'
 import { PeepIcon } from '@/components/peep-icon'
 import { usePathname } from 'next/navigation'
@@ -18,8 +18,8 @@ import './bottom-nav.css'
 
 const LEFT = [
   { key: 'board', label: navItem('board').label, href: '/', Icon: PeepIcon },
-  { key: 'map', label: navItem('map').label, href: '/?view=map', Icon: MapPin },
   { key: 'local', label: navItem('local').label, href: '/local', Icon: House },
+  { key: 'together', label: navItem('together').label, href: '/together', Icon: Users },
 ] as const
 
 const RIGHT = [
@@ -29,17 +29,16 @@ const RIGHT = [
 
 type TabKey = (typeof LEFT)[number]['key'] | (typeof RIGHT)[number]['key']
 
-function tabCurrent(key: TabKey, pathname: string | null, activeView?: 'board' | 'map' | 'saved') {
-  // Discover's in-page map mode: the address is '/', but the Map tab is
-  // the current one and Explore is not.
-  if (activeView === 'map' && pathname === '/') return key === 'map'
-  if (pathname?.startsWith('/account') || pathname?.startsWith('/together')) return false
+function tabCurrent(key: TabKey, pathname: string | null) {
+  // The map is a mode of Discover now and has no tab of its own: on '/'
+  // Explore is current in every Discover mode, map included.
+  if (pathname?.startsWith('/account')) return false
   if (key === 'local') return pathname?.startsWith('/local') ?? false
+  if (key === 'together') return pathname?.startsWith('/together') ?? false
   if (key === 'itinerary') return pathname?.startsWith('/itinerary') ?? false
-  if (pathname?.startsWith('/local') || pathname?.startsWith('/itinerary')) return false
-  if (key === 'map') return pathname === '/map'
+  if (pathname?.startsWith('/local') || pathname?.startsWith('/together') || pathname?.startsWith('/itinerary')) return false
   if (key === 'saved') return pathname === '/saved'
-  if (pathname === '/map' || pathname === '/saved') return false
+  if (pathname === '/saved') return false
   return key === 'board'
 }
 
@@ -77,7 +76,7 @@ function pageCity() {
 }
 
 /** Fixed destination bar. Hidden from desktop and tablet landscape in CSS. */
-export function BottomNav({ savedCount, ready = true, activeView }: { savedCount: number; ready?: boolean; activeView?: 'board' | 'map' | 'saved' }) {
+export function BottomNav({ savedCount, ready = true }: { savedCount: number; ready?: boolean }) {
   const pathname = usePathname()
   const navRef = useRef<HTMLElement>(null)
   const [askOpen, setAskOpen] = useState(false)
@@ -180,8 +179,8 @@ export function BottomNav({ savedCount, ready = true, activeView }: { savedCount
   }
 
   const tab = (item: (typeof LEFT)[number] | (typeof RIGHT)[number]) => {
-    const current = tabCurrent(item.key, pathname, activeView)
-    const name = item.key === 'saved' ? (savedCount > 0 ? `Saved, ${savedCount}` : 'Saved') : item.key === 'local' ? 'VibePeep Local' : item.label === 'Itinerary' ? 'Itinerary' : item.label
+    const current = tabCurrent(item.key, pathname)
+    const name = item.key === 'saved' ? (savedCount > 0 ? `Saved, ${savedCount}` : 'Saved') : item.key === 'local' ? 'VibePeep Local' : item.key === 'together' ? 'VibePeep Together' : item.label === 'Itinerary' ? 'Itinerary' : item.label
     const { Icon } = item
     return (
       <Link
