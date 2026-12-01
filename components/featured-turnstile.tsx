@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight, Megaphone, Pause, Play } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
 import { RailCard } from '@/components/rail-card'
 import { useSaved, type SavedEvent } from '@/lib/saved'
-import { displayTitle, parentCategory } from '@/lib/display-public'
+import { displayTitle } from '@/lib/display-public'
 import { LOCAL_AD, TIERS, formatAud, tierDef } from '@/lib/tiers'
 import { ReachBeacon } from '@/components/reach-beacon'
 import type { ClientImage } from '@/lib/images/spec'
@@ -222,12 +222,12 @@ export function FeaturedTurnstile({ city }: { city: string }) {
  * A featured placement on the shared rail card (Option B: the card itself
  * wears the spotlight glow, via .vp-spotlight-card). What stays
  * featured-only lives here: the save button, the tier badge in place of
- * the standard Sponsored chip, the category chip, and the paid creative
- * line the shared card renders under the title.
+ * the standard Sponsored chip, and the paid creative line the shared
+ * card renders under the title. The event type is not featured-only:
+ * the shared card renders it in the body for every rail.
  */
 function FeaturedRailCard({ it }: { it: FeaturedItem }) {
   const { isSaved, toggle } = useSaved()
-  const category = parentCategory(it.category) || it.category
   const title = displayTitle(it.title)
   const t = tierDef(it.tier)
   const badge = it.sponsored ? <span title={`${t?.name ?? 'Sponsored'} placement`} className="absolute left-2 top-2 z-10 flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-bold shadow-md" style={{ backgroundColor: t?.color ?? '#C0C7D1', color: '#000000' }}>SPONSORED</span> : null
@@ -243,7 +243,6 @@ function FeaturedRailCard({ it }: { it: FeaturedItem }) {
       <RailCard
         ev={{ ...it, title }}
         badge={badge}
-        categoryLabel={category}
         creative={it.tier !== 'HOT' ? it.creative : null}
         className="vp-spotlight-card h-full w-full lg:w-full"
       />
