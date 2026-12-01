@@ -46,6 +46,11 @@ export function tagForms(word: string): string[] {
     forms.add('Market')
     forms.add('Markets')
   }
+  // The catalogue files films under "Film"; the word people type is "movie".
+  if (stem === 'movie' || stem === 'movies') {
+    forms.add('film')
+    forms.add('Film')
+  }
   for (const form of [...forms]) {
     if (form.length > 1) forms.add(form[0].toUpperCase() + form.slice(1).toLowerCase())
   }
@@ -231,15 +236,18 @@ export function rankAskRows<T extends AskRow>(rows: T[], filters: Pick<AiFilters
       const synonym = widen && hasLgbtiText(title) ? 1 : 0
       const categoryBoost = filters.category && item.row.category === filters.category ? 1 : 0
       const subTagBoost = filters.subTag && (item.row.subTags ?? []).includes(filters.subTag) ? 1 : 0
-      // A row actually filed under a topic word's tag is the topic's home
-      // ground. tagHit spans the catalogue's split forms, so a markets
-      // ask boosts rows tagged "Market" (Food & Drink) and "Markets"
-      // (Community) alike — markets deliberately gets no category or
-      // subTag filter of its own, so this boost is its only home.
-      const topicTagBoost = required.some((word) => isTopicWord(word) && tagHit(item.row, word)) ? 30 : 0
+      // Topic weighting lives in matchedWordUnits alone (a topic word's
+      // tag hit already counts there, via wordInRow). A second flat
+      // boost for the same tag evidence double-counted it: a row
+      // matching one topic word by tag alone outscored a row matching
+      // two of the person's actual words, and on full matches it
+      // reordered equal title hits by invisible tag metadata instead
+      // of start time — an untagged 8am market lost to a tagged 10am
+      // one. Markets' soft home is the unit weighting: in a broadened
+      // pool a market row's topic units (2) beat a generic word's (1).
       const partialHits = item.strength === 'partial' ? matchedWordUnits(item.row, required) * 30 : 0
       const pop = (item.row._count?.savedBy ?? 0) + (item.row._count?.attendees ?? 0) + Math.min(item.row.views ?? 0, 50) / 50
-      return { item, score: strengthScore[item.strength] * 100 + hits * 10 + synonym + categoryBoost + subTagBoost + topicTagBoost + partialHits + pop }
+      return { item, score: strengthScore[item.strength] * 100 + hits * 10 + synonym + categoryBoost + subTagBoost + partialHits + pop }
     })
     .sort((a, b) => b.score - a.score || dayKey(a.item.row.date).localeCompare(dayKey(b.item.row.date)) || (a.item.row.time ?? '').localeCompare(b.item.row.time ?? ''))
   return ranked.slice(0, limit).map((entry) => entry.item.row)
