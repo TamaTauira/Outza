@@ -38,7 +38,7 @@ interface MapViewProps {
   city?: string
   /** Fill the parent (Saved's full panel, with the chips row). Without it
    * the map is an embedded panel in page flow (Discover's map mode). Both
-   * get the in-map count and zoom overlays and the mobile card strip. */
+   * get the in-map count and zoom overlays. */
   bleed?: boolean
   /** Category chips. They sit in the map column, never over the list. */
   chips?: ReactNode
@@ -597,8 +597,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
         countNoun,
       })
     : null
-  const pinned = visiblePins.slice(0, 40)
-  const showCards = pinned.length > 0
   const focus = (e: any) => {
     const map = mapInstanceRef.current
     if (!map || !e?.latitude || !e?.longitude) return
@@ -617,22 +615,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     const map = mapInstanceRef.current
     const id = requestAnimationFrame(() => map?.invalidateSize())
     return () => cancelAnimationFrame(id)
-  }, [ready, bleed, pinned.length])
-  // A rail row (or a card tap) focuses an event: slide its card in the
-  // below-map strip into view — but only when the strip is already on
-  // screen. A pin tap keeps the visitor on the map (the popup surfaces
-  // the event there), and a focus restored on load must not jump the
-  // page back to where they left off mid-scroll.
-  const focusScrollArmed = useRef(false)
-  useEffect(() => {
-    if (!focusId) return
-    if (!focusScrollArmed.current) { focusScrollArmed.current = true; return }
-    const el = document.querySelector(`[data-map-card="${CSS.escape(focusId)}"]`)
-    if (!el) return
-    const r = el.getBoundingClientRect()
-    if (r.bottom < 0 || r.top > window.innerHeight) return
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
-  }, [focusId])
+  }, [ready, bleed])
   const zoomBy = (delta: number) => {
     const map = mapInstanceRef.current
     if (map) map.setZoom(map.getZoom() + delta)
@@ -683,9 +666,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       </div>
       </div>
       </div>
-      {/* Below the map: the mobile cards, the notices and the credit,
-          in the page flow under it. The count and the zoom buttons live
-          in the map itself, as overlays. */}
+      {/* Below the map: the notices and the credit, in the page flow
+          under it. The count and the zoom buttons live in the map
+          itself, as overlays. */}
       <div className="vp-map-below mt-3">
       {(loc === 'denied' || loc === 'unavailable') && (
         <div className="relative mb-3 rounded-xl bg-card p-3 pr-9 text-sm text-card-foreground shadow-sm ring-1 ring-border">
@@ -712,20 +695,6 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           {emptyKind === 'out-of-frame' && (
             <button type="button" onClick={() => fitToPoints(displayPoints)} className="mt-3 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">Zoom to them</button>
           )}
-        </div>
-      )}
-      {showCards && (
-        <div className="vp-map-below-cards mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden">
-          {pinned.slice(0, 12).map((e) => {
-            const price = formatPrice(e.isFree, e.price, e.priceMin, e.priceMax)
-            return (
-              <button key={e.id} type="button" data-map-card={e.id} onClick={() => { onSelect?.(e.id); focus(e) }} title={e.title} className={`w-44 shrink-0 rounded-xl border bg-card p-3 text-left shadow-sm ${focusId === e.id ? 'border-primary' : 'border-border'}`}>
-                <span className="block truncate text-sm font-semibold">{e.title}</span>
-                <span className="vp-map-card-venue block truncate text-xs text-muted-foreground">{e.venueName}</span>
-                <span className="mt-1 block truncate font-mono text-xs">{[price.prefix, price.value].filter(Boolean).join(' ')}</span>
-              </button>
-            )
-          })}
         </div>
       )}
       <MapCredit className="mt-2" />
