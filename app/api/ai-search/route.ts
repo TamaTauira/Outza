@@ -8,7 +8,7 @@ import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
 import { applyHints } from '@/lib/search-hints'
-import { isTopicWord, matchedWordCount, rankAskRows, rowMatchesWords, ASK_LIMIT } from '@/lib/ai-search-rank'
+import { broadenedRowQualifies, isTopicWord, matchedWordCount, rankAskRows, rowMatchesWords, ASK_LIMIT } from '@/lib/ai-search-rank'
 import { isLgbtiTerm } from '@/lib/search-fold'
 import { isPaidListing } from '@/lib/quality'
 import { nearestCity } from '@/lib/travel'
@@ -251,7 +251,12 @@ export async function POST(req: NextRequest) {
     // ("classical concerts and theatre"). focusMusic still narrows them.
     let broadenedIds = new Set<string>()
     if (rows.length < 3 && filters.keywords.length >= 2) {
-      const extra = await load(filters.keywords, 'or')
+      // Broadened rows must cover the ask — its topic word, or at least
+      // two of its words (broadenedRowQualifies). A one-generic-word
+      // match is how "underwater basket weaving" came back with arts
+      // listings that merely say "weaving": rescued noise, presented
+      // under the near-miss note.
+      const extra = (await load(filters.keywords, 'or')).filter((row) => broadenedRowQualifies(row, filters.keywords, filters.lgbtiq))
       const seen = new Set(rows.map((row) => row.id))
       broadenedIds = new Set(extra.filter((row) => !seen.has(row.id)).map((row) => row.id))
       rows = [...rows, ...extra.filter((row) => !seen.has(row.id))]
