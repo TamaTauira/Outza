@@ -527,27 +527,49 @@ export function fallbackParse(q: string, today: string) {
   // Family catalogue and thinned a whole Sunday of stock to four rows.
   // The comparison is exact, not stemmed, so "art" survives an
   // Arts & Culture inference — only the category's own name is spent.
-  if (cat.category) {
+  // The drop only fires when the category will actually do the work —
+  // it was assigned (a date-night ask deliberately leaves it unassigned)
+  // and it will reach SQL as a filter, per shouldFilterCategory's terms:
+  // another signal (free, time-of-day) is present, or the word was the
+  // only keyword, so dropping it leaves the category to filter alone.
+  // Otherwise the word is the ask's real signal and stays: "wellness
+  // retreat" keeps "wellness", because the Wellness category is only a
+  // ranking hint there, never a filter.
+  if (!dateNight && cat.category) {
     const catWords = new Set(cat.category.toLowerCase().split(/[^a-z]+/).filter(Boolean))
-    out.keywords = (out.keywords as string[]).filter((w) => !catWords.has(w))
+    const rest = (out.keywords as string[]).filter((w) => !catWords.has(w))
+    if (!rest.length || out.isFree || out.timeOfDay !== 'any') out.keywords = rest
   }
-  // A capitalised place word after a preposition that nothing resolved —
-  // not a catalogue suburb, not a named or folded city, not a known
-  // uncovered place — is a place guess, not a topic ("food trucks near
-  // Central"). Left as a keyword it is ANDed as text, and a rescue pass
-  // can carry it onto the wrong map entirely (Central Coast). Resolved
-  // places are filters already; their words never need this drop.
+  // A place word after a preposition that nothing resolved — not a
+  // catalogue suburb, not a named or folded city, not a known uncovered
+  // place — is a place guess riding on a topical sentence ("food trucks
+  // near Central"). Left as a keyword it text-matches a different map:
+  // "central" whole-word matches the Central Coast in Gosford addresses.
+  // The drop is deliberately narrow, because the same shape is also a
+  // venue ask ("gigs at Enmore", "dinner at Attica") where the word is
+  // the only signal worth keeping: it fires only when at least two
+  // keywords survive it, so the sentence's topic can carry the answer
+  // without it. A capitalised continuation word ("Central Coast") goes
+  // with it. Resolved places are filters already; their words never
+  // need this drop.
   const resolvedWords = new Set<string>()
   for (const name of [place?.suburb ?? '', folded, city, ...uncoveredPlacesInQuery(q)]) {
     name.toLowerCase().split(/[^a-z]+/).filter(Boolean).forEach((w) => resolvedWords.add(w))
   }
   const placeDrops = new Set<string>()
-  for (const m of q.matchAll(/\b(?:near|in|at|around)\s+([A-Z][a-z]+)\b/g)) {
+  for (const m of q.matchAll(/\b(?:near|in|at|around)\s+([A-Za-z]+)(?:\s+([A-Z][a-z]+))?/g)) {
     const w = m[1].toLowerCase()
     if (resolvedWords.has(w) || stop.has(w) || MONTH_FULL[w] || MONTH_ABBR[w] || (WEEKDAY_NAMES as readonly string[]).includes(w)) continue
     placeDrops.add(stemKeyword(w))
+    if (m[2]) {
+      const w2 = m[2].toLowerCase()
+      if (!resolvedWords.has(w2) && !stop.has(w2)) placeDrops.add(stemKeyword(w2))
+    }
   }
-  if (placeDrops.size) out.keywords = (out.keywords as string[]).filter((w) => !placeDrops.has(w))
+  if (placeDrops.size) {
+    const survivors = (out.keywords as string[]).filter((w) => !placeDrops.has(w))
+    if (survivors.length >= 2) out.keywords = survivors
+  }
   return out
 }
 
@@ -589,9 +611,15 @@ export function normalise(raw: any, today: string, explicitDates = false): AiFil
     .slice(0, 4)
   const category = CAT_NAMES.includes(raw?.category) ? raw.category : ''
   // The model's own category word is the filter, not a keyword — the
-  // same double-count the fallback drop above prevents.
+  // same double-count the fallback drop above prevents, under the same
+  // terms: only when the category will actually filter (strict pick,
+  // free, a time-of-day, or the word was the only keyword). Otherwise
+  // the word is the ask's real signal and stays.
   const catWords = new Set(category.toLowerCase().split(/[^a-z]+/).filter(Boolean))
-  const dedupedKeywords = catWords.size ? keywords.filter((k: string) => !catWords.has(k)) : keywords
+  const restKeywords = catWords.size ? keywords.filter((k: string) => !catWords.has(k)) : keywords
+  const dedupedKeywords = catWords.size && (!restKeywords.length || raw?.categoryStrict === true || raw?.isFree === true || (TIMES.includes(raw?.timeOfDay) && raw?.timeOfDay !== 'any'))
+    ? restKeywords
+    : keywords
   const maxPrice = Number(raw?.maxPrice)
   return {
     dateFrom: from, dateTo: to,
