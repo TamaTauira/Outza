@@ -275,7 +275,13 @@ export async function POST(req: NextRequest) {
     // a catalogue topic (markets, yoga, comedy) is not gibberish, even
     // when it carries no other filter.
     if (!rows.length && (keywordFreeFallbackAllowed(filters) || filters.keywords.some((word) => isTopicWord(word)))) {
-      rows = focusMusic((await run(base)).map((e) => presentListing(e)))
+      // The same coverage gate as the broadened pass: without it, this
+      // pool would resurrect the very rows the gate just rejected —
+      // one-generic-word matches under the near-miss note — whenever a
+      // query carries both a topic word and an incidental filter
+      // signal. Keyword-free and single-word asks are unaffected.
+      const pool = (await run(base)).map((e) => presentListing(e))
+      rows = focusMusic(filters.keywords.length >= 2 ? pool.filter((row) => broadenedRowQualifies(row, filters.keywords, filters.lgbtiq)) : pool)
       relaxed = rows.length > 0
     }
 
