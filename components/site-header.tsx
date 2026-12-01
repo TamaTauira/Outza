@@ -118,6 +118,41 @@ function AppHeader({ savedCount }: { savedCount: number }) {
   const isPromoter = user?.role === 'PROMOTER' || user?.role === 'ADMIN'
   const hasListings = useHasLocalListings(!!user)
 
+  // Desktop top links follow the mobile tab order (NAV_ITEMS in lib/nav.ts):
+  // Explore, Local, Together, Ask, Itinerary, Saved. Explore/Local/Together
+  // and Saved all render through this one path so their markup can't drift
+  // apart; Ask and Itinerary sit between them in the JSX below.
+  const renderTopLink = (key: 'board' | 'local' | 'together' | 'saved') => {
+    if (key === 'local') {
+      return (
+        <Link key="local" href="/local" aria-current={pathname?.startsWith('/local') ? 'page' : undefined} className={cn('relative flex shrink-0 items-center gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm', pathname?.startsWith('/local') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-label="VibePeep Local">
+          <House className="h-4 w-4" /><span className="hidden lg:inline">{navItem('local').label}</span>
+          {mounted && pathname?.startsWith('/local') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
+        </Link>
+      )
+    }
+    const { label, Icon, href } = TABS.find((t) => t.key === key)!
+    return (
+      <Link
+        key={key}
+        href={href}
+        aria-current={view === key ? 'page' : undefined}
+        aria-label={key === 'saved' ? (mounted && savedCount > 0 ? `Saved, ${savedCount}` : 'Saved') : key === 'together' ? 'VibePeep Together' : label}
+        className={cn(
+          'relative flex shrink-0 items-center gap-1 px-2 text-xs transition-colors sm:gap-1.5 sm:px-4 sm:text-sm',
+          view === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+        )}
+      >
+        <Icon className="h-4 w-4" />
+        <span className="hidden lg:inline">{label}</span>
+        {key === 'saved' && mounted && savedCount > 0 && (
+          <span className="min-w-[18px] rounded border border-border px-1 py-0.5 text-center font-mono text-xs">{savedCount}</span>
+        )}
+        {mounted && view === key && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
+      </Link>
+    )
+  }
+
   return (
     <>
       <SiteHeaderFrame>
@@ -126,44 +161,16 @@ function AppHeader({ savedCount }: { savedCount: number }) {
           {/* Active-tab underlines render only once mounted: a cached server render can be
               produced for a different request form than the client's (e.g. /index for /), and an
               underline the server omitted — or added — is an element-level hydration mismatch (#418). */}
-          {(['board', 'local', 'together', 'saved'] as const).map((key) => {
-            if (key === 'local') {
-              return (
-                <Link key="local" href="/local" aria-current={pathname?.startsWith('/local') ? 'page' : undefined} className={cn('relative flex shrink-0 items-center gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm', pathname?.startsWith('/local') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-label="VibePeep Local">
-                  <House className="h-4 w-4" /><span className="hidden lg:inline">{navItem('local').label}</span>
-                  {mounted && pathname?.startsWith('/local') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
-                </Link>
-              )
-            }
-            const { label, Icon, href } = TABS.find((t) => t.key === key)!
-            return (
-              <Link
-                key={key}
-                href={href}
-                aria-current={view === key ? 'page' : undefined}
-                aria-label={key === 'saved' ? (mounted && savedCount > 0 ? `Saved, ${savedCount}` : 'Saved') : key === 'together' ? 'VibePeep Together' : label}
-                className={cn(
-                  'relative flex shrink-0 items-center gap-1 px-2 text-xs transition-colors sm:gap-1.5 sm:px-4 sm:text-sm',
-                  view === key ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                <span className="hidden lg:inline">{label}</span>
-                {key === 'saved' && mounted && savedCount > 0 && (
-                  <span className="min-w-[18px] rounded border border-border px-1 py-0.5 text-center font-mono text-xs">{savedCount}</span>
-                )}
-                {mounted && view === key && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
-              </Link>
-            )
-          })}
-          <Link href="/itinerary" aria-current={pathname?.startsWith('/itinerary') ? 'page' : undefined} className={cn('relative flex shrink-0 items-center gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm', pathname?.startsWith('/itinerary') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-label="Itinerary">
-            <CalendarPlusIcon className="h-4 w-4" /><span className="hidden lg:inline">{navItem('itinerary').label}</span>
-            {mounted && pathname?.startsWith('/itinerary') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
-          </Link>
+          {(['board', 'local', 'together'] as const).map(renderTopLink)}
           <button type="button" className="relative flex shrink-0 items-center gap-1 px-2 text-xs text-muted-foreground hover:text-foreground sm:gap-1.5 sm:px-4 sm:text-sm" aria-label="Ask: search in your own words" onClick={() => window.dispatchEvent(new Event('vp-open-ask'))}>
             <Sparkles className="h-4 w-4" aria-hidden />
             <span className="hidden lg:inline">{navItem('ask').label}</span>
           </button>
+          <Link href="/itinerary" aria-current={pathname?.startsWith('/itinerary') ? 'page' : undefined} className={cn('relative flex shrink-0 items-center gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm', pathname?.startsWith('/itinerary') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-label="Itinerary">
+            <CalendarPlusIcon className="h-4 w-4" /><span className="hidden lg:inline">{navItem('itinerary').label}</span>
+            {mounted && pathname?.startsWith('/itinerary') && <span className="absolute -bottom-px left-0 right-0 h-0.5 bg-primary" />}
+          </Link>
+          {renderTopLink('saved')}
         </nav>
         <div className="vp-header-tools ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
           <AppearanceMenu />
