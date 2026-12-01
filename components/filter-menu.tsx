@@ -1,7 +1,7 @@
 'use client'
 
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { Check, ChevronUp, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { forwardRef, useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { Check, ChevronDown, ChevronUp, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, withCategories } from '@/lib/categories'
 import type { TimeWindow } from '@/lib/board'
 import { Switch } from '@/components/ui/switch'
@@ -236,11 +236,21 @@ export function CategoryMenu({
 }
 
 /**
- * The Area group: All Areas, then the board's area groups as headings with
- * their suburb chips (names only — no counts). A heading is itself the
- * whole-area pick, so a Newcastle or Wollongong user can still narrow to
- * their whole area in one tap. `query` filters the chips (the Suburb
- * popover's search).
+ * The Area group: All Areas, then one collapsible section per header
+ * city — the board's area groups where it has them (Sydney, Wollongong &
+ * the Illawarra, Newcastle & the Hunter on the NSW Coast board), or the
+ * one city itself on a single-city board. A header only opens and closes
+ * its section; a group's whole-area pick rides as the first chip inside,
+ * so narrowing to a whole area stays one tap once the section is open.
+ * Sections rest closed, except the one holding the current pick — which
+ * is open whenever the pick lands, even if the value arrived while the
+ * menu was already mounted — and a closed header still names a suburb
+ * pick inside it (a whole-area pick keeps its check). A pick that names
+ * somewhere outside this board's catalogue (a stale link, another city's
+ * suburb) rides as a chip beside All Areas instead, so an active area
+ * filter is never hidden. `query` filters the chips (the Suburb popover's
+ * search); while a search runs, every section with a match renders open
+ * so results are never folded away.
  */
 export function AreaMenu({
   city,
@@ -262,40 +272,67 @@ export function AreaMenu({
   const claimed = new Set<string>()
   for (const g of groups) for (const s of g.suburbs) claimed.add(s)
   const home = all.filter((s) => !claimed.has(s) && !groups.some((g) => g.label === s))
-  const sections: { label: string | null; suburbs: string[] }[] = groups.length
+  const sections: { label: string; pickable: boolean; suburbs: string[] }[] = groups.length
     ? groups.map((g) => ({
         label: g.label,
+        pickable: true,
         suburbs: g.suburbs.length ? g.suburbs : g.storedCities.includes(city) ? home : [],
       }))
-    : [{ label: null, suburbs: all }]
+    : [{ label: city, pickable: false, suburbs: all }]
   const q = query.trim().toLowerCase()
   const matches = (s: string) => !q || s.toLowerCase().includes(q)
+  const baseId = useId().replace(/[^a-zA-Z0-9]/g, '')
+  // Explicit toggles only; a section with no toggle recorded falls back to
+  // open when it holds the current pick, so the pick's section is open on
+  // mount and whenever the value arrives while the menu is already mounted
+  // (picked in the other surface, restored from the URL) — the header
+  // indicator below covers the case where the user folds it shut again.
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const valuePlaced = !value || sections.some((s) => value === s.label || s.suburbs.includes(value))
   let anyVisible = false
-  const rendered = sections.map((section) => {
+  const rendered = sections.map((section, index) => {
     const visible = section.suburbs.filter(matches)
-    const headingHit = section.label ? matches(section.label) : false
+    const headingHit = section.pickable ? matches(section.label) : false
     if (q && !visible.length && !headingHit) return null
     anyVisible = true
+    const containsPick = !!value && (value === section.label || section.suburbs.includes(value))
+    const isOpen = q ? true : (open[section.label] ?? containsPick)
+    const wholePicked = section.pickable && value === section.label
+    const pickedSuburb = !wholePicked && section.suburbs.includes(value) ? value : ''
+    const panelId = `${baseId}-area-${index}`
     return (
-      <div key={section.label ?? 'all'}>
-        {section.label ? (
-          <button
-            type="button"
-            onClick={() => onPick(value === section.label ? '' : (section.label as string))}
-            aria-pressed={value === section.label}
-            className="mb-1.5 mt-3 flex items-center gap-1 text-sm font-semibold text-foreground"
-          >
-            {section.label}
-            {value === section.label ? <Check className="h-3.5 w-3.5" aria-hidden /> : null}
-          </button>
+      <div key={section.label}>
+        <button
+          type="button"
+          onClick={() => {
+            // While a search runs every matching section renders open; a
+            // toggle then would be invisible now and a surprise when the
+            // query clears, so the header is inert until the search ends.
+            if (!q) setOpen((o) => ({ ...o, [section.label]: !(o[section.label] ?? containsPick) }))
+          }}
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? panelId : undefined}
+          className="mt-2 flex min-h-11 w-full items-center gap-1.5 py-1.5 text-left text-sm font-semibold text-foreground"
+        >
+          <span className="min-w-0 flex-1 truncate">{section.label}</span>
+          {wholePicked ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
+          {!isOpen && pickedSuburb ? <span className="shrink-0 text-xs font-semibold text-primary">{pickedSuburb}</span> : null}
+          {isOpen ? <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />}
+        </button>
+        {isOpen ? (
+          <div id={panelId} className="flex flex-wrap gap-1.5 pb-1 pt-0.5">
+            {section.pickable ? (
+              <MenuChip sm={sm} tone={tone} active={wholePicked} onClick={() => onPick(wholePicked ? '' : section.label)}>
+                {section.label}
+              </MenuChip>
+            ) : null}
+            {visible.map((s) => (
+              <MenuChip key={s} sm={sm} tone={tone} active={value === s} onClick={() => onPick(value === s ? '' : s)}>
+                {s}
+              </MenuChip>
+            ))}
+          </div>
         ) : null}
-        <div className="flex flex-wrap gap-1.5">
-          {visible.map((s) => (
-            <MenuChip key={s} sm={sm} tone={tone} active={value === s} onClick={() => onPick(value === s ? '' : s)}>
-              {s}
-            </MenuChip>
-          ))}
-        </div>
       </div>
     )
   })
@@ -306,6 +343,11 @@ export function AreaMenu({
         <MenuChip tone={tone} active={!value} onClick={() => onPick('')}>
           All Areas
         </MenuChip>
+        {!valuePlaced ? (
+          <MenuChip tone={tone} active onClick={() => onPick('')}>
+            {value}
+          </MenuChip>
+        ) : null}
       </div>
       {rendered}
       {q && !anyVisible ? <p className="mt-2 text-sm text-muted-foreground">No suburbs or areas match your search.</p> : null}
