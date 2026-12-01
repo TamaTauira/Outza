@@ -141,18 +141,18 @@ export function FilterPanel({ filters, onChange, onClose, isMobile, when = '', o
             </button>
           ))}
         </div>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <input
             type="date"
             value={filters.dateFrom}
             onChange={(e) => update({ dateFrom: e.target.value, datePreset: '' })}
-            className="flex-1 px-2 py-1.5 rounded-lg border border-input bg-background text-xs"
+            className="w-full min-w-0 max-w-full px-2 py-1.5 rounded-lg border border-input bg-background text-xs"
           />
           <input
             type="date"
             value={filters.dateTo}
             onChange={(e) => update({ dateTo: e.target.value, datePreset: '' })}
-            className="flex-1 px-2 py-1.5 rounded-lg border border-input bg-background text-xs"
+            className="w-full min-w-0 max-w-full px-2 py-1.5 rounded-lg border border-input bg-background text-xs"
           />
         </div>
       </div>
