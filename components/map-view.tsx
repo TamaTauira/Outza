@@ -653,7 +653,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           {chips}
         </div>
       ) : null}
-      <div className={bleed ? 'vp-map-stage vp-map-frame relative w-full' : 'vp-map-stage relative h-[70vh] min-h-[420px] w-full overflow-hidden rounded-2xl border border-border sm:h-[calc(100vh-200px)] sm:min-h-[500px]'}>
+      <div className={bleed ? 'vp-map-stage vp-map-frame relative w-full' : 'vp-map-stage relative h-[88vh] min-h-[420px] w-full overflow-hidden rounded-2xl border border-border sm:h-[calc(100vh-120px)] sm:min-h-[500px]'}>
       {!basemapReady && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#151a19] text-[#f5f5f2]" role="status">
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
