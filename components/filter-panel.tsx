@@ -35,9 +35,38 @@ interface FilterPanelProps {
 const WHEN_CHOICES: { key: TimeWindow; label: string }[] = [
   { key: 'now', label: 'Now & next' },
   { key: 'hour', label: 'Next 60 min' },
-  { key: 'evening', label: 'Evening' },
   { key: 'all', label: 'Full day' },
 ]
+
+/** The date range a When preset names, from today. Shared with the embedded filter menu so both surfaces compute a preset the same way. */
+export function datePresetRange(preset: string): { dateFrom: string; dateTo: string } {
+  const now = new Date()
+  let from = ''
+  let to = ''
+
+  if (preset === 'weekend') {
+    const day = now.getDay()
+    const daysToFri = day <= 5 ? 5 - day : 0
+    const fri = new Date(now)
+    fri.setDate(now.getDate() + daysToFri)
+    const sun = new Date(fri)
+    sun.setDate(fri.getDate() + 2)
+    from = fri.toISOString().split('T')[0] ?? ''
+    to = sun.toISOString().split('T')[0] ?? ''
+  } else if (preset === 'week') {
+    const end = new Date(now)
+    end.setDate(now.getDate() + 7)
+    from = now.toISOString().split('T')[0] ?? ''
+    to = end.toISOString().split('T')[0] ?? ''
+  } else if (preset === 'month') {
+    const end = new Date(now)
+    end.setDate(now.getDate() + 30)
+    from = now.toISOString().split('T')[0] ?? ''
+    to = end.toISOString().split('T')[0] ?? ''
+  }
+
+  return { dateFrom: from, dateTo: to }
+}
 
 export function FilterPanel({ filters, onChange, onClose, isMobile, when = '', onWhen, areas = [], groups = [] }: FilterPanelProps) {
   const [expandedCat, setExpandedCat] = useState<string>(filters.category)
@@ -58,32 +87,7 @@ export function FilterPanel({ filters, onChange, onClose, isMobile, when = '', o
   const activeCount = [picked.length ? 'types' : '', filters.subTag, filters.suburb, filters.isFree, filters.isLGBTI, filters.datePreset || filters.dateFrom].filter(Boolean).length
 
   const setDatePreset = (preset: string) => {
-    const now = new Date()
-    let from = ''
-    let to = ''
-
-    if (preset === 'weekend') {
-      const day = now.getDay()
-      const daysToFri = day <= 5 ? 5 - day : 0
-      const fri = new Date(now)
-      fri.setDate(now.getDate() + daysToFri)
-      const sun = new Date(fri)
-      sun.setDate(fri.getDate() + 2)
-      from = fri.toISOString().split('T')[0] ?? ''
-      to = sun.toISOString().split('T')[0] ?? ''
-    } else if (preset === 'week') {
-      const end = new Date(now)
-      end.setDate(now.getDate() + 7)
-      from = now.toISOString().split('T')[0] ?? ''
-      to = end.toISOString().split('T')[0] ?? ''
-    } else if (preset === 'month') {
-      const end = new Date(now)
-      end.setDate(now.getDate() + 30)
-      from = now.toISOString().split('T')[0] ?? ''
-      to = end.toISOString().split('T')[0] ?? ''
-    }
-
-    update({ datePreset: preset, dateFrom: from, dateTo: to })
+    update({ datePreset: preset, ...datePresetRange(preset) })
   }
 
   return (

@@ -275,7 +275,7 @@ export function LocalBrowse({
       <section id="local-board" className="vp-local-grid mt-section scroll-mt-24" aria-labelledby="local-results">
         <div className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
           <div className="min-w-0">
-            <h2 id="local-results" tabIndex={-1} className="font-display text-lg font-bold leading-tight outline-none sm:text-xl">Your weekend, laid out.</h2>
+            <h2 id="local-results" tabIndex={-1} className="font-display text-h2 outline-none">Your weekend, laid out.</h2>
             <p className="mt-0.5 text-xs leading-tight text-muted-foreground" title={freshLine}>{freshLine}</p>
           </div>
           <div className="flex items-center gap-2">
@@ -291,8 +291,8 @@ export function LocalBrowse({
         </div>
         <FilterBar
           dates={[
-            { key: 'today', label: 'Today', pressed: when === 'today', onClick: () => setWhen('today') },
-            { key: 'tonight', label: 'Tonight', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
+            { key: 'today', label: 'Day', pressed: when === 'today', onClick: () => setWhen('today') },
+            { key: 'tonight', label: 'Night', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
             { key: 'weekend', label: 'Weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
           ]}
           picker={(

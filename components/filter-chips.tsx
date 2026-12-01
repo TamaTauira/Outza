@@ -3,8 +3,8 @@ import { cn } from '@/lib/utils'
 
 /**
  * The category chip of the browse filter bars: a 36px pill carrying the
- * category's icon in its brand colour, the active one filled muted with
- * a ring. First built for Explore's "Browse everything" header and shared
+ * category's icon in its brand colour, the active one a solid foreground
+ * pill at weight 600. First built for Explore's "Browse everything" header and shared
  * from here so every browse surface (Explore, Local, the map) renders the
  * one chip treatment instead of per-page copies.
  */
@@ -16,7 +16,7 @@ export function CategoryChip({ active, onClick, label, Icon, color }: { active: 
       onClick={onClick}
       className={cn(
         'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors',
-        active ? 'bg-muted text-foreground ring-1 ring-border' : 'text-foreground'
+        active ? 'bg-foreground font-semibold text-background' : 'text-foreground'
       )}
     >
       {Icon ? <Icon className="h-3.5 w-3.5 shrink-0" style={color ? { color } : undefined} /> : null}
