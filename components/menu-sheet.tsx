@@ -2,7 +2,7 @@
 
 import type { ComponentType, ReactNode } from 'react'
 import Link from 'next/link'
-import { Building2, List, LogOut, Megaphone, Settings, ShieldCheck, User, Users } from 'lucide-react'
+import { Building2, List, LogOut, Megaphone, Settings, ShieldCheck, User } from 'lucide-react'
 import { signOutAndRedirect } from '@/lib/sign-out'
 import { TrustCount } from '@/components/admin-nav'
 import { useHasLocalListings } from '@/components/use-has-local-listings'
@@ -37,7 +37,6 @@ export function MenuSheet({
   const hasListings = useHasLocalListings(signedIn)
   const items: Item[] = signedIn
     ? [
-        ...(isPromoter ? [] : [{ href: '/together', label: 'Plan with your crew', Icon: Users }]),
         { href: isPromoter ? '/promoter/settings' : '/account', label: isPromoter ? 'Promoter settings' : 'Your account', Icon: Settings },
         ...(hasListings ? [{ href: '/local?tab=mine', label: 'Your listings', Icon: List }] : []),
         ...(isPromoter ? [{ href: '/promoter', label: 'Promoter dashboard', Icon: Megaphone }] : []),
