@@ -1,7 +1,7 @@
 /** The seven tabs, in order. Labels, order and icons stay as they are. */
 export const NAV_ITEMS = [
   { key: 'board', label: 'Explore', href: '/' },
-  { key: 'map', label: 'Map', href: '/map' },
+  { key: 'map', label: 'Map', href: '/?view=map' },
   { key: 'local', label: 'Local', href: '/local' },
   { key: 'ask', label: 'Ask', href: null },
   { key: 'itinerary', label: 'Itinerary', href: '/itinerary' },
