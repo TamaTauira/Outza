@@ -365,9 +365,11 @@ export function LocalBrowse({
         </div>
 
         {mode === 'map' && (
-          <div className="mt-3 h-[38rem] sm:h-[44rem]">
-            {mapPins.length > 0 ? (
-              <MapView filters={QUIET_FILTERS} searchQuery="" city={city} bleed eventsOverride={mapPins} countNoun="listings" />
+          <div className="mt-3">
+            {!items ? (
+              <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div>
+            ) : mapPins.length > 0 ? (
+              <MapView filters={QUIET_FILTERS} searchQuery="" city={city} eventsOverride={mapPins} countNoun="listings" />
             ) : (
               <p className="text-sm text-muted-foreground">No pins for this filter yet. The list still has the goods.</p>
             )}
