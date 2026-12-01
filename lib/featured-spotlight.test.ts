@@ -39,8 +39,8 @@ test('featured cards carry the rail geometry and the card holding-art slot', () 
   assert.match(featured, /lg:w-\[calc\(\(100%-4\*var\(--vp-card-gap\)\)\/5\)\]/)
   // The loading hold space matches the card it stands in for.
   assert.match(css, /\.vp-rail-hold\s*\{[^}]*width:\s*200px/)
-  assert.match(css, /\.vp-rail-hold\s*\{[^}]*height:\s*13rem/)
-  assert.match(css, /\.vp-rail-track\s*\{[^}]*min-height:\s*13rem/)
+  assert.match(css, /\.vp-rail-hold\s*\{[^}]*height:\s*14\.5rem/)
+  assert.match(css, /\.vp-rail-track\s*\{[^}]*min-height:\s*14\.5rem/)
   // The promoter card is resized to the same card.
   assert.match(featured, /<PromoteCard key="cta" \/>/)
   assert.match(featured, /flex w-\[200px\] shrink-0 snap-start flex-col justify-center/)
@@ -49,7 +49,6 @@ test('featured cards carry the rail geometry and the card holding-art slot', () 
 test('the featured variant keeps the save button, the creative line and the tier badge', () => {
   assert.match(featured, /<SaveButton tone="media"/)
   assert.match(featured, /creative=\{it\.tier !== 'HOT' \? it\.creative : null\}/)
-  assert.match(featured, /categoryLabel=\{category\}/)
   // The sponsored labelling is the tier badge it has always been, passed
   // in place of the standard chip — the shared card only falls back to
   // its own Sponsored chip when no badge is provided.
@@ -57,6 +56,21 @@ test('the featured variant keeps the save button, the creative line and the tier
   assert.match(featured, />SPONSORED<\/span>/)
   assert.match(railCard, /badge !== undefined \? badge : ev\.sponsored &&/)
   assert.match(railCard, /creative && <p className="truncate text-xs text-primary">\{creative\}<\/p>/)
+})
+
+test('the event type sits in the card body on every rail, never on the media', () => {
+  // Owner directive (2026-12-01): the type moved off the image overlay
+  // into the body, and the Tonight / This weekend rails — which never
+  // showed a type at all — carry it too, from the one shared card.
+  assert.ok(!featured.includes('categoryLabel'), 'the featured rail no longer passes a media category label')
+  assert.ok(!railCard.includes('categoryLabel'), 'the shared card has no media category label prop')
+  assert.ok(!railCard.includes('bottom-2 left-2'), 'nothing sits at the media bottom-left any more')
+  // The body chip is derived inside the shared card from the event's own
+  // category, so the home rails show it with no call-site change.
+  assert.match(railCard, /parentCategory\(ev\.category\)/)
+  assert.match(railCard, /className="vp-chip"/)
+  // The price pill stays on the media, bottom-right.
+  assert.match(railCard, /vp-media-chip absolute bottom-2 right-2/)
 })
 
 test('option B spotlight treatment: glow on the cards, wash behind the section, eyebrow over the header', () => {
