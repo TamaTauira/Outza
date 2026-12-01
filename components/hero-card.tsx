@@ -25,7 +25,7 @@ export const ITINERARY_HERO_SRC = '/heroes/itinerary-bike-1-hq.webp'
 export const TOGETHER_HERO_SRC = '/heroes/together-crew-1-hq.webp'
 
 /**
- * Shared header card for Home, Local, Saved and Itinerary.
+ * Shared header card for Home, Local, Saved, Itinerary and Together.
  * Same radius, same inner padding, gradient headline, image anchored right
  * so Tummer stays in frame when the card is narrow.
  */

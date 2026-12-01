@@ -48,7 +48,7 @@ export function TogetherHome() {
       <PageHero variant="together" />
 
       <div className="mt-6 grid min-w-0 items-stretch gap-6 lg:grid-cols-2">
-      <Surface pad="lg" className="min-w-0 rounded-hero border-0">
+      <Surface pad="lg" radius="hero" className="min-w-0 border-0">
       <form onSubmit={create} className="space-y-3">
         <label className="block text-sm font-semibold" htmlFor="plan-name">Plan name</label>
         <input id="plan-name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} placeholder="Saturday in Newtown" className="h-control w-full rounded-control border border-border bg-background px-3 text-base" />
