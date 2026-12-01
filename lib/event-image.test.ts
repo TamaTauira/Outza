@@ -54,10 +54,10 @@ test('each melt side flips across its seam edge and the deep copies stretch by t
   // photo itself; a fixed scale would leave flat surface strips there.
   // The scale is the effective stretch: the shipped gap stretch, moved
   // toward the strip-cap stretch by the wide factor (see the wide test).
-  assert.ok(css.includes('.vp-melt-top { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff))); transform-origin: 50% 0; }'))
-  assert.ok(css.includes('.vp-melt-bottom { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff))); transform-origin: 50% 100%; }'))
-  assert.ok(css.includes('.vp-melt-left { transform: scale(calc(-1 * var(--vp-deepx-eff)), 1.2); transform-origin: 0 50%; }'))
-  assert.ok(css.includes('.vp-melt-right { transform: scale(calc(-1 * var(--vp-deepx-eff)), 1.2); transform-origin: 100% 50%; }'))
+  assert.ok(css.includes('.vp-melt-top { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))))); transform-origin: 50% 0; }'))
+  assert.ok(css.includes('.vp-melt-bottom { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))))); transform-origin: 50% 100%; }'))
+  assert.ok(css.includes('.vp-melt-left { transform: scale(calc(-1 * var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)))), 1.2); transform-origin: 0 50%; }'))
+  assert.ok(css.includes('.vp-melt-right { transform: scale(calc(-1 * var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)))), 1.2); transform-origin: 100% 50%; }'))
   assert.ok(css.includes('--vp-sd-x: calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))'))
   assert.ok(css.includes('--vp-sd-y: calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))'))
   assert.ok(css.includes('@supports (width: calc(1cqh * 2)) and (transform: scale(calc(1 + 1px / 1px)))'))
@@ -65,8 +65,8 @@ test('each melt side flips across its seam edge and the deep copies stretch by t
   // wide-band term) is the first argument of the min; the second is the
   // wide-gated strip-window cap, which equals the shipped blur while
   // the wide factor is 0 (see the wide test).
-  assert.ok(css.includes('blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff))))'))
-  assert.ok(css.includes('blur(calc(min(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) * (1 - var(--vp-wide-x, 0)) + var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) / var(--vp-deepx-eff))))'))
+  assert.ok(css.includes('blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))))))'))
+  assert.ok(css.includes('blur(calc(min(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) * (1 - var(--vp-wide-x, 0)) + var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))))))'))
 })
 
 test('the soft copies mask out with distance from the seam, on all four sides', () => {
@@ -79,10 +79,10 @@ test('the soft copies mask out with distance from the seam, on all four sides', 
   // step when the gap outgrows it, and never spans a hero band either.
   // At card geometry the cap (120px) sits past the frame edge, so the
   // stop there is still the nearer of gap and image size, as shipped.
-  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px)) * 1.05 / var(--vp-softy-eff, 1.05)))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px)) * 1.05 / var(--vp-softy-eff, 1.05)))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px)) * 1.05 / var(--vp-softx-eff, 1.05)))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px)) * 1.05 / var(--vp-softx-eff, 1.05)))'))
 })
 
 test('wide bands strengthen the melt with distance; card geometry is untouched', () => {
@@ -99,10 +99,10 @@ test('wide bands strengthen the melt with distance; card geometry is untouched',
   // full-strength hold to the core's seam (its 50% point) and the
   // stretch-corrected stop past it (the gap divided by the copy's flip
   // stretch, so the fade completes at the frame edge, not past it).
-  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff), var(--vp-img-h, 0px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff), var(--vp-img-h, 0px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff), var(--vp-img-w, 0px))))'))
-  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff), var(--vp-img-w, 0px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))), var(--vp-img-h, 0px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))), var(--vp-img-h, 0px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))), var(--vp-img-w, 0px))))'))
+  assert.ok(css.includes('mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))), var(--vp-img-w, 0px))))'))
   // The dark vignette dim relaxes in the wide regime, so the seam does
   // not read as a brightness step; on cards it stays the shipped 0.8.
   assert.ok(css.includes('brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12))'))
@@ -125,8 +125,8 @@ test('wide bands strengthen the melt with distance; card geometry is untouched',
   // The soft copies stretch on the flip axis only in the wide regime;
   // the cross axis keeps its shipped 1.05, so the band stays registered
   // with the sharp layer's rows and columns.
-  assert.ok(css.includes('.vp-melt-left.vp-melt-soft {\n  transform: scale(calc(-1 * var(--vp-softx-eff)), 1.05);\n}'))
-  assert.ok(css.includes('.vp-melt-top.vp-melt-soft {\n  transform: scale(1.05, calc(-1 * var(--vp-softy-eff)));\n}'))
+  assert.ok(css.includes('.vp-melt-left.vp-melt-soft {\n  transform: scale(calc(-1 * var(--vp-softx-eff, 1.05)), 1.05);\n}'))
+  assert.ok(css.includes('.vp-melt-top.vp-melt-soft {\n  transform: scale(1.05, calc(-1 * var(--vp-softy-eff, 1.05)));\n}'))
 })
 
 test('the twin sits inside the filtered core, so no engine has to include overflowing content in the filter group', () => {
@@ -165,7 +165,7 @@ test('the twin sits inside the filtered core, so no engine has to include overfl
   // The per-axis and dark filter overrides ride on the core too — the
   // base values above are superseded by these in every real render.
   assert.ok(css.includes('.vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px)'))
-  assert.ok(css.includes('.dark .vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff)))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }'))
+  assert.ok(css.includes('.dark .vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)))))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }'))
   assert.ok(css.includes('.dark .vp-melt-bottom.vp-melt-soft > .vp-melt-core { filter: blur(calc(3px + var(--vp-wide-y, 0) * min(8px, 0.025 * var(--vp-img-h, 1px)))) saturate(1.05); }'))
   // Each mask gradient is bound to its core selector: the same gradient
   // string hung back on the copy span (the placement WebKit broke) must
@@ -189,7 +189,12 @@ test('melt copies load a fixed-width optimizer rendition, never the raw original
   // and follow it back to the direct source when the optimizer is
   // bypassed after an error.
   assert.ok(tsx.includes('`/_next/image?url=${encodeURIComponent(stage.src)}&w=${meltWidth}&q=75`'))
-  assert.ok(tsx.includes("const meltWidth = kind === 'hero' ? 1200 : kind === 'featured' ? 1080 : 640"))
+  assert.ok(tsx.includes("const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 640 : 1080"))
+  // The gate mirrors StageImage's optimizer condition exactly — a
+  // srcSet stage is served direct, and the directFor bypass must
+  // reach the copies too — and both call sites use the rendition.
+  assert.ok(tsx.includes('const meltSrc = optimized && !stage.srcSet'))
+  assert.equal(tsx.split('src={meltSrc}').length - 1, 2)
   assert.ok(tsx.includes('src={meltSrc}'))
 })
 

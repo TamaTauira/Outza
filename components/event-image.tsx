@@ -162,12 +162,15 @@ export function EventImage({
   // multi-megapixel file), and the copies are lazy-loaded, so on a slow
   // connection the original was still in flight long after the sharp
   // layer's small rendition had painted — leaving the bands bare surface
-  // (a white slab in light theme) until it landed. A blurred fill never
-  // needs more than the slot's own width. When the optimizer has been
-  // bypassed after an error (directFor), the copies follow the sharp
+  // (a white slab in light theme) until it landed. The width is the
+  // rendition the sharp layer typically displays for the slot, device
+  // pixels included — a blurred fill needs no more. The gate mirrors
+  // StageImage's own optimizer condition (optimized, and no srcSet —
+  // a srcSet stage is served direct), and when the optimizer has been
+  // bypassed after an error (directFor) the copies follow the sharp
   // layer back to the direct source.
-  const meltWidth = kind === 'hero' ? 1200 : kind === 'featured' ? 1080 : 640
-  const meltSrc = optimized
+  const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 640 : 1080
+  const meltSrc = optimized && !stage.srcSet
     ? `/_next/image?url=${encodeURIComponent(stage.src)}&w=${meltWidth}&q=75`
     : stage.src
 

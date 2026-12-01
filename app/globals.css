@@ -934,19 +934,21 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
    of ghosting through; at card geometry the term is 0 and the blur is
    exactly the shipped value. In the wide regime the total is also
    capped at the strip window the capped stretch displays (gap /
-   effective stretch, lerped in by the wide factor): a radius larger
-   than the window averages the band toward the whole photo's mean
-   instead of the edge strip it is meant to extend. In dark the deep copies dim (the vignette); in the wide
+   effective stretch): the cap lerps from the shipped blur to the
+   window across the wide ramp and equals the window at wide = 1 —
+   a radius larger than the window averages the band toward the
+   whole photo's mean instead of the edge strip it is meant to
+   extend. In dark the deep copies dim (the vignette); in the wide
    regime the dim relaxes toward the photo's own brightness, so the seam
    between the sharp layer and the band does not read as a step. */
 .vp-melt-top.vp-melt-deep > .vp-melt-core,
-.vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff)))) saturate(1.06); }
+.vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)))))) saturate(1.06); }
 .vp-melt-left.vp-melt-deep > .vp-melt-core,
-.vp-melt-right.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) * (1 - var(--vp-wide-x, 0)) + var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) / var(--vp-deepx-eff)))) saturate(1.06); }
+.vp-melt-right.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) * (1 - var(--vp-wide-x, 0)) + var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)))))) saturate(1.06); }
 .dark .vp-melt-top.vp-melt-deep > .vp-melt-core,
-.dark .vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff)))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }
+.dark .vp-melt-bottom.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) + min(var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-y, 24px) * 0.45), 46px) * (1 - var(--vp-wide-y, 0)) + var(--vp-wide-y, 0) * var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px)))))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-y, 0) * 0.12)); }
 .dark .vp-melt-left.vp-melt-deep > .vp-melt-core,
-.dark .vp-melt-right.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) * (1 - var(--vp-wide-x, 0)) + var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) / var(--vp-deepx-eff)))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-x, 0) * 0.12)); }
+.dark .vp-melt-right.vp-melt-deep > .vp-melt-core { filter: blur(calc(min(clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) + min(var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) * 0.4, 54px), clamp(20px, calc(var(--vp-gap-x, 24px) * 0.45), 46px) * (1 - var(--vp-wide-x, 0)) + var(--vp-wide-x, 0) * var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)))))) saturate(1.1) brightness(calc(0.8 + var(--vp-wide-x, 0) * 0.12)); }
 /* Wide bands also fade the deep copy with distance from the seam: each
    mask runs from full strength at the seam to a partial alpha at the
    frame edge, scaled by the wide-band factor, so what the extra blur
@@ -961,20 +963,20 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
    stretch-corrected stop lands the same distance past it as it did
    when the mask sat on the copy span. */
 .vp-melt-top.vp-melt-deep > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff), var(--vp-img-h, 0px))));
-  mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff), var(--vp-img-h, 0px))));
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))), var(--vp-img-h, 0px))));
+  mask-image: linear-gradient(to bottom, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))), var(--vp-img-h, 0px))));
 }
 .vp-melt-bottom.vp-melt-deep > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff), var(--vp-img-h, 0px))));
-  mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff), var(--vp-img-h, 0px))));
+  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))), var(--vp-img-h, 0px))));
+  mask-image: linear-gradient(to top, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-y, 0) * 0.55)) calc(50% + min(var(--vp-gap-y, 0px) / var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))), var(--vp-img-h, 0px))));
 }
 .vp-melt-left.vp-melt-deep > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff), var(--vp-img-w, 0px))));
-  mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff), var(--vp-img-w, 0px))));
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))), var(--vp-img-w, 0px))));
+  mask-image: linear-gradient(to right, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))), var(--vp-img-w, 0px))));
 }
 .vp-melt-right.vp-melt-deep > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff), var(--vp-img-w, 0px))));
-  mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff), var(--vp-img-w, 0px))));
+  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))), var(--vp-img-w, 0px))));
+  mask-image: linear-gradient(to left, #000 0, #000 50%, rgb(0 0 0 / calc(1 - var(--vp-wide-x, 0) * 0.55)) calc(50% + min(var(--vp-gap-x, 0px) / var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px))), var(--vp-img-w, 0px))));
 }
 .vp-melt-soft > .vp-melt-core { filter: blur(3px) saturate(1.03); }
 .dark .vp-melt-soft > .vp-melt-core { filter: blur(3px) saturate(1.05); }
@@ -1002,10 +1004,10 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
    band's window to the photo's edge strip. The cross axis keeps its
    shipped scale on both copies, so rows and columns stay registered
    with the sharp layer exactly as on cards. */
-.vp-melt-top { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff))); transform-origin: 50% 0; }
-.vp-melt-bottom { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff))); transform-origin: 50% 100%; }
-.vp-melt-left { transform: scale(calc(-1 * var(--vp-deepx-eff)), 1.2); transform-origin: 0 50%; }
-.vp-melt-right { transform: scale(calc(-1 * var(--vp-deepx-eff)), 1.2); transform-origin: 100% 50%; }
+.vp-melt-top { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))))); transform-origin: 50% 0; }
+.vp-melt-bottom { transform: scale(1.2, calc(-1 * var(--vp-deepy-eff, calc(1 + (var(--vp-gap-y, 0px) + 34px) / var(--vp-img-h, 1px))))); transform-origin: 50% 100%; }
+.vp-melt-left { transform: scale(calc(-1 * var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)))), 1.2); transform-origin: 0 50%; }
+.vp-melt-right { transform: scale(calc(-1 * var(--vp-deepx-eff, calc(1 + (var(--vp-gap-x, 0px) + 34px) / var(--vp-img-w, 1px)))), 1.2); transform-origin: 100% 50%; }
 /* A copy's painting is bounded to its own box (+3px overscan): paint
    outside the box is never part of the treatment — the twin's visible
    paint lands behind the sharp layer anyway (its real job, feeding the
@@ -1018,34 +1020,40 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 /* The soft copies mask out with distance from the seam. In the wide
    regime a third stop caps their reach well inside the band, so the
    lightly blurred mirror never spans a hero band; at card geometry
-   the cap sits past the frame edge and the stop is the shipped one. */
+   the cap sits past the frame edge and the stop is the shipped one.
+   The stop is stretch-corrected (x 1.05 / the copy's effective
+   stretch): masks are painted before the transform, so the reach
+   the stop describes is the same at every stretch — without the
+   correction the wide regime's larger stretch would multiply the
+   reach by the same factor and the soft copy would span the band
+   it is meant to leave to the deep copy. */
 .vp-melt-top.vp-melt-soft {
-  transform: scale(1.05, calc(-1 * var(--vp-softy-eff)));
+  transform: scale(1.05, calc(-1 * var(--vp-softy-eff, 1.05)));
 }
 .vp-melt-top.vp-melt-soft > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
-  mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px)) * 1.05 / var(--vp-softy-eff, 1.05)));
+  mask-image: linear-gradient(to bottom, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px)) * 1.05 / var(--vp-softy-eff, 1.05)));
 }
 .vp-melt-bottom.vp-melt-soft {
-  transform: scale(1.05, calc(-1 * var(--vp-softy-eff)));
+  transform: scale(1.05, calc(-1 * var(--vp-softy-eff, 1.05)));
 }
 .vp-melt-bottom.vp-melt-soft > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
-  mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px))));
+  -webkit-mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px)) * 1.05 / var(--vp-softy-eff, 1.05)));
+  mask-image: linear-gradient(to top, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-y, 0px), var(--vp-img-h, 0px), calc(30px + (1 - var(--vp-wide-y, 0)) * 90px)) * 1.05 / var(--vp-softy-eff, 1.05)));
 }
 .vp-melt-left.vp-melt-soft {
-  transform: scale(calc(-1 * var(--vp-softx-eff)), 1.05);
+  transform: scale(calc(-1 * var(--vp-softx-eff, 1.05)), 1.05);
 }
 .vp-melt-left.vp-melt-soft > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
-  mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px)) * 1.05 / var(--vp-softx-eff, 1.05)));
+  mask-image: linear-gradient(to right, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px)) * 1.05 / var(--vp-softx-eff, 1.05)));
 }
 .vp-melt-right.vp-melt-soft {
-  transform: scale(calc(-1 * var(--vp-softx-eff)), 1.05);
+  transform: scale(calc(-1 * var(--vp-softx-eff, 1.05)), 1.05);
 }
 .vp-melt-right.vp-melt-soft > .vp-melt-core {
-  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
-  mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px))));
+  -webkit-mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px)) * 1.05 / var(--vp-softx-eff, 1.05)));
+  mask-image: linear-gradient(to left, #000 0, #000 50%, transparent calc(50% + min(var(--vp-gap-x, 0px), var(--vp-img-w, 0px), calc(30px + (1 - var(--vp-wide-x, 0)) * 90px)) * 1.05 / var(--vp-softx-eff, 1.05)));
 }
 .vp-photo-fit,
 .vp-photo-fit.is-open {
