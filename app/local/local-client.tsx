@@ -151,7 +151,7 @@ export function LocalClient() {
   const requestKey = `${city}|${category}|${when}|${suburb}|${sentQuery}`
   const requestRef = useRef(0)
   const [attempt, setAttempt] = useState(0)
-  const [loadedAt, setLoadedAt] = useState<number | null>(null)
+  const [loadedStamp, setLoadedStamp] = useState<{ key: string; at: number } | null>(null)
   useEffect(() => {
     if (tab === 'submit' || tab === 'mine') return
     const key = requestKey
@@ -170,7 +170,7 @@ export function LocalClient() {
           return
         }
         setData({ key, items: d?.items ?? [], counts: d?.counts ?? {} })
-        setLoadedAt(Date.now())
+        setLoadedStamp({ key, at: Date.now() })
         setLoadError(null)
       })
       .catch((e) => {
@@ -194,6 +194,12 @@ export function LocalClient() {
   useEffect(() => {
     if (!pendingScroll.current || tab === 'submit' || tab === 'mine' || !view) return
     pendingScroll.current = false
+    // A change made from inside the board itself (the header's category
+    // chips, Reset) must not yank scroll or focus away from the control
+    // the person just used — the jump is for arrivals from above the
+    // board (the category tiles, the hero search).
+    const boardSection = document.getElementById('local-board')
+    if (boardSection && boardSection.contains(document.activeElement)) return
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const id = window.setTimeout(() => {
       const heading = document.getElementById('local-results')
@@ -324,7 +330,7 @@ export function LocalClient() {
             }}
             hasListings={!!session?.user && !!mine && mine.length + mineCommunity.length > 0}
             nowMinutes={now?.minutes ?? 0}
-            updatedAt={loadedAt}
+            updatedAt={loadedStamp && loadedStamp.key === requestKey ? loadedStamp.at : null}
           />
           <section id="local-how" className="mt-10 scroll-mt-24 rounded-3xl border border-border bg-card">
             <button type="button" aria-expanded={howOpen} onClick={() => setHowOpen((open) => !open)} className="flex w-full items-center gap-3 px-5 py-4 text-left">

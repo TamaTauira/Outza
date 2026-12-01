@@ -341,7 +341,7 @@ export function LocalBrowse({
           })}
         </FilterBar>
         <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground sm:px-4" aria-live="polite">
-          <span className="h-1.5 w-1.5 rounded-full bg-free" />
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-free" />
           <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
         </div>
 
