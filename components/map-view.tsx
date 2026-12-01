@@ -89,6 +89,11 @@ function popupPhotoHtml(e: any, src: string): string {
 }
 
 function popupHtml(e: any, tier?: string) {
+  // Records that carry their own detail link (Local listings, and saved
+  // Local listings on Saved) must land there — their page is not the
+  // /events/ page eventPath builds. Board and featured records carry no
+  // href, so they keep the eventPath fallback unchanged.
+  const detailHref = typeof e?.href === 'string' && e.href ? e.href : eventPath({ id: String(e?.id ?? ''), title: e?.title })
   const date = new Date(e?.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
   const clock = boardClockLine(e)
   const p = formatPrice(e?.isFree, e?.price, e?.priceMin, e?.priceMax)
@@ -99,7 +104,7 @@ function popupHtml(e: any, tier?: string) {
     <div class="se-pop-title">${esc(e?.title)}</div>
     <div class="se-pop-meta">${esc(date)}${clock ? ` · ${esc(clock)}` : ''}<br/>${esc(e?.venueName)}</div>
     <div class="se-pop-row"><span class="se-pop-price ${p.kind === 'free' ? 'free' : ''}">${esc(p.prefix ? `${p.prefix} ` : '')}${esc(p.value)}</span>
-    <a data-event-peek="1" href="${esc(eventPath({ id: String(e?.id ?? ''), title: e?.title }))}">Details →</a></div></div>`
+    <a data-event-peek="1" href="${esc(detailHref)}">Details →</a></div></div>`
 }
 
 function markerIcon(L: any, e: { category?: string | null }, color: string, tier?: string) {
