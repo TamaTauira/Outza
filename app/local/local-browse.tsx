@@ -489,7 +489,7 @@ export function localItemVenue(ev: LocalItem): { venueName: string; venueAddress
 }
 
 function toBoardEvent(ev: LocalItem): BoardEvent {
-  const label = sectionByKey(ev.section)?.short ?? 'Local'
+  const section = sectionByKey(ev.section)
   const place = localItemVenue(ev)
   return {
     id: ev.id,
@@ -502,8 +502,12 @@ function toBoardEvent(ev: LocalItem): BoardEvent {
     venueName: place.venueName,
     venueAddress: place.venueAddress,
     suburb: null,
-    category: sectionByKey(ev.section)?.boardCategory ?? 'Community',
-    subTags: [label],
+    category: section?.boardCategory ?? 'Community',
+    // BoardRow's Type column reads subTags[0] before the category. Carry the
+    // section's own subTags — the same ones the Discover board event holds for
+    // these items — so the Type column matches Discover per event; sections
+    // without subTags fall through to the standard category name.
+    subTags: [...(section?.subTags ?? [])],
     isLGBTI: false,
     isFree: ev.isFree,
     price: ev.price,
