@@ -24,7 +24,7 @@ export type EmailKind = keyof typeof EMAIL_SIZES
 /** Mascot PNG on the canonical host. One sign-off in the digest, never an event thumbnail. A listing with no photo uses genre placeholder art instead. */
 export const MASCOT_EMAIL_URL = `${CANONICAL_SITE_URL}${BRAND_MASCOT_EMAIL}`
 
-export interface ImgSource { id?: string; category?: string | null; imageUrl: string | null; imageAsset?: { id?: string; originalPath?: string | null; sourceUrl: string; isPublic?: boolean; status: string } | null }
+export interface ImgSource { id?: string; category?: string | null; subTags?: string[] | null; imageUrl: string | null; imageAsset?: { id?: string; originalPath?: string | null; sourceUrl: string; isPublic?: boolean; status: string } | null }
 
 /** Absolute https URL. Source art is resized to JPEG; a missing picture uses the genre placeholder. */
 export function emailImageSrc(ev: ImgSource, kind: EmailKind): string {
@@ -34,7 +34,7 @@ export function emailImageSrc(ev: ImgSource, kind: EmailKind): string {
     return `${CANONICAL_SITE_URL}/api/nl/img?${q}`
   }
   const slot: PlaceholderSlot = kind === 'thumb' ? 'card' : 'hero'
-  return placeholderAbsolute(ev.category, slot, CANONICAL_SITE_URL)
+  return placeholderAbsolute(ev.category, slot, CANONICAL_SITE_URL, ev.subTags)
 }
 
 export function sourceForEmail(ev: ImgSource): string | null {

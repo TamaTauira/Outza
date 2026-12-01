@@ -255,8 +255,9 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                 alt={event.title}
                 sizes={eventImageSizes('sheet')}
                 category={event.communityKey || event.category}
+                subTags={event.subTags}
                 slot="hero"
-                wideSlot="hero-wide"
+                wideSlot="peek-wide"
               />
               {event.isFree && <span className="vp-media-chip absolute left-3 top-3 z-10 rounded-lg bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white">Free</span>}
             </div>

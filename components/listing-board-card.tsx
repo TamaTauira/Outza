@@ -20,6 +20,7 @@ export function ListingBoardCard({
   href,
   imageUrl,
   imageCategory,
+  imageSubTags,
   imageWidth,
   imageHeight,
   imageColor,
@@ -42,6 +43,7 @@ export function ListingBoardCard({
   href: string
   imageUrl?: string | null
   imageCategory?: string | null
+  imageSubTags?: string[] | null
   imageWidth?: number | null
   imageHeight?: number | null
   imageColor?: string | null
@@ -79,7 +81,8 @@ export function ListingBoardCard({
           sourceWidth={imageWidth}
           sourceHeight={imageHeight}
           category={imageCategory}
-          slot="featured"
+          subTags={imageSubTags}
+          slot="board"
           kind="featured"
           alt=""
           sizes={eventImageSizes('board')}

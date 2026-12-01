@@ -5,6 +5,7 @@
 import { CITIES, type CityDef } from '@/lib/cities'
 import { occurrences, isDateStr, isTimeStr, addDaysStr, diffDays, todayIn } from '@/lib/local-shared'
 import { INDEX_FRESH_DAYS, assessIndexability } from '@/lib/indexability'
+import { placeholderPath } from '@/lib/placeholders'
 import { whenRange } from '@/lib/local-seo'
 import { stripTrackingParams } from '@/lib/listing-link'
 import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHEN_KEYS, type WhenKey } from '@/lib/seo'
@@ -106,26 +107,22 @@ const PRIVATE = /\b(birthday party|bday party|invite[- ]only|invitation[- ]only|
 const BANNED = /\b(crypto|bitcoin|forex|casino|betting tips|viagra|cialis|escort|onlyfans|payday loan|make money fast|work from home income|weight ?loss pills?|adult (content|services)|xxx)\b/i
 const WEAPONS = /\b(guns?|firearms?|ammunition|ammo|vapes?|nicotine|prescription (drugs|meds))\s+(for sale|sale|available)\b/i
 
-const GENRE_FILE: Record<string, string> = {
-  Music: 'music',
-  'Arts & Culture': 'arts',
-  Sports: 'sports',
-  'Food & Drink': 'food',
-  Family: 'family',
-  Nightlife: 'nightlife',
-  Community: 'community',
-  Business: 'business',
-  Wellness: 'wellness',
-  Education: 'education',
-}
-
 export const sectionByKey = (key: string | null | undefined) => COMMUNITY_SECTIONS.find((s) => s.key === key) ?? null
 export const isSchoolSection = (key: string | null | undefined) => key === 'school-fundraisers'
 export const isCommunityRecurrence = (value: string): value is CommunityRecurrence => COMMUNITY_RECURRENCE.some((r) => r.key === value)
 
+/**
+ * Holding art for a community listing, from the slotted set
+ * (lib/placeholders). The old flat panels this used to point at are gone:
+ * two sections (warehouse-sales, community-events) never had a panel and
+ * 404'd. The section key resolves through the same alias table as
+ * everything else — farmers-markets gets the markets scene, the dedicated
+ * Local sections get their own folders, the rest their genre scene.
+ */
 export function placeholderSrc(category?: string | null, communityKey?: string | null): string {
-  if (sectionByKey(communityKey)) return `/placeholders/${communityKey}.webp`
-  return `/placeholders/${GENRE_FILE[category ?? ''] ?? 'community'}.webp`
+  const section = sectionByKey(communityKey)
+  if (section) return placeholderPath(section.key, 'hero', [...section.subTags])
+  return placeholderPath(category, 'hero')
 }
 
 export function looksLikeStreetAddress(value: string | null | undefined): boolean {

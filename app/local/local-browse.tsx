@@ -109,7 +109,7 @@ function MascotFrame({ tile, className }: { tile: LocalTile | null; className?: 
     <span className={cn('relative block overflow-hidden bg-card', className)}>
       <picture>
         <source srcSet={tile.srcSmall} media="(max-width: 640px)" />
-        <img src={tile.src} alt={tile.alt} className="absolute inset-0 h-full w-full object-contain object-center" />
+        <img src={tile.src} alt={tile.alt} className="absolute inset-0 h-full w-full object-cover object-center" />
       </picture>
     </span>
   )

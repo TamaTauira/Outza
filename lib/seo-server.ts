@@ -1298,7 +1298,7 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
   }
 })
 
-export function eventImageUrl(ev: { imageUrl?: string | null; category?: string | null; imageAsset?: { variants?: unknown; status?: string } | null }, origin: string): string {
+export function eventImageUrl(ev: { imageUrl?: string | null; category?: string | null; subTags?: string[] | null; imageAsset?: { variants?: unknown; status?: string } | null }, origin: string): string {
   const m = ev.imageAsset?.variants as VariantManifest | null | undefined
   const w = m?.sizes?.hero?.at(-1) ?? m?.sizes?.featured?.at(-1)
   if (m && w) {
@@ -1306,7 +1306,7 @@ export function eventImageUrl(ev: { imageUrl?: string | null; category?: string 
     return url.startsWith('http') ? url : `${origin}${url}`
   }
   if (ev.imageUrl && /^https?:\/\//.test(ev.imageUrl)) return ev.imageUrl
-  return placeholderAbsolute(ev.category, 'og', origin)
+  return placeholderAbsolute(ev.category, 'og', origin, ev.subTags)
 }
 
 const STATUS_SCHEMA: Record<string, string> = {

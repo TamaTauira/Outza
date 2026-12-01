@@ -25,6 +25,8 @@ interface Props {
   accent?: string
   /** Genre used to pick the placeholder artwork when the event has no picture. */
   category?: string | null
+  /** The event's subTags: a Market or stage-performance tag picks the dedicated holding scene. */
+  subTags?: string[] | null
   /** Which holding-image file to use when the listing has no picture. */
   slot?: PlaceholderSlot
   /** Second holding image, used from 640px up. The event hero switches 16:9 → 3:1 here. */
@@ -73,6 +75,7 @@ export function EventImage({
   sizes,
   priority,
   category,
+  subTags,
   slot,
   wideSlot,
   className,
@@ -129,6 +132,7 @@ export function EventImage({
       <HoldingImage
         alt={alt}
         category={category}
+        subTags={subTags}
         slot={slot}
         wideSlot={wideSlot}
         kind={kind}
@@ -340,6 +344,7 @@ function MeltImage({
 function HoldingImage({
   alt,
   category,
+  subTags,
   slot,
   wideSlot,
   kind,
@@ -348,6 +353,7 @@ function HoldingImage({
 }: {
   alt: string
   category?: string | null
+  subTags?: string[] | null
   slot?: PlaceholderSlot
   wideSlot?: PlaceholderSlot
   kind: VariantKind
@@ -355,8 +361,8 @@ function HoldingImage({
   className?: string
 }) {
   const fallbackSlot: PlaceholderSlot = slot ?? (kind === 'square' ? 'square' : kind === 'featured' ? 'featured' : kind === 'hero' ? 'hero' : 'card')
-  const fallbackSrc = placeholderPath(category, fallbackSlot)
-  const wideSrc = wideSlot ? placeholderPath(category, wideSlot) : null
+  const fallbackSrc = placeholderPath(category, fallbackSlot, subTags)
+  const wideSrc = wideSlot ? placeholderPath(category, wideSlot, subTags) : null
   return (
     <picture className="absolute inset-0 block h-full w-full">
       {wideSrc && <source media="(min-width: 640px)" srcSet={wideSrc} />}

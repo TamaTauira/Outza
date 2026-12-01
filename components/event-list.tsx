@@ -664,6 +664,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
               href={ev.href ?? eventPath(ev)}
               imageUrl={ev.imageUrl}
               imageCategory={ev.category}
+              imageSubTags={ev.subTags}
               imageWidth={ev.imageWidth}
               imageHeight={ev.imageHeight}
               imageColor={ev.imageColor}

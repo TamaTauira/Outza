@@ -51,14 +51,14 @@ interface MapViewProps {
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string))
 
-function pictureSrc(e: { imageUrl?: string | null; imageAsset?: ClientImage | null; category?: string | null; imageWidth?: number | null; imageHeight?: number | null }, slot: PlaceholderSlot) {
-  if (declaredPhotoIsLowQuality(e.imageUrl) || storedPhotoIsLowQuality(e.imageWidth, e.imageHeight)) return eventPictureSrc(null, e.category, slot)
+function pictureSrc(e: { imageUrl?: string | null; imageAsset?: ClientImage | null; category?: string | null; subTags?: string[] | null; imageWidth?: number | null; imageHeight?: number | null }, slot: PlaceholderSlot) {
+  if (declaredPhotoIsLowQuality(e.imageUrl) || storedPhotoIsLowQuality(e.imageWidth, e.imageHeight)) return eventPictureSrc(null, e.category, slot, e.subTags)
   const kind: VariantKind = slot === 'marker' || slot === 'square' ? 'square' : 'card'
   const m = e.imageAsset?.variants
   const widths = m?.sizes?.[kind]
   if (m && widths?.length) return variantUrl(m, kind, slot === 'marker' ? widths[0] : widths[widths.length - 1], 'webp')
   const sized = displaySourceUrl(e.imageUrl, slot === 'marker' ? 96 : slot === 'popup' ? 480 : 640)
-  return sized || eventPictureSrc(e.imageUrl, e.category, slot)
+  return sized || eventPictureSrc(e.imageUrl, e.category, slot, e.subTags)
 }
 
 function holdingPicture(e: { imageUrl?: string | null; imageAsset?: ClientImage | null; imageWidth?: number | null; imageHeight?: number | null }, slot: PlaceholderSlot) {

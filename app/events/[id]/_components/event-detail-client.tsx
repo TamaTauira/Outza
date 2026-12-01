@@ -245,6 +245,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
                   sizes={eventImageSizes('page')}
                   priority
                   category={event.communityKey || event.category}
+                  subTags={event.subTags}
                   slot="hero"
                   wideSlot="hero-wide"
                 />

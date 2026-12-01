@@ -23,6 +23,7 @@ export type RailCardEvent = {
   venueName: string
   city?: string | null
   category: string
+  subTags?: string[]
   isFree: boolean
   price: string | null
   priceMin?: number | null
@@ -83,7 +84,7 @@ export function RailCard({
   return (
     <Link href={eventPath(ev)} scroll={false} className={cn('block w-[200px] shrink-0 overflow-hidden rounded-card border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:shadow-md lg:w-auto', className)}>
       <div className="relative aspect-[4/3] bg-card">
-        <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes={eventImageSizes('rail')} category={ev.category} slot="card" />
+        <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes={eventImageSizes('rail')} category={ev.category} subTags={ev.subTags} slot="card" />
         {badge !== undefined ? badge : ev.sponsored && <span className="vp-media-chip absolute left-2 top-2 rounded-full px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide">Sponsored</span>}
         <span className="vp-media-chip absolute bottom-2 right-2 rounded-full px-1.5 py-0.5 font-mono text-xs">{[price.prefix, price.value].filter(Boolean).join(' ')}</span>
       </div>

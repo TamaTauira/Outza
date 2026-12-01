@@ -223,7 +223,7 @@ function SavedCard({
   return (
     <article id={`saved-${ev.id}`} className={cn('flex h-full flex-col overflow-hidden rounded-card border bg-card', active ? 'border-primary ring-2 ring-primary/40' : 'border-border')}>
       <Link href={href} scroll={false} className="relative block aspect-[4/3]">
-        <EventImage src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes="(min-width: 1280px) 30vw, 100vw" category={ev.category} slot="card" />
+        <EventImage src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes="(min-width: 1280px) 30vw, 100vw" category={ev.category} subTags={ev.subTags} slot="card" />
         <span className="vp-media-chip absolute bottom-3 left-3 z-10 rounded-full px-2 py-0.5 text-xs font-semibold">{weekend ? 'This weekend' : today && ev.date.slice(0, 10) < today ? 'Past' : 'Coming up'}</span>
       </Link>
       <div className="flex flex-1 flex-col gap-2 p-card">

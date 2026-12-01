@@ -98,6 +98,7 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
               alt={title}
               sizes={eventImageSizes('card')}
               category={event.communityKey || event.category}
+              subTags={event.subTags}
               slot="card"
             />
 
