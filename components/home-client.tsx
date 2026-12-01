@@ -853,7 +853,7 @@ function ToggleChip({ active, onClick, label }: {active: boolean;onClick: () => 
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm transition-colors',
+        'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors',
         active ? 'bg-foreground font-semibold text-background' : 'bg-muted font-medium hover:bg-muted/80'
       )}>
       
