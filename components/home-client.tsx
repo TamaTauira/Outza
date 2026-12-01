@@ -11,10 +11,11 @@ import { SavedBoard } from '@/components/saved-board';
 import { CATEGORIES, areaGroupLabels, filterAreasForCity, knownCategories, withCategories } from '@/lib/categories';
 import { addDays, categoryIcon, listSpan, sydneyNow, type SydneyNow, type TimeWindow } from '@/lib/board';
 import { useSaved } from '@/lib/saved';
-import { CalendarDays, Check, LayoutGrid, LayoutList, MapPin, SlidersHorizontal, Ticket } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin, Search, SlidersHorizontal, Ticket } from 'lucide-react';
 import { SearchField } from '@/components/ui/search-field';
 import { Chip } from '@/components/ui/chip';
 import { FilterBar, filterChipClass } from '@/components/filter-bar';
+import { ActiveBadge, AreaMenu, FilterMenuPanel, MenuChip, ResetFiltersButton, WhenMenu } from '@/components/filter-menu';
 import { cn } from '@/lib/utils';
 import { boardDisplayName, CITIES, cityDef, DEFAULT_CITY } from '@/lib/cities';
 import { CityPicker } from '@/components/city-picker';
@@ -92,6 +93,12 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
   const [calMonth, setCalMonth] = useState<Date | undefined>(undefined);
+  // The embedded filter menu: desktop popovers + full panel, mobile bar + panel.
+  const [whenOpen, setWhenOpen] = useState(false);
+  const [suburbOpen, setSuburbOpen] = useState(false);
+  const [suburbQuery, setSuburbQuery] = useState('');
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const { saved } = useSaved();
   const { data: session, status: authStatus } = useSession();
   const userId = authStatus === 'authenticated' ? session?.user?.id ?? null : null;
@@ -477,6 +484,57 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const customDate = !!day && planKey !== 'today' && planKey !== 'tonight' && planKey !== 'weekend';
   const freshLine = `${lastRefresh ? `Updated ${new Date(lastRefresh).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${cityResolved ? boardDisplayName(city || DEFAULT_CITY) : ''}`;
   const shortDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  // The embedded menu's When value, in the drawer's terms: the time-of-day
+  // window counts only for today, and the landing window ('now') is the
+  // board's resting state, not a filter the person picked.
+  const menuWhen: '' | TimeWindow = day === today ? timeWindow : '';
+  const whenActive = !!(
+    filters.datePreset ||
+    filters.dateFrom ||
+    filters.dateTo ||
+    menuWhen === 'hour' ||
+    menuWhen === 'evening' ||
+    menuWhen === 'all'
+  );
+  const activeFilterCount = [
+    picked.length ? 'types' : '',
+    filters.subTag,
+    filters.suburb,
+    filters.isFree,
+    filters.isLGBTI,
+    whenActive ? 'when' : '',
+  ].filter(Boolean).length;
+  const whenSummary =
+    filters.datePreset === 'weekend'
+      ? 'This Weekend'
+      : filters.datePreset === 'week'
+        ? 'This Week'
+        : filters.datePreset === 'month'
+          ? 'This Month'
+          : filters.dateFrom || filters.dateTo
+            ? [filters.dateFrom ? shortDate(filters.dateFrom) : '', filters.dateTo ? shortDate(filters.dateTo) : '']
+                .filter(Boolean)
+                .join(' – ')
+            : menuWhen === 'now'
+              ? 'Now & next'
+              : menuWhen === 'hour'
+                ? 'Next 60 min'
+                : menuWhen === 'evening'
+                  ? 'Night'
+                  : 'Full day';
+  /** The menu's time-of-day pick, with the drawer's semantics: it names today and clears any date range. */
+  const applyMenuWhen = (w: TimeWindow) => {
+    if (!today) return;
+    setDay(today);
+    setWindowPinned(true);
+    setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+    pinWindow(w);
+  };
+  const resetAllFilters = () => {
+    setFilters(EMPTY_FILTERS);
+    setTimeWindow('now');
+    setWindowPinned(false);
+  };
   const planChips: { key: 'today' | 'tonight' | 'tomorrow' | 'weekend' | 'next'; label: string; detail: string }[] = today ? [
     { key: 'today', label: 'Today', detail: shortDate(today) },
     { key: 'tonight', label: 'Tonight', detail: 'From 5pm' },
@@ -574,7 +632,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           {view === 'board' && (
             <div className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
               <div className="min-w-0">
-                <h2 className="font-display text-lg font-bold leading-tight sm:text-xl">Browse everything</h2>
+                <h2 className="font-display text-h2">Browse everything</h2>
                 <p className="mt-0.5 text-xs leading-tight text-muted-foreground" title={freshLine}>
                   {freshLine}
                 </p>
@@ -586,8 +644,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           <>
               <FilterBar
                 dates={[
-                  { key: 'today', label: 'Today', pressed: planKey === 'today', onClick: () => applyPlan('today') },
-                  { key: 'tonight', label: 'Tonight', pressed: planKey === 'tonight', onClick: () => applyPlan('tonight') },
+                  { key: 'today', label: 'Day', pressed: planKey === 'today', onClick: () => applyPlan('today') },
+                  { key: 'tonight', label: 'Night', pressed: planKey === 'tonight', onClick: () => applyPlan('tonight') },
                   { key: 'weekend', label: 'Weekend', pressed: planKey === 'weekend', onClick: () => applyPlan('weekend') },
                 ]}
                 picker={(
@@ -640,11 +698,83 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   <CategoryChip key={c.name} active={picked.includes(c.name)} onClick={() => setFilters((f) => withCategories(f, picked.includes(c.name) ? picked.filter((n) => n !== c.name) : [...picked, c.name]))} label={c.name} Icon={categoryIcon(c.name)} color={c.color} />
                 ))}
                 <ToggleChip active={filters.isFree} onClick={() => update({ isFree: !filters.isFree })} label="Free" />
-                <button type="button" onClick={() => setShowFilters(true)} aria-label="Filters" className={cn('inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-semibold', advancedCount ? 'bg-primary/15 text-primary' : 'bg-muted')}>
-                  <SlidersHorizontal className="h-4 w-4" /> Filters
-                  {advancedCount > 0 && <span className="font-mono text-xs">{advancedCount}</span>}
-                </button>
               </FilterBar>
+
+              {/* The filters, embedded in the section: a dropdown chip row on
+                  desktop. The drawer is retired here — it still serves the map. */}
+              <div className="mt-2.5 hidden flex-wrap items-center gap-2 px-3 sm:px-4 md:flex">
+                <button
+                  type="button"
+                  onClick={() => setPanelOpen((open) => !open)}
+                  aria-expanded={panelOpen}
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-muted px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted/80"
+                >
+                  <SlidersHorizontal className="h-4 w-4" aria-hidden />
+                  Filters
+                  {activeFilterCount > 0 && (
+                    <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                  {panelOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
+                </button>
+                <Popover open={whenOpen} onOpenChange={setWhenOpen}>
+                  <PopoverTrigger asChild>
+                    <MenuChip active={whenActive}>
+                      When: {whenSummary}
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                    </MenuChip>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" sideOffset={8} className="w-[330px] rounded-2xl bg-card p-4 text-card-foreground shadow-xl">
+                    <WhenMenu
+                      filters={filters}
+                      onChange={setFilters}
+                      when={menuWhen}
+                      onWhen={applyMenuWhen}
+                      separated
+                      onPick={() => setWhenOpen(false)}
+                    />
+                  </PopoverContent>
+                </Popover>
+                <Popover open={suburbOpen} onOpenChange={setSuburbOpen}>
+                  <PopoverTrigger asChild>
+                    <MenuChip active={!!filters.suburb}>
+                      {filters.suburb ? `Suburb: ${filters.suburb}` : 'Suburb'}
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                    </MenuChip>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" sideOffset={8} className="w-[460px] max-w-[calc(100vw-2rem)] rounded-2xl bg-card p-4 text-card-foreground shadow-xl">
+                    <div className="mb-3 flex h-10 items-center gap-2 rounded-full bg-muted px-3.5">
+                      <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                      <input
+                        value={suburbQuery}
+                        onChange={(e) => setSuburbQuery(e.target.value)}
+                        placeholder="Search suburbs or areas"
+                        aria-label="Search suburbs or areas"
+                        className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+                      />
+                    </div>
+                    <div className="max-h-[min(65vh,540px)] overflow-y-auto pr-1">
+                      <AreaMenu
+                        city={city}
+                        value={filters.suburb}
+                        query={suburbQuery}
+                        sm
+                        onPick={(v) => {
+                          update({ suburb: v });
+                          setSuburbOpen(false);
+                          setSuburbQuery('');
+                        }}
+                      />
+                    </div>
+                  </PopoverContent>
+                </Popover>
+                <MenuChip active={filters.isLGBTI} onClick={() => update({ isLGBTI: !filters.isLGBTI })}>
+                  LGBTIQ+
+                </MenuChip>
+                <div className="flex-1" />
+                {activeFilterCount > 0 ? <ResetFiltersButton onClick={resetAllFilters} /> : null}
+              </div>
 
               {picked.length === 1 &&
             <div className="flex gap-1.5 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:px-4">
@@ -659,6 +789,61 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               )}
                 </div>
             }
+
+              {panelOpen ? (
+                <div className="mx-3 mt-3 hidden sm:mx-4 md:block">
+                  <FilterMenuPanel
+                    filters={filters}
+                    onChange={setFilters}
+                    when={menuWhen}
+                    onWhen={applyMenuWhen}
+                    city={city}
+                    activeCount={activeFilterCount}
+                    onReset={resetAllFilters}
+                  />
+                </div>
+              ) : null}
+
+              {/* On a phone the menu rests as a slim bar and expands into the same panel. */}
+              {!mobileFiltersOpen ? (
+                <div className="mt-2 flex items-center gap-2 border-t border-border px-3 py-2.5 md:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setMobileFiltersOpen(true)}
+                    aria-expanded={false}
+                    className="inline-flex items-center gap-2 text-sm font-semibold text-foreground"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="h-4 w-4" aria-hidden />
+                      Filters
+                    </span>
+                    <ActiveBadge count={activeFilterCount} />
+                  </button>
+                  <div className="flex-1" />
+                  {activeFilterCount > 0 ? <ResetFiltersButton onClick={resetAllFilters} /> : null}
+                  <button
+                    type="button"
+                    onClick={() => setMobileFiltersOpen(true)}
+                    aria-label="Expand filters"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <ChevronDown className="h-4 w-4" aria-hidden />
+                  </button>
+                </div>
+              ) : (
+                <div className="px-3 pt-2.5 md:hidden">
+                  <FilterMenuPanel
+                    filters={filters}
+                    onChange={setFilters}
+                    when={menuWhen}
+                    onWhen={applyMenuWhen}
+                    city={city}
+                    activeCount={activeFilterCount}
+                    onReset={resetAllFilters}
+                    onCollapse={() => setMobileFiltersOpen(false)}
+                  />
+                </div>
+              )}
             </>
           }
 
@@ -729,8 +914,8 @@ function ToggleChip({ active, onClick, label }: {active: boolean;onClick: () => 
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-medium transition-colors',
-        active ? 'bg-foreground text-background' : 'bg-muted hover:bg-muted/80'
+        'inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-sm transition-colors',
+        active ? 'bg-foreground font-semibold text-background' : 'bg-muted font-medium hover:bg-muted/80'
       )}>
       
       {active && <Check className="w-3.5 h-3.5" aria-hidden />}
