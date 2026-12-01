@@ -8,7 +8,7 @@ import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
 import { applyHints } from '@/lib/search-hints'
-import { rankAskRows, relaxedKeywords, ASK_LIMIT } from '@/lib/ai-search-rank'
+import { isTopicWord, rankAskRows, rowMatchesWords, ASK_LIMIT } from '@/lib/ai-search-rank'
 import { isPaidListing } from '@/lib/quality'
 import { nearestCity } from '@/lib/travel'
 import { completeJson, llmConfigured } from '@/lib/llm'
@@ -77,10 +77,23 @@ export async function POST(req: NextRequest) {
     if (filters.nearMe && !filters.city) {
       const located = Number.isFinite(lat) && Number.isFinite(lng) ? nearestCity(lat, lng) : null
       if (!located) {
-        return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], needsLocation: true, uncoveredPlace, pastIntent, degraded: false, noSignal: false })
+        // "Nearby" riding on a topic the board can answer ("markets in
+        // the morning followed by lunch nearby") is not a location
+        // request: answer it for the board city instead of returning an
+        // empty needs-location response. A bare "near me" with nothing
+        // to search for still asks for the location, as before.
+        const hasTopic = !!(
+          filters.keywords.length || filters.category || filters.subTag || filters.suburb ||
+          filters.isFree || filters.maxPrice != null || filters.lgbtiq || filters.timeOfDay !== 'any'
+        )
+        if (!hasTopic) {
+          return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], needsLocation: true, uncoveredPlace, pastIntent, degraded: false, noSignal: false })
+        }
+        filters.nearMe = false
+      } else {
+        searchCity = located
+        filters.city = located
       }
-      searchCity = located
-      filters.city = located
     }
 
     // No-signal guard: the query had characters, but the parse found
@@ -198,19 +211,32 @@ export async function POST(req: NextRequest) {
       })
     }
 
-    const load = async (words: string[]) => {
-      const text = askTextWhere(words, filters.lgbtiq)
+    const load = async (words: string[], mode: 'and' | 'or' = 'and') => {
+      const text = askTextWhere(words, filters.lgbtiq, mode)
       const where = Object.keys(text).length ? { AND: [base, text] } : base
-      return focusMusic((await run(where)).map((e) => presentListing(e)))
+      const presented = (await run(where)).map((e) => presentListing(e))
+      // The SQL scan is substring-based; the ranker is whole-word. Hold
+      // the strict pass to the ranker's test, so "Marketing" cannot
+      // impersonate "market" — substring rows used to satisfy the AND,
+      // spend the candidate budget and fill the result list while the
+      // topic's own rows were never fetched. The broadened pass is
+      // exempt: its rows are partial by design and the ranker tiers them.
+      const held = mode === 'and' ? presented.filter((row) => rowMatchesWords(row, words)) : presented
+      return focusMusic(held)
     }
     let rows = await load(filters.keywords)
     let relaxed = false
-    const broader = relaxedKeywords(filters.keywords)
-    // Music queries relax too: the strict AND is exactly what zeroes gig and
-    // concert asks ("classical concerts and theatre" must be allowed to fall
-    // back to "classical" alone). focusMusic still narrows the relaxed rows.
-    if (rows.length < 3 && broader) {
-      const extra = await load(broader)
+    // Broadened pass: OR-tiered retrieval. When the strict AND of every
+    // word finds almost nothing, fetch rows matching ANY of the person's
+    // words and let the ranker sort them — full matches first, then
+    // partials by topic-weighted words matched. The old pass rescued a
+    // single word chosen by length, which rescued the glue instead of
+    // the topic: "followed" (8) over "market" (6), "central" (7) over
+    // "food"/"truck", "class" (5) over "yoga" (4). Music queries broaden
+    // too: the strict AND is exactly what zeroes gig and concert asks
+    // ("classical concerts and theatre"). focusMusic still narrows them.
+    if (rows.length < 3 && filters.keywords.length >= 2) {
+      const extra = await load(filters.keywords, 'or')
       const seen = new Set(rows.map((row) => row.id))
       rows = [...rows, ...extra.filter((row) => !seen.has(row.id))]
       relaxed = extra.length > 0
@@ -223,13 +249,19 @@ export async function POST(req: NextRequest) {
     // keywordRelaxAllowed AND an empty keyword list, which that guard
     // itself forbids, so it could never fire for any query. The base
     // pass is capped by askCandidateTake, so on a big board its pool is
-    // the soonest listings in the filtered set.
-    if (!rows.length && keywordFreeFallbackAllowed(filters)) {
+    // the soonest listings in the filtered set. A recognised topic word
+    // is itself the signal that opens this gate: a sentence built around
+    // a catalogue topic (markets, yoga, comedy) is not gibberish, even
+    // when it carries no other filter.
+    if (!rows.length && (keywordFreeFallbackAllowed(filters) || filters.keywords.some((word) => isTopicWord(word)))) {
       rows = focusMusic((await run(base)).map((e) => presentListing(e)))
       relaxed = rows.length > 0
     }
 
     const matched = rankAskRows(rows, { ...filters, city: searchCity }, Math.max(rows.length, 1))
+    // If every pass came back empty-handed, nothing was broadened into:
+    // the response must not claim a near-miss over an empty list.
+    if (!matched.length) relaxed = false
     const { noteAsk } = await import('@/lib/ops/ask-stats')
     await noteAsk(!(degraded && matched.length === 0))
 
