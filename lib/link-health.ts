@@ -30,10 +30,13 @@
  *   treated as a broken checker target, not a vanishing catalogue: judged
  *   per unique URL (one shared page is one observation, however many
  *   events point at it), its dead results that pass do not count, hides
- *   it would have caused are held, and an OPEN audit is left for admins.
- *   This mirrors retirement's guard, including its accepted trade-off: a
- *   host that reads broken on every pass can never mass-hide, and the
- *   OPEN audit is the escalation path.
+ *   it would have caused are held, an OPEN audit is left for admins, and
+ *   the accumulated miss counts of its events judged in the pass are
+ *   unwound to zero — a miss earned while the host may have been walled
+ *   is not evidence, and left in place it would let one later dead read
+ *   complete a hide the wall half-built. This mirrors retirement's guard, including its accepted
+ *   trade-off: a host that reads broken on every pass can never mass-hide,
+ *   and the OPEN audit is the escalation path.
  * - A 404 is only trusted when it is the host's own not-found page.
  *   Humanitix and Eventbrite sit behind bot protection that answers
  *   suspected bots with a 404, and the production checker reads ~85 dead
@@ -47,6 +50,18 @@
  *   host's own 404 page would verify, and only the guard's rate test can
  *   catch that. A verified dead rate above the guard's thresholds still
  *   holds hides, exactly as an unverified one does.
+ *   Production proved the worry real (first body-verified pass,
+ *   2026-12-02 22:23Z): Humanitix read 70 dead of 159 judged and ALL 70
+ *   verified — the responses served to this egress carry the genuine
+ *   wording, so the marker test alone does not discriminate there. Every
+ *   marker-host 404/410 therefore also logs a response fingerprint
+ *   (marker variant and byte offset, body length, body/prefix hashes,
+ *   app-served header) so the block response can be told apart from a
+ *   genuine per-event not-found page from the logs alone: genuine pages
+ *   vary per event (four confirmed-dead Humanitix pages measured from a
+ *   clean egress: 98.5–106.3KB, four distinct hashes, the removed-event
+ *   marker at byte 1636; the generic unknown-slug page is a fixed
+ *   48,410-byte body with its marker at 1635).
  * - Unknown verdicts still stamp the ledger's checkedAt. Without that, a
  *   permanently bot-blocked host's events would sit at the front of the
  *   rotation forever and starve every other host's checks.
@@ -60,6 +75,7 @@
  * overlapping passes (an overrun orphan and the next cycle) convergent
  * rather than conflicting.
  */
+import { createHash } from 'node:crypto'
 import { prisma } from '@/lib/prisma'
 import { eventOutbound } from '@/lib/listing-link'
 import { toSydneyParts } from '@/lib/event-store-parts'
@@ -67,9 +83,20 @@ import { toSydneyParts } from '@/lib/event-store-parts'
 export const LINK_HEALTH_BUDGET_MS = 60_000
 /** Consecutive confirmed-dead checks of the current URL before a link can hide its event. */
 export const LINK_MISSES_BEFORE_HIDE = 2
-/** Dead share of a host's judged URLs beyond both bounds looks like a broken target, not rot. */
-export const LINK_SUSPICIOUS_SHARE = 0.3
-export const LINK_SUSPICIOUS_MIN = 10
+/**
+ * Dead share of a host's judged URLs beyond both bounds looks like a broken
+ * target, not rot. Calibrated against measured genuine rot: a 2026-11-30
+ * census found ~1.1% of unique live ticket links dead, and same-request
+ * fetches from a clean egress read 1.6–3.4% dead on the marker hosts — so a
+ * host reading above 10% dead is 3–10× the genuine rate and is treated as
+ * unverifiable for the pass. The earlier 30% bound let a walled host sit at
+ * 12% false-dead indefinitely, quietly accumulating the two misses that
+ * hide a live event (observed 2026-12-03: eventbrite.com.au 10/83).
+ */
+export const LINK_SUSPICIOUS_SHARE = 0.1
+export const LINK_SUSPICIOUS_MIN = 5
+/** Diagnostic body-read cap for marker-host 404/410 fingerprints (see fingerprintBody). */
+const DIAG_BODY_CAP_BYTES = 512 * 1024
 /**
  * How close a delete's timestamp must be to the hide this pass recorded
  * for a restore to call it ours (mirrors retirement's authorship test,
@@ -147,6 +174,79 @@ function hostOf(url: string): string {
   }
 }
 
+/**
+ * What production actually received for a marker-host 404/410, logged once
+ * per URL per pass. Genuine not-found pages are per-event documents (they
+ * embed the event's id and its host's branding, so length and hashes vary
+ * from URL to URL); a block response served by bot protection is the same
+ * template whatever URL was asked for. The fingerprint is the evidence
+ * that tells those apart from the pass logs alone. It never feeds a
+ * verdict — it is diagnostics only.
+ */
+export type LinkFingerprint = {
+  url: string
+  host: string
+  status: number
+  /** Bytes of body actually read (capped at DIAG_BODY_CAP_BYTES). */
+  bodyBytes: number
+  bodyTruncated: boolean
+  /** sha256 of the first DEAD_BODY_PREFIX_BYTES of the body. */
+  prefixHash: string
+  /** sha256 of everything read. */
+  bodyHash: string
+  /** The host marker found first in the body, if any. */
+  marker: string | null
+  /** Byte offset of that marker, -1 when none matched. */
+  markerOffset: number
+  /**
+   * Whether that marker sits inside the verdict prefix. A marker found
+   * only past it (e.g. inside a script bundle) did NOT verify this
+   * response, whatever the marker fields above say.
+   */
+  markerInPrefix: boolean
+  server: string | null
+  /** The response came from the host's own app (Humanitix serves x-sveltekit-page), not an edge template. */
+  appServed: boolean
+}
+
+function indexOfBytes(haystack: Uint8Array, needle: Uint8Array): number {
+  if (needle.length === 0 || needle.length > haystack.length) return -1
+  outer: for (let i = 0; i + needle.length <= haystack.length; i++) {
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer
+    }
+    return i
+  }
+  return -1
+}
+
+/** Pure fingerprint of a marker-host response body: which marker, where, and the two hashes. Exported for tests. */
+export function fingerprintBody(
+  host: string,
+  body: Uint8Array,
+): { marker: string | null; markerOffset: number; markerInPrefix: boolean; prefixHash: string; bodyHash: string } {
+  const entry = DEAD_BODY_MARKERS.find((candidate) => candidate.host.test(host))
+  let marker: string | null = null
+  let markerOffset = -1
+  if (entry) {
+    const encoder = new TextEncoder()
+    for (const candidate of entry.markers) {
+      const offset = indexOfBytes(body, encoder.encode(candidate))
+      if (offset >= 0 && (markerOffset < 0 || offset < markerOffset)) {
+        marker = candidate
+        markerOffset = offset
+      }
+    }
+  }
+  return {
+    marker,
+    markerOffset,
+    markerInPrefix: markerOffset >= 0 && markerOffset < DEAD_BODY_PREFIX_BYTES,
+    prefixHash: createHash('sha256').update(body.subarray(0, DEAD_BODY_PREFIX_BYTES)).digest('hex'),
+    bodyHash: createHash('sha256').update(body).digest('hex'),
+  }
+}
+
 export type LinkCheckInput = {
   eventId: string
   url: string
@@ -187,7 +287,9 @@ export type LinkHealthPlan = {
  * changes what counts as dead, but the markers are the hosts' generic
  * 404/error templates, so a bot-block serving the host's own 404 page
  * would verify — only the guard's rate test can catch that. A verified
- * dead rate above the thresholds still holds hides.
+ * dead rate above the thresholds still holds hides, and the accumulated
+ * misses of a suspicious host's events judged in the pass are unwound to
+ * zero (see the branches below).
  */
 export function planLinkHealth(input: {
   checks: LinkCheckInput[]
@@ -252,6 +354,12 @@ export function planLinkHealth(input: {
         restoreEventIds.push(check.eventId)
         retiredAt = null
       }
+    } else if (verdict === 'unknown' && suspicious.has(hostOf(check.url)) && !retiredAt) {
+      // No judgement on this link — but the host's other results this pass
+      // say its reads cannot be trusted, so a miss banked earlier does not
+      // survive either. (Retired events are exempt: their count is moot
+      // and their ownership record must not be disturbed.)
+      misses = 0
     } else if (verdict === 'dead') {
       if (suspicious.has(hostOf(check.url))) {
         // A distrusted pass: the dead result does not count, and a hide it
@@ -259,6 +367,10 @@ export function planLinkHealth(input: {
         // for verified dead too — the markers are the host's generic
         // 404/error templates, so a bot-block serving the host's own 404
         // page would verify, and only the guard's rate test can catch it.
+        // The accumulated count is unwound too: misses banked while the
+        // host may have been walled are not evidence, and left in place a
+        // single later dead read would complete a hide the wall half-built.
+        if (!retiredAt) misses = 0
         if (!retiredAt && !check.deletedAt && baseMisses + 1 >= LINK_MISSES_BEFORE_HIDE) {
           heldEventIds.push(check.eventId)
           const host = hostOf(check.url)
@@ -325,7 +437,55 @@ export async function readBodyPrefix(res: Response, limit: number): Promise<stri
   return new TextDecoder().decode(all.subarray(0, limit))
 }
 
-export async function fetchVerdict(url: string): Promise<LinkCheckResult> {
+/**
+ * Read up to `cap` bytes of a response body, then stop. Same discipline as
+ * readBodyPrefix (bytes, not characters; a body that stops mid-read still
+ * yields what arrived), generalised so the diagnostic read and the verdict
+ * read are one and the same bytes — the fingerprint describes exactly the
+ * response the verdict was derived from.
+ */
+export async function readBodyBytes(
+  res: Response,
+  cap: number,
+): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  const reader = res.body?.getReader()
+  if (!reader) return { bytes: new Uint8Array(0), truncated: false }
+  const chunks: Uint8Array[] = []
+  let bytes = 0
+  let truncated = false
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      bytes += value.byteLength
+      if (bytes >= cap) {
+        truncated = true
+        break
+      }
+    }
+  } catch {
+    // A body that stops mid-read still yields the bytes already read.
+  } finally {
+    try {
+      await reader.cancel()
+    } catch {
+      /* the fetch is done with this body either way */
+    }
+  }
+  const all = new Uint8Array(bytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    all.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return { bytes: all.subarray(0, cap), truncated }
+}
+
+export async function fetchVerdict(
+  url: string,
+  onFingerprint?: (fingerprint: LinkFingerprint) => void,
+): Promise<LinkCheckResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
   try {
@@ -343,10 +503,34 @@ export async function fetchVerdict(url: string): Promise<LinkCheckResult> {
     if ((res.status === 404 || res.status === 410) && hostHasDeadMarkers(finalHost)) {
       // For a marker host a bare 404 proves nothing — its bot protection
       // answers suspected bots with a 404. Only the host's own not-found
-      // page counts as dead; anything else is no judgement.
-      const prefix = await readBodyPrefix(res, DEAD_BODY_PREFIX_BYTES)
+      // page counts as dead; anything else is no judgement. The read is
+      // wider than the verdict needs (up to the diagnostic cap) so the
+      // logged fingerprint covers the whole response; the verdict itself
+      // still derives from exactly the first DEAD_BODY_PREFIX_BYTES.
+      const { bytes, truncated } = await readBodyBytes(res, DIAG_BODY_CAP_BYTES)
+      const prefix = new TextDecoder().decode(bytes.subarray(0, DEAD_BODY_PREFIX_BYTES))
       const verified = deadBodyVerified(finalHost, prefix)
-      return { verdict: verified ? 'dead' : 'unknown', verified }
+      const result: LinkCheckResult = { verdict: verified ? 'dead' : 'unknown', verified }
+      if (onFingerprint) {
+        // Diagnostics are fully isolated: the verdict is already derived,
+        // and a fingerprinting failure is swallowed — it can lose a log
+        // line, never change the verdict it describes.
+        try {
+          onFingerprint({
+            url,
+            host: finalHost,
+            status: res.status,
+            bodyBytes: bytes.byteLength,
+            bodyTruncated: truncated,
+            ...fingerprintBody(finalHost, bytes),
+            server: res.headers.get('server'),
+            appServed: res.headers.get('x-sveltekit-page') != null,
+          })
+        } catch {
+          /* a lost fingerprint line is a logging gap, never a verdict */
+        }
+      }
+      return result
     }
     try {
       await res.body?.cancel()
@@ -360,18 +544,22 @@ export async function fetchVerdict(url: string): Promise<LinkCheckResult> {
 }
 
 /** Fetch each unique URL once, bounded by concurrency and a start deadline. */
-async function fetchAllVerdicts(urls: string[], deadlineMs: number): Promise<Map<string, LinkCheckResult>> {
+async function fetchAllVerdicts(
+  urls: string[],
+  deadlineMs: number,
+): Promise<{ verdicts: Map<string, LinkCheckResult>; fingerprints: LinkFingerprint[] }> {
   const verdicts = new Map<string, LinkCheckResult>()
+  const fingerprints: LinkFingerprint[] = []
   let next = 0
   const worker = async () => {
     while (next < urls.length) {
       if (Date.now() > deadlineMs) return
       const url = urls[next++]
-      verdicts.set(url, await fetchVerdict(url))
+      verdicts.set(url, await fetchVerdict(url, (fp) => fingerprints.push(fp)))
     }
   }
   await Promise.all(Array.from({ length: Math.min(CHECK_CONCURRENCY, urls.length) }, worker))
-  return verdicts
+  return { verdicts, fingerprints }
 }
 
 /**
@@ -569,7 +757,13 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
   }
 
   const urls = [...new Set(checks.map((c) => c.url))]
-  const verdicts = await fetchAllVerdicts(urls, now.getTime() + FETCH_BUDGET_MS)
+  const { verdicts, fingerprints } = await fetchAllVerdicts(urls, now.getTime() + FETCH_BUDGET_MS)
+  // One line per marker-host 404/410: what production was actually served,
+  // so a block template can be told apart from a genuine not-found page
+  // without another deploy. Diagnostics only — no verdict reads these.
+  for (const fingerprint of fingerprints) {
+    console.log('[link-health] fingerprint', fingerprint)
+  }
   const plan = planLinkHealth({ checks, verdicts, now })
   const checkById = new Map(checks.map((c) => [c.eventId, c]))
   const planById = new Map(plan.upserts.map((u) => [u.eventId, u]))
