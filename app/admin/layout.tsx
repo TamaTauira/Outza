@@ -22,7 +22,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   return (
     <div className="min-h-screen bg-background">
       <AdminNav />
-      {children}
+      {/* The one admin width: fluid, edge to edge, on the shared page
+          padding scale. Pages never set their own max-width or padding. */}
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10">{children}</div>
     </div>
   )
 }

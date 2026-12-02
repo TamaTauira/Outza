@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { partnerSourceChoices } from '@/lib/sources/register'
 import { Button } from '@/components/ui/button'
+import { PageHeading } from '@/components/page-heading'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -78,8 +79,8 @@ export function PartnersAdminClient({ initial }: { initial: PartnerRow[] }) {
 
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <form onSubmit={onSubmit} className="space-y-4 rounded-xl border border-border bg-card p-4">
-        <h2 className="font-display text-xl font-bold">Create or link a partner</h2>
+      <form onSubmit={onSubmit} className="space-y-4 rounded-card border border-border bg-card p-card shadow-vp-sm">
+        <PageHeading as="h2" variant="section">Create or link a partner</PageHeading>
         <p className="text-sm text-muted-foreground">There is no public sign-up. A new email gets a partner login. An existing event-goer email is switched to partner and linked to these sources. Promoter and admin emails are left alone.</p>
         <div className="space-y-1.5">
           <Label htmlFor="partner-email">Email</Label>
@@ -126,11 +127,11 @@ export function PartnersAdminClient({ initial }: { initial: PartnerRow[] }) {
         <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save partner'}</Button>
       </form>
       <section>
-        <h2 className="font-display text-xl font-bold">Partner logins</h2>
+        <PageHeading as="h2" variant="section">Partner logins</PageHeading>
         {partners.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">None yet.</p> : (
           <ul className="mt-3 space-y-3">
             {partners.map((row) => (
-              <li key={row.id} className="rounded-xl border border-border bg-card p-4">
+              <li key={row.id} className="rounded-card border border-border bg-card p-card shadow-vp-sm">
                 <p className="font-semibold">{row.displayName}</p>
                 <p className="text-sm text-muted-foreground">{row.email}</p>
                 <p className="mt-1 text-sm">{row.sources.map((source) => source.sourceKey).join(', ') || 'No source'}</p>

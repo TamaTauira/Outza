@@ -1,9 +1,9 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { sponsorshipMetrics } from '@/lib/sponsorship-metrics'
 import { formatAudCents } from '@/lib/tiers'
 import { LiveCampaigns } from './live-campaigns'
+import { AdminHeader, AdminStat } from '@/components/admin/admin-ui'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Sponsorship — Admin', robots: { index: false } }
@@ -39,21 +39,15 @@ export default async function SponsorshipAdminPage() {
     { label: 'Campaign gross margin', value: pct(metrics.margin.margin), hint: `${formatAudCents(metrics.margin.revenueCents)} revenue after estimated card fees of ${formatAudCents(metrics.margin.feeCents)}` },
   ] : []
   return (
-    <main className="vp-page-top max-w-5xl mx-auto px-4 pb-8 sm:px-6">
-      <p className="text-sm"><Link href="/admin" className="text-primary hover:underline">Admin</Link></p>
-      <h1 className="mt-2 font-display text-3xl font-bold">Sponsorship</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Card payments only. Test-mode packages are left out. Margin is revenue minus an estimated 1.7% + 30c card fee. The placement itself is our inventory, so this is not a full profit-and-loss.</p>
+    <main className="vp-page-top pb-10">
+      <AdminHeader title="Sponsorship" lede="Card payments only. Test-mode packages are left out. Margin is revenue minus an estimated 1.7% + 30c card fee. The placement itself is our inventory, so this is not a full profit-and-loss." />
       {error && <p className="mt-4 rounded-lg border border-border p-4 text-sm">{error}</p>}
       {!!cards.length && (
-        <ul className="mt-6 grid gap-3 sm:grid-cols-2">
+        <div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {cards.map((card) => (
-            <li key={card.label} className="rounded-xl border border-border bg-card p-4">
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">{card.label}</p>
-              <p className="mt-1 text-3xl font-bold tabular-nums">{card.value}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{card.hint}</p>
-            </li>
+            <AdminStat key={card.label} label={card.label} value={card.value} note={card.hint} />
           ))}
-        </ul>
+        </div>
       )}
       {metrics && <p className="mt-4 text-xs text-muted-foreground">{metrics.quoteRequests} quote request{metrics.quoteRequests === 1 ? '' : 's'} saved. A quote is not a charge.</p>}
       <LiveCampaigns />

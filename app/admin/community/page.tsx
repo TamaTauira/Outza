@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { CommunityAdminClient } from './community-admin-client'
+import { AdminHeader } from '@/components/admin/admin-ui'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Community moderation', robots: { index: false }, openGraph: { title: 'Community moderation · VibePeep' } }
@@ -17,9 +18,8 @@ export default async function AdminCommunityPage() {
     )
   }
   return (
-    <main className="vp-page-top mx-auto max-w-3xl px-4 pb-8 sm:px-6">
-      <h1 className="font-display text-3xl font-bold">Community queue</h1>
-      <p className="mt-1 mb-6 text-sm text-muted-foreground">Removing a listing hides it and keeps the row, plus every audit note. Nothing here is hard-deleted.</p>
+    <main className="vp-page-top pb-10">
+      <AdminHeader title="Community" lede="Removing a listing hides it and keeps the row, plus every audit note. Nothing here is hard-deleted." />
       <CommunityAdminClient />
     </main>
   )

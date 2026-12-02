@@ -1,10 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { VibePeepLogo } from '@/components/vibepeep-logo'
-import { PageHeader } from '@/components/layout/page-header'
 import { Surface } from '@/components/ui/surface'
 import { Switch } from '@/components/ui/switch'
+import { Button } from '@/components/ui/button'
+import { AdminEmpty, AdminHeader, AdminSection, AdminStat } from '@/components/admin/admin-ui'
 import type { OpsPageData } from '@/lib/ops/admin-data'
 import type { Thresholds } from '@/lib/ops/types'
 
@@ -73,12 +73,8 @@ export function OpsAdminClient() {
   }
 
   return (
-    <main className="vp-page-top mx-auto w-full max-w-3xl px-4 pb-24 sm:px-6">
-      <div className="mb-8">
-        <VibePeepLogo size="sm" />
-      </div>
-      <PageHeader
-        eyebrow="Admin"
+    <main className="vp-page-top pb-16">
+      <AdminHeader
         title="Operations"
         lede="Bots decide the clear cases and write down why. You get one email on Monday at 9:00 am AEDT when something is left. Every decision can be undone for 30 days. Nothing is deleted."
       />
@@ -88,20 +84,19 @@ export function OpsAdminClient() {
         <p className="mt-10 text-sm text-muted-foreground">{error ? '' : 'Loading decisions.'}</p>
       ) : (
       <>
-      <section className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="This week">
-        <Stat label="Waiting on you" value={data.openDigest} />
-        <Stat label="Bots handled" value={data.handledWeek} note="Last 7 days" />
-        <Stat label="Undone" value={data.undone} note="All time" />
+      <section className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="This week">
+        <AdminStat label="Waiting on you" value={data.openDigest.toLocaleString('en-AU')} />
+        <AdminStat label="Bots handled" value={data.handledWeek.toLocaleString('en-AU')} note="Last 7 days" />
+        <AdminStat label="Undone" value={data.undone.toLocaleString('en-AU')} note="All time" />
       </section>
 
-      <section className="mt-12">
-        <h2 className="font-display text-xl tracking-tight">Waiting on you</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Oldest first. Deciding here does exactly what the email buttons do, and the item leaves the list.
-          {data.openDigest > data.queue.length ? ` Showing the oldest ${data.queue.length} of ${data.openDigest.toLocaleString('en-AU')}.` : ''}
-        </p>
+      <AdminSection
+        title="Waiting on you"
+        lede={<>Oldest first. Deciding here does exactly what the email buttons do, and the item leaves the list.
+          {data.openDigest > data.queue.length ? ` Showing the oldest ${data.queue.length} of ${data.openDigest.toLocaleString('en-AU')}.` : ''}</>}
+      >
         {data.decidedItem && data.decidedItem.status !== 'OPEN' ? (
-          <Surface tone="muted" className="mt-4">
+          <Surface tone="muted">
             <p className="text-sm font-semibold">
               {data.decidedItem.status === 'APPROVED' ? '✓ Approved' : '✕ Declined'}
             </p>
@@ -112,11 +107,9 @@ export function OpsAdminClient() {
           </Surface>
         ) : null}
         {data.queue.length === 0 ? (
-          <Surface tone="muted" className="mt-4">
-            <p className="text-sm text-muted-foreground">Nothing is waiting. The next Monday email only goes out when something is left for you.</p>
-          </Surface>
+          <AdminEmpty>Nothing is waiting. The next Monday email only goes out when something is left for you.</AdminEmpty>
         ) : (
-          <ul className="mt-4 divide-y divide-border">
+          <ul className="divide-y divide-border">
             {data.queue.map((item) => (
               <li key={item.id} className="py-4">
                 <p className="whitespace-pre-wrap text-sm leading-snug">{item.summary}</p>
@@ -124,36 +117,34 @@ export function OpsAdminClient() {
                   {item.kind.replace(/_/g, ' ').toLowerCase()} · queued {when(item.createdAt)} AEDT · {Math.round(item.confidence * 100)}% sure
                 </p>
                 <div className="mt-3 flex gap-2">
-                  <button
+                  <Button
                     type="button"
                     disabled={busy === item.id}
                     onClick={() => post({ action: 'decide', id: item.id, decision: 'approve' }, item.id)}
-                    className="inline-flex h-11 items-center rounded-full bg-foreground px-5 text-sm font-semibold text-background disabled:opacity-50"
                   >
                     Approve
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
+                    variant="outline"
                     disabled={busy === item.id}
                     onClick={() => post({ action: 'decide', id: item.id, decision: 'decline' }, item.id)}
-                    className="inline-flex h-11 items-center rounded-full border border-border px-5 text-sm font-semibold disabled:opacity-50"
                   >
                     Decline
-                  </button>
+                  </Button>
                 </div>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </AdminSection>
 
       {data.sample.length > 0 && (
-        <section className="mt-12">
-          <h2 className="font-display text-xl tracking-tight">Spot-check</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            A random sample of this week&apos;s bot decisions, drawn the same way as the sample in the Monday email. If one looks wrong, undo it.
-          </p>
-          <ul className="mt-4 divide-y divide-border">
+        <AdminSection
+          title="Spot-check"
+          lede="A random sample of this week's bot decisions, drawn the same way as the sample in the Monday email. If one looks wrong, undo it."
+        >
+          <ul className="divide-y divide-border">
             {data.sample.map((row) => (
               <li key={row.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
@@ -164,91 +155,86 @@ export function OpsAdminClient() {
                   </p>
                 </div>
                 {row.undoable ? (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     disabled={busy === row.id}
                     onClick={() => post({ action: 'undo', id: row.id }, row.id)}
-                    className="inline-flex h-11 shrink-0 items-center rounded-full border border-border px-4 text-sm font-semibold"
+                    className="shrink-0"
                   >
                     Undo
-                  </button>
+                  </Button>
                 ) : null}
               </li>
             ))}
           </ul>
-        </section>
+        </AdminSection>
       )}
 
-      <section className="mt-12">
-        <h2 className="font-display text-xl tracking-tight">Rules</h2>
-        <p className="mt-1 text-sm text-muted-foreground">On by default. Turning one off leaves those items for the Monday email.</p>
-        <Surface className="mt-4 divide-y divide-border px-0 py-0">
-          {data.rules.map((rule) => (
-            <div key={rule.key} className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
-              <span className="text-sm">{rule.label}</span>
-              <Switch
-                checked={rule.enabled}
-                disabled={busy === rule.key}
-                aria-label={rule.label}
-                onCheckedChange={(enabled) => post({ action: 'settings', key: rule.key, enabled }, rule.key)}
-              />
-            </div>
-          ))}
-        </Surface>
-      </section>
+      <div className="grid items-start gap-x-10 xl:grid-cols-2">
+        <AdminSection title="Rules" lede="On by default. Turning one off leaves those items for the Monday email.">
+          <Surface className="divide-y divide-border px-0 py-0">
+            {data.rules.map((rule) => (
+              <div key={rule.key} className="flex items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+                <span className="text-sm">{rule.label}</span>
+                <Switch
+                  checked={rule.enabled}
+                  disabled={busy === rule.key}
+                  aria-label={rule.label}
+                  onCheckedChange={(enabled) => post({ action: 'settings', key: rule.key, enabled }, rule.key)}
+                />
+              </div>
+            ))}
+          </Surface>
+        </AdminSection>
 
-      <section className="mt-12">
-        <h2 className="font-display text-xl tracking-tight">Confidence</h2>
-        <Surface className="mt-4 space-y-5">
-          {THRESHOLD_FIELDS.map((field) => (
-            <label key={field.key} className="block">
-              <span className="text-sm">{field.label}</span>
-              <span className="mt-0.5 block text-sm text-muted-foreground">{field.hint}</span>
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.05}
-                inputMode="decimal"
-                value={thresholds[field.key]}
-                onChange={(event) => setThresholds({ ...thresholds, [field.key]: Number(event.target.value) })}
-                className="mt-2 h-11 w-28 rounded-xl border border-border bg-background px-3 text-base tabular-nums"
-              />
-            </label>
-          ))}
-          <button
-            type="button"
-            disabled={busy === 'thresholds'}
-            onClick={() => post({ action: 'settings', key: 'thresholds', thresholds }, 'thresholds')}
-            className="inline-flex h-11 items-center rounded-full bg-foreground px-5 text-sm font-semibold text-background disabled:opacity-50"
-          >
-            Save thresholds
-          </button>
-        </Surface>
-      </section>
+        <AdminSection title="Confidence">
+          <Surface className="space-y-5">
+            {THRESHOLD_FIELDS.map((field) => (
+              <label key={field.key} className="block">
+                <span className="text-sm">{field.label}</span>
+                <span className="mt-0.5 block text-sm text-muted-foreground">{field.hint}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  inputMode="decimal"
+                  value={thresholds[field.key]}
+                  onChange={(event) => setThresholds({ ...thresholds, [field.key]: Number(event.target.value) })}
+                  className="mt-2 h-11 w-28 rounded-xl border border-border bg-background px-3 text-base tabular-nums"
+                />
+              </label>
+            ))}
+            <Button
+              type="button"
+              disabled={busy === 'thresholds'}
+              onClick={() => post({ action: 'settings', key: 'thresholds', thresholds }, 'thresholds')}
+            >
+              Save thresholds
+            </Button>
+          </Surface>
+        </AdminSection>
+      </div>
 
       {data.byKind.length > 0 && (
-        <section className="mt-12">
-          <h2 className="font-display text-xl tracking-tight">By kind</h2>
-          <ul className="mt-4 flex flex-wrap gap-2">
+        <AdminSection title="By kind">
+          <ul className="flex flex-wrap gap-2">
             {data.byKind.map((row) => (
               <li key={row.kind} className="rounded-full border border-border px-3 py-1.5 text-sm tabular-nums">
                 {row.kind.replace(/_/g, ' ').toLowerCase()} · {row.count}
               </li>
             ))}
           </ul>
-        </section>
+        </AdminSection>
       )}
 
-      <section className="mt-12">
-        <h2 className="font-display text-xl tracking-tight">Recent decisions</h2>
-        <p className="mt-1 text-sm text-muted-foreground">The latest 50. Undo puts the listing back the way it was.</p>
+      <AdminSection title="Recent decisions" lede="The latest 50. Undo puts the listing back the way it was.">
         {data.decisions.length === 0 ? (
-          <Surface tone="muted" className="mt-4">
-            <p className="text-sm text-muted-foreground">No decisions yet. The next quality run will start on new items only. The older backlog stays in the dry-run report.</p>
-          </Surface>
+          <AdminEmpty>No decisions yet. The next quality run will start on new items only. The older backlog stays in the dry-run report.</AdminEmpty>
         ) : (
-          <ul className="mt-4 divide-y divide-border">
+          <ul className="divide-y divide-border">
             {data.decisions.map((row) => (
               <li key={row.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
@@ -259,32 +245,24 @@ export function OpsAdminClient() {
                   </p>
                 </div>
                 {row.undoable ? (
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     disabled={busy === row.id}
                     onClick={() => post({ action: 'undo', id: row.id }, row.id)}
-                    className="inline-flex h-11 shrink-0 items-center rounded-full border border-border px-4 text-sm font-semibold"
+                    className="shrink-0"
                   >
                     Undo
-                  </button>
+                  </Button>
                 ) : null}
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </AdminSection>
       </>
       )}
     </main>
-  )
-}
-
-function Stat({ label, value, note }: { label: string; value: number; note?: string }) {
-  return (
-    <Surface pad="sm" className="min-h-[6.5rem]">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-2 font-display text-3xl tabular-nums tracking-tight">{value.toLocaleString('en-AU')}</p>
-      {note ? <p className="mt-1 text-xs text-muted-foreground">{note}</p> : null}
-    </Surface>
   )
 }

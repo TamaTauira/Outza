@@ -1,4 +1,3 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { MetricTrend, type TrendPoint } from '@/components/metric-trend'
@@ -14,6 +13,8 @@ import {
   weekStartMonday,
 } from '@/lib/commercial-metrics'
 import { formatAudCents } from '@/lib/tiers'
+import { Surface } from '@/components/ui/surface'
+import { AdminHeader } from '@/components/admin/admin-ui'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Metrics', robots: { index: false }, openGraph: { title: 'Metrics · VibePeep' } }
@@ -46,7 +47,7 @@ function Card({ title, value, detail, hint, tracking, points, caption, seriesLab
   children?: React.ReactNode
 }) {
   return (
-    <section className="rounded-xl border border-border bg-card p-4">
+    <Surface pad="sm" className="h-full">
       <h2 className="text-xs uppercase tracking-wide text-muted-foreground">{title}</h2>
       <p className="mt-1 text-3xl font-bold tabular-nums">{value}</p>
       {detail && <p className="mt-1 text-sm text-muted-foreground">{detail}</p>}
@@ -54,7 +55,7 @@ function Card({ title, value, detail, hint, tracking, points, caption, seriesLab
       <p className="mt-2 text-xs text-muted-foreground">{hint}</p>
       {tracking && <p className="mt-1 text-xs font-medium text-foreground">{tracking}</p>}
       {children}
-    </section>
+    </Surface>
   )
 }
 
@@ -115,14 +116,12 @@ export default async function MetricsAdminPage() {
   const trust = data?.trust
 
   return (
-    <main className="vp-page-top max-w-5xl mx-auto px-4 pb-8 sm:px-6">
-      <p className="text-sm"><Link href="/admin" className="text-primary hover:underline">Admin</Link></p>
-      <h1 className="mt-2 font-display text-3xl font-bold">The numbers</h1>
-      <p className="mt-1 text-sm text-muted-foreground">Who’s coming back, whether the listings hold up, and what the paying businesses are worth. Eight of these already live in the database. Monthly marketing spend is the one you type in.</p>
+    <main className="vp-page-top pb-10">
+      <AdminHeader title="Metrics" lede="Who’s coming back, whether the listings hold up, and what the paying businesses are worth. Eight of these already live in the database. Monthly marketing spend is the one you type in." />
       {error && <p className="mt-4 rounded-lg border border-border p-4 text-sm">{error}</p>}
       {data?.setup && <p className="mt-4 rounded-lg border border-border p-4 text-sm">{data.setup}</p>}
       {view && data && (
-        <div className="mt-6 grid gap-3 lg:grid-cols-2">
+        <div className="mt-8 grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
           <Card
             title="Monthly active users"
             value={!data.audienceReady || !data.audienceStarted ? '—' : count(view.mauNow?.n ?? 0)}

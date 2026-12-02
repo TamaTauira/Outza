@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Button } from '@/components/ui/button'
 
 type Saved = { month: string; amount: string; note: string | null }
 
@@ -64,9 +65,9 @@ export function SpendForm({ currentMonth, saved }: { currentMonth: string; saved
         Note, if you want one
         <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground" />
       </label>
-      <button type="submit" disabled={busy} className="mt-3 inline-flex h-10 items-center rounded-full bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-60">
+      <Button type="submit" disabled={busy} className="mt-3">
         {busy ? 'Saving…' : 'Save this month'}
-      </button>
+      </Button>
       {message && <p className="mt-2 text-sm" role="status">{message}</p>}
       {!!saved.length && (
         <ul className="mt-3 space-y-1 text-xs text-muted-foreground">

@@ -45,7 +45,7 @@ export function AdminNav() {
   const pathname = usePathname()
   return (
     <nav aria-label="Admin" className="border-b border-border bg-background/95 sticky top-0 z-40">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 h-12 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      <div className="w-full px-4 sm:px-6 lg:px-8 xl:px-10 h-12 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         <Link href="/" aria-label="VibePeep home" className="mr-2 shrink-0">
           <Logo size="sm" decorative />
         </Link>
