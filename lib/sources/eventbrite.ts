@@ -1,6 +1,27 @@
 import { splitScheduleForSpan } from '@/lib/description-schedule'
 import { fetchHtml, saveEvent, sleep, toSydneyParts } from '@/lib/event-store'
-import { noteSourceSaved, sourceFetchSignal, yieldIfBudget } from '@/lib/source-budget'
+import { hasSourceBudget, noteSourceSaved, remainingBudgetMs, sourceFetchSignal, yieldIfBudget } from '@/lib/source-budget'
+import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
+import { attachSweepProgress, isPartialRefresh, refreshFailure, sourceLogStatus, sweepFlagsFromLog } from '@/lib/refresh-plan'
+import {
+  EB_HORIZON_DAYS,
+  EB_WINDOW_DAYS,
+  compareEbPositions,
+  decodeEventbriteUnit,
+  ebLeafResume,
+  ebSweepEndPosition,
+  ebSweepFinished,
+  encodeEventbriteUnit,
+  eventbritePreviousSweepOpen,
+  eventbriteSweepPlan,
+  eventbriteUnitCount,
+  eventbriteWindowStarts,
+  newEventbriteSweepId,
+  packEventbriteLeaf,
+  unpackEventbriteLeaf,
+  type EbPosition,
+  type EventbriteStoredCursor,
+} from '@/lib/eventbrite-refresh'
 import { INGEST_CITIES, type CityDef } from '@/lib/cities'
 import { firstListingUrl, joinOriginPath, usableUrl } from '@/lib/listing-link'
 import { preferDescription } from '@/lib/description-text'
@@ -132,11 +153,14 @@ const EB_DELAY_MS = 2000
 const EB_PAGE_WALL = 49
 const EB_PAGE_SAFETY = 60
 /**
- * How far the date walk runs. A Sydney listing still had events ~20 months out; a window after that was empty.
- * ~24 months leaves a margin without scanning years of nothing.
+ * Cooperative stop headroom for the sweep walk: when less than this
+ * much of the source budget remains, the walk stops starting pages
+ * and returns normally, so the run's result (and its sweep mark)
+ * reaches the refresh log instead of dying with the budget — the
+ * failure mode that used to lose every run's progress. The hard
+ * yieldIfBudget checks stay as the backstop.
  */
-const EB_HORIZON_DAYS = 730
-const EB_WINDOW_DAYS = 31
+const EB_STOP_RESERVE_MS = 25_000
 
 function ymdUtc(ymd: string): number {
   return Date.parse(`${ymd}T00:00:00Z`)
@@ -259,6 +283,49 @@ async function storeResults(city: CityDef, results: any[], forceFree: boolean): 
 type WindowResult = { saved: number; incomplete: boolean }
 
 /**
+ * One run's walk state (lib/eventbrite-refresh holds the pure
+ * planning). `resume` is where the previous open sweep stopped, or
+ * null on a fresh sweep; `pos` is the furthest position this run has
+ * fully read, persisted to the job watermark when the run ends;
+ * `unit` is the window currently being walked; `stopped` is the
+ * cooperative budget stop.
+ */
+type EbWalk = {
+  resume: EbPosition | null
+  pos: EbPosition
+  unit: number
+  stopped: boolean
+  /** Earliest position at which a page fetch failed this run, if any. */
+  failedAt: EbPosition | null
+}
+
+/** Note a failed page fetch: the saved cursor must never pass this point. */
+function ebNoteFailure(walk: EbWalk, start: string, end: string, nextPage: number) {
+  const at: EbPosition = { unit: walk.unit, leafStart: start, leafEnd: end, nextPage }
+  if (!walk.failedAt || compareEbPositions(at, walk.failedAt) < 0) walk.failedAt = at
+}
+
+/** True when the walk should stop starting pages and return what it has. */
+function ebBudgetStop(walk: EbWalk, label: string): boolean {
+  if (walk.stopped) return true
+  if (hasSourceBudget() && remainingBudgetMs(EB_STOP_RESERVE_MS) < EB_STOP_RESERVE_MS) {
+    walk.stopped = true
+    return true
+  }
+  if (yieldIfBudget(label)) {
+    walk.stopped = true
+    return true
+  }
+  return false
+}
+
+/** Record a leaf as fully read: the walk resumes one day past its end. */
+function ebLeafDone(walk: EbWalk, end: string) {
+  const after = addDays(end, 1)
+  walk.pos = { unit: walk.unit, leafStart: after, leafEnd: after, nextPage: 1 }
+}
+
+/**
  * One inclusive date window. Splits when the page wall would hide events;
  * otherwise reads every returned page. `incomplete` is set whenever coverage
  * fell short — a listing page that failed to load, or a window still
@@ -266,17 +333,30 @@ type WindowResult = { saved: number; incomplete: boolean }
  * refresh log. A run that silently under-covers must never read as a
  * completed sweep: retirement derives completed sweeps from that log.
  */
-async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, start: string, end: string): Promise<WindowResult> {
-  if (yieldIfBudget('date windows')) return { saved: 0, incomplete: false }
+async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, start: string, end: string, walk: EbWalk): Promise<WindowResult> {
+  if (walk.stopped) return { saved: 0, incomplete: false }
+  const resume = ebLeafResume(walk.resume, walk.unit, start, end)
+  if (resume.action === 'skip') return { saved: 0, incomplete: false }
+  if (ebBudgetStop(walk, 'date windows')) return { saved: 0, incomplete: false }
   const first = await fetchListingPage(city, path, 1, start, end)
   await sleep(EB_DELAY_MS)
-  if (!first) return { saved: 0, incomplete: true }
-  if (first.results.length === 0) return { saved: 0, incomplete: false }
+  if (!first) {
+    ebNoteFailure(walk, start, end, resume.action === 'walk' ? resume.fromPage : 1)
+    return { saved: 0, incomplete: true }
+  }
+  if (first.results.length === 0) {
+    // A leaf resumed mid-read whose first page now reads empty has
+    // changed under the walk: call it done (so the sweep can still
+    // finish) but under-covered, so this run stays partial.
+    const resumedMidLeaf = resume.action === 'walk' && resume.fromPage > 1
+    ebLeafDone(walk, end)
+    return { saved: 0, incomplete: resumedMidLeaf }
+  }
   if (listingTruncated(first) && start < end) {
     const leftEnd = addDays(start, Math.floor(spanDays(start, end) / 2))
     if (leftEnd >= start && leftEnd < end) {
-      const left = await scrapeWindow(city, path, forceFree, start, leftEnd)
-      const right = await scrapeWindow(city, path, forceFree, addDays(leftEnd, 1), end)
+      const left = await scrapeWindow(city, path, forceFree, start, leftEnd, walk)
+      const right = await scrapeWindow(city, path, forceFree, addDays(leftEnd, 1), end, walk)
       return { saved: left.saved + right.saved, incomplete: left.incomplete || right.incomplete }
     }
   }
@@ -285,58 +365,156 @@ async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, sta
     incomplete = true
     console.warn(`[eventbrite] ${city.name} ${path} ${start} still truncated (${first.objectCount} events); taking the pages the site returns`)
   }
-  let saved = await storeResults(city, first.results, forceFree)
+  // On a resumed leaf, page 1 was already stored by the earlier run;
+  // it is fetched again only for its pagination, and the page loop
+  // picks up at the first unread page.
+  const fromPage = resume.action === 'walk' ? resume.fromPage : 1
+  let saved = 0
+  let leafFailed = false
+  if (fromPage <= 1) {
+    saved += await storeResults(city, first.results, forceFree)
+    walk.pos = { unit: walk.unit, leafStart: start, leafEnd: end, nextPage: 2 }
+  }
   const extra = first.pageCount >= EB_PAGE_WALL ? 1 : 0
   const last = Math.min(first.pageCount + extra, EB_PAGE_SAFETY)
-  for (let page = 2; page <= last; page++) {
-    if (yieldIfBudget('pages')) break
+  for (let page = Math.max(2, fromPage); page <= last; page++) {
+    if (ebBudgetStop(walk, 'pages')) { leafFailed = true; break }
     const info = await fetchListingPage(city, path, page, start, end)
     await sleep(EB_DELAY_MS)
     if (!info) {
-      // A page we know exists failed to load: the window is under-covered.
+      // A page we know exists failed to load: the window is under-covered,
+      // and the walk position stays at this page for the next run.
       incomplete = true
+      leafFailed = true
+      ebNoteFailure(walk, start, end, page)
       break
     }
     if (info.results.length === 0) break
     saved += await storeResults(city, info.results, forceFree)
+    walk.pos = { unit: walk.unit, leafStart: start, leafEnd: end, nextPage: page + 1 }
     if (info.results.length < (info.pageSize || 20)) break
   }
+  // A leaf interrupted mid-read keeps the walk position at its first
+  // unread page; only a fully read leaf advances the walk past it.
+  if (!leafFailed) ebLeafDone(walk, end)
   return { saved, incomplete }
 }
 
-async function scrapeListing(city: CityDef, path: string, forceFree: boolean): Promise<WindowResult> {
-  const today = toSydneyParts(new Date(), 'Australia/Sydney').date
+async function scrapeListing(city: CityDef, path: string, forceFree: boolean, walk: EbWalk, firstUnit: number, windowStarts: string[], today: string): Promise<WindowResult> {
   const horizon = addDays(today, EB_HORIZON_DAYS)
   let saved = 0
   let incomplete = false
-  for (let start = today; start <= horizon;) {
-    if (yieldIfBudget('date windows')) break
+  for (let w = 0; w < windowStarts.length; w++) {
+    if (walk.stopped) break
+    const unit = firstUnit + w
+    // Units the previous open sweep already finished are not re-walked.
+    if (walk.resume && unit < walk.resume.unit) continue
+    walk.unit = unit
+    const start = windowStarts[w]
     const windowEnd = addDays(start, EB_WINDOW_DAYS - 1)
     const end = windowEnd > horizon ? horizon : windowEnd
-    const window = await scrapeWindow(city, path, forceFree, start, end)
+    const window = await scrapeWindow(city, path, forceFree, start, end, walk)
     saved += window.saved
     incomplete = incomplete || window.incomplete
-    start = addDays(end, 1)
+    if (!walk.stopped) walk.pos = { unit: unit + 1, leafStart: null, leafEnd: null, nextPage: 1 }
   }
   return { saved, incomplete }
 }
 
-export async function fetchEventbriteEvents(): Promise<{ saved: number; more: boolean }> {
+/** Whether the last finished Eventbrite run still had walk left. Null when the log cannot be read. */
+async function readPreviousEventbriteSweep(): Promise<{ open: boolean } | null> {
+  try {
+    const { prisma } = await import('@/lib/prisma')
+    const last = await prisma.refreshLog.findFirst({
+      where: { status: sourceLogStatus('Eventbrite'), endedAt: { not: null } },
+      orderBy: { startedAt: 'desc' },
+      select: { errors: true },
+    })
+    if (!last) return { open: false }
+    const flags = sweepFlagsFromLog(last.errors)
+    return { open: eventbritePreviousSweepOpen({ ...flags, partial: isPartialRefresh(refreshFailure(last.errors)) }) }
+  } catch (err) {
+    console.error('[eventbrite] sweep read failed', err instanceof Error ? err.message : err)
+    return null
+  }
+}
+
+/** Persist the walk position; a finished sweep stores a zeroed cursor. */
+async function saveEventbriteCursor(pos: EbPosition | null, windowStarts: string[], today: string, sweepId: string | null): Promise<void> {
+  if (!pos) {
+    await writeJobCursor('eventbrite', new Date(ymdUtc(today)), 0, 0, null)
+    return
+  }
+  const { windowIdx } = decodeEventbriteUnit(pos.unit, windowStarts.length)
+  await writeJobCursor('eventbrite', new Date(ymdUtc(today)), pos.unit, packEventbriteLeaf(pos, windowStarts[windowIdx]), sweepId)
+}
+
+export async function fetchEventbriteEvents(): Promise<{ saved: number; continuation: boolean; more: boolean; sweepId: string | null }> {
+  const today = toSydneyParts(new Date(), 'Australia/Sydney').date
+  const windowStarts = eventbriteWindowStarts(today)
+  const unitCount = eventbriteUnitCount(INGEST_CITIES.length, windowStarts.length)
+  const mark = await readJobMark('eventbrite').catch((err) => {
+    console.error('[eventbrite] cursor read failed', err instanceof Error ? err.message : err)
+    return null
+  })
+  const previous = await readPreviousEventbriteSweep()
+  let stored: EventbriteStoredCursor | null = null
+  if (mark) {
+    const { windowIdx } = decodeEventbriteUnit(mark.page, windowStarts.length)
+    stored = {
+      unit: mark.page,
+      leaf: unpackEventbriteLeaf(mark.pageSize, windowStarts[windowIdx]),
+      sweepId: mark.sweepId,
+    }
+  }
+  const plan = eventbriteSweepPlan({
+    todayKey: today,
+    storedDateKey: mark?.at ? toSydneyParts(mark.at, 'Australia/Sydney').date : null,
+    stored,
+    previousOpen: previous?.open === true,
+    unitCount,
+    nextSweepId: newEventbriteSweepId(),
+  })
+  const walk: EbWalk = {
+    resume: plan.continuation ? plan.position : null,
+    pos: plan.position,
+    unit: plan.position.unit,
+    stopped: false,
+    failedAt: null,
+  }
   let total = 0
   let incomplete = false
-  for (const city of INGEST_CITIES) {
-    if (yieldIfBudget('cities')) break
-    // All-events first. The free listing runs second so its isFree flag is what saveEvent keeps
-    // when the same event is in both feeds (a same-source update overwrites isFree).
-    const all = await scrapeListing(city, 'all-events', false)
-    const free = await scrapeListing(city, 'free--events', true)
-    total += free.saved + all.saved
-    incomplete = incomplete || all.incomplete || free.incomplete
-    noteSourceSaved(total)
+  let finished = false
+  try {
+    outer: for (let cityIdx = 0; cityIdx < INGEST_CITIES.length; cityIdx++) {
+      const city = INGEST_CITIES[cityIdx]
+      // All-events first. The free listing runs second so its isFree flag is what saveEvent keeps
+      // when the same event is in both feeds (a same-source update overwrites isFree).
+      for (let listingIdx = 0; listingIdx < 2; listingIdx++) {
+        if (walk.stopped) break outer
+        const firstUnit = encodeEventbriteUnit(cityIdx, listingIdx, 0, windowStarts.length)
+        const part = await scrapeListing(city, listingIdx === 0 ? 'all-events' : 'free--events', listingIdx === 1, walk, firstUnit, windowStarts, today)
+        total += part.saved
+        incomplete = incomplete || part.incomplete
+        noteSourceSaved(total)
+      }
+    }
+    finished = ebSweepFinished(walk.pos, unitCount, walk.stopped, walk.failedAt)
+  } catch (err) {
+    throw attachSweepProgress(err, { continuation: plan.continuation, more: true, sweepId: plan.sweepId })
+  } finally {
+    // The persisted position never points past a failed page: a run
+    // that read past a gap still resumes at the gap next time.
+    const endPos = ebSweepEndPosition(walk.pos, walk.failedAt)
+    await saveEventbriteCursor(finished ? null : endPos, windowStarts, today, finished ? null : plan.sweepId).catch((err) => {
+      console.error('[eventbrite] cursor save failed', err instanceof Error ? err.message : err)
+    })
   }
-  // An under-covered run returns the sweep `more` flag, which the refresh log
-  // stores as a sweep mark: the run reads as partial, never as a completed
-  // sweep, so retirement cannot judge listings against coverage we never had.
+  // An unfinished or under-covered run returns the sweep `more` flag, which
+  // the refresh log stores as a sweep mark: the run reads as partial, never
+  // as a completed sweep, so retirement cannot judge listings against
+  // coverage we never had — and the next run resumes where this one stopped.
+  const more = !finished || incomplete
   if (incomplete) console.warn('[eventbrite] run under-covered (failed page or still-truncated window); marking the sweep partial')
-  return { saved: total, more: incomplete }
+  return { saved: total, continuation: plan.continuation, more, sweepId: plan.sweepId }
 }

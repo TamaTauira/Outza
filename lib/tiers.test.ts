@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { popupTierChip, PRO_PLAN, TIERS } from './tiers'
+import { popupTierChip, productName, PRO_PLAN, TIERS } from './tiers'
 
 // Promoter Pro is a one-off pass, not a subscription: Pro & billing in the
 // promoter dashboard is the canonical surface for its name and price, and
@@ -87,6 +87,31 @@ test('map popup tier chip: short boosts and unrecognised keys read Sponsored, ne
   assert.deepEqual(popupTierChip('DAY_PASS'), { name: 'Sponsored', className: 'se-silver' })
   assert.deepEqual(popupTierChip('PLATINUM'), { name: 'Sponsored', className: 'se-silver' })
   assert.deepEqual(popupTierChip(''), { name: 'Sponsored', className: 'se-silver' })
+})
+
+test('productName: known tiers and add-ons keep their canonical display names', () => {
+  assert.equal(productName('SILVER'), 'Boost')
+  assert.equal(productName('BRONZE'), 'Spotlight')
+  assert.equal(productName('GOLD'), 'Headliner')
+  assert.equal(productName('FRONTROW'), 'Front-row placement')
+  assert.equal(productName('SPOTLIGHT'), 'Newsletter boost')
+})
+
+test('productName: short boosts and unrecognised keys read Sponsored, never the raw key', () => {
+  // productName renders on the promoter dashboard, invoices, promotion
+  // emails and the admin list. A key with no product definition — the
+  // EVENING / DAY_PASS short boosts or anything unrecognised — takes
+  // the same Sponsored fallback as the public map popup chip; the raw
+  // inventory key must never print.
+  assert.equal(productName('EVENING'), 'Sponsored')
+  assert.equal(productName('DAY_PASS'), 'Sponsored')
+  assert.equal(productName('PLATINUM'), 'Sponsored')
+  assert.equal(productName(''), 'Sponsored')
+  const src = read('./tiers.ts')
+  const start = src.indexOf('export const productName')
+  assert.ok(start >= 0, 'lib/tiers must keep productName')
+  const body = src.slice(start, src.indexOf('\n', start))
+  assert.doesNotMatch(body, /\?\? key/, 'productName must not fall back to printing the raw key')
 })
 
 test('the map popup takes its chip from popupTierChip, with no raw-key fallback left', () => {

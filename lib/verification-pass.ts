@@ -7,6 +7,8 @@ import { coordsNoticeKind, missingCoordsNotice, type CoordNoticeKind } from '@/l
 import { nearStartAction, nearStartHideAllowed, readSourceStatus, statusFetch, NEAR_START_HIDE_CAP_PER_SOURCE } from '@/lib/source-status'
 import { softHideEvent } from '@/lib/retirement'
 import { recoverMissingVenueCoordinates } from '@/lib/venue-coords'
+import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
+import { SCHEDULE_SCAN_PAGE, scheduleScanCursorFromMark, scheduleScanNextCursor, scheduleScanWhere } from '@/lib/schedule-scan'
 import {
   NEAR_START_WINDOW_MS,
   dateKeyOf,
@@ -37,13 +39,99 @@ async function inBatches<T>(items: T[], fn: (t: T) => Promise<unknown>) {
 }
 
 /**
+ * The SCHEDULE_CONFLICT scan: multi-day rows judged against their own
+ * description. Ingest splits a run at the source when the description
+ * states an exact per-day schedule; a row still stored as one span
+ * with that schedule in its description is misstated, and a schedule
+ * that cannot be reconciled is a human's call. Either way the row is
+ * flagged, never edited here.
+ *
+ * This scan is deliberately NOT budget-gated and keeps its own flag
+ * cap and dedupe set: it used to run as the final block of
+ * runVerificationPass, behind yieldIfBudget and the shared FLAG_CAP,
+ * so the hourly quality pass starved it whenever earlier stages ran
+ * long and schedule-conflict flags effectively never fired outside
+ * the daily unbudgeted run. It also walks the 21-day window with a
+ * rotating cursor (lib/schedule-scan) instead of re-judging the same
+ * nearest-200 rows every pass. What the classifier flags and the
+ * flag text are unchanged.
+ */
+export async function runScheduleConflictScan(now = new Date()): Promise<{ flagged: number; scanned: number }> {
+  const today = sydneyToday()
+  const horizon = new Date(today.getTime() + 21 * 86400000)
+  const mark = await readJobMark('scheduleScan').catch(() => null)
+  const cursor = scheduleScanCursorFromMark(mark)
+  const rows = await prisma.event.findMany({
+    where: scheduleScanWhere(cursor, today, horizon),
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    take: SCHEDULE_SCAN_PAGE,
+    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, description: true },
+  })
+  const open = await prisma.qualityAudit.findMany({
+    where: { status: 'OPEN', action: 'SCHEDULE_CONFLICT' },
+    select: { eventId: true, detail: true },
+    take: 500,
+  })
+  const seen = new Set(open.map((row) => `SCHEDULE_CONFLICT:${row.eventId ?? ''}:${(row.detail ?? '').slice(0, 40)}`))
+  const flags: Flag[] = []
+  for (const row of rows) {
+    if (flags.length >= SCHEDULE_FLAG_CAP) break
+    const date = row.date.toISOString().slice(0, 10)
+    const endDate = row.endDate ? row.endDate.toISOString().slice(0, 10) : null
+    if (!endDate || endDate <= date) continue
+    const conflict = classifyScheduleConflict(row.description, { startDate: date, startTime: row.time, endDate, endTime: row.endTime })
+    if (!conflict) continue
+    const flag: Flag = {
+      eventId: row.id,
+      action: 'SCHEDULE_CONFLICT',
+      detail: conflict.kind === 'split'
+        ? `${row.title}: the description lists per-day times (${conflict.sessions.map((s) => `${s.date} ${s.start}–${s.end}`).join('; ')}) but the listing is stored as one span, ${date} ${row.time ?? ''} to ${endDate} ${row.endTime ?? ''}.`
+        : `${row.title}: the description appears to list per-day times that do not reconcile with the stored span, ${date} to ${endDate}. The structured span was kept.`,
+    }
+    // The cap counts flags this scan actually raises: a row whose flag
+    // is already open is skipped by the dedupe and must not consume
+    // it, or the first capped rows would starve every later row
+    // forever.
+    const key = `SCHEDULE_CONFLICT:${flag.eventId}:${flag.detail.slice(0, 40)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    flags.push(flag)
+  }
+  if (flags.length) {
+    await prisma.qualityAudit.createMany({
+      data: flags.map((flag) => ({
+        eventId: flag.eventId || null,
+        action: flag.action,
+        detail: flag.detail,
+        status: 'OPEN',
+      })),
+    })
+  }
+  // Advance the walk past every row this page read, flagged or not; a
+  // short page means the window is walked and the next pass starts at
+  // the top.
+  const next = scheduleScanNextCursor(rows)
+  await writeJobCursor('scheduleScan', next ? next.date : now, 0, 0, next?.id ?? null).catch(() => {})
+  return { flagged: flags.length, scanned: rows.length }
+}
+
+/**
  * Normalise upcoming listings and queue exception rows.
  * Idempotent: an open flag for the same listing and action is not inserted again.
  * Missing coordinates are filled from the original listing before a notice is raised.
  * The scheduled refresh is what updates last-checked.
  */
 export async function runVerificationPass(now = new Date(), changedAfter?: Date | null) {
-  if (yieldIfBudget('verification')) return { normalized: 0, flagged: 0, checks: 0 }
+  // The schedule-conflict scan runs first and is never budget-gated
+  // (see runScheduleConflictScan): its flags count toward this pass's
+  // total, and the rest of the pass keeps its budget checks. A scan
+  // failure is logged, not fatal — the scan must never take the whole
+  // verification pass down with it.
+  const schedule = await runScheduleConflictScan(now).catch((err: unknown) => {
+    console.error('[verification] schedule scan failed', err instanceof Error ? err.message : err)
+    return { flagged: 0, scanned: 0 }
+  })
+  if (yieldIfBudget('verification')) return { normalized: 0, flagged: schedule.flagged, checks: 0 }
   const today = sydneyToday()
   const horizon = new Date(today.getTime() + 21 * 86400000)
   const rows = await prisma.event.findMany({
@@ -139,7 +227,7 @@ export async function runVerificationPass(now = new Date(), changedAfter?: Date 
     normalized++
   })
 
-  if (yieldIfBudget('verification')) return { normalized, flagged: 0, checks: 0 }
+  if (yieldIfBudget('verification')) return { normalized, flagged: schedule.flagged, checks: 0 }
 
   const missingIds = rows.filter((row) => row.latitude == null || row.longitude == null).map((row) => row.id)
   const coordLimit = remainingBudgetMs(90_000) < 15_000 ? 8 : 60
@@ -209,37 +297,6 @@ export async function runVerificationPass(now = new Date(), changedAfter?: Date 
         })
       }
     }
-  }
-
-  // Multi-day rows judged against their own description. Ingest now splits
-  // a run at the source when the description states an exact per-day
-  // schedule; a row still stored as one span with that schedule in its
-  // description is misstated, and a schedule that cannot be reconciled is
-  // a human's call. Either way the row is flagged, never edited here.
-  const multiDay = await prisma.event.findMany({
-    where: { date: { gte: today, lte: horizon }, endDate: { not: null }, duplicateOfId: null, deletedAt: null },
-    orderBy: { date: 'asc' },
-    take: 200,
-    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, description: true },
-  })
-  let scheduleFlags = 0
-  for (const row of multiDay) {
-    if (scheduleFlags >= SCHEDULE_FLAG_CAP || flags.length >= FLAG_CAP) break
-    const date = row.date.toISOString().slice(0, 10)
-    const endDate = row.endDate ? row.endDate.toISOString().slice(0, 10) : null
-    if (!endDate || endDate <= date) continue
-    const conflict = classifyScheduleConflict(row.description, { startDate: date, startTime: row.time, endDate, endTime: row.endTime })
-    if (!conflict) continue
-    // The cap counts flags this pass actually raises: a row whose flag is
-    // already open is skipped by push's dedupe and must not consume it,
-    // or the first capped rows would starve every later row forever.
-    if (push({
-      eventId: row.id,
-      action: 'SCHEDULE_CONFLICT',
-      detail: conflict.kind === 'split'
-        ? `${row.title}: the description lists per-day times (${conflict.sessions.map((s) => `${s.date} ${s.start}–${s.end}`).join('; ')}) but the listing is stored as one span, ${date} ${row.time ?? ''} to ${endDate} ${row.endTime ?? ''}.`
-        : `${row.title}: the description appears to list per-day times that do not reconcile with the stored span, ${date} to ${endDate}. The structured span was kept.`,
-    })) scheduleFlags++
   }
 
   const since = new Date(now.getTime() - 48 * 60 * 60 * 1000)
@@ -395,8 +452,8 @@ export async function runVerificationPass(now = new Date(), changedAfter?: Date 
     })
   })
 
-  console.log('[verification]', { normalized, flagged: flags.length, checks })
-  return { normalized, flagged: flags.length, checks }
+  console.log('[verification]', { normalized, flagged: flags.length + schedule.flagged, checks })
+  return { normalized, flagged: flags.length + schedule.flagged, checks }
 }
 
 /** Page-side note when a listing is close to start and stale. One row per 12 hours. No outbound fetch. */
