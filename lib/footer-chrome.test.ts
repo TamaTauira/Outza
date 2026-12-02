@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { FOOTER_SOCIAL, SITE_SAME_AS, SITE_SOCIAL } from './site-social'
 
-// B13 (R-44, R-12, R-66) pins:
-// - the footer promotes only the three active social channels, while the
-//   full profile list keeps backing the Organization sameAs graph;
+// B13 (R-44, R-12, R-66) pins, with the socials pin updated by the
+// 2026-12-03 owner direction that reversed the B13 subset:
+// - the footer shows every public profile — the full SITE_SOCIAL list,
+//   in site order — and the same list backs the Organization sameAs graph;
 // - the Explore/Company/Legal footer groups stand open at every width and
 //   only Cities keeps its default-closed phone accordion (PR #523);
 // - the footer ends on the tagline sign-off, under the disclaimer;
@@ -17,15 +18,24 @@ import { FOOTER_SOCIAL, SITE_SAME_AS, SITE_SOCIAL } from './site-social'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
-test('the footer social subset is exactly the three active channels, in site order', () => {
+test('the footer shows all seven profiles, in site order', () => {
   assert.deepEqual(
     FOOTER_SOCIAL.map((item) => item.id),
-    ['instagram', 'tiktok', 'threads'],
+    ['instagram', 'tiktok', 'threads', 'youtube', 'x', 'facebook', 'linkedin'],
   )
   assert.deepEqual(
     FOOTER_SOCIAL.map((item) => item.href),
-    ['https://www.instagram.com/vibe.peep', 'https://www.tiktok.com/@vibe.peep', 'https://www.threads.com/@vibe.peep'],
+    [
+      'https://www.instagram.com/vibe.peep',
+      'https://www.tiktok.com/@vibe.peep',
+      'https://www.threads.com/@vibe.peep',
+      'https://www.youtube.com/@vibepeep',
+      'https://x.com/vibepeepau',
+      'https://www.facebook.com/profile.php?id=61596638167228',
+      'https://www.linkedin.com/company/vibepeep',
+    ],
   )
+  assert.deepEqual(FOOTER_SOCIAL, SITE_SOCIAL)
 })
 
 test('the full profile list still backs sameAs', () => {
@@ -33,7 +43,7 @@ test('the full profile list still backs sameAs', () => {
   assert.deepEqual(SITE_SAME_AS, SITE_SOCIAL.map((item) => item.href))
 })
 
-test('the footer renders the subset, not the full list', () => {
+test('the footer renders FOOTER_SOCIAL, not the raw list', () => {
   const footer = read('../components/site-footer.tsx')
   assert.ok(footer.includes('FOOTER_SOCIAL.map'), 'site-footer.tsx must render FOOTER_SOCIAL')
   assert.ok(!footer.includes('SITE_SOCIAL.map'), 'site-footer.tsx must not render the full SITE_SOCIAL list')
