@@ -14,6 +14,8 @@ export interface FeedItem {
   time: string | null
   endTime?: string | null
   isFree: boolean
+  /** Set on community events (kind 'community') from the event's own flag; Local listings carry no such flag and leave it undefined. */
+  isLGBTI?: boolean
   price: string | null
   href: string
   kind: 'local' | 'community'
@@ -187,10 +189,17 @@ export function refineStoredSection(stored: string | null | undefined, title: st
   return stored
 }
 
-export function filterFeed(items: FeedItem[], opts: { section?: string; suburb?: string }): FeedItem[] {
+export function filterFeed(items: FeedItem[], opts: { section?: string; sections?: string[]; suburb?: string; isFree?: boolean; isLGBTI?: boolean }): FeedItem[] {
+  // A multi-pick of types is a union, exactly as the board's category
+  // multi-select behaves: an item survives when its section is any one
+  // of the picked sections. `section` (the single-pick form) is the
+  // one-element case of the same rule.
+  const sections = opts.sections?.length ? opts.sections : opts.section ? [opts.section] : []
   return items.filter((item) => {
-    if (opts.section && item.section !== opts.section) return false
+    if (sections.length && !sections.includes(item.section)) return false
     if (opts.suburb && !suburbMatches(item.suburb, opts.suburb)) return false
+    if (opts.isFree && !item.isFree) return false
+    if (opts.isLGBTI && item.isLGBTI !== true) return false
     return true
   })
 }

@@ -157,7 +157,7 @@ export function WhenMenu({
 }
 
 /** A labelled switch row, the drawer's toggle idiom: label, then the shared switch in its canonical form. */
-function ToggleRow({
+export function ToggleRow({
   label,
   checked,
   onCheckedChange,
@@ -347,6 +347,126 @@ export function AreaMenu({
       </div>
       {rendered}
       {q && !anyVisible ? <p className="mt-2 text-sm text-muted-foreground">No suburbs or areas match your search.</p> : null}
+    </div>
+  )
+}
+
+const LOCAL_DATE_PRESETS: { key: 'weekend' | 'week' | 'month'; label: string; when: string }[] = [
+  { key: 'weekend', label: 'This Weekend', when: 'weekend' },
+  { key: 'week', label: 'This Week', when: '7' },
+  { key: 'month', label: 'This Month', when: '30' },
+]
+
+/**
+ * The Local board's filter panel: the same panel shell, group labels,
+ * chips and switch rows as the board's FilterMenuPanel, configured for
+ * Local's own facets — its types in place of the board's categories
+ * (the same multi-select union), its listings' suburbs in place of the
+ * board's area catalogue, and its When presets (weekend / 7 days /
+ * 30 days) with the same From–To date range. The time-of-day choices
+ * are not repeated here: Local's When bar above the panel already
+ * carries Day and Night. Local types carry no per-item styles, so
+ * there is no styles well.
+ */
+export function LocalFilterMenuPanel({
+  types,
+  pickedTypes,
+  onToggleType,
+  suburb,
+  suburbs,
+  onSuburb,
+  isFree,
+  isLGBTI,
+  onToggle,
+  when,
+  onPreset,
+  dateFrom,
+  dateTo,
+  onRange,
+}: {
+  types: { key: string; label: string }[]
+  pickedTypes: string[]
+  onToggleType: (key: string) => void
+  suburb: string
+  suburbs: string[]
+  onSuburb: (value: string) => void
+  isFree: boolean
+  isLGBTI: boolean
+  onToggle: (key: 'isFree' | 'isLGBTI', value: boolean) => void
+  /** Local's When value: 'weekend' | '7' | '30' | a bar pick ('today' | 'tonight' | an ISO date). */
+  when: string
+  onPreset: (key: 'weekend' | 'week' | 'month') => void
+  dateFrom: string
+  dateTo: string
+  onRange: (from: string, to: string) => void
+}) {
+  const rangeActive = !!(dateFrom && dateTo)
+  return (
+    <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
+      <div>
+        <MenuGroupLabel>When</MenuGroupLabel>
+        <div className="flex flex-wrap gap-1.5">
+          {LOCAL_DATE_PRESETS.map((p) => (
+            <MenuChip key={p.key} tone="panel" active={!rangeActive && when === p.when} onClick={() => onPreset(p.key)}>
+              {p.label}
+            </MenuChip>
+          ))}
+        </div>
+        <div className="mt-3.5 border-t border-border" />
+        <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Date range</p>
+        <div className="mt-3 grid grid-cols-2 gap-2.5">
+          {(
+            [
+              ['dateFrom', 'From'],
+              ['dateTo', 'To'],
+            ] as const
+          ).map(([field, label]) => (
+            <label key={field} className="block min-w-0">
+              <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
+              <input
+                type="date"
+                value={field === 'dateFrom' ? dateFrom : dateTo}
+                onChange={(e) => onRange(field === 'dateFrom' ? e.target.value : dateFrom, field === 'dateTo' ? e.target.value : dateTo)}
+                className="vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 text-xs text-foreground sm:px-2.5"
+              />
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="mt-5 flex flex-wrap gap-x-6 gap-y-3">
+        <ToggleRow label="Free only" checked={isFree} onCheckedChange={(v) => onToggle('isFree', v)} />
+        <ToggleRow label="LGBTIQ+ events" checked={isLGBTI} onCheckedChange={(v) => onToggle('isLGBTI', v)} />
+      </div>
+      <div className="mt-5">
+        <MenuGroupLabel>Type</MenuGroupLabel>
+        <div className="flex flex-wrap gap-1.5">
+          {types.map((t) => (
+            <MenuChip key={t.key} tone="panel" active={pickedTypes.includes(t.key)} onClick={() => onToggleType(t.key)}>
+              {t.label}
+            </MenuChip>
+          ))}
+        </div>
+      </div>
+      {suburbs.length > 0 || suburb ? (
+        <div className="mt-5">
+          <MenuGroupLabel>Area</MenuGroupLabel>
+          <div className="flex flex-wrap gap-1.5">
+            <MenuChip tone="panel" active={!suburb} onClick={() => onSuburb('')}>
+              All Areas
+            </MenuChip>
+            {suburb && !suburbs.includes(suburb) ? (
+              <MenuChip tone="panel" active onClick={() => onSuburb('')}>
+                {suburb}
+              </MenuChip>
+            ) : null}
+            {suburbs.map((s) => (
+              <MenuChip key={s} tone="panel" active={suburb === s} onClick={() => onSuburb(suburb === s ? '' : s)}>
+                {s}
+              </MenuChip>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

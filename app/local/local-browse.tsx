@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Bell, CalendarDays, Check, Heart, LayoutGrid, LayoutList, MapPin, Plus, X } from 'lucide-react'
+import { Bell, CalendarDays, Check, ChevronDown, ChevronUp, Heart, LayoutGrid, LayoutList, MapPin, Plus, X } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
-import { FilterBar, filterChipClass } from '@/components/filter-bar'
+import { FilterBar, SegmentBar, filterChipClass, filterSegmentClass } from '@/components/filter-bar'
+import { LocalFilterMenuPanel } from '@/components/filter-menu'
 import { ViewToggle } from '@/components/view-toggle'
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell'
 import { lineupView } from '@/lib/lineup-view'
@@ -125,7 +126,8 @@ function MascotFrame({ tile, className }: { tile: LocalTile | null; className?: 
 }
 
 export function LocalBrowse({
-  city, setCity, query, setQuery, applyQuery, appliedQuery, suburb, setSuburb, category, setCategory, when, setWhen,
+  city, setCity, query, setQuery, applyQuery, appliedQuery, suburb, setSuburb, suburbs, categories, setCategories, when, setWhen,
+  isFree, isLGBTI, onToggleFilter, onResetFilters, dateFrom, dateTo, onRange, onPreset,
   items, error, onRetry, days, today, hotKey, setHotKey,
   closed, setClosed, more, setMore, isSaved, save, onList, onMine, onHow, nowMinutes, updatedAt,
 }: {
@@ -137,10 +139,20 @@ export function LocalBrowse({
   appliedQuery: string
   suburb: string
   setSuburb: (suburb: string) => void
-  category: string
-  setCategory: (category: string) => void
+  /** The suburbs this window's listings actually sit in — the Area facet's choices. */
+  suburbs: string[]
+  categories: string[]
+  setCategories: (keys: string[]) => void
   when: string
   setWhen: (when: string) => void
+  isFree: boolean
+  isLGBTI: boolean
+  onToggleFilter: (key: 'isFree' | 'isLGBTI', value: boolean) => void
+  onResetFilters: () => void
+  dateFrom: string
+  dateTo: string
+  onRange: (from: string, to: string) => void
+  onPreset: (key: 'weekend' | 'week' | 'month') => void
   items: LocalItem[] | null
   error: string | null
   onRetry?: () => void
@@ -178,13 +190,20 @@ export function LocalBrowse({
     try { sessionStorage.setItem('vp-results-view', next) } catch {}
   }
   const [calOpen, setCalOpen] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
   const pickedDate = /^\d{4}-\d{2}-\d{2}$/.test(when)
-  const whenLabel = when === 'today' ? 'today' : when === 'tonight' ? 'tonight' : when === 'weekend' ? 'this weekend' : pickedDate ? new Date(`${when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'soon'
+  const rangeActive = !!(dateFrom && dateTo)
+  const shortDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+  const whenLabel = rangeActive ? `${shortDay(dateFrom)} – ${shortDay(dateTo)}` : when === 'today' ? 'today' : when === 'tonight' ? 'tonight' : when === 'weekend' ? 'this weekend' : when === '7' ? 'this week' : when === '30' ? 'this month' : pickedDate ? new Date(`${when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'soon'
   const searching = appliedQuery.trim()
   const freshLine = `${updatedAt ? `Updated ${new Date(updatedAt).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${boardDisplayName(city)}`
-  const filtered = category || suburb || query.trim() || searching || when !== 'weekend'
   const clearQuery = () => { setQuery(''); applyQuery('') }
-  const reset = () => { setCategory(''); clearQuery(); setSuburb(''); setWhen('weekend') }
+  // The Filters badge counts facet groups the board's way: types, area,
+  // the two toggles, and any When activity beyond the resting weekend —
+  // a preset, a picked date, Day/Night, or an explicit range.
+  const activeFilterCount = [categories.length ? 'types' : '', suburb, isFree, isLGBTI, rangeActive || when !== 'weekend' ? 'when' : ''].filter(Boolean).length
+  const pickedLabels = categories.map((key) => localTileFor(key)?.label ?? key)
+  const typesLabel = pickedLabels.length === 1 ? pickedLabels[0] : pickedLabels.length === 2 ? `${pickedLabels[0]} or ${pickedLabels[1]}` : 'the picked types'
   const featured = useMemo(() => {
     const pool = items ?? []
     const picks: LocalItem[] = []
@@ -221,7 +240,7 @@ export function LocalBrowse({
   const [fresh, setFresh] = useState<LocalItem[]>([])
   const baselineRef = useRef<Record<string, string[]> | null>(null)
   useEffect(() => { setFollows(readSuburbFollows()) }, [])
-  const nearYouEligible = when === 'weekend' && !category && !suburb && !searching
+  const nearYouEligible = when === 'weekend' && !rangeActive && !categories.length && !suburb && !searching && !isFree && !isLGBTI
   useEffect(() => {
     if (!items || !nearYouEligible) return
     if (baselineRef.current === null) baselineRef.current = readSuburbSeen()
@@ -272,7 +291,10 @@ export function LocalBrowse({
     return out
   }, [items])
 
-  const pick = (key: string) => setCategory(category === key ? '' : key)
+  // Type picks are a multi-select union, the board's category semantics:
+  // picking a second type adds its listings to the first's instead of
+  // replacing them, and picking a picked type again takes it back out.
+  const pick = (key: string) => setCategories(categories.includes(key) ? categories.filter((k) => k !== key) : [...categories, key])
   const openListing = (href: string) => router.push(href || '/local', { scroll: false })
   return (
     <div className="min-w-0">
@@ -300,7 +322,7 @@ export function LocalBrowse({
         <div className="relative mt-4">
           <div className="flex snap-x snap-mandatory gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:none] min-[1100px]:grid min-[1100px]:snap-none min-[1100px]:grid-cols-6 min-[1100px]:overflow-visible [&::-webkit-scrollbar]:hidden">
             {LOCAL_TILES.map((tile) => (
-              <CategoryButton key={tile.key} tile={tile} on={category === tile.key} onPick={() => pick(tile.key)} />
+              <CategoryButton key={tile.key} tile={tile} on={categories.includes(tile.key)} onPick={() => pick(tile.key)} />
             ))}
           </div>
         </div>
@@ -319,10 +341,10 @@ export function LocalBrowse({
         {items && !items.length && !error && searching && <SearchEmpty query={searching} city={city} onClear={clearQuery} onList={onList} />}
         {items && !items.length && !error && !searching && (
           <div className="mt-4 rounded-2xl border border-border bg-card p-6">
-            <p className="font-display text-lg font-bold">Nothing listed{category ? ` under ${localTileFor(category)?.label ?? 'that'}` : ''} for {city} {whenLabel} yet.</p>
+            <p className="font-display text-lg font-bold">Nothing listed{categories.length ? ` under ${typesLabel}` : ''} for {city} {whenLabel} yet.</p>
             <p className="mt-1 text-sm text-muted-foreground">Try a wider window, or be the neighbour who puts the first thing on the noticeboard.</p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" onClick={() => { setCategory(''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
+              <button type="button" onClick={() => { setCategories([]); onRange('', ''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
               <button type="button" onClick={onList} className="h-11 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Add yours</button>
             </div>
           </div>
@@ -389,22 +411,27 @@ export function LocalBrowse({
       <section id="local-board" className="mt-section scroll-mt-24" aria-labelledby="local-results">
         <BrowsePanel clip className="vp-local-panel">
           <BrowseHeader title="Your weekend, laid out." freshLine={freshLine} headingId="local-results" headingTabIndex={-1} headingClassName="outline-none">
-            <div className="flex items-center gap-2">
-              {filtered && <button type="button" onClick={reset} className="h-11 shrink-0 rounded-full px-3 text-sm font-semibold text-primary">Reset</button>}
-              <ViewToggle
-                compact
-                value={mode}
-                onChange={setMode}
-                label="Local board view"
-                options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]}
-              />
-            </div>
+            {/* The toggle is the header's direct child, exactly as on
+                Discover: in the stacked phone header it stretches the
+                full content width, and on wider screens it sits at the
+                right at its natural width. (It used to sit inside a
+                wrapper beside a Reset button, which left the track
+                stranded at content width with dead space at its right;
+                the reset lives in the filter rail's SegmentBar now, as
+                on Discover.) */}
+            <ViewToggle
+              compact
+              value={mode}
+              onChange={setMode}
+              label="Local board view"
+              options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]}
+            />
           </BrowseHeader>
           <FilterBar
             dates={[
-              { key: 'today', label: 'Day', pressed: when === 'today', onClick: () => setWhen('today') },
-              { key: 'tonight', label: 'Night', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
-              { key: 'weekend', label: 'Weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
+              { key: 'today', label: 'Day', pressed: !rangeActive && when === 'today', onClick: () => { onRange('', ''); setWhen('today') } },
+              { key: 'tonight', label: 'Night', pressed: !rangeActive && when === 'tonight', onClick: () => { onRange('', ''); setWhen('tonight') } },
+              { key: 'weekend', label: 'Weekend', pressed: !rangeActive && when === 'weekend', onClick: () => { onRange('', ''); setWhen('weekend') } },
             ]}
             picker={(
               <Popover modal open={calOpen} onOpenChange={setCalOpen}>
@@ -421,6 +448,7 @@ export function LocalBrowse({
                     onSelect={(d) => {
                       if (!d) return
                       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                      onRange('', '')
                       setWhen(iso)
                       setCalOpen(false)
                     }}
@@ -436,13 +464,27 @@ export function LocalBrowse({
             searchPlaceholder="Search events or venues"
             searchLabel="Search local listings"
           >
-            <CategoryChip active={!category} onClick={() => setCategory('')} label="All" Icon={LayoutGrid} />
+            <SegmentBar label="Filters">
+              <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={filterSegmentClass(false)}>
+                Filters
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
+                    {activeFilterCount}
+                  </span>
+                )}
+                {panelOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
+              </button>
+              <button type="button" onClick={onResetFilters} className={filterSegmentClass(false)}>
+                Reset Filters
+              </button>
+            </SegmentBar>
+            <CategoryChip active={!categories.length} onClick={() => setCategories([])} label="All" Icon={LayoutGrid} />
             {LOCAL_TILES.map((tile) => {
               const tileCategory = sectionByKey(tile.key)?.boardCategory ?? 'Community'
               return (
                 <CategoryChip
                   key={tile.key}
-                  active={category === tile.key}
+                  active={categories.includes(tile.key)}
                   onClick={() => pick(tile.key)}
                   label={tile.label}
                   Icon={categoryIcon(tileCategory)}
@@ -451,9 +493,49 @@ export function LocalBrowse({
               )
             })}
           </FilterBar>
+          {panelOpen ? (
+            <div className="mx-3 mt-3 hidden sm:mx-4 md:block">
+              <LocalFilterMenuPanel
+                types={LOCAL_TILES}
+                pickedTypes={categories}
+                onToggleType={pick}
+                suburb={suburb}
+                suburbs={suburbs}
+                onSuburb={setSuburb}
+                isFree={isFree}
+                isLGBTI={isLGBTI}
+                onToggle={onToggleFilter}
+                when={when}
+                onPreset={onPreset}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onRange={onRange}
+              />
+            </div>
+          ) : null}
+          {panelOpen ? (
+            <div className="px-3 pt-2.5 md:hidden">
+              <LocalFilterMenuPanel
+                types={LOCAL_TILES}
+                pickedTypes={categories}
+                onToggleType={pick}
+                suburb={suburb}
+                suburbs={suburbs}
+                onSuburb={setSuburb}
+                isFree={isFree}
+                isLGBTI={isLGBTI}
+                onToggle={onToggleFilter}
+                when={when}
+                onPreset={onPreset}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onRange={onRange}
+              />
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 text-sm text-muted-foreground sm:px-5" aria-live="polite">
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-free" />
-            <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
+            <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{pickedLabels.length ? ` · ${pickedLabels.join(', ')}` : ''}{searching ? ` · “${searching}”` : ''}</p>
             {suburb && (
               <button type="button" onClick={() => toggleSuburb(suburb)} aria-pressed={isFollowed(follows, city, suburb)} className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-primary hover:bg-primary/10">
                 {isFollowed(follows, city, suburb) ? <Check className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
@@ -484,10 +566,10 @@ export function LocalBrowse({
           {mode !== 'map' && items && !items.length && !error && searching && <SearchEmpty query={searching} city={city} onClear={clearQuery} onList={onList} centered flat />}
           {mode !== 'map' && items && !items.length && !error && !searching && (
             <div className="p-6">
-              <p className="font-display text-h3">Nothing listed{category ? ` under ${localTileFor(category)?.label ?? 'that'}` : ''} for {city} {whenLabel} yet.</p>
+              <p className="font-display text-h3">Nothing listed{categories.length ? ` under ${typesLabel}` : ''} for {city} {whenLabel} yet.</p>
               <p className="mt-1 text-sm text-muted-foreground">Try a wider window, or be the neighbour who puts the first thing on the noticeboard.</p>
               <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={() => { setCategory(''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
+                <button type="button" onClick={() => { setCategories([]); onRange('', ''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
                 <button type="button" onClick={onList} className="h-11 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Add yours</button>
               </div>
             </div>
@@ -497,7 +579,7 @@ export function LocalBrowse({
               <p className="font-display text-lg font-bold">The noticeboard’s quiet for {city} {whenLabel}.</p>
               <p className="mt-1 text-sm text-muted-foreground">Clear a filter, open Peep, or list the thing you already know about.</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={() => { setCategory(''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Next 30 days</button>
+                <button type="button" onClick={() => { setCategories([]); onRange('', ''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Next 30 days</button>
                 <Link href={`/${citySlug(city)}`} className="inline-flex h-11 items-center rounded-full bg-muted px-4 text-sm font-semibold">Back to what’s on</Link>
               </div>
             </div>
