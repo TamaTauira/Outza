@@ -44,7 +44,13 @@ const crowdOrder = [
 function listable(validCity: string, exclude: string[]) {
   return {
     duplicateOfId: null,
-    status: { notIn: ['CANCELLED', 'POSTPONED', 'SOLD_OUT'] },
+    // Board parity (boardWhere): only CANCELLED copies are excluded at
+    // load time. POSTPONED and SOLD_OUT copies must arrive so they can
+    // price against a showing in buildFeaturedRail, exactly as they do
+    // in the board collapse — the rail's own selection still drops them
+    // as cards (chooseOccurrence / featuredIneligible, via
+    // occurrenceOver / BLOCKED_STATUS), so none can be displayed.
+    status: { not: 'CANCELLED' },
     ...(exclude.length ? { id: { notIn: exclude } } : {}),
     ...(validCity ? { city: validCity } : {}),
   }
@@ -100,7 +106,7 @@ async function queryFeatured(validCity: string, day: string) {
           date: { gte: today },
           duplicateOfId: null,
           deletedAt: null,
-          status: { notIn: ['CANCELLED', 'POSTPONED', 'SOLD_OUT'] },
+          status: { not: 'CANCELLED' },
           ...(validCity ? { city: validCity } : {}),
         },
       },
