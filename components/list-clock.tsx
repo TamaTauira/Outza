@@ -6,7 +6,7 @@ export function listClockLabel(when: BoardRange): string {
   const end = when.endLine?.replace(/^–\s*/, '').trim() ?? ''
   const start = `${when.hm} ${when.ampm}`.trim()
   if (!end) return start
-  const note = when.endNote === '+1' ? ', next day' : when.endNote ? `, ${when.endNote}` : ''
+  const note = when.endNote === '+1' ? ', next day' : ''
   return `${start} to ${end}${note}`
 }
 
