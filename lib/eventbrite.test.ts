@@ -153,6 +153,40 @@ test('the walk splits a failed window before abandoning anything, and logs every
   assert.match(pBlock, /walk\.resume\.parked === true/)
 })
 
+test('every gated split fetch leaves exactly one log line, and a null fetch warns', () => {
+  // The split fetch used to be silent in two of its three failure
+  // modes: a bot-protection body extracts to no description, and a
+  // spent source budget makes fetchHtml return without fetching —
+  // neither left a trace, so a split that never engaged could not be
+  // diagnosed from the log. The gate block now reports each gated
+  // event exactly once, sizes only, and warns when the fetch came
+  // back null.
+  const gate = eventbriteSource.indexOf('if (spans.length === 1 && eventbriteSpanMaySplit(e)) {')
+  assert.ok(gate >= 0)
+  const block = eventbriteSource.slice(gate, gate + 2400)
+  // The line is built after the fetch and the split retry, so spans
+  // is the count the save below will use.
+  assert.ok(block.indexOf('await fetchHtml(page)') < block.indexOf('const splitLine'), 'the log line must follow the fetch it reports')
+  assert.ok(block.indexOf('eventbriteSessionSpans({ ...e, full_description: full })') < block.indexOf('const splitLine'), 'the log line must follow the split retry it reports')
+  assert.match(block, /`\[eventbrite\] split fetch \$\{eventbriteExternalId\(e\)\}: fetch=\$\{fetchState\} html=\$\{html \? Buffer\.byteLength\(html, 'utf8'\) : 'null'\} desc=\$\{full\?\.length \?\? 0\} spans=\$\{spans\.length\}`/)
+  // One emission site for the success case, one for the null case:
+  // exactly one line per gated event, at warn level when html is null.
+  // The counts are file-wide, so a second emission site added anywhere
+  // fails here rather than double-logging in production.
+  assert.match(block, /if \(html\) console\.log\(splitLine\)\s+else console\.warn\(splitLine\)/)
+  assert.equal((eventbriteSource.match(/console\.log\(splitLine\)/g) ?? []).length, 1)
+  assert.equal((eventbriteSource.match(/console\.warn\(splitLine\)/g) ?? []).length, 1)
+  // The budget cause is classified from the budget state itself, not
+  // guessed from the null: sourceOverBudget is read before the fetch
+  // (a capture taken after it could never see the pre-fetch state)
+  // and again after a null return (the 429 retry loop can spend the
+  // last of the budget mid-fetch).
+  assert.match(block, /const budgetGone = sourceOverBudget\(\)/)
+  assert.ok(block.indexOf('const budgetGone = sourceOverBudget()') < block.indexOf('await fetchHtml(page)'), 'the pre-fetch budget capture must precede the fetch')
+  assert.match(block, /budgetGone \|\| sourceOverBudget\(\)/)
+  assert.match(eventbriteSource, /import \{[^}]*\bsourceOverBudget\b[^}]*\} from '@\/lib\/source-budget'/)
+})
+
 test('eventbrite events carry their source id as externalId', () => {
   assert.equal(eventbriteExternalId({ id: 123456789 }), '123456789')
   assert.equal(eventbriteExternalId({ id: '98765' }), '98765')
