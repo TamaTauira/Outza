@@ -70,6 +70,10 @@ export async function PATCH(req: Request) {
     if (upgradeError) return NextResponse.json({ error: upgradeError }, { status: 400 })
     data.role = 'PROMOTER'
     data.orgName = String(b.orgName).trim().slice(0, 120)
+    // Promoter accounts have no Email card, so a consumer-era reminder
+    // opt-in must not follow the account across the upgrade — there
+    // would be no visible off switch for the day-before nudges.
+    data.reminderOptIn = false
     upgraded = true
   }
   if ('birthYear' in b) {
@@ -86,6 +90,17 @@ export async function PATCH(req: Request) {
   }
   if ('vibeProfile' in b) data.vibeProfile = cleanVibe(b.vibeProfile) ?? Prisma.DbNull
   const user = await prisma.user.update({ where: { id: me.id }, data, select: SELECT })
+  // D4: switching the day-before nudge off leaves a durable marker, so
+  // the first-save arm (app/api/me/saved) can never silently re-arm a
+  // deliberate opt-out — even after the person unsaves everything.
+  if (b.reminderOptIn === false) {
+    await prisma.watchNotice.createMany({
+      data: [{ userId: me.id, kind: 'REMINDER-ARM', eventId: 'account' }],
+      skipDuplicates: true,
+    }).catch((err) => {
+      console.error('[account] reminder opt-out marker', err instanceof Error ? err.message : err)
+    })
+  }
   if (upgraded) {
     await recordAcceptance(me.id, [promoterAcceptance()], 'upgrade').catch((err) => {
       console.error('[legal] could not record promoter upgrade', err instanceof Error ? err.message : err)

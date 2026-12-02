@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { digestConfirmParams, verifyDigestConfirm } from './digest-capture'
+
+// B3 (email capture & the return engine) pins. The audits found zero email
+// capture anywhere and every member retention channel defaulting OFF and
+// buried. D4 settled the posture: the weekly digest is a pre-ticked opt-in
+// at sign-up, and the day-before nudge arms with the first save.
+
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+test('a confirmation link verifies for the address and city it was minted for', () => {
+  const now = new Date('2026-12-02T00:00:00Z')
+  const p = digestConfirmParams('person@example.com', 'Melbourne', now)
+  assert.deepEqual(verifyDigestConfirm(p, now), { email: 'person@example.com', city: 'Melbourne' })
+})
+
+test('a tampered or expired confirmation link does not verify', () => {
+  const now = new Date('2026-12-02T00:00:00Z')
+  const p = digestConfirmParams('person@example.com', 'Melbourne', now)
+  assert.equal(verifyDigestConfirm({ ...p, c: 'Sydney' }, now), null, 'city is inside the signature')
+  assert.equal(verifyDigestConfirm({ ...p, e: 'other@example.com' }, now), null, 'address is inside the signature')
+  assert.equal(verifyDigestConfirm({ ...p, k: 'x'.repeat(p.k.length) }, now), null, 'a forged signature fails')
+  const eightDaysOn = new Date(now.getTime() + 8 * 86400e3)
+  assert.equal(verifyDigestConfirm(p, eightDaysOn), null, 'links expire after 7 days')
+  assert.equal(verifyDigestConfirm({}, now), null, 'missing fields fail closed')
+})
+
+test('the capture block sits on Home, Local, the footer and the 404', () => {
+  assert.ok(read('../components/home-client.tsx').includes('<DigestCapture city={city}'), 'home carries the capture after the Spotlight rail')
+  assert.ok(read('../app/local/local-client.tsx').includes('<DigestCapture city={city}'), 'Local carries the capture in its browse flow')
+  assert.ok(read('../components/site-footer.tsx').includes('<DigestCapture'), 'the footer carries the capture')
+  assert.ok(read('../app/not-found.tsx').includes('<DigestCapture'), 'the 404 carries the capture')
+  const block = read('../components/digest-capture.tsx')
+  assert.ok(block.includes('every Thursday. Free.'), 'the capture sells the Thursday digest')
+  assert.ok(block.includes("status !== 'unauthenticated'"), 'the capture is for signed-out visitors; members use account settings')
+})
+
+test('D4 at sign-up: the digest box is pre-ticked and the API honours its state', () => {
+  const page = read('../app/signup/page.tsx')
+  assert.ok(page.includes('useState(true)'), 'the digest box starts ticked')
+  assert.ok(page.includes('Email me the weekly digest'), 'the offer is stated on the form')
+  assert.ok(page.includes('digestOptIn'), 'the form sends the box state')
+  const route = read('../app/api/signup/route.ts')
+  assert.ok(route.includes("role === 'CONSUMER' && body.digestOptIn === true"), 'only a presented, ticked box enrols an event-goer')
+  const auth = read('../auth.ts')
+  assert.ok(auth.includes('emailOptIn: true'), 'a fresh Google sign-up gets the same pre-ticked default')
+  assert.ok(auth.includes("vp-auth-digest"), 'the Google path reads the box state from its cookie')
+  assert.ok(auth.includes("digestChoice === '1'"), 'only a presented, ticked box enrols a Google sign-up')
+  assert.ok(auth.includes('!fresh.password'), 'a credentials account that links Google keeps its own answer')
+  const button = read('../components/google-button.tsx')
+  assert.ok(button.includes('vp-auth-digest'), 'the form’s Google button carries the box state')
+})
+
+test('enrolment paths respect role and QA: confirm and the first-save arm are event-goer only', () => {
+  const confirm = read('../app/api/digest/confirm/route.ts')
+  assert.ok(confirm.includes("user.role !== 'CONSUMER'"), 'a promoter account is not digest-enrolled at confirm')
+  assert.ok(confirm.includes('isQaAccountEmail'), 'QA addresses are never enrolled at confirm')
+  assert.ok(confirm.includes('preferredCities = [confirmed.city'), 'the confirmed city leads the digest’s cities')
+  const saved = read('../app/api/me/saved/route.ts')
+  assert.ok(saved.includes("prefs.role === 'CONSUMER'"), 'the reminder arm is event-goers only')
+  assert.ok(saved.includes('isQaAccountEmail(me.email)'), 'the reminder arm never enrols a QA account')
+  const watch = read('../lib/watch-mail.ts')
+  assert.ok(watch.includes('if (isQaAccountEmail(user.email)) { skipped++; continue }'), 'the reminder sender itself refuses QA addresses')
+})
+
+test('confirmation completes on a deliberate tap, never on page load', () => {
+  const page = read('../app/digest/confirm/page.tsx')
+  assert.ok(page.includes('onClick={confirm}'), 'the confirm page enrols from its button')
+  assert.ok(page.includes('Nothing enrols on page load'), 'the deliberate-tap rule is stated where it is enforced')
+  assert.ok(!page.includes('useEffect'), 'no effect may fire the enrolment')
+})
+
+test('D4 at first save: the day-before nudge arms, guarded against re-arming an opt-out', () => {
+  const route = read('../app/api/me/saved/route.ts')
+  assert.ok(route.includes('priorSaves === 0'), 'arming is judged on the first save only')
+  assert.ok(route.includes('reminderOptIn: true'), 'the first save arms the nudge')
+  assert.ok(route.includes("'REMINDER-ARM'"), 'the arm leaves a durable marker and honours one')
+  const me = read('../app/api/me/route.ts')
+  assert.ok(me.includes("b.reminderOptIn === false"), 'switching the nudge off in the account writes the marker')
+  assert.ok(me.includes("'REMINDER-ARM'"), 'the opt-out marker is the one the arm checks')
+  assert.ok(me.includes('data.reminderOptIn = false'), 'upgrading to promoter clears a consumer-era reminder opt-in')
+})
+
+test('the account Email card speaks plainly and drops the buried double-gate copy', () => {
+  const page = read('../app/account/account-client.tsx')
+  assert.ok(!page.includes('Nothing is sent until you tick a box'), 'the old buried-posture lede must not return')
+  assert.ok(!page.includes('Off until you tick it'), 'the false double-gate claim must not return')
+  assert.ok(page.includes('switches on when you save your first event'), 'the card states the D4 arming behaviour')
+  assert.ok(page.includes('Weekly lands on Thursdays'), 'the card states the Thursday cadence')
+})
+
+test('the digest runner sends the weekly digest on Thursdays', () => {
+  const runner = read('./digest.ts')
+  assert.ok(runner.includes('digestDue('), 'due-ness comes from the schedule module')
+  assert.ok(!runner.includes('INTERVAL_MS'), 'the sign-up-anniversary cadence must not return')
+})

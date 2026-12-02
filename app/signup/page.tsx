@@ -21,13 +21,21 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
   const params = useSearchParams()
   const [name, setName] = useState('')
   const [orgName, setOrgName] = useState('')
-  const [email, setEmail] = useState('')
+  // Arriving from a digest confirmation link, the address (and the city
+  // the person asked for) come with the link — the digest box below is
+  // the same pre-ticked offer either way (D4).
+  const [email, setEmail] = useState(() => params.get('email') ?? '')
   const [password, setPassword] = useState('')
   const [homeCity, setHomeCity] = useState('Sydney')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
   const [agreePromoterTerms, setAgreePromoterTerms] = useState(false)
+  const [digestOptIn, setDigestOptIn] = useState(true)
+  const digestCity = (() => {
+    const c = params.get('city')
+    return c && CITIES.some((x) => x.name === c) ? c : null
+  })()
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -38,7 +46,7 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
     try {
       const r = await fetch('/api/signup', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, email, password, role, orgName, agreePromoterTerms: role === 'PROMOTER' ? agreePromoterTerms : undefined, ...(role === 'PROMOTER' ? { homeCity } : {}) }),
+        body: JSON.stringify({ name, email, password, role, orgName, agreePromoterTerms: role === 'PROMOTER' ? agreePromoterTerms : undefined, ...(role === 'PROMOTER' ? { homeCity } : { digestOptIn, ...(digestCity ? { homeCity: digestCity } : {}) }) }),
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) { setError(data.error || 'Couldn’t create that account. Please give it another go.'); return }
@@ -72,7 +80,7 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
         agreePromoterTerms
           ? <GoogleButton redirectTo="/promoter" intent="PROMOTER" label="Sign up with Google" />
           : <p className="text-xs text-muted-foreground">Tick the Promoter Terms above before signing up with Google.</p>
-      ) : <GoogleButton redirectTo="/account" label="Sign up with Google" />}
+      ) : <GoogleButton redirectTo="/account" label="Sign up with Google" digestOptIn={digestOptIn} />}
       <div className="space-y-1.5">
         <Label htmlFor="name">Your name</Label>
         <Input id="name" name="name" required value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
@@ -100,6 +108,12 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
             {CITIES.map((c) => <option key={c.name} value={c.name}>{boardDisplayName(c.name)}</option>)}
           </select>
         </div>
+      )}
+      {role === 'CONSUMER' && (
+        <label className="flex items-start gap-3 text-sm cursor-pointer">
+          <input type="checkbox" checked={digestOptIn} onChange={(e) => setDigestOptIn(e.target.checked)} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />
+          <span>Email me the weekly digest — the weekend’s best gigs, markets and free things, every Thursday. Free.</span>
+        </label>
       )}
       {notice && <p className="text-sm text-foreground" role="status">{notice}</p>}
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}

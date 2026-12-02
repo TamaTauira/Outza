@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { consumerAcceptance, promoterAcceptance } from '@/lib/legal-docs'
 import { recordAcceptance } from '@/lib/terms-accept'
+import { isQaAccountEmail } from '@/lib/qa-account'
 
 /** How often a live session re-checks its user row (revocation, role, name). */
 const SESSION_REVALIDATE_MS = 60_000
@@ -61,7 +62,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         })
       }
       if (account?.provider === 'google' && user.id) {
-        const fresh = await prisma.user.findUnique({ where: { id: user.id }, select: { createdAt: true } }).catch(() => null)
+        const fresh = await prisma.user.findUnique({ where: { id: user.id }, select: { createdAt: true, password: true } }).catch(() => null)
         if (fresh && Date.now() - fresh.createdAt.getTime() < 120_000) {
           const intent = (await cookies()).get('vp-auth-role')?.value
           const promoter = intent === 'PROMOTER'
@@ -74,6 +75,22 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           await recordAcceptance(user.id, needs, 'signup').catch((err) => {
             console.error('[legal] could not record Google signup acceptance', err instanceof Error ? err.message : err)
           })
+          // D4: the weekly digest is a pre-ticked opt-in at sign-up. For
+          // Google, enrolment requires the offer to have been presented:
+          // the sign-up form's Google button stamps the box's state into
+          // the vp-auth-digest cookie, and only an explicit '1' enrols —
+          // unticking is honoured, and a Google arrival at the login
+          // door (no box was ever shown) is not enrolled. The account
+          // must also be Google-created: a password on the row means a
+          // credentials account that merely linked Google, whose own
+          // sign-up answer stands. Promoters keep their own report
+          // opt-ins; QA addresses are never enrolled.
+          const digestChoice = (await cookies()).get('vp-auth-digest')?.value
+          if (!promoter && digestChoice === '1' && !fresh.password && user.email && !isQaAccountEmail(user.email)) {
+            await prisma.user.update({ where: { id: user.id }, data: { emailOptIn: true } }).catch((err) => {
+              console.error('[auth] digest opt-in', err instanceof Error ? err.message : err)
+            })
+          }
           if (user.email) {
             const { sendWelcome } = await import('@/lib/customer-mail')
             await sendWelcome(user.email, user.name).catch((err) => console.error('[account] welcome mail', err instanceof Error ? err.message : err))

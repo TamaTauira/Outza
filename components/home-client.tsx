@@ -29,6 +29,7 @@ import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
 import { HeroCard, cityHeroSrc } from '@/components/hero-card';
 import { FeaturedTurnstile } from '@/components/featured-turnstile';
+import { DigestCapture } from '@/components/digest-capture';
 import { COPY } from '@/lib/copy';
 import { displayTitle } from '@/lib/display-public';
 import { onSoftNavigate, useBackState } from '@/lib/scroll-memory';
@@ -557,6 +558,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             run, so none of them can fetch or paint the Sydney seed's events
             under another city's heading in the meantime (E2E-13 fix-up). */}
         {view === 'board' && cityResolved && <FeaturedTurnstile city={city} />}
+        {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'board' && cityResolved && (
           <HomeRails
             city={city}
