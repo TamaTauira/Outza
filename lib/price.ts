@@ -416,6 +416,31 @@ export function resolveShowingPriceFields(rows: StoredPriceFields[]): StoredPric
     const b = statementFullness(best)
     if (a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2])))) best = statement
   }
+  if (best.kind === 'verbatim') {
+    // Verbatim statements all tie on fullness, so the winner used to be
+    // whichever row the caller happened to load first — and the board
+    // and the event page load their rows in different orders, so one
+    // label rendered with different spacing or capitalisation per
+    // surface ("Gold coin donation" here, "  gold   coin donation "
+    // there). Stamp one canonical form instead: trimmed and
+    // whitespace-collapsed like the comparison normalisation, with the
+    // capitalisation of the lexicographically smallest variant — a
+    // choice that never depends on row order.
+    let canonical: string | null = null
+    for (const statement of statements) {
+      if (statement.kind !== 'verbatim') continue
+      const variant = (statement.row.price ?? '').trim().replace(/\s+/g, ' ')
+      if (variant && (canonical === null || variant < canonical)) canonical = variant
+    }
+    if (canonical !== null) {
+      return {
+        isFree: false,
+        price: canonical,
+        priceMin: best.row.priceMin ?? null,
+        priceMax: best.row.priceMax ?? null,
+      }
+    }
+  }
   return {
     isFree: best.row.isFree === true,
     price: best.row.price ?? null,
