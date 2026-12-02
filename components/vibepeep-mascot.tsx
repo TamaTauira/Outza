@@ -303,17 +303,21 @@ export function VibePeepMascot({
                   <span className="vp-lid vp-lid-r" aria-hidden="true" />
                   <span className="vp-blush vp-blush-l" aria-hidden="true" />
                   <span className="vp-blush vp-blush-r" aria-hidden="true" />
-                  <span className="vp-heart vp-heart-l" aria-hidden="true">♥</span>
-                  <span className="vp-heart vp-heart-r" aria-hidden="true">♥</span>
+                  {/* Reaction glyphs (hearts, zzz, paw, notes, stars) are
+                      CSS content in vibepeep-mascot.css, never DOM text:
+                      as text nodes they leaked into the page's text layer
+                      as a nonsense character strip (R-66). */}
+                  <span className="vp-heart vp-heart-l" aria-hidden="true" />
+                  <span className="vp-heart vp-heart-r" aria-hidden="true" />
                   <span className="vp-pop vp-pop-l" aria-hidden="true"><i /></span>
                   <span className="vp-pop vp-pop-r" aria-hidden="true"><i /></span>
-                  <span className="vp-zzz" aria-hidden="true"><span>z</span><span>z</span><span>Z</span></span>
-                  <span className="vp-paw" aria-hidden="true">🐾</span>
-                  <span className="vp-note vp-note-a" aria-hidden="true">♪</span>
-                  <span className="vp-note vp-note-b" aria-hidden="true">♫</span>
-                  <span className="vp-star vp-star-l" aria-hidden="true">✦</span>
-                  <span className="vp-star vp-star-r" aria-hidden="true">✧</span>
-                  <span className="vp-star vp-star-c" aria-hidden="true">✦</span>
+                  <span className="vp-zzz" aria-hidden="true"><span /><span /><span /></span>
+                  <span className="vp-paw" aria-hidden="true" />
+                  <span className="vp-note vp-note-a" aria-hidden="true" />
+                  <span className="vp-note vp-note-b" aria-hidden="true" />
+                  <span className="vp-star vp-star-l" aria-hidden="true" />
+                  <span className="vp-star vp-star-r" aria-hidden="true" />
+                  <span className="vp-star vp-star-c" aria-hidden="true" />
                 </span>
               </span>
             </span>

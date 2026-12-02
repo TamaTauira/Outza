@@ -467,6 +467,20 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
   }
 }
 
+/* Label fit (R-12 / D1): the seven shipped tabs stay, so the labels earn
+   their room from tracking alone. The tracking tightens in steps as the
+   bar narrows, sized so the longest labels ("Together", "Itinerary")
+   fit their cells at every phone width from 320px up — and the label
+   box is never allowed to paint outside its cell, so no letter can
+   slide under the raised Ask face. Below 320px, or under a fallback
+   font wider than the webfont, the ellipsis on .vp-tab-label takes
+   the strain instead of the orb. */
+@container (max-width: 26rem) {
+  .vp-tab-label {
+    letter-spacing: -0.07em;
+  }
+}
+
 @container (max-width: 24rem) {
   .vp-ask-face {
     width: 2.4rem;
@@ -477,16 +491,19 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
 
 @container (max-width: 22.5rem) {
   .vp-tab-label {
-    font-size: 12px;
-    letter-spacing: -0.08em;
-    overflow: visible;
-    text-overflow: clip;
+    letter-spacing: -0.1em;
   }
 
   .vp-ask-face {
     width: 2.15rem;
     height: 2.15rem;
     bottom: 1.85rem;
+  }
+}
+
+@container (max-width: 21rem) {
+  .vp-tab-label {
+    letter-spacing: -0.13em;
   }
 }
 

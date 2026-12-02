@@ -14,7 +14,7 @@ import {
   SITE_DISCLAIMER,
   type SiteLink,
 } from '@/lib/site-links'
-import { SITE_SOCIAL } from '@/lib/site-social'
+import { FOOTER_SOCIAL } from '@/lib/site-social'
 
 function LinkList({ links, cities = false, children }: { links: SiteLink[]; cities?: boolean; children?: ReactNode }) {
   return (
@@ -29,7 +29,33 @@ function LinkList({ links, cities = false, children }: { links: SiteLink[]; citi
   )
 }
 
-function FootGroup({ title, links, cities = false, children }: { title: string; links: SiteLink[]; cities?: boolean; children?: ReactNode }) {
+function FootGroup({
+  title,
+  links,
+  cities = false,
+  accordion = false,
+  children,
+}: {
+  title: string
+  links: SiteLink[]
+  cities?: boolean
+  accordion?: boolean
+  children?: ReactNode
+}) {
+  // Link groups stand open at every width (R-44): no accordion hides them
+  // on phones. The one exception is Cities, whose long list keeps the
+  // default-closed accordion on phones (owner call, PR #523) and the
+  // static column on desktop.
+  if (!accordion) {
+    return (
+      <div className="vp-foot-slot vp-foot-slot--open">
+        <div className="vp-foot-static vp-foot-static--always">
+          <p className="vp-foot-label">{title}</p>
+          <LinkList links={links} cities={cities}>{children}</LinkList>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="vp-foot-slot">
       <details className="vp-foot-acc">
@@ -59,7 +85,7 @@ export function SiteFooter() {
             <LogoHomeLink size="sm" />
             <p className="mt-3 max-w-[16rem] text-sm leading-snug text-muted-foreground">{BRAND_TAGLINE}</p>
             <ul className="mt-4 flex flex-wrap gap-[0.125rem]" aria-label="VibePeep on social">
-              {SITE_SOCIAL.map((item) => (
+              {FOOTER_SOCIAL.map((item) => (
                 <li key={item.id}>
                   <a
                     href={item.href}
@@ -75,7 +101,7 @@ export function SiteFooter() {
             </ul>
           </div>
           <FootGroup title="Explore" links={EXPLORE_LINKS} />
-          <FootGroup title="Cities" links={FOOTER_CITY_LINKS} cities />
+          <FootGroup title="Cities" links={FOOTER_CITY_LINKS} cities accordion />
           <FootGroup title="Company" links={COMPANY_LINKS}>
             <SuggestionLink />
           </FootGroup>
@@ -92,6 +118,7 @@ export function SiteFooter() {
           </p>
         </div>
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{SITE_DISCLAIMER}</p>
+        <p className="vp-foot-signoff">VibePeep — {BRAND_TAGLINE}</p>
       </div>
     </footer>
   )
