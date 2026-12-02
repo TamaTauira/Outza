@@ -252,3 +252,21 @@ test('genuinely incompatible statements remain conflicts and resolve to no price
   assert.equal(showingPriceConflict([from75, higherFloor]), true)
   assert.deepEqual(resolveShowingPriceFields([free, range]), { ...UNKNOWN_PRICE_FIELDS })
 })
+
+test('verbatim canonical form prefers a non-all-caps variant, order-independently', () => {
+  // Plain lexicographic (UTF-16) order would pick the ALL-CAPS variant
+  // ("GOLD COIN DONATION" sorts before "Gold coin donation"); the
+  // canonical form must prefer the non-all-caps variant in both orders.
+  const caps = { isFree: false, price: 'GOLD COIN DONATION', priceMin: null, priceMax: null }
+  const mixed = { isFree: false, price: 'Gold coin donation', priceMin: null, priceMax: null }
+  assert.equal(showingPriceConflict([caps, mixed]), false)
+  const canonicalMixed = { isFree: false, price: 'Gold coin donation', priceMin: null, priceMax: null }
+  assert.deepEqual(resolveShowingPriceFields([caps, mixed]), canonicalMixed)
+  assert.deepEqual(resolveShowingPriceFields([mixed, caps]), canonicalMixed)
+  // All-caps-only variants still resolve deterministically: the
+  // lexicographically smallest collapsed variant, in both row orders.
+  const capsSpaced = { isFree: false, price: '  GOLD   COIN DONATION ', priceMin: null, priceMax: null }
+  const canonicalCaps = { isFree: false, price: 'GOLD COIN DONATION', priceMin: null, priceMax: null }
+  assert.deepEqual(resolveShowingPriceFields([caps, capsSpaced]), canonicalCaps)
+  assert.deepEqual(resolveShowingPriceFields([capsSpaced, caps]), canonicalCaps)
+})
