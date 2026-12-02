@@ -354,6 +354,7 @@ export default function ItineraryPage() {
           <div className="mt-[var(--vp-card-gap)]">
             <EmptyState
               size="page"
+              art={{ src: '/mascot/itinerary-spot.webp', width: 266, height: 371, alt: 'Tummer reading a folded map' }}
               title="Nothing lined up yet."
               body="Spot something worth leaving the house for, add it here, and stack the rest around it. Stays on this device while you’re signed in. Clears when you sign out. Separate from Saved."
               action={<Button type="button" onClick={() => openPanel('event')}>Add a stop</Button>}

@@ -35,12 +35,19 @@ export function HeroCard({
   lede,
   children,
   priority = false,
+  accent,
+  imageClassName = 'object-cover object-right',
 }: {
   image: string
   title: ReactNode
   lede?: ReactNode
   children?: ReactNode
   priority?: boolean
+  /** Cut-out character placed over the hero photo: large at the right on
+   * desktop, a smaller figure below the content on phones. */
+  accent?: { src: string; width: number; height: number }
+  /** Focal framing for the hero photo; defaults to the right-anchored crop. */
+  imageClassName?: string
 }) {
   return (
     <header className="vp-hero-card relative overflow-hidden rounded-3xl bg-[#0c0f0e] text-white shadow-[var(--vp-shadow-lg)]">
@@ -51,13 +58,28 @@ export function HeroCard({
         priority={priority}
         quality={75}
         sizes="(max-width: 768px) calc(100vw - 2rem), min(1712px, calc(100vw - 3rem))"
-        className="object-cover object-right"
+        className={imageClassName}
       />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black via-black/78 to-black/20" />
+      {accent ? (
+        <Image
+          src={accent.src}
+          alt=""
+          width={accent.width}
+          height={accent.height}
+          sizes="(min-width: 1024px) 181px, 109px"
+          className="pointer-events-none absolute bottom-[20%] right-[20%] hidden h-[250px] w-auto lg:block"
+        />
+      ) : null}
       <div className="relative px-5 py-6 sm:px-8 sm:py-8">
         <h1 className="vp-hero-title max-w-[18ch] font-display font-extrabold tracking-tight">{title}</h1>
         {lede ? <div className="mt-3 max-w-xl text-sm leading-relaxed text-white/80 sm:text-lg">{lede}</div> : null}
         {children}
+        {accent ? (
+          <div className="relative mt-1 h-[150px] lg:hidden" aria-hidden>
+            <Image src={accent.src} alt="" width={accent.width} height={accent.height} sizes="109px" className="absolute bottom-0 right-0 h-full w-auto" />
+          </div>
+        ) : null}
       </div>
     </header>
   )

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import Image from 'next/image'
 import Link from 'next/link'
 import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { Button } from '@/components/ui/button'
@@ -9,6 +10,9 @@ type ActionObject = { href?: string; label: string; onClick?: () => void }
 /** One Tummer width for every page empty state. 112px on a phone, 128px from 640px. */
 const PAGE_MASCOT_CLASS = 'mx-auto w-28 sm:w-32'
 const PAGE_MASCOT_SIZES = '(max-width: 640px) 112px, 128px'
+/** Spot illustrations are portrait pieces; they size by height in the same slot. */
+const PAGE_ART_CLASS = 'mx-auto h-36 w-auto sm:h-40'
+const PAGE_ART_SIZES = '(max-width: 640px) 103px, 115px'
 
 /** One empty state. `page` is the mascot layout. `inline` is a quiet block inside a page. */
 export function EmptyState({
@@ -20,6 +24,7 @@ export function EmptyState({
   examples,
   icon,
   mascot,
+  art,
   size = 'inline',
   className,
 }: {
@@ -31,20 +36,24 @@ export function EmptyState({
   examples?: string[]
   icon?: ReactNode
   mascot?: boolean
+  /** Static spot illustration shown in the mascot slot instead of the buddy. */
+  art?: { src: string; width: number; height: number; alt: string }
   size?: 'inline' | 'page'
   className?: string
 }) {
   const copy = body ?? lede ?? ''
-  const showMascot = mascot ?? size === 'page'
+  const showMascot = art ? false : (mascot ?? size === 'page')
+  const hasFigure = !!art || showMascot || !!icon
   const actionNode = isActionObject(action) ? <ActionButton action={action} /> : action
   const page = size === 'page'
 
   return (
     <div className={cn(page ? 'rounded-card bg-card px-5 py-8 shadow-vp-md sm:px-10 sm:py-12' : 'px-4 py-10 text-center', className)}>
       <div className={cn(page ? 'grid items-center gap-6 text-center lg:grid-cols-[9rem_minmax(0,1fr)] lg:text-left' : 'text-center')}>
+        {art ? <Image src={art.src} width={art.width} height={art.height} alt={art.alt} className={PAGE_ART_CLASS} sizes={PAGE_ART_SIZES} /> : null}
         {showMascot ? <VibePeepMascot className={PAGE_MASCOT_CLASS} sizes={PAGE_MASCOT_SIZES} alt="VibePeep the robot, waving" /> : null}
-        {!showMascot && icon ? <div className="mb-3 flex justify-center text-primary">{icon}</div> : null}
-        <div>
+        {!showMascot && !art && icon ? <div className="mb-3 flex justify-center text-primary">{icon}</div> : null}
+        <div className={page && !hasFigure ? 'lg:col-span-2' : undefined}>
           <h2 className={cn('font-display font-bold tracking-tight', page ? 'text-h2' : 'text-h3', showMascot && !page ? 'mt-4' : null)}>{title}</h2>
           {copy ? <p className={cn('mx-auto mt-2 max-w-[var(--vp-measure)] text-body text-muted-foreground', page && 'lg:mx-0')}>{copy}</p> : null}
           {(actionNode || secondary) ? (
