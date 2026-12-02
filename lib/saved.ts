@@ -170,6 +170,36 @@ function writeFor(userId: string, list: SavedEvent[]) {
   }
 }
 
+/**
+ * Per-event reminder state (B10 / R-47): the account's day-before nudge
+ * switch plus the events muted individually. The server is the truth
+ * (the switch on the User row, mutes as REMINDER-OFF markers); this
+ * device copy is a cache in the same shape as the saves themselves,
+ * refreshed by every account sync and by every toggle.
+ */
+export interface ReminderState { globalOn: boolean; off: string[] }
+
+const REMINDERS_KEY_PREFIX = 'sydney-events-saved-reminders-v1'
+export const remindersStorageKey = (userId: string) => `${REMINDERS_KEY_PREFIX}:user:${userId}`
+
+function readReminders(userId: string): ReminderState {
+  try {
+    const raw = JSON.parse(localStorage.getItem(remindersStorageKey(userId)) ?? 'null') as Partial<ReminderState> | null
+    return { globalOn: raw?.globalOn === true, off: Array.isArray(raw?.off) ? raw.off.filter((x): x is string => typeof x === 'string') : [] }
+  } catch {
+    return { globalOn: false, off: [] }
+  }
+}
+
+function writeReminders(userId: string, state: ReminderState) {
+  try {
+    localStorage.setItem(remindersStorageKey(userId), JSON.stringify(state))
+    window.dispatchEvent(new Event(EVT))
+  } catch (err) {
+    console.error('Could not save reminder state:', err)
+  }
+}
+
 function applyPending(list: SavedEvent[], pending: PendingSave[]): SavedEvent[] {
   let next = list
   for (const p of pending) {
@@ -227,13 +257,16 @@ export async function syncSavedWithAccount(userId?: string | null) {
   if (!id) return
   purgeLegacy()
   try {
-    const loaded = await readJson<{ events: SavedEvent[] }>('/api/me/saved')
+    const loaded = await readJson<{ events: SavedEvent[]; reminders?: ReminderState }>('/api/me/saved')
     if (!loaded.ok) {
       if (loaded.reason === 'network') savedSyncMissed = true
       else if (loaded.reason !== 'abort') console.error('Saved sync failed:', loaded.status)
       return
     }
     savedSyncMissed = false
+    if (loaded.data.reminders) {
+      writeReminders(id, { globalOn: !!loaded.data.reminders.globalOn, off: Array.isArray(loaded.data.reminders.off) ? loaded.data.reminders.off : [] })
+    }
     const events = loaded.data.events
     const server = Array.isArray(events) ? events : []
     const pending = readPending(id)
@@ -281,6 +314,84 @@ export function useSaved() {
   const { data, status } = useSession()
   const userId = status === 'authenticated' ? (data?.user?.id ?? null) : null
   const [saved, setSaved] = useState<SavedEvent[]>([])
+  const [reminders, setReminders] = useState<ReminderState>({ globalOn: false, off: [] })
+
+  useEffect(() => {
+    if (!userId) {
+      setReminders({ globalOn: false, off: [] })
+      return
+    }
+    const sync = () => setReminders(readReminders(userId))
+    sync()
+    window.addEventListener(EVT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(EVT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [userId])
+
+  /** Whether this event's day-before nudge will actually fire: the account switch is on and this event is not muted. */
+  const reminderOn = useCallback((ev: { id: string }) => reminders.globalOn && !reminders.off.includes(ev.id), [reminders])
+
+  /**
+   * Flip one event's reminder (B10 / R-47). Each step writes through
+   * and updates the cache with what the server actually holds — no
+   * wholesale rollback, so a half-completed flip never leaves the
+   * cache disagreeing with the account.
+   *
+   * Turning off writes this event's mute only. Turning on clears the
+   * mute; if the account switch itself is off, the toggle then turns
+   * it on through /api/me (whose answer is authoritative — QA
+   * accounts are held off there) and says plainly that the switch
+   * covers every saved event, so a per-event tap never silently
+   * re-enables the lot.
+   */
+  const toggleReminder = useCallback(async (ev: { id: string }) => {
+    if (!userId) return
+    const before = readReminders(userId)
+    const on = before.globalOn && !before.off.includes(ev.id)
+    const post = (reminder: boolean) => fetch('/api/me/saved', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: ev.id, reminder }),
+    })
+    if (on) {
+      try {
+        const res = await post(false)
+        if (!res.ok) throw new Error(`reminder mute ${res.status}`)
+        writeReminders(userId, { globalOn: before.globalOn, off: [...before.off, ev.id] })
+      } catch (err) {
+        console.error('Reminder toggle failed:', err)
+        toast.error('Could not update the reminder')
+      }
+      return
+    }
+    let off = before.off
+    try {
+      const res = await post(true)
+      if (!res.ok) throw new Error(`reminder unmute ${res.status}`)
+      off = before.off.filter((id) => id !== ev.id)
+      writeReminders(userId, { globalOn: before.globalOn, off })
+    } catch (err) {
+      console.error('Reminder toggle failed:', err)
+      toast.error('Could not update the reminder')
+      return
+    }
+    if (before.globalOn) return
+    try {
+      const res = await fetch('/api/me', {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reminderOptIn: true }),
+      })
+      if (!res.ok) throw new Error(`reminder switch ${res.status}`)
+      const payload = (await res.json().catch(() => null)) as { user?: { reminderOptIn?: boolean } } | null
+      const globalOn = payload?.user?.reminderOptIn === true
+      writeReminders(userId, { globalOn, off })
+      if (globalOn) toast('Reminders are on. That switch covers every saved event — turn it off any time in your account.')
+      else toast('Reminders are off for your account, so this one stays off too.')
+    } catch (err) {
+      console.error('Reminder toggle failed:', err)
+      toast.error('Could not update the reminder')
+    }
+  }, [userId])
 
   useEffect(() => {
     setSavedAccountLinked(!!userId, userId)
@@ -375,5 +486,5 @@ export function useSaved() {
     })()
   }, [userId, status])
 
-  return { saved, isSaved, toggle, signedIn: !!userId }
+  return { saved, isSaved, toggle, signedIn: !!userId, reminderOn, toggleReminder }
 }

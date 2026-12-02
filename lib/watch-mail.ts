@@ -212,9 +212,12 @@ export async function sendDueReminders() {
     const due = saved.filter((ev) => inReminderWindow(ev.date.toISOString().slice(0, 10), ev.time, ev.city))
     if (!due.length) { skipped++; continue }
     const already = await prisma.watchNotice.findMany({
-      where: { userId: user.id, kind: 'REMINDER', eventId: { in: due.map((ev) => ev.id) } },
-      select: { eventId: true },
+      where: { userId: user.id, kind: { in: ['REMINDER', 'REMINDER-OFF'] }, eventId: { in: due.map((ev) => ev.id) } },
+      select: { eventId: true, kind: true },
     })
+    // REMINDER: already nudged about this one. REMINDER-OFF: the person
+    // muted this event's nudge on its Saved card (B10 / R-47) — it never
+    // joins a reminder mail, though it stays in the watch digest.
     const seen = new Set(already.map((row) => row.eventId))
     const fresh = due.filter((ev) => !seen.has(ev.id)).slice(0, 6)
     if (!fresh.length) { skipped++; continue }

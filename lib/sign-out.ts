@@ -2,6 +2,7 @@
 
 import { signOut } from 'next-auth/react'
 import { toast } from 'sonner'
+import { flushItinerarySync } from '@/lib/itinerary'
 
 /**
  * Sign out, and mean it. In next-auth 5.0.0-beta.32 the client signOut
@@ -63,6 +64,12 @@ export async function attemptSignOut(
 }
 
 export async function signOutAndRedirect(redirectTo: string): Promise<void> {
+  // Land any pending itinerary push while the session is still
+  // valid: once sign-out completes, the account write would be
+  // refused and the stops would wait for the next sign-in on this
+  // device (B10 / R-40). Best-effort — a failed flush never blocks
+  // the sign-out itself.
+  await flushItinerarySync().catch(() => {})
   await attemptSignOut(
     (options) => signOut(options),
     redirectTo,

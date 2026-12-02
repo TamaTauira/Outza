@@ -50,7 +50,7 @@ export function collectionEventFrom(ev: {
 }
 
 /** Named lists of saved events. On the account when signed in, on this device for guests. A share link carries the list, not an account. */
-export function CollectionsPanel() {
+export function CollectionsPanel({ showExamples = true }: { showExamples?: boolean } = {}) {
   const { collections, create, rename, remove, moveEvent, removeEvent, signedIn } = useCollections()
   const itinerary = useItinerary()
   const [draft, setDraft] = useState('')
@@ -145,6 +145,7 @@ export function CollectionsPanel() {
       )}
 
       {collections.length === 0 ? (
+        showExamples ? (
         <div className="mt-hero grid gap-card sm:grid-cols-3">
           {SAMPLES.map((sample) => (
             <Surface key={sample.name} pad="md" className="flex h-full flex-col">
@@ -155,6 +156,7 @@ export function CollectionsPanel() {
             </Surface>
           ))}
         </div>
+        ) : null
       ) : (
         <div className="mt-hero grid gap-card sm:grid-cols-2 lg:grid-cols-3">
           {collections.map((collection) => {

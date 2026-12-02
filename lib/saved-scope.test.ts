@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, saveRemovalRows, savedStorageKey, savesToUpload, visibleSavedCount } from './saved-scope'
+import { guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, saveRemovalRows, savedStorageKey, savedWhenParts, savesToUpload, sortSavedSoonest, visibleSavedCount } from './saved-scope'
 
 test('saved favourites are empty when signed out and are not shared between accounts', () => {
   assert.equal(savedStorageKey(null), null)
@@ -83,6 +83,32 @@ test('the join ask is due at the second device save, and only once', () => {
   assert.equal(joinAskDue(3, false), true)
   assert.equal(joinAskDue(2, true), false)
   assert.equal(joinAskDue(5, true), false)
+})
+
+test('saved reads soonest first: tonight before next year, timed before untimed', () => {
+  const list = [
+    { id: 'evt-jan', date: '2027-01-02', time: '19:00' },
+    { id: 'evt-tonight-late', date: '2026-12-02', time: '22:00' },
+    { id: 'evt-tonight-early', date: '2026-12-02', time: '17:00' },
+    { id: 'evt-tonight-untimed', date: '2026-12-02', time: null },
+    { id: 'evt-tomorrow', date: '2026-12-03', time: '08:00' },
+  ]
+  assert.deepEqual(sortSavedSoonest(list).map((r) => r.id), ['evt-tonight-early', 'evt-tonight-late', 'evt-tonight-untimed', 'evt-tomorrow', 'evt-jan'])
+  // The input list is not mutated.
+  assert.equal(list[0].id, 'evt-jan')
+})
+
+test('saved when-labels carry the year across a year boundary and relative labels near-term', () => {
+  const today = '2026-12-02'
+  assert.deepEqual(savedWhenParts('2026-12-02', today), { year: null, relative: 'Today' })
+  assert.deepEqual(savedWhenParts('2026-12-03', today), { year: null, relative: 'Tomorrow' })
+  assert.deepEqual(savedWhenParts('2026-12-05', today), { year: null, relative: 'In 3 days' })
+  assert.deepEqual(savedWhenParts('2026-12-15', today), { year: null, relative: 'In 13 days' })
+  assert.deepEqual(savedWhenParts('2026-12-16', today), { year: null, relative: null })
+  // Next year's January carries its year, so it never reads as this January.
+  assert.deepEqual(savedWhenParts('2027-01-02', today), { year: 2027, relative: null })
+  assert.deepEqual(savedWhenParts('2027-01-01', '2026-12-31'), { year: 2027, relative: 'Tomorrow' })
+  assert.deepEqual(savedWhenParts('not-a-date', today), { year: null, relative: null })
 })
 
 test('guest saves land in an account only where the account does not already hold them', () => {

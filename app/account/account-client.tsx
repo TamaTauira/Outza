@@ -26,6 +26,11 @@ const card = 'min-w-0 w-full max-w-full rounded-card border border-border bg-car
 
 export function AccountClient() {
   const [me, setMe] = useState<Me | null>(null)
+  // Whether the account itinerary store answers on this deployment.
+  // The Itinerary section below only claims account storage when this
+  // is true — until the table lands, the honest line is the neutral
+  // one (B10 / R-39).
+  const [itinOnAccount, setItinOnAccount] = useState(false)
   const [friends, setFriends] = useState<{ friends: Person[]; incoming: Person[]; outgoing: Person[] }>({ friends: [], incoming: [], outgoing: [] })
   const [friendEmail, setFriendEmail] = useState('')
   const [saving, setSaving] = useState(false)
@@ -38,6 +43,16 @@ export function AccountClient() {
     } catch (err) { console.error('Failed to load account:', err) }
   }, [])
   useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    if (!me?.id) return
+    let live = true
+    fetch(`/api/me/itinerary?owner=${encodeURIComponent(me.id)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (live) setItinOnAccount(d?.available === true) })
+      .catch(() => { if (live) setItinOnAccount(false) })
+    return () => { live = false }
+  }, [me?.id])
 
   const save = async (patch: Partial<Me>) => {
     if (!me) return
@@ -188,6 +203,13 @@ export function AccountClient() {
           <button type="button" onClick={() => { void watchPreview() }} className="h-9 rounded-md border border-border px-4 text-sm hover:bg-muted">Send me a preview</button>
           <button type="button" onClick={preview} className="h-9 rounded-md border border-border px-4 text-sm hover:bg-muted">Preview the city digest</button>
         </div>
+      </section>}
+
+      {!promoter && <section className={card}>
+        <AccountCardHeader title="Itinerary" lede={itinOnAccount
+          ? 'Your plan lives on your account, on every device. Sign out and it’s still there when you come back — it isn’t stored on the device you happened to use. It’s separate from Saved: Saved is the keepers, the Itinerary is the plan for the day.'
+          : 'The Itinerary is the plan for the day, stop by stop — separate from Saved, which is the keepers. Where your plan is kept is shown at the top of the Itinerary page.'} />
+        <Button asChild size="md" variant="outline"><Link href="/itinerary">Open your Itinerary</Link></Button>
       </section>}
 
       {!promoter && <section className={card}>
