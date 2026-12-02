@@ -18,7 +18,7 @@ export function displayTitle(raw: string | null | undefined): string {
 
 /** Public price line. An unknown price points at the source instead of “Price TBA”. */
 export function displayPriceValue(value: string, kind: 'free' | 'paid' | 'unknown'): string {
-  if (kind === 'unknown' || /^price tba$/i.test(value.trim())) return 'Tickets at source'
+  if (kind === 'unknown' || /^price tba$/i.test(value.trim())) return 'Price at source'
   return value
 }
 
