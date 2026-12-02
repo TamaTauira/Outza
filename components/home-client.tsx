@@ -551,11 +551,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             title={<><span className="block">What’s on in</span><span className="vp-gradient-line block text-brand-gradient">{cityResolved ? `${boardDisplayName(city || DEFAULT_CITY)}.` : '…'}</span></>}
             lede={<p>{cityResolved ? COPY.homeHero(city || DEFAULT_CITY) : COPY.homeHeroPending}</p>}
           >
-            <div className="mt-5 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
+            <div className="mt-4 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
               <CityPicker value={cityResolved ? (city || DEFAULT_CITY) : ''} onChange={setCity} onDark />
               <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Try ‘jazz Friday’" queryRequest={askRequest} chips={false} hideFilters goToPage />
             </div>
-            <div className="vp-chip-row relative mt-4 flex flex-nowrap items-center gap-1.5 sm:gap-2">
+            <div className="vp-chip-row relative mt-3 flex flex-nowrap items-center gap-1.5 sm:gap-2">
               {[
                 { label: 'Free', run: () => { update({ isFree: true }); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
                 { label: 'Live music', run: () => { setFilters((f) => withCategories(f, ['Music'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
@@ -566,7 +566,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               ))}
             </div>
             {authStatus === 'unauthenticated' && (
-              <div className="relative mt-4">
+              <div className="relative mt-3">
                 <Link href="/signup" className="inline-flex h-12 w-full items-center justify-center rounded-full bg-primary px-6 text-base font-semibold text-on-primary shadow-sm transition hover:brightness-105 sm:w-auto">
                   {COPY.heroJoinCta}
                 </Link>

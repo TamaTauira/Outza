@@ -106,7 +106,7 @@ export function HeroCard({
           </div>
         </>
       ) : (
-        <div className={`relative ${compact ? 'px-4 py-5 sm:px-8 sm:py-7' : 'px-5 py-6 sm:px-8 sm:py-8'}`}>
+        <div className={`relative ${compact ? 'px-4 py-4 sm:px-8 sm:py-7' : 'px-5 py-6 sm:px-8 sm:py-8'}`}>
           <div className={aside ? `grid items-stretch gap-6 ${asideCollapsed ? '' : 'lg:grid-cols-[minmax(0,1fr)_21rem]'}` : undefined}>
             <div>
               <div className="flex items-start gap-2">

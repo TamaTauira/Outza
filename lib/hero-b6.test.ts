@@ -32,8 +32,8 @@ test('the hero carries one join CTA for signed-out visitors, at the real join ro
 })
 
 test('hero chips sit on one strict row at phone widths (no orphan wrap)', () => {
-  assert.match(home, /vp-chip-row relative mt-4 flex flex-nowrap/)
-  assert.doesNotMatch(home, /vp-chip-row relative mt-4 flex flex-wrap/)
+  assert.match(home, /vp-chip-row relative mt-3 flex flex-nowrap/)
+  assert.doesNotMatch(home, /vp-chip-row relative mt-3 flex flex-wrap/)
 })
 
 test('the hero is compact and two-column, headline a true ~30% smaller', () => {
