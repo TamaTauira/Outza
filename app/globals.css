@@ -397,7 +397,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
  * the 42px actions column — the gaps ride as their own tracks so each
  * boundary keeps its own width. The old rail column is gone: the time
  * column carries its own gradient axis with a tick at each time
- * (M3 "Timetable axis"). The actions column carries one labelled
+ * (M3 "Timetable axis"). The actions column carries one icon-only
  * Save button, centred on the title's line, left-aligned so its right
  * edge lands 12px inside the row's right edge.
  */
@@ -486,7 +486,8 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     overflow: hidden;
   }
-  /* One labelled Save button (R-28). The cell's tracks mirror the row's
+  /* One icon-only Save button (R-28; the visible word retired by the
+     owner, 2026-12-03). The cell's tracks mirror the row's
      own lines — the first track flexes so the button stays centred on
      the title's line. The button aligns to the column's left edge,
      behind the row's 4px right padding. */
@@ -1247,10 +1248,12 @@ a[class*="w-9"] {
 }
 
 /* The list row's one action button opts out of the 44px floor too: the
-   row design centres its labelled Save on the title's line, and the
-   floor would push it off that line (R-28: one labelled Save per row;
-   the Plan and Itinerary buttons that used to share this cell now live
-   in the peek, and their row dress rules are retired with them). */
+   row design centres its Save tile on the title's line, and the
+   floor would push it off that line (R-28: one Save per row, icon-only
+   since 2026-12-03 — the tile's hit area still reaches 44px through
+   its ::after; the Plan and Itinerary buttons that used to share this
+   cell now live in the peek, and their row dress rules are retired
+   with them). */
 .vp-mrow-actions .vp-mrow-act > button {
   min-height: 34px;
 }

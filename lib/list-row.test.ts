@@ -8,6 +8,7 @@ const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8')
 const row = readFileSync(new URL('../components/board-row.tsx', import.meta.url), 'utf8')
 const clock = readFileSync(new URL('../components/list-clock.tsx', import.meta.url), 'utf8')
 const card = readFileSync(new URL('../components/listing-board-card.tsx', import.meta.url), 'utf8')
+const saveButton = readFileSync(new URL('../components/save-button.tsx', import.meta.url), 'utf8')
 const localBrowse = readFileSync(new URL('../app/local/local-browse.tsx', import.meta.url), 'utf8')
 
 test('the mobile list row is one fixed height and each line is clamped', () => {
@@ -132,7 +133,7 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   // lives inside the time column; the retired rail's dot, line and ring
   // are gone from both the markup and the stylesheet. (The axis was
   // removed by R-28 in B8 and restored on the owner's decision,
-  // 2026-12-03; R-28's one-labelled-Save change stands — see below.)
+  // 2026-12-03; R-28's one-Save-per-row change stands — see below.)
   assert.match(css, /\.vp-mrow\s*\{[^}]*grid-template-columns:\s*74px 7\.7px minmax\(0, 1fr\) 3px 42px/)
   assert.match(row, /vp-mrow-axis/)
   assert.ok(!row.includes('vp-mrow-rail'), 'board-row must not render the retired rail')
@@ -158,9 +159,19 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*bottom:\s*6px/)
   assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*top:\s*5px/)
   assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*height:\s*16px/)
-  // One labelled Save: the stack variant, whose visible word is Save /
-  // Saved. No itinerary or plan glyphs on the row any more.
-  assert.match(row, /<SaveButton variant="stack" saved=\{saved\}/)
+  // One icon-only Save: the box variant — the bookmark alone in the
+  // stack's outlined tile, the word kept as the accessible name only
+  // (owner call, 2026-12-03; the box variant itself is pinned in its
+  // own test below). The caller's h-9 w-full keeps the tile at the
+  // row's 36px box centred on the title's line (dropping h-9 would
+  // let the variant's 44px height take over and clip against the
+  // row's edges), and the ::after on the same class stretches the hit
+  // area to a full 44px inside the row — 6px deep vertically, since
+  // the row's overflow clips the spill past its top edge. No
+  // itinerary or plan glyphs on the row any more.
+  assert.match(row, /<SaveButton variant="box" saved=\{saved\}/)
+  assert.ok(!row.includes('variant="stack"'), 'board-row must not render the labelled stack Save')
+  assert.match(row, /h-9 w-full after:absolute after:-inset-x-px after:-inset-y-1\.5/)
   assert.ok(!row.includes('ItineraryButton'), 'board-row must not render an itinerary glyph')
   assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
   assert.ok(!css.includes('.vp-row-plan'), 'globals.css must not keep the retired row plan dress')
@@ -227,18 +238,45 @@ test('the desktop stack carries the same M3 axis and P1 floated +1 (desktop pari
   // The spoken label still names the next day (pinned in the mobile test).
 })
 
-test('the desktop row carries one labelled Save and the Save heading', () => {
-  // R-28: the desktop actions cell carries the same single labelled
-  // Save as the mobile row (the shared stack variant), and the Plan /
-  // Itinerary glyphs are gone from the row — they live in the peek.
-  // The actions column narrows from 7rem to 5.5rem; the freed width
-  // goes to the flexible event column. The column's heading reads
-  // "Save", right-aligned over the right-aligned control.
+test('the desktop row carries one icon-only Save and the Save heading', () => {
+  // R-28: the desktop actions cell carries the same single Save as the
+  // mobile row, and the Plan / Itinerary glyphs are gone from the
+  // row — they live in the peek. The owner then took the button's
+  // visible word off (2026-12-03), so the cell carries the icon-only
+  // box tile. The actions column keeps the 5.5rem B8 gave it and its
+  // "Save" heading: with no word left on the button, the heading is
+  // what names the column — right-aligned over the right-aligned tile.
   assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
   assert.ok(!row.includes('ItineraryButton'), 'board-row must not render an itinerary glyph')
-  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<SaveButton variant="stack"/)
+  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<SaveButton variant="box"/)
   assert.match(row, /6\.5rem_5\.5rem/)
   assert.match(row, /<span className="text-right">Save<\/span>/)
+})
+
+test('the box Save variant is icon-only: glyph alone, word kept as the accessible name', () => {
+  // Owner call, 2026-12-03: the word came off the row Save — in the
+  // saved state it truncated to "Sa…" inside the row's 42px actions
+  // column. The box variant keeps the stack's outlined tile and its
+  // pressed dress (brand border, brand ink, filled glyph) so the
+  // saved state stays unmistakable, renders the bookmark alone at
+  // 44px square, and keeps the caller's words as the accessible name
+  // and tooltip only.
+  assert.match(saveButton, /variant\?: 'icon' \| 'stack' \| 'box'/)
+  const box = saveButton.slice(saveButton.indexOf("variant === 'box'"), saveButton.indexOf("variant === 'stack'"))
+  assert.ok(!box.includes('EventActionButton'), 'the box variant must not render the labelled stack button')
+  assert.ok(!box.includes('<span'), 'the box variant renders no visible word')
+  assert.match(box, /aria-pressed=\{saved\}/)
+  assert.match(box, /aria-label=\{name\}/)
+  assert.match(box, /title=\{name\}/)
+  assert.match(box, /h-11 w-11/)
+  assert.match(box, /rounded-xl border/)
+  assert.match(box, /saved \? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted'/)
+  assert.match(box, /saved && 'fill-current'/)
+  // The labelled stack survives for the action rows that still wear
+  // it — the peek's pinned footer and the local detail page, where
+  // Save sits beside three matching labelled actions. A different
+  // control from the row Save; not icon-only.
+  assert.match(saveButton, /variant === 'stack'/)
 })
 
 test('a finish is spoken with to, and the place line stays one field', () => {

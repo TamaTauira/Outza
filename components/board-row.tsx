@@ -158,11 +158,17 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
         </span>
         <span className={cn('vp-price', price.kind === 'free' && 'is-free')}>{price.text}</span>
       </span>
-      {/* One labelled Save per row (R-28). Itinerary and Together live
-          in the peek's action row, not as stacked glyphs on the row. */}
+      {/* One icon-only Save per row (R-28; the visible word retired by
+          the owner, 2026-12-03 — it truncated to "Sa…" in the saved
+          state). The tile keeps the stack's 36px box centred on the
+          title's line; its ::after stretches the hit area to a full
+          44px inside the row — 6px deep, because the row's overflow
+          clips whatever spills past its top edge, so the bottom edge
+          has to land 44px below it. Itinerary and Together live in
+          the peek's action row, not as stacked glyphs on the row. */}
       <span className="vp-mrow-actions" onClick={(e) => e.stopPropagation()}>
         <span className="vp-mrow-act">
-          <SaveButton variant="stack" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="h-9 w-full" />
+          <SaveButton variant="box" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="h-9 w-full after:absolute after:-inset-x-px after:-inset-y-1.5 after:content-['']" />
         </span>
       </span>
     </div>
@@ -259,9 +265,11 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
         {status.label}
       </div>
 
-      {/* Actions: one labelled Save (R-28); itinerary and plan live in the peek. */}
+      {/* Actions: one icon-only Save (R-28; word retired 2026-12-03) —
+          a 44px tile right-aligned under the column's "Save" heading;
+          itinerary and plan live in the peek. */}
       <div className="vp-drow-actions hidden xl:flex items-center justify-end" onClick={(e) => e.stopPropagation()}>
-        <SaveButton variant="stack" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="w-[4.25rem] shrink-0" />
+        <SaveButton variant="box" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} />
       </div>
     </div>
     </>
