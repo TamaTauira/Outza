@@ -187,10 +187,8 @@ function runEndKey(ev: SlotInput): string {
   return dateKeyOf(ev.endDate) || dateKeyOf(ev.date)
 }
 
-/** The occurrence is over: its last day is past, or it finishes today and that clock has passed. */
-function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean {
-  if (ev.duplicateOfId) return true
-  if (ev.status && BLOCKED_STATUS.has(ev.status)) return true
+/** The clock arm of occurrenceOver only: the occurrence's last day is past, or it finishes today and that clock has passed. No status or duplicate check. */
+function occurrenceClockFinished(ev: SlotInput, day: string, nowMinutes: number): boolean {
   const start = dateKeyOf(ev.date)
   const sched = start ? resolveSchedule(ev, start) : null
   if (sched?.overnight && sched.endKey) {
@@ -203,6 +201,28 @@ function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean
   const finish = minutesOf(ev.endTime)
   if (finish == null) return featuredEnded(ev, day, nowMinutes)
   return nowMinutes >= finish
+}
+
+/** The occurrence is over: a merged duplicate, a blocked status, or clock-finished. */
+function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean {
+  if (ev.duplicateOfId) return true
+  if (ev.status && BLOCKED_STATUS.has(ev.status)) return true
+  return occurrenceClockFinished(ev, day, nowMinutes)
+}
+
+/**
+ * Whether a duplicate copy is excluded from the rail's price participants
+ * for the chosen showing. This matches the board's participant set, not
+ * occurrenceOver: the board excludes only CANCELLED copies (plus
+ * duplicateOfId / deleted rows at SQL level) and drops clock-finished
+ * rows, while POSTPONED and SOLD_OUT copies DO price against a showing
+ * there. So a copy is excluded here exactly when it is clock-finished,
+ * CANCELLED, or a merged duplicate — never for POSTPONED / SOLD_OUT.
+ */
+function priceParticipantExcluded(ev: SlotInput, day: string, nowMinutes: number): boolean {
+  if (ev.duplicateOfId) return true
+  if (ev.status === 'CANCELLED') return true
+  return occurrenceClockFinished(ev, day, nowMinutes)
 }
 
 function hasStarted(ev: SlotInput, day: string, nowMinutes: number): boolean {
@@ -262,13 +282,14 @@ function collapseOccurrences<T extends CrowdCard>(rows: T[], day: string, nowMin
     const chosenStart = minutesOf(raw.time)
     const participants = group.filter((row) => {
       if (dateKeyOf(row.date) !== dateKeyOf(raw.date)) return false
-      // A copy that is already over (occurrenceOver also covers the
-      // cancelled / postponed / sold-out / duplicate rows) is not a
-      // live statement about this showing's price: a finished 6:30pm
-      // copy at $99 must not blank the still-running 7:00pm showing's
-      // $40, the way the board's past filter keeps finished copies out
-      // of its collapse.
-      if (occurrenceOver(row, day, nowMinutes)) return false
+      // A copy excluded from the board's price participants is not a
+      // statement about this showing's price: a finished 6:30pm copy
+      // at $99 must not blank the still-running 7:00pm showing's $40,
+      // the way the board's past filter keeps finished copies out of
+      // its collapse, and a cancelled or duplicate copy never prices.
+      // POSTPONED and SOLD_OUT copies DO participate, exactly as they
+      // do on the board — see priceParticipantExcluded.
+      if (priceParticipantExcluded(row, day, nowMinutes)) return false
       const start = minutesOf(row.time)
       if (chosenStart != null && start != null && Math.abs(start - chosenStart) > 45) return false
       return true
