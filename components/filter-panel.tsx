@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 export interface FilterState {
   category: string
   categories: string[]
-  subTag: string
+  subTags: string[]
   suburb: string
   isFree: boolean
   isLGBTI: boolean
@@ -77,14 +77,14 @@ export function FilterPanel({ filters, onChange, onClose, isMobile, when = '', o
 
   const clearAll = () => {
     onChange({
-      category: '', categories: [], subTag: '', suburb: '',
+      category: '', categories: [], subTags: [], suburb: '',
       isFree: false, isLGBTI: false,
       dateFrom: '', dateTo: '', datePreset: '',
     })
   }
 
   const picked = knownCategories(filters.categories?.length ? filters.categories : filters.category ? [filters.category] : [])
-  const activeCount = [picked.length ? 'types' : '', filters.subTag, filters.suburb, filters.isFree, filters.isLGBTI, filters.datePreset || filters.dateFrom].filter(Boolean).length
+  const activeCount = [picked.length ? 'types' : '', filters.subTags?.length ? 'styles' : '', filters.suburb, filters.isFree, filters.isLGBTI, filters.datePreset || filters.dateFrom].filter(Boolean).length
 
   const setDatePreset = (preset: string) => {
     update({ datePreset: preset, ...datePresetRange(preset) })
@@ -218,10 +218,10 @@ export function FilterPanel({ filters, onChange, onClose, isMobile, when = '', o
                   {cat.subTags.map((tag) => (
                     <button
                       key={tag}
-                      onClick={() => update({ subTag: filters.subTag === tag ? '' : tag })}
+                      onClick={() => update({ subTags: filters.subTags?.includes(tag) ? filters.subTags.filter((t) => t !== tag) : [...(filters.subTags ?? []), tag] })}
                       className={cn(
                         'px-2.5 py-1 rounded-md text-xs font-medium transition-all',
-                        filters.subTag === tag
+                        filters.subTags?.includes(tag)
                           ? 'bg-primary text-primary-foreground'
                           : 'bg-muted/60 text-foreground hover:bg-muted'
                       )}

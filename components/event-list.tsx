@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { useSession } from 'next-auth/react'
 import { FilterState } from '@/components/filter-panel'
-import { areaGroupFor, CATEGORIES, knownCategories } from '@/lib/categories'
+import { areaGroupFor, CATEGORIES, knownCategories, selectedSubTags } from '@/lib/categories'
 import { boardDisplayName, cityDef } from '@/lib/cities'
 import { BoardRow, BoardHeadings, GroupBar, getStatus, type BoardEvent, type Status } from '@/components/board-row'
 import { ListingBoardCard } from '@/components/listing-board-card'
@@ -60,7 +60,7 @@ interface EventListProps {
 
 function filtersAreOpen(filters: FilterState) {
   return Boolean(
-    filters.category || filters.categories?.length || filters.subTag || filters.suburb ||
+    filters.category || filters.categories?.length || selectedSubTags(filters).length || filters.suburb ||
     filters.isFree || filters.isLGBTI || filters.dateFrom || filters.dateTo,
   )
 }
@@ -68,6 +68,8 @@ function filtersAreOpen(filters: FilterState) {
 export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWindow, onWindowChange, windowPinned, city, initialBoard = null, activeId = null, layout = 'list', excludeIds = [], previewLimit, onListedCount }: EventListProps) {
   const { status: authStatus } = useSession()
   const span = listSpan(day, filters.dateFrom, filters.dateTo)
+  const selectedTags = selectedSubTags(filters)
+  const subTagsKey = selectedTags.join(',')
   const seedMatches = !!initialBoard
     && !searchQuery
     && !filtersAreOpen(filters)
@@ -85,7 +87,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
       city,
       search: searchQuery,
       categories: knownCategories(filters.categories?.length ? filters.categories : filters.category ? [filters.category] : []),
-      subTag: filters.subTag,
+      subTags: selectedTags,
       suburb: filters.suburb,
       isFree: filters.isFree,
       isLGBTI: filters.isLGBTI,
@@ -191,10 +193,10 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
       if (searchQuery) params.set('search', searchQuery)
       if (city) params.set('city', city)
       const cats = knownCategories(filters.categories?.length ? filters.categories : filters.category ? [filters.category] : [])
-      const requestKey = boardQueryKey({ from, to, city, search: searchQuery, categories: cats, subTag: filters.subTag, suburb: filters.suburb, isFree: filters.isFree, isLGBTI: filters.isLGBTI })
+      const requestKey = boardQueryKey({ from, to, city, search: searchQuery, categories: cats, subTags: selectedTags, suburb: filters.suburb, isFree: filters.isFree, isLGBTI: filters.isLGBTI })
       if (cats.length === 1) params.set('category', cats[0])
       else if (cats.length > 1) params.set('categories', cats.join(','))
-      if (filters.subTag) params.set('subTag', filters.subTag)
+      if (selectedTags.length) params.set('subTags', selectedTags.join(','))
       if (filters.suburb) params.set('suburb', filters.suburb)
       if (filters.isFree) params.set('isFree', 'true')
       if (filters.isLGBTI) params.set('isLGBTI', 'true')
@@ -225,7 +227,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
         setLoadingMore(false)
       }
     }
-  }, [searchQuery, city, filters.category, filters.categories, filters.subTag, filters.suburb, filters.isFree, filters.isLGBTI])
+  }, [searchQuery, city, filters.category, filters.categories, subTagsKey, filters.suburb, filters.isFree, filters.isLGBTI])
 
   const isToday = !!day && day === today
   const requestedWindow: TimeWindow = isToday ? timeWindow : timeWindow === 'evening' ? 'evening' : 'all'

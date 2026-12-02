@@ -6,7 +6,7 @@ import { useTheme } from 'next-themes'
 import { FilterState } from '@/components/filter-panel'
 import { Loader2, LocateFixed, Minus, Plus, X } from 'lucide-react'
 import { eventPath } from '@/lib/seo'
-import { CATEGORIES, knownCategories } from '@/lib/categories'
+import { CATEGORIES, knownCategories, selectedSubTags } from '@/lib/categories'
 import { cityDef } from '@/lib/cities'
 import { formatPrice, sydneyNow } from '@/lib/board'
 import { boardClockLine } from '@/lib/listing-window'
@@ -206,6 +206,8 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   }, [router])
 
   const categoryKey = knownCategories(filters.categories?.length ? filters.categories : filters.category ? [filters.category] : []).join('\u0000')
+  const selectedTags = selectedSubTags(filters)
+  const subTagsKey = selectedTags.join(',')
   const fetchEvents = useCallback(async () => {
     const seq = ++fetchSeq.current
     try {
@@ -217,7 +219,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       const cats = categoryKey ? categoryKey.split('\u0000') : []
       if (cats.length === 1) params.set('category', cats[0])
       else if (cats.length > 1) params.set('categories', cats.join(','))
-      if (filters.subTag) params.set('subTag', filters.subTag)
+      if (selectedTags.length) params.set('subTags', selectedTags.join(','))
       // While Near me is on the suburb clause stays out of the map's
       // fetch — the visitor is looking at where they stand, not the
       // selected suburb. The shared filter state is untouched —
@@ -251,7 +253,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     } finally {
       if (seq === fetchSeq.current) setLoading(false)
     }
-  }, [searchQuery, city, categoryKey, filters.subTag, filters.suburb, filters.isFree, filters.isLGBTI, filters.dateFrom, filters.dateTo, nearMe])
+  }, [searchQuery, city, categoryKey, subTagsKey, filters.suburb, filters.isFree, filters.isLGBTI, filters.dateFrom, filters.dateTo, nearMe])
 
   // Arm the one-off search framing when the applied (debounced) query
   // changes; clearing the query disarms it, so clearing never frames.

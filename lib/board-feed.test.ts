@@ -3,7 +3,7 @@ import test from 'node:test'
 import { boardEndedCount, boardScanPlan, boardWhere, gatherBoardRows, gatherShapedRow, newBoardGather, type BoardArgs } from './board-feed'
 
 const args: BoardArgs = {
-  page: 1, limit: 20, search: '', categories: [], subTag: '', suburb: '',
+  page: 1, limit: 20, search: '', categories: [], subTags: [], suburb: '',
   isFree: false, maxPrice: null, isLGBTI: false, dateFrom: '', dateTo: '',
   sortBy: 'date', city: 'Sydney', promoterId: '',
 }
@@ -194,6 +194,40 @@ test('the ended count is a property of the whole set, not of the pages loaded', 
   // morning listing is upcoming, not ended.
   const spanning = [...rows, { date: new Date('2026-12-06T00:00:00Z'), time: '09:00', endTime: '10:00' }]
   assert.equal(boardEndedCount(spanning, { dateFrom: today, dateTo: '2026-12-06' }, today, 12 * 60), 1)
+})
+
+test('picked styles narrow their own category, one clause per category', () => {
+  const where = boardWhere({ ...args, categories: ['Music', 'Food & Drink'], subTags: ['Jazz', 'Wine Tasting'] })
+  assert.equal(where.category, undefined, 'the plain category gate gives way to the style clauses')
+  const and = (where.AND ?? []) as any[]
+  const clause = and.find((c) => Array.isArray(c?.OR) && c.OR.some((b: any) => b?.category === 'Music'))
+  assert.ok(clause, 'the style clause exists')
+  assert.deepEqual(clause.OR, [
+    { category: 'Music', subTags: { hasSome: ['Jazz'] } },
+    { category: 'Food & Drink', subTags: { hasSome: ['Wine Tasting'] } },
+  ])
+})
+
+test('a picked category with no style of its own selected stays whole', () => {
+  const where = boardWhere({ ...args, categories: ['Music', 'Arts & Culture'], subTags: ['Jazz'] })
+  const and = (where.AND ?? []) as any[]
+  const clause = and.find((c) => Array.isArray(c?.OR) && c.OR.some((b: any) => b?.category === 'Music'))
+  assert.ok(clause, 'the style clause exists')
+  assert.deepEqual(clause.OR, [
+    { category: 'Music', subTags: { hasSome: ['Jazz'] } },
+    { category: 'Arts & Culture' },
+  ])
+})
+
+test('styles with no category picked gate on the styles alone', () => {
+  const where = boardWhere({ ...args, subTags: ['Jazz'] })
+  const and = (where.AND ?? []) as any[]
+  assert.ok(and.some((c) => Array.isArray(c?.subTags?.hasSome) && c.subTags.hasSome.includes('Jazz')), 'the styles gate on their own')
+})
+
+test('no styles keeps the plain category gate', () => {
+  const where = boardWhere({ ...args, categories: ['Music'] })
+  assert.deepEqual(where.category, { in: ['Music'] })
 })
 
 test('a board search word also matches the catalogue subTags', () => {

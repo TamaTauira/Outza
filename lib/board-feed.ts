@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client'
 import { sydneyToday } from '@/lib/event-store'
 import { activeTierMap } from '@/lib/promotions'
 import { CITY_NAMES, boardCitiesFor, cityDef } from '@/lib/cities'
-import { areaGroupFor, knownCategories, matchesAreaGroup, presentListing } from '@/lib/categories'
+import { areaGroupFor, categoryStyles, knownCategories, knownSubTags, matchesAreaGroup, presentListing } from '@/lib/categories'
 import { addressInOtherState, isPastEvent, namesAnotherTown } from '@/lib/seo'
 import { coordsFitCity } from '@/lib/travel'
 import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } from '@/lib/listing-visibility'
@@ -36,7 +36,7 @@ export type BoardArgs = {
   limit: number
   search: string
   categories: string[]
-  subTag: string
+  subTags: string[]
   suburb: string
   isFree: boolean
   maxPrice?: number | null
@@ -96,8 +96,24 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
       })
     }
   }
-  if (a.categories.length) where.category = { in: a.categories }
-  if (a.subTag) where.subTags = { has: a.subTag }
+  const styles = knownSubTags(a.subTags)
+  if (!styles.length) {
+    if (a.categories.length) where.category = { in: a.categories }
+  } else if (!a.categories.length) {
+    // Styles with no category picked: the styles alone are the filter,
+    // as the one style was before styles became a multi-select.
+    and.push({ subTags: { hasSome: styles } })
+  } else {
+    // Each picked category is narrowed by its own selected styles and
+    // left whole when none of its styles are selected; the clauses OR
+    // together, so an event is in when it satisfies any one of them.
+    and.push({
+      OR: a.categories.map((name) => {
+        const own = categoryStyles(name, styles)
+        return own.length ? { category: name, subTags: { hasSome: own } } : { category: name }
+      }),
+    })
+  }
   // An area group label is a location predicate, not a suburb string. The folded-in
   // groups narrow in SQL by filed city and suburb so a full page of them can be
   // gathered; shapeBoard still applies the full predicate (pins included). The
@@ -431,7 +447,7 @@ export function boardArgsFromSearch(sp: URLSearchParams): BoardArgs {
     limit: Math.min(300, Math.max(1, Number.isFinite(limit) ? limit : 20)),
     search: (sp.get('search') ?? '').slice(0, 120),
     categories,
-    subTag: sp.get('subTag') ?? '',
+    subTags: knownSubTags([...(sp.get('subTags') ?? '').split(','), ...(sp.get('subTag') ? [sp.get('subTag')!] : [])]).sort(),
     suburb: sp.get('suburb') ?? '',
     isFree: sp.get('isFree') === 'true',
     isLGBTI: sp.get('isLGBTI') === 'true',

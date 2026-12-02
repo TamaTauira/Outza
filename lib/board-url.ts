@@ -1,4 +1,5 @@
 import { CITY_NAMES } from '@/lib/cities'
+import { knownSubTags } from '@/lib/categories'
 
 /**
  * Pure decisions for the board's URL ingestion. The state application
@@ -19,7 +20,7 @@ import { CITY_NAMES } from '@/lib/cities'
 export interface BoardFilterPatch {
   category?: string
   categories?: string[]
-  subTag?: string
+  subTags?: string[]
   suburb?: string
   isFree?: boolean
   isLGBTI?: boolean
@@ -54,11 +55,14 @@ export function parseBoardUrlParams(search: string): BoardUrlParams {
   const patch: BoardFilterPatch = {}
   const category = p.get('category') || ''
   const subTag = p.get('subTag') || p.get('subtag') || ''
+  // Both style parameters contribute: the multi-select list, plus the
+  // legacy single-style spelling older links still carry.
+  const subTags = knownSubTags([...(p.get('subTags') ?? '').split(','), ...(subTag ? [subTag] : [])])
   const suburb = p.get('suburb') || ''
   const dateFrom = p.get('dateFrom') || p.get('date') || ''
   const dateTo = p.get('dateTo') || ''
   if (category) { patch.category = category; patch.categories = [category] }
-  if (subTag) patch.subTag = subTag
+  if (subTags.length) patch.subTags = subTags
   if (suburb) patch.suburb = suburb
   if (p.get('free') === '1' || p.get('isFree') === 'true') patch.isFree = true
   if (p.get('lgbtiq') === '1' || p.get('isLGBTI') === 'true') patch.isLGBTI = true

@@ -27,12 +27,12 @@ export function searchFeedArgs(q: string, cityName: string, today: string, hints
     limit: 40,
     search: dateNight ? '' : parsed.keywords.join(' '),
     categories: dateNight ? DATE_NIGHT : parsed.category ? [parsed.category] : [],
-    // No inferred subTag gate: a tag the parser guessed from the words must
+    // No inferred style gate: a tag the parser guessed from the words must
     // not hard-filter /search, the way it no longer gates Ask. Explore
     // applies only the filters the person picked; stacking the guess on the
     // words and the category zeroed searches Explore answers ("jazz" in
     // Adelaide needed the word, the category AND the exact stored tag).
-    subTag: '',
+    subTags: [],
     suburb,
     isFree: parsed.isFree,
     maxPrice: parsed.maxPrice,

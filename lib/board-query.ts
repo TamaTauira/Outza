@@ -15,7 +15,7 @@ export type BoardQueryParts = {
   city?: string | null
   search?: string
   categories?: string[]
-  subTag?: string
+  subTags?: string[]
   suburb?: string
   isFree?: boolean
   isLGBTI?: boolean
@@ -28,7 +28,7 @@ export function boardQueryKey(parts: BoardQueryParts): string {
     parts.city ?? '',
     parts.search ?? '',
     [...(parts.categories ?? [])].sort().join(','),
-    parts.subTag ?? '',
+    [...(parts.subTags ?? [])].sort().join(','),
     parts.suburb ?? '',
     parts.isFree ? '1' : '',
     parts.isLGBTI ? '1' : '',

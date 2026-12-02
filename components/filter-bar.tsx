@@ -28,6 +28,26 @@ export function filterChipClass(pressed: boolean) {
   return whenSegmentClass(pressed, true)
 }
 
+/** Class for a segment of a SegmentBar, in the When bar's language. */
+export function filterSegmentClass(pressed: boolean) {
+  return whenSegmentClass(pressed, false)
+}
+
+/**
+ * One segmented bar in the When bar's language — the same muted pill
+ * track, padding and segment type — for a control that is not the When
+ * bar itself (the filter rail's Filters / Reset Filters bar). Sharing
+ * the track markup and the segment class keeps every segmented control
+ * on the board in the one treatment instead of per-surface copies.
+ */
+export function SegmentBar({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-1 rounded-full bg-muted p-0.5" role="group" aria-label={label}>
+      {children}
+    </div>
+  )
+}
+
 export function FilterBar({
   dates,
   picker,

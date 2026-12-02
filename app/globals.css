@@ -1229,6 +1229,12 @@ a.rounded-full {
   min-height: 2rem;
   min-width: 2rem;
 }
+/* The switch opts out too: the shared Switch is drawn as a 44×24 pill,
+   and the 44px floor stretches it into a disc. The pill is the target
+   the design approved; the row around it keeps the full height. */
+[role="switch"] {
+  min-height: 24px;
+}
 button[class*="w-8"],
 button[class*="w-9"],
 button[class*="h-8"],

@@ -35,7 +35,7 @@ const MapView = dynamic(() => import('@/components/map-view').then((m) => m.MapV
   loading: () => <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Unfolding the map…</div>,
 })
 
-const QUIET_FILTERS: FilterState = { category: '', categories: [], subTag: '', suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: '' }
+const QUIET_FILTERS: FilterState = { category: '', categories: [], subTags: [], suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: '' }
 type Tab = 'all' | 'upcoming' | 'weekend' | 'past'
 type ResultsView = 'list' | 'map'
 

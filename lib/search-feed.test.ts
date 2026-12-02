@@ -29,12 +29,12 @@ test('a miss drops the evening cutoff before it drops the words', () => {
   assert.equal(relaxed?.args.isFree, true)
 })
 
-test('an inferred subTag never hard-gates /search', () => {
+test('an inferred style never hard-gates /search', () => {
   // "jazz" parses to category Music with an inferred Jazz tag. Explore lists
   // Adelaide jazz whose stored tags lack exactly 'Jazz', so the tag guess
   // must not reach boardWhere as a filter — the word and category still do.
   const args = searchFeedArgs('jazz', 'Adelaide', FRIDAY)
-  assert.equal(args.subTag, '')
+  assert.deepEqual(args.subTags, [])
   assert.deepEqual(args.categories, ['Music'])
   assert.equal(args.search, 'jazz')
   assert.equal(args.city, 'Adelaide')
