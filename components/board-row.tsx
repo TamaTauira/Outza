@@ -10,7 +10,7 @@ import { eventPath } from '@/lib/seo'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcon, checkedAgo, formatPrice, latestIso } from '@/lib/board'
 import { listPriceLabel } from '@/lib/price'
-import { ListClock, listClockLabel, listPlaceLine } from '@/components/list-clock'
+import { ListClock, listClockLabel } from '@/components/list-clock'
 import { formatBoardRange, liveStatus, type BoardRange } from '@/lib/listing-window'
 import type { SavedEvent } from '@/lib/saved'
 import { cn } from '@/lib/utils'
@@ -43,7 +43,7 @@ function timeLabel(when: BoardRange, end: string): string {
     if (when.hm === 'All day' || when.hm === '--:--') return when.label
     return `Starts ${when.hm}${when.ampm ? ` ${when.ampm}` : ''}`
   }
-  const next = when.endNote === '+1' ? ' the next day' : when.endNote ? ` on ${when.endNote}` : ''
+  const next = when.endNote === '+1' ? ' the next day' : ''
   return `Starts ${when.hm} ${when.ampm}, ends ${end}${next}`
 }
 
@@ -86,7 +86,6 @@ function TimeStack({ when }: { when: BoardRange }) {
           <ClockFace hm={endHm} ampm={endAmpm} floatNote={when.endNote === '+1'} />
         </span>
       ) : null}
-      {when.endNote && when.endNote !== '+1' ? <span className="vp-time-day">{when.endNote}</span> : null}
     </div>
   )
 }
@@ -115,7 +114,7 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
   const done = status.tone === 'done'
   const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city)
   const venue = tidyVenueName(ev.venueName, ev.venueAddress, ev.city)
-  const place = listPlaceLine([venue, suburb].filter(Boolean).join(' · '), when.endNote)
+  const place = [venue, suburb].filter(Boolean).join(' · ')
   const router = useRouter()
   const href = ev.href ?? eventPath(ev)
   const hasEnd = !!when.endLine

@@ -75,10 +75,16 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   assert.match(css, /\.vp-time\s*\{[^}]*grid-template-rows:\s*var\(--lh\) var\(--nlh\) var\(--lh\)/)
   assert.match(css, /\.vp-time-start\s*\{[^}]*grid-row:\s*1/)
   assert.match(css, /\.vp-time-end\s*\{[^}]*grid-row:\s*3/)
-  // A date end-note keeps its seat below the finish: pinned to row 4,
-  // since auto-placement would otherwise pull it up into the empty
-  // middle track now that the label line's element is gone.
-  assert.match(css, /\.vp-time-day\s*\{[^}]*grid-row:\s*4/)
+  // The date end-note under the finish is retired (owner call,
+  // 2026-12-02): a multi-date event's list row no longer names its end
+  // date — not as a label under the finish, not in the mobile row's
+  // place line, and not in the spoken labels. The Discover board cards
+  // keep the date in their place line: the shared listPlaceLine helper
+  // is unchanged and its behaviour stays pinned in the place-line test.
+  assert.ok(!row.includes('vp-time-day'), 'board-row must not render the retired end-date label')
+  assert.ok(!css.includes('.vp-time-day'), 'globals.css must not keep the retired end-date rule')
+  assert.ok(!row.includes('on ${when.endNote}'), 'board-row must not speak the end date in the desktop row aria-label')
+  assert.ok(!row.includes('listPlaceLine'), 'board-row must not compose a place line carrying the end date')
   // The marker's dress (P1, owner pick 2026-11-30): 9px bold in the
   // approved muted grey #B9C1BD, held in both themes, floated absolutely
   // over the am/pm (the 9px size is the owner-approved exception to the
@@ -246,6 +252,12 @@ test('a finish is spoken with to, and the place line stays one field', () => {
   assert.equal(listPlaceLine('The Hall · Newtown', null), 'The Hall · Newtown')
   assert.equal(listPlaceLine('The Hall · Newtown', '+1'), 'The Hall · Newtown')
   assert.equal(listPlaceLine('The Hall · Newtown', '2 Nov'), 'The Hall · Newtown · 2 Nov')
+  // A multi-date finish is spoken as clocks only (owner call,
+  // 2026-12-02): the range still carries its date end-note as data,
+  // but the list row's spoken label must not name it.
+  const multiDay = formatBoardRange({ date: '2026-12-03', time: '08:00', endDate: '2026-12-05', endTime: '17:00' })
+  assert.equal(multiDay.endNote, '5 Dec')
+  assert.equal(listClockLabel(multiDay), '8:00 am to 5:00 pm')
 })
 
 /** Class names in a rendered element tree, without a DOM. */
