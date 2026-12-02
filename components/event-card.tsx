@@ -65,9 +65,9 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
   const title = displayTitle(event.title)
   const { isSaved, toggle } = useSaved()
   const saved = isSaved(event.id, event.seriesKey)
-  // "Get tickets" only when the event's own outbound link is a ticket link —
-  // the same rule the event page applies (lib/listing-link). Everything else
-  // is "More info".
+  // The card's CTA label comes from the event's own outbound link — the
+  // same rule the event page applies (lib/listing-link): a ticket link is
+  // "Tickets at organiser"; everything else names where it goes.
   const ctaLabel = eventOutbound(event)?.label ?? 'More info'
   // A sub-tag that repeats the category (or an earlier tag) would render as a
   // duplicated chip ("Community, Community"). Drop repeats before slicing.
