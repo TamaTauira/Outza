@@ -24,6 +24,7 @@ import { toast } from 'sonner';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { HomeRails } from '@/components/home-rails';
+import { PersonalHome } from '@/components/personal-home';
 import { ViewToggle } from '@/components/view-toggle';
 import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
@@ -85,6 +86,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // clamped to the bottom of the short page.
   const [boardOpen, setBoardOpen] = useBackState('home:board-open', false);
   const [railIds, setRailIds] = useState<string[]>([]);
+  const [personalIds, setPersonalIds] = useState<string[]>([]);
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
@@ -95,6 +97,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const { saved } = useSaved();
   const { data: session, status: authStatus } = useSession();
   const userId = authStatus === 'authenticated' ? session?.user?.id ?? null : null;
+  // The personal rail's exclusions belong to the member who earned them:
+  // on sign-out or an account change they clear, so the anonymous home
+  // (and the next member's) is never filtered by someone else's picks.
+  useEffect(() => { setPersonalIds([]); }, [userId]);
   const boardRef = useRef<HTMLDivElement>(null);
   const cityTouched = useRef(false);
   const setCity = (c: string) => {
@@ -557,6 +563,13 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {/* The city-data surfaces mount only once the client resolution has
             run, so none of them can fetch or paint the Sydney seed's events
             under another city's heading in the meantime (E2E-13 fix-up). */}
+        {/* For a signed-in member the return strip and their personal rail
+            lead the page (R-09: the strip sits above the rails; R-08: the
+            personal rail is the first rail). Signed out, PersonalHome never
+            mounts and this order is exactly the anonymous one. */}
+        {view === 'board' && cityResolved && userId && (
+          <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} />
+        )}
         {view === 'board' && cityResolved && <FeaturedTurnstile city={city} />}
         {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'board' && cityResolved && (
@@ -565,6 +578,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             today={today}
             onSeeAll={(kind) => applyPlan(kind)}
             onShown={setRailIds}
+            excludeIds={personalIds}
           />
         )}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
@@ -712,7 +726,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             city={city}
             initialBoard={initialBoard}
             activeId={focusId}
-            excludeIds={boardOpen || searchQuery ? [] : railIds}
+            excludeIds={boardOpen || searchQuery ? [] : [...railIds, ...personalIds]}
             previewLimit={boardOpen ? undefined : 8}
             onListedCount={setBrowseCount} />
           {(boardOpen || browseCount >= 4) && <div className="flex justify-center border-t border-border px-4 py-3">

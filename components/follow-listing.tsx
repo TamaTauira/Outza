@@ -15,6 +15,7 @@ export function FollowListing({ category, venueName, city, className }: { catego
   const router = useRouter()
   const [tags, setTags] = useState<string[]>([])
   const [venues, setVenues] = useState<string[]>([])
+  const [emailOptIn, setEmailOptIn] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const key = venueName ? venueKey(venueName, city) : ''
 
@@ -28,6 +29,7 @@ export function FollowListing({ category, venueName, city, className }: { catego
       if (cancel) return
       setTags(d?.tags ?? [])
       setVenues((d?.venues ?? []).map((v: { venueKey: string }) => v.venueKey))
+      setEmailOptIn(d?.emailOptIn === true)
     }).catch(() => {}).finally(() => { if (!cancel) setLoaded(true) })
     return () => { cancel = true }
   }, [status])
@@ -44,7 +46,7 @@ export function FollowListing({ category, venueName, city, className }: { catego
     if (!res.ok) { toast.error(data?.error ?? 'Could not update that'); return }
     if (kind === 'tag') setTags(data.tags ?? [])
     else setVenues((list) => on ? list.filter((item) => item !== key) : [...list, key])
-    toast.success(on ? 'Unfollowed' : 'Following. New matches can land in your email if you opt in.')
+    toast.success(on ? 'Unfollowed' : `Following — new dates now feed your home page${emailOptIn ? ' and your digest' : ''}.`)
   }
 
   // Until the follows fetch lands the chips would render "+ Follow" and then
@@ -59,13 +61,13 @@ export function FollowListing({ category, venueName, city, className }: { catego
       {category && (
         <Chip pressed={tagOn} onClick={() => toggle('tag', category, tagOn)}>
           {tagOn ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {tagOn ? `Following ${category}` : `Follow ${category}`}
+          {tagOn ? `Following ${category}` : `Follow ${category} — get new dates first`}
         </Chip>
       )}
       {venueName && (
         <Chip pressed={venueOn} onClick={() => toggle('venue', venueName, venueOn)}>
           {venueOn ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {venueOn ? `Following ${venueName}` : `Follow ${venueName}`}
+          {venueOn ? `Following ${venueName}` : `Follow ${venueName} — get new dates first`}
         </Chip>
       )}
     </div>

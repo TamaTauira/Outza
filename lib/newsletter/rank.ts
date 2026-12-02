@@ -17,7 +17,7 @@ export const nlEventSelect = {
   id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
   suburb: true, city: true, category: true, subTags: true, isFree: true, isLGBTI: true, price: true, priceMin: true, priceMax: true, feesIncluded: true,
   imageUrl: true, imageColor: true, ticketUrl: true, source: true, sources: true, status: true, statusSource: true, lastVerifiedAt: true, updatedAt: true,
-  createdAt: true, latitude: true, longitude: true, ageRestriction: true, recurrence: true, duplicateOfId: true, views: true, ticketClicks: true,
+  createdAt: true, latitude: true, longitude: true, ageRestriction: true, recurrence: true, duplicateOfId: true, promoterId: true, views: true, ticketClicks: true,
   imageAsset: { select: { id: true, originalPath: true, sourceUrl: true, isPublic: true, status: true } },
   _count: { select: { savedBy: true, attendees: true } },
 } as const
@@ -83,7 +83,7 @@ export interface Picked {
 
 /**
  * Personalised selection for one subscriber.
- * Editorial picks come only from digest categories, followed interests, followed venues, and saved events.
+ * Editorial picks come only from digest categories, followed interests, followed venues, followed promoters, and saved events.
  * Views, vibe and lookalike saves re-rank inside that set. They never add a category the person did not opt into.
  * Skips past, cancelled, duplicate and already-started events. Editorial picks skip the previous two real issues; saved reminders still appear.
  */
@@ -104,7 +104,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
 
   const personalise = await prisma.user.findUnique({ where: { id: userId }, select: { emailActivityPersonalisation: true } })
   const useEmailClicks = personalise?.emailActivityPersonalisation === true
-  const [pool, savedRows, attended, clicks, recent, signals, venueFollows, togetherItems, promos] = await Promise.all([
+  const [pool, savedRows, attended, clicks, recent, signals, venueFollows, promoterFollows, togetherItems, promos] = await Promise.all([
     loadPool(city, from, to),
     prisma.savedEvent.findMany({
       where: { userId, event: { date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null } },
@@ -133,6 +133,11 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
       select: { kind: true, event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true } } },
     }),
     prisma.venueFollow.findMany({ where: { userId }, select: { venueName: true }, take: 40 }),
+    prisma.promoterFollow.findMany({
+      where: { followerId: userId },
+      take: 40,
+      select: { promoterId: true, promoter: { select: { orgName: true, name: true } } },
+    }),
     prisma.togetherItem.findMany({
       where: {
         eventId: { not: null },
@@ -176,6 +181,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     birthYear: user.birthYear,
     reminderOptIn: user.reminderOptIn,
     venueNames: venueFollows.map((v) => v.venueName),
+    promoters: promoterFollows.map((p) => ({ id: p.promoterId, name: p.promoter.orgName ?? p.promoter.name ?? '' })),
     saved: savedRows.map((s) => anchor(s.event)),
     attended: attended.map((a) => anchor(a.event)),
     viewed,
@@ -199,7 +205,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     free: (e) => !used.has(e.id),
     take: (e) => used.add(e.id),
     allow: (row) => inDigestScope({
-      id: row.id, title: row.title, description: row.description, category: row.category, subTags: row.subTags ?? [], venueName: row.venueName,
+      id: row.id, title: row.title, description: row.description, category: row.category, subTags: row.subTags ?? [], venueName: row.venueName, promoterId: row.promoterId,
     }, profile),
   })
 

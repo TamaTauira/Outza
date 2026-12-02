@@ -26,7 +26,7 @@ const FRIENDLY: Record<string, string> = {
   Comedy: 'comedy',
 }
 
-const PERSONAL_WHY = new Set(['saved-like', 'viewed', 'viewed-category', 'interest', 'vibe', 'venue', 'clicked', 'lgbtiq', 'family', 'together', 'itinerary'])
+const PERSONAL_WHY = new Set(['saved-like', 'viewed', 'viewed-category', 'interest', 'vibe', 'venue', 'promoter', 'clicked', 'lgbtiq', 'family', 'together', 'itinerary'])
 const COMEDY_KEYS = new Set(['comedy', 'stand-up', 'standup', 'stand up'])
 
 export interface DigestEvent {
@@ -51,6 +51,7 @@ export interface DigestEvent {
   longitude: number | null
   status: string
   duplicateOfId: string | null
+  promoterId?: string | null
   source: string
   lastVerifiedAt: Date | null
   updatedAt: Date
@@ -76,6 +77,8 @@ export interface TasteProfile {
   thin: boolean
   interests: Set<string>
   venueNames: string[]
+  /** Followed promoter id -> display name (B4: R-48 — a follow is an explicit ask here too). */
+  promoterNames: Map<string, string>
   suburbWeights: Map<string, number>
   categoryWeights: Map<string, number>
   clickWeights: Map<string, number>
@@ -212,6 +215,7 @@ export interface TasteSource {
   birthYear?: number | null
   reminderOptIn?: boolean
   venueNames: string[]
+  promoters?: { id: string; name: string }[]
   saved: TasteAnchor[]
   attended?: TasteAnchor[]
   viewed?: TasteAnchor[]
@@ -284,16 +288,19 @@ export interface ScopeEvent {
   category: string
   subTags: string[]
   venueName: string
+  promoterId?: string | null
 }
 
 /**
  * An event may appear only when the recipient asked to be emailed about it:
- * a digest category or followed interest, a followed venue, or that exact saved event.
+ * a digest category or followed interest, a followed venue, a followed
+ * promoter, or that exact saved event.
  * Views, vibe answers and lookalike saves can re-rank inside that set. They cannot add a category.
  */
 export function inDigestScope(event: ScopeEvent, profile: TasteProfile): boolean {
   if (profile.savedIds.has(event.id)) return true
   if (venueHit(event.venueName, profile.venueNames)) return true
+  if (event.promoterId && profile.promoterNames.has(event.promoterId)) return true
   return matchesExplicitInterest(event, profile)
 }
 
@@ -307,6 +314,8 @@ function askedWhy(event: ScopeEvent, profile: TasteProfile): string {
   if (profile.savedIds.has(event.id)) return 'One of your keepers'
   const venue = venueHit(event.venueName, profile.venueNames)
   if (venue) return `Because you follow ${event.venueName}`
+  const promoter = event.promoterId ? profile.promoterNames.get(event.promoterId) : undefined
+  if (promoter) return `Because you follow ${promoter}`
   if (comedyOptIn(profile) && comedyish(event)) return 'Because you follow comedy'
   if (hasInterest(profile, event.category)) return `Because you follow ${event.category}`
   return `Worth a peep in ${profile.city}`
@@ -355,7 +364,7 @@ export function buildProfile(src: TasteSource): TasteProfile {
   const freeRelevant = freeOnly || (maxPrice != null && maxPrice <= 80) || freeRatio >= 0.3
 
   const anchors = [...src.saved, ...(src.viewed ?? []), ...(src.together ?? [])]
-  const signals = src.preferredCategories.length + src.venueNames.length + src.saved.length
+  const signals = src.preferredCategories.length + src.venueNames.length + (src.promoters?.length ?? 0) + src.saved.length
     + (src.attended?.length ?? 0)
     + (minor ? 0 : (src.viewed?.length ?? 0) + (src.together?.length ?? 0) + (src.clickedCategories?.length ?? 0) + vibeLabels.length + (src.itinerary?.length ?? 0))
   const thin = signals === 0
@@ -375,6 +384,7 @@ export function buildProfile(src: TasteSource): TasteProfile {
     thin,
     interests: new Set(src.preferredCategories),
     venueNames: src.venueNames,
+    promoterNames: new Map((src.promoters ?? []).filter((p) => p.id && p.name?.trim()).map((p) => [p.id, p.name.trim()])),
     suburbWeights,
     categoryWeights,
     clickWeights,
@@ -449,6 +459,8 @@ export function scoreEvent<T extends DigestEvent>(event: T, profile: TasteProfil
   if (profile.itineraryIds.has(event.id)) add('itinerary', 30, 'On your Itinerary')
   const venue = venueHit(event.venueName, profile.venueNames)
   if (venue) add('venue', 36, `Because you follow ${event.venueName}`)
+  const promoterName = event.promoterId ? profile.promoterNames.get(event.promoterId) : undefined
+  if (promoterName) add('promoter', 34, `Because you follow ${promoterName}`)
   if (comedyOptIn(profile) && comedyish(event)) add('interest', 24, 'Because you follow comedy')
   else if (hasInterest(profile, event.category)) add('interest', 22, `Because you follow ${event.category}`)
   if (profile.vibeLabels.includes('Comedy') && comedyish(event)) add('vibe', 14, 'Lines up with your comedy vibe')
@@ -581,12 +593,14 @@ function becauseTitleFor(event: DigestEvent, profile: TasteProfile): string {
   if (hasInterest(profile, event.category)) return `Because you follow ${friendlyCategory(event.category)}`
   const venue = venueHit(event.venueName, profile.venueNames)
   if (venue) return `Because you follow ${event.venueName}`
+  const promoter = event.promoterId ? profile.promoterNames.get(event.promoterId) : undefined
+  if (promoter) return `Because you follow ${promoter}`
   if (profile.savedIds.has(event.id)) return 'Still on your list'
   return profile.becauseTitle ?? 'Picked for you'
 }
 
 function hasEmailAsk(profile: TasteProfile): boolean {
-  return profile.interests.size > 0 || profile.savedIds.size > 0 || profile.venueNames.some((v) => v.trim().length >= 4)
+  return profile.interests.size > 0 || profile.savedIds.size > 0 || profile.promoterNames.size > 0 || profile.venueNames.some((v) => v.trim().length >= 4)
 }
 
 export function rankDigest<T extends DigestEvent>(events: T[], profile: TasteProfile, opts: RankOpts): DigestSelection<T> {
@@ -598,8 +612,8 @@ export function rankDigest<T extends DigestEvent>(events: T[], profile: TastePro
   if (!hasEmailAsk(profile)) return empty
 
   const scored = events.map((e) => scoreEvent(e, profile)).sort(byScore)
-  // Editorial slots stay inside followed categories and followed venues. A save does not open its category.
-  const editorial = scored.filter((e) => eligible(e, profile, opts, false) && (matchesExplicitInterest(e, profile) || !!venueHit(e.venueName, profile.venueNames)))
+  // Editorial slots stay inside followed categories, followed venues and followed promoters. A save does not open its category.
+  const editorial = scored.filter((e) => eligible(e, profile, opts, false) && (matchesExplicitInterest(e, profile) || !!venueHit(e.venueName, profile.venueNames) || (e.promoterId != null && profile.promoterNames.has(e.promoterId))))
   const used = new Set<string>()
   const series = new Set<string>()
 
