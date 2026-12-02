@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { presentListing, selectedSubTags, withCategories } from './categories'
+import { areaGroupsFor, areasForCity, compareAreasAZ, presentListing, selectedSubTags, sortAreasAZ, withCategories } from './categories'
 
 // The E2E-35 shape: an event the source states is online, whose record
 // also carries the organiser's physical venue.
@@ -85,6 +86,70 @@ test('withCategories keeps Workshop while either of its two categories stays pic
   const start = { category: 'Business', categories: ['Business'], subTags: ['Workshop'] }
   assert.deepEqual(withCategories(start, ['Education']).subTags, ['Workshop'])
   assert.deepEqual(withCategories(start, ['Music']).subTags, [])
+})
+
+// The suburb/area presentation order (owner directive, 2026-12-03):
+// every suburb list a person reads is plain A–Z — case-insensitive,
+// en-AU — whatever order the catalogue or the feed holds it in.
+
+test('sortAreasAZ presents a city catalogue in plain A–Z', () => {
+  assert.deepEqual(sortAreasAZ(areasForCity('Melbourne')), [
+    'Brighton', 'Brunswick', 'Carlton', 'CBD', 'Collingwood', 'Docklands', 'Fitzroy', 'Footscray',
+    'Hawthorn', 'Northcote', 'Parkville', 'Port Melbourne', 'Prahran', 'Richmond', 'South Melbourne',
+    'South Yarra', 'Southbank', 'St Kilda', 'Williamstown', 'Windsor',
+  ])
+  assert.deepEqual(sortAreasAZ(areasForCity('Brisbane')), [
+    'CBD', 'Fortitude Valley', 'Kangaroo Point', 'New Farm', 'Paddington',
+    'South Bank', 'South Brisbane', 'Spring Hill', 'West End', 'Woolloongabba',
+  ])
+  const sydney = sortAreasAZ(areasForCity('Sydney'))
+  assert.equal(sydney[0], 'Balmain')
+  assert.equal(sydney[sydney.length - 1], 'Woolloomooloo')
+})
+
+test('sortAreasAZ is case-insensitive and never mutates its input', () => {
+  assert.deepEqual(sortAreasAZ(['zebra', 'Apple', 'mango', 'Bondi', 'balmain']), ['Apple', 'balmain', 'Bondi', 'mango', 'zebra'])
+  const input = ['Newtown', 'Bondi', 'Manly']
+  assert.deepEqual(sortAreasAZ(input), ['Bondi', 'Manly', 'Newtown'])
+  assert.deepEqual(input, ['Newtown', 'Bondi', 'Manly'], 'the input list is left exactly as it was')
+})
+
+test('the catalogues keep their curated order — only presentation sorts', () => {
+  // Matching and reconcile read these arrays as curated; the sort lives
+  // at the render, so the source lists must come back untouched.
+  sortAreasAZ(areasForCity('Melbourne'))
+  assert.deepEqual(areasForCity('Melbourne').slice(0, 3), ['CBD', 'Carlton', 'Parkville'])
+  assert.deepEqual(areasForCity('Sydney').slice(0, 2), ['CBD', 'Inner West'])
+})
+
+test('every board area group sorts A–Z under the one comparator, set unchanged', () => {
+  for (const group of areaGroupsFor('Sydney')) {
+    const sorted = sortAreasAZ(group.suburbs)
+    assert.equal(sorted.length, group.suburbs.length)
+    assert.deepEqual(new Set(sorted), new Set(group.suburbs))
+    for (let i = 1; i < sorted.length; i++) {
+      assert.ok(compareAreasAZ(sorted[i - 1], sorted[i]) <= 0, `${group.label}: ${sorted[i - 1]} must not follow ${sorted[i]}`)
+    }
+  }
+})
+
+test('every suburb list surface presents through sortAreasAZ', () => {
+  const menu = readFileSync(new URL('../components/filter-menu.tsx', import.meta.url), 'utf8')
+  const panel = readFileSync(new URL('../components/filter-panel.tsx', import.meta.url), 'utf8')
+  const community = readFileSync(new URL('../components/community-board.tsx', import.meta.url), 'utf8')
+  const route = readFileSync(new URL('../app/api/local/route.ts', import.meta.url), 'utf8')
+  // The board Area menu sorts each section's suburbs, groups untouched.
+  assert.match(menu, /suburbs: sortAreasAZ\(/)
+  assert.match(menu, /suburbs: sortAreasAZ\(all\)/)
+  // The Local panel's Area chips render the sorted copy of the feed list.
+  assert.match(menu, /const orderedSuburbs = sortAreasAZ\(suburbs\)/)
+  assert.match(menu, /orderedSuburbs\.map/)
+  // The filter drawer's suburb options sort, in the grouped and flat forms.
+  assert.match(panel, /sortAreasAZ\(areas\.filter\(/)
+  assert.match(panel, /sortAreasAZ\(areas\)\.map/)
+  // The community pages' suburb nav and the Local feed's choices too.
+  assert.match(community, /sortAreasAZ\(\[/)
+  assert.match(route, /sortAreasAZ\(\[\.\.\.suburbByLower\.values\(\)\]\)/)
 })
 
 test('selectedSubTags reads a restored single-style set as the one-item list', () => {
