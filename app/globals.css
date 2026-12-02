@@ -1021,6 +1021,20 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
    The bound used to come for free from one engine's filter-region
    clipping, which WebKit does not share; it is stated explicitly now. */
 .vp-melt-img { -webkit-clip-path: inset(-3px); clip-path: inset(-3px); }
+/* A copy on the axis the photo spans outright (its own gap is 0) keeps
+   no seam overscan: the sharp layer's edge there is the frame's edge, so
+   the fold-in is not underpaint, and in the corner wings — the
+   perpendicular band, which no sharp layer covers — it painted as a
+   flat foreign tab along the frame's edge (the peek/hero sliver). A
+   copy on the band axis keeps the full overscan: its fold-in underpaints
+   the sharp layer's edge pixel at fractional fit offsets, and zeroing
+   it exposed a 1px surface line at the seam. The factor follows the
+   copy's own gap and ramps over the first pixel, so a near-spanning
+   photo settles smoothly between the two. */
+.vp-melt-top { -webkit-clip-path: inset(calc(-3px * clamp(0, var(--vp-gap-y, 0px) / 1px, 1)) -3px -3px -3px); clip-path: inset(calc(-3px * clamp(0, var(--vp-gap-y, 0px) / 1px, 1)) -3px -3px -3px); }
+.vp-melt-bottom { -webkit-clip-path: inset(-3px -3px calc(-3px * clamp(0, var(--vp-gap-y, 0px) / 1px, 1)) -3px); clip-path: inset(-3px -3px calc(-3px * clamp(0, var(--vp-gap-y, 0px) / 1px, 1)) -3px); }
+.vp-melt-left { -webkit-clip-path: inset(-3px -3px -3px calc(-3px * clamp(0, var(--vp-gap-x, 0px) / 1px, 1))); clip-path: inset(-3px -3px -3px calc(-3px * clamp(0, var(--vp-gap-x, 0px) / 1px, 1))); }
+.vp-melt-right { -webkit-clip-path: inset(-3px calc(-3px * clamp(0, var(--vp-gap-x, 0px) / 1px, 1)) -3px -3px); clip-path: inset(-3px calc(-3px * clamp(0, var(--vp-gap-x, 0px) / 1px, 1)) -3px -3px); }
 /* The soft copies mask out with distance from the seam. In the wide
    regime a third stop caps their reach well inside the band, so the
    lightly blurred mirror never spans a hero band; at card geometry
