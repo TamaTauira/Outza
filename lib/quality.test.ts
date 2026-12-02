@@ -56,3 +56,10 @@ test('price summary and the board label resolve the same stored price the same w
   assert.equal(priceSummary(flagged).range, '$25 – $80')
   assert.equal(listPriceLabel(flagged.isFree, flagged.price, flagged.priceMin, flagged.priceMax).text, '$25–$80')
 })
+
+test('price summary rounds displayed amounts the same way as the cards (D6)', () => {
+  assert.equal(priceSummary({ isFree: false, price: '$74.87', priceMin: 74.87, priceMax: 74.87 }).range, '$75')
+  // A range whose ends round to the same dollar collapses to it.
+  assert.equal(priceSummary({ isFree: false, price: null, priceMin: 75.2, priceMax: 75.4 }).range, '$75')
+  assert.equal(priceSummary({ isFree: false, price: null, priceMin: 74.87, priceMax: 240.4 }).range, '$75 – $240')
+})

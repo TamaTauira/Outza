@@ -11,7 +11,7 @@ export function outingCity(raw: string | undefined | null): string {
 
 const OUTING_SELECT = {
   id: true, title: true, date: true, time: true, endTime: true, venueName: true, suburb: true, city: true,
-  category: true, isFree: true, price: true, priceMin: true, ticketUrl: true, latitude: true, longitude: true,
+  category: true, isFree: true, price: true, priceMin: true, priceMax: true, ticketUrl: true, latitude: true, longitude: true,
 } as const
 
 function clockOf(mins: number): string {

@@ -194,12 +194,20 @@ test('overnight finishes keep a later date, and a backwards morning clock is not
   assert.equal(resolveSchedule({ ...base, time: '06:15', endTime: '06:00' }, day).bogusEnd, true)
 })
 
-test('a published 11:59pm finish is a real finish, not a placeholder', () => {
+test('a same-day 23:59 finish is the end-of-day default, not a published finish', () => {
+  // Listings whose source states no end time arrive with the platforms'
+  // 23:59 end-of-day stamp. Printing it as an 11:59pm finish is fake
+  // precision, so the clock shows the start alone.
   const verao = formatBoardRange({ ...base, time: '15:00', endTime: '23:59' })
-  assert.equal(verao.label, '3:00pm – 11:59pm')
-  assert.equal(verao.endLine, '– 11:59 pm')
+  assert.equal(verao.label, '3:00pm')
+  assert.equal(verao.endLine, null)
   assert.equal(verao.endNote, null)
-  assert.equal(boardClockLine({ ...base, time: '17:00', endTime: '23:59' }), '5:00pm – 11:59pm')
+  assert.equal(boardClockLine({ ...base, time: '17:00', endTime: '23:59' }), '5:00pm')
+  // A real finish before the default still shows.
+  const real = formatBoardRange({ ...base, time: '15:00', endTime: '23:30' })
+  assert.equal(real.label, '3:00pm – 11:30pm')
+  // The multi-day guard's territory is untouched: a run's last-day
+  // 23:59 finish still shows, with its date note.
   const run = formatBoardRange({ ...base, time: '15:00', endTime: '23:59', endDate: '2026-11-02T00:00:00.000Z' })
   assert.equal(run.label, '3:00pm – 11:59pm')
   assert.equal(run.endLine, '– 11:59 pm')

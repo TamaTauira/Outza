@@ -12,6 +12,7 @@ import { eventsToIcs } from '@/lib/ics'
 import { eventToItem, useItinerary } from '@/lib/itinerary'
 import { notifyAddedToItinerary, notifyRemovedFromItinerary } from '@/lib/notify'
 import type { PlanView, PlanViewStop } from '@/lib/plan-picks'
+import { listPriceLabel } from '@/lib/price'
 import { eventPath } from '@/lib/seo'
 import { cn } from '@/lib/utils'
 
@@ -206,7 +207,7 @@ function PlanStop({
         <span>{whenLine(event.date, event.time, today)}</span>
         <span className="inline-flex min-w-0 items-center gap-1"><MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />{event.venueName}{event.suburb ? `, ${event.suburb}` : ''}</span>
       </p>
-      <p className="mt-1 text-sm text-muted-foreground">{event.category} · {event.isFree ? 'Free' : (event.price || COPY.priceFallback)}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{event.category} · {listPriceLabel(event.isFree, event.price ?? null, event.priceMin ?? null, event.priceMax ?? null).text}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button type="button" size="md" variant={saved ? 'outline' : 'primary'} disabled={busy} onClick={onKeep}>
           {saved ? COPY.onItinerary : COPY.keepStop}

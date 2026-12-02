@@ -21,6 +21,7 @@ export type OutingEvent = {
   isFree: boolean
   price?: string | null
   priceMin?: number | null
+  priceMax?: number | null
   ticketUrl?: string | null
   latitude?: number | null
   longitude?: number | null

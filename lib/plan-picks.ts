@@ -57,6 +57,8 @@ export type PlanViewStop =
         category: string
         isFree: boolean
         price?: string | null
+        priceMin?: number | null
+        priceMax?: number | null
       }
     }
   | { kind: 'tip'; tip: 'dining' | 'transport'; text: string; href: string }

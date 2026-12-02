@@ -23,7 +23,8 @@ import { contributedFieldSources } from '@/lib/source-record'
 import { areaForPostcode, includeInAudience } from '@/lib/profile-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { presentListing } from '@/lib/categories'
-import { hiddenFromPublic, sessionDateKey, titleAgreesWithSession } from '@/lib/listing-visibility'
+import { hiddenFromPublic, publicShowingSiblings, sessionDateKey, titleAgreesWithSession } from '@/lib/listing-visibility'
+import { resolveShowingPriceFields } from '@/lib/price'
 
 const RELATED_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
@@ -78,7 +79,20 @@ async function queryEventCore(id: string) {
   const redacted = redactCommunityPublic(event)
   if (!redacted.imageUrl) redacted.imageAsset = null
 
-  const [relatedRows, tiers, duplicateTarget, fieldSources] = await Promise.all([
+  // Duplicate rows for this same showing (filed by another source, not
+  // marked as duplicates) can state a different price. The board and the
+  // featured rail collapse those copies and resolve one price through
+  // the shared helper — the event page and peek apply the same rule
+  // here, so a card and the page it opens can never quote two different
+  // figures for the one night. The sibling set must be visibility-
+  // filtered first: the board feed only ever sees public rows, so this
+  // set is held to the same predicates (PUBLIC_EVENT_AND in the query,
+  // then the hidden / moderation / past post-filter the related rows
+  // below get) — a non-public duplicate must not blank or rewrite the
+  // price the board card shows.
+  const dayStart = new Date(`${sessionKey}T00:00:00.000Z`)
+  const dayEnd = new Date(dayStart.getTime() + 86_400_000)
+  const [relatedRows, tiers, duplicateTarget, fieldSources, showingSiblings] = await Promise.all([
     prisma.event.findMany({
       where: {
         id: { not: event.id },
@@ -98,7 +112,22 @@ async function queryEventCore(id: string) {
       ? prisma.event.findUnique({ where: { id: event.duplicateOfId }, select: { id: true, title: true } })
       : Promise.resolve(null),
     contributedFieldSources(event.id, event.source),
+    prisma.event.findMany({
+      where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
+      select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, isFree: true, price: true, priceMin: true, priceMax: true },
+    }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; status: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
   ])
+  const visibleSiblings = showingSiblings.filter((sibling) => !isHiddenFromPublic(sibling))
+  const priceFields = resolveShowingPriceFields([event, ...publicShowingSiblings(event, visibleSiblings)])
+  // Stamp the resolved price on the row this payload is built from:
+  // the canonical statement when the copies agree (the fuller one, so
+  // the page shows the range a "From" floor only hinted at), or the
+  // no-price fields on a genuine conflict — the same fields the cards
+  // render, so the summary and the presented listing below agree.
+  if (priceFields) {
+    Object.assign(event, priceFields)
+    Object.assign(redacted, priceFields)
+  }
 
   const ownActivity = activityTitle(event.title)
   const related = relatedRows.filter((r) => !hiddenFromPublic(r) && !isPastEvent(r)).filter((r) => {

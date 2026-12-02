@@ -8,7 +8,7 @@
 import { CITIES } from '@/lib/cities'
 import { boardClockLine, resolveSchedule } from '@/lib/listing-window'
 import { cityToday } from '@/lib/seo'
-import { BOOKING_FEES_NOTE, readPrice, resolveStoredPrice } from '@/lib/price'
+import { BOOKING_FEES_NOTE, readPrice, resolveStoredPrice, roundDisplayDollars } from '@/lib/price'
 
 export type EventStatus = 'SCHEDULED' | 'CANCELLED' | 'POSTPONED' | 'RESCHEDULED' | 'SOLD_OUT'
 export type Recurrence = 'DAILY' | 'WEEKLY' | 'FORTNIGHTLY' | 'MONTHLY' | 'RECURRING'
@@ -142,7 +142,11 @@ export function promoterCanEditEvent(source: string | null | undefined): boolean
   return source === 'promoter' || source === 'community'
 }
 
-const money = (n: number) => (n === 0 ? 'Free' : `$${Number.isInteger(n) ? n : n.toFixed(2)}`)
+// Shown prices round half-up to whole dollars (owner decision D6,
+// 2026-12-02) — the same display rounding formatPrice applies, so the
+// event page never disagrees with the card that led to it. The stored
+// amounts and the sanity thresholds stay exact.
+const money = (n: number) => (n === 0 ? 'Free' : `$${roundDisplayDollars(n)}`)
 
 /** Noted beside the price when a free class is pooled with paid classes. The free tickets are never the headline. */
 export const FREE_TICKETS_NOTE = 'Free tickets available'
@@ -165,7 +169,9 @@ export function priceSummary(ev: { isFree: boolean; price?: string | null; price
   // A free class pooled with paid classes leads with the paid amount the range
   // can stand behind; the free tickets are noted, never headlined, and never
   // rendered as a "Free – $X" range.
-  const range = r.hasFree ? `From ${money(max)}` : max !== min ? `${money(min)} – ${money(max)}` : r.fromOnly ? `From ${money(min)}` : money(min)
+  // A range whose ends round to the same dollar shows as that single
+  // figure, never "$75 – $75".
+  const range = r.hasFree ? `From ${money(max)}` : roundDisplayDollars(max) !== roundDisplayDollars(min) ? `${money(min)} – ${money(max)}` : r.fromOnly ? `From ${money(min)}` : money(min)
   return { range, fees, freeNote }
 }
 
@@ -315,9 +321,13 @@ export function outzaVerified(ev: VerifiedInput, now = Date.now()): { ok: boolea
 /** What we can honestly say about the schedule. A finish earlier than the start is hidden unless it is a real next-morning close. */
 export function scheduleCue(ev: { time?: string | null; endTime?: string | null; endDate?: Date | string | null; date?: Date | string | null }): { label: string; detail: string } {
   const start = ev.time && /^\d{1,2}:\d{2}/.test(ev.time)
-  const end = ev.endTime && /^\d{1,2}:\d{2}/.test(ev.endTime)
   const startKey = ev.date ? (typeof ev.date === 'string' ? ev.date : ev.date.toISOString()).slice(0, 10) : ''
   const endKey = ev.endDate ? (typeof ev.endDate === 'string' ? ev.endDate : ev.endDate.toISOString()).slice(0, 10) : ''
+  // A same-day 23:59 finish is the platforms' end-of-day default, not a
+  // listed finish (formatBoardRange applies the same rule to the printed
+  // clock), so the cue must not claim a finish was listed. A multi-day
+  // run's last-day finish stays listed — the multi-day guard's path.
+  const end = ev.endTime && /^\d{1,2}:\d{2}/.test(ev.endTime) && !(ev.endTime.startsWith('23:59') && !(endKey > startKey))
   const sched = resolveSchedule({ date: ev.date ?? (startKey || '1970-01-01'), endDate: ev.endDate, time: ev.time, endTime: ev.endTime }, startKey || '1970-01-01')
   const clock = boardClockLine({ date: ev.date ?? (startKey || '1970-01-01'), endDate: ev.endDate, time: ev.time, endTime: ev.endTime })
   if (sched.bogusEnd) {

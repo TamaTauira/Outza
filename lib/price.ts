@@ -276,6 +276,206 @@ export function resolveStoredPrice(
   return { ...NO_AMOUNTS, kind: verbatim ? 'paid' : 'unknown', verbatim }
 }
 
+/** The stored price fields every surface reads a price from. */
+export type StoredPriceFields = {
+  isFree?: boolean | null
+  price?: string | null
+  priceMin?: number | null
+  priceMax?: number | null
+}
+
+/** Price fields that render as no price on every surface ("See website" on cards, "Price at source" on the desktop list). */
+export const UNKNOWN_PRICE_FIELDS = { isFree: false, price: null, priceMin: null, priceMax: null } as const
+
+/**
+ * A comparable signature of a row's definitive price resolution, or null
+ * when the row states no price (an unstated price contradicts nothing).
+ * The signature is the row's DISPLAYED price (after D6 rounding), with
+ * verbatim labels normalised for case and whitespace — so two rows whose
+ * prices render identically share a signature.
+ */
+export function storedPriceSignature(row: StoredPriceFields): string | null {
+  const statement = priceStatement(row)
+  if (!statement) return null
+  if (statement.kind === 'free') return 'free'
+  if (statement.kind === 'suppressed') return 'suppressed'
+  if (statement.kind === 'verbatim') return statement.display
+  return `paid:${statement.display}`
+}
+
+function normaliseVerbatimLabel(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+/**
+ * One row's price as a comparable statement: what it displays, the
+ * resolved range behind the display, and whether it is only a floor
+ * ("From $X"). Null when the row states no price at all.
+ */
+interface PriceStatement {
+  row: StoredPriceFields
+  kind: 'free' | 'paid' | 'suppressed' | 'verbatim'
+  /** The exact text this statement renders (verbatim labels normalised). */
+  display: string
+  min: number | null
+  max: number | null
+  fromOnly: boolean
+  hasFree: boolean
+}
+
+function priceStatement(row: StoredPriceFields): PriceStatement | null {
+  const fields: StoredPriceFields = {
+    isFree: row.isFree === true,
+    price: row.price ?? null,
+    priceMin: row.priceMin ?? null,
+    priceMax: row.priceMax ?? null,
+  }
+  const r = resolveStoredPrice(fields.isFree === true, fields.price, fields.priceMin, fields.priceMax)
+  if (r.kind === 'free') return { row: fields, kind: 'free', display: 'Free', min: 0, max: 0, fromOnly: false, hasFree: false }
+  if (r.suppressed) return { row: fields, kind: 'suppressed', display: 'suppressed', min: null, max: null, fromOnly: false, hasFree: false }
+  if (r.kind !== 'paid') return null
+  if (r.verbatim) {
+    return { row: fields, kind: 'verbatim', display: `verbatim:${normaliseVerbatimLabel(r.verbatim)}`, min: null, max: null, fromOnly: false, hasFree: false }
+  }
+  const label = listPriceLabel(fields.isFree === true, fields.price, fields.priceMin, fields.priceMax)
+  return { row: fields, kind: 'paid', display: label.text, min: r.min, max: r.max, fromOnly: r.fromOnly, hasFree: r.hasFree }
+}
+
+/**
+ * Two statements agree when they render the identical display text, or
+ * when one is a "From $X" floor and the other is a fuller range starting
+ * at that same (display-rounded) floor — the floor statement says
+ * nothing the range contradicts. Everything else that differs (free vs
+ * paid, two different single prices, ranges with different floors, an
+ * exact price against a range) is a genuine disagreement.
+ */
+function statementsCompatible(a: PriceStatement, b: PriceStatement): boolean {
+  if (a.display === b.display) return true
+  const from = a.kind === 'paid' && a.fromOnly ? a : b.kind === 'paid' && b.fromOnly ? b : null
+  if (!from) return false
+  const other = from === a ? b : a
+  if (other.kind !== 'paid' || other.fromOnly) return false
+  if (from.min == null || other.min == null || other.max == null) return false
+  if (roundDisplayDollars(other.max) - roundDisplayDollars(other.min) <= 0) return false
+  return roundDisplayDollars(other.min) === roundDisplayDollars(from.min)
+}
+
+function analyseShowingPrices(rows: StoredPriceFields[]): { statements: PriceStatement[]; conflict: boolean } {
+  const statements = rows.map(priceStatement).filter((s): s is PriceStatement => s != null)
+  let conflict = false
+  for (let i = 0; i < statements.length && !conflict; i++) {
+    for (let j = i + 1; j < statements.length; j++) {
+      if (!statementsCompatible(statements[i], statements[j])) {
+        conflict = true
+        break
+      }
+    }
+  }
+  return { statements, conflict }
+}
+
+/**
+ * True when rows for the one showing state genuinely incompatible
+ * prices. The sources behind the rows disagree, so no surface may pick
+ * one of them silently: the showing renders with UNKNOWN_PRICE_FIELDS
+ * until the data agrees. (One price per event instance, rendered
+ * identically everywhere, is the standing rule; a real disagreement
+ * falls back to "See website", per the data-quality policy.)
+ * Statements that merely say the same thing differently — an identical
+ * display after rounding, a "From" floor beside the range that starts
+ * at that floor, a verbatim label in different case — are NOT
+ * conflicts; see resolveShowingPriceFields for the canonical price.
+ */
+export function showingPriceConflict(rows: StoredPriceFields[]): boolean {
+  return analyseShowingPrices(rows).conflict
+}
+
+/** How much a statement says: a wider range beats a floor, a floor beats nothing extra. */
+function statementFullness(s: PriceStatement): [number, number, number] {
+  if (s.kind !== 'paid' || s.min == null || s.max == null) return [0, 0, 0]
+  return [roundDisplayDollars(s.max) - roundDisplayDollars(s.min), s.fromOnly ? 0 : 1, s.hasFree ? 1 : 0]
+}
+
+/**
+ * The one price a showing renders everywhere, resolved from every row
+ * that states one. Returns null when no row states a price (callers
+ * keep the row they already have). On a genuine conflict it returns
+ * UNKNOWN_PRICE_FIELDS. Otherwise it returns the canonical statement's
+ * stored fields — the FULLER statement when compatible statements
+ * differ in detail (a range beats the "From" floor that matches it) —
+ * so the collapse/detail layers can stamp those fields onto whichever
+ * row they keep, and every surface renders the same price.
+ */
+export function resolveShowingPriceFields(rows: StoredPriceFields[]): StoredPriceFields | null {
+  const { statements, conflict } = analyseShowingPrices(rows)
+  if (!statements.length) return null
+  if (conflict) return { ...UNKNOWN_PRICE_FIELDS }
+  let best = statements[0]
+  for (const statement of statements.slice(1)) {
+    const a = statementFullness(statement)
+    const b = statementFullness(best)
+    if (a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2])))) best = statement
+  }
+  if (best.kind === 'verbatim') {
+    // Verbatim statements all tie on fullness, so the winner used to be
+    // whichever row the caller happened to load first — and the board
+    // and the event page load their rows in different orders, so one
+    // label rendered with different spacing or capitalisation per
+    // surface ("Gold coin donation" here, "  gold   coin donation "
+    // there). Stamp one canonical form instead: trimmed and
+    // whitespace-collapsed like the comparison normalisation, chosen
+    // by an order-independent rule that never depends on row order.
+    // Plain lexicographic order systematically prefers ALL-CAPS
+    // variants in UTF-16 order ("GOLD COIN DONATION" sorts before
+    // "Gold coin donation"), so prefer a variant that is not
+    // all-uppercase (one containing a lowercase letter) when one
+    // exists, taking the lexicographically smallest of those; when
+    // every variant is all-caps, the lexicographically smallest of
+    // those is the deterministic fallback.
+    let canonical: string | null = null
+    let canonicalNonCaps: string | null = null
+    for (const statement of statements) {
+      if (statement.kind !== 'verbatim') continue
+      const variant = (statement.row.price ?? '').trim().replace(/\s+/g, ' ')
+      if (!variant) continue
+      if (canonical === null || variant < canonical) canonical = variant
+      if (/\p{Ll}/u.test(variant) && (canonicalNonCaps === null || variant < canonicalNonCaps)) canonicalNonCaps = variant
+    }
+    if (canonicalNonCaps !== null) canonical = canonicalNonCaps
+    if (canonical !== null) {
+      return {
+        isFree: false,
+        price: canonical,
+        priceMin: best.row.priceMin ?? null,
+        priceMax: best.row.priceMax ?? null,
+      }
+    }
+  }
+  return {
+    isFree: best.row.isFree === true,
+    price: best.row.price ?? null,
+    priceMin: best.row.priceMin ?? null,
+    priceMax: best.row.priceMax ?? null,
+  }
+}
+
+/**
+ * Display rounding (owner decision D6, 2026-12-02): a shown price rounds
+ * half-up to the nearest whole dollar — $74.87 shows as $75. DISPLAY
+ * ONLY: stored values and the read/ingest path (moneyText, via
+ * priceFromAmounts) keep the exact amounts, and the $1,000 flag /
+ * $2,500 suppress thresholds in resolveStoredPrice run on the actual
+ * values before any rounding happens here.
+ */
+export function roundDisplayDollars(n: number): number {
+  return Math.round(n)
+}
+
+/** A price as shown on a surface: whole dollars, rounded half-up. */
+export function displayMoneyText(n: number): string {
+  return `$${roundDisplayDollars(n)}`
+}
+
 /** Board/card label. Resolves the stored string and columns through the one shared precedence. */
 export function formatPrice(
   isFree: boolean,
@@ -289,12 +489,16 @@ export function formatPrice(
   if (r.verbatim) return { prefix: '', value: r.verbatim, kind: 'paid', hasFree: false }
   const min = r.min!
   const max = r.max ?? min
-  if (max === min) {
-    if (r.fromOnly) return { prefix: 'From', value: moneyText(min), kind: 'paid', hasFree: r.hasFree }
-    return { prefix: '', value: moneyText(min), kind: 'paid', hasFree: r.hasFree }
+  // Each end of a range rounds independently; a range whose ends round
+  // to the same dollar shows as that single figure, never "$75–$75".
+  const lo = roundDisplayDollars(min)
+  const hi = roundDisplayDollars(max)
+  if (hi === lo) {
+    if (r.fromOnly) return { prefix: 'From', value: displayMoneyText(lo), kind: 'paid', hasFree: r.hasFree }
+    return { prefix: '', value: displayMoneyText(lo), kind: 'paid', hasFree: r.hasFree }
   }
-  if (min === 0) return { prefix: 'From', value: moneyText(max), kind: 'paid', hasFree: true }
-  return { prefix: '', value: `${moneyText(min)}–${moneyText(max)}`, kind: 'paid', hasFree: r.hasFree }
+  if (lo === 0) return { prefix: 'From', value: displayMoneyText(hi), kind: 'paid', hasFree: r.hasFree }
+  return { prefix: '', value: `${displayMoneyText(lo)}–${displayMoneyText(hi)}`, kind: 'paid', hasFree: r.hasFree }
 }
 
 /** One line for a list row or board card. Missing prices stay “See website”. */

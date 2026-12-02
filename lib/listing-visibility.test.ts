@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { collapseShowings, hiddenFromPublic, sameShowing, titleAgreesWithSession } from './listing-visibility'
+import { collapseShowings, hiddenFromPublic, publicShowingSiblings, sameShowing, titleAgreesWithSession } from './listing-visibility'
+import { resolveShowingPriceFields } from './price'
 
 const night = {
   city: 'Sydney',
@@ -151,4 +153,93 @@ test('collapse at guide scale: duplicates fall on every day, order and winners u
   assert.ok(kept.every((row) => row.id.startsWith('orig-')))
   assert.equal(kept[0].id, 'orig-0-0')
   assert.equal(kept[kept.length - 1].id, 'orig-59-29')
+})
+
+test('copies of one showing that disagree on price collapse to no price', () => {
+  // The Curtains case in miniature: a free venue copy and a paid
+  // ticketing copy of the same night. Whichever copy wins the slot, the
+  // board must not quote one figure while another surface quotes the
+  // other — a genuine disagreement renders as no price ("See website").
+  const free = { ...night, id: 'free', title: 'Jazz Night Live', venueName: 'Curtains', isFree: true, price: null, priceMin: null, priceMax: null }
+  const paid = { ...night, id: 'paid', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }
+  for (const rows of [[free, paid], [paid, free]]) {
+    const visible = collapseShowings(rows)
+    assert.equal(visible.length, 1)
+    assert.equal(visible[0].isFree, false)
+    assert.equal(visible[0].price, null)
+    assert.equal(visible[0].priceMin, null)
+    assert.equal(visible[0].priceMax, null)
+  }
+})
+
+test('copies of one showing that agree on price keep the winning copy price', () => {
+  const a = { ...night, id: 'a', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }
+  const b = { ...night, id: 'b', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }
+  const visible = collapseShowings([a, b])
+  assert.equal(visible.length, 1)
+  assert.equal(visible[0].price, '$40')
+  assert.equal(visible[0].priceMin, 40)
+  // A priced copy beside an unpriced one is not a disagreement — and
+  // the price survives whichever copy wins the slot, in both orders.
+  const blank = { ...night, id: 'blank', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: null, priceMin: null, priceMax: null }
+  for (const rows of [[a, blank], [blank, a]]) {
+    const mixed = collapseShowings(rows)
+    assert.equal(mixed.length, 1)
+    assert.equal(mixed[0].price, '$40')
+    assert.equal(mixed[0].priceMin, 40)
+    assert.equal(mixed[0].priceMax, 40)
+  }
+})
+
+test('a from-floor copy beside its range collapses to the range, in both orders', () => {
+  const from = { ...night, id: 'from', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: 'From $75', priceMin: 75, priceMax: 75 }
+  const range = { ...night, id: 'range', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }
+  for (const rows of [[from, range], [range, from]]) {
+    const visible = collapseShowings(rows)
+    assert.equal(visible.length, 1)
+    assert.equal(visible[0].price, '$75 – $240')
+    assert.equal(visible[0].priceMin, 75)
+    assert.equal(visible[0].priceMax, 240)
+  }
+})
+
+test('the event-page sibling set drops non-public copies before pricing', () => {
+  // Far-future dates so the past checks run against any wall clock.
+  const event = { city: 'Sydney', date: '2028-06-05', time: '21:00', title: 'Jazz Night Live', venueName: 'Curtains' }
+  const genuine = { ...event, id: 'genuine' }
+  const wrongDay = { ...event, id: 'wrong-day', title: 'Jazz Night Live 12 June' }
+  const finished = { ...event, id: 'finished', endsAt: '2020-01-01T00:00:00.000Z' }
+  const otherShowing = { ...event, id: 'other-showing', time: '14:00' }
+  const kept = publicShowingSiblings(event, [genuine, wrongDay, finished, otherShowing])
+  assert.deepEqual(kept.map((row) => row.id), ['genuine'])
+})
+
+test('cancelled copies are not event-page price siblings; postponed copies still are', () => {
+  // Board parity (boardWhere: status not CANCELLED, and nothing else):
+  // a cancelled duplicate never prices against the live showing, while
+  // a POSTPONED copy stays in the set exactly as it does on the board.
+  const event = { city: 'Sydney', date: '2028-06-05', time: '21:00', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }
+  const cancelled99 = { ...event, id: 'cancelled-99', status: 'CANCELLED', price: '$99', priceMin: 99, priceMax: 99 }
+  const postponed = { ...event, id: 'postponed', status: 'POSTPONED' }
+  const kept = publicShowingSiblings(event, [cancelled99, postponed])
+  assert.deepEqual(kept.map((row) => row.id), ['postponed'])
+  // The live $40 showing keeps its price — no false conflict from the
+  // cancelled $99 copy.
+  assert.deepEqual(resolveShowingPriceFields([event, ...kept]), { isFree: false, price: '$40', priceMin: 40, priceMax: 40 })
+  // And a cancelled $40 copy cannot stamp a price onto a live showing
+  // that states none.
+  const unpriced = { ...event, id: 'live', price: null, priceMin: null, priceMax: null }
+  const cancelled40 = { ...event, id: 'cancelled-40', status: 'CANCELLED' }
+  assert.deepEqual(publicShowingSiblings(unpriced, [cancelled40]), [])
+  assert.equal(resolveShowingPriceFields([unpriced, ...publicShowingSiblings(unpriced, [cancelled40])]), null)
+})
+
+test('the event-detail sibling query itself excludes cancelled rows and fetches status', () => {
+  // The helper filter above is the second line of defence; the query
+  // must mirror boardWhere so cancelled rows never load at all, and it
+  // must select status for the helper to see.
+  const detail = readFileSync(new URL('./event-detail.ts', import.meta.url), 'utf8')
+  const siblingQuery = detail.slice(detail.indexOf('showingSiblings'))
+  assert.ok(siblingQuery.includes("status: { not: 'CANCELLED' }"), 'the sibling query must exclude CANCELLED rows like boardWhere')
+  assert.ok(siblingQuery.includes('status: true'), 'the sibling select must fetch status')
 })

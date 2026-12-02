@@ -382,7 +382,7 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
 
 const PUBLIC_SELECT = {
   id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true,
-  venueName: true, venueAddress: true, suburb: true, city: true, category: true, isFree: true, price: true,
+  venueName: true, venueAddress: true, suburb: true, city: true, category: true, isFree: true, price: true, priceMin: true, priceMax: true,
   imageUrl: true, ticketUrl: true, organiserUrl: true, organiserName: true, status: true, recurrence: true,
   communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
 } as const
@@ -442,6 +442,8 @@ export async function communityOccurrences(opts: {
     endTime: row.endTime,
     category: row.category,
     price: row.price,
+    priceMin: row.priceMin,
+    priceMax: row.priceMax,
     imageUrl: row.imageUrl,
     ticketUrl: row.ticketUrl,
     organiserUrl: row.organiserUrl,

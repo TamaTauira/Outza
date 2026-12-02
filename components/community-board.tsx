@@ -10,10 +10,23 @@ import {
   isWhenKey, listingCta, redactCommunityPublic, sectionByKey,
 } from '@/lib/community-shared'
 import { boardClockLine } from '@/lib/listing-window'
+import { listPriceLabel } from '@/lib/price'
 import { cityFromSlug, eventPath, slugify, WHEN_KEYS } from '@/lib/seo'
 import { openGraphImage } from '@/lib/share-image'
 
 const field = 'h-12 w-full rounded-lg border border-border bg-background px-3 text-base'
+
+/**
+ * A listing's price through the shared display layer (D6 rounding,
+ * thresholds and fallbacks), never the stored string verbatim. The
+ * board's own fallback for a genuinely missing price stays "See
+ * listing"; the shared layer's free and paid labels match this
+ * surface's existing words.
+ */
+function communityPriceLabel(row: { isFree: boolean; price?: string | null; priceMin?: number | null; priceMax?: number | null }): string {
+  const label = listPriceLabel(row.isFree, row.price ?? null, row.priceMin ?? null, row.priceMax ?? null)
+  return label.kind === 'unknown' ? 'See listing' : label.text
+}
 
 function dayLabel(key: string) {
   return new Date(`${key}T00:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
@@ -160,7 +173,7 @@ export async function CommunityBoard({
                   <p className="text-sm text-muted-foreground">{where}</p>
                   {safe.description && <p className="line-clamp-3 text-sm text-muted-foreground">{safe.description}</p>}
                   <div className="flex items-center justify-between gap-3 pt-1">
-                    <span className="text-sm font-semibold">{row.isFree ? 'Free' : (row.price || 'See listing')}</span>
+                    <span className="text-sm font-semibold">{communityPriceLabel(row)}</span>
                     {cta && (
                       <a href={cta.href} className="inline-flex h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground" {...(cta.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
                         {cta.label}

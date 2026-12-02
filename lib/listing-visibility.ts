@@ -4,6 +4,7 @@
  * Nothing here deletes a row.
  */
 import { normalizeTitle, normalizeVenue, similarity, SOURCES } from '@/lib/quality'
+import { resolveShowingPriceFields, type StoredPriceFields } from '@/lib/price'
 import { isPastEvent } from '@/lib/seo'
 
 const MONTHS: Record<string, number> = {
@@ -26,6 +27,11 @@ export type PublicSession = {
   ticketUrl?: string | null
   source?: string | null
   description?: string | null
+  isFree?: boolean | null
+  price?: string | null
+  priceMin?: number | null
+  priceMax?: number | null
+  status?: string | null
 }
 
 export function sessionDateKey(value: string | Date | null | undefined): string {
@@ -219,6 +225,13 @@ function sameShowingProfile(a: ShowingProfile, b: ShowingProfile): boolean {
 export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
   const kept: T[] = []
   const profiles: ShowingProfile[] = []
+  // Every price the rows collapsed into a slot stated, kept or dropped.
+  // The winner used to be picked on ticket link and source trust alone,
+  // so when two sources priced the same night differently (a free venue
+  // listing beside a paid ticketing range) the board silently showed
+  // whichever copy scored higher — while the featured rail and the
+  // event page, picking differently, showed the other figures.
+  const slotPrices: StoredPriceFields[][] = []
   const byDay = new Map<string, number[]>()
   for (const row of rows) {
     const profile = showingProfile(row)
@@ -242,12 +255,41 @@ export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
       }
       kept.push(row)
       profiles.push(profile)
+      slotPrices.push([row])
       continue
     }
+    slotPrices[index].push(row)
     if (listingScore(row) > listingScore(kept[index])) {
       kept[index] = row
       profiles[index] = profile
     }
   }
-  return kept
+  // One price per slot, resolved from every copy that stated one: a
+  // genuine disagreement renders with no price at all — the honest
+  // "See website" — never one copy's figure picked silently, and
+  // compatible statements stamp the canonical (fuller) statement's
+  // fields onto the winner, so a priced copy beside an unpriced winner
+  // still shows its price and a "From" floor beside its range shows
+  // the range. Slots where no copy stated a price are untouched.
+  return kept.map((row, i) => {
+    const fields = resolveShowingPriceFields(slotPrices[i])
+    return fields ? { ...row, ...fields } : row
+  })
+}
+
+/**
+ * The same-showing siblings of an event that the public surfaces may
+ * price against: the board feed's rows have already passed the public
+ * visibility rules, so a sibling set loaded any other way (the event
+ * page loads its own) must pass the same filter — hidden or finished
+ * copies are not public statements about what the event costs — before
+ * sameShowing decides which of them are this showing at all.
+ * Cancelled copies are out too, exactly as boardWhere excludes them
+ * (status: { not: 'CANCELLED' }): a cancelled $99 duplicate must not
+ * blank a live $40 showing, and a cancelled $40 copy must not stamp a
+ * price onto a live unpriced one. Board parity is CANCELLED only —
+ * POSTPONED and SOLD_OUT copies stay in, as they do on the board.
+ */
+export function publicShowingSiblings<T extends PublicSession>(event: PublicSession, rows: T[]): T[] {
+  return rows.filter((row) => row.status !== 'CANCELLED' && !hiddenFromPublic(row) && !isPastEvent(row) && sameShowing(event, row))
 }

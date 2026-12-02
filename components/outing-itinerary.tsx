@@ -3,8 +3,23 @@ import { Navigation } from 'lucide-react'
 import { dayLabel } from '@/lib/board'
 import { displayClock } from '@/lib/format'
 import type { PlanViewLeg, PlanViewStop } from '@/lib/plan-picks'
+import { listPriceLabel } from '@/lib/price'
 import { eventPath } from '@/lib/seo'
 import { cn } from '@/lib/utils'
+
+/**
+ * The stop's price through the shared display layer (D6 rounding,
+ * thresholds and fallbacks), never the stored string verbatim. This
+ * surface's own words for the two no-figure cases are kept: a free stop
+ * is "Listed as free" and a genuinely missing price is "Price on the
+ * listing".
+ */
+function planStopPrice(event: { isFree: boolean; price?: string | null; priceMin?: number | null; priceMax?: number | null }): string {
+  const label = listPriceLabel(event.isFree, event.price ?? null, event.priceMin ?? null, event.priceMax ?? null)
+  if (label.kind === 'free') return 'Listed as free'
+  if (label.kind === 'unknown') return 'Price on the listing'
+  return label.text
+}
 
 function whenLine(date: string, time: string | null, today?: string | null) {
   const clock = time ? displayClock(time) : ''
@@ -47,7 +62,7 @@ export function OutingItinerary({
                   {whenLine(stop.event.date, stop.event.time, today)} · {stop.event.venueName}{stop.event.suburb ? `, ${stop.event.suburb}` : ''}
                 </p>
                 <p className={cn('mt-1 text-sm', hero ? 'text-white/80' : '')}>
-                  {stop.event.category} · {stop.event.isFree ? 'Listed as free' : (stop.event.price || 'Price on the listing')}
+                  {stop.event.category} · {planStopPrice(stop.event)}
                 </p>
               </div>
             ) : (

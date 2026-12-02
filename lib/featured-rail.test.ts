@@ -342,3 +342,131 @@ test('a show that runs past midnight stays on the rail until it finishes', () =>
   })
   assert.deepEqual(ids(items), ['late'])
 })
+
+test('duplicate rows for the chosen night that disagree on price render the card with no price', () => {
+  const today = [
+    card({ id: 'free-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: true, price: null, priceMin: null, priceMax: null }),
+    card({ id: 'paid-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$74.87', priceMin: 74.87, priceMax: 74.87 }),
+  ]
+  const items = rail({ today, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].isFree, false)
+  assert.equal(items[0].price, null)
+  assert.equal(items[0].priceMin, null)
+  assert.equal(items[0].priceMax, null)
+})
+
+test('a series that prices different dates differently keeps the chosen date price', () => {
+  const today = [
+    card({ id: 'tonight-free', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: true, price: null, priceMin: null, priceMax: null }),
+  ]
+  const upcoming = [
+    card({ id: 'later-paid', title: 'Jazz Night Live', date: '2026-11-01T00:00:00.000Z', time: '19:00', endTime: '22:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }),
+  ]
+  const items = rail({ today, upcoming, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].id, 'tonight-free')
+  assert.equal(items[0].isFree, true)
+})
+
+test('different showings on the same day keep their own prices on the rail', () => {
+  const matinee = card({ id: 'matinee', title: 'Stage Show', time: '14:00', endTime: '16:00', isFree: true, price: null, priceMin: null, priceMax: null })
+  const evening = card({ id: 'evening', title: 'Stage Show', time: '19:00', endTime: '21:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 })
+  // Before both showings the matinee is the chosen occurrence, and the
+  // evening show's $40 must not blank it into a price-less card.
+  const early = rail({ today: [matinee, evening], nowMinutes: 10 * 60 })
+  assert.equal(early.length, 1)
+  assert.equal(early[0].id, 'matinee')
+  assert.equal(early[0].isFree, true)
+  // After the matinee finishes, the evening show is chosen and keeps
+  // its own $40 — the free matinee is a different showing, not a
+  // conflicting statement about this one.
+  const late = rail({ today: [matinee, evening], nowMinutes: 17 * 60 })
+  assert.equal(late.length, 1)
+  assert.equal(late[0].id, 'evening')
+  assert.equal(late[0].isFree, false)
+  assert.equal(late[0].price, '$40')
+  assert.equal(late[0].priceMin, 40)
+  assert.equal(late[0].priceMax, 40)
+})
+
+test('a finished duplicate inside the window does not blank the still-running showing price', () => {
+  // The 6:30pm copy finished at 7:30pm; the 7:00pm copy runs to 10pm.
+  // Their starts sit inside the 45-minute window, but the finished
+  // copy is not a live statement about the running showing's price —
+  // its $99 must not blank the $40 the board shows.
+  const today = [
+    card({ id: 'finished-copy', title: 'Jazz Night Live', time: '18:30', endTime: '19:30', isFree: false, price: '$99', priceMin: 99, priceMax: 99 }),
+    card({ id: 'live-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }),
+  ]
+  const items = rail({ today, nowMinutes: 20 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].id, 'live-copy')
+  assert.equal(items[0].isFree, false)
+  assert.equal(items[0].price, '$40')
+  assert.equal(items[0].priceMin, 40)
+  assert.equal(items[0].priceMax, 40)
+})
+
+test('a from-floor duplicate beside its range renders the range on the rail', () => {
+  const today = [
+    card({ id: 'from-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: 'From $75', priceMin: 75, priceMax: 75 }),
+    card({ id: 'range-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }),
+  ]
+  const items = rail({ today, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].price, '$75 – $240')
+  assert.equal(items[0].priceMin, 75)
+  assert.equal(items[0].priceMax, 240)
+})
+
+test('a sold-out duplicate inside the window blanks the rail price, matching the board', () => {
+  // Board parity: a SOLD_OUT copy is not excluded from the board's
+  // price participants, so its $99 genuinely disagrees with the live
+  // copy's $40 and the showing renders with no price there — the rail
+  // must do the same, not show the $40 the board blanks.
+  const today = [
+    card({ id: 'live-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }),
+    card({ id: 'soldout-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', status: 'SOLD_OUT', isFree: false, price: '$99', priceMin: 99, priceMax: 99 }),
+  ]
+  const items = rail({ today, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].id, 'live-copy')
+  assert.equal(items[0].isFree, false)
+  assert.equal(items[0].price, null)
+  assert.equal(items[0].priceMin, null)
+  assert.equal(items[0].priceMax, null)
+})
+
+test('a postponed duplicate stamps its price on an unpriced live copy, matching the board', () => {
+  // Board parity: a POSTPONED copy's $40 prices against the showing on
+  // the board, stamping $40 beside an unpriced live copy — the rail
+  // must stamp it too, not show nothing.
+  const today = [
+    card({ id: 'live-unpriced', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: null, priceMin: null, priceMax: null }),
+    card({ id: 'postponed-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', status: 'POSTPONED', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }),
+  ]
+  const items = rail({ today, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].id, 'live-unpriced')
+  assert.equal(items[0].isFree, false)
+  assert.equal(items[0].price, '$40')
+  assert.equal(items[0].priceMin, 40)
+  assert.equal(items[0].priceMax, 40)
+})
+
+test('a cancelled duplicate does not participate in the rail price', () => {
+  // A CANCELLED copy is excluded from the board's participants, so its
+  // $99 must not blank the live copy's $40 on the rail either.
+  const today = [
+    card({ id: 'live-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }),
+    card({ id: 'cancelled-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', status: 'CANCELLED', isFree: false, price: '$99', priceMin: 99, priceMax: 99 }),
+  ]
+  const items = rail({ today, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].id, 'live-copy')
+  assert.equal(items[0].isFree, false)
+  assert.equal(items[0].price, '$40')
+  assert.equal(items[0].priceMin, 40)
+  assert.equal(items[0].priceMax, 40)
+})

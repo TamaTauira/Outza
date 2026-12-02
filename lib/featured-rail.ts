@@ -13,6 +13,7 @@ import {
   type SlotInput,
 } from '@/lib/listing-window'
 import { SPONSORED_MAX_FRACTION, SPONSORED_MIX_LENGTH, mixSponsored } from '@/lib/sponsorship'
+import { resolveShowingPriceFields } from '@/lib/price'
 
 /** Organic crowd-favourite cards the rail tries to fill. */
 export const CROWD_TARGET = 8
@@ -38,6 +39,10 @@ export type CrowdCard = SlotInput & {
   imageAsset?: { status?: string | null } | null
   sponsored?: boolean
   tier?: string
+  isFree?: boolean | null
+  price?: string | null
+  priceMin?: number | null
+  priceMax?: number | null
   /** Shared series id when the listing has one. Occurrences also match on title, venue and city. */
   seriesKey?: string | null
 }
@@ -182,10 +187,8 @@ function runEndKey(ev: SlotInput): string {
   return dateKeyOf(ev.endDate) || dateKeyOf(ev.date)
 }
 
-/** The occurrence is over: its last day is past, or it finishes today and that clock has passed. */
-function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean {
-  if (ev.duplicateOfId) return true
-  if (ev.status && BLOCKED_STATUS.has(ev.status)) return true
+/** The clock arm of occurrenceOver only: the occurrence's last day is past, or it finishes today and that clock has passed. No status or duplicate check. */
+function occurrenceClockFinished(ev: SlotInput, day: string, nowMinutes: number): boolean {
   const start = dateKeyOf(ev.date)
   const sched = start ? resolveSchedule(ev, start) : null
   if (sched?.overnight && sched.endKey) {
@@ -198,6 +201,28 @@ function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean
   const finish = minutesOf(ev.endTime)
   if (finish == null) return featuredEnded(ev, day, nowMinutes)
   return nowMinutes >= finish
+}
+
+/** The occurrence is over: a merged duplicate, a blocked status, or clock-finished. */
+function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean {
+  if (ev.duplicateOfId) return true
+  if (ev.status && BLOCKED_STATUS.has(ev.status)) return true
+  return occurrenceClockFinished(ev, day, nowMinutes)
+}
+
+/**
+ * Whether a duplicate copy is excluded from the rail's price participants
+ * for the chosen showing. This matches the board's participant set, not
+ * occurrenceOver: the board excludes only CANCELLED copies (plus
+ * duplicateOfId / deleted rows at SQL level) and drops clock-finished
+ * rows, while POSTPONED and SOLD_OUT copies DO price against a showing
+ * there. So a copy is excluded here exactly when it is clock-finished,
+ * CANCELLED, or a merged duplicate — never for POSTPONED / SOLD_OUT.
+ */
+function priceParticipantExcluded(ev: SlotInput, day: string, nowMinutes: number): boolean {
+  if (ev.duplicateOfId) return true
+  if (ev.status === 'CANCELLED') return true
+  return occurrenceClockFinished(ev, day, nowMinutes)
 }
 
 function hasStarted(ev: SlotInput, day: string, nowMinutes: number): boolean {
@@ -243,7 +268,34 @@ function collapseOccurrences<T extends CrowdCard>(rows: T[], day: string, nowMin
   for (const group of groupSeries(dedupe(rows))) {
     const chosen = chooseOccurrence(group, day, nowMinutes)
     if (!chosen) continue
-    cards.push(chosen)
+    // The group spans the series' dates, and a series may price each
+    // date differently — those are not in conflict. Duplicate rows for
+    // the chosen occurrence are the one showing only when they fall in
+    // the board's same-showing window (same date, start within 45
+    // minutes of the chosen start): a free 2:00pm matinee and a $40
+    // 7:00pm evening show are different showings and keep their own
+    // prices. The rows inside the window resolve to one price through
+    // the shared helper — a genuine disagreement renders with no
+    // price, compatible statements stamp the canonical price — exactly
+    // as the board collapse and the event page resolve it.
+    const raw = group.find((row) => row.id === chosen.id) ?? chosen
+    const chosenStart = minutesOf(raw.time)
+    const participants = group.filter((row) => {
+      if (dateKeyOf(row.date) !== dateKeyOf(raw.date)) return false
+      // A copy excluded from the board's price participants is not a
+      // statement about this showing's price: a finished 6:30pm copy
+      // at $99 must not blank the still-running 7:00pm showing's $40,
+      // the way the board's past filter keeps finished copies out of
+      // its collapse, and a cancelled or duplicate copy never prices.
+      // POSTPONED and SOLD_OUT copies DO participate, exactly as they
+      // do on the board — see priceParticipantExcluded.
+      if (priceParticipantExcluded(row, day, nowMinutes)) return false
+      const start = minutesOf(row.time)
+      if (chosenStart != null && start != null && Math.abs(start - chosenStart) > 45) return false
+      return true
+    })
+    const fields = resolveShowingPriceFields(participants)
+    cards.push(fields ? { ...chosen, ...fields } : chosen)
     for (const row of group) for (const link of seriesLinks(row)) links.add(link)
   }
   return { cards, links }

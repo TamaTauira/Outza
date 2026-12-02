@@ -85,7 +85,9 @@ test('City of Sydney times land on the Sydney wall clock', () => {
   })
   assert.equal(allDay.date, '2026-11-11')
   assert.equal(allDay.time, '00:00')
-  assert.equal(allDay.endTime, '23:59')
+  // No synthetic 23:59 finish: an all-day listing states no end clock
+  // (B1/R-32 — the stamped default read as a published 11:59pm finish).
+  assert.equal(allDay.endTime, null)
   const timed = cosWhen({ upcomingDateStart: '2026-11-10T20:00:00.000Z', upcomingDateEnd: '2026-11-11T04:00:00.000Z', isUpcomingAllDayEvent: false })
   assert.equal(timed.date, '2026-11-11')
   assert.equal(timed.time, '07:00')

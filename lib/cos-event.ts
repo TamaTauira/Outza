@@ -55,7 +55,9 @@ export function cosWhen(hit: {
   const allDay = hit.isUpcomingAllDayEvent === true || hit.isUpcomingAllDayEvent === 'true'
   const endDate = end && end.date !== local.date ? end.date : null
   if (allDay) {
-    return { date: local.date, time: '00:00', endDate, endTime: endDate ? null : '23:59' }
+    // No synthetic 23:59 finish: an all-day listing states no end clock,
+    // and a stored 23:59 reads as a published 11:59pm finish downstream.
+    return { date: local.date, time: '00:00', endDate, endTime: null }
   }
   return {
     date: local.date,
