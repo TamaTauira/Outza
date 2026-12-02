@@ -13,6 +13,7 @@ import { useSaved } from '@/lib/saved'
 import { CITY_NAMES, DEFAULT_CITY, cityDef } from '@/lib/cities'
 import { readCity, readUserCity, resolveBoardCity, writeCity } from '@/lib/city-pref'
 import { LOCAL_SOURCES, fmtDay, fmtTime, localFeedSaveId, localPath } from '@/lib/local-shared'
+import { localTileFor } from '@/lib/local-tiles'
 import { sectionByKey } from '@/lib/community-shared'
 import { CommunitySubmitForm } from './community-submit-form'
 import { cn } from '@/lib/utils'
@@ -23,6 +24,11 @@ type Mine = { id: string; title: string; suburb: string; status: string; expires
 type MineCommunity = { id: string; title: string; suburb: string | null; city: string; communityKey: string | null; approvalState: string | null; status: string; href: string }
 
 const TAB_KEYS = ['browse', 'submit', 'mine', 'how'] as const
+
+/** The type pick as stored in the URL: one key, or several comma-joined for a multi-select. Unknown keys drop out. */
+function parseCategories(raw: string): string[] {
+  return [...new Set(raw.split(',').map((s) => s.trim()).filter((k) => !!localTileFor(k)))]
+}
 
 function nowIn(tz: string) {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date())
@@ -38,14 +44,28 @@ export function LocalClient() {
   const tabFromUrl = (TAB_KEYS.find((key) => key === params.get('tab')) ?? 'browse')
   const [tab, setTabState] = useState(tabFromUrl)
   const intendedTab = useRef<string | null>(null)
-  const queryState = useRef({ q: params.get('q') ?? '', category: params.get('category') ?? '', when: params.get('when') ?? 'weekend' })
+  const queryState = useRef({
+    q: params.get('q') ?? '',
+    category: params.get('category') ?? '',
+    when: params.get('when') ?? 'weekend',
+    suburb: params.get('suburb') ?? '',
+    free: params.get('free') === '1',
+    lgbti: params.get('lgbti') === '1',
+    from: params.get('from') ?? '',
+    to: params.get('to') ?? '',
+  })
   const pendingScroll = useRef(false)
-  const writeLocal = (next: { tab?: string; q?: string; category?: string; when?: string }) => {
+  const writeLocal = (next: { tab?: string; q?: string; category?: string; when?: string; suburb?: string; free?: boolean; lgbti?: boolean; from?: string; to?: string }) => {
     const tabValue = next.tab ?? tab
     const qValue = next.q !== undefined ? next.q : queryState.current.q
     const cat = next.category !== undefined ? next.category : queryState.current.category
     const whenValue = next.when !== undefined ? next.when : queryState.current.when
-    queryState.current = { q: qValue, category: cat, when: whenValue }
+    const suburbValue = next.suburb !== undefined ? next.suburb : queryState.current.suburb
+    const freeValue = next.free !== undefined ? next.free : queryState.current.free
+    const lgbtiValue = next.lgbti !== undefined ? next.lgbti : queryState.current.lgbti
+    const fromValue = next.from !== undefined ? next.from : queryState.current.from
+    const toValue = next.to !== undefined ? next.to : queryState.current.to
+    queryState.current = { q: qValue, category: cat, when: whenValue, suburb: suburbValue, free: freeValue, lgbti: lgbtiValue, from: fromValue, to: toValue }
     intendedTab.current = tabValue
     setTabState((TAB_KEYS as readonly string[]).includes(tabValue) ? tabValue : 'browse')
     const sp = new URLSearchParams()
@@ -53,6 +73,10 @@ export function LocalClient() {
     if (qValue) sp.set('q', qValue)
     if (cat) sp.set('category', cat)
     if (whenValue && whenValue !== 'weekend') sp.set('when', whenValue)
+    if (suburbValue) sp.set('suburb', suburbValue)
+    if (freeValue) sp.set('free', '1')
+    if (lgbtiValue) sp.set('lgbti', '1')
+    if (fromValue && toValue) { sp.set('from', fromValue); sp.set('to', toValue) }
     const href = sp.toString() ? `/local?${sp}` : '/local'
     window.history.replaceState(window.history.state, '', href)
     router.replace(href, { scroll: false })
@@ -62,12 +86,16 @@ export function LocalClient() {
   const [city, setCityState] = useState(DEFAULT_CITY)
   const setCity = (c: string) => { setCityState(c); writeCity(c) }
   const [loadError, setLoadError] = useState<{ key: string; message: string } | null>(null)
-  const [category, setCategory] = useState(params.get('category') ?? '')
-  const [suburb, setSuburb] = useState(params.get('suburb') ?? '')
+  const [categories, setCategoriesState] = useState<string[]>(() => parseCategories(params.get('category') ?? ''))
+  const [suburb, setSuburbState] = useState(params.get('suburb') ?? '')
+  const [isFree, setIsFreeState] = useState(params.get('free') === '1')
+  const [isLGBTI, setIsLGBTIState] = useState(params.get('lgbti') === '1')
+  const [dateFrom, setDateFromState] = useState(params.get('from') ?? '')
+  const [dateTo, setDateToState] = useState(params.get('to') ?? '')
   const [query, setQuery] = useState(params.get('q') ?? '')
   const [queryText, setQueryText] = useState(params.get('q') ?? '')
-  const [when, setWhen] = useState(params.get('when') ?? 'weekend')
-  const [data, setData] = useState<{ key: string; items: Item[]; counts: Record<string, number> } | null>(null)
+  const [when, setWhenState] = useState(params.get('when') ?? 'weekend')
+  const [data, setData] = useState<{ key: string; items: Item[]; counts: Record<string, number>; suburbs: string[] } | null>(null)
   const [mine, setMine] = useState<Mine[] | null>(null)
   const [mineCommunity, setMineCommunity] = useState<MineCommunity[]>([])
   const [now, setNow] = useState<{ date: string; minutes: number } | null>(null)
@@ -78,18 +106,28 @@ export function LocalClient() {
   const paramQ = params.get('q') ?? ''
   const paramCategory = params.get('category') ?? ''
   const paramWhen = params.get('when') ?? 'weekend'
+  const paramSuburb = params.get('suburb') ?? ''
+  const paramFree = params.get('free') === '1'
+  const paramLGBTI = params.get('lgbti') === '1'
+  const paramFrom = params.get('from') ?? ''
+  const paramTo = params.get('to') ?? ''
 
   useEffect(() => {
     const fromUrl = TAB_KEYS.find((key) => key === params.get('tab')) ?? 'browse'
     if (intendedTab.current && fromUrl !== intendedTab.current) return
     intendedTab.current = null
     setTabState(fromUrl)
-    setCategory(paramCategory)
+    setCategoriesState(parseCategories(paramCategory))
+    setSuburbState(paramSuburb)
+    setIsFreeState(paramFree)
+    setIsLGBTIState(paramLGBTI)
+    setDateFromState(paramFrom)
+    setDateToState(paramTo)
     setQuery(paramQ)
     setQueryText(paramQ)
-    setWhen(paramWhen)
-    queryState.current = { q: paramQ, category: paramCategory, when: paramWhen }
-  }, [paramQ, paramCategory, paramWhen, params])
+    setWhenState(paramWhen)
+    queryState.current = { q: paramQ, category: paramCategory, when: paramWhen, suburb: paramSuburb, free: paramFree, lgbti: paramLGBTI, from: paramFrom, to: paramTo }
+  }, [paramQ, paramCategory, paramWhen, paramSuburb, paramFree, paramLGBTI, paramFrom, paramTo, params])
 
   useEffect(() => {
     const tick = () => setNow(nowIn(cityDef(city).tz))
@@ -145,7 +183,8 @@ export function LocalClient() {
   }, [query])
 
   const sentQuery = queryText.replace(/\s+/g, ' ').trim().slice(0, 200)
-  const requestKey = `${city}|${category}|${when}|${suburb}|${sentQuery}`
+  const categoriesKey = categories.join(',')
+  const requestKey = `${city}|${categoriesKey}|${when}|${suburb}|${isFree ? 1 : 0}|${isLGBTI ? 1 : 0}|${dateFrom}|${dateTo}|${sentQuery}`
   const requestRef = useRef(0)
   const [attempt, setAttempt] = useState(0)
   const [loadedStamp, setLoadedStamp] = useState<{ key: string; at: number } | null>(null)
@@ -157,7 +196,7 @@ export function LocalClient() {
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; ac.abort() }, 8000)
     const release = holdScrollRestore('local-list')
-    fetch(`/api/local?${new URLSearchParams({ city, category, when, suburb, q: sentQuery })}`, { signal: ac.signal })
+    fetch(`/api/local?${new URLSearchParams({ city, category: categoriesKey, when, suburb, q: sentQuery, ...(isFree ? { free: '1' } : {}), ...(isLGBTI ? { lgbti: '1' } : {}), ...(dateFrom && dateTo ? { from: dateFrom, to: dateTo } : {}) })}`, { signal: ac.signal })
       .then((r) => r.json())
       .then((d) => {
         if (requestRef.current !== ticket) return
@@ -166,7 +205,7 @@ export function LocalClient() {
           setLoadError({ key, message: 'Local list didn’t load. Try again in a tick.' })
           return
         }
-        setData({ key, items: d?.items ?? [], counts: d?.counts ?? {} })
+        setData({ key, items: d?.items ?? [], counts: d?.counts ?? {}, suburbs: d?.suburbs ?? [] })
         setLoadedStamp({ key, at: Date.now() })
         setLoadError(null)
       })
@@ -178,7 +217,7 @@ export function LocalClient() {
       })
       .finally(() => { clearTimeout(timer); release() })
     return () => { clearTimeout(timer); ac.abort(); release() }
-  }, [tab, city, category, when, suburb, sentQuery, requestKey, attempt])
+  }, [tab, city, categoriesKey, when, suburb, isFree, isLGBTI, dateFrom, dateTo, sentQuery, requestKey, attempt])
 
   const loadMine = useCallback(() => {
     fetch('/api/local?mine=1').then((r) => (r.ok ? r.json() : { listings: [] })).then((j) => { setMine(j.listings ?? []); setMineCommunity(j.community ?? []) }).catch((e) => { console.error(e); setMine([]); setMineCommunity([]) })
@@ -270,15 +309,57 @@ export function LocalClient() {
             }}
             appliedQuery={sentQuery}
             suburb={suburb}
-            setSuburb={setSuburb}
-            category={category}
-            setCategory={(key) => {
-              setCategory(key)
+            setSuburb={(value) => {
+              setSuburbState(value)
+              writeLocal({ suburb: value, tab: 'browse' })
+            }}
+            suburbs={view ? view.suburbs : []}
+            categories={categories}
+            setCategories={(keys) => {
+              setCategoriesState(keys)
               pendingScroll.current = true
-              writeLocal({ category: key, tab: 'browse' })
+              writeLocal({ category: keys.join(','), tab: 'browse' })
             }}
             when={when}
-            setWhen={setWhen}
+            setWhen={(w) => {
+              setWhenState(w)
+              writeLocal({ when: w, tab: 'browse' })
+            }}
+            isFree={isFree}
+            isLGBTI={isLGBTI}
+            onToggleFilter={(key, value) => {
+              if (key === 'isFree') {
+                setIsFreeState(value)
+                writeLocal({ free: value, tab: 'browse' })
+              } else {
+                setIsLGBTIState(value)
+                writeLocal({ lgbti: value, tab: 'browse' })
+              }
+            }}
+            onResetFilters={() => {
+              setCategoriesState([])
+              setSuburbState('')
+              setIsFreeState(false)
+              setIsLGBTIState(false)
+              setDateFromState('')
+              setDateToState('')
+              setWhenState('weekend')
+              writeLocal({ category: '', suburb: '', free: false, lgbti: false, from: '', to: '', when: 'weekend', tab: 'browse' })
+            }}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            onRange={(from, to) => {
+              setDateFromState(from)
+              setDateToState(to)
+              writeLocal({ from, to, tab: 'browse' })
+            }}
+            onPreset={(key) => {
+              const w = key === 'weekend' ? 'weekend' : key === 'week' ? '7' : '30'
+              setDateFromState('')
+              setDateToState('')
+              setWhenState(w)
+              writeLocal({ when: w, from: '', to: '', tab: 'browse' })
+            }}
             items={view ? view.items : null}
             error={error}
             onRetry={() => setAttempt((n) => n + 1)}
@@ -350,7 +431,7 @@ export function LocalClient() {
         {tab === 'submit' && (
           <div className="mt-6">
             <button type="button" onClick={() => setTab('browse')} className="text-sm font-semibold text-primary">Back to what’s nearby</button>
-            <CommunitySubmitForm category={params.get('category') ?? (category || undefined)} email={session?.user?.email ?? ''} defaultCity={city} />
+            <CommunitySubmitForm category={categories[0] ?? undefined} email={session?.user?.email ?? ''} defaultCity={city} />
           </div>
         )}
 

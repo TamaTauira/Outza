@@ -104,7 +104,7 @@ function range(tz: string, when: string) {
   return { from, to: addDaysStr(from, when === '7' ? 6 : 29) }
 }
 
-/** GET ?city=&category=&when=today|weekend|7|30&suburb=&q= · ?mine=1 for the signed-in user's own listings */
+/** GET ?city=&category=<key>[,<key>…]&when=today|weekend|7|30&suburb=&q=&free=1&lgbti=1&from=&to= · ?mine=1 for the signed-in user's own listings */
 export async function GET(req: Request) {
   const u = new URL(req.url)
   if (u.searchParams.get('mine') === '1') {
@@ -124,8 +124,13 @@ export async function GET(req: Request) {
     })
   }
   const city = u.searchParams.get('city') ?? ''
-  const section = u.searchParams.get('category') ?? ''
+  // The type pick travels as one comma-joined `category` value: a single
+  // key is the long-standing form, several keys are the multi-select the
+  // board's categories already had — the feed unions them (filterFeed).
+  const sections = [...new Set((u.searchParams.get('category') ?? '').split(',').map((s) => s.trim()).filter(Boolean))]
   const suburb = u.searchParams.get('suburb') ?? ''
+  const isFree = u.searchParams.get('free') === '1' || u.searchParams.get('free') === 'true'
+  const isLGBTI = u.searchParams.get('lgbti') === '1' || u.searchParams.get('lgbti') === 'true'
   const q = (u.searchParams.get('q') ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
   const when = u.searchParams.get('when') ?? '30'
   const validCity = CITIES.some((c) => c.name === city)
@@ -133,7 +138,13 @@ export async function GET(req: Request) {
   const today = todayIn(zone.tz)
   // The city picker wins. A city named in q does not switch the feed.
   const parsed = q ? interpretQuery(q, today) : null
-  const { from, to } = localOccurrenceWindow(range(zone.tz, when), parsed ? localDateBounds(q, parsed, today) : null, today)
+  // An explicit From–To range (the filter panel's date range) replaces the
+  // When preset's range, then flows through the same occurrence window a
+  // preset gets, so search bounds treat both alike.
+  const rangeFrom = u.searchParams.get('from') ?? ''
+  const rangeTo = u.searchParams.get('to') ?? ''
+  const explicitRange = /^\d{4}-\d{2}-\d{2}$/.test(rangeFrom) && /^\d{4}-\d{2}-\d{2}$/.test(rangeTo) && rangeFrom <= rangeTo ? { from: rangeFrom, to: rangeTo } : null
+  const { from, to } = localOccurrenceWindow(explicitRange ?? range(zone.tz, when), parsed ? localDateBounds(q, parsed, today) : null, today)
   try {
   const rows = await prisma.localListing.findMany({
     where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
@@ -260,14 +271,19 @@ export async function GET(req: Request) {
   }
   for (const item of merged) if (venueIds.has(item.id)) item.venue = true
   const matched = parsed ? filterLocalSearch(merged, parsed, q, today) : merged
-  const night = when === 'tonight' ? matched.filter((item) => isTonightSlot(item.time, item.endTime)) : matched
-  const items = filterFeed(night, { section, suburb }).slice(0, 300).map(publicItem)
+  const night = when === 'tonight' && !explicitRange ? matched.filter((item) => isTonightSlot(item.time, item.endTime)) : matched
+  const items = filterFeed(night, { sections, suburb, isFree, isLGBTI }).slice(0, 300).map(publicItem)
+  // The Area facet's choices: the suburbs this window actually holds,
+  // before any facet narrows it — the Local counterpart of the board's
+  // area catalogue, drawn from the feed because Local suburbs are the
+  // listings' own, not a fixed list.
+  const suburbs = [...new Set(night.map((item) => (item.suburb ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)).slice(0, 80)
   const communityIds = items.filter((item) => item.kind === 'community').map((item) => item.id).slice(0, 12)
   if (communityIds.length) {
     const { recordSeen } = await import('@/lib/product-metrics')
     await recordSeen(communityIds, 'local')
   }
-  return NextResponse.json({ from, to, items, counts: sectionCounts(filterFeed(matched, { suburb })) })
+  return NextResponse.json({ from, to, items, suburbs, counts: sectionCounts(filterFeed(matched, { suburb })) })
   } catch (err) {
     console.error('Local listings failed:', err)
     return NextResponse.json({ from, to, items: [], counts: {}, notice: 'Listings are unavailable right now.' })

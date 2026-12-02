@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+const browse = readFileSync(new URL('../app/local/local-browse.tsx', import.meta.url), 'utf8')
+const client = readFileSync(new URL('../app/local/local-client.tsx', import.meta.url), 'utf8')
+const menu = readFileSync(new URL('../components/filter-menu.tsx', import.meta.url), 'utf8')
+const route = readFileSync(new URL('../app/api/local/route.ts', import.meta.url), 'utf8')
+
+// The Discover↔Local parity rule (owner directive, 2026-12-03): Local's
+// browse controls are the same shared components as Discover's, never a
+// page-specific fork. These pins hold the three gaps the owner found —
+// the missing Filters panel, the single-select type rail, and the
+// narrowed view selector — closed.
+
+test('Local renders the shared Filters segment bar and a panel built from the shared primitives', () => {
+  assert.match(browse, /SegmentBar label="Filters"/)
+  assert.match(browse, /Reset Filters/)
+  assert.match(browse, /<LocalFilterMenuPanel/)
+  assert.match(menu, /export function LocalFilterMenuPanel/)
+  assert.match(menu, /export function ToggleRow/)
+  // The panel carries the board's facet set, adapted to Local's data:
+  // When presets + range, the two toggles, types, and the Area facet.
+  for (const label of ['This Weekend', 'This Week', 'This Month', 'Date range', 'Free only', 'LGBTIQ+ events', 'All Areas']) {
+    assert.ok(menu.includes(label), `the Local panel must offer ${label}`)
+  }
+})
+
+test('Local type picks toggle a multi-select set instead of replacing a single pick', () => {
+  assert.match(browse, /categories\.includes\(key\) \? categories\.filter\(\(k\) => k !== key\) : \[\.\.\.categories, key\]/)
+  assert.match(browse, /active=\{categories\.includes\(tile\.key\)\}/)
+  assert.match(browse, /active=\{!categories\.length\}/)
+  assert.ok(!browse.includes('setCategory('), 'the single-select type setter must not come back')
+  assert.ok(!client.includes('const [category, setCategory]'), 'the client must not hold a single category again')
+})
+
+test('the view toggle is the browse header direct child, so its track stretches like Discover', () => {
+  const start = browse.indexOf('<BrowseHeader')
+  const end = browse.indexOf('</BrowseHeader>')
+  assert.ok(start >= 0 && end > start)
+  const header = browse.slice(start, end)
+  assert.match(header, /<ViewToggle/)
+  // The wrapper that stranded the track at content width (with a header
+  // Reset beside it) is gone; the reset lives in the filter rail now.
+  assert.ok(!header.includes('<button'), 'the browse header must not carry its own Reset button again')
+  assert.ok(!header.includes('flex items-center gap-2'), 'the toggle must not be wrapped beside another control again')
+})
+
+test('the feed unions a comma-joined category pick and honours the toggle and range params', () => {
+  assert.match(route, /split\(','\)/)
+  assert.match(route, /filterFeed\(night, \{ sections, suburb, isFree, isLGBTI \}\)/)
+  assert.match(route, /searchParams\.get\('free'\)/)
+  assert.match(route, /searchParams\.get\('lgbti'\)/)
+  assert.match(route, /explicitRange/)
+  assert.match(route, /suburbs/)
+})
+
+test('every facet survives in the URL, so back navigation restores the whole selection', () => {
+  for (const param of ['suburb', 'free', 'lgbti', 'from', 'to']) {
+    assert.ok(client.includes(`sp.set('${param}'`), `writeLocal must persist ${param}`)
+  }
+  assert.match(client, /category: keys\.join\(','\)/)
+})

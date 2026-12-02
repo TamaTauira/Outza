@@ -212,3 +212,33 @@ test('filters and counts use the merged list', () => {
   assert.equal(filterFeed(items, { suburb: 'New' }).length, 0)
   assert.deepEqual(sectionCounts(items), { 'garage-sales': 1, 'dog-friendly': 1 })
 })
+
+test('a multi-pick of types is the union of the picked sections, never the intersection', () => {
+  const items = dedupeFeed([
+    row({ id: 'g', section: 'garage-sales' }),
+    row({ id: 'm', section: 'farmers-markets', title: 'Saturday markets' }),
+    row({ id: 'd', section: 'dog-friendly', title: 'Pup picnic', suburb: 'Glebe' }),
+  ])
+  // Two picked types show both types' listings and nothing else — the
+  // board's category multi-select semantics on the Local feed.
+  assert.deepEqual(filterFeed(items, { sections: ['garage-sales', 'farmers-markets'] }).map((i) => i.id), ['g', 'm'])
+  // The single-pick form and the one-element list agree.
+  assert.deepEqual(filterFeed(items, { section: 'garage-sales' }).map((i) => i.id), filterFeed(items, { sections: ['garage-sales'] }).map((i) => i.id))
+  // An empty pick is no filter at all.
+  assert.equal(filterFeed(items, { sections: [] }).length, 3)
+  // The union still composes with the other facets.
+  assert.deepEqual(filterFeed(items, { sections: ['garage-sales', 'dog-friendly'], suburb: 'glebe' }).map((i) => i.id), ['d'])
+})
+
+test('the free and LGBTIQ+ toggles narrow the feed on the item flags', () => {
+  const items = dedupeFeed([
+    row({ id: 'f', isFree: true }),
+    row({ id: 'p', isFree: false, title: 'Ticketed sale' }),
+    row({ id: 'q', section: 'community-events', title: 'Queer social', isLGBTI: true }),
+  ])
+  assert.deepEqual(filterFeed(items, { isFree: true }).map((i) => i.id), ['f', 'q'])
+  // Only an explicit true survives the LGBTIQ+ toggle: listings without
+  // the flag (undefined) are excluded, never guessed in.
+  assert.deepEqual(filterFeed(items, { isLGBTI: true }).map((i) => i.id), ['q'])
+  assert.equal(filterFeed(items, {}).length, 3)
+})
