@@ -4,6 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { Check } from 'lucide-react'
 import { BOOSTS } from '@/lib/sponsorship'
+import { PAYMENTS_LINE } from '@/lib/payments-mode'
 import { DURATIONS, TIERS, formatAud, isDuration, type Duration } from '@/lib/tiers'
 import { ctaClass, sectionPad } from './styles'
 
@@ -93,10 +94,11 @@ export function PromotionStudio({ isPromoter, cardsLive = false }: { isPromoter:
 
           <div className="mt-6 rounded-2xl border border-border bg-background px-4 py-4">
             <p className="font-semibold">Last minute?</p>
-            <p className="mt-1 text-sm text-muted-foreground">Evening pass {formatAud(BOOSTS.EVENING.priceCents)}, day pass {formatAud(BOOSTS.DAY_PASS.priceCents)}. {cardsLive ? 'Each is a Sponsored card in Coming up next, bought from the promoter dashboard.' : 'These short boosts are not on sale until card payments are switched on. The dashboard takes a quote and does not charge a card.'}</p>
+            <p className="mt-1 text-sm text-muted-foreground">Evening pass {formatAud(BOOSTS.EVENING.priceCents)}, day pass {formatAud(BOOSTS.DAY_PASS.priceCents)}. {cardsLive ? 'Each is a Sponsored card in Coming up next, bought from the promoter dashboard.' : 'Each is a Sponsored card in Coming up next for that city.'}</p>
           </div>
           <p className="mt-5 text-sm">One-off payment. Guaranteed placement for the days you buy, subject to inventory. No guarantee of ticket sales.</p>
-          <p className="mt-2 text-sm text-muted-foreground">Already listed your event? Open it while signed in and choose Promote this event. Add-ons are chosen in checkout, not on this page.</p>
+          {!cardsLive && <p className="mt-2 text-sm font-medium">{PAYMENTS_LINE}</p>}
+          <p className="mt-2 text-sm text-muted-foreground">Already listed your event? Open it while signed in and choose Promote this event. Add-ons are chosen in checkout, not on this page. One package covers one event — buying the same package again for an event adds the new time on to the end.</p>
         </div>
       </section>
 

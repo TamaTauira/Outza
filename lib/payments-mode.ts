@@ -19,6 +19,13 @@ export function unpaidTestCheckoutAllowed(env: Record<string, string | undefined
   return paymentsMode(env) === 'test'
 }
 
+/**
+ * The one payments line for promoter surfaces (owner decision D3, 2026-12-02).
+ * It appears exactly once per promoter surface while checkout is closed, in
+ * place of every other payments-status message. Verbatim — do not reword.
+ */
+export const PAYMENTS_LINE = "Checkout isn't open yet — we're finishing our payments setup, so nothing is charged today."
+
 export const PAYMENTS_COPY = {
   testBanner:
     'Test mode: Boost, Spotlight, Headliner, Promoter Pro and local recommendations activate straight away. No card is charged, and the invoice is marked test. They show in your dashboard. Monthly plans and short boosts need card payments, which are not switched on yet.',

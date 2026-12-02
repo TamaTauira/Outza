@@ -1,11 +1,12 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Check } from 'lucide-react'
-import { PageShell } from '@/components/page-shell'
+import { auth } from '@/auth'
+import { PromoterSalesHeader } from '@/components/promoter-sales-header'
 import { BOOSTS, ORGANISER_PLANS } from '@/lib/sponsorship'
 import { ADDONS, DURATIONS, LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
-import { cardPaymentsLive } from '@/lib/payments-mode'
+import { PAYMENTS_LINE, cardPaymentsLive } from '@/lib/payments-mode'
 import { pageMeta } from '@/lib/page-meta'
 
 export const metadata: Metadata = pageMeta({
@@ -14,15 +15,21 @@ export const metadata: Metadata = pageMeta({
   description: 'Boost, Spotlight, Headliner, Promoter Pro and monthly organiser plans. Prices in AUD, GST included. Listing an event stays free.',
 })
 
-export default function PricingPage() {
+export default async function PricingPage() {
   const cardsLive = cardPaymentsLive()
+  const session = await auth()
+  const role = (session?.user as { role?: string } | undefined)?.role
+  const isPromoter = role === 'PROMOTER' || role === 'ADMIN'
+  const signedIn = !!session?.user
+  const claimHref = isPromoter || signedIn ? '/promoter' : '/signup?role=promoter'
+  const claimLabel = isPromoter ? 'Open your dashboard' : signedIn ? 'Switch to a promoter account' : 'Claim your free account'
   return (
-    <PageShell>
-      <main className="vp-wrap vp-page-top px-4 pb-10 sm:px-6">
+    <div className="min-h-screen bg-background">
+      <PromoterSalesHeader accountHref={claimHref} />
+      <main className="vp-wrap vp-page-top px-4 pb-28 sm:px-6">
         <h1 className="font-display text-h1">What promotion costs</h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
-        {!cardsLive && <p className="mt-3 max-w-2xl text-sm text-muted-foreground">Card payments are not switched on yet. Boost, Spotlight and Headliner are confirmed from the promoter dashboard and do not charge a card. Evening and day passes are not on sale until card payments are switched on. The dashboard takes a quote for those.</p>}
-        <p className="mt-3 max-w-2xl text-sm text-muted-foreground">{DIGITAL_SERVICE_LINE}</p>
+        {!cardsLive && <p className="mt-3 max-w-2xl text-sm font-medium">{PAYMENTS_LINE}</p>}
 
         <div className="mt-8 grid gap-5 md:grid-cols-3">
           {TIERS.map((t) => (
@@ -37,6 +44,7 @@ export default function PricingPage() {
             </div>
           ))}
         </div>
+        <p className="mt-4 text-sm text-muted-foreground">{DIGITAL_SERVICE_LINE}</p>
 
         <h2 id="compare" className="mt-12 scroll-mt-24 font-display text-2xl font-bold">Compare campaign lengths</h2>
         <div className="mt-4 grid gap-3 md:hidden">
@@ -108,12 +116,15 @@ export default function PricingPage() {
 
         <h2 className="mt-12 font-display text-2xl font-bold">Monthly organiser plans</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">For organisers with something on all the time. These are the same plans, at the same prices, as Pro &amp; billing in the promoter dashboard. They are separate from {PRO_PLAN.name} above: that is a one-off {PRO_PLAN.days} days pass, not a subscription.</p>
-        {!cardsLive && <p className="mt-3 max-w-2xl text-sm text-muted-foreground">Monthly plans need card payments, which are not switched on yet. The dashboard takes a quote for a plan and does not charge a card.</p>}
+        {cardsLive
+          ? <p className="mt-3 max-w-2xl font-semibold">Every plan starts with 30 days free.</p>
+          : <p className="mt-3 max-w-2xl text-muted-foreground">Every plan starts with a 30-day free trial — the paid service begins when the trial ends.</p>}
         <div className="mt-6 grid gap-5 md:grid-cols-3">
           {ORGANISER_PLANS.map((plan) => (
             <div key={plan.id} className="flex flex-col rounded-2xl border border-border bg-card p-6 shadow-sm">
               <p className="font-display text-xl font-bold">{plan.name}</p>
               <p className="mt-4 text-4xl font-bold">{formatAud(plan.monthlyCents)}<span className="text-sm font-normal text-muted-foreground"> / month</span></p>
+              {cardsLive && <p className="mt-1 text-sm font-medium text-muted-foreground">First 30 days free</p>}
               <ul className="mt-5 flex-1 space-y-2">{plan.features.map((f) => <li key={f} className="flex gap-2 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{f}</li>)}</ul>
             </div>
           ))}
@@ -121,6 +132,12 @@ export default function PricingPage() {
         <p className="mt-4 text-sm text-muted-foreground">Plans are started, switched and cancelled from Pro &amp; billing in the promoter dashboard.</p>
         <p className="mt-6 text-sm"><Link href="/promoters" className="text-primary underline">Promoter packages and add-ons</Link><span className="text-muted-foreground"> · </span><Link href="/terms/promoters" className="text-primary underline">Promoter & Advertising Terms</Link><span className="text-muted-foreground"> · </span><Link href="/refunds" className="text-primary underline">Refunds</Link></p>
       </main>
-    </PageShell>
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur">
+        <div className="vp-wrap flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <p className="hidden text-sm text-muted-foreground sm:block">List for free — pay only when you promote.</p>
+          <Link href={claimHref} className="flex h-11 items-center justify-center rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground">{claimLabel}</Link>
+        </div>
+      </div>
+    </div>
   )
 }

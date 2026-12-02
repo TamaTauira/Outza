@@ -1,10 +1,10 @@
 import Link from 'next/link'
 import { BadgeCheck, BarChart3, Building2, CalendarPlus, Car, Compass, LineChart, Megaphone, SlidersHorizontal, Ticket, Utensils, Wine } from 'lucide-react'
 import { BackToEventsLink } from '@/components/back-to-events-link'
-import { BOOSTS, planDef } from '@/lib/sponsorship'
-import { BUSINESS_PLANS, LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
+import { BOOSTS, ORGANISER_PLANS } from '@/lib/sponsorship'
+import { LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
-import { DashboardPreview } from './dashboard-preview'
+import { DashboardPreview, SampleWeeklyRecap } from './dashboard-preview'
 import { HeroStage } from './hero-stage'
 import { PlanInterest } from './plan-interest'
 import { ctaClass, ghostOnDark, sectionPad } from './styles'
@@ -39,23 +39,22 @@ const STEPS = [
   { n: '03', title: 'Report', Icon: BarChart3, body: 'Results shows the day-by-day read: opens, saves, reactions, Spotlight and where people found you. Full reads unlock with a campaign or Promoter Pro. Email a recap weekly, or when you ask.' },
 ] as const
 
-const PLAN_POINTS: Record<string, string[]> = {
-  FREE: ['List events for free', 'Buy a one-off boost when you want the extra eyes'],
-  // Paid-plan points are the billing screen's own feature lists, derived from
-  // ORGANISER_PLANS (via planDef) so the two surfaces can never drift apart.
-  LOCAL_PRO: [...(planDef('LOCAL_PRO')?.features ?? [])],
-  GROWTH: [...(planDef('GROWTH')?.features ?? [])],
-  VENUE_PLUS: [...(planDef('VENUE_PLUS')?.features ?? [])],
-}
+// One plan list only: the paid plans are ORGANISER_PLANS — the same list
+// Pro & billing renders — so this page and the billing screen can never
+// drift apart. The free row is the standing free tier, as on /pricing.
+const PLANS = [
+  { key: 'FREE', name: 'Free', monthlyCents: 0, features: ['List events for free', 'Buy a one-off boost when you want the extra eyes'] },
+  ...ORGANISER_PLANS.map((plan) => ({ key: plan.id, name: plan.name, monthlyCents: plan.monthlyCents, features: [...plan.features] })),
+]
 
 const boost = TIERS.find((tier) => tier.key === 'SILVER')!
 
-export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false, supply }: { primaryHref: string; primaryLabel: string; showSignIn: boolean; cardsLive?: boolean; supply?: { events: number; cities: number; sources: number; updated: string | null } | null }) {
+export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false, supply }: { primaryHref: string; primaryLabel: string; showSignIn: boolean; cardsLive?: boolean; supply?: { events: number; cities: number; sources: number; updated: string | null; audience?: { browsers: number; saves: number; topSaved: { title: string; venue: string; saves: number } | null } | null } | null }) {
   const updated = supply?.updated ? new Date(supply.updated).toLocaleString('en-AU', { timeZone: 'Australia/Sydney', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null
   const boostLine = `Boost is ${formatAud(boost.prices[boost.headlineDays])} for ${boost.headlineDays} days.`
   const passLine = cardsLive
     ? `An evening pass is ${formatAud(BOOSTS.EVENING.priceCents)}. ${boostLine}`
-    : `${boostLine} Evening and day passes are quoted until card payments are switched on.`
+    : boostLine
   return (
     <section className="overflow-x-clip bg-[var(--vp-banner)] text-white">
       <div className={`${sectionPad} grid items-center gap-10 pb-8 sm:pb-12 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:pb-14`}>
@@ -99,6 +98,12 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
               {updated ? ` · updated ${updated}` : ''}
             </p>
           )}
+          {supply?.audience && (
+            <p className="mt-2 text-sm text-white/75">
+              {supply.audience.browsers.toLocaleString('en-AU')} people browsing this week · {supply.audience.saves.toLocaleString('en-AU')} events saved
+              {supply.audience.topSaved ? <> · Most saved: {supply.audience.topSaved.title} at {supply.audience.topSaved.venue} ({supply.audience.topSaved.saves.toLocaleString('en-AU')} saves)</> : null}
+            </p>
+          )}
         </div>
         <HeroStage />
       </div>
@@ -134,7 +139,7 @@ export function PathCards() {
 
 export function HowItWorks({ cardsLive = false }: { cardsLive?: boolean }) {
   const steps = STEPS.map((step) => step.n === '02' && !cardsLive
-    ? { ...step, body: 'Pick Boost, Spotlight or Headliner and confirm it in the dashboard. Card payments are not switched on yet, so confirming does not charge a card.' }
+    ? { ...step, body: 'Pick Boost, Spotlight or Headliner, preview the sponsored card, and confirm it in the dashboard. It goes live straight away.' }
     : step)
   return (
     <section id="how" className="scroll-mt-24 border-y border-border bg-card/50 py-10 sm:py-12">
@@ -164,23 +169,23 @@ export function BusinessPlans({ primaryHref, isPromoter, signedIn, cardsLive = f
         <p className="text-xs font-semibold text-[var(--vp-brand-orange-ink)]">Monthly · separate from one-off packages</p>
         <h2 className="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">For crews who always have something on.</h2>
         <p className="mt-2 max-w-2xl text-muted-foreground">For venues, organisers and businesses that have things happening regularly.</p>
+        {cardsLive
+          ? <p className="mt-2 max-w-2xl font-semibold">Every paid plan starts with 30 days free.</p>
+          : <p className="mt-2 max-w-2xl text-muted-foreground">Every paid plan starts with a 30-day free trial — the paid service begins when the trial ends.</p>}
         <div className="mt-8 grid items-stretch gap-[var(--vp-card-gap)] sm:grid-cols-2 xl:grid-cols-4">
-          {BUSINESS_PLANS.map((plan) => (
+          {PLANS.map((plan) => (
             <article key={plan.key} data-testid={`plan-${plan.key}`} className="flex min-w-0 flex-col rounded-3xl border border-border bg-card p-5 shadow-sm">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-xl font-bold">{plan.name}</h3>
-                {!plan.live && !cardsLive && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">Not on sale</span>}
-              </div>
+              <h3 className="font-display text-xl font-bold">{plan.name}</h3>
               <p className="mt-3 font-display text-4xl font-bold tabular-nums">
                 {formatAud(plan.monthlyCents)}
                 <span className="text-sm font-normal text-muted-foreground">{plan.monthlyCents ? ' / month' : ''}</span>
               </p>
-              <p className="mt-1 text-xs font-medium text-muted-foreground">{plan.live ? 'No monthly fee' : cardsLive ? 'Monthly subscription' : 'Monthly subscription · not for sale yet'}</p>
+              <p className="mt-1 text-xs font-medium text-muted-foreground">{plan.monthlyCents ? (cardsLive ? 'Monthly subscription · first 30 days free' : 'Monthly subscription') : 'No monthly fee'}</p>
               <ul className="mt-4 flex-1 space-y-2 text-sm text-muted-foreground">
-                {(PLAN_POINTS[plan.key] ?? [plan.value]).map((point) => <li key={point}>{point}</li>)}
+                {plan.features.map((point) => <li key={point}>{point}</li>)}
               </ul>
               <div className="mt-5">
-                {plan.live
+                {!plan.monthlyCents
                   ? <Link href={primaryHref} className={`${ctaClass} w-full`}>{isPromoter ? 'Go to dashboard' : 'Start free'}</Link>
                   : cardsLive
                     ? <Link href={primaryHref} className={`${ctaClass} w-full`}>Start in your dashboard</Link>
@@ -189,7 +194,7 @@ export function BusinessPlans({ primaryHref, isPromoter, signedIn, cardsLive = f
             </article>
           ))}
         </div>
-        <p className="mt-5 text-sm text-muted-foreground">Subscribe from the promoter dashboard once a plan is on sale. If card billing is not switched on, the dashboard takes a quote instead and does not charge a card. Listing an event stays free.{!cardsLive && ' Plans marked not on sale can’t be bought.'}</p>
+        <p className="mt-5 text-sm text-muted-foreground">Subscribe from the promoter dashboard. Listing an event stays free.</p>
         <div className="mt-5 rounded-2xl border-l-4 border-[var(--vp-brand-orange-ink)] bg-[var(--vp-brand-orange-ink)]/10 px-5 py-4">
           <p className="font-semibold">We charge for reach and tools. Listing an event stays free.</p>
           <p className="mt-1 text-sm text-muted-foreground">Free listings help fill the board that brings people to VibePeep, so the basic listing never costs a cent.</p>
@@ -293,6 +298,7 @@ export function DashboardSection() {
         <div className="mt-8">
           <DashboardPreview />
         </div>
+        <SampleWeeklyRecap />
       </div>
     </section>
   )

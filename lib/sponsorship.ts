@@ -1,4 +1,4 @@
-import { BUSINESS_PLANS, applyPro } from '@/lib/tiers'
+import { applyPro } from '@/lib/tiers'
 
 /** Sponsored cards may take at most this share of a mixed result. */
 export const SPONSORED_MAX_FRACTION = 1 / 3
@@ -341,6 +341,4 @@ export function impressionBucket(now = new Date()): string {
   return now.toISOString().slice(0, 13)
 }
 
-export function planPricesMatchPublicCatalogue(): boolean {
-  return ORGANISER_PLANS.every((plan) => BUSINESS_PLANS.some((row) => row.key === plan.id && row.monthlyCents === plan.monthlyCents))
-}
+
