@@ -13,7 +13,7 @@ import {
   type SlotInput,
 } from '@/lib/listing-window'
 import { SPONSORED_MAX_FRACTION, SPONSORED_MIX_LENGTH, mixSponsored } from '@/lib/sponsorship'
-import { UNKNOWN_PRICE_FIELDS, showingPriceConflict } from '@/lib/price'
+import { resolveShowingPriceFields } from '@/lib/price'
 
 /** Organic crowd-favourite cards the rail tries to fill. */
 export const CROWD_TARGET = 8
@@ -249,14 +249,25 @@ function collapseOccurrences<T extends CrowdCard>(rows: T[], day: string, nowMin
     const chosen = chooseOccurrence(group, day, nowMinutes)
     if (!chosen) continue
     // The group spans the series' dates, and a series may price each
-    // date differently — those are not in conflict. But duplicate rows
-    // for the chosen occurrence's own date are the one showing: when
-    // they state different prices, the card must not pick one silently
-    // (the board collapse and the event page apply the same rule), so
-    // it renders with no price until the data agrees.
+    // date differently — those are not in conflict. Duplicate rows for
+    // the chosen occurrence are the one showing only when they fall in
+    // the board's same-showing window (same date, start within 45
+    // minutes of the chosen start): a free 2:00pm matinee and a $40
+    // 7:00pm evening show are different showings and keep their own
+    // prices. The rows inside the window resolve to one price through
+    // the shared helper — a genuine disagreement renders with no
+    // price, compatible statements stamp the canonical price — exactly
+    // as the board collapse and the event page resolve it.
     const raw = group.find((row) => row.id === chosen.id) ?? chosen
-    const sameDay = group.filter((row) => dateKeyOf(row.date) === dateKeyOf(raw.date))
-    cards.push(sameDay.length > 1 && showingPriceConflict(sameDay) ? { ...chosen, ...UNKNOWN_PRICE_FIELDS } : chosen)
+    const chosenStart = minutesOf(raw.time)
+    const participants = group.filter((row) => {
+      if (dateKeyOf(row.date) !== dateKeyOf(raw.date)) return false
+      const start = minutesOf(row.time)
+      if (chosenStart != null && start != null && Math.abs(start - chosenStart) > 45) return false
+      return true
+    })
+    const fields = resolveShowingPriceFields(participants)
+    cards.push(fields ? { ...chosen, ...fields } : chosen)
     for (const row of group) for (const link of seriesLinks(row)) links.add(link)
   }
   return { cards, links }

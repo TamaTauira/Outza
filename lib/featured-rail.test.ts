@@ -368,3 +368,36 @@ test('a series that prices different dates differently keeps the chosen date pri
   assert.equal(items[0].id, 'tonight-free')
   assert.equal(items[0].isFree, true)
 })
+
+test('different showings on the same day keep their own prices on the rail', () => {
+  const matinee = card({ id: 'matinee', title: 'Stage Show', time: '14:00', endTime: '16:00', isFree: true, price: null, priceMin: null, priceMax: null })
+  const evening = card({ id: 'evening', title: 'Stage Show', time: '19:00', endTime: '21:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 })
+  // Before both showings the matinee is the chosen occurrence, and the
+  // evening show's $40 must not blank it into a price-less card.
+  const early = rail({ today: [matinee, evening], nowMinutes: 10 * 60 })
+  assert.equal(early.length, 1)
+  assert.equal(early[0].id, 'matinee')
+  assert.equal(early[0].isFree, true)
+  // After the matinee finishes, the evening show is chosen and keeps
+  // its own $40 — the free matinee is a different showing, not a
+  // conflicting statement about this one.
+  const late = rail({ today: [matinee, evening], nowMinutes: 17 * 60 })
+  assert.equal(late.length, 1)
+  assert.equal(late[0].id, 'evening')
+  assert.equal(late[0].isFree, false)
+  assert.equal(late[0].price, '$40')
+  assert.equal(late[0].priceMin, 40)
+  assert.equal(late[0].priceMax, 40)
+})
+
+test('a from-floor duplicate beside its range renders the range on the rail', () => {
+  const today = [
+    card({ id: 'from-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: 'From $75', priceMin: 75, priceMax: 75 }),
+    card({ id: 'range-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }),
+  ]
+  const items = rail({ today, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].price, '$75 – $240')
+  assert.equal(items[0].priceMin, 75)
+  assert.equal(items[0].priceMax, 240)
+})

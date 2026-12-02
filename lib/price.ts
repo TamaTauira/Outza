@@ -290,34 +290,138 @@ export const UNKNOWN_PRICE_FIELDS = { isFree: false, price: null, priceMin: null
 /**
  * A comparable signature of a row's definitive price resolution, or null
  * when the row states no price (an unstated price contradicts nothing).
- * Free, a paid range, a verbatim label and a suppressed read are each
- * definitive: two rows carrying different signatures do not agree on
- * what the event costs.
+ * The signature is the row's DISPLAYED price (after D6 rounding), with
+ * verbatim labels normalised for case and whitespace — so two rows whose
+ * prices render identically share a signature.
  */
 export function storedPriceSignature(row: StoredPriceFields): string | null {
-  const r = resolveStoredPrice(row.isFree === true, row.price ?? null, row.priceMin ?? null, row.priceMax ?? null)
-  if (r.kind === 'free') return 'free'
-  if (r.suppressed) return 'suppressed'
-  if (r.kind !== 'paid') return null
-  if (r.verbatim) return `verbatim:${r.verbatim}`
-  return `paid:${r.min}:${r.max}:${r.fromOnly ? 'from' : 'exact'}`
+  const statement = priceStatement(row)
+  if (!statement) return null
+  if (statement.kind === 'free') return 'free'
+  if (statement.kind === 'suppressed') return 'suppressed'
+  if (statement.kind === 'verbatim') return statement.display
+  return `paid:${statement.display}`
+}
+
+function normaliseVerbatimLabel(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 /**
- * True when rows for the one showing state two different prices. The
- * sources behind the rows genuinely disagree, so no surface may pick
+ * One row's price as a comparable statement: what it displays, the
+ * resolved range behind the display, and whether it is only a floor
+ * ("From $X"). Null when the row states no price at all.
+ */
+interface PriceStatement {
+  row: StoredPriceFields
+  kind: 'free' | 'paid' | 'suppressed' | 'verbatim'
+  /** The exact text this statement renders (verbatim labels normalised). */
+  display: string
+  min: number | null
+  max: number | null
+  fromOnly: boolean
+  hasFree: boolean
+}
+
+function priceStatement(row: StoredPriceFields): PriceStatement | null {
+  const fields: StoredPriceFields = {
+    isFree: row.isFree === true,
+    price: row.price ?? null,
+    priceMin: row.priceMin ?? null,
+    priceMax: row.priceMax ?? null,
+  }
+  const r = resolveStoredPrice(fields.isFree === true, fields.price, fields.priceMin, fields.priceMax)
+  if (r.kind === 'free') return { row: fields, kind: 'free', display: 'Free', min: 0, max: 0, fromOnly: false, hasFree: false }
+  if (r.suppressed) return { row: fields, kind: 'suppressed', display: 'suppressed', min: null, max: null, fromOnly: false, hasFree: false }
+  if (r.kind !== 'paid') return null
+  if (r.verbatim) {
+    return { row: fields, kind: 'verbatim', display: `verbatim:${normaliseVerbatimLabel(r.verbatim)}`, min: null, max: null, fromOnly: false, hasFree: false }
+  }
+  const label = listPriceLabel(fields.isFree === true, fields.price, fields.priceMin, fields.priceMax)
+  return { row: fields, kind: 'paid', display: label.text, min: r.min, max: r.max, fromOnly: r.fromOnly, hasFree: r.hasFree }
+}
+
+/**
+ * Two statements agree when they render the identical display text, or
+ * when one is a "From $X" floor and the other is a fuller range starting
+ * at that same (display-rounded) floor — the floor statement says
+ * nothing the range contradicts. Everything else that differs (free vs
+ * paid, two different single prices, ranges with different floors, an
+ * exact price against a range) is a genuine disagreement.
+ */
+function statementsCompatible(a: PriceStatement, b: PriceStatement): boolean {
+  if (a.display === b.display) return true
+  const from = a.kind === 'paid' && a.fromOnly ? a : b.kind === 'paid' && b.fromOnly ? b : null
+  if (!from) return false
+  const other = from === a ? b : a
+  if (other.kind !== 'paid' || other.fromOnly) return false
+  if (from.min == null || other.min == null || other.max == null) return false
+  if (roundDisplayDollars(other.max) - roundDisplayDollars(other.min) <= 0) return false
+  return roundDisplayDollars(other.min) === roundDisplayDollars(from.min)
+}
+
+function analyseShowingPrices(rows: StoredPriceFields[]): { statements: PriceStatement[]; conflict: boolean } {
+  const statements = rows.map(priceStatement).filter((s): s is PriceStatement => s != null)
+  let conflict = false
+  for (let i = 0; i < statements.length && !conflict; i++) {
+    for (let j = i + 1; j < statements.length; j++) {
+      if (!statementsCompatible(statements[i], statements[j])) {
+        conflict = true
+        break
+      }
+    }
+  }
+  return { statements, conflict }
+}
+
+/**
+ * True when rows for the one showing state genuinely incompatible
+ * prices. The sources behind the rows disagree, so no surface may pick
  * one of them silently: the showing renders with UNKNOWN_PRICE_FIELDS
  * until the data agrees. (One price per event instance, rendered
  * identically everywhere, is the standing rule; a real disagreement
  * falls back to "See website", per the data-quality policy.)
+ * Statements that merely say the same thing differently — an identical
+ * display after rounding, a "From" floor beside the range that starts
+ * at that floor, a verbatim label in different case — are NOT
+ * conflicts; see resolveShowingPriceFields for the canonical price.
  */
 export function showingPriceConflict(rows: StoredPriceFields[]): boolean {
-  const signatures = new Set<string>()
-  for (const row of rows) {
-    const signature = storedPriceSignature(row)
-    if (signature) signatures.add(signature)
+  return analyseShowingPrices(rows).conflict
+}
+
+/** How much a statement says: a wider range beats a floor, a floor beats nothing extra. */
+function statementFullness(s: PriceStatement): [number, number, number] {
+  if (s.kind !== 'paid' || s.min == null || s.max == null) return [0, 0, 0]
+  return [roundDisplayDollars(s.max) - roundDisplayDollars(s.min), s.fromOnly ? 0 : 1, s.hasFree ? 1 : 0]
+}
+
+/**
+ * The one price a showing renders everywhere, resolved from every row
+ * that states one. Returns null when no row states a price (callers
+ * keep the row they already have). On a genuine conflict it returns
+ * UNKNOWN_PRICE_FIELDS. Otherwise it returns the canonical statement's
+ * stored fields — the FULLER statement when compatible statements
+ * differ in detail (a range beats the "From" floor that matches it) —
+ * so the collapse/detail layers can stamp those fields onto whichever
+ * row they keep, and every surface renders the same price.
+ */
+export function resolveShowingPriceFields(rows: StoredPriceFields[]): StoredPriceFields | null {
+  const { statements, conflict } = analyseShowingPrices(rows)
+  if (!statements.length) return null
+  if (conflict) return { ...UNKNOWN_PRICE_FIELDS }
+  let best = statements[0]
+  for (const statement of statements.slice(1)) {
+    const a = statementFullness(statement)
+    const b = statementFullness(best)
+    if (a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2])))) best = statement
   }
-  return signatures.size > 1
+  return {
+    isFree: best.row.isFree === true,
+    price: best.row.price ?? null,
+    priceMin: best.row.priceMin ?? null,
+    priceMax: best.row.priceMax ?? null,
+  }
 }
 
 /**

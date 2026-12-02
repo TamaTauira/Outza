@@ -4,7 +4,7 @@
  * Nothing here deletes a row.
  */
 import { normalizeTitle, normalizeVenue, similarity, SOURCES } from '@/lib/quality'
-import { UNKNOWN_PRICE_FIELDS, showingPriceConflict, type StoredPriceFields } from '@/lib/price'
+import { resolveShowingPriceFields, type StoredPriceFields } from '@/lib/price'
 import { isPastEvent } from '@/lib/seo'
 
 const MONTHS: Record<string, number> = {
@@ -263,8 +263,27 @@ export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
       profiles[index] = profile
     }
   }
-  // A slot whose copies disagree on price renders with no price at
-  // all — the honest "See website" — never one copy's figure picked
-  // silently. Copies that agree keep the winner's price untouched.
-  return kept.map((row, i) => (showingPriceConflict(slotPrices[i]) ? { ...row, ...UNKNOWN_PRICE_FIELDS } : row))
+  // One price per slot, resolved from every copy that stated one: a
+  // genuine disagreement renders with no price at all — the honest
+  // "See website" — never one copy's figure picked silently, and
+  // compatible statements stamp the canonical (fuller) statement's
+  // fields onto the winner, so a priced copy beside an unpriced winner
+  // still shows its price and a "From" floor beside its range shows
+  // the range. Slots where no copy stated a price are untouched.
+  return kept.map((row, i) => {
+    const fields = resolveShowingPriceFields(slotPrices[i])
+    return fields ? { ...row, ...fields } : row
+  })
+}
+
+/**
+ * The same-showing siblings of an event that the public surfaces may
+ * price against: the board feed's rows have already passed the public
+ * visibility rules, so a sibling set loaded any other way (the event
+ * page loads its own) must pass the same filter — hidden or finished
+ * copies are not public statements about what the event costs — before
+ * sameShowing decides which of them are this showing at all.
+ */
+export function publicShowingSiblings<T extends PublicSession>(event: PublicSession, rows: T[]): T[] {
+  return rows.filter((row) => !hiddenFromPublic(row) && !isPastEvent(row) && sameShowing(event, row))
 }

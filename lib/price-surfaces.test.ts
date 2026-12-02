@@ -49,3 +49,16 @@ test('the booking-fee note stays on the event detail path', () => {
   const client = read('../app/events/[id]/_components/event-detail-client.tsx')
   assert.ok(client.includes('priceNote={priceNotes.length'), 'the event page still renders its price notes beside the price')
 })
+
+test('plan and community surfaces render prices through the shared display layer, never the stored string', () => {
+  // Fix round for the itinerary, plan-card and community-board raw
+  // renders: each must resolve its price via lib/price (D6 rounding,
+  // thresholds, fallbacks) instead of printing the stored string, which
+  // showed exact cents ("$74.87") beside the cards' rounded figure.
+  for (const rel of ['../components/outing-itinerary.tsx', '../components/plan-card.tsx', '../components/community-board.tsx']) {
+    const src = read(rel)
+    assert.ok(src.includes("from '@/lib/price'"), `${rel} must import the shared price display layer`)
+    assert.ok(src.includes('listPriceLabel'), `${rel} must render its price through listPriceLabel`)
+    assert.ok(!/\.price \|\|/.test(src), `${rel} must not fall back to the raw stored price string`)
+  }
+})

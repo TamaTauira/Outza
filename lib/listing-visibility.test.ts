@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { collapseShowings, hiddenFromPublic, sameShowing, titleAgreesWithSession } from './listing-visibility'
+import { collapseShowings, hiddenFromPublic, publicShowingSiblings, sameShowing, titleAgreesWithSession } from './listing-visibility'
 
 const night = {
   city: 'Sydney',
@@ -177,9 +177,37 @@ test('copies of one showing that agree on price keep the winning copy price', ()
   assert.equal(visible.length, 1)
   assert.equal(visible[0].price, '$40')
   assert.equal(visible[0].priceMin, 40)
-  // A priced copy beside an unpriced one is not a disagreement.
+  // A priced copy beside an unpriced one is not a disagreement — and
+  // the price survives whichever copy wins the slot, in both orders.
   const blank = { ...night, id: 'blank', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: null, priceMin: null, priceMax: null }
-  const mixed = collapseShowings([a, blank])
-  assert.equal(mixed.length, 1)
-  assert.ok(mixed[0].price === '$40' || mixed[0].price === null)
+  for (const rows of [[a, blank], [blank, a]]) {
+    const mixed = collapseShowings(rows)
+    assert.equal(mixed.length, 1)
+    assert.equal(mixed[0].price, '$40')
+    assert.equal(mixed[0].priceMin, 40)
+    assert.equal(mixed[0].priceMax, 40)
+  }
+})
+
+test('a from-floor copy beside its range collapses to the range, in both orders', () => {
+  const from = { ...night, id: 'from', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: 'From $75', priceMin: 75, priceMax: 75 }
+  const range = { ...night, id: 'range', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }
+  for (const rows of [[from, range], [range, from]]) {
+    const visible = collapseShowings(rows)
+    assert.equal(visible.length, 1)
+    assert.equal(visible[0].price, '$75 – $240')
+    assert.equal(visible[0].priceMin, 75)
+    assert.equal(visible[0].priceMax, 240)
+  }
+})
+
+test('the event-page sibling set drops non-public copies before pricing', () => {
+  // Far-future dates so the past checks run against any wall clock.
+  const event = { city: 'Sydney', date: '2028-06-05', time: '21:00', title: 'Jazz Night Live', venueName: 'Curtains' }
+  const genuine = { ...event, id: 'genuine' }
+  const wrongDay = { ...event, id: 'wrong-day', title: 'Jazz Night Live 12 June' }
+  const finished = { ...event, id: 'finished', endsAt: '2020-01-01T00:00:00.000Z' }
+  const otherShowing = { ...event, id: 'other-showing', time: '14:00' }
+  const kept = publicShowingSiblings(event, [genuine, wrongDay, finished, otherShowing])
+  assert.deepEqual(kept.map((row) => row.id), ['genuine'])
 })

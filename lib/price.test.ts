@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BOOKING_FEES_NOTE, UNKNOWN_PRICE_FIELDS, formatPrice, isBulkTicketClass, listPriceLabel, moneyNumber, priceFeeNote, priceFromAmounts, priceFromTicketClasses, priceOutlier, readPrice, readPriceRows, showingPriceConflict, storedPriceSignature } from './price'
+import { BOOKING_FEES_NOTE, UNKNOWN_PRICE_FIELDS, formatPrice, isBulkTicketClass, listPriceLabel, moneyNumber, priceFeeNote, priceFromAmounts, priceFromTicketClasses, priceOutlier, readPrice, readPriceRows, resolveShowingPriceFields, showingPriceConflict, storedPriceSignature } from './price'
 
 test('parses common price strings without inventing amounts', () => {
   assert.equal(readPrice('$25').price, '$25')
@@ -190,4 +190,56 @@ test('displayed prices round half-up to whole dollars; stored values and thresho
   // Free and no-price fallbacks are unchanged by rounding.
   assert.equal(formatPrice(true, null).value, 'Free')
   assert.equal(formatPrice(false, null).value, 'See website')
+})
+
+test('compatible statements are not conflicts: identical display, floor beside its range, verbatim case', () => {
+  const blank = { isFree: false, price: null, priceMin: null, priceMax: null }
+  const from75 = { isFree: false, price: 'From $75', priceMin: 75, priceMax: 75 }
+  const range = { isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }
+  // (a) A "From $75" floor beside the $75–$240 range that starts at that
+  // floor: compatible, and the canonical price is the fuller statement
+  // (the range), whichever order the rows arrive in.
+  assert.equal(showingPriceConflict([from75, range]), false)
+  assert.deepEqual(resolveShowingPriceFields([from75, range]), { isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 })
+  assert.deepEqual(resolveShowingPriceFields([range, from75]), { isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 })
+  // (b) Pooled free-plus-paid columns (0–50, which display "From $50")
+  // beside a "From $50" string: identical displayed headline, no conflict.
+  const pooled = { isFree: false, price: 'Free – $50', priceMin: 0, priceMax: 50 }
+  const from50 = { isFree: false, price: 'From $50', priceMin: 50, priceMax: 50 }
+  assert.equal(listPriceLabel(pooled.isFree, pooled.price, pooled.priceMin, pooled.priceMax).text, 'From $50')
+  assert.equal(showingPriceConflict([pooled, from50]), false)
+  // Identical display after D6 rounding is not a conflict either:
+  // $74.87 and $75 both render "$75".
+  const cents = { isFree: false, price: '$74.87', priceMin: 74.87, priceMax: 74.87 }
+  const whole = { isFree: false, price: '$75', priceMin: 75, priceMax: 75 }
+  assert.equal(showingPriceConflict([cents, whole]), false)
+  // (c) Verbatim labels compare normalised for case and whitespace.
+  const gold = { isFree: false, price: 'Gold coin donation', priceMin: null, priceMax: null }
+  const goldLower = { isFree: false, price: '  gold   coin donation ', priceMin: null, priceMax: null }
+  assert.equal(showingPriceConflict([gold, goldLower]), false)
+  assert.equal(storedPriceSignature(gold), storedPriceSignature(goldLower))
+  // A priced row beside an unpriced one resolves to the priced row's
+  // fields; no stated price at all resolves to null (leave the row).
+  assert.deepEqual(resolveShowingPriceFields([blank, range]), { isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 })
+  assert.equal(resolveShowingPriceFields([blank]), null)
+  assert.equal(resolveShowingPriceFields([]), null)
+})
+
+test('genuinely incompatible statements remain conflicts and resolve to no price', () => {
+  const free = { isFree: true, price: null, priceMin: null, priceMax: null }
+  const range = { isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }
+  const single40 = { isFree: false, price: '$40', priceMin: 40, priceMax: 40 }
+  const single50 = { isFree: false, price: '$50', priceMin: 50, priceMax: 50 }
+  const higherFloor = { isFree: false, price: '$80 – $240', priceMin: 80, priceMax: 240 }
+  const exact100 = { isFree: false, price: '$100', priceMin: 100, priceMax: 100 }
+  const from75 = { isFree: false, price: 'From $75', priceMin: 75, priceMax: 75 }
+  // Free vs paid, two different single prices, ranges with different
+  // floors, an exact price against a range, and a floor that does not
+  // match the range's floor all stay conflicts.
+  assert.equal(showingPriceConflict([free, range]), true)
+  assert.equal(showingPriceConflict([single40, single50]), true)
+  assert.equal(showingPriceConflict([range, higherFloor]), true)
+  assert.equal(showingPriceConflict([exact100, range]), true)
+  assert.equal(showingPriceConflict([from75, higherFloor]), true)
+  assert.deepEqual(resolveShowingPriceFields([free, range]), { ...UNKNOWN_PRICE_FIELDS })
 })
