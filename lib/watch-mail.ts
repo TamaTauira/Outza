@@ -3,6 +3,7 @@ import { emailSendingEnabled, redactEmails, sendEmail, siteUrl } from '@/lib/ema
 import { CANONICAL_SITE_URL } from '@/lib/site-url'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { isQaAccountEmail, liveSubscriberWhere } from '@/lib/qa-account'
+import { pageReminderUsers } from '@/lib/reminder-paging'
 import { emailDateRange, emailMetaLine } from '@/lib/email-brand'
 import { unsubscribeApiUrl, unsubscribeUrl } from '@/lib/newsletter/links'
 import { eventPath } from '@/lib/seo'
@@ -195,68 +196,78 @@ export async function sendWatchDigest(userId: string, opts: { test?: boolean } =
 
 export async function sendDueReminders() {
   if (!emailSendingEnabled()) return { checked: 0, sent: 0, skipped: 0, failed: 0 }
-  const users = await prisma.user.findMany({
-    where: { reminderOptIn: true },
-    select: { id: true, email: true },
-    take: 200,
-  })
   let sent = 0
   let skipped = 0
   let failed = 0
-  for (const user of users) {
-    // QA addresses are never emailed (house rule) — the same guard
-    // sendWatchDigest applies, held here too so no opt-in path can
-    // route mail to a test account.
-    if (isQaAccountEmail(user.email)) { skipped++; continue }
-    const saved = await savedUpcoming(user.id)
-    const due = saved.filter((ev) => inReminderWindow(ev.date.toISOString().slice(0, 10), ev.time, ev.city))
-    if (!due.length) { skipped++; continue }
-    const already = await prisma.watchNotice.findMany({
-      where: { userId: user.id, kind: { in: ['REMINDER', 'REMINDER-OFF'] }, eventId: { in: due.map((ev) => ev.id) } },
-      select: { eventId: true, kind: true },
-    })
-    // REMINDER: already nudged about this one. REMINDER-OFF: the person
-    // muted this event's nudge on its Saved card (B10 / R-47) — it never
-    // joins a reminder mail, though it stays in the watch digest.
-    const seen = new Set(already.map((row) => row.eventId))
-    const fresh = due.filter((ev) => !seen.has(ev.id)).slice(0, 6)
-    if (!fresh.length) { skipped++; continue }
-    const home = siteUrl()
-    const mail = composeWatchEmail({
-      saved: fresh.map(toMail),
-      matches: [],
-      reminders: true,
-      manageHref: `${home}/account`,
-      unsubscribeHref: unsubscribeUrl(user.id),
-      homeHref: home,
-      meta: watchMeta(fresh, [fresh[0]?.city || '']),
-      city: watchCity(fresh, [fresh[0]?.city || '']),
-    })
-    if (!mail) { skipped++; continue }
-    const result = await sendEmail({
-      to: user.email,
-      subject: mail.subject,
-      html: mail.html,
-      text: mail.text,
-      kind: 'marketing',
-      unsubscribeUrl: unsubscribeApiUrl(user.id),
-    })
-    if (!result.ok) {
-      failed++
-      const status = result.restricted ? 'restricted' : 'failed'
-      const safe = redactEmails(result.error)
-      console.error(`[watchlist] reminder user=${user.id} status=${status} ${safe}`)
-      await recordMailDelivery({ kind: 'reminder', userId: user.id, status, error: safe })
-      continue
-    }
-    await prisma.watchNotice.createMany({
-      data: fresh.map((ev) => ({ userId: user.id, kind: 'REMINDER', eventId: ev.id })),
-      skipDuplicates: true,
-    })
-    await recordMailDelivery({ kind: 'reminder', userId: user.id, status: 'sent' })
-    sent++
-  }
-  return { checked: users.length, sent, skipped, failed }
+  // Page through the WHOLE eligible set in id order (lib/reminder-paging):
+  // the old bare `take: 200` re-read the same first accounts on every run
+  // and never reached anyone past the cap (B3 red review, F9). The
+  // per-user body below is unchanged — the WatchNotice rows it reads and
+  // writes still dedupe the actual sends, so a full pass cannot
+  // double-send.
+  const checked = await pageReminderUsers(
+    (afterId, take) => prisma.user.findMany({
+      where: { reminderOptIn: true },
+      select: { id: true, email: true },
+      orderBy: { id: 'asc' },
+      take,
+      ...(afterId ? { cursor: { id: afterId }, skip: 1 } : {}),
+    }),
+    async (user) => {
+      // QA addresses are never emailed (house rule) — the same guard
+      // sendWatchDigest applies, held here too so no opt-in path can
+      // route mail to a test account.
+      if (isQaAccountEmail(user.email)) { skipped++; return }
+      const saved = await savedUpcoming(user.id)
+      const due = saved.filter((ev) => inReminderWindow(ev.date.toISOString().slice(0, 10), ev.time, ev.city))
+      if (!due.length) { skipped++; return }
+      const already = await prisma.watchNotice.findMany({
+        where: { userId: user.id, kind: { in: ['REMINDER', 'REMINDER-OFF'] }, eventId: { in: due.map((ev) => ev.id) } },
+        select: { eventId: true, kind: true },
+      })
+      // REMINDER: already nudged about this one. REMINDER-OFF: the person
+      // muted this event's nudge on its Saved card (B10 / R-47) — it never
+      // joins a reminder mail, though it stays in the watch digest.
+      const seen = new Set(already.map((row) => row.eventId))
+      const fresh = due.filter((ev) => !seen.has(ev.id)).slice(0, 6)
+      if (!fresh.length) { skipped++; return }
+      const home = siteUrl()
+      const mail = composeWatchEmail({
+        saved: fresh.map(toMail),
+        matches: [],
+        reminders: true,
+        manageHref: `${home}/account`,
+        unsubscribeHref: unsubscribeUrl(user.id),
+        homeHref: home,
+        meta: watchMeta(fresh, [fresh[0]?.city || '']),
+        city: watchCity(fresh, [fresh[0]?.city || '']),
+      })
+      if (!mail) { skipped++; return }
+      const result = await sendEmail({
+        to: user.email,
+        subject: mail.subject,
+        html: mail.html,
+        text: mail.text,
+        kind: 'marketing',
+        unsubscribeUrl: unsubscribeApiUrl(user.id),
+      })
+      if (!result.ok) {
+        failed++
+        const status = result.restricted ? 'restricted' : 'failed'
+        const safe = redactEmails(result.error)
+        console.error(`[watchlist] reminder user=${user.id} status=${status} ${safe}`)
+        await recordMailDelivery({ kind: 'reminder', userId: user.id, status, error: safe })
+        return
+      }
+      await prisma.watchNotice.createMany({
+        data: fresh.map((ev) => ({ userId: user.id, kind: 'REMINDER', eventId: ev.id })),
+        skipDuplicates: true,
+      })
+      await recordMailDelivery({ kind: 'reminder', userId: user.id, status: 'sent' })
+      sent++
+    },
+  )
+  return { checked, sent, skipped, failed }
 }
 
 export async function runWatchMail() {

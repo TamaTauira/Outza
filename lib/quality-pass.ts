@@ -11,7 +11,7 @@ import { assertNoOwnershipTransfer, decideDuplicate } from '@/lib/event-identity
 import { duplicateGroupKeys, duplicatePeerClauses } from '@/lib/duplicate-peers'
 import { duplicateSpikeAlert, recordQualityAlert } from '@/lib/source-health'
 import { STALE_AFTER_DAYS, staleAlertDetail, staleShareAlert } from '@/lib/listing-freshness'
-import { runVerificationPass } from '@/lib/verification-pass'
+import { runScheduleConflictScan, runVerificationPass } from '@/lib/verification-pass'
 import { runLinkedFill } from '@/lib/linked-fill-run'
 import { yieldIfBudget } from '@/lib/source-budget'
 import { changedSince, readJobMark, writeJobCursor } from '@/lib/job-watermark'
@@ -433,8 +433,18 @@ async function runQualityPassInner() {
   }
 
   let verification = { normalized: 0, flagged: 0, checks: 0 }
-  if (yieldIfBudget('quality pass')) complete = false
-  else verification = await runVerificationPass(new Date(), cursor)
+  if (yieldIfBudget('quality pass')) {
+    complete = false
+    // The rest of verification is budget-gated, but the
+    // schedule-conflict scan never is: it runs on its own cap and
+    // rotating cursor, so a finalize whose budget is spent still
+    // advances it instead of silently skipping the scan again.
+    const schedule = await runScheduleConflictScan(new Date()).catch((err: unknown) => {
+      console.error('[quality] schedule scan failed', err instanceof Error ? err.message : err)
+      return { flagged: 0, scanned: 0 }
+    })
+    verification = { normalized: 0, flagged: schedule.flagged, checks: 0 }
+  } else verification = await runVerificationPass(new Date(), cursor)
   let cursorOut = resumeId && cursor ? cursor : started
   if (missing.length >= 2000) cursorOut = earlierCursor(cursorOut, missing[missing.length - 1]?.updatedAt)
   if (review.length >= 2000) cursorOut = earlierCursor(cursorOut, review[review.length - 1]?.updatedAt)

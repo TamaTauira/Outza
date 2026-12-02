@@ -89,7 +89,16 @@ export const addonDef = (a: string) => ADDONS.find((x) => x.key === a)
 export const isTier = (t: unknown): t is Tier => t === 'SILVER' || t === 'BRONZE' || t === 'GOLD'
 export const isAddon = (a: unknown): a is Addon => a === 'SPOTLIGHT' || a === 'FRONTROW'
 export const isDuration = (d: unknown): d is Duration => d === 7 || d === 14 || d === 30
-export const productName = (key: string) => tierDef(key)?.name ?? addonDef(key)?.name ?? key
+/**
+ * Display name for a promotion product key, for rendered surfaces
+ * (promoter dashboard, invoices, promotion emails, the admin list).
+ * A known tier or add-on shows its canonical name; anything else —
+ * the short boosts (EVENING / DAY_PASS), which have no product
+ * definition here, and any unrecognised key — reads "Sponsored",
+ * the same fallback popupTierChip applies on the public map popup.
+ * An unrecognised key must never print raw (owner, 2026-12-02).
+ */
+export const productName = (key: string) => tierDef(key)?.name ?? addonDef(key)?.name ?? 'Sponsored'
 export const formatAud = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`
 /** Invoices always show cents, including whole-dollar amounts. */
 export const formatAudCents = (cents: number) => `$${(cents / 100).toFixed(2)}`

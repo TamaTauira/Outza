@@ -62,7 +62,7 @@ test('enrolment paths respect role and QA: confirm and the first-save arm are ev
   assert.ok(saved.includes("prefs.role === 'CONSUMER'"), 'the reminder arm is event-goers only')
   assert.ok(saved.includes('isQaAccountEmail(me.email)'), 'the reminder arm never enrols a QA account')
   const watch = read('../lib/watch-mail.ts')
-  assert.ok(watch.includes('if (isQaAccountEmail(user.email)) { skipped++; continue }'), 'the reminder sender itself refuses QA addresses')
+  assert.ok(watch.includes('if (isQaAccountEmail(user.email)) { skipped++; return }'), 'the reminder sender itself refuses QA addresses')
 })
 
 test('confirmation completes on a deliberate tap, never on page load', () => {

@@ -7,6 +7,8 @@ const jobs = {
   discover: 'image-discover',
   moshtix: 'moshtix-refresh',
   humanitix: 'humanitix-refresh',
+  eventbrite: 'eventbrite-refresh',
+  scheduleScan: 'schedule-scan',
   opsResolve: 'ops-resolve',
 } as const
 
