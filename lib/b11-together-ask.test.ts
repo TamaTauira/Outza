@@ -108,11 +108,12 @@ test('/ask is a real route and guessed account routes alias to /account (R-50)',
   // its replace commits, so it hands over through sessionStorage and
   // the BottomNav — which only mounts with the board chrome — consumes
   // the flag on mount. A dispatch from the dying page would be dropped.
-  assert.ok(ask.includes("sessionStorage.setItem('vp-ask-open', q)"), '/ask must stash the open intent')
+  assert.ok(ask.includes("sessionStorage.setItem('vp-ask-open', JSON.stringify({ q, t: Date.now() }))"), '/ask must stash the open intent with a timestamp')
   assert.ok(!ask.includes('vp-open-ask'), '/ask must not dispatch the event itself (no listener exists yet)')
   const nav = read('../components/bottom-nav.tsx')
   assert.ok(nav.includes("sessionStorage.getItem('vp-ask-open')"), 'BottomNav must consume the /ask handover on mount')
   assert.ok(nav.includes("sessionStorage.removeItem('vp-ask-open')"), 'the handover flag must be consumed once')
+  assert.ok(nav.includes('HANDOFF_TTL_MS = 30000'), 'a stale handover flag must expire, not resurrect an old question')
   for (const alias of ['settings', 'profile', 'notifications']) {
     const page = read(`../app/${alias}/page.tsx`)
     assert.ok(page.includes("redirect('/account')"), `/${alias} must alias to /account`)

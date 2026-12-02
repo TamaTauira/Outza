@@ -126,11 +126,19 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   // dispatch vp-open-ask itself, because it unmounts when its replace
   // to Explore commits and this listener only mounts with the board
   // chrome. Consume the flag once, on mount, and open the sheet here.
+  // The flag carries a timestamp and is honoured only while fresh: if
+  // the replace never committed, a later unrelated mount in this tab
+  // must not resurrect a stale question.
   useEffect(() => {
+    const HANDOFF_TTL_MS = 30000
     let pending: string | null = null
     try {
-      pending = window.sessionStorage.getItem('vp-ask-open')
-      if (pending !== null) window.sessionStorage.removeItem('vp-ask-open')
+      const raw = window.sessionStorage.getItem('vp-ask-open')
+      if (raw !== null) {
+        window.sessionStorage.removeItem('vp-ask-open')
+        const parsed = JSON.parse(raw) as { q?: unknown; t?: unknown }
+        if (typeof parsed?.q === 'string' && Date.now() - Number(parsed.t) < HANDOFF_TTL_MS) pending = parsed.q
+      }
     } catch { /* storage unavailable: nothing to hand over */ }
     if (pending === null) return
     const text = pending.trim()

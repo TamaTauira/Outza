@@ -18,7 +18,7 @@ export default function AskPage() {
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get('q')?.trim() ?? ''
-    try { window.sessionStorage.setItem('vp-ask-open', q) } catch { /* private mode: the fallback link below still works */ }
+    try { window.sessionStorage.setItem('vp-ask-open', JSON.stringify({ q, t: Date.now() })) } catch { /* private mode: the fallback link below still works */ }
     router.replace('/')
   }, [router])
 
