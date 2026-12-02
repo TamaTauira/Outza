@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { interpretQuery, keywordRelaxAllowed } from './ai-search-parse'
 import { listSpan } from './board'
 import { resolveBoardCity } from './city-pref'
-import { itineraryStorageKey, shouldClearGuestItinerary } from './itinerary-scope'
+import { guestItineraryLands, itineraryStorageKey } from './itinerary-scope'
 import { classifyCategory, refineStoredCategory } from './categories'
 
 const TODAY = '2026-10-29'
@@ -27,13 +27,18 @@ test('a date range is the span the board and search load', () => {
   assert.deepEqual(day, { from: '2026-11-07', to: '2026-11-07', spanning: false })
 })
 
-test('itinerary storage is per account and the guest list clears on sign-out', () => {
+test('itinerary storage is per account; guest stops land on sign-in and sign-out clears nothing', () => {
   assert.equal(itineraryStorageKey(null), 'outza-itinerary-v1:guest')
   assert.notEqual(itineraryStorageKey('a'), itineraryStorageKey('b'))
   assert.equal(itineraryStorageKey('a').includes('user:a'), true)
-  assert.equal(shouldClearGuestItinerary('a', null), true)
-  assert.equal(shouldClearGuestItinerary(null, 'a'), false)
-  assert.equal(shouldClearGuestItinerary('a', 'b'), false)
+  // B10 (R-40): binding an account other than the one already bound lands
+  // the device's guest stops in it. Signing out clears nothing — the
+  // account's plan lives on the account.
+  assert.equal(guestItineraryLands(null, 'a'), true)
+  assert.equal(guestItineraryLands('a', null), false)
+  assert.equal(guestItineraryLands('a', 'b'), true)
+  assert.equal(guestItineraryLands('a', 'a'), false)
+  assert.equal(guestItineraryLands(null, null), false)
 })
 
 test('near me is location-aware and gibberish is not relaxed into the board city', () => {
