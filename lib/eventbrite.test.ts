@@ -91,6 +91,14 @@ test('only a would-be multi-day run earns an event-page fetch, never an overnigh
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00' }), false)
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', end_date: null }), false)
   assert.equal(eventbriteSpanMaySplit(null), false)
+  // The feed already supplied the full text: the split has read it, and
+  // the page would only give the same words back — no fetch.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-05', end_time: '17:00:00', full_description: 'Thursday 3 Dec: 2pm-5pm' }), false)
+  // The splitter refuses runs longer than 31 days outright: a
+  // season-long exhibition can never split, so its page is never
+  // fetched. Exactly 31 days is the boundary and still earns the fetch.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2027-03-05', end_time: '17:00:00' }), false)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2027-01-02', end_time: '17:00:00' }), true)
 })
 
 test('an empty leaf is a clean read only when the listing itself reports no events', () => {
@@ -121,6 +129,16 @@ test('the walk splits a failed window before abandoning anything, and logs every
   // provable from the log after the fact.
   assert.match(eventbriteSource, /console\.log\(`\[eventbrite\] leaf done \$\{city\.name\} \$\{path\} \$\{start\}\.\.\$\{end\}: \$\{saved\} saved \(listing reports \$\{first\.objectCount\} events\)`\)/)
   assert.match(eventbriteSource, /leaf counts as under-covered, not read/)
+  // A phantom leaf (reports events, returns none) parks the walk as a
+  // failure so the sweep stays open and resumes there — and a leaf the
+  // walk was sent back to re-read, phantom again, is accepted loudly
+  // rather than starving every future sweep's completion.
+  const phantomBranch = eventbriteSource.indexOf("leafEmptyVerdict(first) === 'phantom'")
+  assert.ok(phantomBranch >= 0)
+  const pBlock = eventbriteSource.slice(phantomBranch, phantomBranch + 1600)
+  assert.match(pBlock, /ebNoteFailure\(walk, start, end, 1\)/)
+  assert.match(pBlock, /accepting the leaf as covered/)
+  assert.ok(pBlock.indexOf('ebNoteFailure') < pBlock.indexOf('accepting the leaf as covered'), 'the failure park must come before the repeat-acceptance')
 })
 
 test('eventbrite events carry their source id as externalId', () => {

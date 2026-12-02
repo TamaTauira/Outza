@@ -102,10 +102,17 @@ export function eventbriteSessionSpans(e: any): EventbriteSpan[] {
  * schedule, as opposed to a single overnight session. A span crossing one
  * midnight to an earlier end clock (20:00 → 05:00) is one club night, not a
  * run of days: no per-day schedule exists for it, so it is excluded here
- * and the event page is never fetched for one.
+ * and the event page is never fetched for one. Two more exclusions keep
+ * the fetch honest: the feed already supplied the full description (the
+ * split has read it; the page would only give the same words back), and
+ * runs longer than 31 days, which the splitter refuses outright — a
+ * season-long exhibition can never split, so fetching its page on every
+ * sweep is pure waste.
  */
 export function eventbriteSpanMaySplit(e: any): boolean {
   if (typeof e?.start_date !== 'string' || typeof e?.end_date !== 'string' || e.end_date <= e.start_date) return false
+  if (e?.full_description) return false
+  if (spanDays(e.start_date, e.end_date) > 30) return false
   const start = clockPart(e?.start_time)
   const end = clockPart(e?.end_time)
   if (start && end && e.end_date === addDays(e.start_date, 1) && end < start) return false
@@ -422,17 +429,30 @@ async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, sta
   if (first.results.length === 0) {
     // A leaf resumed mid-read whose first page now reads empty has
     // changed under the walk: call it done (so the sweep can still
-    // finish) but under-covered, so this run stays partial. The same
-    // goes for a page that reports events but returns none (see
-    // leafEmptyVerdict): done, but never a clean completion.
+    // finish) but under-covered, so this run stays partial.
     const resumedMidLeaf = resume.action === 'walk' && resume.fromPage > 1
-    const phantom = leafEmptyVerdict(first) === 'phantom'
-    if (phantom) {
-      console.warn(`[eventbrite] ${city.name} ${path} ${start}..${end}: listing reports ${first.objectCount} events but returned none; leaf counts as under-covered, not read`)
+    if (leafEmptyVerdict(first) === 'phantom') {
+      // The listing reports events but returned none: this leaf was not
+      // read, however done it looks. Park the walk here as a failure —
+      // the sweep stays open and the next run resumes at this leaf —
+      // UNLESS this run was itself sent back to re-read exactly this
+      // leaf (it is the resume position) and the answer is the same
+      // again: a listing count that contradicts its own rows twice, the
+      // second time on a purpose-built re-read, is accepted as covered,
+      // loudly, rather than starving every future sweep's completion —
+      // and with it retirement — on one leaf forever.
+      const sentBackHere = walk.resume != null && walk.resume.unit === walk.unit
+        && walk.resume.leafStart === start && walk.resume.leafEnd === end
+      if (!sentBackHere) {
+        console.warn(`[eventbrite] ${city.name} ${path} ${start}..${end}: listing reports ${first.objectCount} events but returned none; leaf counts as under-covered, not read`)
+        ebNoteFailure(walk, start, end, 1)
+        return { saved: 0, incomplete: true }
+      }
+      console.error(`[eventbrite] ${city.name} ${path} ${start}..${end}: listing still reports ${first.objectCount} events and returned none on a purpose-built re-read; accepting the leaf as covered`)
     }
     ebLeafDone(walk, end)
-    console.log(`[eventbrite] leaf done ${city.name} ${path} ${start}..${end}: 0 saved (listing reports ${first.objectCount} events)${phantom ? '; under-covered: no rows returned' : ''}`)
-    return { saved: 0, incomplete: resumedMidLeaf || phantom }
+    console.log(`[eventbrite] leaf done ${city.name} ${path} ${start}..${end}: 0 saved (listing reports ${first.objectCount} events)`)
+    return { saved: 0, incomplete: resumedMidLeaf }
   }
   if (listingTruncated(first) && start < end) {
     const split = await scrapeSplitWindow(city, path, forceFree, start, end, walk)

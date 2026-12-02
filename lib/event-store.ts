@@ -80,7 +80,9 @@ export interface RawEvent {
   externalId?: string | null
   /** This save is one session of a multi-session listing (a split multi-day
    * run). Sibling sessions sharing the externalId are separate rows, not a
-   * reschedule of the first session's row. */
+   * reschedule of the first session's row. Relies on splitters emitting at
+   * most one session per date: the dedupeHash is keyed by date, not time,
+   * so two same-date sessions would still collide on one row. */
   multiSession?: boolean
   /** The source states the event is attended online. Null/absent: no evidence either way. */
   isOnline?: boolean | null
