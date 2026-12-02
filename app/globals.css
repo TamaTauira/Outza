@@ -1250,14 +1250,20 @@ a[class*="w-9"] {
   min-height: 36px;
 }
 
-/* The list row's action buttons opt out of the 44px floor too: the
+/* The list row's action buttons opt out of the 44px floors too: the
    row design centres its Save and Itinerary tiles on the title's
-   line, and the floor would push them off that line (R-28: one Save
-   per row, icon-only since 2026-12-03; the Itinerary tile restored
-   beside it the same day — each tile's hit area still reaches 44px
-   through its ::after; the Plan button that used to share this cell
-   lives in the peek, and its row dress rules stay retired with it). */
+   line, and the height floor would push them off that line (R-28:
+   one Save per row, icon-only since 2026-12-03; the Itinerary tile
+   restored beside it the same day — each tile's hit area still
+   reaches 44px through its ::after; the Plan button that used to
+   share this cell lives in the peek, and its row dress rules stay
+   retired with it). The width floor is opted out as well: the tiles
+   are drawn 36px square in the fixed 80px actions column, and the
+   global w-9 min-width would inflate each to 44px, pushing the pair
+   16px past the column and clipping the Itinerary tile at the row's
+   right edge. */
 .vp-mrow-actions .vp-mrow-act > button {
+  min-width: 0;
   min-height: 34px;
 }
 

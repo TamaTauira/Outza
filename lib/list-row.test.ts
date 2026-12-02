@@ -182,6 +182,13 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   assert.match(row, /<ItineraryButton box event=\{ev\}/)
   assert.equal(row.split('h-9 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5').length - 1, 2, 'both mobile tiles carry the 36px box and the 44px hit-area stretch')
   assert.match(css, /\.vp-mrow-act\s*\{[^}]*gap:\s*8px/)
+  // The 36px width only holds because the row's opt-out lifts BOTH
+  // global 44px floors for its buttons: the w-9/h-9 min-width floor
+  // would otherwise inflate each tile to 44px wide, the pair would
+  // overflow the 80px column by 16px, and the row's overflow would
+  // clip the Itinerary tile's right edge (red review, PR #554).
+  assert.match(css, /\.vp-mrow-actions \.vp-mrow-act > button\s*\{[^}]*min-width:\s*0/)
+  assert.match(css, /\.vp-mrow-actions \.vp-mrow-act > button\s*\{[^}]*min-height:\s*34px/)
   assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
   assert.ok(!css.includes('.vp-row-plan'), 'globals.css must not keep the retired row plan dress')
   // The columns the children actually land in.
