@@ -9,8 +9,8 @@ test('Local shortcuts filter real sections and use the approved mascot art', () 
   assert.deepEqual(moreTiles().map((tile) => tile.key), ['warehouse-sales', 'dog-friendly', 'local-art', 'community-events'])
   const withArt = LOCAL_TILES.filter((tile) => tile.src)
   assert.equal(withArt.length, LOCAL_TILES.length)
-  assert.equal(LOCAL_TILES.find((tile) => tile.key === 'charity-events')?.src, '/local-tiles/charity-events-hq.webp')
-  assert.equal(LOCAL_TILES.find((tile) => tile.key === 'community-events')?.src, '/local-tiles/community-events-hq.webp')
+  assert.equal(LOCAL_TILES.find((tile) => tile.key === 'charity-events')?.src, '/local-tiles/charity-events.webp')
+  assert.equal(LOCAL_TILES.find((tile) => tile.key === 'community-events')?.src, '/local-tiles/community.webp')
   for (const tile of LOCAL_TILES) {
     assert.ok(COMMUNITY_SECTIONS.some((section) => section.key === tile.key), tile.key)
     if (!tile.src || !tile.srcSmall) continue

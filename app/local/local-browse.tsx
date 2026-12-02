@@ -235,7 +235,7 @@ export function LocalBrowse({
           <h2 id="local-categories" className="font-display text-h2">What’s your kind of local?</h2>
         </div>
         <div className="relative mt-4">
-          <div className="flex snap-x snap-mandatory gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:none] [mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)] min-[1100px]:grid min-[1100px]:snap-none min-[1100px]:grid-cols-10 min-[1100px]:overflow-visible min-[1100px]:[mask-image:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex snap-x snap-mandatory gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:none] min-[1100px]:grid min-[1100px]:snap-none min-[1100px]:grid-cols-10 min-[1100px]:overflow-visible [&::-webkit-scrollbar]:hidden">
             {LOCAL_TILES.map((tile) => (
               <CategoryButton key={tile.key} tile={tile} on={category === tile.key} onPick={() => pick(tile.key)} />
             ))}

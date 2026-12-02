@@ -1,7 +1,10 @@
 /**
- * Approved VibePeep mascot art for Local category shortcuts.
+ * Approved VibePeep scene art for Local category shortcuts.
  * Licence: owned by VibePeep. Generated, and approved for these tiles.
- * Files: public/local-tiles/<name>.webp (800px) and <name>-480.webp.
+ * Files: public/local-tiles/<name>.webp (800x640) and <name>-480.webp —
+ * centre 5:4 crops of the approved holding scenes, so the 5:4 tile frame
+ * shows them exactly as composed. The warehouse-sales tile serves its
+ * approved scene file itself at both sizes.
  */
 export interface LocalTile {
   /** Real community section key. Selecting the shortcut filters this section. */
@@ -20,19 +23,19 @@ const art = (file: string) => ({
 })
 
 export const LOCAL_TILES: LocalTile[] = [
-  { key: 'garage-sales', label: 'Garage sales', primary: true, alt: 'VibePeep’s mascot jogging over with a box of garage-sale finds.', ...art('garage-sale') },
-  { key: 'farmers-markets', label: 'Markets', primary: true, alt: 'VibePeep’s mascot waving with a basket of market vegetables.', ...art('farmers-market') },
-  { key: 'school-fundraisers', label: 'School fetes', primary: true, alt: 'VibePeep’s mascot bringing a tray of bake-sale cupcakes.', ...art('school-fundraiser') },
-  { key: 'charity-events', label: 'Charity events', primary: true, alt: 'VibePeep’s mascot beside a donation jar at a charity stall.', src: '/local-tiles/charity-events-hq.webp', srcSmall: '/local-tiles/charity-events-hq.webp' },
-  { key: 'neighbourhood-popups', label: 'Pop-ups', primary: true, alt: 'VibePeep’s mascot popping in with a party cracker and a little flag.', ...art('pop-up') },
-  { key: 'community-sport', label: 'Community sport', primary: true, alt: 'VibePeep’s mascot ready for a local game, footy in one hand and a whistle in the other.', ...art('community-sport') },
-  { key: 'warehouse-sales', label: 'Clearance', primary: false, alt: 'VibePeep’s mascot holding up a sale sign.', ...art('clearance') },
-  { key: 'dog-friendly', label: 'Dog-friendly', primary: false, alt: 'VibePeep’s mascot on a walk with a small fluffy mate.', ...art('dog-friendly') },
-  { key: 'local-art', label: 'Local art', primary: false, alt: 'VibePeep’s mascot mid-splash with a spray can and a paint roller.', ...art('local-art') },
-  { key: 'community-events', label: 'Community events', primary: false, alt: 'VibePeep’s mascot under neighbourhood bunting at a community gathering.', src: '/local-tiles/community-events-hq.webp', srcSmall: '/local-tiles/community-events-hq.webp' },
+  { key: 'garage-sales', label: 'Garage sales', primary: true, alt: 'VibePeep’s mascots running a garage sale from trestle tables on the driveway of a Queenslander house.', ...art('garage-sales') },
+  { key: 'farmers-markets', label: 'Markets', primary: true, alt: 'VibePeep’s mascots at a market stall with produce crates and honey jars under the market sheds.', ...art('markets') },
+  { key: 'school-fundraisers', label: 'School fetes', primary: true, alt: 'VibePeep’s mascots at a school fete cake stall with cupcakes and lamingtons under bunting.', ...art('school-fetes') },
+  { key: 'charity-events', label: 'Charity events', primary: true, alt: 'VibePeep’s mascots running a sausage sizzle with a donation jar outside the surf club.', ...art('charity-events') },
+  { key: 'neighbourhood-popups', label: 'Pop-ups', primary: true, alt: 'VibePeep’s mascots browsing a laneway pop-up shop with a plant stall and a clothing rack.', ...art('neighbourhood-popups') },
+  { key: 'community-sport', label: 'Community sport', primary: true, alt: 'VibePeep’s mascots playing soccer under the floodlights at the stadium.', ...art('sports') },
+  { key: 'warehouse-sales', label: 'Clearance', primary: false, alt: 'VibePeep’s mascots behind a trestle table of folded clothes at a warehouse sale.', src: '/local-tiles/warehouse-sales.webp', srcSmall: '/local-tiles/warehouse-sales.webp' },
+  { key: 'dog-friendly', label: 'Dog-friendly', primary: false, alt: 'VibePeep’s mascots on the beach with a corgi and a pug in front of colourful bathing boxes.', ...art('dog-friendly') },
+  { key: 'local-art', label: 'Local art', primary: false, alt: 'VibePeep’s mascots painting at an easel on the steps of the art gallery.', ...art('arts-culture') },
+  { key: 'community-events', label: 'Community events', primary: false, alt: 'VibePeep’s mascots sharing a picnic under the fig trees by the rotunda.', ...art('community') },
 ]
 
-export const LOCAL_TILE_LICENCE = 'Owned by VibePeep. Generated mascot art, approved for these category tiles.'
+export const LOCAL_TILE_LICENCE = 'Owned by VibePeep. Generated scene art, approved for these category tiles.'
 
 export const localTileFor = (section: string | null | undefined) => LOCAL_TILES.find((tile) => tile.key === section) ?? null
 
