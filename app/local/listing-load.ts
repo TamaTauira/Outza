@@ -3,6 +3,8 @@ import { prisma } from '@/lib/db'
 import { cityDef } from '@/lib/cities'
 import { addDaysStr, localPath, occurrences, recurrenceLabel, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
 import { refineStoredSection, sectionForLocal } from '@/lib/local-feed'
+import { HELD_BACK_TITLE_NOT } from '@/lib/community-shared'
+import { localDisplayTitle, seriesKeyNorm, titleIsVenueName, venueNameFromAddress } from '@/lib/local-display'
 import { listingPicture } from '@/lib/local-images'
 import { publicUrl } from '@/lib/s3'
 import { imageAssetSelect, type ClientImage } from '@/lib/images/spec'
@@ -26,7 +28,31 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
   // picture the listing with the same section the board card carries —
   // never the stored category, which is a coarser bucket.
   const section = refineStoredSection(sectionForLocal(l), l.title, l.description)
-  return { ...rest, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }
+  // A permanent venue listing itself (R-64), judged exactly the way the
+  // feed judges it, so this page and the board always agree: the title is
+  // the venue's own name, and the place is a standing series — three or
+  // more live rows for the same place in the same city-wide population
+  // the feed counts, matched with the same shared normaliser (case,
+  // spacing and punctuation variants collapse), duplicates excluded —
+  // or this listing itself recurs.
+  let venue = false
+  const venueName = venueNameFromAddress(l.address)
+  if (titleIsVenueName(l.title, venueName)) {
+    if (l.recurrence && l.recurrence !== 'NONE') venue = true
+    else {
+      const cityRows = await prisma.localListing.findMany({
+        where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, city: l.city, ...HELD_BACK_TITLE_NOT },
+        select: { title: true, address: true },
+        orderBy: { id: 'asc' },
+        take: 5000,
+      }).catch(() => [])
+      const siblings = cityRows.filter((s) => seriesKeyNorm(s.title) === seriesKeyNorm(l.title) && seriesKeyNorm(s.address) === seriesKeyNorm(l.address))
+      venue = siblings.length >= 3
+    }
+  }
+  // Display casing for the title (R-36), as on the feed — the stored
+  // title is untouched, and the slug in existing links still resolves by id.
+  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }
 })
 
 /** Old links to a repeat copy of a listing go to the one we keep. */

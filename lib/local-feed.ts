@@ -18,6 +18,8 @@ export interface FeedItem {
   href: string
   kind: 'local' | 'community'
   status?: string | null
+  /** A permanent venue listing itself (its title is the venue's name and it runs on several dates), not a one-off event at a venue. Set by the feed route (R-64). */
+  venue?: boolean
   /** Public pin. School listings never receive a street coordinate. */
   lat?: number | null
   lng?: number | null

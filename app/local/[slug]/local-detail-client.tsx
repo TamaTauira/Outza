@@ -11,6 +11,7 @@ import { ItineraryButton } from '@/components/itinerary-button'
 import { SaveButton } from '@/components/save-button'
 import { EventReactions } from '@/components/event-reactions'
 import { LocalListingReportControl } from '@/components/local-listing-report'
+import { LocalSuburbFollow } from '@/components/local-suburb-follow'
 import { AddToPlanButton } from '@/components/add-to-plan'
 import { shareEvent } from '@/app/events/[id]/_components/event-extras'
 const VenueMap = dynamic(() => import('@/components/venue-map').then((mod) => mod.VenueMap), { ssr: false })
@@ -32,6 +33,7 @@ export interface LocalDetail {
   startDate: string; endDate: string | null; startTime: string; endTime: string
   recurrence: string; recurUntil: string | null; priceNote: string | null
   organiserName: string; websiteUrl: string | null; sourceName: string | null; imageUrl: string | null
+  venue?: boolean
   imageAsset: ClientImage | null
   listedAt: string; upcoming: string[]; schedule: string; recurring: boolean
 }
@@ -74,12 +76,24 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
                 {l.recurring ? <Repeat className="w-3 h-3 inline mr-1" /> : <Tag className="w-3 h-3 inline mr-1" />}{l.schedule}
               </span>
               <span className="px-3 py-1 rounded-lg text-sm font-medium bg-muted text-muted-foreground">{l.sourceName ? 'Public listing' : 'Community listing'}</span>
+              {l.venue && <span className="px-3 py-1 rounded-lg text-sm font-medium bg-muted text-muted-foreground"><Building2 className="w-3 h-3 inline mr-1" />Venue</span>}
             </div>
 
             <h1 className="font-display text-2xl md:text-4xl font-bold tracking-tight mb-3">{l.title}</h1>
             <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
               <span className="inline-flex items-center gap-1.5"><ShieldCheck className="w-4 h-4" />{l.sourceName ? `From a public listing on ${l.sourceName} · confirm details on the original page` : 'Listed by the organiser · checked automatically before publishing'}</span>
             </div>
+
+            {/* The decision actions sit in the first viewport (R-36):
+                Save, itinerary, plan and share directly under the title,
+                not below the details grid. */}
+            <div className={`${eventActionRowClass()} mb-6 max-w-xl`}>
+              <SaveButton saved={isSaved(ev.id)} onClick={() => toggle(ev, 'local')} variant="stack" />
+              <ItineraryButton event={stop} stack surface="local" />
+              <AddToPlanButton eventId={ev.id} city={l.city} icon surface="local" className="min-w-0" />
+              <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent({ id: ev.id, title: l.title }, 'local')} />
+            </div>
+            <LocalSuburbFollow city={l.city} suburb={l.suburb} className="mb-6" />
 
             <div className="mb-6 grid min-w-0 gap-6 md:grid-cols-2">
               <EventDetails
@@ -101,12 +115,6 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
                   </a>
                 )}
                 <EventReactions eventId={ev.id} signedIn={signedIn} />
-                <div className={eventActionRowClass()}>
-                  <SaveButton saved={isSaved(ev.id)} onClick={() => toggle(ev, 'local')} variant="stack" />
-                  <ItineraryButton event={stop} stack surface="local" />
-                  <AddToPlanButton eventId={ev.id} city={l.city} icon surface="local" className="min-w-0" />
-                  <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent({ id: ev.id, title: l.title }, 'local')} />
-                </div>
               </div>
             </div>
 

@@ -12,6 +12,7 @@ import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, refineStor
 import { interpretQuery } from '@/lib/ai-search-parse'
 import { filterLocalSearch, localDateBounds, localOccurrenceWindow, type LocalSearchItem } from '@/lib/local-search'
 import { listingPicture } from '@/lib/local-images'
+import { localDisplayTitle, seriesKeyNorm, titleIsVenueName, venueNameFromAddress } from '@/lib/local-display'
 import { publicUrl } from '@/lib/s3'
 import { imageAssetSelect, variantUrl, type VariantManifest } from '@/lib/images/spec'
 import { placeFromText } from '@/lib/venue-place'
@@ -27,7 +28,11 @@ type Listed = FeedItem & LocalSearchItem
 function publicItem(item: Listed): FeedItem {
   return {
     id: item.id,
-    title: item.title,
+    // Display casing only (R-36): a shouted stored title ("FREE monthly
+    // community MEDITATION") reads as a title on Local surfaces; the
+    // stored title and every other surface keep the original.
+    title: localDisplayTitle(item.title),
+    ...(item.venue ? { venue: true } : {}),
     section: item.section,
     suburb: item.suburb,
     city: item.city,
@@ -218,6 +223,42 @@ export async function GET(req: Request) {
     }
   })
   const merged = dedupeFeed([...communityItems, ...localItems]) as Listed[]
+  // Permanent venues posing as timed listings (R-64): a listing whose
+  // title is exactly its venue's name and which is backed by a standing
+  // series (three or more stored rows for the same place, or one listing
+  // that recurs) is a place, not an event — flag it so the board, cards
+  // and detail page can label it "Venue" instead of letting it read as a
+  // one-morning event. A market at a named venue (title ≠ venue name) is
+  // never flagged, however often it runs, and a single one-off listing
+  // that happens to share its venue's name is not a standing venue.
+  // The judgement is made once, over dedicated narrow series queries
+  // (not the display fetches, whose takes truncate), on the RAW rows —
+  // community venue names before redaction, so counting and lookup use
+  // the same value — with the one shared series normaliser listing-load
+  // uses, so the board and the detail page count the same series.
+  const venueIds = new Set<string>()
+  {
+    const counts = new Map<string, number>()
+    const bump = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1)
+    const judge = (id: string, city: string, title: string, place: string | null, venueName: string | null, recurrence: string | null) => {
+      if (!place || !venueName || !titleIsVenueName(title, venueName)) return
+      const key = `${seriesKeyNorm(city)}|${seriesKeyNorm(title)}|${seriesKeyNorm(place)}`
+      if ((counts.get(key) ?? 0) >= 3 || (recurrence && recurrence !== 'NONE')) venueIds.add(id)
+    }
+    const seriesLocal = await prisma.localListing.findMany({
+      where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
+      select: { id: true, city: true, title: true, address: true, recurrence: true }, orderBy: { id: 'asc' }, take: 5000,
+    }).catch(() => [])
+    for (const l of seriesLocal) bump(`${seriesKeyNorm(l.city)}|${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`)
+    for (const l of seriesLocal) judge(l.id, l.city, l.title, l.address, venueNameFromAddress(l.address), l.recurrence)
+    const seriesEvents = await prisma.event.findMany({
+      where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
+      select: { id: true, city: true, title: true, venueName: true, recurrence: true }, orderBy: { id: 'asc' }, take: 2000,
+    }).catch(() => [])
+    for (const ev of seriesEvents) { if (ev.venueName) bump(`${seriesKeyNorm(ev.city)}|${seriesKeyNorm(ev.title)}|${seriesKeyNorm(ev.venueName)}`) }
+    for (const ev of seriesEvents) judge(ev.id, ev.city, ev.title, ev.venueName, ev.venueName, ev.recurrence)
+  }
+  for (const item of merged) if (venueIds.has(item.id)) item.venue = true
   const matched = parsed ? filterLocalSearch(merged, parsed, q, today) : merged
   const night = when === 'tonight' ? matched.filter((item) => isTonightSlot(item.time, item.endTime)) : matched
   const items = filterFeed(night, { section, suburb }).slice(0, 300).map(publicItem)
