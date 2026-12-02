@@ -62,7 +62,9 @@ test('the Tonight mini-list is organic, live and reports its ids for rail dedupe
   assert.match(tonight, /orderedWindow/)
   assert.match(tonight, /onShown/)
   assert.doesNotMatch(tonight, /\/api\/featured/)
-  assert.match(home, /excludeIds=\{\[\.\.\.personalIds, \.\.\.heroIds\]\}/)
+  // R-57 (B8) extended the chain: Spotlight also reports its shown ids, and
+  // the rails below exclude them too. The hero ids stay in the chain.
+  assert.match(home, /excludeIds=\{\[\.\.\.personalIds, \.\.\.heroIds, \.\.\.spotlightIds\]\}/)
   // Exclusions backfill rather than killing a thin rail.
   assert.match(rails, /railWithExclusions/)
   assert.match(home, /asideCollapsed=\{!heroPanel\}/)
