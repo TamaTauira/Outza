@@ -218,6 +218,15 @@ test('compatible statements are not conflicts: identical display, floor beside i
   const goldLower = { isFree: false, price: '  gold   coin donation ', priceMin: null, priceMax: null }
   assert.equal(showingPriceConflict([gold, goldLower]), false)
   assert.equal(storedPriceSignature(gold), storedPriceSignature(goldLower))
+  // The canonical text stamped for a verbatim statement is
+  // order-independent: trimmed and whitespace-collapsed, carrying the
+  // lexicographically smallest variant's capitalisation, so both row
+  // orders render the identical string on every surface.
+  const canonicalGold = { isFree: false, price: 'Gold coin donation', priceMin: null, priceMax: null }
+  assert.deepEqual(resolveShowingPriceFields([gold, goldLower]), canonicalGold)
+  assert.deepEqual(resolveShowingPriceFields([goldLower, gold]), canonicalGold)
+  assert.equal(listPriceLabel(false, resolveShowingPriceFields([goldLower, gold])!.price).text, 'Gold coin donation')
+  assert.equal(listPriceLabel(false, resolveShowingPriceFields([gold, goldLower])!.price).text, 'Gold coin donation')
   // A priced row beside an unpriced one resolves to the priced row's
   // fields; no stated price at all resolves to null (leave the row).
   assert.deepEqual(resolveShowingPriceFields([blank, range]), { isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 })
