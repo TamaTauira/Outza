@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cityCoolingDown, clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { cityCoolingDown, clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, namesAnotherTown, slugify } from './seo'
@@ -258,6 +258,42 @@ test('a truncated guide gather returns the degraded result, not the partial shap
   assert.equal(r.titles.size, 0)
   assert.equal(r.from, '2027-03-05')
   assert.equal(r.to, null)
+})
+
+test('landingData drops the printed total when the events gather degraded', () => {
+  // The page total is the events total plus the page's local arm.
+  // When the events gather degraded, its count is unverified, and
+  // the local arm's count alone must not be printed as the page's
+  // total — the page renders (listings included) with the total
+  // dropped to the zero every total surface suppresses on (owner,
+  // 2026-12-02). Pin the composition at source level, the way the
+  // topicTotal cache pin below does: landingData itself needs the
+  // database, so its arithmetic is what can be pinned here.
+  const src = readFileSync(new URL('./seo-server.ts', import.meta.url), 'utf8')
+  const start = src.indexOf('export const landingData')
+  assert.notEqual(start, -1, 'seo-server.ts: landingData is where this test expects it')
+  const region = src.slice(start, src.indexOf('export const lastRefreshAt', start))
+  assert.match(region, /total: ev\.degraded \? 0 : ev\.total \+ local\.length/, 'a degraded gather drops the combined total; a verified one keeps events + local')
+  assert.match(region, /degraded: ev\.degraded/, 'the degraded flag still reaches the page, so robots and the list section keep their failed-read treatment')
+})
+
+test('guide structured data states no numberOfItems for a dropped total', () => {
+  // A dropped total is 0 with the page's listings still listed (a
+  // degraded gather whose local arm answered). The ItemList must
+  // omit numberOfItems rather than state 0 beside its items; a
+  // verified total states its number exactly as before.
+  const base = {
+    origin: 'https://example.test', path: '/sydney/events', heading: 'Events in Sydney', description: 'blurb',
+    city: sydney, crumbs: [], events: [] as LandingEvent[], local: [loc()], refreshed: null, facts: [],
+  }
+  const dropped = guideStructuredData({ ...base, total: 0 }) as Array<Record<string, any>>
+  const droppedList = dropped.find((n) => n['@type'] === 'CollectionPage')?.mainEntity
+  assert.ok(droppedList, 'the ItemList still lists the page’s listings')
+  assert.equal(droppedList.itemListElement.length, 1)
+  assert.ok(!('numberOfItems' in droppedList), 'no numberOfItems is stated for a dropped total')
+  const verified = guideStructuredData({ ...base, total: 7 }) as Array<Record<string, any>>
+  const verifiedList = verified.find((n) => n['@type'] === 'CollectionPage')?.mainEntity
+  assert.equal(verifiedList?.numberOfItems, 7, 'a verified total states its number as before')
 })
 
 test('a truncated suburb scan is a distinct fail-safe from DB saturation', () => {

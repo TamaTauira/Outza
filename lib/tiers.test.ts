@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { PRO_PLAN, TIERS } from './tiers'
+import { popupTierChip, PRO_PLAN, TIERS } from './tiers'
 
 // Promoter Pro is a one-off pass, not a subscription: Pro & billing in the
 // promoter dashboard is the canonical surface for its name and price, and
@@ -71,4 +71,30 @@ test('the promoter sign-in panel quotes the headline package, not the 7-day pric
   const src = read('../app/login/page.tsx')
   assert.ok(!src.includes('prices[7]'), 'app/login must not quote the 7-day tier price as the package price')
   assert.ok(src.includes('prices[t.headlineDays]'), 'app/login must quote each tier headline package from lib/tiers')
+})
+
+test('map popup tier chip: known tiers keep their name and colour class', () => {
+  assert.deepEqual(popupTierChip('SILVER'), { name: 'Boost', className: 'se-silver' })
+  assert.deepEqual(popupTierChip('BRONZE'), { name: 'Spotlight', className: 'se-bronze' })
+  assert.deepEqual(popupTierChip('GOLD'), { name: 'Headliner', className: 'se-gold' })
+})
+
+test('map popup tier chip: short boosts and unrecognised keys read Sponsored, never the raw key', () => {
+  // The short boosts have no tier definition; an unrecognised key is
+  // the same case to a reader. Both take the sponsored fallback in
+  // the neutral silver — the raw inventory key must never print.
+  assert.deepEqual(popupTierChip('EVENING'), { name: 'Sponsored', className: 'se-silver' })
+  assert.deepEqual(popupTierChip('DAY_PASS'), { name: 'Sponsored', className: 'se-silver' })
+  assert.deepEqual(popupTierChip('PLATINUM'), { name: 'Sponsored', className: 'se-silver' })
+  assert.deepEqual(popupTierChip(''), { name: 'Sponsored', className: 'se-silver' })
+})
+
+test('the map popup takes its chip from popupTierChip, with no raw-key fallback left', () => {
+  const src = read('../components/map-view.tsx')
+  const start = src.indexOf('function popupHtml')
+  assert.ok(start >= 0, 'map-view must keep popupHtml')
+  const body = src.slice(start, src.indexOf('\n}', start))
+  assert.match(body, /popupTierChip\(tier\)/, 'popupHtml must resolve its chip through popupTierChip')
+  assert.match(body, /const tierName = chip\?\.name \?\? ''/, 'the printed chip text must come from the resolved chip, not the key')
+  assert.doesNotMatch(body, /: tier[),}]/, 'popupHtml must not fall back to printing the raw tier key')
 })

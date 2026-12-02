@@ -76,6 +76,20 @@ export const LOCAL_AD = {
 export const TIER_RANK: Record<Tier, number> = { SILVER: 1, BRONZE: 2, GOLD: 3 }
 export const TIER_KEYS: Tier[] = ['SILVER', 'BRONZE', 'GOLD']
 export const tierDef = (t: string) => TIERS.find((x) => x.key === t)
+/**
+ * The map popup's tier chip for a promotion key: a known tier shows
+ * its display name in its tier colour class; anything else — the
+ * short boosts (EVENING / DAY_PASS), which have no tier definition,
+ * and any unrecognised key — reads "Sponsored" in the neutral Boost
+ * silver, the same fallback the featured cards use for a sponsored
+ * badge with no tier colour. An unrecognised key must never print
+ * raw to the public (owner, 2026-12-02).
+ */
+export function popupTierChip(tier: string): { name: string; className: string } {
+  const def = tierDef(tier)
+  if (def) return { name: def.name, className: `se-${def.key.toLowerCase()}` }
+  return { name: 'Sponsored', className: 'se-silver' }
+}
 export const addonDef = (a: string) => ADDONS.find((x) => x.key === a)
 export const isTier = (t: unknown): t is Tier => t === 'SILVER' || t === 'BRONZE' || t === 'GOLD'
 export const isAddon = (a: unknown): a is Addon => a === 'SPOTLIGHT' || a === 'FRONTROW'

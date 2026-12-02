@@ -58,7 +58,7 @@ export async function SeasonPage({ citySlug, seasonSlug }: { citySlug: string; s
   const { city, season, path, window, data, copy } = loaded
   const [refreshed, models] = await Promise.all([lastRefreshAt(), loadCityGuideModels()])
   const origin = siteUrl()
-  const facts = seasonFacts({ city: city.name, season, from: window.from, to: window.to, total: data.total })
+  const facts = seasonFacts({ city: city.name, season, from: window.from, to: window.to, total: data.total, degraded: data.degraded })
   const otherCities = models
     .filter(({ city: other, model }) => other.name !== city.name && model.seasons.some((s) => s.key === season.key && s.index))
     .map(({ city: other }) => ({ href: seasonPath(other, season.key), label: season.h1(other.name) }))

@@ -699,7 +699,17 @@ export const landingData = cache(async function landingData(city: CityDef, topic
     // Tonight uses the same 5pm start rule as the board events above it.
     const night = when === 'tonight' || (!when && topic?.key === 'tonight')
     const local = raw.filter((l) => !ev.titles.has(normTitle(l.title)) && (!night || isTonightSlot(l.startTime, l.endTime)))
-    return { events: ev.events, from: ev.from, to: ev.to, local, total: ev.total + local.length, degraded: ev.degraded }
+    // The printed total is the events total plus this page's local
+    // arm — but only when the events gather verified it. A degraded
+    // gather (saturation, the raw-row cap, a spent deadline, the
+    // saturation cooldown) carries no trustworthy events count, so
+    // the combined total is unverified: the page still renders —
+    // with the listings it holds, local ones included — but prints
+    // no total at all, rather than presenting the local arm's count
+    // alone as the page's total (owner, 2026-12-02: render the
+    // page, drop the total when unverified). Zero is the dropped
+    // form every total surface already suppresses on.
+    return { events: ev.events, from: ev.from, to: ev.to, local, total: ev.degraded ? 0 : ev.total + local.length, degraded: ev.degraded }
   })
 })
 
@@ -1599,6 +1609,9 @@ function withoutContext(node: Record<string, unknown>) {
 
 /**
  * ItemList of real Event entities for a guide. Only listings passed in are described.
+ * A total of 0 is the dropped form (an unverified total, see landingData):
+ * the ItemList then carries no numberOfItems rather than stating zero
+ * beside the items it does list.
  */
 export function guideStructuredData(input: {
   origin: string
@@ -1641,7 +1654,7 @@ export function guideStructuredData(input: {
       '@context': 'https://schema.org', '@type': 'CollectionPage', name: input.heading, url: `${input.origin}${input.path}`, description: input.description, inLanguage: 'en-AU',
       ...(input.refreshed ? { dateModified: input.refreshed.toISOString() } : {}),
       about: { '@type': 'City', name: input.city.name, containedInPlace: { '@type': 'Country', name: 'Australia' } },
-      ...(items.length ? { mainEntity: { '@type': 'ItemList', name: input.heading, numberOfItems: input.total, itemListElement: items.map((item, i) => ({ '@type': 'ListItem', position: i + 1, item })) } } : {}),
+      ...(items.length ? { mainEntity: { '@type': 'ItemList', name: input.heading, ...(input.total > 0 ? { numberOfItems: input.total } : {}), itemListElement: items.map((item, i) => ({ '@type': 'ListItem', position: i + 1, item })) } } : {}),
     },
     ...(input.facts.length ? [{
       '@context': 'https://schema.org', '@type': 'FAQPage',

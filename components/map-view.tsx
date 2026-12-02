@@ -13,7 +13,7 @@ import { boardClockLine } from '@/lib/listing-window'
 import { createBasemap, onBasemapReady, preloadBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { categoryPinHtml, CATEGORY_PIN_ANCHOR, CATEGORY_PIN_SIZE, MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
-import { tierDef } from '@/lib/tiers'
+import { popupTierChip, tierDef } from '@/lib/tiers'
 import { hasCoarsePointer, mapGestureOptions } from '@/lib/map-gestures'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { areaJumpTarget, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
@@ -112,13 +112,14 @@ function popupHtml(e: any, tier?: string) {
   const titleHtml = title.trim()
     ? `<a class="se-pop-title" data-event-peek="1" href="${esc(detailHref)}">${esc(title)}</a>`
     : `<div class="se-pop-title">${esc(title)}</div>`
-  // A short boost (Evening / Day pass) has no tier definition; its chip
-  // reads "Sponsored" in the neutral Boost silver — the same fallback
-  // the featured cards use for a sponsored badge with no tier colour —
-  // instead of printing the raw inventory key (owner, 2026-12-02).
-  const boostChip = tier === 'EVENING' || tier === 'DAY_PASS'
-  const tierName = tier ? (tierDef(tier)?.name ?? (boostChip ? 'Sponsored' : tier)) : ''
-  const tierClass = boostChip ? 'se-silver' : tier ? `se-${tier.toLowerCase()}` : ''
+  // The chip text and colour come from lib/tiers' popupTierChip: a
+  // known tier shows its name, and anything else — a short boost
+  // (Evening / Day pass) or an unrecognised key — reads "Sponsored"
+  // in the neutral Boost silver instead of printing the raw
+  // inventory key (owner, 2026-12-02).
+  const chip = tier ? popupTierChip(tier) : null
+  const tierName = chip?.name ?? ''
+  const tierClass = chip?.className ?? ''
   return `<div class="se-pop">${tier ? `<span class="se-pop-tier ${tierClass}">${esc(tierName)}</span>` : ''}
     ${photo}
     ${titleHtml}
