@@ -62,6 +62,24 @@ export function mixRail(sponsored: RailEvent[], organic: RailEvent[], limit = RA
   return out
 }
 
+/**
+ * Mix a rail honouring the page-level exclusions (personal rail, hero
+ * mini-list) — but never at the cost of the rail itself. A rail renders
+ * only at four or more cards, so if exclusions would drop it below four
+ * while the unfiltered mix reaches four, the unfiltered mix stands:
+ * a repeated card on a thin night beats a vanished rail.
+ */
+export function railWithExclusions(sponsored: RailEvent[], organic: RailEvent[], excluded: Set<string>, limit = RAIL_SIZE): RailEvent[] {
+  const kept = mixRail(
+    sponsored.filter((e) => !excluded.has(e.id)),
+    organic.filter((e) => !excluded.has(e.id)),
+    limit,
+  )
+  if (kept.length >= 4) return kept
+  const full = mixRail(sponsored, organic, limit)
+  return full.length > kept.length ? full : kept
+}
+
 export function HomeRails({
   city,
   today,
@@ -155,16 +173,15 @@ export function HomeRails({
   if (!today) return null
   const weekend = weekendFrom(today)
   const excluded = new Set(excludeIds ?? [])
-  const notExcluded = (e: RailEvent) => !excluded.has(e.id)
   const tonightOrganic = orderedWindow(
-    rows.filter(notExcluded).filter((e) => e.date.slice(0, 10) === today || (e.endDate ? e.endDate.slice(0, 10) >= today && e.date.slice(0, 10) <= today : false)),
+    rows.filter((e) => e.date.slice(0, 10) === today || (e.endDate ? e.endDate.slice(0, 10) >= today && e.date.slice(0, 10) <= today : false)),
     { window: 'tonight', day: today, nowMinutes: minutesNow(city), dropEnded: true },
   )
-  const tonightSponsored = featured.filter(notExcluded).filter((e) => e.sponsored && e.date.slice(0, 10) === today)
-  const weekendOrganic = rows.filter(notExcluded).filter((e) => inWeekend(e, weekend.from, weekend.to))
-  const weekendSponsored = featured.filter(notExcluded).filter((e) => e.sponsored && inWeekend(e, weekend.from, weekend.to))
-  const tonight = mixRail(tonightSponsored, tonightOrganic)
-  const weekendRows = mixRail(weekendSponsored, weekendOrganic)
+  const tonightSponsored = featured.filter((e) => e.sponsored && e.date.slice(0, 10) === today)
+  const weekendOrganic = rows.filter((e) => inWeekend(e, weekend.from, weekend.to))
+  const weekendSponsored = featured.filter((e) => e.sponsored && inWeekend(e, weekend.from, weekend.to))
+  const tonight = railWithExclusions(tonightSponsored, tonightOrganic, excluded)
+  const weekendRows = railWithExclusions(weekendSponsored, weekendOrganic, excluded)
   const place = city || 'Australia'
   const rails = [
     { key: 'tonight' as const, label: `Tonight in ${place}`, items: tonight, empty: 'Nothing still on from 5pm.' },

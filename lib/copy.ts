@@ -24,6 +24,11 @@ export const COPY = {
   sharePlan: 'Share plan',
   calendarPlan: 'Add to calendar',
   undo: 'Undo',
-  /** Homepage hero subtext. The only source for this line. */
-  homeHero: 'Gigs, markets, shows and free things, picked for today. Every listing in one place.',
+  /** Homepage hero subtext (B6 wedge). The only source for this line. */
+  homeHero: (city: string) => `Every gig, market and free thing in ${city} tonight — one list, no ticket spam. We never sell tickets.`,
+  /** The wedge while the board's city is still resolving: no city named,
+   * so the server seed's city is never presented as the chosen one. */
+  homeHeroPending: 'Every gig, market and free thing tonight — one list, no ticket spam. We never sell tickets.',
+  /** The hero's one join ask, shown to signed-out visitors only (B6). */
+  heroJoinCta: 'Save your first event — free',
 } as const

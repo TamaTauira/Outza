@@ -46,7 +46,7 @@ function understood(f: AiSearchFilters, today: string | null): string[] {
 }
 
 /** Hero search and the Ask sheet. A plan-shaped ask shows a ready-made outing. */
-export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, queryRequest, chips = true, inputId = 'ai-search', goToPage = false, surface = 'light', cityPending = false, resolveCity }: { city: string; today: string | null; onShowAll: (f: AiSearchFilters) => void; onResult?: () => void; placeholder?: string; queryRequest?: { id: number; text: string; hints?: Hints } | null; chips?: boolean; inputId?: string; goToPage?: boolean; surface?: 'light' | 'theme'; cityPending?: boolean; resolveCity?: () => string }) {
+export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, queryRequest, chips = true, inputId = 'ai-search', goToPage = false, surface = 'light', cityPending = false, resolveCity, hideFilters = false }: { city: string; today: string | null; onShowAll: (f: AiSearchFilters) => void; onResult?: () => void; placeholder?: string; queryRequest?: { id: number; text: string; hints?: Hints } | null; chips?: boolean; inputId?: string; goToPage?: boolean; surface?: 'light' | 'theme'; cityPending?: boolean; resolveCity?: () => string; hideFilters?: boolean }) {
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -374,7 +374,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
             { name: 'vibe', value: hints.category },
             { name: 'suburb', value: hints.area },
           ] : undefined}
-          trailing={(
+          trailing={hideFilters ? undefined : (
             <IconButton
               type="button"
               variant="ghost"
