@@ -5,8 +5,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { establishSession } from '@/lib/establish-session'
 import { requestedNext, safeNextPath } from '@/lib/safe-next'
-import { Building2, Loader2, Megaphone, Ticket } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { Building2, Loader2 } from 'lucide-react'
 import { PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
 import { AuthShell } from '@/components/auth-shell'
 import { Input } from '@/components/ui/input'
@@ -15,11 +14,18 @@ import { PasswordField } from '@/components/password-field'
 import { Button } from '@/components/ui/button'
 import { GoogleButton } from '@/components/google-button'
 
-function LoginForm({ mode, setMode }: { mode: 'CONSUMER' | 'PROMOTER' | 'PARTNER'; setMode: (mode: 'CONSUMER' | 'PROMOTER' | 'PARTNER') => void }) {
+/**
+ * One login door. Nobody classifies themselves before the fields any more:
+ * the role is resolved from the account after sign-in, and promoters and
+ * partners land on their surfaces from there. The packages panel and the
+ * partner note only appear for visitors who arrived through those doors.
+ */
+function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; partnerEntry: boolean }) {
   const router = useRouter()
   const params = useSearchParams()
   const requested = requestedNext(params.get('next'), params.get('callbackUrl'))
-  const next = safeNextPath(requested, mode === 'PARTNER' ? '/partners' : mode === 'PROMOTER' ? '/promoter' : '/')
+  const [showPartner, setShowPartner] = useState(partnerEntry)
+  const next = safeNextPath(requested, showPartner ? '/partners' : promoterEntry ? '/promoter' : '/')
   const [email, setEmail] = useState(() => params.get('email') ?? '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -40,42 +46,27 @@ function LoginForm({ mode, setMode }: { mode: 'CONSUMER' | 'PROMOTER' | 'PARTNER
     const role = session?.user?.role
     const promoterSafe = !!requested && (requested.startsWith('/promoter') || requested.startsWith('/venue') || requested.startsWith('/events/') || requested.startsWith('/contact') || requested.startsWith('/admin'))
     if (role === 'PROMOTER' || role === 'ADMIN') { router.replace(promoterSafe ? requested! : '/promoter'); return }
+    if (role === 'PARTNER') { router.replace(requested?.startsWith('/partners') ? requested : '/partners'); return }
     router.replace(next)
   }
 
-  const modes = [
-    { key: 'CONSUMER' as const, label: 'Event-goer', sub: 'Saves & emails', Icon: Ticket },
-    { key: 'PROMOTER' as const, label: 'Promoter', sub: 'List, boost, check the numbers', Icon: Megaphone },
-  ]
-
   return (
     <form onSubmit={onSubmit} className="space-y-4">
-      {mode === 'PARTNER' ? (
+      {showPartner && (
         <div className="rounded-xl border border-primary bg-primary/10 p-3 ring-1 ring-primary">
           <Building2 className="mb-1.5 h-5 w-5 text-primary" />
           <div className="text-sm font-semibold">Source partner</div>
           <div className="text-xs text-muted-foreground">Read-only numbers for your listings</div>
-          <button type="button" className="mt-2 text-sm font-medium text-primary hover:underline" onClick={() => setMode('CONSUMER')}>Event-goer or promoter sign in</button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Sign in as">
-          {modes.map(({ key, label, sub, Icon }) => (
-            <button key={key} type="button" role="radio" aria-checked={mode === key} onClick={() => setMode(key)}
-              className={cn('rounded-xl border p-3 text-left transition-all', mode === key ? 'border-primary bg-primary/10 ring-1 ring-primary' : 'border-border hover:bg-muted')}>
-              <Icon className={cn('w-5 h-5 mb-1.5', mode === key ? 'text-primary' : 'text-muted-foreground')} />
-              <div className="text-sm font-semibold">{label}</div>
-              <div className="text-xs text-muted-foreground">{sub}</div>
-            </button>
-          ))}
+          <button type="button" className="mt-2 text-sm font-medium text-primary hover:underline" onClick={() => setShowPartner(false)}>Event-goer or promoter sign in</button>
         </div>
       )}
-      {mode === 'PROMOTER'
-        ? <GoogleButton redirectTo={next} intent="PROMOTER" label="Promoter sign in with Google" />
-        : mode === 'CONSUMER'
-          ? <GoogleButton redirectTo={next} />
-          : null}
+      {showPartner ? null : promoterEntry ? (
+        <GoogleButton redirectTo={next} intent="PROMOTER" label="Promoter sign in with Google" />
+      ) : (
+        <GoogleButton redirectTo={next} />
+      )}
       <div className="space-y-1.5">
-        <Label htmlFor="email">{mode === 'PROMOTER' ? 'Promoter email' : mode === 'PARTNER' ? 'Partner email' : 'Email'}</Label>
+        <Label htmlFor="email">Email</Label>
         <Input id="email" name="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="h-11" />
       </div>
       <div className="space-y-1.5">
@@ -87,12 +78,12 @@ function LoginForm({ mode, setMode }: { mode: 'CONSUMER' | 'PROMOTER' | 'PARTNER
       {params.get('reset') === '1' && !error && <p className="text-sm text-foreground" role="status">Password updated. Sign in with the new one.</p>}
       {error && <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
       <Button type="submit" className="w-full h-11" disabled={loading}>
-        {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}{mode === 'PROMOTER' ? 'Promoter sign in' : mode === 'PARTNER' ? 'Partner sign in' : 'Sign in'}
+        {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Sign in
       </Button>
 
-      {mode === 'PARTNER' ? (
+      {showPartner ? (
         <p className="text-sm text-muted-foreground text-center">Partner logins are created by VibePeep. There is no public sign-up.</p>
-      ) : mode === 'PROMOTER' ? (
+      ) : promoterEntry ? (
         <div className="rounded-xl border border-border bg-muted/40 p-4">
           <p className="text-sm font-semibold">Promotion packages</p>
           <div className="mt-2 grid grid-cols-3 gap-2">
@@ -115,9 +106,9 @@ function LoginForm({ mode, setMode }: { mode: 'CONSUMER' | 'PROMOTER' | 'PARTNER
           New here? <Link href={`/signup${next !== '/' ? `?next=${encodeURIComponent(next)}` : ''}`} className="text-primary font-medium hover:underline">Create an account</Link>
         </p>
       )}
-      {mode !== 'PARTNER' && (
+      {!showPartner && (
         <p className="text-center text-sm">
-          <button type="button" className="font-medium text-primary hover:underline" onClick={() => setMode('PARTNER')}>Source partner sign in</button>
+          <button type="button" className="font-medium text-primary hover:underline" onClick={() => setShowPartner(true)}>Source partner sign in</button>
         </p>
       )}
     </form>
@@ -129,10 +120,9 @@ function LoginScreen() {
   const requested = requestedNext(params.get('next'), params.get('callbackUrl'))
   const partnerEntry = params.get('as') === 'partner' || requested?.startsWith('/partners')
   const promoterEntry = params.get('as') === 'promoter' || !!requested?.startsWith('/promoter') || !!requested?.startsWith('/venue')
-  const [mode, setMode] = useState<'CONSUMER' | 'PROMOTER' | 'PARTNER'>(partnerEntry ? 'PARTNER' : promoterEntry ? 'PROMOTER' : 'CONSUMER')
   return (
-    <AuthShell aside={mode === 'PROMOTER' ? 'promoter' : mode === 'PARTNER' ? 'none' : 'consumer'} title="Back for more?" subtitle="Sign in and pick up where you left off.">
-      <LoginForm mode={mode} setMode={setMode} />
+    <AuthShell aside={promoterEntry ? 'promoter' : partnerEntry ? 'none' : 'consumer'} title="Welcome back" subtitle="Sign in to pick up your saves, plans and reminders.">
+      <LoginForm promoterEntry={!!promoterEntry} partnerEntry={!!partnerEntry} />
     </AuthShell>
   )
 }

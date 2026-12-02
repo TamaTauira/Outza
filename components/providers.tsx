@@ -5,6 +5,7 @@ import { SessionProvider, useSession } from 'next-auth/react'
 import { syncSavedWithAccount, setSavedAccountLinked } from '@/lib/saved'
 import { bindItineraryUser } from '@/lib/itinerary'
 import { ProfileGate } from '@/components/profile-gate'
+import { JoinPrompt } from '@/components/join-prompt'
 import { VerifyEmailBanner } from '@/components/verify-email-banner'
 import { LegalAcceptPrompt } from '@/components/legal-accept-prompt'
 import { installScrollMemory } from '@/lib/scroll-memory'
@@ -35,6 +36,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <LegalAcceptPrompt />
       {children}
       <ProfileGate />
+      <JoinPrompt />
     </SessionProvider>
   )
 }
