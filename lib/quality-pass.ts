@@ -127,6 +127,24 @@ async function runQualityPassInner() {
     return { backfilled, merged, recurringSeries: 0, places: 0, categories: 0, audited: 0, expiredHidden: 0, rowsRead }
   }
 
+  // The schedule-conflict scan runs HERE, before every stage that can
+  // return early — not as part of the verification step at the end of
+  // the pass. It spent its life downstream of the duplicate scan's
+  // resume gate (below), which returns unfinished on effectively every
+  // run while the catalogue takes ~18 passes to walk, and of the
+  // finalize budget in the hourly path: production logs for
+  // 2026-11-29 → 2026-12-02 show every quality run bailing at that
+  // gate, so verification — and the scan inside it — effectively
+  // never executed and SCHEDULE_CONFLICT flags never fired. The scan
+  // keeps its own cursor, cap and dedupe (lib/schedule-scan), costs
+  // one 200-row page, and a failure here is logged, never fatal.
+  let scheduleFlagged = 0
+  await runScheduleConflictScan(new Date())
+    .then((scan) => { scheduleFlagged = scan.flagged })
+    .catch((err: unknown) => {
+      console.error('[quality] schedule scan failed', err instanceof Error ? err.message : err)
+    })
+
   // 0) Keep a usable source link. Repaired and copied only; a good URL is never cleared.
   const links = await backfillListingLinks(today, cursor, note)
 
@@ -433,18 +451,11 @@ async function runQualityPassInner() {
   }
 
   let verification = { normalized: 0, flagged: 0, checks: 0 }
-  if (yieldIfBudget('quality pass')) {
-    complete = false
-    // The rest of verification is budget-gated, but the
-    // schedule-conflict scan never is: it runs on its own cap and
-    // rotating cursor, so a finalize whose budget is spent still
-    // advances it instead of silently skipping the scan again.
-    const schedule = await runScheduleConflictScan(new Date()).catch((err: unknown) => {
-      console.error('[quality] schedule scan failed', err instanceof Error ? err.message : err)
-      return { flagged: 0, scanned: 0 }
-    })
-    verification = { normalized: 0, flagged: schedule.flagged, checks: 0 }
-  } else verification = await runVerificationPass(new Date(), cursor)
+  if (yieldIfBudget('quality pass')) complete = false
+  else verification = await runVerificationPass(new Date(), cursor)
+  // The scan that opened this pass judged its own page already; its
+  // flags belong in the pass's verification tally.
+  verification.flagged += scheduleFlagged
   let cursorOut = resumeId && cursor ? cursor : started
   if (missing.length >= 2000) cursorOut = earlierCursor(cursorOut, missing[missing.length - 1]?.updatedAt)
   if (review.length >= 2000) cursorOut = earlierCursor(cursorOut, review[review.length - 1]?.updatedAt)

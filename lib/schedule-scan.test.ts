@@ -99,11 +99,20 @@ test('the scan itself carries no budget gate, and runVerificationPass runs it be
   assert.doesNotMatch(pass, /classifyScheduleConflict/, 'the classifier call now lives in the scan, not the pass body')
 })
 
-test('the quality finalize still runs the scan when its budget gate skips verification', () => {
+test('the quality pass runs the scan before every early return — no gate can starve it', () => {
+  // Production logs (2026-11-29 → 2026-12-02) showed every quality run
+  // returning at the duplicate scan's resume gate, so a scan placed at
+  // the verification step — however budget-proof — still never ran.
+  // The scan must execute at the top of runQualityPassInner, ahead of
+  // the first early return and ahead of that gate.
   const src = read('./quality-pass.ts')
-  const gate = src.indexOf('let verification = { normalized: 0, flagged: 0, checks: 0 }')
-  assert.ok(gate >= 0, 'quality-pass must keep its finalize verification step')
-  const branch = src.slice(gate, src.indexOf('runVerificationPass(new Date(), cursor)', gate))
-  assert.match(branch, /runScheduleConflictScan\(new Date\(\)\)/, 'the budget-skip branch must still execute the scan')
-  assert.match(branch, /complete = false/, 'the pass still reports incomplete when the gate trips')
+  const inner = src.indexOf('async function runQualityPassInner()')
+  assert.ok(inner >= 0, 'quality-pass must keep runQualityPassInner')
+  const scanAt = src.indexOf('runScheduleConflictScan(new Date())', inner)
+  const firstBail = src.indexOf('return unfinished', inner)
+  const dupGate = src.indexOf('if (scanned.resumeAfter)', inner)
+  assert.ok(scanAt > inner, 'runQualityPassInner must execute the scan itself')
+  assert.ok(firstBail === -1 || scanAt < firstBail, 'the scan runs before the pass\'s first early return')
+  assert.ok(dupGate === -1 || scanAt < dupGate, 'the scan runs before the duplicate-scan resume gate')
+  assert.match(src, /verification\.flagged \+= scheduleFlagged/, 'the opening scan\'s flags land in the pass tally')
 })
