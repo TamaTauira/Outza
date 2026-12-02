@@ -6,7 +6,7 @@ import { CORNER_LOCAL_CATEGORY, LOCAL_TILES, LOCAL_TILE_LICENCE, localCategoryPa
 
 test('Local shortcuts filter real sections and use the approved mascot art', () => {
   assert.deepEqual(primaryTiles().map((tile) => tile.label), ['Garage sales', 'Markets', 'School fetes', 'Charity events', 'Pop-ups', 'Run clubs & sport'])
-  assert.deepEqual(moreTiles().map((tile) => tile.key), ['kids-family', 'warehouse-sales', 'dog-friendly', 'local-art', 'community-events'])
+  assert.deepEqual(moreTiles().map((tile) => tile.key), ['kids-family', 'warehouse-sales', 'dog-friendly', 'local-art', 'community-events', 'trivia-games', 'workshops-classes', 'fairs-festivals'])
   const withArt = LOCAL_TILES.filter((tile) => tile.src)
   assert.equal(withArt.length, LOCAL_TILES.length)
   assert.equal(LOCAL_TILES.find((tile) => tile.key === 'charity-events')?.src, '/local-tiles/charity-events.webp')
@@ -32,7 +32,7 @@ test('corner buttons open Local with the category it already filters on', () => 
   assert.equal(CORNER_LOCAL_CATEGORY.workshops, 'workshops-classes')
   assert.equal(localCategoryPath('workshops'), '/local?category=workshops-classes')
   // A corner target must be a real section the board can filter on; it does
-  // not need a rail tile (the workshops tile is still to come).
+  // not need a rail tile (the workshops tile arrived in a later change).
   const sectionKeys = new Set(COMMUNITY_SECTIONS.map((section) => section.key))
   for (const key of Object.values(CORNER_LOCAL_CATEGORY)) {
     assert.ok(sectionKeys.has(key), key)

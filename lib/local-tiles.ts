@@ -3,8 +3,9 @@
  * Licence: owned by VibePeep. Generated, and approved for these tiles.
  * Files: public/local-tiles/<name>.webp (800x640) and <name>-480.webp —
  * centre 5:4 crops of the approved holding scenes, so the 5:4 tile frame
- * shows them exactly as composed. The warehouse-sales tile serves its
- * approved scene file itself at both sizes.
+ * shows them exactly as composed (workshops-classes uses a balanced offset
+ * crop so its two edge mascots are clipped evenly). The warehouse-sales
+ * tile serves its approved scene file itself at both sizes.
  */
 export interface LocalTile {
   /** Real community section key. Selecting the shortcut filters this section. */
@@ -34,6 +35,9 @@ export const LOCAL_TILES: LocalTile[] = [
   { key: 'dog-friendly', label: 'Dog-friendly', primary: false, alt: 'VibePeep’s mascots on the beach with a corgi and a pug in front of colourful bathing boxes.', ...art('dog-friendly') },
   { key: 'local-art', label: 'Art & exhibitions', primary: false, alt: 'VibePeep’s mascots painting at an easel on the steps of the art gallery.', ...art('arts-culture') },
   { key: 'community-events', label: 'Community events', primary: false, alt: 'VibePeep’s mascots sharing a picnic under the fig trees by the rotunda.', ...art('community') },
+  { key: 'trivia-games', label: 'Trivia & games nights', primary: false, alt: 'VibePeep’s mascots playing pub trivia around a wooden table, answer sheets and pencils out, while one mascot reads the questions into a microphone.', ...art('trivia-games') },
+  { key: 'workshops-classes', label: 'Workshops & classes', primary: false, alt: 'VibePeep’s mascots shaping clay at pottery wheels around a studio workbench, shelves of terracotta pots behind them.', ...art('workshops-classes') },
+  { key: 'fairs-festivals', label: 'Fairs & festivals', primary: false, alt: 'VibePeep’s mascots at a street fair with striped stalls and bunting, one holding an ice-cream cone and another a red balloon, a ferris wheel behind them.', ...art('fairs-festivals') },
 ]
 
 export const LOCAL_TILE_LICENCE = 'Owned by VibePeep. Generated scene art, approved for these category tiles.'
@@ -43,7 +47,7 @@ export const localTileFor = (section: string | null | undefined) => LOCAL_TILES.
 /**
  * Homepage corner buttons. Each opens the Local board filtered on the
  * section the button names; the board filter works for any section key,
- * including sections whose rail tile is still to come (workshops).
+ * including sections whose rail tile arrived later (workshops).
  */
 export const CORNER_LOCAL_CATEGORY: Record<string, string> = {
   'garage-sales': 'garage-sales',

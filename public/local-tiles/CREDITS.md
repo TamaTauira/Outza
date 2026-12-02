@@ -15,5 +15,8 @@ Approved scene artwork for the Local category shortcuts. Not photographs.
 | `arts-culture.webp`, `arts-culture-480.webp` | Art & Exhibitions, under See all (`local-art`) | Owned by VibePeep. Generated scene art, approved by Tama. |
 | `family.webp`, `family-480.webp` | Kids & Family, under See all (`kids-family`) | Owned by VibePeep. Generated scene art, approved by Tama. |
 | `community.webp`, `community-480.webp` | Community Events, under See all (`community-events`) | Owned by VibePeep. Generated scene art, approved by Tama. |
+| `trivia-games.webp`, `trivia-games-480.webp` | Trivia & Games Nights, under See all (`trivia-games`) | Owned by VibePeep. Generated scene art, approved by Tama 2026-12-02. |
+| `workshops-classes.webp`, `workshops-classes-480.webp` | Workshops & Classes, under See all (`workshops-classes`) | Owned by VibePeep. Generated scene art, approved by Tama 2026-12-02. |
+| `fairs-festivals.webp`, `fairs-festivals-480.webp` | Fairs & Festivals, under See all (`fairs-festivals`) | Owned by VibePeep. Generated scene art, approved by Tama 2026-12-02. |
 
-Each pair is the same approved image at 800px and 480px wide, WebP — a centre 5:4 crop of the approved holding scene, so the tile frame's `object-fit: cover` shows it exactly as composed, head and antenna whole. `warehouse-sales.webp` is the approved warehouse scene file itself (1760×1408), served at both sizes.
+Each pair is the same approved image at 800px and 480px wide, WebP — a centre 5:4 crop of the approved holding scene, so the tile frame's `object-fit: cover` shows it exactly as composed, head and antenna whole. `warehouse-sales.webp` is the approved warehouse scene file itself (1760×1408), served at both sizes. `workshops-classes` is the one offset crop: its window is shifted so the scene's two edge mascots are clipped evenly rather than one more than the other.
