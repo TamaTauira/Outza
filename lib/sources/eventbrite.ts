@@ -1,6 +1,6 @@
 import { splitScheduleForSpan } from '@/lib/description-schedule'
 import { fetchHtml, saveEvent, sleep, toSydneyParts } from '@/lib/event-store'
-import { hasSourceBudget, noteSourceSaved, remainingBudgetMs, sourceFetchSignal, yieldIfBudget } from '@/lib/source-budget'
+import { hasSourceBudget, noteSourceSaved, remainingBudgetMs, sourceFetchSignal, sourceOverBudget, yieldIfBudget } from '@/lib/source-budget'
 import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
 import { attachSweepProgress, isPartialRefresh, refreshFailure, sourceLogStatus, sweepFlagsFromLog } from '@/lib/refresh-plan'
 import {
@@ -279,15 +279,31 @@ async function storeResults(city: CityDef, results: any[], forceFree: boolean): 
         // full text lives on the event page. Fetch it for would-be
         // multi-day runs only and retry the split with it; the longer text
         // is also the better description to store.
+        const budgetGone = sourceOverBudget()
         const html = page ? await fetchHtml(page) : null
+        let full: string | null = null
         if (html) {
-          const full = eventbriteDescriptionFromHtml(html)
+          full = eventbriteDescriptionFromHtml(html)
           if (full) {
             description = preferDescription(full, description)
             const retry = eventbriteSessionSpans({ ...e, full_description: full })
             if (retry.length > 1) spans = retry
           }
         }
+        // One line per gated event, so a split that never engages is
+        // diagnosable from the log alone. fetch says whether the page
+        // fetch ran: no-url (the result carried no usable page URL),
+        // budget (the source budget was already gone, so fetchHtml
+        // returned without fetching), failed (the fetch ran and failed —
+        // fetchHtml's own [scrape] line carries the status), ok. html
+        // and desc are sizes only, never content; desc=0 with html
+        // present is the bot-protection-body case, where the page came
+        // back but extracts to no description. A null fetch warns,
+        // because the budget cause leaves no other trace.
+        const fetchState = !page ? 'no-url' : html ? 'ok' : budgetGone || sourceOverBudget() ? 'budget' : 'failed'
+        const splitLine = `[eventbrite] split fetch ${eventbriteExternalId(e)}: fetch=${fetchState} html=${html ? Buffer.byteLength(html, 'utf8') : 'null'} desc=${full?.length ?? 0} spans=${spans.length}`
+        if (html) console.log(splitLine)
+        else console.warn(splitLine)
         await sleep(EB_DELAY_MS)
       }
       const base = {
