@@ -20,6 +20,8 @@ function viewStop(stop: OutingStop): PlanViewStop {
       category: event.category,
       isFree: event.isFree,
       price: event.price ?? null,
+      priceMin: event.priceMin ?? null,
+      priceMax: event.priceMax ?? null,
     },
   }
 }
