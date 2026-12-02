@@ -105,6 +105,10 @@ export function LocalClient() {
   // the view empties on every refetch, and the facet must not vanish
   // from the open panel each time another filter changes.
   const [suburbs, setSuburbs] = useState<string[]>([])
+  // …but the cached list belongs to one city: a city switch (picker or
+  // the geo default) clears it, so a thin city's panel never offers the
+  // previous city's suburbs.
+  useEffect(() => { setSuburbs([]) }, [city])
   const [mine, setMine] = useState<Mine[] | null>(null)
   const [mineCommunity, setMineCommunity] = useState<MineCommunity[]>([])
   const [now, setNow] = useState<{ date: string; minutes: number } | null>(null)
@@ -359,9 +363,13 @@ export function LocalClient() {
             dateFrom={dateFrom}
             dateTo={dateTo}
             onRange={(from, to) => {
-              setDateFromState(from)
-              setDateToState(to)
-              writeLocal({ from, to, tab: 'browse' })
+              // A reversed pair is swapped into a valid range: the
+              // route only honours from <= to, and the label must never
+              // claim a range the results do not follow.
+              const [f, t] = from && to && from > to ? [to, from] : [from, to]
+              setDateFromState(f)
+              setDateToState(t)
+              writeLocal({ from: f, to: t, tab: 'browse' })
             }}
             onPreset={(key) => {
               const w = key === 'weekend' ? 'weekend' : key === 'week' ? '7' : '30'

@@ -77,6 +77,21 @@ test('the empty-state widen buttons clear an active range as well as the type pi
   assert.equal(widen.length, 3)
 })
 
+test('the Area choices are cleared on a city switch, and a reversed range is swapped valid', () => {
+  // The cached suburb list belongs to one city (red re-review N1), and
+  // a From after To must not reach the URL as a range the route rejects
+  // while the label claims it (N2).
+  assert.match(client, /useEffect\(\(\) => \{ setSuburbs\(\[\]\) \}, \[city\]\)/)
+  assert.match(client, /from > to \? \[to, from\] : \[from, to\]/)
+})
+
+test('the preset toggle-off, badge rule and URL normalisation stay pinned', () => {
+  assert.match(client, /when === w && !dateFrom && !dateTo \? 'weekend' : w/)
+  assert.match(browse, /rangeActive \|\| when !== 'weekend' \? 'when' : ''/)
+  assert.match(client, /parseCategories\(paramCategory\)\.join\(','\)/)
+  assert.match(client, /params\.get\('free'\) === 'true'/)
+})
+
 test('an explicit range is never widened by search-parsed date bounds', () => {
   assert.match(route, /explicitRange \? null : parsed \? localDateBounds/)
   // The Area choices come from the merged window feed, before search or
