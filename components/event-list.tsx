@@ -684,8 +684,8 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
               icon={Icon}
               actions={(
                 <>
-                  <SaveButton variant="box" saved={isSaved(ev.id, ev.seriesKey)} onClick={() => toggle(ev)} label={isSaved(ev.id, ev.seriesKey) ? 'Remove from saved' : 'Save event'} className="relative z-20 shrink-0" />
-                  <ItineraryButton box event={ev} className="relative z-20 ml-2 shrink-0" />
+                  <SaveButton variant="bare" saved={isSaved(ev.id, ev.seriesKey)} onClick={() => toggle(ev)} label={isSaved(ev.id, ev.seriesKey) ? 'Remove from saved' : 'Save event'} />
+                  <ItineraryButton bare event={ev} />
                 </>
               )}
             />

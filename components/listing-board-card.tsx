@@ -109,8 +109,11 @@ export function ListingBoardCard({
               <span className={cn('vp-price', priceKind === 'free' && 'is-free')}>{priceText}</span>
             </span>
           </span>
-          <span className="relative z-20 flex shrink-0 items-center">{actions}</span>
         </div>
+        {/* The actions live in the body's right-edge column (see
+            .vp-board-actions in globals.css): the Save / Itinerary
+            pair stacked bare, spanning all three body lines. */}
+        <span className="vp-board-actions">{actions}</span>
       </div>
     </article>
   )

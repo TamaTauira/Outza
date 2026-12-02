@@ -15,11 +15,11 @@ const ADDED_LABEL = COPY.onItinerary
 const STACK_LABEL = navItem('itinerary').label
 
 /** Add to the itinerary. `compact` and `lineup` are icon-only. `stack` matches Save, Plan and Share.
- * `box` is Save's outlined tile with the glyph alone — the dress the list
- * rows and board cards wear (owner, 2026-12-03); the added state is the
- * calendar-check glyph in the tile's pressed dress (brand border, brand
- * ink), the same signal the other variants give. */
-export function ItineraryButton({ event, compact = false, lineup = false, outline = false, stack = false, box = false, surface, className }: { event: Ev; compact?: boolean; lineup?: boolean; outline?: boolean; stack?: boolean; box?: boolean; surface?: string; className?: string }) {
+ * `bare` is the glyph alone on a true 44px target — no border, no
+ * background, the pre-B8 row dress the list rows and board cards wear
+ * (owner, 2026-12-03); the added state is the calendar-check glyph in
+ * brand orange, the same signal the other variants give. */
+export function ItineraryButton({ event, compact = false, lineup = false, outline = false, stack = false, bare = false, surface, className }: { event: Ev; compact?: boolean; lineup?: boolean; outline?: boolean; stack?: boolean; bare?: boolean; surface?: string; className?: string }) {
   const { has, add, remove } = useItinerary()
   const inIt = has(event.id)
   const onClick = (e: React.MouseEvent) => {
@@ -49,7 +49,7 @@ export function ItineraryButton({ event, compact = false, lineup = false, outlin
     )
   }
 
-  if (box) {
+  if (bare) {
     return (
       <button
         type="button"
@@ -58,9 +58,9 @@ export function ItineraryButton({ event, compact = false, lineup = false, outlin
         aria-label={iconLabel}
         title={iconLabel}
         className={cn(
-          'relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors',
+          'relative grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-          inIt ? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted',
+          inIt ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
           className,
         )}
       >
