@@ -513,6 +513,14 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   .vp-local-list-shell:has(.vp-row-plan > div) {
     overflow: visible;
   }
+  /* The Local browse section now sits in the shared browse panel, whose
+     [overflow:clip] is one level above the list shell — the same lift
+     applies at panel level while a picker inside it is open, so the
+     picker is not clipped at the panel's bottom edge either. Scoped to
+     the Local panel: Discover's panel keeps its overflow hidden. */
+  .vp-local-panel:has(.vp-row-plan > div) {
+    overflow: visible;
+  }
 
   .vp-mrow-title,
   .vp-mrow-venue,
