@@ -28,10 +28,11 @@ export const LOCAL_TILES: LocalTile[] = [
   { key: 'school-fundraisers', label: 'School fetes', primary: true, alt: 'VibePeep’s mascots at a school fete cake stall with cupcakes and lamingtons under bunting.', ...art('school-fetes') },
   { key: 'charity-events', label: 'Charity events', primary: true, alt: 'VibePeep’s mascots running a sausage sizzle with a donation jar outside the surf club.', ...art('charity-events') },
   { key: 'neighbourhood-popups', label: 'Pop-ups', primary: true, alt: 'VibePeep’s mascots browsing a laneway pop-up shop with a plant stall and a clothing rack.', ...art('neighbourhood-popups') },
-  { key: 'community-sport', label: 'Community sport', primary: true, alt: 'VibePeep’s mascots playing soccer under the floodlights at the stadium.', ...art('sports') },
-  { key: 'warehouse-sales', label: 'Clearance', primary: false, alt: 'VibePeep’s mascots behind a trestle table of folded clothes at a warehouse sale.', src: '/local-tiles/warehouse-sales.webp', srcSmall: '/local-tiles/warehouse-sales.webp' },
+  { key: 'community-sport', label: 'Run clubs & sport', primary: true, alt: 'VibePeep’s mascots playing soccer under the floodlights at the stadium.', ...art('sports') },
+  { key: 'kids-family', label: 'Kids & family', primary: false, alt: 'VibePeep’s mascots at a beachside playground picnic, two small mascots with a kite and a red balloon.', ...art('family') },
+  { key: 'warehouse-sales', label: 'Warehouse sales', primary: false, alt: 'VibePeep’s mascots behind a trestle table of folded clothes at a warehouse sale.', src: '/local-tiles/warehouse-sales.webp', srcSmall: '/local-tiles/warehouse-sales.webp' },
   { key: 'dog-friendly', label: 'Dog-friendly', primary: false, alt: 'VibePeep’s mascots on the beach with a corgi and a pug in front of colourful bathing boxes.', ...art('dog-friendly') },
-  { key: 'local-art', label: 'Local art', primary: false, alt: 'VibePeep’s mascots painting at an easel on the steps of the art gallery.', ...art('arts-culture') },
+  { key: 'local-art', label: 'Art & exhibitions', primary: false, alt: 'VibePeep’s mascots painting at an easel on the steps of the art gallery.', ...art('arts-culture') },
   { key: 'community-events', label: 'Community events', primary: false, alt: 'VibePeep’s mascots sharing a picnic under the fig trees by the rotunda.', ...art('community') },
 ]
 
@@ -40,9 +41,9 @@ export const LOCAL_TILE_LICENCE = 'Owned by VibePeep. Generated scene art, appro
 export const localTileFor = (section: string | null | undefined) => LOCAL_TILES.find((tile) => tile.key === section) ?? null
 
 /**
- * Homepage corner buttons. Workshops has no Local filter of its own.
- * A workshop that is not a garage sale, market, fete, fundraiser, sport or art
- * listing is filed under neighbourhood pop-ups, so that chip is the closest match.
+ * Homepage corner buttons. Each opens the Local board filtered on the
+ * section the button names; the board filter works for any section key,
+ * including sections whose rail tile is still to come (workshops).
  */
 export const CORNER_LOCAL_CATEGORY: Record<string, string> = {
   'garage-sales': 'garage-sales',
@@ -50,7 +51,7 @@ export const CORNER_LOCAL_CATEGORY: Record<string, string> = {
   'school-fundraisers': 'school-fundraisers',
   'community-sport': 'community-sport',
   'farmers-markets': 'farmers-markets',
-  workshops: 'neighbourhood-popups',
+  workshops: 'workshops-classes',
 }
 
 export function localCategoryPath(cornerKey: string): string {

@@ -73,6 +73,35 @@ export function dedupeFeed(items: FeedItem[]): FeedItem[] {
 const DRIVEWAY_SALE = /\b(garage|yard|moving|car[- ]?boot|boot)\s+sales?\b/i
 const SWAP_MEET = /\bswap\s*meets?\b/i
 
+/**
+ * Title-led patterns for the 2026-12 sections. These read the title only, so a
+ * passing mention in a description cannot pull a listing out of the shelf its
+ * title earns. Precedence among the new claims (and against the older rules)
+ * is stated once, at the claim site in sectionForText.
+ */
+const TRIVIA_NIGHT = /\b(trivia|quiz|bingo|board\s?games?|games?\s+night|mahjong)\b/i
+const DOG_NAMED = /\b(dog|puppy|pup)\b/i
+const KIDS_FAMILY = /\b(kids?|children|toddlers?|playgroup|teddy\s+bears?\s+picnic|family\s+(?:fun|day))\b/i
+const WORKSHOP_CLASS = /\b(workshops?|masterclass|classes|class|lessons?)\b/i
+const FAIR_DAY = /\b(fairs?|festivals?)\b/i
+
+/**
+ * Guards against the keywords doing double duty: "fair" as an adjective or
+ * proper noun (Fair Trade, Fair Work, FAIR's Access), a Children's Hospital
+ * fundraiser (a gala for a hospital is not a kids' activity), and "class" /
+ * "lessons" as quality or liturgy (World Class, Lessons and Carols, Class
+ * Act). The guards only veto the WEAK triggers (children, class/lessons,
+ * fair): a strong trigger in the same title (playgroup, workshop, festival)
+ * still claims its section. Apostrophes are matched curly and straight —
+ * production titles carry U+2019.
+ */
+const FAIR_COMPOUND = /\bfair['’ʼ`]s\b|\bfair[\s\-–—]+(?:trade|work|access|energy)\b/i
+const KIDS_EXCLUSION = /\bchildren['’ʼ`]?s[\s-]+(?:hospitals?|medical|research|health)\b/i
+const WORKSHOP_COMPOUND = /\b(?:lessons?[\s-]*(?:and|&|\+)[\s-]*carols|world[\s-]class|first[\s-]class|class[\s-]act|class[\s-]+of[\s-]+['’]?\d{2,4}|business[\s-]class|working[\s-]class)\b/i
+const KIDS_STRONG = /\b(kids?|toddlers?|playgroup|teddy\s+bears?\s+picnic|family\s+(?:fun|day))\b/i
+const WORKSHOP_STRONG = /\b(workshops?|masterclass)\b/i
+const FESTIVAL_DAY = /\bfestivals?\b/i
+
 /** A swap or neighbourhood gathering. A driveway sale, a market, or a swap meet is not one. */
 export function isCommunityGathering(text: string): boolean {
   if (DRIVEWAY_SALE.test(text) || SWAP_MEET.test(text) || /\bmarkets?\b/i.test(text)) return false
@@ -89,9 +118,27 @@ export function sectionForText(title: string, description?: string | null, categ
   if (category === 'WAREHOUSE') return 'warehouse-sales'
   if (category === 'MARKET') return 'farmers-markets'
   if (/\b(garage|car-?boot)\b/i.test(text)) return 'garage-sales'
-  if (/\b(warehouse|clearance)\b/i.test(text)) return 'warehouse-sales'
+  if (/\b(warehouse|clearance)\b/i.test(text) || /\bsample\s+sales?\b/i.test(text)) return 'warehouse-sales'
+  // A school-holiday program is a family activity, not a school fundraiser:
+  // claim it before the bare "school" keyword below files it as a fete.
+  if (/\bschool[- ]holidays?\b/i.test(title)) return 'kids-family'
   if (/\b(school|fete|sausage sizzle)\b/i.test(text)) return 'school-fundraisers'
   if (/\b(markets?|farmers)\b/i.test(title)) return 'farmers-markets'
+  // The 2026-12 sections claim by title, in this order, before the broader
+  // text rules below: a school-run night has already been claimed by the
+  // school rule above, so what reaches here is open. Format beats cause and
+  // host for trivia (a trivia fundraiser, or a sports club's trivia night,
+  // files here, not under Charity or Sport); a dog event named in the title
+  // stays dog-friendly even when it is part of a fair; kids named in the
+  // title beat the workshop they are doing; the activity beats the venue
+  // for workshops (a workshop held at a fair files here, not under Fairs);
+  // and a titled fair files as a fair even when its theme is art. The
+  // compound guards keep adjective/proper-noun uses of the keywords out.
+  if (TRIVIA_NIGHT.test(title)) return 'trivia-games'
+  if (DOG_NAMED.test(title)) return 'dog-friendly'
+  if (KIDS_STRONG.test(title) || (KIDS_FAMILY.test(title) && !KIDS_EXCLUSION.test(title))) return 'kids-family'
+  if (WORKSHOP_STRONG.test(title) || (WORKSHOP_CLASS.test(title) && !WORKSHOP_COMPOUND.test(title))) return 'workshops-classes'
+  if (FESTIVAL_DAY.test(title) || (FAIR_DAY.test(title) && !FAIR_COMPOUND.test(title))) return 'fairs-festivals'
   if (/\b(dog|puppy|pup)\b/i.test(text)) return 'dog-friendly'
   if (/\b(markets?|farmers)\b/i.test(text)) return 'farmers-markets'
   if (/\b(run(?:ning)? club|park ?runs?|athletics|sport|football|netball|cricket|soccer|footy|tennis)\b/i.test(text)) return 'community-sport'
@@ -144,8 +191,12 @@ export function chooseFeedPin(
   section: string,
   stored: { lat?: number | null; lng?: number | null } | null,
   suburb: { lat?: number | null; lng?: number | null } | null,
+  text?: string | null,
 ): { lat: number; lng: number } | null {
   if (section === 'school-fundraisers') return usablePin(suburb)
+  // A kids-family listing sited at a named school (e.g. a school-holiday
+  // program) keeps the school treatment: suburb centroid, never a precise pin.
+  if (section === 'kids-family' && /\bschool\b/i.test(text ?? '')) return usablePin(suburb)
   return usablePin(stored) ?? usablePin(suburb)
 }
 

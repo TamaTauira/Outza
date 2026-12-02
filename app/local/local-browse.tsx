@@ -79,6 +79,10 @@ const ACCENT: Record<string, string> = {
   'charity-events': '#be185d',
   'dog-friendly': '#b45309',
   'local-art': '#7c3aed',
+  'workshops-classes': '#0891b2',
+  'fairs-festivals': '#dc2626',
+  'trivia-games': '#4f46e5',
+  'kids-family': '#059669',
 }
 
 const rowKey = (ev: LocalItem) => `${ev.kind ?? 'row'}:${ev.id}:${ev.date}`
@@ -235,7 +239,7 @@ export function LocalBrowse({
           <h2 id="local-categories" className="font-display text-h2">What’s your kind of local?</h2>
         </div>
         <div className="relative mt-4">
-          <div className="flex snap-x snap-mandatory gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:none] min-[1100px]:grid min-[1100px]:snap-none min-[1100px]:grid-cols-10 min-[1100px]:overflow-visible [&::-webkit-scrollbar]:hidden">
+          <div className="flex snap-x snap-mandatory gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:none] min-[1100px]:grid min-[1100px]:snap-none min-[1100px]:grid-cols-6 min-[1100px]:overflow-visible [&::-webkit-scrollbar]:hidden">
             {LOCAL_TILES.map((tile) => (
               <CategoryButton key={tile.key} tile={tile} on={category === tile.key} onPick={() => pick(tile.key)} />
             ))}

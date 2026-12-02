@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { redactCommunityPublic } from './community-shared'
+import { COMMUNITY_SECTIONS, redactCommunityPublic } from './community-shared'
 
 /**
  * The public /api/local feed passes community venue fields through to the
@@ -62,4 +62,16 @@ test('redactCommunityPublic keeps the address only for a PRECISE non-school list
 test('redactCommunityPublic leaves non-community events untouched', () => {
   const ev = { communityKey: null, venueName: 'The Enmore Theatre', venueAddress: '118-132 Enmore Road, Enmore NSW 2042', suburb: 'Enmore' }
   assert.equal(redactCommunityPublic(ev), ev)
+})
+
+test('the section list carries the 2026-12 renames and new sections, keys stable', () => {
+  const byKey = new Map(COMMUNITY_SECTIONS.map((section) => [section.key, section.label]))
+  assert.equal(byKey.get('community-sport'), 'Run clubs & sport')
+  assert.equal(byKey.get('warehouse-sales'), 'Warehouse sales')
+  assert.equal(byKey.get('local-art'), 'Art & exhibitions')
+  assert.equal(byKey.get('workshops-classes'), 'Workshops & classes')
+  assert.equal(byKey.get('fairs-festivals'), 'Fairs & festivals')
+  assert.equal(byKey.get('trivia-games'), 'Trivia & games nights')
+  assert.equal(byKey.get('kids-family'), 'Kids & family')
+  assert.equal(COMMUNITY_SECTIONS.length, 14)
 })

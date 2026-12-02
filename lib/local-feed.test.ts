@@ -47,6 +47,71 @@ test('local categories land in one neighbourhood section', () => {
   assert.equal(sectionForLocal({ category: 'GARAGE', title: 'Swap in the City drop-in' }), 'community-events')
 })
 
+test('the 2026-12 sections claim by title, with stated precedence', () => {
+  const s = (title: string, description?: string) => sectionForLocal({ category: 'COMMUNITY', title, description })
+  // The new sections claim their clusters by title.
+  assert.equal(s('Trivia Night'), 'trivia-games')
+  assert.equal(s('Thursday Night Trivia with Music Bingo'), 'trivia-games')
+  assert.equal(s('Meet, Play, Connect - Board Games Night'), 'trivia-games')
+  assert.equal(s('Community Playgroup'), 'kids-family')
+  assert.equal(s('Teddy Bears Picnic in the Park'), 'kids-family')
+  assert.equal(s('Family Fun Day'), 'kids-family')
+  assert.equal(s('Community ESL Class'), 'workshops-classes')
+  assert.equal(s('Pottery Workshop for Beginners'), 'workshops-classes')
+  assert.equal(s('George Street Record Fair'), 'fairs-festivals')
+  assert.equal(s('Twilight Food Fair'), 'fairs-festivals')
+  // Precedence: format beats cause for trivia (a trivia fundraiser is trivia).
+  assert.equal(s("Children's Hospital Foundation Trivia Night"), 'trivia-games')
+  // Precedence: a dog event named in the title stays dog-friendly at a fair.
+  assert.equal(s('Santa Paws Dog Parade at the Christmas Fair'), 'dog-friendly')
+  // Precedence: kids named in the title beat the workshop they are doing.
+  assert.equal(s('Kids Pottery Workshop'), 'kids-family')
+  // Precedence: the activity beats the venue for workshops.
+  assert.equal(s('Santa Sack Workshop at the Food Fair'), 'workshops-classes')
+  // Precedence: the school rule still claims school-run events first.
+  assert.equal(s('Riverside Primary School Fete and Fair'), 'school-fundraisers')
+  // A school-holiday program is a family activity, not a school fundraiser.
+  assert.equal(s('School Holiday Program: Circus Skills'), 'kids-family')
+  // A passing mention in a description does not claim a new section.
+  assert.equal(s('Community Christmas Concert', 'Bring the kids for a workshop after the show.'), 'community-events')
+  // A title market still beats a fair: a market stays a market.
+  assert.equal(s('Macleod Fair and Market'), 'farmers-markets')
+  // A sample sale joins warehouse sales.
+  assert.equal(s('Designer Sample Sale This Weekend'), 'warehouse-sales')
+  // Precedence pinned for sport and art: the format beats the host club, and
+  // a titled fair files as a fair even when its theme is art.
+  assert.equal(s('Run Club Quiz Night'), 'trivia-games')
+  assert.equal(s('South West Metro Pirates Trivia Night'), 'trivia-games')
+  assert.equal(s('Mellow Art & Stationery Fair'), 'fairs-festivals')
+  // A games day is not a games night.
+  assert.equal(s('Community Games Day'), 'community-events')
+  // Compound guards: the keywords doing double duty do not claim a section.
+  // The FAIR title is the exact production string, curly apostrophe (U+2019)
+  // and all — an ASCII respelling once let this guard pass its own test
+  // while the real listing still misfiled.
+  assert.equal(s('Fair Trade Coffee Morning'), 'community-events')
+  assert.equal(s('Fair-Trade Coffee Morning'), 'community-events')
+  assert.equal(s('FAIR’s ACCESS/IN @Mojos 2026'), 'community-events')
+  assert.equal(s('Fair energy transitions in practice'), 'community-events')
+  assert.equal(s("Children's Hospital Foundation Gala"), 'community-events')
+  assert.equal(s('Children’s Hospital Gala'), 'community-events')
+  assert.equal(s('Nine Lessons and Carols'), 'community-events')
+  assert.equal(s('Nine Lessons & Carols Singalong'), 'community-events')
+  assert.equal(s('World Class Brass Band'), 'community-events')
+  assert.equal(s('World-Class Brass Band Concert'), 'community-events')
+  assert.equal(s('A Class Act Theatre Show'), 'community-events')
+  assert.equal(s('Class-Act Theatre Show'), 'community-events')
+  assert.equal(s('Class of 2026 Reunion'), 'community-events')
+  assert.equal(s('Class of ’26 Reunion'), 'community-events')
+  assert.equal(s('Nine Lessons + Carols Service'), 'community-events')
+  assert.equal(s('Sydney Children’s Hospitals Foundation Gala'), 'community-events')
+  assert.equal(s('Fair–Trade Coffee Morning'), 'community-events')
+  // The guards are narrow: strong triggers in the same title still claim.
+  assert.equal(s("Children's Theatre Workshop"), 'kids-family')
+  assert.equal(s("Children's Medical Centre Playgroup"), 'kids-family')
+  assert.equal(s('World Class Pottery Workshop'), 'workshops-classes')
+})
+
 test('a stored pop-up tag gives way when the title is a market or a nature group', () => {
   assert.equal(refineStoredSection('neighbourhood-popups', 'Carriageworks Farmers Market', 'Produce every Saturday'), 'farmers-markets')
   assert.equal(refineStoredSection('neighbourhood-popups', 'Community Birding Group', 'A walk looking for birds'), 'community-events')
@@ -56,6 +121,12 @@ test('a stored pop-up tag gives way when the title is a market or a nature group
   assert.equal(refineStoredSection('dog-friendly', 'Sunday pup picnic', ''), 'dog-friendly')
   assert.equal(refineStoredSection('garage-sales', 'Christmas Cookie Swap - Sydney', 'Bring a dozen biscuits'), 'community-events')
   assert.equal(refineStoredSection('garage-sales', 'Saturday garage sale', ''), 'garage-sales')
+  // The 2026-12 sections refine like the older ones: a catch-all guess
+  // upgrades to a titled new section; a deliberate tag stays.
+  assert.equal(refineStoredSection('community-events', 'Trivia Night', ''), 'trivia-games')
+  assert.equal(refineStoredSection('neighbourhood-popups', 'Kids Pottery Workshop', ''), 'kids-family')
+  assert.equal(refineStoredSection('trivia-games', 'Trivia Night', ''), 'trivia-games')
+  assert.equal(refineStoredSection('charity-events', 'Trivia Night', ''), 'charity-events')
 })
 
 test('card blurbs use the listing text and stay short', () => {
@@ -77,6 +148,9 @@ test('school listings stay on the suburb pin', () => {
   const street = { lat: -33.87, lng: 151.21 }
   const suburb = { lat: -33.89, lng: 151.18 }
   assert.deepEqual(chooseFeedPin('school-fundraisers', street, suburb), suburb)
+  // A kids-family listing sited at a named school keeps the suburb pin too.
+  assert.deepEqual(chooseFeedPin('kids-family', street, suburb, 'School Holiday Workshop at Riverside Primary'), suburb)
+  assert.deepEqual(chooseFeedPin('kids-family', street, suburb, 'Teddy Bears Picnic in the Park'), street)
   assert.deepEqual(chooseFeedPin('garage-sales', street, suburb), street)
   assert.deepEqual(chooseFeedPin('garage-sales', { lat: 0, lng: 0 }, suburb), suburb)
   assert.equal(chooseFeedPin('dog-friendly', null, { lat: null, lng: null }), null)

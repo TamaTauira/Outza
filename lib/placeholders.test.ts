@@ -38,6 +38,10 @@ test('category names map onto the ten holding-image folders, and unknown categor
     'school-fundraisers': 'family',
     'community-sport': 'sports',
     'local-art': 'arts-culture',
+    'workshops-classes': 'education',
+    'fairs-festivals': 'community',
+    'trivia-games': 'nightlife',
+    'kids-family': 'family',
   }
   for (const [key, slug] of Object.entries(local)) assert.equal(placeholderSlug(key), slug, key)
   // Unrecognised and empty categories get the neutral generic scene, never
