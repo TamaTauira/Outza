@@ -262,6 +262,13 @@ function collapseOccurrences<T extends CrowdCard>(rows: T[], day: string, nowMin
     const chosenStart = minutesOf(raw.time)
     const participants = group.filter((row) => {
       if (dateKeyOf(row.date) !== dateKeyOf(raw.date)) return false
+      // A copy that is already over (occurrenceOver also covers the
+      // cancelled / postponed / sold-out / duplicate rows) is not a
+      // live statement about this showing's price: a finished 6:30pm
+      // copy at $99 must not blank the still-running 7:00pm showing's
+      // $40, the way the board's past filter keeps finished copies out
+      // of its collapse.
+      if (occurrenceOver(row, day, nowMinutes)) return false
       const start = minutesOf(row.time)
       if (chosenStart != null && start != null && Math.abs(start - chosenStart) > 45) return false
       return true
