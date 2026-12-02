@@ -28,6 +28,22 @@ const NO_HINTS: Hints = EMPTY_HINTS
 interface AiResult { id: string; title: string; date: string; time: string | null; venueName: string; suburb: string | null; city: string; category: string; isFree: boolean; price: string | null }
 interface AiResponse { filters: AiSearchFilters; ai: boolean; relaxed: boolean; total: number; results: AiResult[]; uncoveredPlace?: string; pastIntent?: boolean; noSignal?: boolean; degraded?: boolean; needsLocation?: boolean }
 
+/**
+ * Ask must always answer (R-17): a hung request used to leave the sheet
+ * silent indefinitely. Thirty seconds is the outer bound — the server's
+ * own parse and query timeouts sit well inside it — after which the
+ * caller's catch lands on the visible "having a moment" error instead.
+ */
+async function fetchWithTimeout(url: string, init?: RequestInit, ms = 30000): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ms)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const PLAN_SUGGESTIONS = ['Saturday date night', 'Family Sunday', 'Free afternoon', 'Family day out']
 const SEARCH_SUGGESTIONS = ['Live music', 'Comedy under $40', 'LGBTIQ+ this week']
 
@@ -71,6 +87,11 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
   const hintCount = [hints.when, hints.budget, hints.category, hints.area.trim()].filter(Boolean).length
   const working = planBusy || busy
   const planReady = !!plan?.stops.some((stop) => stop.kind === 'event')
+  // Suggestions are for before you ask (R-17/R-38): once an ask is in
+  // flight or answered, the chip groups step aside so the sheet collapses
+  // to the parsed-intent line with the results immediately under it.
+  // Start-fresh clears the answer state and brings them back.
+  const showChips = chips && !data && !plan && !busy && !planBusy
 
   const loadPlan = async (pick: PlanPick): Promise<'ready' | 'empty' | 'error' | 'stale'> => {
     const id = ++planReq.current
@@ -80,7 +101,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
     setError('')
     try {
       const params = new URLSearchParams({ slug: pick.slug, city: city || 'Sydney' })
-      const res = await fetch(`/api/outings?${params}`)
+      const res = await fetchWithTimeout(`/api/outings?${params}`)
       const body = await res.json().catch(() => ({}))
       if (id !== planReq.current) return 'stale'
       const view = body?.plan as PlanView | undefined
@@ -134,7 +155,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
     const id = ++reqId.current
     setQ(text); setBusy(true); setError('')
     try {
-      const res = await fetch('/api/ai-search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: text.length >= 2 ? text : '', city, hints: h, ...(extra?.maxPrice ? { maxPrice: extra.maxPrice } : {}), ...(extra?.subTag ? { subTag: extra.subTag } : {}), ...(coords ?? {}) }) })
+      const res = await fetchWithTimeout('/api/ai-search', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ q: text.length >= 2 ? text : '', city, hints: h, ...(extra?.maxPrice ? { maxPrice: extra.maxPrice } : {}), ...(extra?.subTag ? { subTag: extra.subTag } : {}), ...(coords ?? {}) }) })
       if (id !== reqId.current) return
       const d = await res.json().catch(() => ({}))
       if (!res.ok) { setError(d?.error ?? 'Can’t search just now. Give it another go in a tick.'); setData(null); return }
@@ -272,7 +293,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
     setPlanBusy(true)
     setPlanError('')
     try {
-      const res = await fetch('/api/outings', {
+      const res = await fetchWithTimeout('/api/outings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ slug: plan.slug, city: plan.city || city, action, eventIds, replaceId }),
@@ -342,7 +363,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
 
   return (
     <div className="flex-1 min-w-0">
-      <div ref={rootRef} className={cn('overflow-hidden rounded-hero shadow-vp-md ring-2 ring-primary/50 focus-within:ring-primary', surface === 'theme' ? 'bg-card text-foreground' : 'bg-white text-[var(--vp-on-light)]')}>
+      <div ref={rootRef} className={cn('overflow-hidden rounded-hero shadow-vp-md', surface === 'theme' ? 'bg-card text-foreground ring-1 ring-border focus-within:ring-2 focus-within:ring-primary/50' : 'bg-white text-[var(--vp-on-light)] ring-2 ring-primary/50 focus-within:ring-primary')}>
         <p id={`${inputId}-help`} className="sr-only">Tell us your vibe, or open filters for time, budget, suburb and suggestions.</p>
         <SearchBar
           ref={inputRef}
@@ -392,7 +413,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
           )}
         />
 
-        {chips && (
+        {showChips && (
           <div className="grid gap-4 px-3 pb-3 pt-3">
             <ChipGroup onLight={surface === 'light'} label="Plan my..." icon={<CalendarRange className="h-3.5 w-3.5" aria-hidden />}>
               {PLAN_SUGGESTIONS.map((s) => (

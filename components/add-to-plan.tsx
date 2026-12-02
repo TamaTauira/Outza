@@ -171,7 +171,7 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
             </button>
           ))}
           <form onSubmit={create} className="flex flex-col sm:flex-row gap-2">
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required placeholder="New plan name" className="flex-1 min-w-0 h-10 rounded-md border border-border bg-background px-3 text-sm" />
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="New plan name (optional)" aria-label="New plan name (optional)" className="flex-1 min-w-0 h-10 rounded-md border border-border bg-background px-3 text-sm" />
             <button disabled={busy} className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-60 inline-flex items-center justify-center gap-2">
               {busy && <Loader2 className="w-4 h-4 animate-spin" />}Start Plan
             </button>

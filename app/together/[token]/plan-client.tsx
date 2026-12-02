@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Car, Check, Copy, Loader2, MapPin, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { eventPath } from '@/lib/seo'
+import { formatDate } from '@/lib/format'
 import { boardClockLine } from '@/lib/listing-window'
 import { togetherLeg } from '@/lib/together'
 import { StopForm, emptyStop, type StopFormValues } from '@/app/itinerary/stop-form'
@@ -48,6 +49,7 @@ export function PlanClient({ token }: { token: string }) {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [missing, setMissing] = useState(false)
   const [name, setName] = useState('')
+  const [planName, setPlanName] = useState('')
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<{ id: string; title: string; venueName: string; date: string }[]>([])
   const [busy, setBusy] = useState(false)
@@ -60,6 +62,7 @@ export function PlanClient({ token }: { token: string }) {
       if (!r.ok) { setMissing(true); return }
       const data = await r.json()
       setPlan(data.plan)
+      if (data.plan?.name) setPlanName(data.plan.name)
       if (data.plan?.me && data.plan.me !== 'Guest') setName(data.plan.me)
     }).catch(() => setMissing(true))
   }, [token])
@@ -137,6 +140,22 @@ export function PlanClient({ token }: { token: string }) {
     toast.success('Plan deleted.')
     router.push('/together')
   }
+  const rename = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/together/${token}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: planName }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error ?? 'Could not save the name')
+      toast.success('Plan name saved')
+      load()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save the name')
+    } finally { setBusy(false) }
+  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href)
@@ -161,7 +180,16 @@ export function PlanClient({ token }: { token: string }) {
     <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
       <Link href="/together" className="text-sm text-muted-foreground hover:text-foreground">All plans</Link>
       <h1 className="font-display text-h1 mt-2">{plan.name}</h1>
-      <p className="mt-2 text-muted-foreground">{[plan.city, plan.planDate].filter(Boolean).join(' · ') || 'City and date are optional.'} One vote each. Private stops stay on this plan. They are not listed on the board.</p>
+      <p className="mt-2 text-muted-foreground">{[plan.city, plan.planDate ? formatDate(plan.planDate, 'detail') : null].filter(Boolean).join(' · ') || 'City and date are optional.'} One vote each. Private stops stay on this plan. They are not listed on the board.</p>
+      {plan.isCreator && (
+        <form onSubmit={rename} className="mt-4 flex flex-wrap items-end gap-2">
+          <label className="block text-sm font-semibold" htmlFor="plan-name-share">
+            Plan name
+            <input id="plan-name-share" value={planName} onChange={(e) => setPlanName(e.target.value)} maxLength={80} className="mt-1 block h-11 w-full rounded-md border border-border bg-background px-3 text-sm font-normal sm:w-72" />
+          </label>
+          <button type="submit" disabled={busy || !planName.trim() || planName.trim() === plan.name} className="inline-flex h-11 items-center rounded-md border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60">Save name</button>
+        </form>
+      )}
       <div className="mt-4 flex flex-wrap gap-2">
         <button type="button" onClick={copy} className="inline-flex h-11 items-center gap-2 rounded-md border border-border px-4 text-sm font-semibold hover:bg-muted">
           <Copy className="w-4 h-4" />Copy Invite Link

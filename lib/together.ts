@@ -17,6 +17,17 @@ export function cleanPlanName(name: unknown): string | null {
   return trimmed.length ? trimmed : null
 }
 
+/**
+ * A plan started from an event is pre-built, not form-filled (R-37): the
+ * name is only asked at share time, so creation falls back to the first
+ * event's own title — the plan is, literally, the plan for that event —
+ * and to a plain crew label when there is no event yet. The creator can
+ * rename it any time from the plan page's share row.
+ */
+export function defaultPlanName(eventTitle?: string | null): string {
+  return cleanPlanName(eventTitle) ?? 'Crew plan'
+}
+
 export function cleanDisplayName(name: unknown, fallback = 'Guest'): string {
   if (typeof name !== 'string') return fallback
   const trimmed = name.trim().replace(/\s+/g, ' ').slice(0, 40)
