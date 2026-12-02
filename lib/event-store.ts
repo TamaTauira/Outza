@@ -78,6 +78,10 @@ export interface RawEvent {
   organiserUrl?: string | null
   /** Stable id from the source. Different ids from the same source are different sessions. */
   externalId?: string | null
+  /** This save is one session of a multi-session listing (a split multi-day
+   * run). Sibling sessions sharing the externalId are separate rows, not a
+   * reschedule of the first session's row. */
+  multiSession?: boolean
   /** The source states the event is attended online. Null/absent: no evidence either way. */
   isOnline?: boolean | null
 }
@@ -226,7 +230,7 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
   } as const
   const externalId = ev.externalId?.trim() || null
   const identityUrl = storedLinks.sourceUrl || storedLinks.ticketUrl
-  const hit = await findEventIdBySourceKey({ source: ev.source, externalId, url: identityUrl, date: ev.date, time })
+  const hit = await findEventIdBySourceKey({ source: ev.source, externalId, url: identityUrl, date: ev.date, time, multiSession: ev.multiSession })
   let linkedId = hit?.eventId ?? null
   let existing = linkedId
     ? await prisma.event.findUnique({ where: { id: linkedId }, select: eventSelect })
@@ -316,7 +320,14 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
     ...storedLinks,
   }
   if (existing) {
-    if (existing.source === 'community' || existing.communityKey) return false
+    if (existing.source === 'community' || existing.communityKey) {
+      // Community listings are curated in the Local system, so a source
+      // refresh never overwrites one — but the refusal is logged, with the
+      // row and the incoming source named. A silent refusal made a stuck
+      // row indistinguishable from a listing the feed had stopped sending.
+      console.warn(`[event-store] save refused: event ${existing.id} is community-owned (source ${existing.source}, communityKey ${existing.communityKey ?? 'none'}); incoming ${ev.source} save not applied`)
+      return false
+    }
     const sources = existing.sources.includes(ev.source) ? existing.sources : [...existing.sources, ev.source]
     const incomingFields = {
       title,
@@ -540,7 +551,13 @@ async function mergeInto(
       organiserEditedAt: true, communityKey: true, lastVerifiedAt: true,
     },
   })
-  if (!cur || cur.organiserEditedAt || cur.communityKey) return
+  if (!cur || cur.organiserEditedAt) return
+  if (cur.communityKey) {
+    // Same rule as the saveEvent guard: community-owned rows are never
+    // filled from another source, and the skip is logged, not silent.
+    console.warn(`[event-store] merge skipped: event ${id} is community-owned; incoming ${source} fill not applied`)
+    return
+  }
   const plan = planLinkedFill({ ...cur, sources }, [{
     relation: 'linked',
     source,

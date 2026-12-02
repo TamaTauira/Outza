@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CITIES } from './cities'
 import { readPrice } from './price'
-import { eventbriteExternalId, eventbriteSessionSpans, filedCity, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
+import { eventbriteExternalId, eventbriteSessionSpans, eventbriteSpanMaySplit, filedCity, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
 
 test('a flattened multi-day run splits into the per-day sessions its description states', () => {
   const e = {
@@ -40,6 +40,54 @@ test('a multi-day run without a per-day schedule in its text keeps its one struc
   ])
   const single = { start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00', full_description: 'One night only. Friday 4 Dec: 8am–5pm is next week’s show.', summary: '' }
   assert.equal(eventbriteSessionSpans(single).length, 1)
+})
+
+test('the live /d/ feed shape (full_description null) can only ever yield the flattened span', () => {
+  // The /d/ search payload carries a full_description key whose value is
+  // null for real events (verified against the live feed on 2026-12-03:
+  // 20 of 20 results null). With only the summary to read, the split cannot
+  // engage at ingest — which is why storeResults fetches the event page for
+  // would-be multi-day runs and retries with its text.
+  const feedShape = {
+    start_date: '2026-12-03',
+    start_time: '08:00:00',
+    end_date: '2026-12-05',
+    end_time: '17:00:00',
+    full_description: null,
+    summary: 'Big brands, low prices! Shop amazing deals across cosmetics, skincare, haircare, fragrance and body care at our warehouse sale.',
+  }
+  assert.deepEqual(eventbriteSessionSpans(feedShape), [
+    { date: '2026-12-03', time: '08:00:00', endDate: '2026-12-05', endTime: '17:00:00' },
+  ])
+  // The same result enriched with the event page's description text (the
+  // shape eventbriteDescriptionFromHtml returns for this very event) splits.
+  const pageText = [
+    'Beauty Warehouse Sale is here!',
+    'Shop big beauty brands for low prices across cosmetics, skincare, haircare, fragrance and body care.',
+    '📍 25 Hiles St, Alexandria NSW 2015',
+    '📅 Thursday 3 Dec: 2pm–5pm',
+    '📅 Friday 4 Dec: 8am–5pm',
+    '📅 Saturday 5 Dec: 8am–5pm',
+    'Card only.',
+  ].join('\n')
+  assert.deepEqual(eventbriteSessionSpans({ ...feedShape, full_description: pageText }), [
+    { date: '2026-12-03', time: '14:00', endDate: null, endTime: '17:00' },
+    { date: '2026-12-04', time: '08:00', endDate: null, endTime: '17:00' },
+    { date: '2026-12-05', time: '08:00', endDate: null, endTime: '17:00' },
+  ])
+})
+
+test('only a would-be multi-day run earns an event-page fetch, never an overnight session', () => {
+  // The warehouse span: three calendar days of daytime hours.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-05', end_time: '17:00:00' }), true)
+  // A two-day daytime run still may state per-day times.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-04', end_time: '17:00:00' }), true)
+  // A club night crossing one midnight is a single session, not a run.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-04', start_time: '20:00:00', end_date: '2026-12-05', end_time: '05:00:00' }), false)
+  // Same-day and missing spans never split.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00' }), false)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', end_date: null }), false)
+  assert.equal(eventbriteSpanMaySplit(null), false)
 })
 
 test('eventbrite events carry their source id as externalId', () => {

@@ -24,7 +24,7 @@ import {
 } from '@/lib/eventbrite-refresh'
 import { INGEST_CITIES, type CityDef } from '@/lib/cities'
 import { firstListingUrl, joinOriginPath, usableUrl } from '@/lib/listing-link'
-import { preferDescription } from '@/lib/description-text'
+import { eventbriteDescriptionFromHtml, preferDescription } from '@/lib/description-text'
 import { moneyNumber, priceFromAmounts, readPrice } from '@/lib/price'
 import { distanceKm } from '@/lib/travel'
 import { addressInTasmania, coordsInTasmania } from '@/lib/tas-retag'
@@ -95,6 +95,21 @@ export function eventbriteSessionSpans(e: any): EventbriteSpan[] {
   })
   if (!sessions) return [single]
   return sessions.map((session) => ({ date: session.date, time: session.start, endDate: null, endTime: session.end }))
+}
+
+/**
+ * Whether a structured span could be a multi-day run with a per-day
+ * schedule, as opposed to a single overnight session. A span crossing one
+ * midnight to an earlier end clock (20:00 → 05:00) is one club night, not a
+ * run of days: no per-day schedule exists for it, so it is excluded here
+ * and the event page is never fetched for one.
+ */
+export function eventbriteSpanMaySplit(e: any): boolean {
+  if (typeof e?.start_date !== 'string' || typeof e?.end_date !== 'string' || e.end_date <= e.start_date) return false
+  const start = clockPart(e?.start_time)
+  const end = clockPart(e?.end_time)
+  if (start && end && e.end_date === addDays(e.start_date, 1) && end < start) return false
+  return true
 }
 
 /**
@@ -248,9 +263,30 @@ async function storeResults(city: CityDef, results: any[], forceFree: boolean): 
         ?? (e?.id ? usableUrl(`https://www.eventbrite.com.au/e/${e.id}`) : null)
       const organiser = firstListingUrl(e?.primary_organizer ?? e?.organizer, ['website_url', 'url', 'website'])
       const price = priceFromAvailability(e?.ticket_availability) ?? prices.get(String(e?.id)) ?? null
+      let description = preferDescription(e?.full_description, e?.summary)
+      let spans = eventbriteSessionSpans(e)
+      if (spans.length === 1 && eventbriteSpanMaySplit(e)) {
+        // The /d/ card carries a full_description key, but its value is
+        // null for real events (verified against the live feed on
+        // 2026-12-03: 20 of 20 results null), so the split above only ever
+        // read the summary — and summaries state no per-day schedule. The
+        // full text lives on the event page. Fetch it for would-be
+        // multi-day runs only and retry the split with it; the longer text
+        // is also the better description to store.
+        const html = page ? await fetchHtml(page) : null
+        if (html) {
+          const full = eventbriteDescriptionFromHtml(html)
+          if (full) {
+            description = preferDescription(full, description)
+            const retry = eventbriteSessionSpans({ ...e, full_description: full })
+            if (retry.length > 1) spans = retry
+          }
+        }
+        await sleep(EB_DELAY_MS)
+      }
       const base = {
         title: e?.name,
-        description: preferDescription(e?.full_description, e?.summary),
+        description,
         venueName: v?.name ?? 'TBA',
         venueAddress: v?.address?.localized_address_display ?? null,
         genres,
@@ -269,8 +305,10 @@ async function storeResults(city: CityDef, results: any[], forceFree: boolean): 
         city: place,
       }
       let ok = false
-      for (const span of eventbriteSessionSpans(e)) {
-        if (await saveEvent({ ...base, date: span.date, time: span.time, endDate: span.endDate, endTime: span.endTime })) ok = true
+      for (const span of spans) {
+        // Sessions of one listing are siblings, never reschedules of the
+        // first session's row (see resolveSourceKeyHit).
+        if (await saveEvent({ ...base, date: span.date, time: span.time, endDate: span.endDate, endTime: span.endTime, multiSession: spans.length > 1 })) ok = true
       }
       if (ok) saved++
     } catch (err: any) {
