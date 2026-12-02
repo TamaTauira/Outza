@@ -7,6 +7,7 @@ import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { ChevronDown, ShieldCheck, Trash2 } from 'lucide-react'
 import { Navbar } from '@/components/navbar'
+import { DigestCapture } from '@/components/digest-capture'
 import { LocalBrowse, localItemVenue, type LocalItem } from './local-browse'
 import { useSaved } from '@/lib/saved'
 import { CITY_NAMES, DEFAULT_CITY, cityDef } from '@/lib/cities'
@@ -302,6 +303,7 @@ export function LocalClient() {
             nowMinutes={now?.minutes ?? 0}
             updatedAt={loadedStamp && loadedStamp.key === requestKey ? loadedStamp.at : null}
           />
+          <DigestCapture city={city} className="mt-10" />
           <section id="local-how" className="mt-10 scroll-mt-24 rounded-3xl border border-border bg-card">
             <button type="button" aria-expanded={howOpen} onClick={() => setHowOpen((open) => !open)} className="flex w-full items-center gap-3 px-5 py-4 text-left">
               <span className="font-display text-xl font-bold">How it works</span>

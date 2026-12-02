@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Page } from '@/components/layout/page'
 import { PageShell } from '@/components/page-shell'
+import { DigestCapture } from '@/components/digest-capture'
 import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { Button } from '@/components/ui/button'
 import { pageMeta } from '@/lib/page-meta'
@@ -23,6 +24,7 @@ export default function NotFound() {
           <h1 className="mt-4 font-display text-h1">I peeked everywhere.</h1>
           <p className="mt-2 text-base text-muted-foreground">This page isn&apos;t on. Not tonight, not in any city.</p>
           <Button asChild className="mt-6"><Link href="/">Back to what&apos;s on</Link></Button>
+          <DigestCapture className="mt-8 w-full max-w-md" />
         </div>
         <nav aria-label="Popular pages" className="mt-10 hidden w-full lg:mt-0 lg:block">
           <p className="vp-eyebrow text-muted-foreground">Keep looking</p>

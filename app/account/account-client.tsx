@@ -168,17 +168,17 @@ export function AccountClient() {
       {!promoter && <FollowsCard />}
 
       {!promoter && <section id="inbox" className={card}>
-        <AccountCardHeader title="Email" lede="One place for the daily note, the day-before nudge, and a preview. Nothing is sent until you tick a box." />
+        <AccountCardHeader title="Email" lede="Your digest and reminder switches, in plain language. Joining starts the digest, and saving your first event switches the day-before nudge on — turn either off here, any time. Nothing here is locked on." />
         <label className="flex items-start gap-3 text-sm cursor-pointer">
           <input type="checkbox" checked={me.emailOptIn} onChange={(e) => save({ emailOptIn: e.target.checked })} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />
-          <span>Send me a note ({(me.emailFrequency || 'weekly').toLowerCase()}). I’ll round up upcoming keepers and new events at venues you follow.</span>
+          <span>Send me the digest ({(me.emailFrequency || 'weekly').toLowerCase()}). The weekend’s best in your cities, plus upcoming keepers and new events at venues you follow. Weekly lands on Thursdays.</span>
         </label>
         <div className="mt-3 flex flex-wrap gap-2">
           {['daily', 'weekly', 'monthly'].map((f) => <Chip key={f} type="button" disabled={!me.emailOptIn} pressed={me.emailFrequency?.toLowerCase() === f} onClick={() => save({ emailFrequency: f })} className="disabled:opacity-40">{f[0].toUpperCase() + f.slice(1)}</Chip>)}
         </div>
         <label className="mt-4 flex items-start gap-3 text-sm cursor-pointer">
           <input type="checkbox" checked={!!me.reminderOptIn} onChange={(e) => save({ reminderOptIn: e.target.checked })} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />
-          <span>Nudge me the day before a saved event. Off until you tick it, and only when the note is switched on.</span>
+          <span>Nudge me the day before a saved event. This switches on when you save your first event; turn it off here any time.</span>
         </label>
         <label className="mt-4 flex items-start gap-3 text-sm cursor-pointer">
           <input type="checkbox" checked={me.emailActivityPersonalisation !== false} onChange={(e) => save({ emailActivityPersonalisation: e.target.checked })} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { LogoHomeLink } from '@/components/logo'
+import { DigestCapture } from '@/components/digest-capture'
 import { SuggestionLink } from '@/components/suggestion-button'
 import { SocialIcon } from '@/components/site-social-icons'
 import { ACKNOWLEDGEMENT_OF_COUNTRY } from '@/lib/cities'
@@ -52,6 +53,7 @@ export function SiteFooter() {
   return (
     <footer className="vp-site-footer mt-10 border-t border-border">
       <div className="vp-wrap px-4 py-10 sm:px-6 lg:py-14">
+        <DigestCapture className="mb-10" />
         <div className="vp-foot-grid">
           <div className="vp-foot-brand">
             <LogoHomeLink size="sm" />

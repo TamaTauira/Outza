@@ -204,6 +204,10 @@ export async function sendDueReminders() {
   let skipped = 0
   let failed = 0
   for (const user of users) {
+    // QA addresses are never emailed (house rule) — the same guard
+    // sendWatchDigest applies, held here too so no opt-in path can
+    // route mail to a test account.
+    if (isQaAccountEmail(user.email)) { skipped++; continue }
     const saved = await savedUpcoming(user.id)
     const due = saved.filter((ev) => inReminderWindow(ev.date.toISOString().slice(0, 10), ev.time, ev.city))
     if (!due.length) { skipped++; continue }

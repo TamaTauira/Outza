@@ -3,8 +3,7 @@ import { emailSendingEnabled, redactEmails } from '@/lib/email'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { sendNewsletter } from '@/lib/newsletter'
 import { liveSubscriberWhere } from '@/lib/qa-account'
-
-const INTERVAL_MS: Record<string, number> = { daily: 22 * 3600e3, weekly: 6.5 * 86400e3, monthly: 29 * 86400e3 }
+import { digestDue } from '@/lib/digest-schedule'
 
 /**
  * Sends the subscriber their newsletter. `test` sends a copy to themselves without moving their schedule
@@ -15,8 +14,10 @@ export async function sendDigest(userId: string, opts: { test?: boolean } = {}) 
 }
 
 /**
- * Sends newsletters to every opted-in user whose frequency interval has elapsed.
- * Due-ness is elapsed time from lastDigestAt (daily / weekly / monthly), not a local clock.
+ * Sends newsletters to every opted-in user whose digest is due.
+ * Due-ness lives in lib/digest-schedule: the weekly digest is due on a
+ * Sydney Thursday once its interval has elapsed (it is sold as the
+ * Thursday digest); daily / monthly run on elapsed time from lastDigestAt.
  * Hobby cron runs once a day, so this is the schedule that fits the plan.
  */
 export async function runDueDigests() {
@@ -25,15 +26,14 @@ export async function runDueDigests() {
     await recordMailDelivery({ kind: 'newsletter-run', status: 'disabled', error: 'Email sending is turned off' })
     return { checked: 0, sent: 0, skipped: 0, blocked: 0, failed: 0, disabled: true }
   }
-  const now = Date.now()
+  const now = new Date()
   const users = await prisma.user.findMany({
     where: liveSubscriberWhere(),
     select: { id: true, emailFrequency: true, lastDigestAt: true },
   })
   let sent = 0, skipped = 0, blocked = 0, failed = 0
   for (const u of users) {
-    const interval = INTERVAL_MS[u.emailFrequency] ?? INTERVAL_MS.weekly
-    if (u.lastDigestAt && now - u.lastDigestAt.getTime() < interval) { skipped++; continue }
+    if (!digestDue(u.emailFrequency, u.lastDigestAt, now)) { skipped++; continue }
     try {
       const r = await sendDigest(u.id)
       if (r.ok) sent++

@@ -1,0 +1,89 @@
+'use client'
+
+import { useEffect, useId, useState } from 'react'
+import { useSession } from 'next-auth/react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { readCity } from '@/lib/city-pref'
+import { CITY_NAMES, DEFAULT_CITY } from '@/lib/cities'
+
+export const DIGEST_CAPTURE_HEADING = (city: string) => `${city}’s weekend, every Thursday. Free.`
+export const DIGEST_CAPTURE_LEDE = 'One short email with the best of the weekend — gigs, markets and free things. No spam, unsubscribe anytime.'
+export const DIGEST_CAPTURE_BUTTON = 'Get the digest'
+export const DIGEST_CAPTURE_SENT = 'Check your inbox — tap the link in the email to confirm, and your first digest lands on Thursday.'
+
+/**
+ * The site's email capture (B3, R-02): one field, one button, for
+ * signed-out visitors. Subscribing is a double opt-in — the form asks the
+ * subscribe endpoint to email a confirmation link, and the digest only
+ * starts when the person taps it. Signed-in members manage the same
+ * digest in Your account, so the block hides for them.
+ */
+export function DigestCapture({ city: cityProp, className }: { city?: string; className?: string }) {
+  const { status } = useSession()
+  const inputId = useId()
+  const [email, setEmail] = useState('')
+  const [city, setCity] = useState('')
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (cityProp) { setCity(cityProp); return }
+    const stored = readCity()
+    if (stored) setCity(stored)
+  }, [cityProp])
+
+  if (status !== 'unauthenticated') return null
+  const place = city && CITY_NAMES.includes(city) ? city : DEFAULT_CITY
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    setState('sending')
+    setError('')
+    try {
+      const r = await fetch('/api/digest/subscribe', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), city: place }),
+      })
+      const data = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        setError(data.error || 'That didn’t go through. Give it another go.')
+        setState('error')
+        return
+      }
+      setState('sent')
+    } catch {
+      setError('That didn’t go through. Give it another go.')
+      setState('error')
+    }
+  }
+
+  return (
+    <section aria-label="Get the weekly digest" className={`rounded-3xl border border-border bg-card px-5 py-6 sm:px-7 ${className ?? ''}`}>
+      <h2 className="font-display text-h2">{DIGEST_CAPTURE_HEADING(place)}</h2>
+      <p className="mt-2 max-w-[var(--vp-measure)] text-sm leading-relaxed text-muted-foreground">{DIGEST_CAPTURE_LEDE}</p>
+      {state === 'sent' ? (
+        <p className="mt-4 text-sm font-medium" role="status">{DIGEST_CAPTURE_SENT}</p>
+      ) : (
+        <form onSubmit={onSubmit} className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <label htmlFor={inputId} className="sr-only">Email address</label>
+          <Input
+            id={inputId}
+            type="email"
+            autoComplete="email"
+            required
+            placeholder="Email address"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="h-11 sm:max-w-xs"
+          />
+          <Button type="submit" className="h-11" disabled={state === 'sending'}>
+            {state === 'sending' ? 'Sending…' : DIGEST_CAPTURE_BUTTON}
+          </Button>
+        </form>
+      )}
+      {state === 'error' && error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
+    </section>
+  )
+}

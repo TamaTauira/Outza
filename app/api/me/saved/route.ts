@@ -7,6 +7,7 @@ import { sydneyToday } from '@/lib/event-store'
 import { isPastEvent } from '@/lib/seo'
 import { isHiddenFromPublic, omitCommunitySecrets, redactCommunityPublic } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
+import { isQaAccountEmail } from '@/lib/qa-account'
 export const dynamic = 'force-dynamic'
 
 /** DB pre-filter one day wide (cities west of Sydney can still be on yesterday); the exact per-city check is isPastEvent. */
@@ -86,7 +87,37 @@ export async function POST(req: Request) {
       if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
       const already = await prisma.savedEvent.findUnique({ where: { userId_eventId: { userId: me.id, eventId: ev.id } }, select: { eventId: true } })
       if (!already) {
+        const priorSaves = await prisma.savedEvent.count({ where: { userId: me.id } })
         await prisma.savedEvent.createMany({ data: [{ userId: me.id, eventId: ev.id }], skipDuplicates: true })
+        // D4: the day-before nudge arms automatically with the first
+        // save. "First" is judged carefully — no saves before this one,
+        // no reminder ever sent, no watch mail ever sent, and no
+        // REMINDER-ARM marker. The marker is written when the arm fires
+        // and when a person switches the nudge off in their account, so
+        // a deliberate opt-out survives even a full unsave: a later save
+        // can never silently re-arm. The account page states this
+        // behaviour and carries the off switch.
+        if (priorSaves === 0) {
+          const prefs = await prisma.user.findUnique({ where: { id: me.id }, select: { reminderOptIn: true, lastWatchDigestAt: true, role: true } })
+          // Event-goers only: promoter accounts have no Email card (no
+          // visible off switch), and QA addresses are never emailed —
+          // /api/me PATCH forces QA opt-ins off, and this arm must not
+          // become a path around that.
+          if (prefs && prefs.role === 'CONSUMER' && !isQaAccountEmail(me.email) && !prefs.reminderOptIn && !prefs.lastWatchDigestAt) {
+            const notices = await prisma.watchNotice.count({ where: { userId: me.id, kind: { in: ['REMINDER', 'REMINDER-ARM'] } } })
+            if (!notices) {
+              await prisma.user.update({ where: { id: me.id }, data: { reminderOptIn: true } })
+              await prisma.watchNotice.createMany({
+                data: [{ userId: me.id, kind: 'REMINDER-ARM', eventId: ev.id }],
+                skipDuplicates: true,
+              }).catch((err) => {
+                // The save itself has succeeded; a lost marker must not
+                // fail it. Any later opt-out writes the account marker.
+                console.error('[saved] reminder arm marker', err instanceof Error ? err.message : err)
+              })
+            }
+          }
+        }
         const jar = await cookies()
         await recordLandingFromCookieJar((name) => jar.get(name)?.value, 'save')
         const { bumpEngagement } = await import('@/lib/engagement-store')
