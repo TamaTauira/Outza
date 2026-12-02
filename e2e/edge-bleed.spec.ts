@@ -144,6 +144,6 @@ test('homepage hero does not name ticket brands', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   const hero = page.locator('.vp-hero-card')
-  await expect(hero).toContainText('Gigs, markets, shows and free things, picked for today. Every listing in one place.')
+  await expect(hero).toContainText('Every gig, market and free thing in Sydney tonight — one list, no ticket spam. We never sell tickets.')
   await expect(hero).not.toContainText(/Ticketmaster|Moshtix|Oztix|Eventbrite|Answer it/)
 })
