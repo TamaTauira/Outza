@@ -150,6 +150,13 @@ test('every suburb list surface presents through sortAreasAZ', () => {
   // The community pages' suburb nav and the Local feed's choices too.
   assert.match(community, /sortAreasAZ\(\[/)
   assert.match(route, /sortAreasAZ\(\[\.\.\.suburbByLower\.values\(\)\]\)/)
+  // And no unsorted suburb render survives beside the sorted ones — a
+  // regression that re-added a bare list render must fail here, not pass
+  // on the presence pins alone (red review, PR #563).
+  assert.doesNotMatch(menu, /suburbs\.map\(/)
+  assert.doesNotMatch(panel, /areas\.map\(/)
+  assert.doesNotMatch(panel, /areas\.filter\(\(s\) => !groups\.includes\(s\)\)\.map/)
+  assert.doesNotMatch(route, /suburbByLower\.values\(\)\]\.sort\(/)
 })
 
 test('selectedSubTags reads a restored single-style set as the one-item list', () => {
