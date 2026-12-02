@@ -357,7 +357,7 @@ export async function renamePlan(token: string, who: Actor, input: { name?: unkn
   })
   if (!plan) return { error: 'Plan not found', status: 404 as const }
   if (!isCreator(plan, who)) return { error: 'Only the person who made this plan can rename it', status: 403 as const }
-  const name = cleanPlanName(input.name)
+  const name = cleanPlanName(input?.name)
   if (!name) return { error: 'Give the plan a name', status: 400 as const }
   await prisma.togetherPlan.update({ where: { id: plan.id }, data: { name, updatedAt: new Date() } })
   return { ok: true as const, name }

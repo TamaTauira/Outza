@@ -122,6 +122,24 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     return () => window.removeEventListener('vp-open-ask', open)
   }, [])
 
+  // The /ask route hands over through sessionStorage (R-50): it cannot
+  // dispatch vp-open-ask itself, because it unmounts when its replace
+  // to Explore commits and this listener only mounts with the board
+  // chrome. Consume the flag once, on mount, and open the sheet here.
+  useEffect(() => {
+    let pending: string | null = null
+    try {
+      pending = window.sessionStorage.getItem('vp-ask-open')
+      if (pending !== null) window.sessionStorage.removeItem('vp-ask-open')
+    } catch { /* storage unavailable: nothing to hand over */ }
+    if (pending === null) return
+    const text = pending.trim()
+    setAskCity(pageCity())
+    setAskToday(sydneyToday())
+    if (text) setAskRequest({ id: Date.now(), text })
+    setAskOpen(true)
+  }, [])
+
   useEffect(() => {
     document.documentElement.classList.toggle('vp-ask-open', askOpen)
     document.documentElement.classList.toggle('vp-menu-open', menuOpen)

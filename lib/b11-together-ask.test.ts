@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { defaultPlanName } from './together'
+import { heldBackTitle } from './community-shared'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -77,10 +78,41 @@ test('Ask answers pass through the shared private-gathering hold (R-45 on Ask)',
   assert.ok(route.includes('if (heldBackTitle(e.title)) return false'), 'candidate rows must be held inside run(), so every pass is covered')
 })
 
+test('heldBackTitle holds the private/institutional class and nothing else (R-45)', () => {
+  for (const title of [
+    'Loreto Year 6 Graduation Dinner - Class of 2026',
+    'Riverside College Graduation Ball',
+    'St Mary’s School Formal 2026',
+    'Invite-Only Gala Opening',
+    'Smith Family Private Party',
+    'End of Year Private Function',
+  ]) {
+    assert.equal(heldBackTitle(title), true, `expected held back: ${title}`)
+  }
+  for (const title of [
+    'The Birthday Party by Harold Pinter',
+    'Graduation Exhibition — Class of 2026',
+    'A Very Merry Unbirthday Party',
+    'Baby Shower Expo 2026',
+    'Formal Fridays: Jazz & Wine Night',
+    'School of Rock — The Musical',
+  ]) {
+    assert.equal(heldBackTitle(title), false, `expected public: ${title}`)
+  }
+})
+
 test('/ask is a real route and guessed account routes alias to /account (R-50)', () => {
   const ask = read('../app/ask/page.tsx')
   assert.ok(ask.includes("router.replace('/')"), '/ask lands on Explore')
-  assert.ok(ask.includes("'vp-open-ask'"), '/ask opens the Ask sheet')
+  // The open intent must survive the navigation: the page unmounts when
+  // its replace commits, so it hands over through sessionStorage and
+  // the BottomNav — which only mounts with the board chrome — consumes
+  // the flag on mount. A dispatch from the dying page would be dropped.
+  assert.ok(ask.includes("sessionStorage.setItem('vp-ask-open', q)"), '/ask must stash the open intent')
+  assert.ok(!ask.includes('vp-open-ask'), '/ask must not dispatch the event itself (no listener exists yet)')
+  const nav = read('../components/bottom-nav.tsx')
+  assert.ok(nav.includes("sessionStorage.getItem('vp-ask-open')"), 'BottomNav must consume the /ask handover on mount')
+  assert.ok(nav.includes("sessionStorage.removeItem('vp-ask-open')"), 'the handover flag must be consumed once')
   for (const alias of ['settings', 'profile', 'notifications']) {
     const page = read(`../app/${alias}/page.tsx`)
     assert.ok(page.includes("redirect('/account')"), `/${alias} must alias to /account`)

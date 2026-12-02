@@ -15,7 +15,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
 export async function PATCH(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   if (!validToken(token)) return NextResponse.json({ error: 'That invite link does not look right' }, { status: 400 })
-  const body = await req.json().catch(() => ({}))
+  const body = (await req.json().catch(() => ({}))) ?? {}
   const result = await renamePlan(token, await actor(), body)
   if ('error' in result) return NextResponse.json({ error: result.error }, { status: result.status })
   return NextResponse.json(result)
