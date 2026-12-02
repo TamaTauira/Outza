@@ -1,8 +1,8 @@
 'use client'
 
 import { forwardRef, useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronUp, RotateCcw, SlidersHorizontal } from 'lucide-react'
-import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, withCategories } from '@/lib/categories'
+import { Check, ChevronDown, ChevronUp } from 'lucide-react'
+import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, withCategories, type CategoryDef } from '@/lib/categories'
 import type { TimeWindow } from '@/lib/board'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
@@ -53,20 +53,6 @@ export const MenuChip = forwardRef<HTMLButtonElement, MenuChipProps>(function Me
     />
   )
 })
-
-/** The orange-ringed Reset pill, shown wherever filters can be cleared. */
-export function ResetFiltersButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm font-semibold text-primary ring-[1.5px] ring-inset ring-primary transition-colors hover:bg-primary/10"
-    >
-      <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-      Reset all filters
-    </button>
-  )
-}
 
 const TIME_CHOICES: { key: TimeWindow; label: string }[] = [
   { key: 'now', label: 'Now & next' },
@@ -178,7 +164,14 @@ function ToggleRow({
   )
 }
 
-/** The Category group: chips for the ten categories; a single pick opens its styles well. */
+/**
+ * The Category group: chips for the ten categories, and under them a
+ * styles well for every picked category at once. Styles are a
+ * multi-select — several in one category, and across categories,
+ * together — and a category's well stays open while its category stays
+ * picked, so a pick in one well never folds another away. Unpicking a
+ * category drops its styles with it (see withCategories).
+ */
 export function CategoryMenu({
   filters,
   onChange,
@@ -187,7 +180,12 @@ export function CategoryMenu({
   onChange: (filters: FilterState) => void
 }) {
   const picked = knownCategories(filters.categories?.length ? filters.categories : filters.category ? [filters.category] : [])
-  const single = picked.length === 1 ? CATEGORIES.find((c) => c.name === picked[0]) : undefined
+  const selected = selectedSubTags(filters)
+  const toggleTag = (tag: string) =>
+    onChange({ ...filters, subTags: selected.includes(tag) ? selected.filter((t) => t !== tag) : [...selected, tag] })
+  const wells = picked
+    .map((name) => CATEGORIES.find((c) => c.name === name))
+    .filter((c): c is CategoryDef => !!c && c.subTags.length > 0)
   return (
     <div>
       <MenuGroupLabel>Category</MenuGroupLabel>
@@ -202,29 +200,23 @@ export function CategoryMenu({
               onClick={() => onChange(withCategories(filters, active ? picked.filter((n) => n !== cat.name) : [...picked, cat.name]))}
             >
               {cat.name}
-              {single?.name === cat.name && cat.subTags.length > 0 ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : null}
+              {active && cat.subTags.length > 0 ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : null}
             </MenuChip>
           )
         })}
       </div>
-      {single && single.subTags.length > 0 ? (
-        <div className="mt-2 rounded-xl bg-card p-3">
-          <MenuGroupLabel>{single.name} styles</MenuGroupLabel>
+      {wells.map((cat) => (
+        <div key={cat.name} className="mt-2 rounded-xl bg-card p-3">
+          <MenuGroupLabel>{cat.name} styles</MenuGroupLabel>
           <div className="flex flex-wrap gap-1.5">
-            {single.subTags.map((tag) => (
-              <MenuChip
-                key={tag}
-                sm
-                tone="panel"
-                active={filters.subTag === tag}
-                onClick={() => onChange({ ...filters, subTag: filters.subTag === tag ? '' : tag })}
-              >
+            {cat.subTags.map((tag) => (
+              <MenuChip key={tag} sm tone="panel" active={selected.includes(tag)} onClick={() => toggleTag(tag)}>
                 {tag}
               </MenuChip>
             ))}
           </div>
         </div>
-      ) : null}
+      ))}
     </div>
   )
 }
@@ -349,21 +341,12 @@ export function AreaMenu({
   )
 }
 
-/** The active-filter badge shared by the panel header and the mobile bar. */
-export function ActiveBadge({ count }: { count: number }) {
-  if (count <= 0) return null
-  return (
-    <span className="shrink-0 whitespace-nowrap rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-on-primary">
-      {count} active
-    </span>
-  )
-}
-
 /**
  * The full filter menu as one panel in the section's muted-panel style:
- * header (Filters · n active · Reset), then When, the toggles, Category
- * and Area. On a phone this is the slim bar's expanded state; on desktop
- * it opens under the dropdown chip row.
+ * When, the toggles, Category and Area, with no header row — the rail's
+ * Filters segment above the panel carries the active count and the
+ * reset, and it is also what closes the panel. One panel serves every
+ * surface, phone and desktop alike.
  */
 export function FilterMenuPanel({
   filters,
@@ -371,41 +354,16 @@ export function FilterMenuPanel({
   when,
   onWhen,
   city,
-  activeCount,
-  onReset,
-  onCollapse,
 }: {
   filters: FilterState
   onChange: (filters: FilterState) => void
   when: '' | TimeWindow
   onWhen: (when: TimeWindow) => void
   city: string
-  activeCount: number
-  onReset: () => void
-  onCollapse?: () => void
 }) {
   const update = (partial: Partial<FilterState>) => onChange({ ...filters, ...partial })
   return (
     <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
-      <div className="mb-3.5 flex items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
-          <SlidersHorizontal className="h-4 w-4" aria-hidden />
-          Filters
-        </span>
-        <ActiveBadge count={activeCount} />
-        <div className="flex-1" />
-        {activeCount > 0 ? <ResetFiltersButton onClick={onReset} /> : null}
-        {onCollapse ? (
-          <button
-            type="button"
-            onClick={onCollapse}
-            aria-label="Collapse filters"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ChevronUp className="h-4 w-4" aria-hidden />
-          </button>
-        ) : null}
-      </div>
       <WhenMenu filters={filters} onChange={onChange} when={when} onWhen={onWhen} tone="panel" />
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-3">
         <ToggleRow label="Free only" checked={filters.isFree} onCheckedChange={(v) => update({ isFree: v })} />

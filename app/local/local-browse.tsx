@@ -39,7 +39,7 @@ const MapView = dynamic(() => import('@/components/map-view').then((m) => m.MapV
 
 // MapView's filters prop is required even in locked (eventsOverride) mode,
 // where it is never read — the same stub Saved passes (saved-board.tsx).
-const QUIET_FILTERS: FilterState = { category: '', categories: [], subTag: '', suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: '' }
+const QUIET_FILTERS: FilterState = { category: '', categories: [], subTags: [], suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: '' }
 
 export type LocalItem = {
   id: string

@@ -32,10 +32,17 @@ test('every other fetch input changes the key', () => {
   assert.notEqual(boardQueryKey({ ...today, city: '' }), base)
   assert.notEqual(boardQueryKey({ ...today, search: 'jazz' }), base)
   assert.notEqual(boardQueryKey({ ...today, categories: ['Music'] }), base)
-  assert.notEqual(boardQueryKey({ ...today, subTag: 'Markets' }), base)
+  assert.notEqual(boardQueryKey({ ...today, subTags: ['Markets'] }), base)
   assert.notEqual(boardQueryKey({ ...today, suburb: 'Newtown' }), base)
   assert.notEqual(boardQueryKey({ ...today, isFree: true }), base)
   assert.notEqual(boardQueryKey({ ...today, isLGBTI: true }), base)
+})
+
+test('style order does not change the key', () => {
+  assert.equal(
+    boardQueryKey({ ...today, subTags: ['Jazz', 'Rock'] }),
+    boardQueryKey({ ...today, subTags: ['Rock', 'Jazz'] }),
+  )
 })
 
 test('category order does not change the key', () => {

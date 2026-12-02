@@ -43,8 +43,13 @@ test('category sets both the single value and the list', () => {
 })
 
 test('subTag accepts both spellings', () => {
-  assert.equal(parseBoardUrlParams('?subTag=Markets').patch.subTag, 'Markets')
-  assert.equal(parseBoardUrlParams('?subtag=Markets').patch.subTag, 'Markets')
+  assert.deepEqual(parseBoardUrlParams('?subTag=Markets').patch.subTags, ['Markets'])
+  assert.deepEqual(parseBoardUrlParams('?subtag=Markets').patch.subTags, ['Markets'])
+})
+
+test('subTags carries a comma list, and a style the catalogue does not list drops out', () => {
+  assert.deepEqual(parseBoardUrlParams('?subTags=Jazz,Rock').patch.subTags, ['Jazz', 'Rock'])
+  assert.equal(parseBoardUrlParams('?subTags=Nonsense').patch.subTags, undefined)
 })
 
 test('suburb passes through', () => {

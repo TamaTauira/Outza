@@ -8,13 +8,13 @@ import { Navbar, viewForPath } from '@/components/navbar';
 import { FilterState } from '@/components/filter-panel';
 import { EventList, type BoardSeed } from '@/components/event-list';
 import { SavedBoard } from '@/components/saved-board';
-import { CATEGORIES, filterAreasForCity, knownCategories, withCategories } from '@/lib/categories';
+import { CATEGORIES, filterAreasForCity, knownCategories, selectedSubTags, withCategories } from '@/lib/categories';
 import { addDays, categoryIcon, listSpan, sydneyNow, type SydneyNow, type TimeWindow } from '@/lib/board';
 import { useSaved } from '@/lib/saved';
-import { CalendarDays, Check, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin, Search, SlidersHorizontal } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
-import { FilterBar, filterChipClass } from '@/components/filter-bar';
-import { ActiveBadge, AreaMenu, FilterMenuPanel, MenuChip, ResetFiltersButton, WhenMenu } from '@/components/filter-menu';
+import { FilterBar, SegmentBar, filterChipClass, filterSegmentClass } from '@/components/filter-bar';
+import { FilterMenuPanel } from '@/components/filter-menu';
 import { cn } from '@/lib/utils';
 import { boardDisplayName, CITIES, cityDef, DEFAULT_CITY } from '@/lib/cities';
 import { CityPicker } from '@/components/city-picker';
@@ -41,7 +41,7 @@ const MapView = dynamic(() => import('@/components/map-view').then((m) => m.MapV
 });
 
 const EMPTY_FILTERS: FilterState = {
-  category: '', categories: [], subTag: '', suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: ''
+  category: '', categories: [], subTags: [], suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: ''
 };
 const CAT_KEY = 'se-categories-v1';
 const FILTER_OWNER = 'outza-filter-owner';
@@ -87,12 +87,9 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
   const [calMonth, setCalMonth] = useState<Date | undefined>(undefined);
-  // The embedded filter menu: desktop popovers + full panel, mobile bar + panel.
-  const [whenOpen, setWhenOpen] = useState(false);
-  const [suburbOpen, setSuburbOpen] = useState(false);
-  const [suburbQuery, setSuburbQuery] = useState('');
+  // The embedded filter menu: one panel for desktop and phone alike,
+  // opened from the rail's Filters segment.
   const [panelOpen, setPanelOpen] = useState(false);
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const { saved } = useSaved();
   const { data: session, status: authStatus } = useSession();
   const userId = authStatus === 'authenticated' ? session?.user?.id ?? null : null;
@@ -412,6 +409,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
 
   const update = (p: Partial<FilterState>) => setFilters((f) => ({ ...f, ...p }));
   const picked = knownCategories(Array.isArray(filters.categories) ? filters.categories : filters.category ? [filters.category] : []);
+  const selectedTags = selectedSubTags(filters);
 
   const rememberView = (next: 'list') => {
     setResultsViewState(next);
@@ -463,7 +461,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       isFree: f.isFree,
       isLGBTI: f.lgbtiq,
       suburb: f.suburb,
-      subTag: f.subTag || '',
+      subTags: f.subTag ? [f.subTag] : [],
       dateFrom: f.dateFrom,
       dateTo: f.dateTo,
     });
@@ -501,30 +499,12 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   );
   const activeFilterCount = [
     picked.length ? 'types' : '',
-    filters.subTag,
+    selectedTags.length ? 'styles' : '',
     filters.suburb,
     filters.isFree,
     filters.isLGBTI,
     whenActive ? 'when' : '',
   ].filter(Boolean).length;
-  const whenSummary =
-    filters.datePreset === 'weekend'
-      ? 'This Weekend'
-      : filters.datePreset === 'week'
-        ? 'This Week'
-        : filters.datePreset === 'month'
-          ? 'This Month'
-          : filters.dateFrom || filters.dateTo
-            ? [filters.dateFrom ? shortDate(filters.dateFrom) : '', filters.dateTo ? shortDate(filters.dateTo) : '']
-                .filter(Boolean)
-                .join(' – ')
-            : menuWhen === 'now'
-              ? 'Now & next'
-              : menuWhen === 'hour'
-                ? 'Next 60 min'
-                : menuWhen === 'evening'
-                  ? 'Night'
-                  : 'Full day';
   /** The menu's time-of-day pick, with the drawer's semantics: it names today and clears any date range. */
   const applyMenuWhen = (w: TimeWindow) => {
     if (!today) return;
@@ -649,97 +629,33 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </datalist>
                 )}
               >
+                <SegmentBar label="Filters">
+                  <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={filterSegmentClass(false)}>
+                    Filters
+                    {activeFilterCount > 0 && (
+                      <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
+                        {activeFilterCount}
+                      </span>
+                    )}
+                    {panelOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
+                  </button>
+                  <button type="button" onClick={resetAllFilters} className={filterSegmentClass(false)}>
+                    Reset Filters
+                  </button>
+                </SegmentBar>
                 <CategoryChip active={!picked.length} onClick={() => setFilters((f) => withCategories(f, []))} label="All" Icon={LayoutGrid} />
                 {CATEGORIES.map((c) => (
                   <CategoryChip key={c.name} active={picked.includes(c.name)} onClick={() => setFilters((f) => withCategories(f, picked.includes(c.name) ? picked.filter((n) => n !== c.name) : [...picked, c.name]))} label={c.name} Icon={categoryIcon(c.name)} color={c.color} />
                 ))}
-                <ToggleChip active={filters.isFree} onClick={() => update({ isFree: !filters.isFree })} label="Free" />
               </FilterBar>
-
-              {/* The filters, embedded in the section: a dropdown chip row on
-                  desktop. These controls govern all three modes, the map
-                  included — the map has no toolbar of its own any more. */}
-              <div className="mt-2.5 hidden flex-wrap items-center gap-2 px-3 sm:px-4 md:flex">
-                <button
-                  type="button"
-                  onClick={() => setPanelOpen((open) => !open)}
-                  aria-expanded={panelOpen}
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-muted px-3 text-sm font-medium text-foreground transition-colors hover:bg-muted/80"
-                >
-                  <SlidersHorizontal className="h-4 w-4" aria-hidden />
-                  Filters
-                  {activeFilterCount > 0 && (
-                    <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
-                      {activeFilterCount}
-                    </span>
-                  )}
-                  {panelOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
-                </button>
-                <Popover open={whenOpen} onOpenChange={setWhenOpen}>
-                  <PopoverTrigger asChild>
-                    <MenuChip active={whenActive}>
-                      When: {whenSummary}
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                    </MenuChip>
-                  </PopoverTrigger>
-                  <PopoverContent align="start" sideOffset={8} className="w-[330px] rounded-2xl bg-card p-4 text-card-foreground shadow-xl">
-                    <WhenMenu
-                      filters={filters}
-                      onChange={setFilters}
-                      when={menuWhen}
-                      onWhen={applyMenuWhen}
-                      separated
-                      onPick={() => setWhenOpen(false)}
-                    />
-                  </PopoverContent>
-                </Popover>
-                <Popover open={suburbOpen} onOpenChange={setSuburbOpen}>
-                  <PopoverTrigger asChild>
-                    <MenuChip active={!!filters.suburb}>
-                      {filters.suburb ? `Suburb: ${filters.suburb}` : 'Suburb'}
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                    </MenuChip>
-                  </PopoverTrigger>
-                  <PopoverContent align="start" sideOffset={8} className="w-[460px] max-w-[calc(100vw-2rem)] rounded-2xl bg-card p-4 text-card-foreground shadow-xl">
-                    <div className="mb-3 flex h-10 items-center gap-2 rounded-full bg-muted px-3.5">
-                      <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-                      <input
-                        value={suburbQuery}
-                        onChange={(e) => setSuburbQuery(e.target.value)}
-                        placeholder="Search suburbs or areas"
-                        aria-label="Search suburbs or areas"
-                        className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
-                      />
-                    </div>
-                    <div className="max-h-[min(65vh,540px)] overflow-y-auto pr-1">
-                      <AreaMenu
-                        city={city}
-                        value={filters.suburb}
-                        query={suburbQuery}
-                        sm
-                        onPick={(v) => {
-                          update({ suburb: v });
-                          setSuburbOpen(false);
-                          setSuburbQuery('');
-                        }}
-                      />
-                    </div>
-                  </PopoverContent>
-                </Popover>
-                <MenuChip active={filters.isLGBTI} onClick={() => update({ isLGBTI: !filters.isLGBTI })}>
-                  LGBTIQ+
-                </MenuChip>
-                <div className="flex-1" />
-                {activeFilterCount > 0 ? <ResetFiltersButton onClick={resetAllFilters} /> : null}
-              </div>
 
               {picked.length === 1 &&
             <div className="flex gap-1.5 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:px-4">
                   {(CATEGORIES.find((c) => c.name === picked[0])?.subTags ?? []).map((t) =>
               <button
                 key={t}
-                onClick={() => update({ subTag: filters.subTag === t ? '' : t })}
-                className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs transition-colors', filters.subTag === t ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground hover:text-foreground')}>
+                onClick={() => update({ subTags: selectedTags.includes(t) ? selectedTags.filter((x) => x !== t) : [...selectedTags, t] })}
+                className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs transition-colors', selectedTags.includes(t) ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground hover:text-foreground')}>
                 
                       {t}
                     </button>
@@ -755,39 +671,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     when={menuWhen}
                     onWhen={applyMenuWhen}
                     city={city}
-                    activeCount={activeFilterCount}
-                    onReset={resetAllFilters}
                   />
                 </div>
               ) : null}
 
-              {/* On a phone the menu rests as a slim bar and expands into the same panel. */}
-              {!mobileFiltersOpen ? (
-                <div className="mt-2 flex items-center gap-2 border-t border-border px-3 py-2.5 md:hidden">
-                  <button
-                    type="button"
-                    onClick={() => setMobileFiltersOpen(true)}
-                    aria-expanded={false}
-                    className="inline-flex items-center gap-2 text-sm font-semibold text-foreground"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
-                      <SlidersHorizontal className="h-4 w-4" aria-hidden />
-                      Filters
-                    </span>
-                    <ActiveBadge count={activeFilterCount} />
-                  </button>
-                  <div className="flex-1" />
-                  {activeFilterCount > 0 ? <ResetFiltersButton onClick={resetAllFilters} /> : null}
-                  <button
-                    type="button"
-                    onClick={() => setMobileFiltersOpen(true)}
-                    aria-label="Expand filters"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
-                  >
-                    <ChevronDown className="h-4 w-4" aria-hidden />
-                  </button>
-                </div>
-              ) : (
+              {panelOpen ? (
                 <div className="px-3 pt-2.5 md:hidden">
                   <FilterMenuPanel
                     filters={filters}
@@ -795,12 +683,9 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     when={menuWhen}
                     onWhen={applyMenuWhen}
                     city={city}
-                    activeCount={activeFilterCount}
-                    onReset={resetAllFilters}
-                    onCollapse={() => setMobileFiltersOpen(false)}
                   />
                 </div>
-              )}
+              ) : null}
             </>
           }
 
@@ -847,18 +732,3 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
 
 }
 
-function ToggleChip({ active, onClick, label }: {active: boolean;onClick: () => void;label: string;}) {
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors',
-        active ? 'bg-foreground font-semibold text-background' : 'bg-muted font-medium hover:bg-muted/80'
-      )}>
-      
-      {active && <Check className="w-3.5 h-3.5" aria-hidden />}
-      {label}
-    </button>);
-
-}

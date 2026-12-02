@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { presentListing } from './categories'
+import { presentListing, selectedSubTags, withCategories } from './categories'
 
 // The E2E-35 shape: an event the source states is online, whose record
 // also carries the organiser's physical venue.
@@ -69,4 +69,26 @@ test('presentListing is idempotent across the refinement branches', () => {
     const twice = presentListing(once)
     assert.deepEqual(twice, once, `second presentation changed the row: ${row.title}`)
   }
+})
+
+test('withCategories keeps a style only while a category that lists it stays picked', () => {
+  const start = { category: 'Music', categories: ['Music'], subTags: ['Jazz'] }
+  const widened = withCategories(start, ['Music', 'Food & Drink'])
+  assert.deepEqual(widened.subTags, ['Jazz'], 'adding a category keeps the style')
+  const swapped = withCategories(widened, ['Food & Drink'])
+  assert.deepEqual(swapped.subTags, [], 'dropping the owning category drops the style')
+  const cleared = withCategories(start, [])
+  assert.deepEqual(cleared.subTags, [], 'clearing every category clears the styles')
+})
+
+test('withCategories keeps Workshop while either of its two categories stays picked', () => {
+  const start = { category: 'Business', categories: ['Business'], subTags: ['Workshop'] }
+  assert.deepEqual(withCategories(start, ['Education']).subTags, ['Workshop'])
+  assert.deepEqual(withCategories(start, ['Music']).subTags, [])
+})
+
+test('selectedSubTags reads a restored single-style set as the one-item list', () => {
+  assert.deepEqual(selectedSubTags({ subTag: 'Jazz' } as never), ['Jazz'])
+  assert.deepEqual(selectedSubTags({ subTags: ['Jazz'], subTag: 'Rock' } as never), ['Jazz'], 'the list wins once it exists')
+  assert.deepEqual(selectedSubTags({ subTags: ['Jazz', 'Jazz', 'Nonsense'] }), ['Jazz'], 'dupes and junk drop out')
 })

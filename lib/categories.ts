@@ -341,13 +341,50 @@ export function knownCategories(input: unknown): string[] {
   return out
 }
 
-/** Multi-select category chips. A single pick keeps `category` so older filters still match; sub-tags only apply to that one type. */
-export function withCategories<T extends { category?: string; categories?: string[]; subTag?: string }>(f: T, categories: string[]): T {
+/** Every style name the catalogue lists, across all categories. */
+const ALL_SUB_TAGS = new Set(CATEGORIES.flatMap((c) => c.subTags))
+
+/** Style names the product actually lists, in a stable order, with junk dropped. */
+export function knownSubTags(input: unknown): string[] {
+  const list = Array.isArray(input) ? input : typeof input === 'string' && input ? [input] : []
+  const out: string[] = []
+  for (const raw of list) {
+    if (typeof raw !== 'string') continue
+    const name = raw.trim()
+    if (ALL_SUB_TAGS.has(name) && !out.includes(name)) out.push(name)
+  }
+  return out
+}
+
+/** The styles from `styles` that one category's list names. */
+export function categoryStyles(name: string, styles: string[]): string[] {
+  const own = CATEGORIES.find((c) => c.name === name)?.subTags ?? []
+  return styles.filter((t) => own.includes(t))
+}
+
+/**
+ * The styles a filter set has selected. Styles are a multi-select list;
+ * a set restored from before the change (remembered board state) can
+ * still carry the old single `subTag` string, which reads as the
+ * one-item list it always meant. Once a set carries the list, the list
+ * is the whole truth.
+ */
+export function selectedSubTags(f: { subTags?: string[]; subTag?: string }): string[] {
+  return knownSubTags(f.subTags ?? (f.subTag ? [f.subTag] : []))
+}
+
+/**
+ * Multi-select category chips. A single pick keeps `category` so older
+ * filters still match. A selected style survives only while a category
+ * that lists it stays picked — a style picked under Music means
+ * nothing once Music itself is gone. ('Workshop' is listed by two
+ * categories; either one keeps it.)
+ */
+export function withCategories<T extends { category?: string; categories?: string[]; subTag?: string; subTags?: string[] }>(f: T, categories: string[]): T {
   const next = knownCategories(categories)
   const single = next.length === 1 ? next[0] : ''
-  const prev = knownCategories(f.categories?.length ? f.categories : f.category ? [f.category] : [])
-  const keepSub = next.length === 1 && prev.length === 1 && prev[0] === next[0]
-  return { ...f, categories: next, category: single, subTag: keepSub ? (f.subTag ?? '') : '' }
+  const owned = new Set(next.flatMap((name) => CATEGORIES.find((c) => c.name === name)?.subTags ?? []))
+  return { ...f, categories: next, category: single, subTags: selectedSubTags(f).filter((t) => owned.has(t)) }
 }
 
 export function guessSuburb(venueName: string, address: string): string | null {

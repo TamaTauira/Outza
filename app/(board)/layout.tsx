@@ -17,7 +17,7 @@ export default async function BoardLayout({ children }: { children: React.ReactN
       limit: 300,
       search: '',
       categories: [],
-      subTag: '',
+      subTags: [],
       suburb: '',
       isFree: false,
       isLGBTI: false,
