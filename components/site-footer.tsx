@@ -28,10 +28,10 @@ function LinkList({ links, cities = false, children }: { links: SiteLink[]; citi
   )
 }
 
-function FootGroup({ title, links, cities = false, open = false, children }: { title: string; links: SiteLink[]; cities?: boolean; open?: boolean; children?: ReactNode }) {
+function FootGroup({ title, links, cities = false, children }: { title: string; links: SiteLink[]; cities?: boolean; children?: ReactNode }) {
   return (
     <div className="vp-foot-slot">
-      <details className="vp-foot-acc" {...(open ? { open: true } : {})}>
+      <details className="vp-foot-acc">
         <summary>
           <span>{title}</span>
         </summary>
@@ -73,7 +73,7 @@ export function SiteFooter() {
             </ul>
           </div>
           <FootGroup title="Explore" links={EXPLORE_LINKS} />
-          <FootGroup title="Cities" links={FOOTER_CITY_LINKS} cities open />
+          <FootGroup title="Cities" links={FOOTER_CITY_LINKS} cities />
           <FootGroup title="Company" links={COMPANY_LINKS}>
             <SuggestionLink />
           </FootGroup>
