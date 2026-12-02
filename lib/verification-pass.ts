@@ -1,3 +1,4 @@
+import { classifyScheduleConflict } from '@/lib/description-schedule'
 import { JOB_CONNECTION_LIMIT } from '@/lib/db-url'
 import { prisma } from '@/lib/prisma'
 import { sydneyToday } from '@/lib/event-store'
@@ -22,7 +23,9 @@ const FLAG_CAP = 40
 const WRITE_CAP = 120
 /** Source re-reads per pass. Each is a real fetch; the cap plus the budget check keep the pass inside its budget. */
 const NEAR_START_RECHECK_CAP = 10
-const EXCEPTION_ACTIONS = ['TIME_CONFLICT', 'MISSING_COORDS', 'SUSPECT_IMAGE', 'SOURCE_FAILURE', 'SOURCE_CHANGED', 'SOURCE_MISSING'] as const
+const EXCEPTION_ACTIONS = ['TIME_CONFLICT', 'MISSING_COORDS', 'SUSPECT_IMAGE', 'SOURCE_FAILURE', 'SOURCE_CHANGED', 'SOURCE_MISSING', 'SCHEDULE_CONFLICT'] as const
+/** Schedule-conflict flags per pass, so a backlog of flattened spans cannot starve the other flags. */
+const SCHEDULE_FLAG_CAP = 10
 
 type Flag = { eventId: string; action: string; detail: string }
 
@@ -67,11 +70,12 @@ export async function runVerificationPass(now = new Date(), changedAfter?: Date 
     action === 'MISSING_COORDS' ? `${action}:${eventId}` : `${action}:${eventId}:${detail.slice(0, 40)}`
   const seen = new Set(open.map((row) => flagKey(row.action, row.eventId ?? '', row.detail ?? '')))
   const flags: Flag[] = []
-  const push = (flag: Flag) => {
+  const push = (flag: Flag): boolean => {
     const key = flagKey(flag.action, flag.eventId, flag.detail)
-    if (seen.has(key) || flags.length >= FLAG_CAP) return
+    if (seen.has(key) || flags.length >= FLAG_CAP) return false
     seen.add(key)
     flags.push(flag)
+    return true
   }
 
   const stale = rows.filter((row) => {
@@ -205,6 +209,37 @@ export async function runVerificationPass(now = new Date(), changedAfter?: Date 
         })
       }
     }
+  }
+
+  // Multi-day rows judged against their own description. Ingest now splits
+  // a run at the source when the description states an exact per-day
+  // schedule; a row still stored as one span with that schedule in its
+  // description is misstated, and a schedule that cannot be reconciled is
+  // a human's call. Either way the row is flagged, never edited here.
+  const multiDay = await prisma.event.findMany({
+    where: { date: { gte: today, lte: horizon }, endDate: { not: null }, duplicateOfId: null, deletedAt: null },
+    orderBy: { date: 'asc' },
+    take: 200,
+    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, description: true },
+  })
+  let scheduleFlags = 0
+  for (const row of multiDay) {
+    if (scheduleFlags >= SCHEDULE_FLAG_CAP || flags.length >= FLAG_CAP) break
+    const date = row.date.toISOString().slice(0, 10)
+    const endDate = row.endDate ? row.endDate.toISOString().slice(0, 10) : null
+    if (!endDate || endDate <= date) continue
+    const conflict = classifyScheduleConflict(row.description, { startDate: date, startTime: row.time, endDate, endTime: row.endTime })
+    if (!conflict) continue
+    // The cap counts flags this pass actually raises: a row whose flag is
+    // already open is skipped by push's dedupe and must not consume it,
+    // or the first capped rows would starve every later row forever.
+    if (push({
+      eventId: row.id,
+      action: 'SCHEDULE_CONFLICT',
+      detail: conflict.kind === 'split'
+        ? `${row.title}: the description lists per-day times (${conflict.sessions.map((s) => `${s.date} ${s.start}–${s.end}`).join('; ')}) but the listing is stored as one span, ${date} ${row.time ?? ''} to ${endDate} ${row.endTime ?? ''}.`
+        : `${row.title}: the description appears to list per-day times that do not reconcile with the stored span, ${date} to ${endDate}. The structured span was kept.`,
+    })) scheduleFlags++
   }
 
   const since = new Date(now.getTime() - 48 * 60 * 60 * 1000)

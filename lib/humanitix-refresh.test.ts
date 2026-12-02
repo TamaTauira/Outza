@@ -303,6 +303,58 @@ test('a Humanitix page declaring online only in its title is flagged online end 
   assert.equal(sibling[0].isOnline, false)
 })
 
+test('a Humanitix run flattened into one span splits when the description states its per-day times', () => {
+  // The BEAUTY WAREHOUSE SALE shape: the schema and dates agree on one
+  // flattened span (Thu 3 Dec 08:00 to Sat 5 Dec 17:00, +11:00) while the
+  // event-module text states the real per-day times.
+  const build = (content: string) => {
+    const pool: unknown[] = [
+      { event: 1, eventJsonSchema: 5 },
+      { eventSlug: 2, title: 3, location: 4, dates: 6, eventModules: 11 },
+      'beauty-warehouse-sale',
+      'BEAUTY WAREHOUSE SALE',
+      { type: 7, venueName: 8, address: 9, latLng: 10 },
+      '{"@type":"Event","name":"BEAUTY WAREHOUSE SALE","startDate":"2026-12-03T08:00:00+11:00","endDate":"2026-12-05T17:00:00+11:00","location":{"@type":"Place","name":"Pix on Location - Studio 7","address":{"@type":"PostalAddress","streetAddress":"25 Hiles Street","addressLocality":"Alexandria","addressRegion":"NSW","addressCountry":"AU"}}}',
+      { startDate: ['Date', '2026-12-02T21:00:00.000Z'], endDate: ['Date', '2026-12-05T06:00:00.000Z'] },
+      'address',
+      'Pix on Location - Studio 7',
+      '25 Hiles Street, Alexandria NSW 2015',
+      '-33.9167,151.2',
+      [{ props: { content: 12 } }],
+      content,
+    ]
+    return JSON.stringify({ type: 'data', nodes: [{ type: 'data', data: pool }] })
+  }
+  const schedule = [
+    'Big brands, low prices!',
+    '📅 Thursday 3 Dec: 2pm–5pm',
+    '📅 Friday 4 Dec: 8am–5pm',
+    '📅 Saturday 5 Dec: 8am–5pm',
+    'Card only.',
+  ].join('\n')
+  const listings = humanitixListingsFromJson(build(schedule))
+  assert.equal(listings.length, 3)
+  assert.deepEqual(
+    listings.map((listing) => {
+      const start = toSydneyParts(listing.start, 'Australia/Sydney')
+      const end = listing.end ? toSydneyParts(listing.end, 'Australia/Sydney') : null
+      return [start.date, start.time, end?.date, end?.time]
+    }),
+    [
+      ['2026-12-03', '14:00', '2026-12-03', '17:00'],
+      ['2026-12-04', '08:00', '2026-12-04', '17:00'],
+      ['2026-12-05', '08:00', '2026-12-05', '17:00'],
+    ],
+  )
+  // No schedule in the text: the structured span is the whole answer.
+  const plain = humanitixListingsFromJson(build('Big brands, low prices! Card only.'))
+  assert.equal(plain.length, 1)
+  assert.equal(toSydneyParts(plain[0].start, 'Australia/Sydney').time, '08:00')
+  // A partial schedule (Saturday missing) never splits.
+  const partial = humanitixListingsFromJson(build('Thursday 3 Dec: 2pm–5pm\nFriday 4 Dec: 8am–5pm'))
+  assert.equal(partial.length, 1)
+})
+
 test('a physical Humanitix event page is not flagged online', () => {
   const body = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/humanitix-beef-data.json'), 'utf8')
   const listings = humanitixListingsFromJson(body)

@@ -2,7 +2,45 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CITIES } from './cities'
 import { readPrice } from './price'
-import { eventbriteExternalId, filedCity, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
+import { eventbriteExternalId, eventbriteSessionSpans, filedCity, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
+
+test('a flattened multi-day run splits into the per-day sessions its description states', () => {
+  const e = {
+    start_date: '2026-12-03',
+    start_time: '08:00:00',
+    end_date: '2026-12-05',
+    end_time: '17:00:00',
+    full_description: [
+      'Big brands, low prices! Beauty Warehouse Sale is back.',
+      '📅 Thursday 3 Dec: 2pm–5pm',
+      '📅 Friday 4 Dec: 8am–5pm',
+      '📅 Saturday 5 Dec: 8am–5pm',
+      'Card only. No prams in the aisles, please.',
+    ].join('\n'),
+    summary: 'Big brands, low prices!',
+  }
+  assert.deepEqual(eventbriteSessionSpans(e), [
+    { date: '2026-12-03', time: '14:00', endDate: null, endTime: '17:00' },
+    { date: '2026-12-04', time: '08:00', endDate: null, endTime: '17:00' },
+    { date: '2026-12-05', time: '08:00', endDate: null, endTime: '17:00' },
+  ])
+})
+
+test('a multi-day run without a per-day schedule in its text keeps its one structured span', () => {
+  const e = {
+    start_date: '2026-12-03',
+    start_time: '08:00:00',
+    end_date: '2026-12-05',
+    end_time: '17:00:00',
+    full_description: 'Three days of bargains. Doors open early; come hungry.',
+    summary: 'Three days of bargains.',
+  }
+  assert.deepEqual(eventbriteSessionSpans(e), [
+    { date: '2026-12-03', time: '08:00:00', endDate: '2026-12-05', endTime: '17:00:00' },
+  ])
+  const single = { start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00', full_description: 'One night only. Friday 4 Dec: 8am–5pm is next week’s show.', summary: '' }
+  assert.equal(eventbriteSessionSpans(single).length, 1)
+})
 
 test('eventbrite events carry their source id as externalId', () => {
   assert.equal(eventbriteExternalId({ id: 123456789 }), '123456789')
