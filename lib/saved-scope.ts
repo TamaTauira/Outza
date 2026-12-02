@@ -120,3 +120,36 @@ export function saveRemovalRows<T extends { id: string; seriesKey?: string | nul
   if (!key) return []
   return list.filter((s) => eventSeriesKey(s) === key)
 }
+
+/**
+ * Saved reads soonest first (B10 / R-47): the next thing on is the first
+ * thing on the page, not the bottom of a save-order list. Ordering is by
+ * the event's own date, then its clock time — an untimed event sits after
+ * the day's timed ones — then id, so the order is stable across renders.
+ */
+export function sortSavedSoonest<T extends { id: string; date: string; time?: string | null }>(list: T[]): T[] {
+  const key = (ev: T) => `${ev.date.slice(0, 10)} ${ev.time && /^\d{1,2}:\d{2}/.test(ev.time) ? ev.time : '99:99'}`
+  return [...list].sort((a, b) => key(a).localeCompare(key(b)) || a.id.localeCompare(b.id))
+}
+
+const DAY_MS = 86400000
+
+/**
+ * The parts of a saved event's "when" (B10 / R-47): a date label that
+ * carries the year whenever the event is not in today's year — a January
+ * save read as this January is how tonight ended up buried under next
+ * year's gigs — plus a relative label for the near term ("Today",
+ * "Tomorrow", "In 3 days", up to 13 days out). Dates are the stored
+ * YYYY-MM-DD keys, compared in UTC like every other board date.
+ */
+export function savedWhenParts(dateIso: string, todayKey: string): { year: number | null; relative: string | null } {
+  const key = (dateIso ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || !/^\d{4}-\d{2}-\d{2}$/.test(todayKey)) return { year: null, relative: null }
+  const then = Date.parse(`${key}T00:00:00Z`)
+  const now = Date.parse(`${todayKey}T00:00:00Z`)
+  if (!Number.isFinite(then) || !Number.isFinite(now)) return { year: null, relative: null }
+  const days = Math.round((then - now) / DAY_MS)
+  const year = key.slice(0, 4) !== todayKey.slice(0, 4) ? Number(key.slice(0, 4)) : null
+  const relative = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days >= 2 && days <= 13 ? `In ${days} days` : null
+  return { year, relative }
+}

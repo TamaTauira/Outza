@@ -1,0 +1,132 @@
+/**
+ * Pure rules for the account itinerary sync (B10 / R-40).
+ *
+ * The Itinerary used to live only in this browser's storage, keyed per
+ * account, and signing out emptied the guest list — the plan self-
+ * destructed. It now also lives on the account (one row per person,
+ * the whole stop list as JSON — the UserCollection pattern, E2E-38).
+ * The device copy stays the working cache; these functions decide how
+ * the two copies reconcile, and what shape is allowed to cross the
+ * wire in either direction. No storage, no fetch, no clock reads
+ * beyond the stamps passed in — the client in lib/itinerary.ts and
+ * the route in app/api/me/itinerary share them.
+ */
+
+export interface ItineraryItemLike {
+  id: string
+  kind: 'event' | 'custom'
+  title: string
+  date: string
+  time: string | null
+  endTime: string | null
+  venueName: string | null
+  suburb: string | null
+  note: string | null
+  addedAt: number
+  href?: string | null
+  place?: string | null
+  city?: string | null
+  lat?: number | null
+  lng?: number | null
+  geoFailed?: boolean
+  okWith?: string[]
+  adId?: string | null
+  stopCategory?: string | null
+  imageUrl?: string | null
+  order?: number | null
+}
+
+export const MAX_ITINERARY_ITEMS = 200
+
+const str = (v: unknown, max: number): string | null => (typeof v === 'string' ? v.slice(0, max) : null)
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/**
+ * One stop, cleaned for the wire or the account row. Returns null for
+ * anything that cannot be a stop (no id, no title, no usable date) —
+ * a malformed entry is dropped, never repaired into a fake one.
+ */
+export function cleanItineraryItem(raw: unknown): ItineraryItemLike | null {
+  if (!raw || typeof raw !== 'object') return null
+  const e = raw as Record<string, unknown>
+  const id = str(e.id, 160)
+  const title = str(e.title, 300)
+  const date = str(e.date, 10)
+  if (!id || !title || !date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null
+  const okWith = Array.isArray(e.okWith) ? e.okWith.filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 160)).slice(0, 50) : undefined
+  return {
+    id,
+    kind: e.kind === 'custom' ? 'custom' : 'event',
+    title,
+    date,
+    time: str(e.time, 40),
+    endTime: str(e.endTime, 40),
+    venueName: str(e.venueName, 200),
+    suburb: str(e.suburb, 120),
+    note: str(e.note, 300),
+    addedAt: num(e.addedAt) ?? 0,
+    href: str(e.href, 500),
+    place: str(e.place, 400),
+    city: str(e.city, 60),
+    lat: num(e.lat),
+    lng: num(e.lng),
+    ...(e.geoFailed === true ? { geoFailed: true } : {}),
+    ...(okWith?.length ? { okWith } : {}),
+    adId: str(e.adId, 120),
+    stopCategory: str(e.stopCategory, 60),
+    imageUrl: str(e.imageUrl, 1000),
+    order: num(e.order),
+  }
+}
+
+/** A whole list, cleaned and capped. Non-array input reads as empty. */
+export function cleanItineraryItems(raw: unknown): ItineraryItemLike[] {
+  if (!Array.isArray(raw)) return []
+  const out: ItineraryItemLike[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    const clean = cleanItineraryItem(entry)
+    if (!clean || seen.has(clean.id)) continue
+    seen.add(clean.id)
+    out.push(clean)
+    if (out.length >= MAX_ITINERARY_ITEMS) break
+  }
+  return out
+}
+
+/**
+ * Union of the device list and the account list, by stop id: a stop
+ * that exists on either side survives the merge. When both sides hold
+ * the same stop, the account copy wins if the account row was written
+ * after this device last synced (its edits are the newer ones);
+ * otherwise the device copy wins. The result keeps the device list's
+ * order, with account-only stops appended in their account order.
+ */
+export function mergeItineraryItems(
+  local: ItineraryItemLike[],
+  remote: ItineraryItemLike[],
+  opts: { remoteNewer: boolean },
+): ItineraryItemLike[] {
+  const remoteById = new Map(remote.map((item) => [item.id, item]))
+  const seen = new Set<string>()
+  const out: ItineraryItemLike[] = []
+  for (const item of local) {
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    const other = remoteById.get(item.id)
+    out.push(other && opts.remoteNewer ? other : item)
+  }
+  for (const item of remote) {
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    out.push(item)
+  }
+  return out.slice(0, MAX_ITINERARY_ITEMS)
+}
+
+/** True when two stop lists carry the same stops with the same content (order-insensitive). */
+export function sameItineraryItems(a: ItineraryItemLike[], b: ItineraryItemLike[]): boolean {
+  if (a.length !== b.length) return false
+  const byId = new Map(a.map((item) => [item.id, JSON.stringify(item)]))
+  return b.every((item) => byId.get(item.id) === JSON.stringify(item))
+}

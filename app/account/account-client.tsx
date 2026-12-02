@@ -191,6 +191,11 @@ export function AccountClient() {
       </section>}
 
       {!promoter && <section className={card}>
+        <AccountCardHeader title="Itinerary" lede="Your plan lives on your account, on every device. Sign out and it’s still there when you come back — it isn’t stored on the device you happened to use. It’s separate from Saved: Saved is the keepers, the Itinerary is the plan for the day." />
+        <Button asChild size="md" variant="outline"><Link href="/itinerary">Open your Itinerary</Link></Button>
+      </section>}
+
+      {!promoter && <section className={card}>
         <AccountCardHeader title="Friends" />
         <form onSubmit={(e) => { e.preventDefault(); if (friendEmail) { friendAction({ email: friendEmail }, 'POST'); setFriendEmail('') } }} className="flex gap-2">
           <Input type="email" value={friendEmail} onChange={(e) => setFriendEmail(e.target.value)} placeholder="Friend's email" aria-label="Friend's email" className="min-w-0 flex-1" />

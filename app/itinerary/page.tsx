@@ -16,7 +16,8 @@ import { ViewToggle } from '@/components/view-toggle'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { useItinerary, useItineraryLabel, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, itineraryFinish, eventToItem, type ItineraryItem } from '@/lib/itinerary'
+import { useItinerary, useItineraryLabel, useItineraryStorage, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, itineraryFinish, eventToItem, type ItineraryItem } from '@/lib/itinerary'
+import { PlanningExplainer } from '@/components/planning-explainer'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayClock, formatTime } from '@/lib/format'
 import { formatAddress, formatVenueLine } from '@/lib/place'
@@ -124,6 +125,7 @@ type Hit = { id: string; title: string; date: string; time?: string | null; endT
 export default function ItineraryPage() {
   const { saved } = useSaved()
   const { status } = useSession() || {}
+  const storage = useItineraryStorage()
   const { items, add, remove, update, clear, has } = useItinerary()
   const { label, save: saveLabel } = useItineraryLabel()
   const [editing, setEditing] = useState<string | null>(null)
@@ -338,6 +340,8 @@ export default function ItineraryPage() {
       <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
         <PageHero variant="itinerary" />
 
+        <PlanningExplainer />
+
         {shared.length > 0 && (
           <section className="mt-hero rounded-card border border-border bg-card p-card" aria-label="Shared Itinerary">
             <h2 className="font-display text-h3">Shared Itinerary</h2>
@@ -356,7 +360,11 @@ export default function ItineraryPage() {
               size="page"
               art={{ src: '/mascot/itinerary-spot.webp', width: 266, height: 371, alt: 'Tummer reading a folded map' }}
               title="Nothing lined up yet."
-              body="Spot something worth leaving the house for, add it here, and stack the rest around it. Stays on this device while you’re signed in. Clears when you sign out. Separate from Saved."
+              body={storage === 'account'
+                ? 'Spot something worth leaving the house for, add it here, and stack the rest around it. Your plan lives on your account — separate from Saved.'
+                : storage === 'device'
+                  ? 'Spot something worth leaving the house for, add it here, and stack the rest around it. On this device for now — separate from Saved.'
+                  : 'Spot something worth leaving the house for, add it here, and stack the rest around it. Starts on this device; sign in and it moves to your account — separate from Saved.'}
               action={<Button type="button" onClick={() => openPanel('event')}>Add a stop</Button>}
               secondary={status !== 'authenticated' ? { href: '/login?next=/itinerary', label: 'Sign in' } : undefined}
             />
@@ -391,6 +399,9 @@ export default function ItineraryPage() {
                     {clock(start) ? ` · Starts ${clock(start)}` : ''}
                     {finish && formatTime(finish) ? ` · Finishes ${formatTime(finish)}` : ''}
                     {cities.length === 1 ? ` · ${cities[0]}` : ''}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {storage === 'account' ? 'Saved to your account — on every device.' : storage === 'device' ? 'On this device for now.' : 'On this device for now — sign in and it moves to your account.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -560,7 +571,7 @@ export default function ItineraryPage() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Clear the whole Itinerary?</AlertDialogTitle>
-            <AlertDialogDescription>Every stop on this device goes. Saved events stay saved.</AlertDialogDescription>
+            <AlertDialogDescription>{storage === 'account' ? 'Every stop in this plan goes, on every device. Saved events stay saved.' : 'Every stop on this device goes. Saved events stay saved.'}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep it</AlertDialogCancel>

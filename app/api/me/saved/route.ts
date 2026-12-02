@@ -32,7 +32,16 @@ async function list(userId: string) {
     },
   })
   const upcoming = rows.filter((r) => r.event && !isPastEvent(r.event) && !isHiddenFromPublic(r.event)).map((r) => r.event)
+  // Per-event reminder state rides along (B10 / R-47): the account's
+  // day-before nudge switch, plus the events this person has muted
+  // individually (WatchNotice kind REMINDER-OFF — the marker pattern
+  // B3 set with REMINDER-ARM). Additive: existing readers ignore it.
+  const [prefs, muted] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { reminderOptIn: true } }),
+    prisma.watchNotice.findMany({ where: { userId, kind: 'REMINDER-OFF' }, select: { eventId: true } }),
+  ])
   return NextResponse.json({
+    reminders: { globalOn: !!prefs?.reminderOptIn, off: muted.map((row) => row.eventId) },
     events: upcoming.map((event) => {
       const opened = omitCommunitySecrets(redactCommunityPublic({
         ...event,
@@ -78,6 +87,22 @@ export async function POST(req: Request) {
   const b = await req.json().catch(() => ({}))
   if (Array.isArray(b.ids)) {
     return NextResponse.json({ error: 'Save one event at a time.' }, { status: 400 })
+  }
+  // Per-event reminder toggle (B10 / R-47): { eventId, reminder } mutes
+  // or unmutes one saved event's day-before nudge, as a REMINDER-OFF
+  // marker row. The account switch itself stays on /api/me PATCH.
+  if (typeof b.eventId === 'string' && typeof b.reminder === 'boolean') {
+    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true } })
+    if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
+    if (b.reminder) {
+      await prisma.watchNotice.deleteMany({ where: { userId: me.id, kind: 'REMINDER-OFF', eventId: ev.id } })
+    } else {
+      await prisma.watchNotice.createMany({
+        data: [{ userId: me.id, kind: 'REMINDER-OFF', eventId: ev.id }],
+        skipDuplicates: true,
+      })
+    }
+    return NextResponse.json({ ok: true })
   }
   if (typeof b.eventId === 'string') {
     if (b.saved) {
