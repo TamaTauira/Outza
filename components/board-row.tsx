@@ -66,13 +66,18 @@ function ClockFace({ hm, ampm, floatNote }: { hm: string; ampm: string; floatNot
   )
 }
 
-/** Start over finish in one plain stack — the decorative gradient bracket is gone (R-28). */
+/** Gradient axis with a tick at each time (v15 M3, desktop parity 2026-11-30). */
 function TimeStack({ when }: { when: BoardRange }) {
   const end = when.endLine?.replace(/^–\s*/, '') ?? ''
   const [endHm, endAmpm = ''] = end ? end.split(' ') : ['', '']
   const hasEnd = !!endHm
   return (
     <div className={cn('vp-time', !hasEnd && 'is-one')} aria-label={timeLabel(when, end)}>
+      <span className="vp-time-axis" aria-hidden>
+        <span className="vp-time-axis-line" />
+        <span className="vp-time-axis-tick is-start" />
+        {hasEnd && <span className="vp-time-axis-tick is-end" />}
+      </span>
       <span className="vp-time-start"><ClockFace hm={when.hm} ampm={when.ampm} /></span>
       {hasEnd ? (
         <span className="vp-time-end">
@@ -126,6 +131,11 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
       className={cn('vp-mrow', !hasEnd && 'is-one', done && 'is-done', active && 'is-active', className)}
     >
       <span className="sr-only">{listClockLabel(when)}</span>
+      <span className="vp-mrow-axis" aria-hidden>
+        <span className="vp-mrow-axis-line" />
+        <span className="vp-mrow-axis-tick is-start" />
+        {hasEnd ? <span className="vp-mrow-axis-tick is-end" /> : null}
+      </span>
       <span className="vp-mrow-start" title={when.label}>
         <ListClock when={when} part="start" />
       </span>
