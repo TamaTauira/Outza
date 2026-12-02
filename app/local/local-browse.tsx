@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { CalendarDays, Heart, LayoutGrid, LayoutList, MapPin, Plus } from 'lucide-react'
+import { Bell, CalendarDays, Check, Heart, LayoutGrid, LayoutList, MapPin, Plus, X } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
 import { FilterBar, filterChipClass } from '@/components/filter-bar'
 import { ViewToggle } from '@/components/view-toggle'
@@ -12,7 +12,8 @@ import { BrowseHeader, BrowsePanel } from '@/components/browse-shell'
 import { lineupView } from '@/lib/lineup-view'
 import { CategoryChip } from '@/components/filter-chips'
 import { CATEGORIES } from '@/lib/categories'
-import { boardDisplayName } from '@/lib/cities'
+import { boardDisplayName, isGenericPlaceName } from '@/lib/cities'
+import { clearSuburbSeen, followKey, freshNearYou, isFollowed, nearYouItemKey, readSuburbFollows, readSuburbSeen, recordSeen, toggleFollow, writeSuburbFollows, writeSuburbSeen, type SuburbFollow } from '@/lib/local-follows'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Calendar } from '@/components/ui/calendar'
 import { HeroCard } from '@/components/hero-card'
@@ -57,6 +58,8 @@ export type LocalItem = {
   href: string
   kind?: string
   status?: string | null
+  /** A permanent venue listing itself, flagged by the feed (R-64). */
+  venue?: boolean
   lat?: number | null
   lng?: number | null
   blurb?: string | null
@@ -205,6 +208,51 @@ export function LocalBrowse({
   const picksLine = !items || featured.length >= 4
     ? 'Four picks. Swipe across, then the full list is below.'
     : `${['One', 'Two', 'Three'][featured.length - 1]} pick${featured.length === 1 ? '' : 's'}. Swipe across, then the full list is below.`
+  // Suburb follows + "new near you" (R-51). Device-held (lib/local-follows):
+  // follows and the seen baseline live in this browser. The baseline is the
+  // stored one, snapshotted once per visit, and it is only read or written
+  // in the board's default view (this weekend, unfiltered) — a filtered or
+  // differently-windowed slice is never allowed to define what counts as
+  // new. The first time a followed suburb's listings are seen they become
+  // the baseline silently; only later arrivals are ever shown as new, and
+  // the snapshot keeps the strip stable for the whole visit even as the
+  // stored baseline catches up underneath it.
+  const [follows, setFollows] = useState<SuburbFollow[]>([])
+  const [fresh, setFresh] = useState<LocalItem[]>([])
+  const baselineRef = useRef<Record<string, string[]> | null>(null)
+  useEffect(() => { setFollows(readSuburbFollows()) }, [])
+  const nearYouEligible = when === 'weekend' && !category && !suburb && !searching
+  useEffect(() => {
+    if (!items || !nearYouEligible) return
+    if (baselineRef.current === null) baselineRef.current = readSuburbSeen()
+    const keyed = items.map((ev) => ({ ...ev, seriesKey: ev.venue ? `venue:${ev.title}|${ev.suburb}`.toLowerCase() : null }))
+    const freshAll = freshNearYou(keyed, follows, baselineRef.current)
+    setFresh(freshAll.slice(0, 6))
+    // Arrivals past the strip's cap are not baselined unseen: they keep
+    // their "new" moment for a later visit instead of being consumed by
+    // a list they never appeared in.
+    const overflow = new Set(freshAll.slice(6).map(nearYouItemKey))
+    const seen = readSuburbSeen()
+    const next = recordSeen(keyed.filter((i) => !overflow.has(nearYouItemKey(i))), follows, seen)
+    if (JSON.stringify(next) !== JSON.stringify(seen)) writeSuburbSeen(next)
+  }, [items, follows, nearYouEligible])
+  const cityFollows = follows.filter((f) => f.city.toLowerCase() === city.toLowerCase())
+  const toggleSuburb = (name: string) => {
+    const wasFollowed = isFollowed(follows, city, name)
+    const next = toggleFollow(follows, city, name)
+    setFollows(next)
+    writeSuburbFollows(next)
+    if (wasFollowed) {
+      clearSuburbSeen(city, name)
+      // The visit snapshot forgets it too, so a re-follow later in this
+      // same visit starts from the re-follow, not from the stale snapshot.
+      if (baselineRef.current) {
+        const snap = { ...baselineRef.current }
+        delete snap[followKey({ city, suburb: name })]
+        baselineRef.current = snap
+      }
+    }
+  }
   const ordered = days
   // The shared map reads latitude/longitude, so Local items go through the
   // board adapter rather than the old map's lat/lng pin records. One record
@@ -230,8 +278,9 @@ export function LocalBrowse({
     <div className="min-w-0">
       <HeroCard
         image="/local/market-hero.jpg"
+        density="compact"
         title={<><span className="block">Good things are happening</span><span className="vp-gradient-line block text-brand-gradient">around the corner.</span></>}
-        lede="From weekend markets to neighbourhood garage sales, take a peep at what’s happening near you."
+        lede="The neighbourhood noticeboard — garage sales, markets, school fetes and pop-ups: the local stuff the big boards miss. Some favourites show up on the main board too."
       >
         <div className="mt-5 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
           <CityPicker value={city} onChange={setCity} onDark label="City" />
@@ -295,7 +344,7 @@ export function LocalBrowse({
                     </span>
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col p-2.5">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{sectionByKey(ev.section)?.short ?? 'Local'}</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{sectionByKey(ev.section)?.short ?? 'Local'}{ev.venue ? ' · Venue' : ''}</p>
                     <Link href={ev.href || '/local'} scroll={false} className="mt-1 block truncate text-sm font-semibold hover:text-primary">{ev.title}</Link>
                     <p className="mt-1 truncate text-xs text-muted-foreground">{[ev.suburb, dayLabel(ev.date, today), clock(ev.time)].filter(Boolean).join(' · ')}</p>
                   </div>
@@ -305,6 +354,37 @@ export function LocalBrowse({
           </div>
         )}
       </section>
+
+      {cityFollows.length > 0 && (
+        <section className="relative mt-section" aria-labelledby="local-near-you">
+          <h2 id="local-near-you" className="font-display text-h2">New near you</h2>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {cityFollows.map((f) => (
+              <span key={`${f.city}|${f.suburb}`} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary/10 pl-3 pr-1.5 text-sm font-semibold text-primary">
+                {f.suburb}
+                <button type="button" onClick={() => toggleSuburb(f.suburb)} aria-label={`Stop following ${f.suburb}`} className="grid h-6 w-6 place-items-center rounded-full hover:bg-primary/15">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </span>
+            ))}
+          </div>
+          {fresh.length > 0 ? (
+            <div className="mt-4 divide-y divide-border rounded-2xl border border-border bg-card">
+              {fresh.map((ev) => (
+                <div key={rowKey(ev)} className="flex items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <Link href={ev.href || '/local'} scroll={false} className="block truncate font-semibold hover:text-primary">{ev.title}</Link>
+                    <p className="mt-0.5 truncate text-xs text-muted-foreground">{[ev.suburb, dayLabel(ev.date, today), clock(ev.time)].filter(Boolean).join(' · ')}</p>
+                  </div>
+                  <SaveButton saved={isSaved(localFeedSaveId(ev))} onClick={() => save(ev)} label={isSaved(localFeedSaveId(ev)) ? `Remove ${ev.title} from saved` : `Save ${ev.title}`} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-muted-foreground">You’re following {cityFollows.map((f) => f.suburb).join(', ')}. New listings near you will land here.</p>
+          )}
+        </section>
+      )}
 
       <section id="local-board" className="mt-section scroll-mt-24" aria-labelledby="local-results">
         <BrowsePanel clip className="vp-local-panel">
@@ -374,6 +454,12 @@ export function LocalBrowse({
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 text-sm text-muted-foreground sm:px-5" aria-live="polite">
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-free" />
             <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
+            {suburb && (
+              <button type="button" onClick={() => toggleSuburb(suburb)} aria-pressed={isFollowed(follows, city, suburb)} className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-semibold text-primary hover:bg-primary/10">
+                {isFollowed(follows, city, suburb) ? <Check className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
+                {isFollowed(follows, city, suburb) ? `Following ${suburb}` : `Follow ${suburb}`}
+              </button>
+            )}
           </div>
 
           {mode === 'map' && (
@@ -526,6 +612,20 @@ export function localItemVenue(ev: LocalItem): { venueName: string; venueAddress
   return { venueName: ev.address || ev.suburb || ev.title, venueAddress: ev.address ?? null }
 }
 
+const STATE_NAME = /^(new south wales|victoria|queensland|western australia|south australia|tasmania|northern territory|australian capital territory)$/i
+
+/**
+ * The suburb a row should print for this item. The feed's stored suburb is
+ * usually the real one; when it is a state or city name (an import
+ * artefact) it is worse than useless, so the row falls back to parsing
+ * the suburb out of the address, which is what BoardRow does with null.
+ */
+function rowSuburb(ev: LocalItem): string | null {
+  const stored = (ev.suburb ?? '').trim()
+  if (!stored || STATE_NAME.test(stored) || isGenericPlaceName(stored)) return null
+  return stored
+}
+
 function toBoardEvent(ev: LocalItem): BoardEvent {
   const section = sectionByKey(ev.section)
   const place = localItemVenue(ev)
@@ -539,17 +639,24 @@ function toBoardEvent(ev: LocalItem): BoardEvent {
     endTime: ev.endTime ?? null,
     venueName: place.venueName,
     venueAddress: place.venueAddress,
-    suburb: null,
+    // The item's real suburb (R-35): BoardRow used to receive null here
+    // and re-parse a "suburb" out of the address — for an address like
+    // "Beare Park, 16 Esplanade" that parse returns the venue's own name,
+    // so the row printed the venue twice ("Beare Park, 16 Esplanade ·
+    // Beare Park"). With the suburb carried through, the row reads
+    // venue once, then the suburb.
+    suburb: rowSuburb(ev),
     category: section?.boardCategory ?? 'Community',
     // The Local section key rides along so the map popup's picture
     // resolves from the section (its holding scene), not the board
     // category the pin and the row type are keyed to.
     section: ev.section,
-    // BoardRow's Type column reads subTags[0] before the category. Carry the
-    // section's own subTags — the same ones the Discover board event holds for
-    // these items — so the Type column matches Discover per event; sections
-    // without subTags fall through to the standard category name.
-    subTags: [...(section?.subTags ?? [])],
+    // BoardRow's Type column reads subTags[0] before the category. On
+    // Local surfaces the one classification is the section's own label
+    // (the standing one-label rule: picks rail, board cards, peek, detail,
+    // Saved and the map popup all carry it), so the section's short label
+    // leads, with the section's own subTags kept behind it.
+    subTags: [...new Set([section?.short, ...(section?.subTags ?? [])].filter((t): t is string => !!t))],
     isLGBTI: false,
     isFree: ev.isFree,
     price: ev.price,
@@ -568,7 +675,7 @@ function BoardCard({ ev, hot, onHot, saved, onSave, onOpen }: { ev: LocalItem; h
   const status = ev.status === 'CANCELLED' ? 'Cancelled' : ev.status === 'POSTPONED' ? 'Postponed' : ''
   const when = formatBoardRange({ date: ev.date, time: ev.time, endTime: ev.endTime, city: ev.city })
   const price = listPriceLabel(ev.isFree, ev.price)
-  const place = listPlaceLine([ev.suburb, status].filter(Boolean).join(' · '), when.endNote)
+  const place = listPlaceLine([ev.suburb, status, ev.venue ? 'Venue' : ''].filter(Boolean).join(' · '), when.endNote)
   return (
     <ListingBoardCard
       rowId={rowKey(ev)}
