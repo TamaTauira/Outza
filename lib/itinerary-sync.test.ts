@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cleanItineraryItems, cleanTombstones, mergeItineraryItems, mergeTombstones, sameItineraryItems, type ItineraryItemLike } from './itinerary-sync'
+import { cleanItineraryItems, cleanTombstones, mergeItineraryItems, mergeTombstones, sameItineraryItems, sameTombstones, type ItineraryItemLike } from './itinerary-sync'
 
 const stop = (id: string, extra: Partial<ItineraryItemLike> = {}): ItineraryItemLike => ({
   id, kind: 'event', title: `Stop ${id}`, date: '2026-12-05', time: '19:00', endTime: null,
@@ -48,6 +48,21 @@ test('tombstones keep a cleared stop cleared across merges, but a re-add survive
   assert.deepEqual(readded.map((i) => i.id), ['b'])
   assert.deepEqual(cleanTombstones({ a: 5, b: 'x', c: -1 }), { a: 5 })
   assert.deepEqual(cleanTombstones([1, 2]), {})
+})
+
+test('comparisons ignore key order (JSONB round-trips reorder keys)', () => {
+  const a = stop('a')
+  const shuffled = { addedAt: a.addedAt, note: a.note, imageUrl: a.imageUrl, suburb: a.suburb, timeEnd: a.timeEnd, timeStart: a.timeStart, date: a.date, venue: a.venue, title: a.title, id: a.id } as ItineraryItemLike
+  assert.equal(sameItineraryItems([a], [shuffled]), true)
+  assert.equal(sameTombstones({ a: 1, b: 2 }, { b: 2, a: 1 }), true)
+  assert.equal(sameTombstones({ a: 1 }, { a: 2 }), false)
+  // The tombstone cap keeps the newest removals, not the oldest.
+  const many: Record<string, number> = {}
+  for (let i = 0; i < 600; i += 1) many[`s${i}`] = i + 1
+  const cleaned = cleanTombstones(many)
+  assert.equal(Object.keys(cleaned).length, 500)
+  assert.equal(cleaned.s599, 600)
+  assert.equal(cleaned.s0, undefined)
 })
 
 test('same-list comparison ignores order but not content', () => {

@@ -94,15 +94,23 @@ export function cleanItineraryItems(raw: unknown): ItineraryItemLike[] {
   return out
 }
 
-/** Removal markers, cleaned: stop id → when it was removed (epoch ms). */
+/** Removal markers, cleaned: stop id → when it was removed (epoch ms). Capped at the 500 NEWEST — dropping the newest would resurrect the most recently removed stops. */
 export function cleanTombstones(raw: unknown): Record<string, number> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const valid = Object.entries(raw as Record<string, unknown>)
+    .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]) && entry[1] > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 500)
   const out: Record<string, number> = {}
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key.slice(0, 160)] = value
-    if (Object.keys(out).length >= 500) break
-  }
+  for (const [key, value] of valid) out[key.slice(0, 160)] = value
   return out
+}
+
+/** Tombstone sets compared by content, never by key order (which differs per device and per JSONB round-trip). */
+export function sameTombstones(a: Record<string, number>, b: Record<string, number>): boolean {
+  const aKeys = Object.keys(a)
+  if (aKeys.length !== Object.keys(b).length) return false
+  return aKeys.every((key) => b[key] === a[key])
 }
 
 /** Two tombstone sets combined: the later removal wins per stop. */
@@ -158,6 +166,18 @@ export function mergeItineraryItems(
 /** True when two stop lists carry the same stops with the same content (order-insensitive). */
 export function sameItineraryItems(a: ItineraryItemLike[], b: ItineraryItemLike[]): boolean {
   if (a.length !== b.length) return false
-  const byId = new Map(a.map((item) => [item.id, JSON.stringify(item)]))
-  return b.every((item) => byId.get(item.id) === JSON.stringify(item))
+  const byId = new Map(b.map((item) => [item.id, item]))
+  return a.every((item) => {
+    const other = byId.get(item.id)
+    if (!other) return false
+    return item.title === other.title
+      && item.venue === other.venue
+      && item.date === other.date
+      && item.timeStart === other.timeStart
+      && item.timeEnd === other.timeEnd
+      && item.suburb === other.suburb
+      && item.imageUrl === other.imageUrl
+      && (item.note ?? undefined) === (other.note ?? undefined)
+      && item.addedAt === other.addedAt
+  })
 }

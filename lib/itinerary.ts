@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { isPastEvent } from '@/lib/seo'
 import { GUEST_ITINERARY_KEY, ITINERARY_KEY_PREFIX, LEGACY_ITINERARY_KEY, guestItineraryLands, itineraryStorageKey } from '@/lib/itinerary-scope'
-import { cleanItineraryItems, cleanTombstones, isTombstoned, mergeItineraryItems, mergeTombstones, sameItineraryItems } from '@/lib/itinerary-sync'
+import { cleanItineraryItems, cleanTombstones, isTombstoned, mergeItineraryItems, mergeTombstones, sameItineraryItems, sameTombstones } from '@/lib/itinerary-sync'
 import { readJson } from '@/lib/client-fetch'
 
 /** One stop in the visitor's itinerary: an VibePeep event or their own custom stop (dinner, meet-up…). */
@@ -94,7 +94,7 @@ export function itineraryAccountSynced(userId: string | null | undefined): boole
   try { return localStorage.getItem(syncedKey(userId)) === '1' } catch { return false }
 }
 
-interface ItineraryMeta { lastSyncAt: number; tombstones: Record<string, number> }
+interface ItineraryMeta { lastSyncAt: number; tombstones: Record<string, number>; lifted: string[] }
 
 function readMeta(userId: string): ItineraryMeta {
   try {
@@ -102,8 +102,9 @@ function readMeta(userId: string): ItineraryMeta {
     return {
       lastSyncAt: typeof meta?.lastSyncAt === 'number' ? meta.lastSyncAt : 0,
       tombstones: cleanTombstones(meta?.tombstones),
+      lifted: Array.isArray(meta?.lifted) ? meta.lifted.filter((id): id is string => typeof id === 'string').slice(0, 200) : [],
     }
-  } catch { return { lastSyncAt: 0, tombstones: {} } }
+  } catch { return { lastSyncAt: 0, tombstones: {}, lifted: [] } }
 }
 
 function writeMeta(userId: string, meta: ItineraryMeta) {
@@ -154,22 +155,70 @@ function recordTombstones(userId: string, ids: string[]) {
   const now = Date.now()
   const tombstones = { ...meta.tombstones }
   for (const id of ids) tombstones[id] = now
-  writeMeta(userId, { ...meta, tombstones })
+  writeMeta(userId, { ...meta, tombstones, lifted: meta.lifted.filter((liftedId) => !ids.includes(liftedId)) })
 }
 
+/**
+ * A re-add lifts the stop's tombstone — locally at once, and on the
+ * account at the next write (the id travels in the PUT's `lifted`
+ * list and the route deletes the stored marker). Without the lift,
+ * survival would depend on the removing and re-adding devices'
+ * clocks agreeing, which they cannot be relied on to do.
+ */
 function liftTombstone(userId: string, id: string) {
   const meta = readMeta(userId)
-  if (!(id in meta.tombstones)) return
   const tombstones = { ...meta.tombstones }
   delete tombstones[id]
-  writeMeta(userId, { ...meta, tombstones })
+  const lifted = meta.lifted.includes(id) ? meta.lifted : [...meta.lifted, id]
+  writeMeta(userId, { ...meta, tombstones, lifted })
 }
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null
+let pushInFlight: Promise<void> | null = null
 
 function schedulePush(userId: string) {
   if (pushTimer) clearTimeout(pushTimer)
-  pushTimer = setTimeout(() => { void pushItinerary(userId) }, 600)
+  pushTimer = setTimeout(() => {
+    pushTimer = null
+    pushInFlight = pushItinerary(userId).finally(() => { pushInFlight = null })
+    void pushInFlight
+  }, 600)
+}
+
+/**
+ * Land whatever is pending for the signed-in account, now. Called by
+ * the sign-out helper BEFORE the session is torn down — afterwards
+ * the account write would be refused (401/409) and the stops would
+ * wait for the next sign-in on this device.
+ */
+export async function flushItinerarySync(): Promise<void> {
+  if (pushInFlight) { await pushInFlight; return }
+  if (!pushTimer || !boundUser) return
+  clearTimeout(pushTimer)
+  pushTimer = null
+  await pushItinerary(boundUser)
+}
+
+/**
+ * Last-resort flush as the page goes away: a direct keepalive PUT of
+ * this device's list (no read first — there is no time, and the next
+ * reconcile on any device merges properly). The session cookie is
+ * still valid at pagehide, unlike after a sign-out completes.
+ */
+function flushOnPageHide() {
+  if (!pushTimer || !boundUser) return
+  clearTimeout(pushTimer)
+  pushTimer = null
+  const userId = boundUser
+  const key = itineraryStorageKey(userId)
+  const meta = readMeta(userId)
+  let label: string | null = null
+  try { label = localStorage.getItem(`${key}:label`) } catch {}
+  void putRemote(userId, prunePast(readKey(key)), label, meta.tombstones, meta.lifted)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushOnPageHide)
 }
 
 interface RemoteItinerary { items: ItineraryItem[]; label: string | null; updatedAt: number | null; tombstones: Record<string, number> }
@@ -195,13 +244,13 @@ function prunePast(list: ItineraryItem[]): ItineraryItem[] {
   return list.filter((item) => !item.date || item.date >= cutoff)
 }
 
-async function putRemote(userId: string, items: ItineraryItem[], label: string | null, tombstones: Record<string, number>): Promise<number | null> {
+async function putRemote(userId: string, items: ItineraryItem[], label: string | null, tombstones: Record<string, number>, lifted: string[]): Promise<number | null> {
   try {
     const res = await fetch('/api/me/itinerary', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       keepalive: true,
-      body: JSON.stringify({ ownerId: userId, items, label, tombstones }),
+      body: JSON.stringify({ ownerId: userId, items, label, tombstones, lifted }),
     })
     if (!res.ok) return null
     const payload = (await res.json().catch(() => null)) as { updatedAt?: number } | null
@@ -237,17 +286,23 @@ async function reconcileItinerary(userId: string): Promise<void> {
       localLabel = remote.label
     }
   } catch {}
-  writeMeta(userId, { lastSyncAt: meta.lastSyncAt, tombstones })
+  writeMeta(userId, { lastSyncAt: meta.lastSyncAt, tombstones, lifted: meta.lifted })
   const remoteVisible = remote.items.filter((item) => !isTombstoned(item, tombstones))
   const behind = !sameItineraryItems(merged, remoteVisible)
     || localLabel !== remote.label
-    || JSON.stringify(tombstones) !== JSON.stringify(remote.tombstones)
+    || !sameTombstones(tombstones, remote.tombstones)
+    || meta.lifted.length > 0
   if (!behind) {
+    // The account already reflects every lift: the queue is done.
+    if (meta.lifted.length) writeMeta(userId, { ...readMeta(userId), lifted: [] })
     markSynced(userId, remote.updatedAt)
     return
   }
-  const storedAt = await putRemote(userId, merged, localLabel, tombstones)
-  if (storedAt != null) markSynced(userId, storedAt)
+  const storedAt = await putRemote(userId, merged, localLabel, tombstones, meta.lifted)
+  if (storedAt != null) {
+    writeMeta(userId, { ...readMeta(userId), lifted: [] })
+    markSynced(userId, storedAt)
+  }
 }
 
 /** Push after a local change: a full reconcile, so a write from this device merges with the account copy instead of overwriting it. */
@@ -282,15 +337,11 @@ export function useItineraryStorage(): 'guest' | 'device' | 'account' {
 export function bindItineraryUser(userId: string | null) {
   if (boundUser === userId) return
   const previous = boundUser
-  // Flush a pending push for the account being left before the bind
-  // moves on: an add followed quickly by a sign-out still lands. The
-  // flush runs while boundUser is still the previous account, and the
-  // PUT is keepalive, so it survives the navigation that follows.
-  if (previous && pushTimer) {
-    clearTimeout(pushTimer)
-    pushTimer = null
-    void pushItinerary(previous)
-  }
+  // No flush here: by the time a sign-out reaches this bind, the
+  // session cookie is already gone and an account write would be
+  // refused. Pending pushes are landed BEFORE teardown instead —
+  // flushItinerarySync from the sign-out helper, and flushOnPageHide
+  // when the page goes away.
   if (armedProudUser && armedProudUser !== userId) armedProudUser = null
   boundUser = userId
   try { localStorage.removeItem(LEGACY_ITINERARY_KEY) } catch {}

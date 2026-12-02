@@ -73,9 +73,20 @@ export async function PUT(req: Request) {
   const items = cleanItineraryItems(b.items)
   const label = typeof b.label === 'string' ? b.label.trim().slice(0, 80) || null : null
   const incomingTombstones = cleanTombstones(b.tombstones)
+  // Stops this device re-added after removing them: their tombstones
+  // are lifted (deleted), so the re-add survives regardless of the
+  // two devices' clocks. Only ids actually present in the pushed
+  // list can be lifted.
+  const lifted = Array.isArray(b.lifted)
+    ? b.lifted.filter((id): id is string => typeof id === 'string').slice(0, 200)
+    : []
   try {
     const existing = await prisma.userItinerary.findUnique({ where: { userId: me.id }, select: { tombstones: true } })
     const tombstones = mergeTombstones(cleanTombstones(existing?.tombstones), incomingTombstones)
+    if (lifted.length) {
+      const present = new Set(items.map((item) => item.id))
+      for (const id of lifted) if (present.has(id)) delete tombstones[id]
+    }
     const row = await prisma.userItinerary.upsert({
       where: { userId: me.id },
       create: { userId: me.id, items, label, tombstones },
