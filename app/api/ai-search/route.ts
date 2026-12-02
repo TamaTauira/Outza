@@ -4,6 +4,7 @@ import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
 import { sydneyNow, toMinutes } from '@/lib/board'
 import { areaGroupForPlace, CATEGORIES, conflictsWithMusicIntent, presentListing } from '@/lib/categories'
+import { heldBackTitle } from '@/lib/community-shared'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
@@ -200,6 +201,12 @@ export async function POST(req: NextRequest) {
         return [] as Awaited<ReturnType<typeof prisma.event.findMany>>
       })
       return rows.filter((e) => {
+        // The board's R-45 hold (B7) applies here too, through the same
+        // shared predicate shapeBoard uses — private and institutional
+        // gatherings (a Year 6 graduation dinner) are not public answers,
+        // whichever surface asks. Applied to every pass, including the
+        // keyword-free pool, because it sits inside run().
+        if (heldBackTitle(e.title)) return false
         const mins = toMinutes(e.time)
         if (e.date.toISOString().slice(0, 10) === today && mins !== null && mins < now.minutes - 60) return false
         if (filters.soon && (mins === null || mins < now.minutes - 30 || mins > now.minutes + 180)) return false

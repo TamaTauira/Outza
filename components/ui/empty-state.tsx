@@ -22,6 +22,7 @@ export function EmptyState({
   action,
   secondary,
   examples,
+  examplesLabel,
   icon,
   mascot,
   art,
@@ -34,6 +35,8 @@ export function EmptyState({
   action?: ReactNode | ActionObject
   secondary?: { href?: string; label: string; onClick?: () => void }
   examples?: string[]
+  /** Visible heading above the examples, so samples never read as the visitor's own data. */
+  examplesLabel?: string
   icon?: ReactNode
   mascot?: boolean
   /** Static spot illustration shown in the mascot slot instead of the buddy. */
@@ -65,11 +68,14 @@ export function EmptyState({
         </div>
       </div>
       {examples && examples.length > 0 ? (
-        <ul className="mx-auto mt-8 max-w-md space-y-2 text-left lg:grid lg:max-w-none lg:grid-cols-3 lg:gap-card lg:space-y-0" aria-hidden>
-          {examples.map((example) => (
-            <li key={example} className="rounded-card border border-dashed border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">{example}</li>
-          ))}
-        </ul>
+        <div className="mt-8" role={examplesLabel ? 'group' : undefined} aria-label={examplesLabel}>
+          {examplesLabel ? <p className="vp-eyebrow text-center text-muted-foreground lg:text-left" aria-hidden>{examplesLabel}</p> : null}
+          <ul className={cn('mx-auto max-w-md space-y-2 text-left lg:grid lg:max-w-none lg:grid-cols-3 lg:gap-card lg:space-y-0', examplesLabel && 'mt-3')} aria-hidden={!examplesLabel}>
+            {examples.map((example) => (
+              <li key={example} className="rounded-card border border-dashed border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">{example}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </div>
   )

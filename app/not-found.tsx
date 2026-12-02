@@ -23,7 +23,12 @@ export default function NotFound() {
           <VibePeepMascot className="w-40 sm:w-48" priority alt="VibePeep the robot, looking around and waving" />
           <h1 className="mt-4 font-display text-h1">I peeked everywhere.</h1>
           <p className="mt-2 text-base text-muted-foreground">This page isn&apos;t on. Not tonight, not in any city.</p>
-          <Button asChild className="mt-6"><Link href="/">Back to what&apos;s on</Link></Button>
+          <form action="/search" method="get" className="mt-6 flex w-full max-w-md gap-2" role="search">
+            <label htmlFor="not-found-search" className="sr-only">Search what&apos;s on</label>
+            <input id="not-found-search" name="q" type="search" placeholder="Search what’s on" className="h-control min-w-0 flex-1 rounded-control border border-border bg-background px-3 text-base" />
+            <Button type="submit">Search</Button>
+          </form>
+          <Button asChild variant="outline" className="mt-3"><Link href="/">Back to what&apos;s on</Link></Button>
           <DigestCapture className="mt-8 w-full max-w-md" />
         </div>
         <nav aria-label="Popular pages" className="mt-10 hidden w-full lg:mt-0 lg:block">

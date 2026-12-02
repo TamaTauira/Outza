@@ -2,7 +2,6 @@
 
 import dynamic from 'next/dynamic'
 import { useEffect } from 'react'
-import Link from 'next/link'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { runAskPop } from '@/components/ask-pop'
 import type { SearchHints } from '@/lib/search-hints'
@@ -83,15 +82,10 @@ export function AskSheet({
         event.preventDefault()
         returnFocus()
       }}
-      description={
-        <>
-          Search in your own words, or ask for a plan like “plan my Saturday”. I’ll line up the stops here. Nothing is saved until you add it to your{' '}
-          <Link href="/itinerary" className="font-semibold text-primary underline underline-offset-2" onClick={() => onOpenChange(false)}>
-            Itinerary
-          </Link>
-          .
-        </>
-      }
+      // No visible preamble (R-38): the sheet opens on the input, keyboard
+      // up. The explanation stays as the sheet's accessible description.
+      descriptionClassName="sr-only"
+      description="Search in your own words, or ask for a plan like “plan my Saturday”. I’ll line up the stops here. Nothing is saved until you add it to your Itinerary."
     >
       {open && (
         <AiSearchBar

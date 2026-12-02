@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { ensureGuestKey, readGuestKey } from '@/lib/guest'
-import { canChangePrivateStop, cleanDisplayName, cleanPlanName, cleanPrivateStop, newPlanToken, orderPlanStops, planDateKey } from '@/lib/together'
+import { canChangePrivateStop, cleanDisplayName, cleanPlanName, cleanPrivateStop, defaultPlanName, newPlanToken, orderPlanStops, planDateKey } from '@/lib/together'
 import { CITY_NAMES } from '@/lib/cities'
 import { locateAddress } from '@/lib/geocode'
 import { coordsFitCity } from '@/lib/travel'
@@ -195,12 +195,14 @@ async function touchMember(planId: string, who: Actor, name?: string) {
 }
 
 export async function createPlan(who: Actor, input: { name?: unknown; city?: unknown; planDate?: unknown; eventIds?: unknown; surface?: unknown }) {
-  const name = cleanPlanName(input.name)
-  if (!name) return { error: 'Give the plan a name', status: 400 as const }
   const city = typeof input.city === 'string' && CITY_NAMES.includes(input.city) ? input.city : null
   const dateKey = planDateKey(input.planDate)
   const ids = Array.isArray(input.eventIds) ? input.eventIds.filter((id): id is string => typeof id === 'string').slice(0, 12) : []
-  const events = ids.length ? await prisma.event.findMany({ where: { id: { in: ids } }, select: { id: true } }) : []
+  const events = ids.length ? await prisma.event.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } }) : []
+  // The name is asked at share time, not up front (R-37): an unnamed plan
+  // takes its first event's title, or the plain crew label when blank.
+  const firstEvent = events.find((event) => event.id === ids[0]) ?? events[0]
+  const name = cleanPlanName(input.name) ?? defaultPlanName(firstEvent?.title)
   const plan = await prisma.togetherPlan.create({
     data: {
       token: newPlanToken(),
@@ -345,6 +347,20 @@ export async function castVote(token: string, who: Actor, itemId: string, name?:
   else if (current) await prisma.togetherVote.update({ where: { id: current.id }, data: { itemId } })
   else await prisma.togetherVote.create({ data: { planId: plan.id, itemId, userId: who.userId, guestKey: who.userId ? null : who.guestKey } })
   return { ok: true as const }
+}
+
+/** The person who created the plan can rename it — the name is asked at share time (R-37). Members and guests cannot. */
+export async function renamePlan(token: string, who: Actor, input: { name?: unknown }) {
+  const plan = await prisma.togetherPlan.findUnique({
+    where: { token },
+    select: { id: true, creatorId: true, creatorGuest: true },
+  })
+  if (!plan) return { error: 'Plan not found', status: 404 as const }
+  if (!isCreator(plan, who)) return { error: 'Only the person who made this plan can rename it', status: 403 as const }
+  const name = cleanPlanName(input?.name)
+  if (!name) return { error: 'Give the plan a name', status: 400 as const }
+  await prisma.togetherPlan.update({ where: { id: plan.id }, data: { name, updatedAt: new Date() } })
+  return { ok: true as const, name }
 }
 
 /** The person who created the plan can remove it. Members and guests cannot. */

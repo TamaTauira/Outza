@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Loader2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { CITIES } from '@/lib/cities'
+import { formatDate } from '@/lib/format'
 import { PageHero } from '@/components/page-hero'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -32,7 +33,7 @@ export function TogetherHome() {
     try {
       const res = await fetch('/api/together', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, city, planDate: planDate || undefined }),
+        body: JSON.stringify({ name: name.trim() || undefined, city, planDate: planDate || undefined }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error ?? 'Oops, that plan didn’t land. Give it another go.')
@@ -47,11 +48,40 @@ export function TogetherHome() {
     <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
       <PageHero variant="together" />
 
-      <div className="mt-6 grid min-w-0 items-stretch gap-6 lg:grid-cols-2">
+      <div className="mt-6 grid min-w-0 items-start gap-6 lg:grid-cols-2">
+      <section className="min-w-0">
+        <h2 className="mb-3 font-display text-2xl font-bold">Your plans</h2>
+        {plans === null && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
+        {plans?.length === 0 && (
+          <EmptyState
+            size="page"
+            title="No crew plans yet. Who’s in?"
+            lede="Start from any event’s Plan button and the plan builds itself — or start a blank one. Send one link and the group votes. Guests can join without an account."
+            action={{ href: '/', label: 'Browse events' }}
+            examples={['Saturday in Newtown · 3 options', 'Sunday with the kids · 2 options', 'Friday drinks · 4 options']}
+            examplesLabel="Example plans"
+          />
+        )}
+        <ul className="space-y-2">
+          {plans?.map((plan) => (
+            <li key={plan.token}>
+              <Link href={`/together/${plan.token}`} className="block rounded-hero border border-border bg-card p-5 hover:bg-muted">
+                <span className="font-semibold">{plan.name}</span>
+                <span className="block text-sm text-muted-foreground mt-0.5">
+                  {[plan.city, plan.planDate ? formatDate(plan.planDate) : null, `${plan.items} options`, `${plan.votes} votes`].filter(Boolean).join(' · ')}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <Surface pad="lg" radius="hero" className="min-w-0 border-0">
-      <form onSubmit={create} className="space-y-3">
-        <label className="block text-sm font-semibold" htmlFor="plan-name">Plan name</label>
-        <input id="plan-name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={80} placeholder="Saturday in Newtown" className="h-control w-full rounded-control border border-border bg-background px-3 text-base" />
+      <h2 className="font-display text-2xl font-bold">Start a blank plan</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Every field is optional — name it now, or when you share the link.</p>
+      <form onSubmit={create} className="mt-4 space-y-3">
+        <label className="block text-sm font-semibold" htmlFor="plan-name">Plan name <span className="font-normal text-muted-foreground">(optional)</span></label>
+        <input id="plan-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Saturday in Newtown" className="h-control w-full rounded-control border border-border bg-background px-3 text-base" />
         <div className="grid sm:grid-cols-2 gap-3">
           <label className="block text-sm">
             <span className="font-semibold">City <span className="font-normal text-muted-foreground">(optional)</span></span>
@@ -67,32 +97,6 @@ export function TogetherHome() {
         <Button disabled={busy} loading={busy}><Users className="h-4 w-4" />Rally the crew</Button>
       </form>
       </Surface>
-
-      <section className="min-w-0">
-        <h2 className="mb-3 font-display text-2xl font-bold">Your plans</h2>
-        {plans === null && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
-        {plans?.length === 0 && (
-          <EmptyState
-            size="page"
-            title="No crew plans yet. Who’s in?"
-            lede="Shortlist a few events, send one link, and vote. Guests can join without an account."
-            action={{ href: '/', label: 'Browse events' }}
-            examples={['Saturday in Newtown · 3 options', 'Sunday with the kids · 2 options', 'Friday drinks · 4 options']}
-          />
-        )}
-        <ul className="space-y-2">
-          {plans?.map((plan) => (
-            <li key={plan.token}>
-              <Link href={`/together/${plan.token}`} className="block rounded-hero border border-border bg-card p-5 hover:bg-muted">
-                <span className="font-semibold">{plan.name}</span>
-                <span className="block text-sm text-muted-foreground mt-0.5">
-                  {[plan.city, plan.planDate, `${plan.items} options`, `${plan.votes} votes`].filter(Boolean).join(' · ')}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
       </div>
     </main>
   )
