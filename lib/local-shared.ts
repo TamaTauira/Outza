@@ -2,7 +2,7 @@
 
 export const LOCAL_CATEGORIES = [
   { key: 'GARAGE', label: 'Garage & moving sales', short: 'Garage sale', blurb: 'Household goods, furniture, clothing and collectibles from local sellers.' },
-  { key: 'WAREHOUSE', label: 'Warehouse & clearance sales', short: 'Clearance', blurb: 'Temporary sales from fashion labels, retailers and wholesalers.' },
+  { key: 'WAREHOUSE', label: 'Warehouse sales', short: 'Warehouse sale', blurb: 'Temporary sales from fashion labels, retailers and wholesalers.' },
   { key: 'MARKET', label: 'Markets & pop-up shops', short: 'Market / pop-up', blurb: 'Vintage and makers’ markets, food stalls, seasonal markets and independent pop-ups.' },
   { key: 'COMMUNITY', label: 'Community events & activities', short: 'Community event', blurb: 'Fundraisers, exhibitions, festivals, neighbourhood celebrations, trivia, fitness and hobby meetups.' },
 ] as const

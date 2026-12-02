@@ -29,9 +29,12 @@ test('corner buttons open Local with the category it already filters on', () => 
   assert.equal(localCategoryPath('school-fundraisers'), '/local?category=school-fundraisers')
   assert.equal(localCategoryPath('community-sport'), '/local?category=community-sport')
   assert.equal(localCategoryPath('neighbourhood-popups'), '/local?category=neighbourhood-popups')
-  assert.equal(CORNER_LOCAL_CATEGORY.workshops, 'neighbourhood-popups')
-  assert.equal(localCategoryPath('workshops'), '/local?category=neighbourhood-popups')
+  assert.equal(CORNER_LOCAL_CATEGORY.workshops, 'workshops-classes')
+  assert.equal(localCategoryPath('workshops'), '/local?category=workshops-classes')
+  // A corner target must be a real section the board can filter on; it does
+  // not need a rail tile (the workshops tile is still to come).
+  const sectionKeys = new Set(COMMUNITY_SECTIONS.map((section) => section.key))
   for (const key of Object.values(CORNER_LOCAL_CATEGORY)) {
-    assert.ok(LOCAL_TILES.some((tile) => tile.key === key), key)
+    assert.ok(sectionKeys.has(key), key)
   }
 })

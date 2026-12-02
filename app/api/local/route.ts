@@ -82,9 +82,9 @@ function communityPhoto(ev: {
   return feedPhoto([assetUrl(ev.imageAsset), ev.imageUrl])
 }
 
-function feedPin(section: string, city: string, suburb: string, lat?: number | null, lng?: number | null) {
+function feedPin(section: string, city: string, suburb: string, lat?: number | null, lng?: number | null, text?: string | null) {
   const place = placeFromText({ city, suburb })
-  return chooseFeedPin(section, { lat, lng }, { lat: place.lat, lng: place.lng })
+  return chooseFeedPin(section, { lat, lng }, { lat: place.lat, lng: place.lng }, text)
 }
 
 function range(tz: string, when: string) {
@@ -139,7 +139,7 @@ export async function GET(req: Request) {
     .filter(({ l, date }) => { const k = `${localDupKey(l)}|${date}|${l.startTime}`; if (seen.has(k)) return false; seen.add(k); return true })
     .map(({ l, date }) => {
       const section = refineStoredSection(sectionForLocal(l), l.title, l.description)
-      const pin = feedPin(section, l.city, l.suburb, l.lat, l.lng)
+      const pin = feedPin(section, l.city, l.suburb, l.lat, l.lng, l.title)
       return {
         id: l.id,
         title: l.title,
@@ -189,7 +189,7 @@ export async function GET(req: Request) {
   }))
   const communityItems: Listed[] = filterCommunityListings(shaped, { city: validCity ? city : null, from, to }, zone).map((ev) => {
     const section = refineStoredSection(ev.communityKey, ev.title, typeof ev.description === 'string' ? ev.description : null)
-    const pin = feedPin(section, ev.city, ev.suburb || '', ev.latitude, ev.longitude)
+    const pin = feedPin(section, ev.city, ev.suburb || '', ev.latitude, ev.longitude, ev.title)
     return {
       id: ev.id,
       title: ev.title,

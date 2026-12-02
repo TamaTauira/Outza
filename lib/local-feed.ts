@@ -85,6 +85,16 @@ const KIDS_FAMILY = /\b(kids?|children|toddlers?|playgroup|teddy\s+bears?\s+picn
 const WORKSHOP_CLASS = /\b(workshops?|masterclass|classes|class|lessons?)\b/i
 const FAIR_DAY = /\b(fairs?|festivals?)\b/i
 
+/**
+ * Guards against the keywords doing double duty: "fair" as an adjective or
+ * proper noun (Fair Trade, Fair Work, FAIR's Access), a Children's Hospital
+ * fundraiser (a gala for a hospital is not a kids' activity), and "class" /
+ * "lessons" as quality or liturgy (World Class, Lessons and Carols).
+ */
+const FAIR_COMPOUND = /\bfair's\b|\bfair\s+(?:trade|work|access|energy)\b/i
+const KIDS_EXCLUSION = /\bchildren'?s\s+(?:hospital|medical|research)\b/i
+const WORKSHOP_COMPOUND = /\b(?:lessons?\s+and\s+carols|world\s+class|first\s+class)\b/i
+
 /** A swap or neighbourhood gathering. A driveway sale, a market, or a swap meet is not one. */
 export function isCommunityGathering(text: string): boolean {
   if (DRIVEWAY_SALE.test(text) || SWAP_MEET.test(text) || /\bmarkets?\b/i.test(text)) return false
@@ -109,17 +119,19 @@ export function sectionForText(title: string, description?: string | null, categ
   if (/\b(markets?|farmers)\b/i.test(title)) return 'farmers-markets'
   // The 2026-12 sections claim by title, in this order, before the broader
   // text rules below: a school-run night has already been claimed by the
-  // school rule above, so what reaches here is open. Format beats cause for
-  // trivia (a trivia fundraiser files here, not under Charity); a dog event
-  // named in the title stays dog-friendly even when it is part of a fair;
-  // kids named in the title beat the workshop they are doing; and the
-  // activity beats the venue for workshops (a workshop held at a fair files
-  // here, not under Fairs).
+  // school rule above, so what reaches here is open. Format beats cause and
+  // host for trivia (a trivia fundraiser, or a sports club's trivia night,
+  // files here, not under Charity or Sport); a dog event named in the title
+  // stays dog-friendly even when it is part of a fair; kids named in the
+  // title beat the workshop they are doing; the activity beats the venue
+  // for workshops (a workshop held at a fair files here, not under Fairs);
+  // and a titled fair files as a fair even when its theme is art. The
+  // compound guards keep adjective/proper-noun uses of the keywords out.
   if (TRIVIA_NIGHT.test(title)) return 'trivia-games'
   if (DOG_NAMED.test(title)) return 'dog-friendly'
-  if (KIDS_FAMILY.test(title)) return 'kids-family'
-  if (WORKSHOP_CLASS.test(title)) return 'workshops-classes'
-  if (FAIR_DAY.test(title)) return 'fairs-festivals'
+  if (KIDS_FAMILY.test(title) && !KIDS_EXCLUSION.test(title)) return 'kids-family'
+  if (WORKSHOP_CLASS.test(title) && !WORKSHOP_COMPOUND.test(title)) return 'workshops-classes'
+  if (FAIR_DAY.test(title) && !FAIR_COMPOUND.test(title)) return 'fairs-festivals'
   if (/\b(dog|puppy|pup)\b/i.test(text)) return 'dog-friendly'
   if (/\b(markets?|farmers)\b/i.test(text)) return 'farmers-markets'
   if (/\b(run(?:ning)? club|park ?runs?|athletics|sport|football|netball|cricket|soccer|footy|tennis)\b/i.test(text)) return 'community-sport'
@@ -172,8 +184,12 @@ export function chooseFeedPin(
   section: string,
   stored: { lat?: number | null; lng?: number | null } | null,
   suburb: { lat?: number | null; lng?: number | null } | null,
+  text?: string | null,
 ): { lat: number; lng: number } | null {
   if (section === 'school-fundraisers') return usablePin(suburb)
+  // A kids-family listing sited at a named school (e.g. a school-holiday
+  // program) keeps the school treatment: suburb centroid, never a precise pin.
+  if (section === 'kids-family' && /\bschool\b/i.test(text ?? '')) return usablePin(suburb)
   return usablePin(stored) ?? usablePin(suburb)
 }
 

@@ -78,6 +78,22 @@ test('the 2026-12 sections claim by title, with stated precedence', () => {
   assert.equal(s('Macleod Fair and Market'), 'farmers-markets')
   // A sample sale joins warehouse sales.
   assert.equal(s('Designer Sample Sale This Weekend'), 'warehouse-sales')
+  // Precedence pinned for sport and art: the format beats the host club, and
+  // a titled fair files as a fair even when its theme is art.
+  assert.equal(s('Run Club Quiz Night'), 'trivia-games')
+  assert.equal(s('South West Metro Pirates Trivia Night'), 'trivia-games')
+  assert.equal(s('Mellow Art & Stationery Fair'), 'fairs-festivals')
+  // A games day is not a games night.
+  assert.equal(s('Community Games Day'), 'community-events')
+  // Compound guards: the keywords doing double duty do not claim a section.
+  assert.equal(s('Fair Trade Coffee Morning'), 'community-events')
+  assert.equal(s("FAIR's ACCESS/IN @Mojos 2026"), 'community-events')
+  assert.equal(s('Fair energy transitions in practice'), 'community-events')
+  assert.equal(s("Children's Hospital Foundation Gala"), 'community-events')
+  assert.equal(s('Nine Lessons and Carols'), 'community-events')
+  assert.equal(s('World Class Brass Band'), 'community-events')
+  // The guards are narrow: a real children's workshop is still kids first.
+  assert.equal(s("Children's Theatre Workshop"), 'kids-family')
 })
 
 test('a stored pop-up tag gives way when the title is a market or a nature group', () => {
@@ -89,6 +105,12 @@ test('a stored pop-up tag gives way when the title is a market or a nature group
   assert.equal(refineStoredSection('dog-friendly', 'Sunday pup picnic', ''), 'dog-friendly')
   assert.equal(refineStoredSection('garage-sales', 'Christmas Cookie Swap - Sydney', 'Bring a dozen biscuits'), 'community-events')
   assert.equal(refineStoredSection('garage-sales', 'Saturday garage sale', ''), 'garage-sales')
+  // The 2026-12 sections refine like the older ones: a catch-all guess
+  // upgrades to a titled new section; a deliberate tag stays.
+  assert.equal(refineStoredSection('community-events', 'Trivia Night', ''), 'trivia-games')
+  assert.equal(refineStoredSection('neighbourhood-popups', 'Kids Pottery Workshop', ''), 'kids-family')
+  assert.equal(refineStoredSection('trivia-games', 'Trivia Night', ''), 'trivia-games')
+  assert.equal(refineStoredSection('charity-events', 'Trivia Night', ''), 'charity-events')
 })
 
 test('card blurbs use the listing text and stay short', () => {
@@ -110,6 +132,9 @@ test('school listings stay on the suburb pin', () => {
   const street = { lat: -33.87, lng: 151.21 }
   const suburb = { lat: -33.89, lng: 151.18 }
   assert.deepEqual(chooseFeedPin('school-fundraisers', street, suburb), suburb)
+  // A kids-family listing sited at a named school keeps the suburb pin too.
+  assert.deepEqual(chooseFeedPin('kids-family', street, suburb, 'School Holiday Workshop at Riverside Primary'), suburb)
+  assert.deepEqual(chooseFeedPin('kids-family', street, suburb, 'Teddy Bears Picnic in the Park'), street)
   assert.deepEqual(chooseFeedPin('garage-sales', street, suburb), street)
   assert.deepEqual(chooseFeedPin('garage-sales', { lat: 0, lng: 0 }, suburb), suburb)
   assert.equal(chooseFeedPin('dog-friendly', null, { lat: null, lng: null }), null)

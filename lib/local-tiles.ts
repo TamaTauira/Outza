@@ -41,9 +41,9 @@ export const LOCAL_TILE_LICENCE = 'Owned by VibePeep. Generated scene art, appro
 export const localTileFor = (section: string | null | undefined) => LOCAL_TILES.find((tile) => tile.key === section) ?? null
 
 /**
- * Homepage corner buttons. Workshops has no Local filter of its own.
- * A workshop that is not a garage sale, market, fete, fundraiser, sport or art
- * listing is filed under neighbourhood pop-ups, so that chip is the closest match.
+ * Homepage corner buttons. Each opens the Local board filtered on the
+ * section the button names; the board filter works for any section key,
+ * including sections whose rail tile is still to come (workshops).
  */
 export const CORNER_LOCAL_CATEGORY: Record<string, string> = {
   'garage-sales': 'garage-sales',
@@ -51,7 +51,7 @@ export const CORNER_LOCAL_CATEGORY: Record<string, string> = {
   'school-fundraisers': 'school-fundraisers',
   'community-sport': 'community-sport',
   'farmers-markets': 'farmers-markets',
-  workshops: 'neighbourhood-popups',
+  workshops: 'workshops-classes',
 }
 
 export function localCategoryPath(cornerKey: string): string {
