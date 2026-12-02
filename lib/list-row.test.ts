@@ -9,6 +9,8 @@ const row = readFileSync(new URL('../components/board-row.tsx', import.meta.url)
 const clock = readFileSync(new URL('../components/list-clock.tsx', import.meta.url), 'utf8')
 const card = readFileSync(new URL('../components/listing-board-card.tsx', import.meta.url), 'utf8')
 const saveButton = readFileSync(new URL('../components/save-button.tsx', import.meta.url), 'utf8')
+const itineraryButton = readFileSync(new URL('../components/itinerary-button.tsx', import.meta.url), 'utf8')
+const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
 const localBrowse = readFileSync(new URL('../app/local/local-browse.tsx', import.meta.url), 'utf8')
 
 test('the mobile list row is one fixed height and each line is clamped', () => {
@@ -129,12 +131,14 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
 test('the mobile list row carries the M3 timetable axis inside the time column', () => {
   // v15 (owner pick, 2026-11-30): the rail column is deleted — the grid is
   // the 74px time column, the 7.7px gap, the title column, a 3px gap and
-  // the 42px actions column. A gradient axis with a tick at each time
+  // the actions column. A gradient axis with a tick at each time
   // lives inside the time column; the retired rail's dot, line and ring
   // are gone from both the markup and the stylesheet. (The axis was
   // removed by R-28 in B8 and restored on the owner's decision,
-  // 2026-12-03; R-28's one-Save-per-row change stands — see below.)
-  assert.match(css, /\.vp-mrow\s*\{[^}]*grid-template-columns:\s*74px 7\.7px minmax\(0, 1fr\) 3px 42px/)
+  // 2026-12-03. The actions column was 42px while the row carried one
+  // Save; the owner restored the Itinerary tile beside it the same
+  // day, widening the column to 80px — see below.)
+  assert.match(css, /\.vp-mrow\s*\{[^}]*grid-template-columns:\s*74px 7\.7px minmax\(0, 1fr\) 3px 80px/)
   assert.match(row, /vp-mrow-axis/)
   assert.ok(!row.includes('vp-mrow-rail'), 'board-row must not render the retired rail')
   assert.ok(!row.includes('vp-mrow-dot'), 'board-row must not render the retired rail dot')
@@ -159,20 +163,32 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*bottom:\s*6px/)
   assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*top:\s*5px/)
   assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*height:\s*16px/)
-  // One icon-only Save: the box variant — the bookmark alone in the
-  // stack's outlined tile, the word kept as the accessible name only
-  // (owner call, 2026-12-03; the box variant itself is pinned in its
-  // own test below). The caller's h-9 w-full keeps the tile at the
-  // row's 36px box centred on the title's line (dropping h-9 would
-  // let the variant's 44px height take over and clip against the
-  // row's edges), and the ::after on the same class stretches the hit
-  // area to a full 44px inside the row — 6px deep vertically, since
-  // the row's overflow clips the spill past its top edge. No
-  // itinerary or plan glyphs on the row any more.
+  // Two icon-only tiles: Save and Add to Itinerary, both the box
+  // variant — the glyph alone in the stack's outlined tile, the word
+  // kept as the accessible name only (owner calls, 2026-12-03: the
+  // word came off the Save, and the Itinerary tile B8 cut in R-28 was
+  // restored beside it; the box variants are pinned in their own
+  // tests below). The callers' h-9 w-9 keeps each tile at the row's
+  // 36px box centred on the title's line (dropping h-9 would let the
+  // variant's 44px height take over and clip against the row's
+  // edges), and the ::after on the same class stretches the hit area
+  // to a full 44px inside the row — 6px deep vertically, since the
+  // row's overflow clips the spill past its top edge, and 4px each
+  // way horizontally, so the pair's hit areas meet at the midpoint
+  // of their 8px gap without overlapping. The plan glyph stays off
+  // the row — Together lives in the peek.
   assert.match(row, /<SaveButton variant="box" saved=\{saved\}/)
   assert.ok(!row.includes('variant="stack"'), 'board-row must not render the labelled stack Save')
-  assert.match(row, /h-9 w-full after:absolute after:-inset-x-px after:-inset-y-1\.5/)
-  assert.ok(!row.includes('ItineraryButton'), 'board-row must not render an itinerary glyph')
+  assert.match(row, /<ItineraryButton box event=\{ev\}/)
+  assert.equal(row.split('h-9 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5').length - 1, 2, 'both mobile tiles carry the 36px box and the 44px hit-area stretch')
+  assert.match(css, /\.vp-mrow-act\s*\{[^}]*gap:\s*8px/)
+  // The 36px width only holds because the row's opt-out lifts BOTH
+  // global 44px floors for its buttons: the w-9/h-9 min-width floor
+  // would otherwise inflate each tile to 44px wide, the pair would
+  // overflow the 80px column by 16px, and the row's overflow would
+  // clip the Itinerary tile's right edge (red review, PR #554).
+  assert.match(css, /\.vp-mrow-actions \.vp-mrow-act > button\s*\{[^}]*min-width:\s*0/)
+  assert.match(css, /\.vp-mrow-actions \.vp-mrow-act > button\s*\{[^}]*min-height:\s*34px/)
   assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
   assert.ok(!css.includes('.vp-row-plan'), 'globals.css must not keep the retired row plan dress')
   // The columns the children actually land in.
@@ -238,19 +254,48 @@ test('the desktop stack carries the same M3 axis and P1 floated +1 (desktop pari
   // The spoken label still names the next day (pinned in the mobile test).
 })
 
-test('the desktop row carries one icon-only Save and the Save heading', () => {
-  // R-28: the desktop actions cell carries the same single Save as the
-  // mobile row, and the Plan / Itinerary glyphs are gone from the
-  // row — they live in the peek. The owner then took the button's
-  // visible word off (2026-12-03), so the cell carries the icon-only
-  // box tile. The actions column keeps the 5.5rem B8 gave it and its
-  // "Save" heading: with no word left on the button, the heading is
-  // what names the column — right-aligned over the right-aligned tile.
+test('the desktop row carries the Save and Itinerary tiles under an Actions heading', () => {
+  // The desktop actions cell carries the same two icon-only tiles as
+  // the mobile row (owner, 2026-12-03: the Itinerary tile restored
+  // beside the Save; the Plan glyph stays off the row — it lives in
+  // the peek). At desktop size the tiles are true 44px squares with
+  // an 8px gap — 96px exactly — so the actions column widened from
+  // B8's 5.5rem to 6rem. The heading reads "Actions": the single word
+  // that names both tiles, in the same single-noun family as Time,
+  // Event, Venue, Type, Price and Status, right-aligned over the
+  // right-aligned pair. ("Save" alone misnamed the column the moment
+  // the second tile landed; pre-B8's "Quick Actions" was the same
+  // idea in two words.)
   assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
-  assert.ok(!row.includes('ItineraryButton'), 'board-row must not render an itinerary glyph')
-  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<SaveButton variant="box"/)
-  assert.match(row, /6\.5rem_5\.5rem/)
-  assert.match(row, /<span className="text-right">Save<\/span>/)
+  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<SaveButton variant="box"[\s\S]*?<ItineraryButton box event=\{ev\}/)
+  assert.match(row, /6\.5rem_6rem/)
+  assert.match(row, /<span className="text-right">Actions<\/span>/)
+})
+
+test('the itinerary box tile mirrors the Save tile and the board card carries both tiles', () => {
+  // The itinerary box variant is the Save box's twin: the same
+  // outlined 44px tile and pressed dress, the glyph alone, the words
+  // kept as the accessible name only. Its state signal is the glyph
+  // swap the whole site uses — calendar-plus becomes calendar-check —
+  // inside the pressed dress. The behaviour is the shared
+  // ItineraryButton's (useItinerary + the added/removed notices), not
+  // a row-local path.
+  const box = itineraryButton.slice(itineraryButton.indexOf('if (box)'), itineraryButton.indexOf('if (lineup || compact)'))
+  assert.match(box, /h-11 w-11/)
+  assert.match(box, /rounded-xl border/)
+  assert.match(box, /inIt \? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted'/)
+  assert.match(box, /aria-pressed=\{inIt\}/)
+  assert.match(box, /aria-label=\{iconLabel\}/)
+  assert.match(box, /title=\{iconLabel\}/)
+  assert.ok(!box.includes('{label}'), 'the box variant renders no visible word')
+  assert.match(itineraryButton, /const Icon = inIt \? CalendarCheckIcon : CalendarPlusIcon/)
+  assert.match(itineraryButton, /add\(eventToItem\(event\), surface\)/)
+  // Board cards carried Save + Itinerary side by side before B8 cut
+  // the itinerary glyph (09b385c6 event-list); the card's actions slot
+  // carries both box tiles again, Save first, the itinerary tile
+  // spaced by the same 8px the rows use.
+  assert.match(eventList, /<SaveButton variant="box" saved=\{isSaved\(ev\.id, ev\.seriesKey\)\}/)
+  assert.match(eventList, /<ItineraryButton box event=\{ev\} className="relative z-20 ml-2 shrink-0" \/>/)
 })
 
 test('the box Save variant is icon-only: glyph alone, word kept as the accessible name', () => {
