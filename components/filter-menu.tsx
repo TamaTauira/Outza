@@ -160,7 +160,7 @@ export function WhenMenu({
   )
 }
 
-/** A labelled switch row, the drawer's toggle idiom: label, On/Off, switch. */
+/** A labelled switch row, the drawer's toggle idiom: label, then the shared switch in its canonical form. */
 function ToggleRow({
   label,
   checked,
@@ -173,13 +173,7 @@ function ToggleRow({
   return (
     <div className="flex min-w-[200px] flex-1 items-center gap-2.5">
       <span className="flex-1 text-sm font-medium">{label}</span>
-      <span className="w-6 text-xs text-muted-foreground">{checked ? 'On' : 'Off'}</span>
-      <Switch
-        checked={checked}
-        onCheckedChange={onCheckedChange}
-        aria-label={label}
-        className="data-[state=unchecked]:bg-muted data-[state=unchecked]:ring-1 data-[state=unchecked]:ring-inset data-[state=unchecked]:ring-border [&>span]:bg-foreground [&>span]:shadow-none data-[state=checked]:[&>span]:bg-on-primary"
-      />
+      <Switch checked={checked} onCheckedChange={onCheckedChange} aria-label={label} />
     </div>
   )
 }
