@@ -199,9 +199,9 @@ export function LocalBrowse({
   const freshLine = `${updatedAt ? `Updated ${new Date(updatedAt).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${boardDisplayName(city)}`
   const clearQuery = () => { setQuery(''); applyQuery('') }
   // The Filters badge counts facet groups the board's way: types, area,
-  // the two toggles, and a When choice beyond the resting weekend (a
-  // Week/Month preset or an explicit range).
-  const activeFilterCount = [categories.length ? 'types' : '', suburb, isFree, isLGBTI, rangeActive || when === '7' || when === '30' ? 'when' : ''].filter(Boolean).length
+  // the two toggles, and any When activity beyond the resting weekend —
+  // a preset, a picked date, Day/Night, or an explicit range.
+  const activeFilterCount = [categories.length ? 'types' : '', suburb, isFree, isLGBTI, rangeActive || when !== 'weekend' ? 'when' : ''].filter(Boolean).length
   const pickedLabels = categories.map((key) => localTileFor(key)?.label ?? key)
   const typesLabel = pickedLabels.length === 1 ? pickedLabels[0] : pickedLabels.length === 2 ? `${pickedLabels[0]} or ${pickedLabels[1]}` : 'the picked types'
   const featured = useMemo(() => {
@@ -344,7 +344,7 @@ export function LocalBrowse({
             <p className="font-display text-lg font-bold">Nothing listed{categories.length ? ` under ${typesLabel}` : ''} for {city} {whenLabel} yet.</p>
             <p className="mt-1 text-sm text-muted-foreground">Try a wider window, or be the neighbour who puts the first thing on the noticeboard.</p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" onClick={() => { setCategories([]); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
+              <button type="button" onClick={() => { setCategories([]); onRange('', ''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
               <button type="button" onClick={onList} className="h-11 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Add yours</button>
             </div>
           </div>
@@ -569,7 +569,7 @@ export function LocalBrowse({
               <p className="font-display text-h3">Nothing listed{categories.length ? ` under ${typesLabel}` : ''} for {city} {whenLabel} yet.</p>
               <p className="mt-1 text-sm text-muted-foreground">Try a wider window, or be the neighbour who puts the first thing on the noticeboard.</p>
               <div className="mt-4 flex flex-wrap gap-2">
-                <button type="button" onClick={() => { setCategories([]); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
+                <button type="button" onClick={() => { setCategories([]); onRange('', ''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
                 <button type="button" onClick={onList} className="h-11 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Add yours</button>
               </div>
             </div>
@@ -579,7 +579,7 @@ export function LocalBrowse({
               <p className="font-display text-lg font-bold">The noticeboard’s quiet for {city} {whenLabel}.</p>
               <p className="mt-1 text-sm text-muted-foreground">Clear a filter, open Peep, or list the thing you already know about.</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <button type="button" onClick={() => { setCategories([]); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Next 30 days</button>
+                <button type="button" onClick={() => { setCategories([]); onRange('', ''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Next 30 days</button>
                 <Link href={`/${citySlug(city)}`} className="inline-flex h-11 items-center rounded-full bg-muted px-4 text-sm font-semibold">Back to what’s on</Link>
               </div>
             </div>

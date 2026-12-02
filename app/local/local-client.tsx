@@ -46,11 +46,11 @@ export function LocalClient() {
   const intendedTab = useRef<string | null>(null)
   const queryState = useRef({
     q: params.get('q') ?? '',
-    category: params.get('category') ?? '',
+    category: parseCategories(params.get('category') ?? '').join(','),
     when: params.get('when') ?? 'weekend',
     suburb: params.get('suburb') ?? '',
-    free: params.get('free') === '1',
-    lgbti: params.get('lgbti') === '1',
+    free: params.get('free') === '1' || params.get('free') === 'true',
+    lgbti: params.get('lgbti') === '1' || params.get('lgbti') === 'true',
     from: params.get('from') ?? '',
     to: params.get('to') ?? '',
   })
@@ -76,7 +76,12 @@ export function LocalClient() {
     if (suburbValue) sp.set('suburb', suburbValue)
     if (freeValue) sp.set('free', '1')
     if (lgbtiValue) sp.set('lgbti', '1')
-    if (fromValue && toValue) { sp.set('from', fromValue); sp.set('to', toValue) }
+    // Each end persists on its own, as the board's filter state carries
+    // them: a half-entered range survives a reload, and clearing one end
+    // of a set range must not wipe the other. The range only *applies*
+    // once both ends are set (route + fetch both require the pair).
+    if (fromValue) sp.set('from', fromValue)
+    if (toValue) sp.set('to', toValue)
     const href = sp.toString() ? `/local?${sp}` : '/local'
     window.history.replaceState(window.history.state, '', href)
     router.replace(href, { scroll: false })
@@ -88,14 +93,18 @@ export function LocalClient() {
   const [loadError, setLoadError] = useState<{ key: string; message: string } | null>(null)
   const [categories, setCategoriesState] = useState<string[]>(() => parseCategories(params.get('category') ?? ''))
   const [suburb, setSuburbState] = useState(params.get('suburb') ?? '')
-  const [isFree, setIsFreeState] = useState(params.get('free') === '1')
-  const [isLGBTI, setIsLGBTIState] = useState(params.get('lgbti') === '1')
+  const [isFree, setIsFreeState] = useState(params.get('free') === '1' || params.get('free') === 'true')
+  const [isLGBTI, setIsLGBTIState] = useState(params.get('lgbti') === '1' || params.get('lgbti') === 'true')
   const [dateFrom, setDateFromState] = useState(params.get('from') ?? '')
   const [dateTo, setDateToState] = useState(params.get('to') ?? '')
   const [query, setQuery] = useState(params.get('q') ?? '')
   const [queryText, setQueryText] = useState(params.get('q') ?? '')
   const [when, setWhenState] = useState(params.get('when') ?? 'weekend')
   const [data, setData] = useState<{ key: string; items: Item[]; counts: Record<string, number>; suburbs: string[] } | null>(null)
+  // The Area facet's choices live outside the per-request view state:
+  // the view empties on every refetch, and the facet must not vanish
+  // from the open panel each time another filter changes.
+  const [suburbs, setSuburbs] = useState<string[]>([])
   const [mine, setMine] = useState<Mine[] | null>(null)
   const [mineCommunity, setMineCommunity] = useState<MineCommunity[]>([])
   const [now, setNow] = useState<{ date: string; minutes: number } | null>(null)
@@ -107,8 +116,8 @@ export function LocalClient() {
   const paramCategory = params.get('category') ?? ''
   const paramWhen = params.get('when') ?? 'weekend'
   const paramSuburb = params.get('suburb') ?? ''
-  const paramFree = params.get('free') === '1'
-  const paramLGBTI = params.get('lgbti') === '1'
+  const paramFree = params.get('free') === '1' || params.get('free') === 'true'
+  const paramLGBTI = params.get('lgbti') === '1' || params.get('lgbti') === 'true'
   const paramFrom = params.get('from') ?? ''
   const paramTo = params.get('to') ?? ''
 
@@ -126,7 +135,7 @@ export function LocalClient() {
     setQuery(paramQ)
     setQueryText(paramQ)
     setWhenState(paramWhen)
-    queryState.current = { q: paramQ, category: paramCategory, when: paramWhen, suburb: paramSuburb, free: paramFree, lgbti: paramLGBTI, from: paramFrom, to: paramTo }
+    queryState.current = { q: paramQ, category: parseCategories(paramCategory).join(','), when: paramWhen, suburb: paramSuburb, free: paramFree, lgbti: paramLGBTI, from: paramFrom, to: paramTo }
   }, [paramQ, paramCategory, paramWhen, paramSuburb, paramFree, paramLGBTI, paramFrom, paramTo, params])
 
   useEffect(() => {
@@ -206,6 +215,7 @@ export function LocalClient() {
           return
         }
         setData({ key, items: d?.items ?? [], counts: d?.counts ?? {}, suburbs: d?.suburbs ?? [] })
+        if (Array.isArray(d?.suburbs) && d.suburbs.length) setSuburbs(d.suburbs)
         setLoadedStamp({ key, at: Date.now() })
         setLoadError(null)
       })
@@ -313,7 +323,7 @@ export function LocalClient() {
               setSuburbState(value)
               writeLocal({ suburb: value, tab: 'browse' })
             }}
-            suburbs={view ? view.suburbs : []}
+            suburbs={suburbs}
             categories={categories}
             setCategories={(keys) => {
               setCategoriesState(keys)
@@ -355,10 +365,15 @@ export function LocalClient() {
             }}
             onPreset={(key) => {
               const w = key === 'weekend' ? 'weekend' : key === 'week' ? '7' : '30'
+              // Re-picking the active Week/Month preset toggles it off,
+              // back to the resting weekend — the board's preset
+              // toggle-off. The Weekend preset is the resting state
+              // itself, so re-picking it simply clears any range.
+              const next = w !== 'weekend' && when === w && !dateFrom && !dateTo ? 'weekend' : w
               setDateFromState('')
               setDateToState('')
-              setWhenState(w)
-              writeLocal({ when: w, from: '', to: '', tab: 'browse' })
+              setWhenState(next)
+              writeLocal({ when: next, from: '', to: '', tab: 'browse' })
             }}
             items={view ? view.items : null}
             error={error}

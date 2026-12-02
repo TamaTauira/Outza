@@ -139,12 +139,15 @@ export async function GET(req: Request) {
   // The city picker wins. A city named in q does not switch the feed.
   const parsed = q ? interpretQuery(q, today) : null
   // An explicit From–To range (the filter panel's date range) replaces the
-  // When preset's range, then flows through the same occurrence window a
-  // preset gets, so search bounds treat both alike.
+  // When preset's range outright: search-parsed date bounds must narrow
+  // it, never widen it, so they are not unioned into the window here —
+  // filterLocalSearch still applies them as its own filter below, which
+  // makes the two intersect. A preset range keeps the long-standing
+  // union with search bounds.
   const rangeFrom = u.searchParams.get('from') ?? ''
   const rangeTo = u.searchParams.get('to') ?? ''
   const explicitRange = /^\d{4}-\d{2}-\d{2}$/.test(rangeFrom) && /^\d{4}-\d{2}-\d{2}$/.test(rangeTo) && rangeFrom <= rangeTo ? { from: rangeFrom, to: rangeTo } : null
-  const { from, to } = localOccurrenceWindow(explicitRange ?? range(zone.tz, when), parsed ? localDateBounds(q, parsed, today) : null, today)
+  const { from, to } = localOccurrenceWindow(explicitRange ?? range(zone.tz, when), explicitRange ? null : parsed ? localDateBounds(q, parsed, today) : null, today)
   try {
   const rows = await prisma.localListing.findMany({
     where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
@@ -273,11 +276,18 @@ export async function GET(req: Request) {
   const matched = parsed ? filterLocalSearch(merged, parsed, q, today) : merged
   const night = when === 'tonight' && !explicitRange ? matched.filter((item) => isTonightSlot(item.time, item.endTime)) : matched
   const items = filterFeed(night, { sections, suburb, isFree, isLGBTI }).slice(0, 300).map(publicItem)
-  // The Area facet's choices: the suburbs this window actually holds,
-  // before any facet narrows it — the Local counterpart of the board's
-  // area catalogue, drawn from the feed because Local suburbs are the
-  // listings' own, not a fixed list.
-  const suburbs = [...new Set(night.map((item) => (item.suburb ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)).slice(0, 80)
+  // The Area facet's choices: the suburbs this window holds, taken from
+  // the merged window feed before search or any facet narrows it, so the
+  // choices stay stable while the user searches and filters — the Local
+  // counterpart of the board's fixed area catalogue, drawn from the feed
+  // because Local suburbs are the listings' own, not a fixed list.
+  // Deduped case-insensitively, matching suburbMatches.
+  const suburbByLower = new Map<string, string>()
+  for (const item of merged) {
+    const s = (item.suburb ?? '').trim()
+    if (s && !suburbByLower.has(s.toLowerCase())) suburbByLower.set(s.toLowerCase(), s)
+  }
+  const suburbs = [...suburbByLower.values()].sort((a, b) => a.localeCompare(b)).slice(0, 200)
   const communityIds = items.filter((item) => item.kind === 'community').map((item) => item.id).slice(0, 12)
   if (communityIds.length) {
     const { recordSeen } = await import('@/lib/product-metrics')

@@ -61,3 +61,26 @@ test('every facet survives in the URL, so back navigation restores the whole sel
   }
   assert.match(client, /category: keys\.join\(','\)/)
 })
+
+test('the date range ends persist independently, so editing one end never wipes the other', () => {
+  // The board carries dateFrom/dateTo independently; a paired gate here
+  // destroyed a set range the moment one end was edited (red review F1).
+  assert.match(client, /if \(fromValue\) sp\.set\('from', fromValue\)/)
+  assert.match(client, /if \(toValue\) sp\.set\('to', toValue\)/)
+  assert.ok(!client.includes("if (fromValue && toValue)"), 'the range ends must not be gated as a pair in writeLocal')
+})
+
+test('the empty-state widen buttons clear an active range as well as the type pick', () => {
+  // Otherwise an explicit range keeps overriding the widened window and
+  // the button is a dead end (red review F2).
+  const widen = browse.match(/setCategories\(\[\]\); onRange\('', ''\); setWhen\('30'\)/g) ?? []
+  assert.equal(widen.length, 3)
+})
+
+test('an explicit range is never widened by search-parsed date bounds', () => {
+  assert.match(route, /explicitRange \? null : parsed \? localDateBounds/)
+  // The Area choices come from the merged window feed, before search or
+  // facets narrow it, and are deduped case-insensitively.
+  assert.match(route, /suburbByLower/)
+  assert.match(route, /for \(const item of merged\)/)
+})
