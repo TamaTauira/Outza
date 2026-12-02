@@ -163,11 +163,17 @@ export function seasonCopy(input: { city: string; season: SeasonDef; from: strin
   }
 }
 
-export function seasonFacts(input: { city: string; season: SeasonDef; from: string; to: string; total: number }): GuideFact[] {
+export function seasonFacts(input: { city: string; season: SeasonDef; from: string; to: string; total: number; degraded?: boolean }): GuideFact[] {
   const span = formatGuideSpan(input.from, input.to)
+  // A degraded read drops its total to 0 (see landingData) without
+  // proving the window empty — the page can still list its local
+  // arm — so the zero branch is neutral there, and only a verified
+  // empty window claims nothing is listed yet.
   const count = input.total > 0
     ? `VibePeep currently lists ${input.total} upcoming ${input.total === 1 ? 'listing' : 'listings'} whose start date sits in this window.`
-    : 'Nothing in this window is listed yet.'
+    : input.degraded
+      ? 'New listings are added as organisers and ticket sites publish them.'
+      : 'Nothing in this window is listed yet.'
   const facts: GuideFact[] = [
     {
       question: `Which dates does this ${input.season.label} page cover in ${input.city}?`,

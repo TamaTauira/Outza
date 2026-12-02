@@ -101,7 +101,7 @@ test('a malformed tier colour falls back to the plain tile, halo and all suppres
 
 test('the map wires tier rings from the tier definitions, halo on GOLD only', () => {
   const mapView = readFileSync(new URL('../components/map-view.tsx', import.meta.url), 'utf8')
-  assert.match(mapView, /import \{ tierDef \} from '@\/lib\/tiers'/)
+  assert.match(mapView, /import \{ popupTierChip, tierDef \} from '@\/lib\/tiers'/)
   assert.match(mapView, /tierDef\(tier\)/)
   assert.match(mapView, /halo: tier === 'GOLD'/)
 })

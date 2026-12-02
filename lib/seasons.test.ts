@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { CITIES } from './cities'
 import type { InvRow } from './local-seo'
 import { isLandingSuburb } from './seo'
-import { easterSunday, evaluateSeasons, seasonCopy, seasonWindow } from './seasons'
+import { easterSunday, evaluateSeasons, seasonCopy, seasonDef, seasonFacts, seasonWindow } from './seasons'
 
 const sydney = CITIES.find((c) => c.name === 'Sydney')!
 const NOW = new Date('2026-10-30T02:00:00Z')
@@ -72,4 +72,20 @@ test('seasonal pages index only a distinct slice of the city inventory', () => {
 
   const thin = evaluateSeasons(sydney, [row('a', '2026-12-20'), row('b', '2026-12-21'), row('c', '2027-03-01')], NOW)
   assert.equal(thin.find((d) => d.key === 'christmas')?.reason, 'thin')
+})
+
+test('season facts never claim an empty window on a degraded read', () => {
+  const season = seasonDef('christmas')!
+  const base = { city: 'Sydney', season, from: '2026-12-01', to: '2026-12-26' }
+  // Degraded: landingData dropped the total to 0 without proving the
+  // window empty — the facts must stay neutral.
+  const degraded = seasonFacts({ ...base, total: 0, degraded: true })
+  assert.doesNotMatch(JSON.stringify(degraded), /Nothing in this window is listed yet/)
+  assert.match(JSON.stringify(degraded), /New listings are added as organisers and ticket sites publish them/)
+  // Verified empty: the empty-window claim stands.
+  const empty = seasonFacts({ ...base, total: 0 })
+  assert.match(JSON.stringify(empty), /Nothing in this window is listed yet/)
+  // Verified count: stated as today.
+  const counted = seasonFacts({ ...base, total: 3 })
+  assert.match(JSON.stringify(counted), /currently lists 3 upcoming listings/)
 })
