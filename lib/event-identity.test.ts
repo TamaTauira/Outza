@@ -7,6 +7,7 @@ import {
   compareCatalogue,
   decideDuplicate,
   matchSourceSession,
+  resolveSourceKeyHit,
   type IdentityEvent,
 } from './event-identity'
 
@@ -267,6 +268,50 @@ test('a shared tour URL matches its own start and not another date', () => {
     { eventId: 'early', sessionKey: '2026-11-14|14:00' },
     { eventId: 'late', sessionKey: '2026-11-14|19:30' },
   ], { date: '2026-11-14', time: null }), null)
+})
+
+test('a single source id on a new date is a reschedule, unless the save is one session of many', () => {
+  const one = [{ eventId: 'row-1', sessionKey: '2026-12-03|14:00' }]
+  // A lone record whose date moved: the row follows it (single-span behaviour, unchanged).
+  assert.deepEqual(resolveSourceKeyHit(one, { date: '2026-12-10', time: '14:00' }), { eventId: 'row-1', reschedule: true })
+  // The same shape declared multi-session: the incoming session is a
+  // sibling, not a move — it resolves to nothing and gets its own row.
+  assert.equal(resolveSourceKeyHit(one, { date: '2026-12-04', time: '08:00' }, { multiSession: true }), null)
+  // A session that matches a remembered sessionKey still resolves to its row.
+  assert.deepEqual(resolveSourceKeyHit(one, { date: '2026-12-03', time: '14:00' }, { multiSession: true }), { eventId: 'row-1', reschedule: false })
+  // A legacy record with no sessionKey still resolves a plain save. Under
+  // a multi-session save it cannot be session-matched, so the span resolves
+  // to nothing and the caller's dedupeHash lookup decides (same date lands
+  // on the legacy row; a new date creates a sibling).
+  assert.deepEqual(resolveSourceKeyHit([{ eventId: 'legacy', sessionKey: null }], { date: '2026-12-04', time: '08:00' }), { eventId: 'legacy', reschedule: false })
+  assert.equal(resolveSourceKeyHit([{ eventId: 'legacy', sessionKey: null }], { date: '2026-12-04', time: '08:00' }, { multiSession: true }), null)
+})
+
+test('three spans in, three rows out: each split session resolves to its own row', () => {
+  // The collapse this pins against: spans 2..n of a split multi-day run
+  // used to resolve as reschedules of span 1's row and move it day by day,
+  // leaving one row on the last day. With per-session identity, the records
+  // remembered for one external id are one per session, and each incoming
+  // span matches its own.
+  const records = [
+    { eventId: 'thu', sessionKey: '2026-12-03|14:00' },
+    { eventId: 'fri', sessionKey: '2026-12-04|08:00' },
+    { eventId: 'sat', sessionKey: '2026-12-05|08:00' },
+  ]
+  assert.deepEqual(resolveSourceKeyHit(records, { date: '2026-12-03', time: '14:00' }, { multiSession: true }), { eventId: 'thu', reschedule: false })
+  assert.deepEqual(resolveSourceKeyHit(records, { date: '2026-12-04', time: '08:00' }, { multiSession: true }), { eventId: 'fri', reschedule: false })
+  assert.deepEqual(resolveSourceKeyHit(records, { date: '2026-12-05', time: '08:00' }, { multiSession: true }), { eventId: 'sat', reschedule: false })
+  // The first split of a run remembered only as its flattened span: span 1
+  // shares the flattened date but not its clock, so identity resolution
+  // leaves it to the caller's dedupeHash lookup (same title/date/venue),
+  // which lands it on the flattened row and corrects it in place.
+  const flattened = [{ eventId: 'flat', sessionKey: '2026-12-03|08:00' }]
+  assert.equal(resolveSourceKeyHit(flattened, { date: '2026-12-03', time: '14:00' }, { multiSession: true }), null)
+  // The URL-keyed path the description-schedule sources use resolves the
+  // same way: a session matches its own row, an unremembered one matches
+  // nothing and is created as a sibling.
+  assert.equal(matchSourceSession(records, { date: '2026-12-04', time: '08:00' }), 'fri')
+  assert.equal(matchSourceSession(records, { date: '2026-12-06', time: '08:00' }), null)
 })
 
 test('a source link cannot move ownership, and the public event path stays id-based', () => {

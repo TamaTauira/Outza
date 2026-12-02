@@ -213,7 +213,9 @@ async function saveVertical(e: any, city: CityDef, path: string): Promise<boolea
   if (sessions) {
     let any = false
     for (const session of sessions) {
-      const ok = await saveEvent({ ...base, date: session.date, time: session.start, endDate: null, endTime: session.end }).catch(() => false)
+      // Sessions of one listing are siblings, never reschedules of the
+      // first session's row (see resolveSourceKeyHit).
+      const ok = await saveEvent({ ...base, date: session.date, time: session.start, endDate: null, endTime: session.end, multiSession: true }).catch(() => false)
       if (ok) any = true
     }
     return any

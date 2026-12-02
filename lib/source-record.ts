@@ -4,7 +4,7 @@
  */
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
-import { canonicalizeListingUrl, listingUrlAliases, matchSourceSession, sessionDate } from '@/lib/event-identity'
+import { canonicalizeListingUrl, listingUrlAliases, matchSourceSession, resolveSourceKeyHit, type SourceKeyHit } from '@/lib/event-identity'
 import { fieldSourcesFromRecords } from '@/lib/linked-fill'
 
 function missingRelation(err: unknown): boolean {
@@ -16,11 +16,7 @@ export function sessionKeyOf(date: string, time?: string | null): string {
   return `${date}|${time ?? ''}`
 }
 
-export type SourceKeyHit = {
-  eventId: string
-  /** The source id moved to a new date. A shared listing URL must not do this. */
-  reschedule: boolean
-}
+export type { SourceKeyHit }
 
 export async function findEventIdBySourceKey(input: {
   source: string
@@ -28,6 +24,9 @@ export async function findEventIdBySourceKey(input: {
   url?: string | null
   date: string
   time?: string | null
+  /** The save is one session of a multi-session listing: sibling sessions
+   * sharing the external id are separate rows, never a reschedule. */
+  multiSession?: boolean
 }): Promise<SourceKeyHit | null> {
   try {
     if (input.externalId) {
@@ -35,13 +34,8 @@ export async function findEventIdBySourceKey(input: {
         where: { source: input.source, externalId: input.externalId },
         select: { eventId: true, sessionKey: true },
       })
-      const matched = matchSourceSession(hits, input)
-      if (matched) return { eventId: matched, reschedule: false }
-      // One source id changing date is a reschedule. A tour page is not one id.
-      if (hits.length === 1 && sessionDate(hits[0].sessionKey) && sessionDate(hits[0].sessionKey) !== input.date) {
-        return { eventId: hits[0].eventId, reschedule: true }
-      }
-      if (hits.length === 1 && !hits[0].sessionKey) return { eventId: hits[0].eventId, reschedule: false }
+      const hit = resolveSourceKeyHit(hits, input, { multiSession: input.multiSession })
+      if (hit) return hit
     }
     const urls = listingUrlAliases(input.url)
     if (!urls.length) return null

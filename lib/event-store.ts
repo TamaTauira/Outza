@@ -78,6 +78,12 @@ export interface RawEvent {
   organiserUrl?: string | null
   /** Stable id from the source. Different ids from the same source are different sessions. */
   externalId?: string | null
+  /** This save is one session of a multi-session listing (a split multi-day
+   * run). Sibling sessions sharing the externalId are separate rows, not a
+   * reschedule of the first session's row. Relies on splitters emitting at
+   * most one session per date: the dedupeHash is keyed by date, not time,
+   * so two same-date sessions would still collide on one row. */
+  multiSession?: boolean
   /** The source states the event is attended online. Null/absent: no evidence either way. */
   isOnline?: boolean | null
 }
@@ -226,7 +232,7 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
   } as const
   const externalId = ev.externalId?.trim() || null
   const identityUrl = storedLinks.sourceUrl || storedLinks.ticketUrl
-  const hit = await findEventIdBySourceKey({ source: ev.source, externalId, url: identityUrl, date: ev.date, time })
+  const hit = await findEventIdBySourceKey({ source: ev.source, externalId, url: identityUrl, date: ev.date, time, multiSession: ev.multiSession })
   let linkedId = hit?.eventId ?? null
   let existing = linkedId
     ? await prisma.event.findUnique({ where: { id: linkedId }, select: eventSelect })

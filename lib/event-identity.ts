@@ -139,6 +139,39 @@ export function matchSourceSession(
   return sameDay.length === 1 ? sameDay[0].eventId : null
 }
 
+export type SourceKeyHit = {
+  eventId: string
+  /** The source id moved to a new date. A shared listing URL must not do this. */
+  reschedule: boolean
+}
+
+/**
+ * Resolve the rows remembered for one source id against an incoming save.
+ * A session match wins. A single remembered session on a different date is
+ * otherwise a reschedule — the record moved — but not when the save declares
+ * itself one session of a multi-session listing: there the other sessions
+ * are siblings, not moves, so an unmatched session resolves to nothing and
+ * the caller creates its own row, with its own remembered sessionKey.
+ * Without that distinction, spans 2..n of a split multi-day run each read as
+ * a reschedule of the first span's row and moved it day by day, leaving one
+ * row on the last day and destroying the earlier sessions.
+ */
+export function resolveSourceKeyHit(
+  rows: { eventId: string; sessionKey: string | null }[],
+  input: { date: string; time?: string | null },
+  opts?: { multiSession?: boolean },
+): SourceKeyHit | null {
+  const matched = matchSourceSession(rows, input)
+  if (matched) return { eventId: matched, reschedule: false }
+  if (opts?.multiSession) return null
+  // One source id changing date is a reschedule. A tour page is not one id.
+  if (rows.length === 1 && sessionDate(rows[0].sessionKey) && sessionDate(rows[0].sessionKey) !== input.date) {
+    return { eventId: rows[0].eventId, reschedule: true }
+  }
+  if (rows.length === 1 && !rows[0].sessionKey) return { eventId: rows[0].eventId, reschedule: false }
+  return null
+}
+
 function minutes(value?: string | null): number | null {
   const match = value?.match(/^(\d{1,2}):(\d{2})/)
   return match ? Number(match[1]) * 60 + Number(match[2]) : null

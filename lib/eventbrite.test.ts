@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CITIES } from './cities'
 import { readPrice } from './price'
-import { eventbriteExternalId, eventbriteSessionSpans, filedCity, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
+import { eventbriteExternalId, eventbriteSessionSpans, eventbriteSpanMaySplit, filedCity, freePassMayMarkFree, leafEmptyVerdict, priceFromAvailability } from './sources/eventbrite'
+
+const eventbriteSource = readFileSync(new URL('./sources/eventbrite.ts', import.meta.url), 'utf8')
 
 test('a flattened multi-day run splits into the per-day sessions its description states', () => {
   const e = {
@@ -40,6 +43,114 @@ test('a multi-day run without a per-day schedule in its text keeps its one struc
   ])
   const single = { start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00', full_description: 'One night only. Friday 4 Dec: 8am–5pm is next week’s show.', summary: '' }
   assert.equal(eventbriteSessionSpans(single).length, 1)
+})
+
+test('the live /d/ feed shape (full_description null) can only ever yield the flattened span', () => {
+  // The /d/ search payload carries a full_description key whose value is
+  // null for real events (verified against the live feed on 2026-12-03:
+  // 20 of 20 results null). With only the summary to read, the split cannot
+  // engage at ingest — which is why storeResults fetches the event page for
+  // would-be multi-day runs and retries with its text.
+  const feedShape = {
+    start_date: '2026-12-03',
+    start_time: '08:00:00',
+    end_date: '2026-12-05',
+    end_time: '17:00:00',
+    full_description: null,
+    summary: 'Big brands, low prices! Shop amazing deals across cosmetics, skincare, haircare, fragrance and body care at our warehouse sale.',
+  }
+  assert.deepEqual(eventbriteSessionSpans(feedShape), [
+    { date: '2026-12-03', time: '08:00:00', endDate: '2026-12-05', endTime: '17:00:00' },
+  ])
+  // The same result enriched with the event page's description text (the
+  // shape eventbriteDescriptionFromHtml returns for this very event) splits.
+  const pageText = [
+    'Beauty Warehouse Sale is here!',
+    'Shop big beauty brands for low prices across cosmetics, skincare, haircare, fragrance and body care.',
+    '📍 25 Hiles St, Alexandria NSW 2015',
+    '📅 Thursday 3 Dec: 2pm–5pm',
+    '📅 Friday 4 Dec: 8am–5pm',
+    '📅 Saturday 5 Dec: 8am–5pm',
+    'Card only.',
+  ].join('\n')
+  assert.deepEqual(eventbriteSessionSpans({ ...feedShape, full_description: pageText }), [
+    { date: '2026-12-03', time: '14:00', endDate: null, endTime: '17:00' },
+    { date: '2026-12-04', time: '08:00', endDate: null, endTime: '17:00' },
+    { date: '2026-12-05', time: '08:00', endDate: null, endTime: '17:00' },
+  ])
+})
+
+test('only a would-be multi-day run earns an event-page fetch, never an overnight session', () => {
+  // The warehouse span: three calendar days of daytime hours.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-05', end_time: '17:00:00' }), true)
+  // A two-day daytime run still may state per-day times.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-04', end_time: '17:00:00' }), true)
+  // A club night crossing one midnight is a single session, not a run.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-04', start_time: '20:00:00', end_date: '2026-12-05', end_time: '05:00:00' }), false)
+  // Same-day and missing spans never split.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00' }), false)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', end_date: null }), false)
+  assert.equal(eventbriteSpanMaySplit(null), false)
+  // A feed-supplied full description does not settle it either way: the
+  // split reads the longer of that text and the summary, and the page
+  // text can segment differently — the span still earns the fetch.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-05', end_time: '17:00:00', full_description: 'Thursday 3 Dec: 2pm-5pm' }), true)
+  // The day count is the splitter's own: it refuses a count over 31, so
+  // a season-long exhibition never earns a fetch, and exactly 31 days
+  // is the boundary. A span ending at midnight closes the day before
+  // and counts one day fewer — 32 calendar days ending 00:00 is a
+  // 31-day run and still earns the fetch; the same span ending 17:00
+  // counts 32 and does not. A one-day count (two dates, midnight end)
+  // can never split.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2027-03-05', end_time: '17:00:00' }), false)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2027-01-02', end_time: '17:00:00' }), true)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2027-01-01', start_time: '08:00:00', end_date: '2027-02-01', end_time: '00:00:00' }), true)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2027-01-01', start_time: '08:00:00', end_date: '2027-02-01', end_time: '17:00:00' }), false)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-04', end_time: '00:00:00' }), false)
+})
+
+test('an empty leaf is a clean read only when the listing itself reports no events', () => {
+  // Nothing there, and the listing says so: clean.
+  assert.equal(leafEmptyVerdict({ results: [], objectCount: 0 }), 'clean')
+  // Nothing returned, but the listing reports hundreds of events: the
+  // response came back reduced or filtered — the leaf was not read, and
+  // must count as under-covered so retirement never treats the sweep as
+  // covering it.
+  assert.equal(leafEmptyVerdict({ results: [], objectCount: 512 }), 'phantom')
+  // Rows in hand are a read either way.
+  assert.equal(leafEmptyVerdict({ results: [{}], objectCount: 512 }), 'clean')
+})
+
+test('the walk splits a failed window before abandoning anything, and logs every finished leaf', () => {
+  // A failed first page used to abandon the whole (up to 31-day) window
+  // unsplit. Now the failure branch tries the split first; only an
+  // unsplittable single-day leaf is abandoned, loudly, and noted as a
+  // failure so the sweep cannot close over the gap.
+  const failBranch = eventbriteSource.indexOf('if (!first) {')
+  assert.ok(failBranch >= 0)
+  const block = eventbriteSource.slice(failBranch, failBranch + 1200)
+  assert.match(block, /scrapeSplitWindow\(city, path, forceFree, start, end, walk\)/)
+  assert.ok(block.indexOf('scrapeSplitWindow') < block.indexOf('ebNoteFailure'), 'the split must be tried before the failure is noted')
+  assert.match(block, /console\.error\(`\[eventbrite\] \$\{city\.name\} \$\{path\} \$\{start\}\.\.\$\{end\}: first page failed and the window cannot split/)
+  // Leaf completions report their saved counts against the listing's own
+  // reported total, including the empty leaf: per-leaf coverage is
+  // provable from the log after the fact.
+  assert.match(eventbriteSource, /console\.log\(`\[eventbrite\] leaf done \$\{city\.name\} \$\{path\} \$\{start\}\.\.\$\{end\}: \$\{saved\} saved \(listing reports \$\{first\.objectCount\} events\)`\)/)
+  assert.match(eventbriteSource, /leaf counts as under-covered, not read/)
+  // A phantom leaf (reports events, returns none) parks the walk as a
+  // failure so the sweep stays open and resumes there — and a leaf the
+  // walk was sent back to re-read, phantom again, is accepted loudly
+  // rather than starving every future sweep's completion.
+  const phantomBranch = eventbriteSource.indexOf("leafEmptyVerdict(first) === 'phantom'")
+  assert.ok(phantomBranch >= 0)
+  const pBlock = eventbriteSource.slice(phantomBranch, phantomBranch + 2200)
+  assert.match(pBlock, /ebNoteFailure\(walk, start, end, 1\)/)
+  assert.match(pBlock, /accepting the leaf as covered/)
+  assert.ok(pBlock.indexOf('ebNoteFailure') < pBlock.indexOf('accepting the leaf as covered'), 'the failure park must come before the repeat-acceptance')
+  // The acceptance requires the resume position's parked provenance,
+  // not just its coordinates — a completion marker for day D is
+  // byte-identical to a park at leaf [D+1, D+1] without it.
+  assert.match(pBlock, /walk\.resume\.parked === true/)
 })
 
 test('eventbrite events carry their source id as externalId', () => {

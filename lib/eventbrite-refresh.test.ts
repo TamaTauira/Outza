@@ -162,3 +162,41 @@ test('the source wires the continuation end to end', () => {
   assert.match(src, /ebNoteFailure\(walk, start, end, resume\.action === 'walk' \? resume\.fromPage : 1\)/, 'a failed first page records the leaf\'s first unread page')
   assert.match(src, /ebNoteFailure\(walk, start, end, page\)/, 'a failed later page records that exact page as the gap')
 })
+
+test('a failure park survives the watermark with its provenance; a completion marker does not', () => {
+  const windowStart = '2026-12-03'
+  // The aliasing pair: a park at leaf [Dec 10, Dec 10] and the
+  // completion marker for leaf [Dec 9, Dec 9] are the same coordinates.
+  // Only the park may claim provenance — a run resumed at a completion
+  // marker was never "sent back" to re-read the leaf it points at.
+  const parked = packEventbriteLeaf({ unit: 0, leafStart: '2026-12-10', leafEnd: '2026-12-10', nextPage: 1, parked: true }, windowStart)
+  assert.deepEqual(unpackEventbriteLeaf(parked, windowStart), { leafStart: '2026-12-10', leafEnd: '2026-12-10', nextPage: 1, parked: true })
+  const marker = packEventbriteLeaf({ unit: 0, leafStart: '2026-12-10', leafEnd: '2026-12-10', nextPage: 1 }, windowStart)
+  assert.deepEqual(unpackEventbriteLeaf(marker, windowStart), { leafStart: '2026-12-10', leafEnd: '2026-12-10', nextPage: 1 })
+  assert.notEqual(parked, marker)
+  // Provenance is encoded only for page-1 parks: a mid-leaf park packs
+  // its real page and makes no provenance claim.
+  const midLeaf = packEventbriteLeaf({ unit: 0, leafStart: '2026-12-10', leafEnd: '2026-12-12', nextPage: 5, parked: true }, windowStart)
+  assert.deepEqual(unpackEventbriteLeaf(midLeaf, windowStart), { leafStart: '2026-12-10', leafEnd: '2026-12-12', nextPage: 5 })
+  // The plan threads provenance into the resume position.
+  const plan = eventbriteSweepPlan({
+    todayKey: TODAY,
+    storedDateKey: TODAY,
+    stored: { unit: 3, leaf: unpackEventbriteLeaf(parked, windowStart), sweepId: 'eb-test' },
+    previousOpen: true,
+    unitCount: 432,
+    nextSweepId: 'eb-next',
+  })
+  assert.equal(plan.continuation, true)
+  assert.equal(plan.position.parked, true)
+  assert.equal(plan.position.leafStart, '2026-12-10')
+  const planFromMarker = eventbriteSweepPlan({
+    todayKey: TODAY,
+    storedDateKey: TODAY,
+    stored: { unit: 3, leaf: unpackEventbriteLeaf(marker, windowStart), sweepId: 'eb-test' },
+    previousOpen: true,
+    unitCount: 432,
+    nextSweepId: 'eb-next',
+  })
+  assert.equal(planFromMarker.position.parked, undefined)
+})
