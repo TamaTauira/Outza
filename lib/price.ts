@@ -423,15 +423,25 @@ export function resolveShowingPriceFields(rows: StoredPriceFields[]): StoredPric
     // label rendered with different spacing or capitalisation per
     // surface ("Gold coin donation" here, "  gold   coin donation "
     // there). Stamp one canonical form instead: trimmed and
-    // whitespace-collapsed like the comparison normalisation, with the
-    // capitalisation of the lexicographically smallest variant — a
-    // choice that never depends on row order.
+    // whitespace-collapsed like the comparison normalisation, chosen
+    // by an order-independent rule that never depends on row order.
+    // Plain lexicographic order systematically prefers ALL-CAPS
+    // variants in UTF-16 order ("GOLD COIN DONATION" sorts before
+    // "Gold coin donation"), so prefer a variant that is not
+    // all-uppercase (one containing a lowercase letter) when one
+    // exists, taking the lexicographically smallest of those; when
+    // every variant is all-caps, the lexicographically smallest of
+    // those is the deterministic fallback.
     let canonical: string | null = null
+    let canonicalNonCaps: string | null = null
     for (const statement of statements) {
       if (statement.kind !== 'verbatim') continue
       const variant = (statement.row.price ?? '').trim().replace(/\s+/g, ' ')
-      if (variant && (canonical === null || variant < canonical)) canonical = variant
+      if (!variant) continue
+      if (canonical === null || variant < canonical) canonical = variant
+      if (/\p{Ll}/u.test(variant) && (canonicalNonCaps === null || variant < canonicalNonCaps)) canonicalNonCaps = variant
     }
+    if (canonicalNonCaps !== null) canonical = canonicalNonCaps
     if (canonical !== null) {
       return {
         isFree: false,
