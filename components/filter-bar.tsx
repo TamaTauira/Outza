@@ -13,12 +13,16 @@ import { cn } from '@/lib/utils'
  * and label never clip or squeeze on long labels ("Wed, 31 Dec") — and
  * on wide screens they size to their content, like the toggle itself.
  */
-function whenSegmentClass(pressed: boolean, wide: boolean) {
+function whenSegmentClass(pressed: boolean, wide: boolean, content = false) {
   return cn(
     'inline-flex h-11 items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 text-xs font-semibold transition-colors',
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2',
     'sm:gap-1.5 sm:px-4 sm:text-sm',
-    wide ? 'min-w-max flex-[1.45_1_0%] lg:flex-none [&>svg]:shrink-0' : 'min-w-0 flex-1 lg:flex-none',
+    content
+      ? 'shrink-0'
+      : wide
+        ? 'min-w-max flex-[1.45_1_0%] lg:flex-none [&>svg]:shrink-0'
+        : 'min-w-0 flex-1 lg:flex-none',
     pressed ? 'bg-primary text-on-primary shadow-sm' : 'text-muted-foreground hover:text-foreground',
   )
 }
@@ -28,9 +32,15 @@ export function filterChipClass(pressed: boolean) {
   return whenSegmentClass(pressed, true)
 }
 
-/** Class for a segment of a SegmentBar, in the When bar's language. */
+/**
+ * Class for a segment of a SegmentBar, in the When bar's language — but
+ * sized to its content rather than flexed to an equal share of the track.
+ * A SegmentBar is only as wide as its segments, so the When bar's sharing
+ * sizing would squeeze the longer label ("Reset Filters") into the
+ * shorter segment's width and push its text onto the track's edge.
+ */
 export function filterSegmentClass(pressed: boolean) {
-  return whenSegmentClass(pressed, false)
+  return whenSegmentClass(pressed, false, true)
 }
 
 /**
@@ -38,11 +48,13 @@ export function filterSegmentClass(pressed: boolean) {
  * track, padding and segment type — for a control that is not the When
  * bar itself (the filter rail's Filters / Reset Filters bar). Sharing
  * the track markup and the segment class keeps every segmented control
- * on the board in the one treatment instead of per-surface copies.
+ * on the board in the one treatment instead of per-surface copies. The
+ * bar carries the same shrink-0 protection as the chips it sits beside,
+ * so a scrolling rail scrolls past it instead of compressing it.
  */
 export function SegmentBar({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center gap-1 rounded-full bg-muted p-0.5" role="group" aria-label={label}>
+    <div className="flex shrink-0 items-center gap-1 rounded-full bg-muted p-0.5" role="group" aria-label={label}>
       {children}
     </div>
   )
