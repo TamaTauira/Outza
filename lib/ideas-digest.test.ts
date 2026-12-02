@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fallbackThemes, ideasDigestDue, readIdea, signIdea } from './ideas-digest'
+import { fallbackThemes, ideasDigestDue, isWordSearchTheme, readIdea, signIdea } from './ideas-digest'
 import { legalNoticeAction } from './legal-notice'
 
 test('the ideas summary is due on the 1st from 9am Sydney and skips an empty pile', () => {
@@ -38,4 +38,25 @@ test('a legal notice anchors the current version and sends only when it changes'
   assert.equal(legalNoticeAction(null, '2026-11-18'), 'anchor')
   assert.equal(legalNoticeAction('2026-11-18', '2026-11-18'), 'skip')
   assert.equal(legalNoticeAction('2026-11-18', '2026-12-01'), 'send')
+})
+
+test('hash keys and ID-shaped strings never surface as search themes', () => {
+  // The five keys the December 2026 summary published as "search themes".
+  // They are FNV-1a hashes of real queries; the words were never stored.
+  const keys = ['ace2a7f1', '153ddef0', '7d1da887', '86074a28', 'cba772bc']
+  for (const query of keys) assert.equal(isWordSearchTheme(query), false, query)
+  assert.deepEqual(fallbackThemes({ suggestions: [], requests: [], searches: keys.map((query) => ({ query, count: 100 })) }), [])
+  assert.equal(isWordSearchTheme('f47ac10b-58cc-4372-a567-0e02b2c3d479'), false) // UUID
+  assert.equal(isWordSearchTheme('kX9f2mQ7pL4wR8tY3nB6vZ1aC4'), false) // token-shaped
+  assert.equal(isWordSearchTheme('123456'), false) // digit run
+  assert.equal(isWordSearchTheme('deadbeef'), false) // exact key shape, letters only
+})
+
+test('word-like searches survive the theme filter', () => {
+  for (const query of ['jazz', 'live music this weekend', 'comedy under $40', '360', '2026', 'bts', 'decade', 'facade', 'covid19', '5sos', '5secondsofsummer', 'sydneyfestival2026']) {
+    assert.equal(isWordSearchTheme(query), true, query)
+  }
+  const kept = fallbackThemes({ suggestions: [], requests: [], searches: [{ query: 'jazz', count: 54 }, { query: 'ace2a7f1', count: 100 }] })
+  assert.equal(kept.length, 1)
+  assert.match(kept[0].title, /jazz/)
 })

@@ -36,11 +36,32 @@ export function ideasDigestDue(now: Date, lastSent: Date | null, force = false):
   return prev.year !== here.year || prev.month !== here.month
 }
 
+/**
+ * A search theme may only be surfaced when it reads as words a person
+ * typed. DiscoverySearch stores an FNV-1a hash of each query, never the
+ * words (lib/metric-public.ts: "The words themselves are not kept"), so a
+ * hash key — or any other ID-shaped string — must never be presented as a
+ * search theme. Word-like queries survive on purpose: "360", a postcode,
+ * "bts", and "decade" (letters a–f only, but no digit) all stay; a string
+ * is only rejected when it is shaped like an identifier.
+ */
+export function isWordSearchTheme(query: string): boolean {
+  const q = query.trim()
+  if (!q) return false
+  if (/^[a-f0-9]{8}$/.test(q)) return false // the stored key shape itself
+  if (/^[0-9a-f]{12,}$/i.test(q)) return false // long hex runs are hashes, not words
+  if (/^[0-9a-f]{6,11}$/i.test(q) && /\d/.test(q)) return false // hex-shaped, with a digit
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(q)) return false // UUID
+  if (/^[A-Za-z0-9_-]{20,}$/.test(q) && /\d/.test(q)) return false // token / session-ID shaped
+  if (!/[A-Za-z]/.test(q) && q.length >= 6) return false // digits and symbols only
+  return true
+}
+
 export function fallbackThemes(input: { suggestions: string[]; requests: string[]; searches: { query: string; count: number }[] }): IdeaTheme[] {
   const lines = [
     ...input.suggestions.map((line) => line.trim()),
     ...input.requests.map((line) => line.trim()),
-    ...input.searches.filter((row) => row.count >= 2).map((row) => `People searched for “${row.query}” (${row.count} times) and didn’t open a result.`),
+    ...input.searches.filter((row) => row.count >= 2 && isWordSearchTheme(row.query)).map((row) => `People searched for “${row.query}” (${row.count} times) and didn’t open a result.`),
   ].filter(Boolean)
   return lines.slice(0, 5).map((line) => ({
     title: line.slice(0, 80),
@@ -142,7 +163,10 @@ export async function runIdeasDigest(opts: { force?: boolean; now?: Date } = {})
   ])
   const counts = new Map<string, number>()
   for (const row of searches) counts.set(row.queryKey, (counts.get(row.queryKey) ?? 0) + 1)
-  const searchRows = [...counts.entries()].map(([query, count]) => ({ query, count })).sort((a, b) => b.count - a.count).slice(0, 12)
+  // queryKey is a hash of the query, not the query — it can never be shown
+  // as a search theme. Only word-like entries pass (none do while the store
+  // keeps hashes only, which is the honest outcome: no theme is invented).
+  const searchRows = [...counts.entries()].map(([query, count]) => ({ query, count })).filter((row) => isWordSearchTheme(row.query)).sort((a, b) => b.count - a.count).slice(0, 12)
   const themes = await clusterThemes({
     suggestions: ideas.map((row) => row.message),
     requests: requests.map((row) => row.message),
