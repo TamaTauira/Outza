@@ -315,9 +315,13 @@ export function outzaVerified(ev: VerifiedInput, now = Date.now()): { ok: boolea
 /** What we can honestly say about the schedule. A finish earlier than the start is hidden unless it is a real next-morning close. */
 export function scheduleCue(ev: { time?: string | null; endTime?: string | null; endDate?: Date | string | null; date?: Date | string | null }): { label: string; detail: string } {
   const start = ev.time && /^\d{1,2}:\d{2}/.test(ev.time)
-  const end = ev.endTime && /^\d{1,2}:\d{2}/.test(ev.endTime)
   const startKey = ev.date ? (typeof ev.date === 'string' ? ev.date : ev.date.toISOString()).slice(0, 10) : ''
   const endKey = ev.endDate ? (typeof ev.endDate === 'string' ? ev.endDate : ev.endDate.toISOString()).slice(0, 10) : ''
+  // A same-day 23:59 finish is the platforms' end-of-day default, not a
+  // listed finish (formatBoardRange applies the same rule to the printed
+  // clock), so the cue must not claim a finish was listed. A multi-day
+  // run's last-day finish stays listed — the multi-day guard's path.
+  const end = ev.endTime && /^\d{1,2}:\d{2}/.test(ev.endTime) && !(ev.endTime.startsWith('23:59') && !(endKey > startKey))
   const sched = resolveSchedule({ date: ev.date ?? (startKey || '1970-01-01'), endDate: ev.endDate, time: ev.time, endTime: ev.endTime }, startKey || '1970-01-01')
   const clock = boardClockLine({ date: ev.date ?? (startKey || '1970-01-01'), endDate: ev.endDate, time: ev.time, endTime: ev.endTime })
   if (sched.bogusEnd) {

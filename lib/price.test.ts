@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BOOKING_FEES_NOTE, formatPrice, isBulkTicketClass, listPriceLabel, moneyNumber, priceFeeNote, priceFromAmounts, priceFromTicketClasses, priceOutlier, readPrice, readPriceRows } from './price'
+import { BOOKING_FEES_NOTE, UNKNOWN_PRICE_FIELDS, formatPrice, isBulkTicketClass, listPriceLabel, moneyNumber, priceFeeNote, priceFromAmounts, priceFromTicketClasses, priceOutlier, readPrice, readPriceRows, showingPriceConflict, storedPriceSignature } from './price'
 
 test('parses common price strings without inventing amounts', () => {
   assert.equal(readPrice('$25').price, '$25')
@@ -141,4 +141,27 @@ test('one stored-price resolution: columns win disagreements, the string keeps a
   // Out-of-bound columns suppress even a sane string; sane columns rescue a suppressed string.
   assert.equal(formatPrice(false, '$112.90', 112.9, 3000).kind, 'unknown')
   assert.equal(formatPrice(false, '$79,900', 25, 40).value, '$25–$40')
+})
+
+test('showing price agreement: one signature per stated price, none for an unstated one', () => {
+  const free = { isFree: true, price: null, priceMin: null, priceMax: null }
+  const range = { isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }
+  const single = { isFree: false, price: '$74.87', priceMin: 74.87, priceMax: 74.87 }
+  const blank = { isFree: false, price: null, priceMin: null, priceMax: null }
+  assert.equal(storedPriceSignature(free), 'free')
+  assert.equal(storedPriceSignature(blank), null)
+  // The Curtains case: free, a range and a single figure for one showing
+  // are three different statements — a conflict, never a silent pick.
+  assert.equal(showingPriceConflict([free, range]), true)
+  assert.equal(showingPriceConflict([free, single]), true)
+  assert.equal(showingPriceConflict([range, single]), true)
+  // Agreement, and a priced row beside an unpriced one, are not conflicts.
+  assert.equal(showingPriceConflict([range, { ...range }]), false)
+  assert.equal(showingPriceConflict([free, { ...free }]), false)
+  assert.equal(showingPriceConflict([range, blank]), false)
+  assert.equal(showingPriceConflict([blank]), false)
+  // The conflict fallback renders as no price on the shared labels.
+  const fallback = listPriceLabel(UNKNOWN_PRICE_FIELDS.isFree, UNKNOWN_PRICE_FIELDS.price, UNKNOWN_PRICE_FIELDS.priceMin, UNKNOWN_PRICE_FIELDS.priceMax)
+  assert.equal(fallback.text, 'See website')
+  assert.equal(fallback.kind, 'unknown')
 })

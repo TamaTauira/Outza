@@ -13,6 +13,7 @@ import {
   type SlotInput,
 } from '@/lib/listing-window'
 import { SPONSORED_MAX_FRACTION, SPONSORED_MIX_LENGTH, mixSponsored } from '@/lib/sponsorship'
+import { UNKNOWN_PRICE_FIELDS, showingPriceConflict } from '@/lib/price'
 
 /** Organic crowd-favourite cards the rail tries to fill. */
 export const CROWD_TARGET = 8
@@ -38,6 +39,10 @@ export type CrowdCard = SlotInput & {
   imageAsset?: { status?: string | null } | null
   sponsored?: boolean
   tier?: string
+  isFree?: boolean | null
+  price?: string | null
+  priceMin?: number | null
+  priceMax?: number | null
   /** Shared series id when the listing has one. Occurrences also match on title, venue and city. */
   seriesKey?: string | null
 }
@@ -243,7 +248,15 @@ function collapseOccurrences<T extends CrowdCard>(rows: T[], day: string, nowMin
   for (const group of groupSeries(dedupe(rows))) {
     const chosen = chooseOccurrence(group, day, nowMinutes)
     if (!chosen) continue
-    cards.push(chosen)
+    // The group spans the series' dates, and a series may price each
+    // date differently — those are not in conflict. But duplicate rows
+    // for the chosen occurrence's own date are the one showing: when
+    // they state different prices, the card must not pick one silently
+    // (the board collapse and the event page apply the same rule), so
+    // it renders with no price until the data agrees.
+    const raw = group.find((row) => row.id === chosen.id) ?? chosen
+    const sameDay = group.filter((row) => dateKeyOf(row.date) === dateKeyOf(raw.date))
+    cards.push(sameDay.length > 1 && showingPriceConflict(sameDay) ? { ...chosen, ...UNKNOWN_PRICE_FIELDS } : chosen)
     for (const row of group) for (const link of seriesLinks(row)) links.add(link)
   }
   return { cards, links }

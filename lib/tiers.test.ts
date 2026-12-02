@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { PRO_PLAN } from './tiers'
+import { PRO_PLAN, TIERS } from './tiers'
 
 // Promoter Pro is a one-off pass, not a subscription: Pro & billing in the
 // promoter dashboard is the canonical surface for its name and price, and
@@ -48,4 +48,27 @@ test('Pro pass activation takes its length from PRO_PLAN, not a second hard-code
   const body = src.slice(start, src.indexOf('\n}', start))
   assert.match(body, /PRO_PLAN\.days/)
   assert.doesNotMatch(body, /30 \* 86400000/)
+})
+
+test('tier headline packages keep their canonical Pro & billing values', () => {
+  const byName = new Map(TIERS.map((t) => [t.name, t]))
+  // The canonical packages (lib/tiers, priced as on Pro & billing and
+  // /pricing): Boost $19 for 7 days, Spotlight $49 for 14, Headliner
+  // $99 for 30. A surface quoting any other figure for a package —
+  // e.g. the 7-day price of a longer package — misstates the price.
+  assert.equal(byName.get('Boost')?.headlineDays, 7)
+  assert.equal(byName.get('Boost')?.prices[byName.get('Boost')!.headlineDays], 1900)
+  assert.equal(byName.get('Spotlight')?.headlineDays, 14)
+  assert.equal(byName.get('Spotlight')?.prices[byName.get('Spotlight')!.headlineDays], 4900)
+  assert.equal(byName.get('Headliner')?.headlineDays, 30)
+  assert.equal(byName.get('Headliner')?.prices[byName.get('Headliner')!.headlineDays], 9900)
+})
+
+test('the promoter sign-in panel quotes the headline package, not the 7-day price', () => {
+  // R-41: the login page's promotion panel quoted prices[7] for every
+  // tier — Spotlight "from $29" and Headliner "from $49" — while
+  // /pricing and Pro & billing quote the headline packages ($49/$99).
+  const src = read('../app/login/page.tsx')
+  assert.ok(!src.includes('prices[7]'), 'app/login must not quote the 7-day tier price as the package price')
+  assert.ok(src.includes('prices[t.headlineDays]'), 'app/login must quote each tier headline package from lib/tiers')
 })

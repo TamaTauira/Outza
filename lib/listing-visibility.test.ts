@@ -152,3 +152,34 @@ test('collapse at guide scale: duplicates fall on every day, order and winners u
   assert.equal(kept[0].id, 'orig-0-0')
   assert.equal(kept[kept.length - 1].id, 'orig-59-29')
 })
+
+test('copies of one showing that disagree on price collapse to no price', () => {
+  // The Curtains case in miniature: a free venue copy and a paid
+  // ticketing copy of the same night. Whichever copy wins the slot, the
+  // board must not quote one figure while another surface quotes the
+  // other — a genuine disagreement renders as no price ("See website").
+  const free = { ...night, id: 'free', title: 'Jazz Night Live', venueName: 'Curtains', isFree: true, price: null, priceMin: null, priceMax: null }
+  const paid = { ...night, id: 'paid', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$75 – $240', priceMin: 75, priceMax: 240 }
+  for (const rows of [[free, paid], [paid, free]]) {
+    const visible = collapseShowings(rows)
+    assert.equal(visible.length, 1)
+    assert.equal(visible[0].isFree, false)
+    assert.equal(visible[0].price, null)
+    assert.equal(visible[0].priceMin, null)
+    assert.equal(visible[0].priceMax, null)
+  }
+})
+
+test('copies of one showing that agree on price keep the winning copy price', () => {
+  const a = { ...night, id: 'a', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }
+  const b = { ...night, id: 'b', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }
+  const visible = collapseShowings([a, b])
+  assert.equal(visible.length, 1)
+  assert.equal(visible[0].price, '$40')
+  assert.equal(visible[0].priceMin, 40)
+  // A priced copy beside an unpriced one is not a disagreement.
+  const blank = { ...night, id: 'blank', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: null, priceMin: null, priceMax: null }
+  const mixed = collapseShowings([a, blank])
+  assert.equal(mixed.length, 1)
+  assert.ok(mixed[0].price === '$40' || mixed[0].price === null)
+})

@@ -342,3 +342,29 @@ test('a show that runs past midnight stays on the rail until it finishes', () =>
   })
   assert.deepEqual(ids(items), ['late'])
 })
+
+test('duplicate rows for the chosen night that disagree on price render the card with no price', () => {
+  const today = [
+    card({ id: 'free-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: true, price: null, priceMin: null, priceMax: null }),
+    card({ id: 'paid-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$74.87', priceMin: 74.87, priceMax: 74.87 }),
+  ]
+  const items = rail({ today, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].isFree, false)
+  assert.equal(items[0].price, null)
+  assert.equal(items[0].priceMin, null)
+  assert.equal(items[0].priceMax, null)
+})
+
+test('a series that prices different dates differently keeps the chosen date price', () => {
+  const today = [
+    card({ id: 'tonight-free', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: true, price: null, priceMin: null, priceMax: null }),
+  ]
+  const upcoming = [
+    card({ id: 'later-paid', title: 'Jazz Night Live', date: '2026-11-01T00:00:00.000Z', time: '19:00', endTime: '22:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }),
+  ]
+  const items = rail({ today, upcoming, nowMinutes: 10 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].id, 'tonight-free')
+  assert.equal(items[0].isFree, true)
+})

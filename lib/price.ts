@@ -276,6 +276,50 @@ export function resolveStoredPrice(
   return { ...NO_AMOUNTS, kind: verbatim ? 'paid' : 'unknown', verbatim }
 }
 
+/** The stored price fields every surface reads a price from. */
+export type StoredPriceFields = {
+  isFree?: boolean | null
+  price?: string | null
+  priceMin?: number | null
+  priceMax?: number | null
+}
+
+/** Price fields that render as no price on every surface ("See website" on cards, "Price at source" on the desktop list). */
+export const UNKNOWN_PRICE_FIELDS = { isFree: false, price: null, priceMin: null, priceMax: null } as const
+
+/**
+ * A comparable signature of a row's definitive price resolution, or null
+ * when the row states no price (an unstated price contradicts nothing).
+ * Free, a paid range, a verbatim label and a suppressed read are each
+ * definitive: two rows carrying different signatures do not agree on
+ * what the event costs.
+ */
+export function storedPriceSignature(row: StoredPriceFields): string | null {
+  const r = resolveStoredPrice(row.isFree === true, row.price ?? null, row.priceMin ?? null, row.priceMax ?? null)
+  if (r.kind === 'free') return 'free'
+  if (r.suppressed) return 'suppressed'
+  if (r.kind !== 'paid') return null
+  if (r.verbatim) return `verbatim:${r.verbatim}`
+  return `paid:${r.min}:${r.max}:${r.fromOnly ? 'from' : 'exact'}`
+}
+
+/**
+ * True when rows for the one showing state two different prices. The
+ * sources behind the rows genuinely disagree, so no surface may pick
+ * one of them silently: the showing renders with UNKNOWN_PRICE_FIELDS
+ * until the data agrees. (One price per event instance, rendered
+ * identically everywhere, is the standing rule; a real disagreement
+ * falls back to "See website", per the data-quality policy.)
+ */
+export function showingPriceConflict(rows: StoredPriceFields[]): boolean {
+  const signatures = new Set<string>()
+  for (const row of rows) {
+    const signature = storedPriceSignature(row)
+    if (signature) signatures.add(signature)
+  }
+  return signatures.size > 1
+}
+
 /** Board/card label. Resolves the stored string and columns through the one shared precedence. */
 export function formatPrice(
   isFree: boolean,

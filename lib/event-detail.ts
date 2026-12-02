@@ -23,7 +23,8 @@ import { contributedFieldSources } from '@/lib/source-record'
 import { areaForPostcode, includeInAudience } from '@/lib/profile-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { presentListing } from '@/lib/categories'
-import { hiddenFromPublic, sessionDateKey, titleAgreesWithSession } from '@/lib/listing-visibility'
+import { hiddenFromPublic, sameShowing, sessionDateKey, titleAgreesWithSession } from '@/lib/listing-visibility'
+import { UNKNOWN_PRICE_FIELDS, showingPriceConflict } from '@/lib/price'
 
 const RELATED_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
@@ -78,7 +79,15 @@ async function queryEventCore(id: string) {
   const redacted = redactCommunityPublic(event)
   if (!redacted.imageUrl) redacted.imageAsset = null
 
-  const [relatedRows, tiers, duplicateTarget, fieldSources] = await Promise.all([
+  // Duplicate rows for this same showing (filed by another source, not
+  // marked as duplicates) can state a different price. The board and the
+  // featured rail collapse those copies and, on a disagreement, render
+  // no price rather than picking one — the event page and peek apply
+  // the same rule here, so a card and the page it opens can never quote
+  // two different figures for the one night.
+  const dayStart = new Date(`${sessionKey}T00:00:00.000Z`)
+  const dayEnd = new Date(dayStart.getTime() + 86_400_000)
+  const [relatedRows, tiers, duplicateTarget, fieldSources, showingSiblings] = await Promise.all([
     prisma.event.findMany({
       where: {
         id: { not: event.id },
@@ -98,7 +107,12 @@ async function queryEventCore(id: string) {
       ? prisma.event.findUnique({ where: { id: event.duplicateOfId }, select: { id: true, title: true } })
       : Promise.resolve(null),
     contributedFieldSources(event.id, event.source),
+    prisma.event.findMany({
+      where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, deletedAt: null },
+      select: { title: true, venueName: true, city: true, date: true, time: true, isFree: true, price: true, priceMin: true, priceMax: true },
+    }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; time: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
   ])
+  const priceConflict = showingPriceConflict([event, ...showingSiblings.filter((sibling) => sameShowing(event, sibling))])
 
   const ownActivity = activityTitle(event.title)
   const related = relatedRows.filter((r) => !hiddenFromPublic(r) && !isPastEvent(r)).filter((r) => {
@@ -113,15 +127,16 @@ async function queryEventCore(id: string) {
 
   const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, ...rest } = redacted
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
+  const presented = presentListing(rest)
   const payload = {
     event: {
-      ...presentListing(rest),
+      ...(priceConflict ? { ...presented, ...UNKNOWN_PRICE_FIELDS } : presented),
       promoter: promoter ? { id: promoter.id, name: promoter.name, orgName: promoter.orgName } : null,
       attendeeCount: _count.attendees,
       promoTier: tiers[event.id] ?? null,
       quality: {
         status: statusInfo(event.status, event.statusSource),
-        price: priceSummary(event),
+        price: priceSummary(priceConflict ? { ...event, ...UNKNOWN_PRICE_FIELDS } : event),
         recurrence: publicRecurrenceLabel(event.recurrence),
         sources: [...new Set([event.source, ...(event.sources ?? [])])].map(sourceLabel),
         checkedAt: (event.lastVerifiedAt ?? event.updatedAt).toISOString(),
