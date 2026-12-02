@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
 import {
   classifyLinkStatus,
   deadBodyVerified,
   fetchVerdict,
+  fingerprintBody,
   hostHasDeadMarkers,
   DEAD_BODY_PREFIX_BYTES,
   planLinkHealth,
+  readBodyBytes,
   readBodyPrefix,
   type LinkCheckInput,
   type LinkCheckResult,
+  type LinkFingerprint,
 } from './link-health'
 
 const NOW = new Date(Date.UTC(2026, 10, 30, 0, 0, 0))
@@ -136,7 +140,7 @@ test('a retired event whose URL changed keeps its ownership; a live verdict on t
   assert.equal(dead.upserts[0].retiredAt?.getTime(), DELETED.getTime())
 })
 
-test('a host reading dead at an implausible rate is suspicious: its misses do not count and its hides are held', () => {
+test('a host reading dead at an implausible rate is suspicious: its misses do not count, its hides are held, and banked misses unwind', () => {
   const checks: LinkCheckInput[] = []
   const verdicts: Record<string, 'dead'> = {}
   // 20 events on one host, each with its own URL, all dead this pass; half already carry a miss.
@@ -150,7 +154,44 @@ test('a host reading dead at an implausible rate is suspicious: its misses do no
   assert.deepEqual(p.hideEventIds, [])
   assert.equal(p.heldEventIds.length, 10)
   assert.equal(p.heldByHost['tickets.example.com'], 10)
-  assert.ok(p.upserts.every((u) => u.misses === (checks.find((c) => c.eventId === u.eventId)?.misses ?? 0)))
+  // The dead results do not count — and the miss each carrier banked is
+  // unwound to zero, so a later single dead read cannot complete a hide
+  // the wall half-built.
+  assert.ok(p.upserts.every((u) => u.misses === 0))
+})
+
+test('a dead share between genuine rot and the old bound still trips the guard', () => {
+  const checks: LinkCheckInput[] = []
+  const verdicts: Record<string, 'alive' | 'dead'> = {}
+  // 40 events on one host: 5 dead (12.5%) — far above the measured genuine
+  // rate (~1–3%), far below the pre-fix 30% bound. One carrier is a miss
+  // away from hiding; under the old bound it would have hidden here.
+  for (let i = 0; i < 40; i++) {
+    const c = check({ eventId: `w${i}`, misses: i === 0 ? 1 : 0 })
+    checks.push(c)
+    verdicts[c.url] = i < 5 ? 'dead' : 'alive'
+  }
+  const p = plan(checks, verdicts)
+  assert.deepEqual(p.suspiciousHosts, ['tickets.example.com'])
+  assert.deepEqual(p.hideEventIds, [])
+  assert.deepEqual(p.heldEventIds, ['w0'])
+  assert.equal(p.upserts.find((u) => u.eventId === 'w0')?.misses, 0)
+})
+
+test('genuine-rate rot does not trip the guard: a few dead among many still count', () => {
+  const checks: LinkCheckInput[] = []
+  const verdicts: Record<string, 'alive' | 'dead'> = {}
+  // 100 events on one host, 2 dead (2% — the measured genuine rate); one
+  // already carries a miss and must still hide.
+  for (let i = 0; i < 100; i++) {
+    const c = check({ eventId: `r${i}`, misses: i === 0 ? 1 : 0 })
+    checks.push(c)
+    verdicts[c.url] = i < 2 ? 'dead' : 'alive'
+  }
+  const p = plan(checks, verdicts)
+  assert.deepEqual(p.suspiciousHosts, [])
+  assert.deepEqual(p.hideEventIds, ['r0'])
+  assert.deepEqual(p.heldEventIds, [])
 })
 
 test('suspicion is judged per unique URL: one dead page shared by many events is one observation', () => {
@@ -361,4 +402,120 @@ test('mixed evidence: on a suspicious host, verified dead is held exactly like u
     { 'https://www.ticketmaster.com.au/event/x': { verdict: 'unknown', verified: false } },
   )
   assert.deepEqual(unknownOnly.byHost['www.ticketmaster.com.au'], { judged: 0, dead: 0, verifiedDead: 0 })
+})
+
+test('fingerprintBody: the marker, its byte offset and both hashes describe the body', () => {
+  const body = new TextEncoder().encode('x'.repeat(100) + 'This event is currently not available' + 'y'.repeat(50))
+  const fp = fingerprintBody('events.humanitix.com', body)
+  assert.equal(fp.marker, 'This event is currently not available')
+  assert.equal(fp.markerOffset, 100)
+  assert.equal(fp.bodyHash, createHash('sha256').update(body).digest('hex'))
+  assert.equal(fp.prefixHash, createHash('sha256').update(body.subarray(0, DEAD_BODY_PREFIX_BYTES)).digest('hex'))
+  // A different body fingerprints differently — genuine not-found pages are per-event documents.
+  const other = fingerprintBody('events.humanitix.com', new TextEncoder().encode('x'.repeat(101) + 'This event is currently not available'))
+  assert.notEqual(other.bodyHash, fp.bodyHash)
+  assert.equal(other.markerOffset, 101)
+})
+
+test('fingerprintBody: the earliest marker wins, and a markerless or unlisted-host body matches nothing', () => {
+  const both = new TextEncoder().encode('The page you were looking for' + 'z'.repeat(10) + 'This event is currently not available')
+  const fp = fingerprintBody('events.humanitix.com', both)
+  assert.equal(fp.marker, 'The page you were looking for')
+  assert.equal(fp.markerOffset, 0)
+  const none = fingerprintBody('events.humanitix.com', new TextEncoder().encode('<html>checking your browser</html>'))
+  assert.equal(none.marker, null)
+  assert.equal(none.markerOffset, -1)
+  const unlisted = fingerprintBody('tickets.oztix.com.au', new TextEncoder().encode('Something went wrong'))
+  assert.equal(unlisted.marker, null)
+  assert.equal(unlisted.markerOffset, -1)
+})
+
+test('readBodyBytes: reads to the cap and reports truncation; short bodies read whole', async () => {
+  const capped = await readBodyBytes(new Response('x'.repeat(1000)), 100)
+  assert.equal(capped.bytes.byteLength, 100)
+  assert.equal(capped.truncated, true)
+  const whole = await readBodyBytes(new Response('short body'), 100)
+  assert.equal(new TextDecoder().decode(whole.bytes), 'short body')
+  assert.equal(whole.truncated, false)
+})
+
+test('fetchVerdict: the fingerprint sink fires for marker-host 404s and never changes the verdict', async () => {
+  const seen: LinkFingerprint[] = []
+  const sink = (fp: LinkFingerprint) => seen.push(fp)
+  const body = '<meta name="description" content="This event is currently not available."/>'
+  const dead = await withFetch(
+    new Response(body, { status: 404, headers: { server: 'cloudflare', 'x-sveltekit-page': 'true' } }),
+    null,
+    () => fetchVerdict('https://events.humanitix.com/some-event', sink),
+  )
+  assert.deepEqual(dead, { verdict: 'dead', verified: true })
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].host, 'events.humanitix.com')
+  assert.equal(seen[0].status, 404)
+  assert.equal(seen[0].marker, 'This event is currently not available')
+  assert.equal(seen[0].markerOffset, body.indexOf('This event is currently not available'))
+  assert.equal(seen[0].bodyBytes, new TextEncoder().encode(body).byteLength)
+  assert.equal(seen[0].bodyTruncated, false)
+  assert.equal(seen[0].server, 'cloudflare')
+  assert.equal(seen[0].appServed, true)
+  // A marker-host 404 whose body carries no marker still fingerprints (that
+  // is the block-page case the log exists to identify) and stays unknown.
+  const blocked = await withFetch(new Response('<html>Access denied</html>', { status: 404 }), null, () =>
+    fetchVerdict('https://events.humanitix.com/some-event', sink),
+  )
+  assert.deepEqual(blocked, { verdict: 'unknown', verified: false })
+  assert.equal(seen.length, 2)
+  assert.equal(seen[1].marker, null)
+  assert.equal(seen[1].appServed, false)
+  // No fingerprint for a live page or a non-marker host: the log stays
+  // scoped to the responses under investigation.
+  const alive = await withFetch(new Response('<html>ok</html>', { status: 200 }), null, () =>
+    fetchVerdict('https://events.humanitix.com/some-event', sink),
+  )
+  assert.deepEqual(alive, { verdict: 'alive', verified: false })
+  const other = await withFetch(new Response('', { status: 404 }), null, () =>
+    fetchVerdict('https://tickets.oztix.com.au/outlet/event/abc', sink),
+  )
+  assert.deepEqual(other, { verdict: 'dead', verified: false })
+  assert.equal(seen.length, 2)
+})
+
+test('on a suspicious host, an unknown verdict also unwinds a banked miss — but a retired event is untouched', () => {
+  const checks: LinkCheckInput[] = []
+  const verdicts: Record<string, LinkCheckResult> = {}
+  // 20 events on one host read dead (the host trips); one more event on the
+  // same host reads unknown this pass while carrying a banked miss.
+  for (let i = 0; i < 20; i++) {
+    const c = check({ eventId: `d${i}`, url: `https://events.humanitix.com/dead-${i}` })
+    checks.push(c)
+    verdicts[c.url] = { verdict: 'dead', verified: true }
+  }
+  const carrier = check({ eventId: 'u0', url: 'https://events.humanitix.com/blocked', misses: 1 })
+  checks.push(carrier)
+  verdicts[carrier.url] = { verdict: 'unknown', verified: false }
+  const retired = check({
+    eventId: 'u1',
+    url: 'https://events.humanitix.com/retired',
+    misses: 2,
+    retiredAt: DELETED,
+    deletedAt: DELETED,
+  })
+  checks.push(retired)
+  verdicts[retired.url] = { verdict: 'unknown', verified: false }
+  const p = planVerified(checks, verdicts)
+  assert.deepEqual(p.suspiciousHosts, ['events.humanitix.com'])
+  assert.equal(p.upserts.find((u) => u.eventId === 'u0')?.misses, 0)
+  const retiredUpsert = p.upserts.find((u) => u.eventId === 'u1')
+  assert.equal(retiredUpsert?.retiredAt?.getTime(), DELETED.getTime())
+  assert.equal(retiredUpsert?.misses, 2)
+  assert.deepEqual(p.restoreEventIds, [])
+})
+
+test('fingerprintBody: a marker past the verdict prefix is flagged as not verdict-bearing', () => {
+  const past = fingerprintBody('www.eventbrite.com.au', new TextEncoder().encode('x'.repeat(20_000) + 'Something went wrong'))
+  assert.equal(past.marker, 'Something went wrong')
+  assert.equal(past.markerOffset, 20_000)
+  assert.equal(past.markerInPrefix, false)
+  const inside = fingerprintBody('www.eventbrite.com.au', new TextEncoder().encode('Something went wrong' + 'x'.repeat(100)))
+  assert.equal(inside.markerInPrefix, true)
 })
