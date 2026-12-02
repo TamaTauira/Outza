@@ -10,7 +10,7 @@ test('display titles drop shouty caps, emoji and a trailing date', () => {
 })
 
 test('an unknown price points at the source, and a multi-day run names its last day', () => {
-  assert.equal(displayPriceValue('Price TBA', 'unknown'), 'Tickets at source')
+  assert.equal(displayPriceValue('Price TBA', 'unknown'), 'Price at source')
   assert.equal(displayPriceValue('Free', 'free'), 'Free')
   assert.equal(runsUntilLabel('2026-11-17', '2026-11-20'), 'Runs until 20 Nov')
   assert.equal(runsUntilLabel('2026-11-17', '2026-11-17'), null)

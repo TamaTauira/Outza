@@ -36,7 +36,7 @@ const STATUS_CLASS: Record<Status['tone'], string> = {
   tbc: 'text-muted-foreground',
 }
 
-export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,250px)_8.5rem_6.5rem_6.5rem_7rem]'
+export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_7rem]'
 
 function timeLabel(when: BoardRange, end: string): string {
   if (!end) {
@@ -254,8 +254,8 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
 
       {/* Price */}
       <div className="col-start-2 xl:col-start-auto flex items-center gap-3 xl:block">
-        <div className="leading-tight">
-          {price.prefix && <div className="text-xs text-muted-foreground">{price.prefix}</div>}
+        <div className="flex items-baseline gap-1.5 leading-tight whitespace-nowrap">
+          {price.prefix && <span className="text-xs text-muted-foreground">{price.prefix}</span>}
           <span
             className={cn('font-mono text-sm whitespace-nowrap', price.kind === 'free' ? 'text-free' : price.kind === 'unknown' ? 'text-muted-foreground' : 'text-foreground')}
             title={checked ? `Price checked ${checked}` : undefined}
