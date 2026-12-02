@@ -113,9 +113,9 @@ async function queryEventCore(id: string) {
       : Promise.resolve(null),
     contributedFieldSources(event.id, event.source),
     prisma.event.findMany({
-      where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] },
-      select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, isFree: true, price: true, priceMin: true, priceMax: true },
-    }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
+      where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
+      select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, isFree: true, price: true, priceMin: true, priceMax: true },
+    }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; status: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
   ])
   const visibleSiblings = showingSiblings.filter((sibling) => !isHiddenFromPublic(sibling))
   const priceFields = resolveShowingPriceFields([event, ...publicShowingSiblings(event, visibleSiblings)])
