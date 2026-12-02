@@ -34,6 +34,19 @@
  *   This mirrors retirement's guard, including its accepted trade-off: a
  *   host that reads broken on every pass can never mass-hide, and the
  *   OPEN audit is the escalation path.
+ * - A 404 is only trusted when it is the host's own not-found page.
+ *   Humanitix and Eventbrite sit behind bot protection that answers
+ *   suspected bots with a 404, and the production checker reads ~85 dead
+ *   per pass (~29% of judged) while the same URLs fetched elsewhere with
+ *   the identical request read ~2-3% dead (2026-12-03). So for those
+ *   hosts a 404 counts as dead only when the first bytes of the body
+ *   carry the host's genuine not-found wording; any other 404 body is
+ *   'unknown'. Body verification changes what counts as dead — it does
+ *   NOT exempt a verdict from the suspicion guard below: the markers are
+ *   the hosts' generic 404/error templates, so a bot-block serving the
+ *   host's own 404 page would verify, and only the guard's rate test can
+ *   catch that. A verified dead rate above the guard's thresholds still
+ *   holds hides, exactly as an unverified one does.
  * - Unknown verdicts still stamp the ledger's checkedAt. Without that, a
  *   permanently bot-blocked host's events would sit at the front of the
  *   rotation forever and starve every other host's checks.
@@ -72,11 +85,58 @@ const CHECK_UA =
 
 export type LinkVerdict = 'alive' | 'dead' | 'unknown'
 
+/** One checked URL's verdict, plus whether a dead verdict was body-verified (below). */
+export type LinkCheckResult = {
+  verdict: LinkVerdict
+  verified: boolean
+}
+
 /** Only a definitive "this page is gone" counts. Everything else is no judgement. */
 export function classifyLinkStatus(status: number): LinkVerdict {
   if (status === 404 || status === 410) return 'dead'
   if (status >= 200 && status < 400) return 'alive'
   return 'unknown'
+}
+
+/**
+ * Genuine not-found pages, observed 2026-12-03 from live fetches. The
+ * wording sits in the first 2KB of each host's 404 body, and none of it
+ * appears on the same host's live pages — except Eventbrite's marker,
+ * which also occurs inside a live page's script bundle at ~183KB, so the
+ * match is prefix-bounded (DEAD_BODY_PREFIX_BYTES) and that bound is
+ * what discriminates.
+ *
+ * - Humanitix serves two 404 variants: a removed/unpublished event reads
+ *   "This event is currently not available", an unknown slug reads "The
+ *   page you were looking for". ("This event is yet to launch" appears on
+ *   the same removed-event page but describes an event that exists and has
+ *   not launched yet, so it is deliberately NOT a marker — a pending event
+ *   must never verify as dead.)
+ * - Eventbrite's unknown-event page opens with "Something went wrong".
+ *   The TLD list is production-derived (the Eventbrite hosts in live data
+ *   are .com, .com.au and .sg, plus .co.uk/.ca/.co.nz for neighbours);
+ *   an unlisted TLD falls back to pre-fix status-only dead, guard included.
+ */
+export const DEAD_BODY_PREFIX_BYTES = 16_384
+const DEAD_BODY_MARKERS: { host: RegExp; markers: string[] }[] = [
+  {
+    host: /(^|\.)humanitix\.com$/i,
+    markers: ['This event is currently not available', 'The page you were looking for'],
+  },
+  { host: /(^|\.)eventbrite\.(com|com\.au|sg|co\.uk|ca|co\.nz)$/i, markers: ['Something went wrong'] },
+]
+
+export function hostHasDeadMarkers(host: string): boolean {
+  return DEAD_BODY_MARKERS.some((entry) => entry.host.test(host))
+}
+
+/** True when the body's opening bytes carry the host's own not-found wording. The bound holds here, not only at the call site. */
+export function deadBodyVerified(host: string, bodyPrefix: string): boolean {
+  const entry = DEAD_BODY_MARKERS.find((candidate) => candidate.host.test(host))
+  if (!entry) return false
+  const bytes = new TextEncoder().encode(bodyPrefix).subarray(0, DEAD_BODY_PREFIX_BYTES)
+  const haystack = new TextDecoder().decode(bytes).toLowerCase()
+  return entry.markers.some((marker) => haystack.includes(marker.toLowerCase()))
 }
 
 function hostOf(url: string): string {
@@ -112,31 +172,50 @@ export type LinkHealthPlan = {
   suspiciousHosts: string[]
   judged: number
   dead: number
+  /** Body-verified dead verdicts (genuine not-found pages — still subject to the suspicion guard, like all dead). */
+  verifiedDead: number
+  /** Judged/dead per host, for the pass log — the guard's verdicts are only as good as this breakdown. */
+  byHost: Record<string, { judged: number; dead: number; verifiedDead: number }>
 }
 
 /**
- * Pure plan for one pass. `verdicts` carries one verdict per checked URL;
+ * Pure plan for one pass. `verdicts` carries one result per checked URL;
  * events whose URL has no verdict were not reached this pass and are left
  * completely untouched (no stamp, no miss change). Suspicion is judged per
- * unique URL: a page shared by fifty events is one observation.
+ * unique URL: a page shared by fifty events is one observation. Suspicion
+ * is computed over ALL dead verdicts, verified or not: body verification
+ * changes what counts as dead, but the markers are the hosts' generic
+ * 404/error templates, so a bot-block serving the host's own 404 page
+ * would verify — only the guard's rate test can catch that. A verified
+ * dead rate above the thresholds still holds hides.
  */
 export function planLinkHealth(input: {
   checks: LinkCheckInput[]
-  verdicts: Map<string, LinkVerdict>
+  verdicts: Map<string, LinkCheckResult>
   now: Date
 }): LinkHealthPlan {
   const judgedByHost = new Map<string, number>()
   const deadByHost = new Map<string, number>()
+  const verifiedDeadByHost = new Map<string, number>()
+  const unknownHosts = new Set<string>()
   let judged = 0
   let dead = 0
-  for (const [url, verdict] of input.verdicts) {
-    if (verdict === 'unknown') continue
+  let verifiedDead = 0
+  for (const [url, result] of input.verdicts) {
+    if (result.verdict === 'unknown') {
+      unknownHosts.add(hostOf(url))
+      continue
+    }
     const host = hostOf(url)
     judged++
     judgedByHost.set(host, (judgedByHost.get(host) ?? 0) + 1)
-    if (verdict === 'dead') {
+    if (result.verdict === 'dead') {
       dead++
       deadByHost.set(host, (deadByHost.get(host) ?? 0) + 1)
+      if (result.verified) {
+        verifiedDead++
+        verifiedDeadByHost.set(host, (verifiedDeadByHost.get(host) ?? 0) + 1)
+      }
     }
   }
   const suspiciousHosts: string[] = []
@@ -154,8 +233,9 @@ export function planLinkHealth(input: {
   const heldEventIds: string[] = []
   const heldByHost: Record<string, number> = {}
   for (const check of input.checks) {
-    const verdict = input.verdicts.get(check.url)
-    if (!verdict) continue
+    const result = input.verdicts.get(check.url)
+    if (!result) continue
+    const verdict = result.verdict
     // A changed URL restarts the count: the old page's death is not
     // evidence about the new one. Ownership of an existing hide is NOT
     // released by a URL change — the event is still hidden because of us,
@@ -175,7 +255,10 @@ export function planLinkHealth(input: {
     } else if (verdict === 'dead') {
       if (suspicious.has(hostOf(check.url))) {
         // A distrusted pass: the dead result does not count, and a hide it
-        // would have completed is held rather than actioned.
+        // would have completed is held rather than actioned. This holds
+        // for verified dead too — the markers are the host's generic
+        // 404/error templates, so a bot-block serving the host's own 404
+        // page would verify, and only the guard's rate test can catch it.
         if (!retiredAt && !check.deletedAt && baseMisses + 1 >= LINK_MISSES_BEFORE_HIDE) {
           heldEventIds.push(check.eventId)
           const host = hostOf(check.url)
@@ -191,10 +274,58 @@ export function planLinkHealth(input: {
     }
     upserts.push({ eventId: check.eventId, url: check.url, misses, retiredAt })
   }
-  return { upserts, hideEventIds, restoreEventIds, heldEventIds, heldByHost, suspiciousHosts, judged, dead }
+  const byHost: LinkHealthPlan['byHost'] = {}
+  for (const [host, hostJudged] of judgedByHost) {
+    byHost[host] = {
+      judged: hostJudged,
+      dead: deadByHost.get(host) ?? 0,
+      verifiedDead: verifiedDeadByHost.get(host) ?? 0,
+    }
+  }
+  for (const host of unknownHosts) {
+    if (!byHost[host]) byHost[host] = { judged: 0, dead: 0, verifiedDead: 0 }
+  }
+  return { upserts, hideEventIds, restoreEventIds, heldEventIds, heldByHost, suspiciousHosts, judged, dead, verifiedDead, byHost }
 }
 
-async function fetchVerdict(url: string): Promise<LinkVerdict> {
+/**
+ * Read the opening BYTES of a response body, then stop: the markers live
+ * in the first 2KB. Bytes, not characters — the bound is a byte bound, so
+ * chunks are accumulated as bytes and decoded once. Exported for tests.
+ */
+export async function readBodyPrefix(res: Response, limit: number): Promise<string> {
+  const reader = res.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let bytes = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      bytes += value.byteLength
+      if (bytes >= limit) break
+    }
+  } catch {
+    // A body that stops mid-read still yields the bytes already read;
+    // a marker in those bytes is within the bound, so it still counts.
+  } finally {
+    try {
+      await reader.cancel()
+    } catch {
+      /* the fetch is done with this body either way */
+    }
+  }
+  const all = new Uint8Array(bytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    all.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(all.subarray(0, limit))
+}
+
+export async function fetchVerdict(url: string): Promise<LinkCheckResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS)
   try {
@@ -204,20 +335,33 @@ async function fetchVerdict(url: string): Promise<LinkVerdict> {
       headers: { 'user-agent': CHECK_UA, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
     })
     const verdict = classifyLinkStatus(res.status)
+    // The marker check follows the redirect: the body read is the
+    // post-redirect page, so its host — not the original URL's — decides
+    // which markers apply. A marker-host URL redirected to a third-party
+    // error page verifies nothing.
+    const finalHost = hostOf(res.url || url)
+    if ((res.status === 404 || res.status === 410) && hostHasDeadMarkers(finalHost)) {
+      // For a marker host a bare 404 proves nothing — its bot protection
+      // answers suspected bots with a 404. Only the host's own not-found
+      // page counts as dead; anything else is no judgement.
+      const prefix = await readBodyPrefix(res, DEAD_BODY_PREFIX_BYTES)
+      const verified = deadBodyVerified(finalHost, prefix)
+      return { verdict: verified ? 'dead' : 'unknown', verified }
+    }
     try {
       await res.body?.cancel()
     } catch { /* the status was all we needed */ }
-    return verdict
+    return { verdict, verified: false }
   } catch {
-    return 'unknown'
+    return { verdict: 'unknown', verified: false }
   } finally {
     clearTimeout(timer)
   }
 }
 
 /** Fetch each unique URL once, bounded by concurrency and a start deadline. */
-async function fetchAllVerdicts(urls: string[], deadlineMs: number): Promise<Map<string, LinkVerdict>> {
-  const verdicts = new Map<string, LinkVerdict>()
+async function fetchAllVerdicts(urls: string[], deadlineMs: number): Promise<Map<string, LinkCheckResult>> {
+  const verdicts = new Map<string, LinkCheckResult>()
   let next = 0
   const worker = async () => {
     while (next < urls.length) {
@@ -305,7 +449,7 @@ function isNotDeployedError(err: unknown): boolean {
   return /eventLinkHealth is not a function|Cannot read properties of undefined/i.test(message)
 }
 
-const EMPTY = { checked: 0, judged: 0, dead: 0, hidden: 0, restored: 0, held: 0 }
+const EMPTY = { checked: 0, judged: 0, dead: 0, hidden: 0, restored: 0, held: 0, verifiedDead: 0, byHost: {} as Record<string, { judged: number; dead: number; verifiedDead: number }> }
 
 /**
  * One link-health pass. Idempotent in the same way the retirement pass is:
@@ -519,9 +663,11 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
     checked: plan.upserts.length,
     judged: plan.judged,
     dead: plan.dead,
+    verifiedDead: plan.verifiedDead,
     hidden,
     restored,
     held: plan.heldEventIds.length,
+    byHost: plan.byHost,
   }
   console.log('[link-health]', result)
   return result
