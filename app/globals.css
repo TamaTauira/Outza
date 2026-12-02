@@ -1332,7 +1332,36 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
 .vp-foot-link:hover { color: hsl(var(--primary)); }
 .vp-foot-cities { display: flex; flex-wrap: wrap; column-gap: 1rem; }
 
+/* Open link groups (R-44): visible at every width, no accordion. On
+   phones they take the accordion's hairline rhythm; on desktop the grid
+   gap spaces them and the border goes away. */
+.vp-foot-static.vp-foot-static--always { display: block; }
+.vp-foot-slot--open {
+  border-top: 1px solid hsl(var(--border));
+  padding: 0.9rem 0 0.5rem;
+}
+.vp-foot-static--always .vp-foot-label {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: hsl(var(--muted-foreground));
+}
+
+/* The footer signs off on the tagline, under the small print (R-44). */
+.vp-foot-signoff {
+  margin: 1.5rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid hsl(var(--border));
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+
 @media (min-width: 1024px) {
+  .vp-foot-slot--open { border-top: 0; padding: 0; }
+  .vp-foot-static--always .vp-foot-label { margin-bottom: 0.75rem; }
   .vp-foot-grid {
     grid-template-columns: minmax(22.5rem, 1.35fr) minmax(0, 0.8fr) minmax(13rem, 1.45fr) minmax(0, 0.8fr) minmax(0, 0.9fr);
     gap: 2rem;

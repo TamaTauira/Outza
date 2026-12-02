@@ -280,6 +280,20 @@
 .vp-star-r { left: 66%; top: 24%; }
 .vp-star-c { left: 52%; top: 16%; font-size: 11cqi; }
 
+/* The reaction glyphs paint from here, not from DOM text (R-66):
+   pseudo-element content renders identically but stays out of the
+   page's text layer, where the characters used to surface as a
+   nonsense strip in extraction and find-in-page. */
+.vp-heart::before { content: '♥'; }
+.vp-zzz span::before { content: 'z'; }
+.vp-zzz span:nth-child(3)::before { content: 'Z'; }
+.vp-paw::before { content: '🐾'; }
+.vp-note-a::before { content: '♪'; }
+.vp-note-b::before { content: '♫'; }
+.vp-star-l::before,
+.vp-star-c::before { content: '✦'; }
+.vp-star-r::before { content: '✧'; }
+
 .vp-bubble {
   position: absolute;
   z-index: 4;
