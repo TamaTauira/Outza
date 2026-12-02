@@ -28,10 +28,11 @@ export const LOCAL_TILES: LocalTile[] = [
   { key: 'school-fundraisers', label: 'School fetes', primary: true, alt: 'VibePeep’s mascots at a school fete cake stall with cupcakes and lamingtons under bunting.', ...art('school-fetes') },
   { key: 'charity-events', label: 'Charity events', primary: true, alt: 'VibePeep’s mascots running a sausage sizzle with a donation jar outside the surf club.', ...art('charity-events') },
   { key: 'neighbourhood-popups', label: 'Pop-ups', primary: true, alt: 'VibePeep’s mascots browsing a laneway pop-up shop with a plant stall and a clothing rack.', ...art('neighbourhood-popups') },
-  { key: 'community-sport', label: 'Community sport', primary: true, alt: 'VibePeep’s mascots playing soccer under the floodlights at the stadium.', ...art('sports') },
-  { key: 'warehouse-sales', label: 'Clearance', primary: false, alt: 'VibePeep’s mascots behind a trestle table of folded clothes at a warehouse sale.', src: '/local-tiles/warehouse-sales.webp', srcSmall: '/local-tiles/warehouse-sales.webp' },
+  { key: 'community-sport', label: 'Run clubs & sport', primary: true, alt: 'VibePeep’s mascots playing soccer under the floodlights at the stadium.', ...art('sports') },
+  { key: 'kids-family', label: 'Kids & family', primary: false, alt: 'VibePeep’s mascots at a beachside playground picnic, two small mascots with a kite and a red balloon.', ...art('family') },
+  { key: 'warehouse-sales', label: 'Warehouse sales', primary: false, alt: 'VibePeep’s mascots behind a trestle table of folded clothes at a warehouse sale.', src: '/local-tiles/warehouse-sales.webp', srcSmall: '/local-tiles/warehouse-sales.webp' },
   { key: 'dog-friendly', label: 'Dog-friendly', primary: false, alt: 'VibePeep’s mascots on the beach with a corgi and a pug in front of colourful bathing boxes.', ...art('dog-friendly') },
-  { key: 'local-art', label: 'Local art', primary: false, alt: 'VibePeep’s mascots painting at an easel on the steps of the art gallery.', ...art('arts-culture') },
+  { key: 'local-art', label: 'Art & exhibitions', primary: false, alt: 'VibePeep’s mascots painting at an easel on the steps of the art gallery.', ...art('arts-culture') },
   { key: 'community-events', label: 'Community events', primary: false, alt: 'VibePeep’s mascots sharing a picnic under the fig trees by the rotunda.', ...art('community') },
 ]
 

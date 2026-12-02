@@ -47,6 +47,39 @@ test('local categories land in one neighbourhood section', () => {
   assert.equal(sectionForLocal({ category: 'GARAGE', title: 'Swap in the City drop-in' }), 'community-events')
 })
 
+test('the 2026-12 sections claim by title, with stated precedence', () => {
+  const s = (title: string, description?: string) => sectionForLocal({ category: 'COMMUNITY', title, description })
+  // The new sections claim their clusters by title.
+  assert.equal(s('Trivia Night'), 'trivia-games')
+  assert.equal(s('Thursday Night Trivia with Music Bingo'), 'trivia-games')
+  assert.equal(s('Meet, Play, Connect - Board Games Night'), 'trivia-games')
+  assert.equal(s('Community Playgroup'), 'kids-family')
+  assert.equal(s('Teddy Bears Picnic in the Park'), 'kids-family')
+  assert.equal(s('Family Fun Day'), 'kids-family')
+  assert.equal(s('Community ESL Class'), 'workshops-classes')
+  assert.equal(s('Pottery Workshop for Beginners'), 'workshops-classes')
+  assert.equal(s('George Street Record Fair'), 'fairs-festivals')
+  assert.equal(s('Twilight Food Fair'), 'fairs-festivals')
+  // Precedence: format beats cause for trivia (a trivia fundraiser is trivia).
+  assert.equal(s("Children's Hospital Foundation Trivia Night"), 'trivia-games')
+  // Precedence: a dog event named in the title stays dog-friendly at a fair.
+  assert.equal(s('Santa Paws Dog Parade at the Christmas Fair'), 'dog-friendly')
+  // Precedence: kids named in the title beat the workshop they are doing.
+  assert.equal(s('Kids Pottery Workshop'), 'kids-family')
+  // Precedence: the activity beats the venue for workshops.
+  assert.equal(s('Santa Sack Workshop at the Food Fair'), 'workshops-classes')
+  // Precedence: the school rule still claims school-run events first.
+  assert.equal(s('Riverside Primary School Fete and Fair'), 'school-fundraisers')
+  // A school-holiday program is a family activity, not a school fundraiser.
+  assert.equal(s('School Holiday Program: Circus Skills'), 'kids-family')
+  // A passing mention in a description does not claim a new section.
+  assert.equal(s('Community Christmas Concert', 'Bring the kids for a workshop after the show.'), 'community-events')
+  // A title market still beats a fair: a market stays a market.
+  assert.equal(s('Macleod Fair and Market'), 'farmers-markets')
+  // A sample sale joins warehouse sales.
+  assert.equal(s('Designer Sample Sale This Weekend'), 'warehouse-sales')
+})
+
 test('a stored pop-up tag gives way when the title is a market or a nature group', () => {
   assert.equal(refineStoredSection('neighbourhood-popups', 'Carriageworks Farmers Market', 'Produce every Saturday'), 'farmers-markets')
   assert.equal(refineStoredSection('neighbourhood-popups', 'Community Birding Group', 'A walk looking for birds'), 'community-events')

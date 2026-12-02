@@ -104,6 +104,10 @@ const ALIAS: Record<string, HoldingSlug> = {
   'community-sport': 'sports',
   'community-events': 'community',
   'local-art': 'arts-culture',
+  'workshops-classes': 'education',
+  'fairs-festivals': 'community',
+  'trivia-games': 'nightlife',
+  'kids-family': 'family',
 }
 
 /**

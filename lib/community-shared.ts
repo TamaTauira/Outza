@@ -12,15 +12,19 @@ import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHE
 
 export const COMMUNITY_SECTIONS = [
   { key: 'garage-sales', label: 'Garage sales', short: 'Garage sale', blurb: 'Driveway treasures, moving sales and the good kind of clutter.', boardCategory: 'Community', subTags: [] as string[] },
-  { key: 'warehouse-sales', label: 'Warehouse & clearance', short: 'Clearance', blurb: 'Temporary sales from labels, retailers and wholesalers.', boardCategory: 'Community', subTags: [] as string[] },
+  { key: 'warehouse-sales', label: 'Warehouse sales', short: 'Warehouse sale', blurb: 'Temporary sales from labels, retailers and wholesalers.', boardCategory: 'Community', subTags: [] as string[] },
   { key: 'school-fundraisers', label: 'School fetes', short: 'School fete', blurb: 'Fetes, sausage sizzles and trivia nights. Suburb only, and no photos of children.', boardCategory: 'Community', subTags: ['Fundraiser'] },
   { key: 'farmers-markets', label: 'Markets', short: 'Market', blurb: 'Produce, flowers, coffee and the Saturday that is worth setting an alarm for.', boardCategory: 'Food & Drink', subTags: ['Market'] },
   { key: 'neighbourhood-popups', label: 'Pop-ups', short: 'Pop-up', blurb: 'Here this weekend, gone next week. Stalls, shops and one-off hangs.', boardCategory: 'Community', subTags: [] as string[] },
-  { key: 'community-sport', label: 'Community sport', short: 'Community sport', blurb: 'Park footy, social comps and the local side’s home game.', boardCategory: 'Sports', subTags: [] as string[] },
+  { key: 'community-sport', label: 'Run clubs & sport', short: 'Run clubs & sport', blurb: 'Run clubs, park footy, social comps and the local side’s home game.', boardCategory: 'Sports', subTags: [] as string[] },
   { key: 'community-events', label: 'Community events', short: 'Community', blurb: 'Birding groups, meet-ups and the neighbourhood thing that is not a stall.', boardCategory: 'Community', subTags: [] as string[] },
   { key: 'charity-events', label: 'Charity events', short: 'Charity event', blurb: 'Fundraisers and community drives with a cause on the poster.', boardCategory: 'Community', subTags: ['Fundraiser'] },
   { key: 'dog-friendly', label: 'Dog-friendly meetups', short: 'Dog-friendly', blurb: 'Walks, pup picnics and parks that welcome the goodest plus-one.', boardCategory: 'Community', subTags: [] as string[] },
-  { key: 'local-art', label: 'Local art', short: 'Local art', blurb: 'Studio trails, community galleries and the show in a converted shed.', boardCategory: 'Arts & Culture', subTags: ['Exhibition'] },
+  { key: 'local-art', label: 'Art & exhibitions', short: 'Art & exhibitions', blurb: 'Studio trails, community galleries and the show in a converted shed.', boardCategory: 'Arts & Culture', subTags: ['Exhibition'] },
+  { key: 'workshops-classes', label: 'Workshops & classes', short: 'Workshop', blurb: 'Pottery, painting, sewing and the class you keep meaning to take.', boardCategory: 'Community', subTags: [] as string[] },
+  { key: 'fairs-festivals', label: 'Fairs & festivals', short: 'Fair', blurb: 'Street fairs, twilight fairs and the festival weekend in the park.', boardCategory: 'Community', subTags: [] as string[] },
+  { key: 'trivia-games', label: 'Trivia & games nights', short: 'Trivia night', blurb: 'Pub trivia, quiz nights, board games and bingo, with your name on the sheet.', boardCategory: 'Community', subTags: [] as string[] },
+  { key: 'kids-family', label: 'Kids & family', short: 'Kids & family', blurb: 'Playgroups, play dates and school-holiday fun for the small ones.', boardCategory: 'Community', subTags: [] as string[] },
 ] as const
 
 export type CommunityKey = (typeof COMMUNITY_SECTIONS)[number]['key']

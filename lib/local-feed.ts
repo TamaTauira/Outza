@@ -73,6 +73,18 @@ export function dedupeFeed(items: FeedItem[]): FeedItem[] {
 const DRIVEWAY_SALE = /\b(garage|yard|moving|car[- ]?boot|boot)\s+sales?\b/i
 const SWAP_MEET = /\bswap\s*meets?\b/i
 
+/**
+ * Title-led patterns for the 2026-12 sections. These read the title only, so a
+ * passing mention in a description cannot pull a listing out of the shelf its
+ * title earns. Precedence among the new claims (and against the older rules)
+ * is stated once, at the claim site in sectionForText.
+ */
+const TRIVIA_NIGHT = /\b(trivia|quiz|bingo|board\s?games?|games?\s+night|mahjong)\b/i
+const DOG_NAMED = /\b(dog|puppy|pup)\b/i
+const KIDS_FAMILY = /\b(kids?|children|toddlers?|playgroup|teddy\s+bears?\s+picnic|family\s+(?:fun|day))\b/i
+const WORKSHOP_CLASS = /\b(workshops?|masterclass|classes|class|lessons?)\b/i
+const FAIR_DAY = /\b(fairs?|festivals?)\b/i
+
 /** A swap or neighbourhood gathering. A driveway sale, a market, or a swap meet is not one. */
 export function isCommunityGathering(text: string): boolean {
   if (DRIVEWAY_SALE.test(text) || SWAP_MEET.test(text) || /\bmarkets?\b/i.test(text)) return false
@@ -89,9 +101,25 @@ export function sectionForText(title: string, description?: string | null, categ
   if (category === 'WAREHOUSE') return 'warehouse-sales'
   if (category === 'MARKET') return 'farmers-markets'
   if (/\b(garage|car-?boot)\b/i.test(text)) return 'garage-sales'
-  if (/\b(warehouse|clearance)\b/i.test(text)) return 'warehouse-sales'
+  if (/\b(warehouse|clearance)\b/i.test(text) || /\bsample\s+sales?\b/i.test(text)) return 'warehouse-sales'
+  // A school-holiday program is a family activity, not a school fundraiser:
+  // claim it before the bare "school" keyword below files it as a fete.
+  if (/\bschool[- ]holidays?\b/i.test(title)) return 'kids-family'
   if (/\b(school|fete|sausage sizzle)\b/i.test(text)) return 'school-fundraisers'
   if (/\b(markets?|farmers)\b/i.test(title)) return 'farmers-markets'
+  // The 2026-12 sections claim by title, in this order, before the broader
+  // text rules below: a school-run night has already been claimed by the
+  // school rule above, so what reaches here is open. Format beats cause for
+  // trivia (a trivia fundraiser files here, not under Charity); a dog event
+  // named in the title stays dog-friendly even when it is part of a fair;
+  // kids named in the title beat the workshop they are doing; and the
+  // activity beats the venue for workshops (a workshop held at a fair files
+  // here, not under Fairs).
+  if (TRIVIA_NIGHT.test(title)) return 'trivia-games'
+  if (DOG_NAMED.test(title)) return 'dog-friendly'
+  if (KIDS_FAMILY.test(title)) return 'kids-family'
+  if (WORKSHOP_CLASS.test(title)) return 'workshops-classes'
+  if (FAIR_DAY.test(title)) return 'fairs-festivals'
   if (/\b(dog|puppy|pup)\b/i.test(text)) return 'dog-friendly'
   if (/\b(markets?|farmers)\b/i.test(text)) return 'farmers-markets'
   if (/\b(run(?:ning)? club|park ?runs?|athletics|sport|football|netball|cricket|soccer|footy|tennis)\b/i.test(text)) return 'community-sport'
