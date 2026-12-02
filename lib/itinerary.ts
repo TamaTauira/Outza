@@ -352,6 +352,11 @@ export function bindItineraryUser(userId: string | null) {
     window.dispatchEvent(new Event(EVT))
     return
   }
+  // Every consumer re-reads on this event; without it, a signed-in
+  // visitor whose guest bucket is empty (and whose account sync has
+  // not landed a write) keeps the guest state — the page would tell
+  // them to sign in while they are signed in.
+  window.dispatchEvent(new Event(EVT))
   if (guestItineraryLands(previous, userId)) {
     const guest = readKey(GUEST_ITINERARY_KEY)
     if (guest.length) {
