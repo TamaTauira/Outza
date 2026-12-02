@@ -113,6 +113,14 @@ async function queryEventCore(id: string) {
     }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; time: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
   ])
   const priceConflict = showingPriceConflict([event, ...showingSiblings.filter((sibling) => sameShowing(event, sibling))])
+  // On a conflict the showing renders with no price on every surface,
+  // this page included: blank the stored price fields on the row this
+  // payload is built from, so the summary and the presented listing
+  // below read the same no-price fields the cards render.
+  if (priceConflict) {
+    Object.assign(event, UNKNOWN_PRICE_FIELDS)
+    Object.assign(redacted, UNKNOWN_PRICE_FIELDS)
+  }
 
   const ownActivity = activityTitle(event.title)
   const related = relatedRows.filter((r) => !hiddenFromPublic(r) && !isPastEvent(r)).filter((r) => {
@@ -127,16 +135,15 @@ async function queryEventCore(id: string) {
 
   const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, ...rest } = redacted
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
-  const presented = presentListing(rest)
   const payload = {
     event: {
-      ...(priceConflict ? { ...presented, ...UNKNOWN_PRICE_FIELDS } : presented),
+      ...presentListing(rest),
       promoter: promoter ? { id: promoter.id, name: promoter.name, orgName: promoter.orgName } : null,
       attendeeCount: _count.attendees,
       promoTier: tiers[event.id] ?? null,
       quality: {
         status: statusInfo(event.status, event.statusSource),
-        price: priceSummary(priceConflict ? { ...event, ...UNKNOWN_PRICE_FIELDS } : event),
+        price: priceSummary(event),
         recurrence: publicRecurrenceLabel(event.recurrence),
         sources: [...new Set([event.source, ...(event.sources ?? [])])].map(sourceLabel),
         checkedAt: (event.lastVerifiedAt ?? event.updatedAt).toISOString(),
