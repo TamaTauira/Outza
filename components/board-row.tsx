@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ChevronRight } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
+import { ItineraryButton } from '@/components/itinerary-button'
 import { eventPath } from '@/lib/seo'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcon, checkedAgo, formatPrice, latestIso } from '@/lib/board'
@@ -34,7 +35,7 @@ const STATUS_CLASS: Record<Status['tone'], string> = {
   tbc: 'text-muted-foreground',
 }
 
-export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_5.5rem]'
+export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_6rem]'
 
 function timeLabel(when: BoardRange, end: string): string {
   if (!end) {
@@ -158,17 +159,20 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
         </span>
         <span className={cn('vp-price', price.kind === 'free' && 'is-free')}>{price.text}</span>
       </span>
-      {/* One icon-only Save per row (R-28; the visible word retired by
-          the owner, 2026-12-03 — it truncated to "Sa…" in the saved
-          state). The tile keeps the stack's 36px box centred on the
+      {/* Two icon-only tiles per row: Save and Add to Itinerary, in
+          the peek's order (owner, 2026-12-03 — the Itinerary tile B8
+          cut in R-28 is restored beside the Save; Together stays in
+          the peek). Each tile is the stack's 36px box centred on the
           title's line; its ::after stretches the hit area to a full
-          44px inside the row — 6px deep, because the row's overflow
-          clips whatever spills past its top edge, so the bottom edge
-          has to land 44px below it. Itinerary and Together live in
-          the peek's action row, not as stacked glyphs on the row. */}
+          44px inside the row — 6px deep vertically, because the row's
+          overflow clips whatever spills past its top edge, so the
+          bottom edge has to land 44px below it, and 4px each way
+          horizontally, so the pair's hit areas meet exactly at the
+          midpoint of their 8px gap without overlapping. */}
       <span className="vp-mrow-actions" onClick={(e) => e.stopPropagation()}>
         <span className="vp-mrow-act">
-          <SaveButton variant="box" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="h-9 w-full after:absolute after:-inset-x-px after:-inset-y-1.5 after:content-['']" />
+          <SaveButton variant="box" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="h-9 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']" />
+          <ItineraryButton box event={ev} className="h-9 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']" />
         </span>
       </span>
     </div>
@@ -265,11 +269,13 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
         {status.label}
       </div>
 
-      {/* Actions: one icon-only Save (R-28; word retired 2026-12-03) —
-          a 44px tile right-aligned under the column's "Save" heading;
-          itinerary and plan live in the peek. */}
-      <div className="vp-drow-actions hidden xl:flex items-center justify-end" onClick={(e) => e.stopPropagation()}>
+      {/* Actions: the row's two icon-only tiles (Save + Itinerary,
+          restored 2026-12-03) — true 44px tiles with an 8px gap,
+          exactly filling the 6rem column under its "Actions" heading;
+          plan lives in the peek. */}
+      <div className="vp-drow-actions hidden xl:flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
         <SaveButton variant="box" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} />
+        <ItineraryButton box event={ev} />
       </div>
     </div>
     </>
@@ -285,7 +291,7 @@ export function BoardHeadings() {
       <span>Type</span>
       <span>Price</span>
       <span>Status</span>
-      <span className="text-right">Save</span>
+      <span className="text-right">Actions</span>
     </div>
   )
 }

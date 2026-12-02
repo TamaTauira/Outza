@@ -394,12 +394,13 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
  * shares the title baseline. End time shares the chip baseline.
  * The columns are the owner-approved grid (v15, 2026-11-30): the 74px
  * time column, a 7.7px gap, the flexible title column, a 3px gap and
- * the 42px actions column — the gaps ride as their own tracks so each
+ * the 80px actions column — the gaps ride as their own tracks so each
  * boundary keeps its own width. The old rail column is gone: the time
  * column carries its own gradient axis with a tick at each time
- * (M3 "Timetable axis"). The actions column carries one icon-only
- * Save button, centred on the title's line, left-aligned so its right
- * edge lands 12px inside the row's right edge.
+ * (M3 "Timetable axis"). The actions column carries two icon-only
+ * tiles — Save and Add to Itinerary, 36px each with an 8px gap —
+ * centred on the title's line, the pair filling the column so the
+ * Itinerary tile's right edge sits behind the row's 4px right padding.
  */
 @layer components {
   .vp-mrow {
@@ -409,7 +410,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     position: relative;
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: 74px 7.7px minmax(0, 1fr) 3px 42px;
+    grid-template-columns: 74px 7.7px minmax(0, 1fr) 3px 80px;
     grid-template-rows: var(--vp-list-line) var(--vp-list-line) var(--vp-list-line);
     column-gap: 0;
     row-gap: var(--vp-list-gap);
@@ -486,11 +487,12 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     overflow: hidden;
   }
-  /* One icon-only Save button (R-28; the visible word retired by the
-     owner, 2026-12-03). The cell's tracks mirror the row's
-     own lines — the first track flexes so the button stays centred on
-     the title's line. The button aligns to the column's left edge,
-     behind the row's 4px right padding. */
+  /* Two icon-only tiles — Save and Add to Itinerary (the Save shipped
+     alone under R-28 with its visible word retired by the owner,
+     2026-12-03; the Itinerary tile was restored beside it the same
+     day). The cell's tracks mirror the row's own lines — the first
+     track flexes so the pair stays centred on the title's line. The
+     pair fills the 80px column, behind the row's 4px right padding. */
   .vp-mrow-actions {
     grid-column: 5;
     grid-row: 1 / span 3;
@@ -507,6 +509,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
        equally above and below. */
     display: flex;
     align-items: center;
+    gap: 8px;
     min-width: 0;
     min-height: 0;
   }
@@ -1247,13 +1250,13 @@ a[class*="w-9"] {
   min-height: 36px;
 }
 
-/* The list row's one action button opts out of the 44px floor too: the
-   row design centres its Save tile on the title's line, and the
-   floor would push it off that line (R-28: one Save per row, icon-only
-   since 2026-12-03 — the tile's hit area still reaches 44px through
-   its ::after; the Plan and Itinerary buttons that used to share this
-   cell now live in the peek, and their row dress rules are retired
-   with them). */
+/* The list row's action buttons opt out of the 44px floor too: the
+   row design centres its Save and Itinerary tiles on the title's
+   line, and the floor would push them off that line (R-28: one Save
+   per row, icon-only since 2026-12-03; the Itinerary tile restored
+   beside it the same day — each tile's hit area still reaches 44px
+   through its ::after; the Plan button that used to share this cell
+   lives in the peek, and its row dress rules stay retired with it). */
 .vp-mrow-actions .vp-mrow-act > button {
   min-height: 34px;
 }

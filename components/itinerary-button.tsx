@@ -14,8 +14,12 @@ const ADD_LABEL = COPY.addToItinerary
 const ADDED_LABEL = COPY.onItinerary
 const STACK_LABEL = navItem('itinerary').label
 
-/** Add to the itinerary. `compact` and `lineup` are icon-only. `stack` matches Save, Plan and Share. */
-export function ItineraryButton({ event, compact = false, lineup = false, outline = false, stack = false, surface, className }: { event: Ev; compact?: boolean; lineup?: boolean; outline?: boolean; stack?: boolean; surface?: string; className?: string }) {
+/** Add to the itinerary. `compact` and `lineup` are icon-only. `stack` matches Save, Plan and Share.
+ * `box` is Save's outlined tile with the glyph alone — the dress the list
+ * rows and board cards wear (owner, 2026-12-03); the added state is the
+ * calendar-check glyph in the tile's pressed dress (brand border, brand
+ * ink), the same signal the other variants give. */
+export function ItineraryButton({ event, compact = false, lineup = false, outline = false, stack = false, box = false, surface, className }: { event: Ev; compact?: boolean; lineup?: boolean; outline?: boolean; stack?: boolean; box?: boolean; surface?: string; className?: string }) {
   const { has, add, remove } = useItinerary()
   const inIt = has(event.id)
   const onClick = (e: React.MouseEvent) => {
@@ -42,6 +46,26 @@ export function ItineraryButton({ event, compact = false, lineup = false, outlin
         onClick={onClick}
         className={className}
       />
+    )
+  }
+
+  if (box) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={inIt}
+        aria-label={iconLabel}
+        title={iconLabel}
+        className={cn(
+          'relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          inIt ? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted',
+          className,
+        )}
+      >
+        <Icon className="h-5 w-5" aria-hidden />
+      </button>
     )
   }
 

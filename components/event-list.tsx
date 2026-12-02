@@ -14,6 +14,7 @@ import { isPaidListing } from '@/lib/quality'
 import { useSaved } from '@/lib/saved'
 import { ChevronRight, Loader2, Sparkles } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
+import { ItineraryButton } from '@/components/itinerary-button'
 import { cn } from '@/lib/utils'
 import { holdScrollRestore, isHistoryNav, readListDepth, useBackState, writeListDepth } from '@/lib/scroll-memory'
 import { boardPagesToLoad, boardTopUpAppendFailed, boardTopUpTarget } from '@/lib/scroll-restore'
@@ -682,7 +683,10 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
               when={when}
               icon={Icon}
               actions={(
-                <SaveButton variant="box" saved={isSaved(ev.id, ev.seriesKey)} onClick={() => toggle(ev)} label={isSaved(ev.id, ev.seriesKey) ? 'Remove from saved' : 'Save event'} className="relative z-20 shrink-0" />
+                <>
+                  <SaveButton variant="box" saved={isSaved(ev.id, ev.seriesKey)} onClick={() => toggle(ev)} label={isSaved(ev.id, ev.seriesKey) ? 'Remove from saved' : 'Save event'} className="relative z-20 shrink-0" />
+                  <ItineraryButton box event={ev} className="relative z-20 ml-2 shrink-0" />
+                </>
               )}
             />
           )
