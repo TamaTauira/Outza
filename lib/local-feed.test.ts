@@ -86,14 +86,24 @@ test('the 2026-12 sections claim by title, with stated precedence', () => {
   // A games day is not a games night.
   assert.equal(s('Community Games Day'), 'community-events')
   // Compound guards: the keywords doing double duty do not claim a section.
+  // The FAIR title is the exact production string, curly apostrophe (U+2019)
+  // and all — an ASCII respelling once let this guard pass its own test
+  // while the real listing still misfiled.
   assert.equal(s('Fair Trade Coffee Morning'), 'community-events')
-  assert.equal(s("FAIR's ACCESS/IN @Mojos 2026"), 'community-events')
+  assert.equal(s('Fair-Trade Coffee Morning'), 'community-events')
+  assert.equal(s('FAIR’s ACCESS/IN @Mojos 2026'), 'community-events')
   assert.equal(s('Fair energy transitions in practice'), 'community-events')
   assert.equal(s("Children's Hospital Foundation Gala"), 'community-events')
+  assert.equal(s('Children’s Hospital Gala'), 'community-events')
   assert.equal(s('Nine Lessons and Carols'), 'community-events')
+  assert.equal(s('Nine Lessons & Carols Singalong'), 'community-events')
   assert.equal(s('World Class Brass Band'), 'community-events')
-  // The guards are narrow: a real children's workshop is still kids first.
+  assert.equal(s('A Class Act Theatre Show'), 'community-events')
+  assert.equal(s('Class of 2026 Reunion'), 'community-events')
+  // The guards are narrow: strong triggers in the same title still claim.
   assert.equal(s("Children's Theatre Workshop"), 'kids-family')
+  assert.equal(s("Children's Medical Centre Playgroup"), 'kids-family')
+  assert.equal(s('World Class Pottery Workshop'), 'workshops-classes')
 })
 
 test('a stored pop-up tag gives way when the title is a market or a nature group', () => {

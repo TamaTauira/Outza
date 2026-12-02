@@ -89,11 +89,18 @@ const FAIR_DAY = /\b(fairs?|festivals?)\b/i
  * Guards against the keywords doing double duty: "fair" as an adjective or
  * proper noun (Fair Trade, Fair Work, FAIR's Access), a Children's Hospital
  * fundraiser (a gala for a hospital is not a kids' activity), and "class" /
- * "lessons" as quality or liturgy (World Class, Lessons and Carols).
+ * "lessons" as quality or liturgy (World Class, Lessons and Carols, Class
+ * Act). The guards only veto the WEAK triggers (children, class/lessons,
+ * fair): a strong trigger in the same title (playgroup, workshop, festival)
+ * still claims its section. Apostrophes are matched curly and straight —
+ * production titles carry U+2019.
  */
-const FAIR_COMPOUND = /\bfair's\b|\bfair\s+(?:trade|work|access|energy)\b/i
-const KIDS_EXCLUSION = /\bchildren'?s\s+(?:hospital|medical|research)\b/i
-const WORKSHOP_COMPOUND = /\b(?:lessons?\s+and\s+carols|world\s+class|first\s+class)\b/i
+const FAIR_COMPOUND = /\bfair['’]s\b|\bfair[\s-]+(?:trade|work|access|energy)\b/i
+const KIDS_EXCLUSION = /\bchildren['’]?s\s+(?:hospital|medical|research)\b/i
+const WORKSHOP_COMPOUND = /\b(?:lessons?\s+(?:and|&)\s+carols|world\s+class|first\s+class|class\s+act|class\s+of\s+\d{2,4}|business\s+class|working\s+class)\b/i
+const KIDS_STRONG = /\b(kids?|toddlers?|playgroup|teddy\s+bears?\s+picnic|family\s+(?:fun|day))\b/i
+const WORKSHOP_STRONG = /\b(workshops?|masterclass)\b/i
+const FESTIVAL_DAY = /\bfestivals?\b/i
 
 /** A swap or neighbourhood gathering. A driveway sale, a market, or a swap meet is not one. */
 export function isCommunityGathering(text: string): boolean {
@@ -129,9 +136,9 @@ export function sectionForText(title: string, description?: string | null, categ
   // compound guards keep adjective/proper-noun uses of the keywords out.
   if (TRIVIA_NIGHT.test(title)) return 'trivia-games'
   if (DOG_NAMED.test(title)) return 'dog-friendly'
-  if (KIDS_FAMILY.test(title) && !KIDS_EXCLUSION.test(title)) return 'kids-family'
-  if (WORKSHOP_CLASS.test(title) && !WORKSHOP_COMPOUND.test(title)) return 'workshops-classes'
-  if (FAIR_DAY.test(title) && !FAIR_COMPOUND.test(title)) return 'fairs-festivals'
+  if (KIDS_STRONG.test(title) || (KIDS_FAMILY.test(title) && !KIDS_EXCLUSION.test(title))) return 'kids-family'
+  if (WORKSHOP_STRONG.test(title) || (WORKSHOP_CLASS.test(title) && !WORKSHOP_COMPOUND.test(title))) return 'workshops-classes'
+  if (FESTIVAL_DAY.test(title) || (FAIR_DAY.test(title) && !FAIR_COMPOUND.test(title))) return 'fairs-festivals'
   if (/\b(dog|puppy|pup)\b/i.test(text)) return 'dog-friendly'
   if (/\b(markets?|farmers)\b/i.test(text)) return 'farmers-markets'
   if (/\b(run(?:ning)? club|park ?runs?|athletics|sport|football|netball|cricket|soccer|footy|tennis)\b/i.test(text)) return 'community-sport'
