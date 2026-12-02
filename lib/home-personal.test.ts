@@ -107,7 +107,7 @@ test('new-since counts only the member’s world, and names followed venues with
   assert.deepEqual(summary.venues, [{ venueName: 'Enmore Theatre', count: 2 }])
 })
 
-test('saved day picks speak only for live copies, soonest first, capped at two', () => {
+test('saved day picks speak only for live copies, soonest first, capped at two per day', () => {
   const saved = [
     { eventId: 'a', title: 'Late show', date: '2026-12-03', time: '21:00', venueName: 'Hall', status: 'SCHEDULED', duplicateOfId: null },
     { eventId: 'b', title: 'Early show', date: '2026-12-03', time: '18:30', venueName: 'Hall', status: 'SCHEDULED', duplicateOfId: null },
@@ -120,8 +120,19 @@ test('saved day picks speak only for live copies, soonest first, capped at two',
     { eventId: 'f', title: 'Tomorrow gig', date: '2026-12-04', time: null, venueName: 'Hall', status: 'SCHEDULED', duplicateOfId: null },
     { eventId: 'g', title: 'Later', date: '2026-12-09', time: '19:00', venueName: 'Hall', status: 'SCHEDULED', duplicateOfId: null },
   ]
-  const picks = savedDayPicks(saved, '2026-12-03', '2026-12-04')
-  assert.deepEqual(picks.tonight.map((p) => p.id), ['b', 'a'])
+  // Midnight at the start of 3 Dec in Sydney (the rows' default city):
+  // nothing has started yet, so every phrase is the start clock's own.
+  const picks = savedDayPicks(saved, new Date('2026-12-03T00:00:00+11:00'))
+  assert.deepEqual(picks.map((p) => p.id), ['b', 'a', 'j', 'f'])
   // Tomorrow: the rescheduled gig (20:00) speaks; the timeless one sorts last.
-  assert.deepEqual(picks.tomorrow.map((p) => p.id), ['j', 'f'])
+  assert.deepEqual(picks.map((p) => p.when), ['tonight', 'tonight', 'tomorrow night', 'tomorrow'])
+})
+
+test('a saved 2:00pm gig is announced as this afternoon, never tonight', () => {
+  const saved = [
+    { eventId: 'w', title: 'Warehouse sale', date: '2026-12-03', time: '14:00', venueName: 'Studio', status: 'SCHEDULED', duplicateOfId: null },
+    { eventId: 'm', title: 'Morning market', date: '2026-12-03', time: '09:30', venueName: 'Grounds', status: 'SCHEDULED', duplicateOfId: null },
+  ]
+  const picks = savedDayPicks(saved, new Date('2026-12-03T08:00:00+11:00'))
+  assert.deepEqual(picks.map((p) => [p.id, p.when]), [['m', 'this morning'], ['w', 'this afternoon']])
 })

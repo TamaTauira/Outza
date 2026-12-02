@@ -6,7 +6,7 @@ import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch
 import { RailCard, type RailCardEvent } from '@/components/rail-card'
 import { eventPath } from '@/lib/seo'
 
-type SavedPick = { id: string; title: string; time: string | null; venueName: string }
+type SavedPick = { id: string; title: string; time: string | null; venueName: string; when: string }
 
 type HomeData = {
   city: string
@@ -17,8 +17,7 @@ type HomeData = {
     since: string | null
     newCount: number | null
     venueNews: { venueName: string; count: number }[]
-    savedTonight: SavedPick[]
-    savedTomorrow: SavedPick[]
+    savedPicks: SavedPick[]
   }
 }
 
@@ -38,8 +37,9 @@ function fmtTime(t: string | null): string | null {
 /**
  * The signed-in home's personal layer (B4: R-08, R-09, R-48): the
  * return strip ("new since your last visit", followed-venue news,
- * "your saved gig is tonight") and the first rail, "Your kind of
- * night", ranked from the member's own follows, saves and vibe.
+ * "your saved gig is …" with lib/daypart's true phrase for the start)
+ * and the first rail, "Your kind of night", ranked from the member's
+ * own follows, saves and vibe.
  *
  * Mounted only for signed-in members — the signed-out home never
  * renders it and stays byte-for-byte the generic one. The last-visit
@@ -127,20 +127,21 @@ export function PersonalHome({
           : d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })
       })()
     : null
-  const savedLine = (pick: SavedPick, when: 'tonight' | 'tomorrow') => {
+  // The phrase is the server's, from lib/daypart: it is read from the
+  // start clock, so a 2:00pm save says "this afternoon", never "tonight".
+  const savedLine = (pick: SavedPick) => {
     const time = fmtTime(pick.time)
     return (
-      <li key={`${when}-${pick.id}`}>
+      <li key={`saved-${pick.id}`}>
         <Link href={eventPath(pick)} className="font-semibold text-primary hover:underline">
-          Your saved gig is {when}: {pick.title}
+          Your saved gig is {pick.when}: {pick.title}
         </Link>
         <span className="text-muted-foreground"> · {pick.venueName}{time ? ` · ${time}` : ''}</span>
       </li>
     )
   }
   const stripLines = [
-    ...strip.savedTonight.map((pick) => savedLine(pick, 'tonight')),
-    ...strip.savedTomorrow.map((pick) => savedLine(pick, 'tomorrow')),
+    ...strip.savedPicks.map((pick) => savedLine(pick)),
     ...(strip.newCount && strip.newCount > 0
       ? [(
         <li key="new-count">

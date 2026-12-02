@@ -8,7 +8,6 @@ import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 import { isPastEvent } from '@/lib/seo'
 import { boardCitiesFor, CITY_NAMES, DEFAULT_CITY } from '@/lib/cities'
 import { sydneyToday } from '@/lib/event-store'
-import { addDays } from '@/lib/board'
 import { asVibe, VIBE_CATEGORIES } from '@/lib/vibe-shared'
 import { PRIVATE_NO_STORE } from '@/lib/http-cache'
 import {
@@ -77,8 +76,6 @@ export async function GET(request: NextRequest) {
   }
 
   const today = sydneyToday()
-  const todayKey = today.toISOString().slice(0, 10)
-  const tomorrowKey = addDays(todayKey, 1)
   const horizon = new Date(today.getTime() + HORIZON_DAYS * 86_400_000)
 
   const savedEventSelect = {
@@ -113,14 +110,20 @@ export async function GET(request: NextRequest) {
     }),
     // The picks get their own query so the announcement gate is the
     // board's own PUBLIC_EVENT_AND — the same constant, never a
-    // hand-copied replica that could drift from it.
+    // hand-copied replica that could drift from it. The window reaches
+    // a week back as well as forward: a multi-day run that started
+    // days ago can still be on now on any of its days, and a lagging
+    // city's evening is still live when Sydney has rolled past
+    // midnight. Finished gigs never reach the strip — isPastEvent
+    // below and the daypart helper's own silence for anything over
+    // drop them, whatever the window fetched.
     prisma.savedEvent.findMany({
       where: {
         userId: me.id,
         event: {
           AND: [
             ...PUBLIC_EVENT_AND,
-            { date: { gte: today, lt: new Date(today.getTime() + 2 * 86_400_000) } },
+            { date: { gte: new Date(today.getTime() - 7 * 86_400_000), lt: new Date(today.getTime() + 2 * 86_400_000) } },
           ],
         },
       },
@@ -152,10 +155,12 @@ export async function GET(request: NextRequest) {
     saved: savedEvents.map((e) => ({ eventId: e.id, category: e.category, venueName: e.venueName, city: e.city })),
   })
 
-  // A saved gig may only be announced as "tonight" when it is still
-  // true: publicly visible (the pickRows query applies the board's
-  // PUBLIC_EVENT_AND), not past, and not hidden by the session rules.
-  // (Status and duplicate copies are judged inside savedDayPicks.)
+  // A saved gig may only be announced with a relative phrase when it
+  // is still true: publicly visible (the pickRows query applies the
+  // board's PUBLIC_EVENT_AND), not past, and not hidden by the session
+  // rules. (Status and duplicate copies are judged inside
+  // savedDayPicks; the phrase itself is lib/daypart's, read from the
+  // start clock in the event's own city — never the date alone.)
   const picks = savedDayPicks(
     pickRows
       .map(presentSaved)
@@ -168,9 +173,13 @@ export async function GET(request: NextRequest) {
         venueName: e.venueName,
         status: e.status,
         duplicateOfId: e.duplicateOfId,
+        city: e.city,
+        endDate: e.endDate ? e.endDate.toISOString().slice(0, 10) : null,
+        endTime: e.endTime,
+        allDay: e.allDay,
+        startsAt: e.startsAt,
+        endsAt: e.endsAt,
       })),
-    todayKey,
-    tomorrowKey,
   )
 
   const strip = {
@@ -180,8 +189,7 @@ export async function GET(request: NextRequest) {
     since: since ? since.toISOString() : null,
     newCount: null as number | null,
     venueNews: [] as { venueName: string; count: number }[],
-    savedTonight: picks.tonight,
-    savedTomorrow: picks.tomorrow,
+    savedPicks: picks,
   }
 
   if (!hasAnySignal(signals)) {
