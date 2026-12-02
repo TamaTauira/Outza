@@ -1075,12 +1075,16 @@ model UserCollection {
 /// is what makes the plan survive sign-out and follow the account.
 /// Table lands via prisma/sql/20261203_user_itinerary.sql.
 model UserItinerary {
-  userId    String   @id
-  items     Json     @default("[]")
-  label     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String   @id
+  items      Json     @default("[]")
+  label      String?
+  /// Removal markers (stop id → epoch ms). A union merge cannot tell
+  /// "removed here" from "not yet arrived"; tombstones can, so a
+  /// cleared stop stays cleared on every device.
+  tombstones Json     @default("{}")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 /// One attempt to send a digest, watchlist note, or reminder, plus cron run summaries.

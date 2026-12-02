@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { cleanItineraryItems, MAX_ITINERARY_ITEMS } from '@/lib/itinerary-sync'
+import { cleanItineraryItems, cleanTombstones, isTombstoned, mergeTombstones, MAX_ITINERARY_ITEMS } from '@/lib/itinerary-sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,10 +19,12 @@ export const dynamic = 'force-dynamic'
  * signed in on a second tab; the route refuses that with 409 instead
  * of writing one person's plan into another's account.
  *
- * Writes are whole-list: the itinerary is one small document per
- * person, edited on one device at a time in practice, and the client
- * merges by stop id before it writes (lib/itinerary-sync), so a list
- * pushed from a second device never silently drops stops.
+ * Writes are whole-list, and every client write reconciles first
+ * (GET, union-merge, then PUT — lib/itinerary.ts), so a list pushed
+ * from a second device never silently drops stops. Removals travel
+ * as tombstones and are merged per-id-max here, never replaced: a
+ * stale in-flight PUT cannot resurrect a stop another device has
+ * since cleared, because every read filters by the tombstones.
  */
 
 const MAX_BODY_CHARS = 1_000_000
@@ -30,15 +32,18 @@ const MAX_BODY_CHARS = 1_000_000
 async function read(userId: string) {
   try {
     const row = await prisma.userItinerary.findUnique({ where: { userId } })
+    const tombstones = cleanTombstones(row?.tombstones)
+    const items = cleanItineraryItems(row?.items).filter((item) => !isTombstoned(item, tombstones))
     return NextResponse.json({
       available: true,
-      items: cleanItineraryItems(row?.items),
+      items,
       label: row?.label ?? null,
+      tombstones,
       updatedAt: row ? row.updatedAt.getTime() : null,
     })
   } catch (err) {
     console.error('Itinerary read failed:', err)
-    return NextResponse.json({ available: false, items: [], label: null, updatedAt: null })
+    return NextResponse.json({ available: false, items: [], label: null, tombstones: {}, updatedAt: null })
   }
 }
 
@@ -67,11 +72,14 @@ export async function PUT(req: Request) {
   }
   const items = cleanItineraryItems(b.items)
   const label = typeof b.label === 'string' ? b.label.trim().slice(0, 80) || null : null
+  const incomingTombstones = cleanTombstones(b.tombstones)
   try {
+    const existing = await prisma.userItinerary.findUnique({ where: { userId: me.id }, select: { tombstones: true } })
+    const tombstones = mergeTombstones(cleanTombstones(existing?.tombstones), incomingTombstones)
     const row = await prisma.userItinerary.upsert({
       where: { userId: me.id },
-      create: { userId: me.id, items, label },
-      update: { items, label },
+      create: { userId: me.id, items, label, tombstones },
+      update: { items, label, tombstones },
     })
     return NextResponse.json({ ok: true, updatedAt: row.updatedAt.getTime() })
   } catch (err) {

@@ -144,7 +144,8 @@ export function CollectionsPanel({ showExamples = true }: { showExamples?: boole
         </Surface>
       )}
 
-      {collections.length === 0 && showExamples ? (
+      {collections.length === 0 ? (
+        showExamples ? (
         <div className="mt-hero grid gap-card sm:grid-cols-3">
           {SAMPLES.map((sample) => (
             <Surface key={sample.name} pad="md" className="flex h-full flex-col">
@@ -155,6 +156,7 @@ export function CollectionsPanel({ showExamples = true }: { showExamples?: boole
             </Surface>
           ))}
         </div>
+        ) : null
       ) : (
         <div className="mt-hero grid gap-card sm:grid-cols-2 lg:grid-cols-3">
           {collections.map((collection) => {

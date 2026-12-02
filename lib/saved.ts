@@ -335,42 +335,59 @@ export function useSaved() {
   const reminderOn = useCallback((ev: { id: string }) => reminders.globalOn && !reminders.off.includes(ev.id), [reminders])
 
   /**
-   * Flip one event's reminder (B10 / R-47). Turning one on with the
-   * account switch off turns the switch on first — through /api/me,
-   * whose answer is authoritative (QA accounts are held off there) —
-   * then clears the event's mute. Turning off writes the mute only;
-   * the account switch and every other event are untouched.
+   * Flip one event's reminder (B10 / R-47). Each step writes through
+   * and updates the cache with what the server actually holds — no
+   * wholesale rollback, so a half-completed flip never leaves the
+   * cache disagreeing with the account.
+   *
+   * Turning off writes this event's mute only. Turning on clears the
+   * mute; if the account switch itself is off, the toggle then turns
+   * it on through /api/me (whose answer is authoritative — QA
+   * accounts are held off there) and says plainly that the switch
+   * covers every saved event, so a per-event tap never silently
+   * re-enables the lot.
    */
   const toggleReminder = useCallback(async (ev: { id: string }) => {
     if (!userId) return
     const before = readReminders(userId)
     const on = before.globalOn && !before.off.includes(ev.id)
-    try {
-      if (!on) {
-        let globalOn = before.globalOn
-        if (!globalOn) {
-          const res = await fetch('/api/me', {
-            method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reminderOptIn: true }),
-          })
-          if (!res.ok) throw new Error(`reminder switch ${res.status}`)
-          const payload = (await res.json().catch(() => null)) as { user?: { reminderOptIn?: boolean } } | null
-          globalOn = payload?.user?.reminderOptIn === true
-        }
-        const res = await fetch('/api/me/saved', {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: ev.id, reminder: true }),
-        })
-        if (!res.ok) throw new Error(`reminder unmute ${res.status}`)
-        writeReminders(userId, { globalOn, off: before.off.filter((id) => id !== ev.id) })
-        if (!globalOn) toast('Reminders are off for your account, so this one stays off too.')
-        return
+    const post = (reminder: boolean) => fetch('/api/me/saved', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: ev.id, reminder }),
+    })
+    if (on) {
+      try {
+        const res = await post(false)
+        if (!res.ok) throw new Error(`reminder mute ${res.status}`)
+        writeReminders(userId, { globalOn: before.globalOn, off: [...before.off, ev.id] })
+      } catch (err) {
+        console.error('Reminder toggle failed:', err)
+        toast.error('Could not update the reminder')
       }
-      writeReminders(userId, { globalOn: before.globalOn, off: [...before.off, ev.id] })
-      const res = await fetch('/api/me/saved', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: ev.id, reminder: false }),
-      })
-      if (!res.ok) throw new Error(`reminder mute ${res.status}`)
+      return
+    }
+    let off = before.off
+    try {
+      const res = await post(true)
+      if (!res.ok) throw new Error(`reminder unmute ${res.status}`)
+      off = before.off.filter((id) => id !== ev.id)
+      writeReminders(userId, { globalOn: before.globalOn, off })
     } catch (err) {
-      writeReminders(userId, before)
+      console.error('Reminder toggle failed:', err)
+      toast.error('Could not update the reminder')
+      return
+    }
+    if (before.globalOn) return
+    try {
+      const res = await fetch('/api/me', {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reminderOptIn: true }),
+      })
+      if (!res.ok) throw new Error(`reminder switch ${res.status}`)
+      const payload = (await res.json().catch(() => null)) as { user?: { reminderOptIn?: boolean } } | null
+      const globalOn = payload?.user?.reminderOptIn === true
+      writeReminders(userId, { globalOn, off })
+      if (globalOn) toast('Reminders are on. That switch covers every saved event — turn it off any time in your account.')
+      else toast('Reminders are off for your account, so this one stays off too.')
+    } catch (err) {
       console.error('Reminder toggle failed:', err)
       toast.error('Could not update the reminder')
     }

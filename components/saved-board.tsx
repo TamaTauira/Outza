@@ -25,7 +25,7 @@ import { formatDate } from '@/lib/format'
 import { formatVenueLine } from '@/lib/place'
 import { notifyAddedToItinerary, notifyRemovedFromItinerary } from '@/lib/notify'
 import { boardClockLine } from '@/lib/listing-window'
-import { savedWhenParts, sortSavedSoonest } from '@/lib/saved-scope'
+import { isLocalSaveId, savedWhenParts, sortSavedSoonest } from '@/lib/saved-scope'
 import { displaySuburb, tidyVenueName } from '@/lib/cities'
 import { coordsFitCity } from '@/lib/travel'
 import { eventPath } from '@/lib/seo'
@@ -111,7 +111,10 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
       notifyAddedToItinerary()
     },
     onMap: located(ev) ? () => { setFocusId(ev.id); chooseView('map') } : undefined,
-    reminder: signedIn ? { on: reminderOn(ev), onToggle: () => { void toggleReminder(ev) } } : undefined,
+    // Local listings live only on this device and never join the
+    // reminder mail, so they get no toggle — a control that cannot
+    // work is worse than none.
+    reminder: signedIn && !isLocalSaveId(ev.id) ? { on: reminderOn(ev), onToggle: () => { void toggleReminder(ev) } } : undefined,
   })
 
   if (!signedIn) {
@@ -326,14 +329,14 @@ function SavedCard(props: CardProps) {
 
 /** The next saved event, featured (R-47): bigger art, the relative day up front, every action the grid cards carry. */
 function NextUpCard(props: CardProps) {
-  const { ev, today, saved, onSave } = props
+  const { ev, today, saved, active, onSave } = props
   const price = formatPrice(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
   const when = whenLine(ev, today)
   const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city)
   const venue = tidyVenueName(ev.venueName, ev.venueAddress, ev.city)
   const href = ev.href ?? eventPath(ev)
   return (
-    <article className="mt-[var(--vp-card-gap)] overflow-hidden rounded-card border border-border bg-card shadow-vp-md sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+    <article id={`saved-${ev.id}`} className={cn('mt-[var(--vp-card-gap)] overflow-hidden rounded-card border bg-card shadow-vp-md sm:grid sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]', active ? 'border-primary ring-2 ring-primary/40' : 'border-border')}>
       <Link href={href} scroll={false} className="relative block aspect-[4/3] sm:aspect-auto sm:h-full sm:min-h-56">
         <EventImage src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes="(min-width: 640px) 40vw, 100vw" category={ev.category} subTags={ev.subTags} slot="card" />
         {when.chip && <span className="vp-media-chip absolute bottom-3 left-3 z-10 rounded-full px-2 py-0.5 text-xs font-semibold">{when.chip}</span>}

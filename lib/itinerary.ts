@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { isPastEvent } from '@/lib/seo'
 import { GUEST_ITINERARY_KEY, ITINERARY_KEY_PREFIX, LEGACY_ITINERARY_KEY, guestItineraryLands, itineraryStorageKey } from '@/lib/itinerary-scope'
-import { cleanItineraryItems, mergeItineraryItems, sameItineraryItems } from '@/lib/itinerary-sync'
+import { cleanItineraryItems, cleanTombstones, isTombstoned, mergeItineraryItems, mergeTombstones, sameItineraryItems } from '@/lib/itinerary-sync'
 import { readJson } from '@/lib/client-fetch'
 
 /** One stop in the visitor's itinerary: an VibePeep event or their own custom stop (dinner, meet-up…). */
@@ -86,6 +86,7 @@ function write(list: ItineraryItem[]) {
 
 const syncedKey = (userId: string) => `${ITINERARY_KEY_PREFIX}:user:${userId}:synced`
 const metaKey = (userId: string) => `${ITINERARY_KEY_PREFIX}:user:${userId}:meta`
+const proudKey = (userId: string) => `${ITINERARY_KEY_PREFIX}:user:${userId}:proud`
 
 /** True once this account's itinerary has completed a server round-trip on this device. */
 export function itineraryAccountSynced(userId: string | null | undefined): boolean {
@@ -93,86 +94,169 @@ export function itineraryAccountSynced(userId: string | null | undefined): boole
   try { return localStorage.getItem(syncedKey(userId)) === '1' } catch { return false }
 }
 
-function lastSyncAt(userId: string): number {
+interface ItineraryMeta { lastSyncAt: number; tombstones: Record<string, number> }
+
+function readMeta(userId: string): ItineraryMeta {
   try {
-    const meta = JSON.parse(localStorage.getItem(metaKey(userId)) ?? 'null') as { lastSyncAt?: number } | null
-    return typeof meta?.lastSyncAt === 'number' ? meta.lastSyncAt : 0
-  } catch { return 0 }
+    const meta = JSON.parse(localStorage.getItem(metaKey(userId)) ?? 'null') as Partial<ItineraryMeta> | null
+    return {
+      lastSyncAt: typeof meta?.lastSyncAt === 'number' ? meta.lastSyncAt : 0,
+      tombstones: cleanTombstones(meta?.tombstones),
+    }
+  } catch { return { lastSyncAt: 0, tombstones: {} } }
 }
 
+function writeMeta(userId: string, meta: ItineraryMeta) {
+  try { localStorage.setItem(metaKey(userId), JSON.stringify(meta)) } catch {}
+}
+
+/**
+ * The synced flag — and with it every "on your account" line in the
+ * UI — is set only when the account demonstrably holds this device's
+ * list: either the read-back matched it exactly, or the write-back
+ * just succeeded. A read alone never sets it.
+ */
 function markSynced(userId: string, remoteUpdatedAt: number | null) {
-  try {
-    localStorage.setItem(syncedKey(userId), '1')
-    localStorage.setItem(metaKey(userId), JSON.stringify({ lastSyncAt: remoteUpdatedAt ?? Date.now() }))
-  } catch {}
+  const meta = readMeta(userId)
+  writeMeta(userId, { ...meta, lastSyncAt: remoteUpdatedAt ?? Date.now() })
+  try { localStorage.setItem(syncedKey(userId), '1') } catch {}
   window.dispatchEvent(new Event(EVT))
+  maybeProudToast(userId)
+}
+
+/* The R-40 proud moment, once per account on this device: the first
+   add made while account storage is live says so, immediately. If the
+   add came before storage was live (table not landed, offline), the
+   first successful push afterwards says it instead. */
+let armedProudUser: string | null = null
+
+function proudShown(userId: string): boolean {
+  try { return localStorage.getItem(proudKey(userId)) === '1' } catch { return false }
+}
+
+function maybeProudToast(userId: string) {
+  if (armedProudUser !== userId || proudShown(userId)) return
+  armedProudUser = null
+  try { localStorage.setItem(proudKey(userId), '1') } catch {}
+  toast.success('Saved to your account — it’ll be here on every device.')
+}
+
+function proudToastNow(userId: string) {
+  if (proudShown(userId)) return
+  try { localStorage.setItem(proudKey(userId), '1') } catch {}
+  toast.success('Saved to your account — it’ll be here on every device.')
+}
+
+/** Record removals so a later union merge cannot resurrect them. */
+function recordTombstones(userId: string, ids: string[]) {
+  if (!ids.length) return
+  const meta = readMeta(userId)
+  const now = Date.now()
+  const tombstones = { ...meta.tombstones }
+  for (const id of ids) tombstones[id] = now
+  writeMeta(userId, { ...meta, tombstones })
+}
+
+function liftTombstone(userId: string, id: string) {
+  const meta = readMeta(userId)
+  if (!(id in meta.tombstones)) return
+  const tombstones = { ...meta.tombstones }
+  delete tombstones[id]
+  writeMeta(userId, { ...meta, tombstones })
 }
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null
-let armFirstSyncToast = false
 
 function schedulePush(userId: string) {
   if (pushTimer) clearTimeout(pushTimer)
   pushTimer = setTimeout(() => { void pushItinerary(userId) }, 600)
 }
 
-async function pushItinerary(userId: string): Promise<void> {
-  if (boundUser !== userId) return
-  const key = itineraryStorageKey(userId)
-  const wasSynced = itineraryAccountSynced(userId)
+interface RemoteItinerary { items: ItineraryItem[]; label: string | null; updatedAt: number | null; tombstones: Record<string, number> }
+
+async function fetchRemote(userId: string): Promise<RemoteItinerary | null> {
+  const loaded = await readJson<{ available?: boolean; items?: unknown; label?: string | null; updatedAt?: number | null; tombstones?: unknown }>(
+    `/api/me/itinerary?owner=${encodeURIComponent(userId)}`,
+  )
+  if (!loaded.ok || loaded.data?.available === false) return null
+  return {
+    items: cleanItineraryItems(loaded.data.items) as ItineraryItem[],
+    label: loaded.data.label ?? null,
+    updatedAt: typeof loaded.data.updatedAt === 'number' ? loaded.data.updatedAt : null,
+    tombstones: cleanTombstones(loaded.data.tombstones),
+  }
+}
+
+/** Stops from days already gone are never shown; they leave the stored list at sync so it cannot grow without bound. */
+function prunePast(list: ItineraryItem[]): ItineraryItem[] {
+  const d = new Date()
+  d.setDate(d.getDate() - 2)
+  const cutoff = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return list.filter((item) => !item.date || item.date >= cutoff)
+}
+
+async function putRemote(userId: string, items: ItineraryItem[], label: string | null, tombstones: Record<string, number>): Promise<number | null> {
   try {
     const res = await fetch('/api/me/itinerary', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        ownerId: userId,
-        items: readKey(key),
-        label: (() => { try { return localStorage.getItem(`${key}:label`) } catch { return null } })(),
-      }),
+      keepalive: true,
+      body: JSON.stringify({ ownerId: userId, items, label, tombstones }),
     })
-    if (!res.ok) return
+    if (!res.ok) return null
     const payload = (await res.json().catch(() => null)) as { updatedAt?: number } | null
-    markSynced(userId, typeof payload?.updatedAt === 'number' ? payload.updatedAt : null)
-    if (armFirstSyncToast && !wasSynced) {
-      armFirstSyncToast = false
-      toast.success('Saved to your account — it’ll be here on every device.')
-    }
+    return typeof payload?.updatedAt === 'number' ? payload.updatedAt : Date.now()
   } catch {
-    // Offline or not landed yet: the device copy is intact and the
-    // next change or sign-in retries.
+    return null
   }
 }
 
 /**
- * Reconcile this device's copy with the account's: union by stop id
- * (lib/itinerary-sync), adopt the account's plan name when it is the
- * newer copy and this device has none of its own, then push back if
- * the merge gave the account anything it did not have.
+ * The one reconcile path, used at bind and after every change:
+ * read the account copy, union-merge it with this device's (with
+ * tombstones, so removals survive), write the merge back locally,
+ * and PUT it when the account is behind. Only a completed reconcile
+ * marks the account synced. Writes to another account's key are
+ * impossible here — every key is derived from the userId argument,
+ * and the route's owner guard refuses a mismatched session.
  */
-export async function syncItineraryWithAccount(userId: string): Promise<void> {
-  const loaded = await readJson<{ available?: boolean; items?: unknown; label?: string | null; updatedAt?: number | null }>(
-    `/api/me/itinerary?owner=${encodeURIComponent(userId)}`,
-  )
-  if (!loaded.ok) return
-  if (loaded.data?.available === false) return
-  if (boundUser !== userId) return
+async function reconcileItinerary(userId: string): Promise<void> {
+  const remote = await fetchRemote(userId)
+  if (!remote) return
   const key = itineraryStorageKey(userId)
-  const remote = cleanItineraryItems(loaded.data.items)
-  const remoteUpdatedAt = typeof loaded.data.updatedAt === 'number' ? loaded.data.updatedAt : null
-  const remoteNewer = (remoteUpdatedAt ?? 0) > lastSyncAt(userId)
-  const local = readKey(key)
-  const merged = mergeItineraryItems(local, remote, { remoteNewer })
-  let labelChanged = false
+  const meta = readMeta(userId)
+  const tombstones = mergeTombstones(meta.tombstones, remote.tombstones)
+  const remoteNewer = (remote.updatedAt ?? 0) > meta.lastSyncAt
+  const merged = prunePast(mergeItineraryItems(readKey(key), remote.items, { remoteNewer, tombstones }))
+  writeKey(key, merged)
+  let localLabel: string | null = null
   try {
-    const localLabel = localStorage.getItem(`${key}:label`)
-    if (remoteNewer && loaded.data.label && loaded.data.label !== localLabel) {
-      localStorage.setItem(`${key}:label`, loaded.data.label)
-      labelChanged = true
+    localLabel = localStorage.getItem(`${key}:label`)
+    if (remoteNewer && remote.label && remote.label !== localLabel) {
+      localStorage.setItem(`${key}:label`, remote.label)
+      localLabel = remote.label
     }
   } catch {}
-  writeKey(key, merged)
-  markSynced(userId, remoteUpdatedAt)
-  if (!sameItineraryItems(merged, remote) || labelChanged) void pushItinerary(userId)
+  writeMeta(userId, { lastSyncAt: meta.lastSyncAt, tombstones })
+  const remoteVisible = remote.items.filter((item) => !isTombstoned(item, tombstones))
+  const behind = !sameItineraryItems(merged, remoteVisible)
+    || localLabel !== remote.label
+    || JSON.stringify(tombstones) !== JSON.stringify(remote.tombstones)
+  if (!behind) {
+    markSynced(userId, remote.updatedAt)
+    return
+  }
+  const storedAt = await putRemote(userId, merged, localLabel, tombstones)
+  if (storedAt != null) markSynced(userId, storedAt)
+}
+
+/** Push after a local change: a full reconcile, so a write from this device merges with the account copy instead of overwriting it. */
+async function pushItinerary(userId: string): Promise<void> {
+  await reconcileItinerary(userId)
+}
+
+export async function syncItineraryWithAccount(userId: string): Promise<void> {
+  await reconcileItinerary(userId)
 }
 
 /** Where this device's itinerary currently lives, for honest page copy. */
@@ -198,6 +282,16 @@ export function useItineraryStorage(): 'guest' | 'device' | 'account' {
 export function bindItineraryUser(userId: string | null) {
   if (boundUser === userId) return
   const previous = boundUser
+  // Flush a pending push for the account being left before the bind
+  // moves on: an add followed quickly by a sign-out still lands. The
+  // flush runs while boundUser is still the previous account, and the
+  // PUT is keepalive, so it survives the navigation that follows.
+  if (previous && pushTimer) {
+    clearTimeout(pushTimer)
+    pushTimer = null
+    void pushItinerary(previous)
+  }
+  if (armedProudUser && armedProudUser !== userId) armedProudUser = null
   boundUser = userId
   try { localStorage.removeItem(LEGACY_ITINERARY_KEY) } catch {}
   if (!userId) {
@@ -323,19 +417,30 @@ export function useItinerary() {
   const add = useCallback((item: Omit<ItineraryItem, 'addedAt'>, surface?: string) => {
     const list = read()
     if (list.some((i) => i.id === item.id)) return
-    // The first add that lands on the account gets the proud moment
-    // (R-40): the toast fires when the push actually succeeds, never
-    // before, so the claim is true when it is made.
-    if (boundUser && !itineraryAccountSynced(boundUser)) armFirstSyncToast = true
+    // The proud moment (R-40), once per account: if account storage
+    // is already live for this account, the first add says so on the
+    // spot; if it isn't live yet, the first successful push after
+    // this add says it (armedProudUser, fired from markSynced).
+    if (boundUser) {
+      liftTombstone(boundUser, item.id)
+      if (itineraryAccountSynced(boundUser)) proudToastNow(boundUser)
+      else armedProudUser = boundUser
+    }
     write([...list, { ...item, addedAt: Date.now() }])
     if (item.kind === 'event') {
       fetch(`/api/events/${encodeURIComponent(item.id)}/signal`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ITINERARY', ...(surface ? { surface } : {}) }), keepalive: true })
         .catch((err) => console.error('Itinerary count failed:', err))
     }
   }, [])
-  const remove = useCallback((id: string) => write(read().filter((i) => i.id !== id)), [])
+  const remove = useCallback((id: string) => {
+    if (boundUser) recordTombstones(boundUser, [id])
+    write(read().filter((i) => i.id !== id))
+  }, [])
   const update = useCallback((id: string, patch: Partial<ItineraryItem>) => write(read().map((i) => (i.id === id ? { ...i, ...patch } : i))), [])
-  const clear = useCallback(() => write([]), [])
+  const clear = useCallback(() => {
+    if (boundUser) recordTombstones(boundUser, read().map((i) => i.id))
+    write([])
+  }, [])
 
   return { items, has, add, remove, update, clear }
 }

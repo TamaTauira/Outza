@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cleanItineraryItems, mergeItineraryItems, sameItineraryItems, type ItineraryItemLike } from './itinerary-sync'
+import { cleanItineraryItems, cleanTombstones, mergeItineraryItems, mergeTombstones, sameItineraryItems, type ItineraryItemLike } from './itinerary-sync'
 
 const stop = (id: string, extra: Partial<ItineraryItemLike> = {}): ItineraryItemLike => ({
   id, kind: 'event', title: `Stop ${id}`, date: '2026-12-05', time: '19:00', endTime: null,
@@ -35,6 +35,19 @@ test('merge conflict: the newer side wins the shared stop', () => {
   const remote = [stop('a', { note: 'account edit' })]
   assert.equal(mergeItineraryItems(local, remote, { remoteNewer: true })[0].note, 'account edit')
   assert.equal(mergeItineraryItems(local, remote, { remoteNewer: false })[0].note, 'device edit')
+})
+
+test('tombstones keep a cleared stop cleared across merges, but a re-add survives', () => {
+  const tombstones = mergeTombstones({ a: 500 }, { a: 300, b: 700 })
+  assert.deepEqual(tombstones, { a: 500, b: 700 })
+  // Stop "a" was added at 100 and removed at 500: gone from both sides.
+  const merged = mergeItineraryItems([stop('a')], [stop('a'), stop('b', { addedAt: 100 })], { remoteNewer: false, tombstones })
+  assert.deepEqual(merged.map((i) => i.id), [])
+  // Re-added after the removal (addedAt 900 > 700): the new copy lives.
+  const readded = mergeItineraryItems([stop('b', { addedAt: 900 })], [], { remoteNewer: false, tombstones })
+  assert.deepEqual(readded.map((i) => i.id), ['b'])
+  assert.deepEqual(cleanTombstones({ a: 5, b: 'x', c: -1 }), { a: 5 })
+  assert.deepEqual(cleanTombstones([1, 2]), {})
 })
 
 test('same-list comparison ignores order but not content', () => {

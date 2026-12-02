@@ -94,19 +94,49 @@ export function cleanItineraryItems(raw: unknown): ItineraryItemLike[] {
   return out
 }
 
+/** Removal markers, cleaned: stop id → when it was removed (epoch ms). */
+export function cleanTombstones(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, number> = {}
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key.slice(0, 160)] = value
+    if (Object.keys(out).length >= 500) break
+  }
+  return out
+}
+
+/** Two tombstone sets combined: the later removal wins per stop. */
+export function mergeTombstones(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+  const out = { ...a }
+  for (const [key, value] of Object.entries(b)) {
+    if (typeof value === 'number' && (out[key] == null || value > out[key])) out[key] = value
+  }
+  return out
+}
+
+/** True when a stop was removed at or after the copy being looked at was added. A re-add (newer addedAt) survives its own tombstone. */
+export function isTombstoned(item: Pick<ItineraryItemLike, 'id' | 'addedAt'>, tombstones: Record<string, number>): boolean {
+  const at = tombstones[item.id]
+  return at != null && item.addedAt <= at
+}
+
 /**
  * Union of the device list and the account list, by stop id: a stop
- * that exists on either side survives the merge. When both sides hold
- * the same stop, the account copy wins if the account row was written
- * after this device last synced (its edits are the newer ones);
- * otherwise the device copy wins. The result keeps the device list's
- * order, with account-only stops appended in their account order.
+ * that exists on either side survives the merge — except a stop a
+ * tombstone kills, because a union alone cannot tell "removed here"
+ * from "not yet arrived", and a clear-all would resurrect at the
+ * next sync. When both sides hold the same stop, the account copy
+ * wins if the account row was written after this device last synced
+ * (its edits are the newer ones); otherwise the device copy wins.
+ * The result keeps the device list's order, with account-only stops
+ * appended in their account order.
  */
 export function mergeItineraryItems(
   local: ItineraryItemLike[],
   remote: ItineraryItemLike[],
-  opts: { remoteNewer: boolean },
+  opts: { remoteNewer: boolean; tombstones?: Record<string, number> },
 ): ItineraryItemLike[] {
+  const tombstones = opts.tombstones ?? {}
   const remoteById = new Map(remote.map((item) => [item.id, item]))
   const seen = new Set<string>()
   const out: ItineraryItemLike[] = []
@@ -114,12 +144,13 @@ export function mergeItineraryItems(
     if (seen.has(item.id)) continue
     seen.add(item.id)
     const other = remoteById.get(item.id)
-    out.push(other && opts.remoteNewer ? other : item)
+    const winner = other && opts.remoteNewer ? other : item
+    if (!isTombstoned(winner, tombstones)) out.push(winner)
   }
   for (const item of remote) {
     if (seen.has(item.id)) continue
     seen.add(item.id)
-    out.push(item)
+    if (!isTombstoned(item, tombstones)) out.push(item)
   }
   return out.slice(0, MAX_ITINERARY_ITEMS)
 }

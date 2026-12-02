@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS "UserItinerary" (
   "userId" TEXT NOT NULL,
   "items" JSONB NOT NULL DEFAULT '[]',
   "label" TEXT,
+  "tombstones" JSONB NOT NULL DEFAULT '{}',
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "UserItinerary_pkey" PRIMARY KEY ("userId")

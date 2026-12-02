@@ -91,9 +91,19 @@ export async function POST(req: Request) {
   // Per-event reminder toggle (B10 / R-47): { eventId, reminder } mutes
   // or unmutes one saved event's day-before nudge, as a REMINDER-OFF
   // marker row. The account switch itself stays on /api/me PATCH.
+  // Only events this account actually holds can be toggled — the row
+  // for an event saved as another date of the same series counts,
+  // matching how a save itself reads (lib/saved-scope).
   if (typeof b.eventId === 'string' && typeof b.reminder === 'boolean') {
-    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true } })
+    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, seriesKey: true } })
     if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
+    const held = await prisma.savedEvent.findUnique({ where: { userId_eventId: { userId: me.id, eventId: ev.id } }, select: { eventId: true } })
+    if (!held) {
+      const mate = ev.seriesKey
+        ? await prisma.savedEvent.findFirst({ where: { userId: me.id, event: { seriesKey: ev.seriesKey } }, select: { eventId: true } })
+        : null
+      if (!mate) return NextResponse.json({ error: 'Event not saved' }, { status: 404 })
+    }
     if (b.reminder) {
       await prisma.watchNotice.deleteMany({ where: { userId: me.id, kind: 'REMINDER-OFF', eventId: ev.id } })
     } else {
