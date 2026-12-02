@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Navbar, viewForPath } from '@/components/navbar';
@@ -29,6 +30,7 @@ import { ViewToggle } from '@/components/view-toggle';
 import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
 import { HeroCard, cityHeroSrc } from '@/components/hero-card';
+import { HeroTonight } from '@/components/hero-tonight';
 import { FeaturedTurnstile } from '@/components/featured-turnstile';
 import { DigestCapture } from '@/components/digest-capture';
 import { COPY } from '@/lib/copy';
@@ -87,6 +89,12 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const [boardOpen, setBoardOpen] = useBackState('home:board-open', false);
   const [railIds, setRailIds] = useState<string[]>([]);
   const [personalIds, setPersonalIds] = useState<string[]>([]);
+  // Ids the hero's Tonight mini-list (desktop) has already shown — the
+  // rails below never repeat them on the same page (R-57).
+  const [heroIds, setHeroIds] = useState<string[]>([]);
+  // Whether the hero's Tonight panel is standing; on a quiet night it
+  // steps aside and the hero column collapses back to full width.
+  const [heroPanel, setHeroPanel] = useState(true);
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
@@ -535,26 +543,35 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           <div className="vp-wrap vp-page-top px-4 sm:px-6">
           <HeroCard
             priority
+            density="compact"
             image={cityHeroSrc(city)}
             accent={{ src: '/mascot/hero-accent.webp', width: 699, height: 965 }}
+            aside={<HeroTonight city={cityResolved ? city : ''} today={today} enabled={cityResolved} onShown={setHeroIds} onPanel={setHeroPanel} />}
+            asideCollapsed={!heroPanel}
             title={<><span className="block">What’s on in</span><span className="vp-gradient-line block text-brand-gradient">{cityResolved ? `${boardDisplayName(city || DEFAULT_CITY)}.` : '…'}</span></>}
-            lede={<p>{COPY.homeHero}</p>}
+            lede={<p>{cityResolved ? COPY.homeHero(city || DEFAULT_CITY) : COPY.homeHeroPending}</p>}
           >
-            <div className="mt-5 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
+            <div className="mt-4 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
               <CityPicker value={cityResolved ? (city || DEFAULT_CITY) : ''} onChange={setCity} onDark />
-              <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Jazz Friday" queryRequest={askRequest} chips={false} goToPage />
+              <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Try ‘jazz Friday’" queryRequest={askRequest} chips={false} hideFilters goToPage />
             </div>
-            <p className="relative mt-2 max-w-[var(--vp-measure)] text-xs text-white/80">Describe a vibe, a date, a place or a budget. Try “plan my Saturday” and I’ll line the night up in Ask.</p>
-            <div className="vp-chip-row relative mt-4 flex flex-wrap gap-2">
+            <div className="vp-chip-row relative mt-3 flex flex-nowrap items-center gap-1.5 sm:gap-2">
               {[
                 { label: 'Free', run: () => { update({ isFree: true }); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
                 { label: 'Live music', run: () => { setFilters((f) => withCategories(f, ['Music'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
                 { label: 'Date night', run: () => { setFilters((f) => withCategories(f, ['Food & Drink', 'Music', 'Arts & Culture', 'Nightlife'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
                 { label: 'Family', run: () => { setFilters((f) => withCategories(f, ['Family'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
               ].map((chip) => (
-                <Chip key={chip.label} onDark onClick={chip.run}>{chip.label}</Chip>
+                <Chip key={chip.label} onDark onClick={chip.run} className="h-9 min-h-9 shrink px-2.5 text-xs sm:h-10 sm:min-h-10 sm:px-3.5 sm:text-sm">{chip.label}</Chip>
               ))}
             </div>
+            {authStatus === 'unauthenticated' && (
+              <div className="relative mt-3">
+                <Link href="/signup" className="inline-flex h-12 w-full items-center justify-center rounded-full bg-primary px-6 text-base font-semibold text-on-primary shadow-sm transition hover:brightness-105 sm:w-auto">
+                  {COPY.heroJoinCta}
+                </Link>
+              </div>
+            )}
           </HeroCard>
           </div>
         ) : null}
@@ -578,7 +595,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             today={today}
             onSeeAll={(kind) => applyPlan(kind)}
             onShown={setRailIds}
-            excludeIds={personalIds}
+            excludeIds={[...personalIds, ...heroIds]}
           />
         )}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
