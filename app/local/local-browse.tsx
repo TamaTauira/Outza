@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -8,6 +8,8 @@ import { CalendarDays, Heart, LayoutGrid, LayoutList, MapPin, Plus } from 'lucid
 import { SaveButton } from '@/components/save-button'
 import { FilterBar, filterChipClass } from '@/components/filter-bar'
 import { ViewToggle } from '@/components/view-toggle'
+import { BrowseHeader, BrowsePanel } from '@/components/browse-shell'
+import { lineupView } from '@/lib/lineup-view'
 import { CategoryChip } from '@/components/filter-chips'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName } from '@/lib/cities'
@@ -163,7 +165,21 @@ export function LocalBrowse({
   updatedAt: number | null
 }) {
   const router = useRouter()
-  const [mode, setMode] = useState<'board' | 'map' | 'list'>('list')
+  const [mode, setModeState] = useState<'board' | 'map' | 'list'>('list')
+  // One view memory for every browse surface: the same session key
+  // Discover's board reads and writes through lineupView, so the
+  // Board/List/Map choice follows the person between browse pages and
+  // Back returns to the view they left, exactly as on Discover.
+  useEffect(() => {
+    try {
+      const remembered = lineupView(sessionStorage.getItem('vp-results-view'))
+      if (remembered !== 'list') setModeState(remembered)
+    } catch {}
+  }, [])
+  const setMode = (next: 'board' | 'map' | 'list') => {
+    setModeState(next)
+    try { sessionStorage.setItem('vp-results-view', next) } catch {}
+  }
   const [calOpen, setCalOpen] = useState(false)
   const pickedDate = /^\d{4}-\d{2}-\d{2}$/.test(when)
   const whenLabel = when === 'today' ? 'today' : when === 'tonight' ? 'tonight' : when === 'weekend' ? 'this weekend' : pickedDate ? new Date(`${when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'soon'
@@ -295,180 +311,178 @@ export function LocalBrowse({
         )}
       </section>
 
-      <section id="local-board" className="vp-local-grid mt-section scroll-mt-24" aria-labelledby="local-results">
-        <div className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-          <div className="min-w-0">
-            <h2 id="local-results" tabIndex={-1} className="font-display text-h2 outline-none">Your weekend, laid out.</h2>
-            <p className="mt-0.5 text-xs leading-tight text-muted-foreground" title={freshLine}>{freshLine}</p>
-          </div>
-          <div className="flex items-center gap-2">
-            {filtered && <button type="button" onClick={reset} className="h-11 shrink-0 rounded-full px-3 text-sm font-semibold text-primary">Reset</button>}
-            <ViewToggle
-              compact
-              value={mode}
-              onChange={setMode}
-              label="Local board view"
-              options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]}
-            />
-          </div>
-        </div>
-        <FilterBar
-          dates={[
-            { key: 'today', label: 'Day', pressed: when === 'today', onClick: () => setWhen('today') },
-            { key: 'tonight', label: 'Night', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
-            { key: 'weekend', label: 'Weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
-          ]}
-          picker={(
-            <Popover modal open={calOpen} onOpenChange={setCalOpen}>
-              <PopoverTrigger asChild>
-                <button type="button" aria-pressed={pickedDate} className={filterChipClass(pickedDate)}>
-                  <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
-                </button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="start">
-                <Calendar
-                  mode="single"
-                  selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
-                  disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
-                  onSelect={(d) => {
-                    if (!d) return
-                    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                    setWhen(iso)
-                    setCalOpen(false)
-                  }}
-                  initialFocus
-                />
-              </PopoverContent>
-            </Popover>
-          )}
-          searchId="local-board-search"
-          searchValue={query}
-          onSearch={setQuery}
-          onClear={clearQuery}
-          searchPlaceholder="Search events or venues"
-          searchLabel="Search local listings"
-        >
-          <CategoryChip active={!category} onClick={() => setCategory('')} label="All" Icon={LayoutGrid} />
-          {LOCAL_TILES.map((tile) => {
-            const tileCategory = sectionByKey(tile.key)?.boardCategory ?? 'Community'
-            return (
-              <CategoryChip
-                key={tile.key}
-                active={category === tile.key}
-                onClick={() => pick(tile.key)}
-                label={tile.label}
-                Icon={categoryIcon(tileCategory)}
-                color={CATEGORIES.find((c) => c.name === tileCategory)?.color}
+      <section id="local-board" className="mt-section scroll-mt-24" aria-labelledby="local-results">
+        <BrowsePanel clip className="vp-local-panel">
+          <BrowseHeader title="Your weekend, laid out." freshLine={freshLine} headingId="local-results" headingTabIndex={-1} headingClassName="outline-none">
+            <div className="flex items-center gap-2">
+              {filtered && <button type="button" onClick={reset} className="h-11 shrink-0 rounded-full px-3 text-sm font-semibold text-primary">Reset</button>}
+              <ViewToggle
+                compact
+                value={mode}
+                onChange={setMode}
+                label="Local board view"
+                options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]}
               />
-            )
-          })}
-        </FilterBar>
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground sm:px-4" aria-live="polite">
-          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-free" />
-          <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
-        </div>
-
-        {mode === 'map' && (
-          <div className="mt-3">
-            {!items ? (
-              <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div>
-            ) : mapPins.length > 0 ? (
-              <MapView filters={QUIET_FILTERS} searchQuery="" city={city} eventsOverride={mapPins} countNoun="listings" />
-            ) : (
-              <p className="text-sm text-muted-foreground">No pins for this filter yet. The list still has the goods.</p>
+            </div>
+          </BrowseHeader>
+          <FilterBar
+            dates={[
+              { key: 'today', label: 'Day', pressed: when === 'today', onClick: () => setWhen('today') },
+              { key: 'tonight', label: 'Night', pressed: when === 'tonight', onClick: () => setWhen('tonight') },
+              { key: 'weekend', label: 'Weekend', pressed: when === 'weekend', onClick: () => setWhen('weekend') },
+            ]}
+            picker={(
+              <Popover modal open={calOpen} onOpenChange={setCalOpen}>
+                <PopoverTrigger asChild>
+                  <button type="button" aria-pressed={pickedDate} className={filterChipClass(pickedDate)}>
+                    <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
+                    disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                    onSelect={(d) => {
+                      if (!d) return
+                      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                      setWhen(iso)
+                      setCalOpen(false)
+                    }}
+                    initialFocus
+                  />
+                </PopoverContent>
+              </Popover>
             )}
-          </div>
-        )}
-
-        {mode !== 'map' && error && (
-          <div className="mt-4 rounded-2xl bg-card p-6 text-sm">
-            <p>{error}</p>
-            {onRetry && <button type="button" onClick={onRetry} className="mt-3 inline-flex h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Try again</button>}
-          </div>
-        )}
-        {mode !== 'map' && !items && !error && <div className="mt-4 space-y-2">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div>}
-        {mode !== 'map' && items && !items.length && !error && searching && <SearchEmpty query={searching} city={city} onClear={clearQuery} onList={onList} centered />}
-        {mode !== 'map' && items && !items.length && !error && !searching && (
-          <div className="mt-4 rounded-2xl border border-border bg-card p-6">
-            <p className="font-display text-h3">Nothing listed{category ? ` under ${localTileFor(category)?.label ?? 'that'}` : ''} for {city} {whenLabel} yet.</p>
-            <p className="mt-1 text-sm text-muted-foreground">Try a wider window, or be the neighbour who puts the first thing on the noticeboard.</p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" onClick={() => { setCategory(''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
-              <button type="button" onClick={onList} className="h-11 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Add yours</button>
-            </div>
-          </div>
-        )}
-        {mode !== 'map' && items && !items.length && !error && !searching && (
-          <div className="mt-4 rounded-2xl border border-border bg-card p-8 text-center">
-            <p className="font-display text-lg font-bold">The noticeboard’s quiet for {city} {whenLabel}.</p>
-            <p className="mt-1 text-sm text-muted-foreground">Clear a filter, open Peep, or list the thing you already know about.</p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <button type="button" onClick={() => { setCategory(''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Next 30 days</button>
-              <Link href={`/${citySlug(city)}`} className="inline-flex h-11 items-center rounded-full bg-muted px-4 text-sm font-semibold">Back to what’s on</Link>
-            </div>
-          </div>
-        )}
-
-        {mode === 'board' && ordered.length > 0 && (
-          <div className="mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
-            {ordered.map(([day, rows]) => {
-              const open = !closed[day]
-              const shown = more[day] ? rows : rows.slice(0, PREVIEW)
-              const hidden = rows.length - shown.length
+            searchId="local-board-search"
+            searchValue={query}
+            onSearch={setQuery}
+            onClear={clearQuery}
+            searchPlaceholder="Search events or venues"
+            searchLabel="Search local listings"
+          >
+            <CategoryChip active={!category} onClick={() => setCategory('')} label="All" Icon={LayoutGrid} />
+            {LOCAL_TILES.map((tile) => {
+              const tileCategory = sectionByKey(tile.key)?.boardCategory ?? 'Community'
               return (
-                <section key={day}>
-                  <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
-                  {open && (
-                    <div className="vp-board-grid is-local">
-                      {shown.map((ev) => <BoardCard key={rowKey(ev)} ev={ev} hot={hotKey === rowKey(ev)} onHot={setHotKey} saved={isSaved(localFeedSaveId(ev))} onSave={() => save(ev)} onOpen={() => openListing(ev.href)} />)}
-                    </div>
-                  )}
-                  {open && hidden > 0 && (
-                    <div className="flex justify-center border-t border-border px-4 py-3">
-                      <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">See all {rows.length} events</button>
-                    </div>
-                  )}
-                </section>
+                <CategoryChip
+                  key={tile.key}
+                  active={category === tile.key}
+                  onClick={() => pick(tile.key)}
+                  label={tile.label}
+                  Icon={categoryIcon(tileCategory)}
+                  color={CATEGORIES.find((c) => c.name === tileCategory)?.color}
+                />
               )
             })}
+          </FilterBar>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 text-sm text-muted-foreground sm:px-5" aria-live="polite">
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-free" />
+            <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{category ? ` · ${localTileFor(category)?.label ?? category}` : ''}{searching ? ` · “${searching}”` : ''}</p>
           </div>
-        )}
 
-        {mode === 'list' && (
-          <div className="vp-local-list-shell mt-4 rounded-3xl bg-card shadow-[var(--vp-shadow-md)] [overflow:clip]">
-            <BoardHeadings />
-            {ordered.map(([day, rows]) => {
-              const open = !closed[day]
-              const shown = more[day] ? rows : rows.slice(0, PREVIEW)
-              const hidden = rows.length - shown.length
-              return (
-                <div key={day}>
-                  <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
-                  {open && shown.map((ev) => {
-                    const key = rowKey(ev)
-                    const board = toBoardEvent(ev)
-                    return (
-                      <div key={key} data-row={key} onMouseEnter={() => setHotKey(key)} onMouseLeave={() => setHotKey(null)}>
-                        <BoardRow
-                          ev={board}
-                          status={getStatus(board, ev.date, today, nowMinutes)}
-                          saved={isSaved(localFeedSaveId(ev))}
-                          onToggleSave={() => save(ev)}
-                          active={hotKey === key}
-                        />
+          {mode === 'map' && (
+            <div className="px-3 pb-4 pt-1 sm:px-4">
+              {!items ? (
+                <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div>
+              ) : mapPins.length > 0 ? (
+                <MapView filters={QUIET_FILTERS} searchQuery="" city={city} eventsOverride={mapPins} countNoun="listings" />
+              ) : (
+                <p className="text-sm text-muted-foreground">No pins for this filter yet. The list still has the goods.</p>
+              )}
+            </div>
+          )}
+
+          {mode !== 'map' && error && (
+            <div className="p-6 text-sm">
+              <p>{error}</p>
+              {onRetry && <button type="button" onClick={onRetry} className="mt-3 inline-flex h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Try again</button>}
+            </div>
+          )}
+          {mode !== 'map' && !items && !error && <div className="mt-4 space-y-2 px-3 sm:px-4">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div>}
+          {mode !== 'map' && items && !items.length && !error && searching && <SearchEmpty query={searching} city={city} onClear={clearQuery} onList={onList} centered flat />}
+          {mode !== 'map' && items && !items.length && !error && !searching && (
+            <div className="p-6">
+              <p className="font-display text-h3">Nothing listed{category ? ` under ${localTileFor(category)?.label ?? 'that'}` : ''} for {city} {whenLabel} yet.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Try a wider window, or be the neighbour who puts the first thing on the noticeboard.</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button type="button" onClick={() => { setCategory(''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Widen the search</button>
+                <button type="button" onClick={onList} className="h-11 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Add yours</button>
+              </div>
+            </div>
+          )}
+          {mode !== 'map' && items && !items.length && !error && !searching && (
+            <div className="p-8 text-center">
+              <p className="font-display text-lg font-bold">The noticeboard’s quiet for {city} {whenLabel}.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Clear a filter, open Peep, or list the thing you already know about.</p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button type="button" onClick={() => { setCategory(''); setWhen('30') }} className="h-11 rounded-full bg-muted px-4 text-sm font-semibold">Next 30 days</button>
+                <Link href={`/${citySlug(city)}`} className="inline-flex h-11 items-center rounded-full bg-muted px-4 text-sm font-semibold">Back to what’s on</Link>
+              </div>
+            </div>
+          )}
+
+          {mode === 'board' && ordered.length > 0 && (
+            <div>
+              {ordered.map(([day, rows]) => {
+                const open = !closed[day]
+                const shown = more[day] ? rows : rows.slice(0, PREVIEW)
+                const hidden = rows.length - shown.length
+                return (
+                  <section key={day}>
+                    <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
+                    {open && (
+                      <div className="vp-board-grid is-local">
+                        {shown.map((ev) => <BoardCard key={rowKey(ev)} ev={ev} hot={hotKey === rowKey(ev)} onHot={setHotKey} saved={isSaved(localFeedSaveId(ev))} onSave={() => save(ev)} onOpen={() => openListing(ev.href)} />)}
                       </div>
-                    )
-                  })}
-                  {open && hidden > 0 && (
-                    <div className="flex justify-center border-t border-border px-4 py-3">
-                      <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">See all {rows.length} events</button>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
+                    )}
+                    {open && hidden > 0 && (
+                      <div className="flex justify-center border-t border-border px-4 py-3">
+                        <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">See all {rows.length} events</button>
+                      </div>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
+          )}
+
+          {mode === 'list' && (
+            <div className="vp-local-list-shell">
+              <BoardHeadings />
+              {ordered.map(([day, rows]) => {
+                const open = !closed[day]
+                const shown = more[day] ? rows : rows.slice(0, PREVIEW)
+                const hidden = rows.length - shown.length
+                return (
+                  <div key={day}>
+                    <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
+                    {open && shown.map((ev) => {
+                      const key = rowKey(ev)
+                      const board = toBoardEvent(ev)
+                      return (
+                        <div key={key} data-row={key} onMouseEnter={() => setHotKey(key)} onMouseLeave={() => setHotKey(null)}>
+                          <BoardRow
+                            ev={board}
+                            status={getStatus(board, ev.date, today, nowMinutes)}
+                            saved={isSaved(localFeedSaveId(ev))}
+                            onToggleSave={() => save(ev)}
+                            active={hotKey === key}
+                          />
+                        </div>
+                      )
+                    })}
+                    {open && hidden > 0 && (
+                      <div className="flex justify-center border-t border-border px-4 py-3">
+                        <button type="button" onClick={() => setMore((current) => ({ ...current, [day]: true }))} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">See all {rows.length} events</button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </BrowsePanel>
       </section>
 
       <section className="mt-12 rounded-3xl bg-gradient-to-br from-primary/15 via-card to-accent/15 p-6 sm:p-8">
@@ -482,9 +496,9 @@ export function LocalBrowse({
   )
 }
 
-function SearchEmpty({ query, city, onClear, onList, centered }: { query: string; city: string; onClear: () => void; onList: () => void; centered?: boolean }) {
+function SearchEmpty({ query, city, onClear, onList, centered, flat }: { query: string; city: string; onClear: () => void; onList: () => void; centered?: boolean; flat?: boolean }) {
   return (
-    <div className={cn('mt-4 rounded-2xl border border-border bg-card p-6', centered && 'p-8 text-center')}>
+    <div className={cn(flat ? 'px-4 py-8 text-center' : 'mt-4 rounded-2xl border border-border bg-card p-6', !flat && centered && 'p-8 text-center')}>
       <p className="font-display text-lg font-bold">Nothing on the local board matches “{query}” in {city}.</p>
       <p className="mt-1 text-sm text-muted-foreground">Clear the search to see what’s listed here.</p>
       <div className={cn('mt-4 flex flex-wrap gap-2', centered && 'justify-center')}>

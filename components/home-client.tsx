@@ -14,6 +14,7 @@ import { useSaved } from '@/lib/saved';
 import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
 import { FilterBar, SegmentBar, filterChipClass, filterSegmentClass } from '@/components/filter-bar';
+import { BrowseHeader, BrowsePanel } from '@/components/browse-shell';
 import { FilterMenuPanel } from '@/components/filter-menu';
 import { cn } from '@/lib/utils';
 import { boardDisplayName, CITIES, cityDef, DEFAULT_CITY } from '@/lib/cities';
@@ -564,17 +565,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           />
         )}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
-        {view === 'board' && <div ref={boardRef} id="line-up" className="mb-10 scroll-mt-28 overflow-hidden rounded-3xl bg-card shadow-[var(--vp-shadow-md)]">
+        {view === 'board' && <BrowsePanel panelRef={boardRef} id="line-up" className="mb-10 scroll-mt-28">
           {view === 'board' && (
-            <div className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-              <div className="min-w-0">
-                <h2 className="font-display text-h2">Browse everything</h2>
-                <p className="mt-0.5 text-xs leading-tight text-muted-foreground" title={freshLine}>
-                  {freshLine}
-                </p>
-              </div>
+            <BrowseHeader title="Browse everything" freshLine={freshLine}>
               <ViewToggle compact value={resultsView} label="Board, list or map" options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]} onChange={(next) => rememberLineup(next)} />
-            </div>
+            </BrowseHeader>
           )}
           {view === 'board' &&
           <>
@@ -724,7 +719,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           </div>}
           </>
           }
-        </div>}
+        </BrowsePanel>}
         </div>
       </main>
 
