@@ -26,17 +26,22 @@
  *   delete whose timestamp is the hide this pass recorded (within a few
  *   seconds) — a delete set by anyone else, at any other time, is never
  *   lifted.
- * - A host whose links suddenly read dead at an implausible rate is
- *   treated as a broken checker target, not a vanishing catalogue: judged
- *   per unique URL (one shared page is one observation, however many
- *   events point at it), its dead results that pass do not count, hides
- *   it would have caused are held, an OPEN audit is left for admins, and
- *   the accumulated miss counts of its events judged in the pass are
- *   unwound to zero — a miss earned while the host may have been walled
- *   is not evidence, and left in place it would let one later dead read
- *   complete a hide the wall half-built. This mirrors retirement's guard, including its accepted
- *   trade-off: a host that reads broken on every pass can never mass-hide,
- *   and the OPEN audit is the escalation path.
+ * - A host whose UNVERIFIED links suddenly read dead at an implausible
+ *   rate is treated as a broken checker target, not a vanishing
+ *   catalogue: judged per unique URL (one shared page is one observation,
+ *   however many events point at it), its unverified dead results that
+ *   pass do not count, hides they would have caused are held, an OPEN
+ *   audit is left for admins, and the accumulated miss counts of its
+ *   events judged in the pass are unwound to zero — a miss earned while
+ *   the host may have been walled is not evidence, and left in place it
+ *   would let one later dead read complete a hide the wall half-built.
+ *   This mirrors retirement's guard, including its accepted trade-off: a
+ *   host that reads broken on every pass can never mass-hide on
+ *   unverified evidence, and the OPEN audit is the escalation path.
+ *   Body-verified verdicts stand outside this guard (next bullet): they
+ *   count on any host, bounded instead by a per-host hide cap
+ *   (LINK_MAX_HIDES_PER_HOST_PER_PASS) so no single pass can hide more
+ *   than a handful of one host's events whatever the evidence class.
  * - A 404 is only trusted when it is the host's own not-found page.
  *   Humanitix and Eventbrite sit behind bot protection that answers
  *   suspected bots with a 404, and the production checker reads ~85 dead
@@ -44,16 +49,16 @@
  *   the identical request read ~2-3% dead (2026-12-03). So for those
  *   hosts a 404 counts as dead only when the first bytes of the body
  *   carry the host's genuine not-found wording; any other 404 body is
- *   'unknown'. Body verification changes what counts as dead — it does
- *   NOT exempt a verdict from the suspicion guard below: the markers are
- *   the hosts' generic 404/error templates, so a bot-block serving the
- *   host's own 404 page would verify, and only the guard's rate test can
- *   catch that. A verified dead rate above the guard's thresholds still
- *   holds hides, exactly as an unverified one does.
- *   Production proved the worry real (first body-verified pass,
- *   2026-12-02 22:23Z): Humanitix read 70 dead of 159 judged and ALL 70
- *   verified — the responses served to this egress carry the genuine
- *   wording, so the marker test alone does not discriminate there. Every
+ *   'unknown'. Body verification changes what counts as dead. It did
+ *   not, at first, exempt a verdict from the suspicion guard: the
+ *   markers are the hosts' generic 404/error templates, so a bot-block
+ *   serving the host's own 404 page would verify, and only the guard's
+ *   rate test could catch that — a verified dead rate above the guard's
+ *   thresholds held hides, exactly as an unverified one did.
+ *   The first body-verified pass deepened the worry (2026-12-02
+ *   22:23Z): Humanitix read 70 dead of 159 judged and ALL 70 verified —
+ *   the responses served to this egress carry the genuine wording, so
+ *   the marker test alone could not discriminate there. Every
  *   marker-host 404/410 therefore also logs a response fingerprint
  *   (marker variant and byte offset, body length, body/prefix hashes,
  *   app-served header) so the block response can be told apart from a
@@ -62,6 +67,27 @@
  *   clean egress: 98.5–106.3KB, four distinct hashes, the removed-event
  *   marker at byte 1636; the generic unknown-slug page is a fixed
  *   48,410-byte body with its marker at 1635).
+ *   The fingerprints then REFUTED the wall hypothesis for that pass
+ *   (2026-12-02 23:23Z): every one of the 85 fingerprinted responses was
+ *   re-fetched within the hour from an independent egress and all 85
+ *   agreed with production — same variant, same status, byte-identical
+ *   body lengths on Eventbrite. The dead verdicts were genuine; what had
+ *   actually failed was the guard's premise. The catalogue's Humanitix
+ *   link population really is mostly dead (the feed keeps listing events
+ *   whose pages were taken down — the E2E-48 failure mode this pass
+ *   exists for), so a share-based hold tripped every pass and suppressed
+ *   genuine hides indefinitely. Resolution: a body-verified verdict is
+ *   now trusted on any host — the two-miss rule and the per-host hide
+ *   cap bound it — and the suspicion guard judges only unverified
+ *   verdicts, where a bare status code is all the evidence there is.
+ *   The fingerprints stay as the standing tripwire: if a future pass's
+ *   fingerprints stop agreeing with spot re-fetches, or collapse onto
+ *   one template across many URLs, the wall is real after all and the
+ *   verified exemption must be revisited. And a host whose hides hit
+ *   the cap raises an OPEN audit (LINK_HEALTH_CAPPED), so an
+ *   implausible verified-dead rate pages a human instead of only
+ *   logging; that pass's fingerprint lines are the evidence the audit
+ *   is judged against.
  * - Unknown verdicts still stamp the ledger's checkedAt. Without that, a
  *   permanently bot-blocked host's events would sit at the front of the
  *   rotation forever and starve every other host's checks.
@@ -84,17 +110,28 @@ export const LINK_HEALTH_BUDGET_MS = 60_000
 /** Consecutive confirmed-dead checks of the current URL before a link can hide its event. */
 export const LINK_MISSES_BEFORE_HIDE = 2
 /**
- * Dead share of a host's judged URLs beyond both bounds looks like a broken
- * target, not rot. Calibrated against measured genuine rot: a 2026-11-30
- * census found ~1.1% of unique live ticket links dead, and same-request
- * fetches from a clean egress read 1.6–3.4% dead on the marker hosts — so a
- * host reading above 10% dead is 3–10× the genuine rate and is treated as
- * unverifiable for the pass. The earlier 30% bound let a walled host sit at
- * 12% false-dead indefinitely, quietly accumulating the two misses that
- * hide a live event (observed 2026-12-03: eventbrite.com.au 10/83).
+ * Unverified-dead share of a host's judged URLs beyond both bounds looks
+ * like a broken target, not rot. Calibrated against measured genuine rot:
+ * a 2026-11-30 census found ~1.1% of unique live ticket links dead, and
+ * same-request fetches from a clean egress read 1.6–3.4% dead — so a host
+ * whose UNVERIFIED results read above 10% dead is 3–10× the genuine rate
+ * and is treated as unverifiable for the pass. (Body-verified verdicts are
+ * not the guard's business any more — see the header: verification was
+ * validated against an independent egress, so the guard judges only the
+ * verdicts that carry no body evidence.)
  */
 export const LINK_SUSPICIOUS_SHARE = 0.1
 export const LINK_SUSPICIOUS_MIN = 5
+/**
+ * Most events one pass may hide on a single host. Verified hides are
+ * trusted, but trust is not a blank cheque: if a host's responses ever
+ * did turn hostile, one pass can still only take this many of its events,
+ * the excess stays listed with its miss count intact, and the cap line in
+ * the pass log makes the drain rate auditable. For the genuine backlog
+ * (a catalogue whose dead links were held for weeks) the cap is a
+ * throttle, not a wall: the backlog drains over successive passes.
+ */
+export const LINK_MAX_HIDES_PER_HOST_PER_PASS = 10
 /** Diagnostic body-read cap for marker-host 404/410 fingerprints (see fingerprintBody). */
 const DIAG_BODY_CAP_BYTES = 512 * 1024
 /**
@@ -268,14 +305,18 @@ export type LinkHealthPlan = {
   heldEventIds: string[]
   /** Held hides per host, for the admin audits. */
   heldByHost: Record<string, number>
+  /** Events that met the hide rule but were deferred by the per-host hide cap; their misses stand. */
+  cappedEventIds: string[]
+  /** Capped hides per host, for the pass log. */
+  cappedByHost: Record<string, number>
   /** Hosts whose dead rate this pass was implausible. */
   suspiciousHosts: string[]
   judged: number
   dead: number
-  /** Body-verified dead verdicts (genuine not-found pages — still subject to the suspicion guard, like all dead). */
+  /** Body-verified dead verdicts (genuine not-found pages — trusted on any host; the suspicion guard judges unverified dead only). */
   verifiedDead: number
   /** Judged/dead per host, for the pass log — the guard's verdicts are only as good as this breakdown. */
-  byHost: Record<string, { judged: number; dead: number; verifiedDead: number }>
+  byHost: Record<string, { judged: number; dead: number; verifiedDead: number; capped: number }>
 }
 
 /**
@@ -283,12 +324,11 @@ export type LinkHealthPlan = {
  * events whose URL has no verdict were not reached this pass and are left
  * completely untouched (no stamp, no miss change). Suspicion is judged per
  * unique URL: a page shared by fifty events is one observation. Suspicion
- * is computed over ALL dead verdicts, verified or not: body verification
- * changes what counts as dead, but the markers are the hosts' generic
- * 404/error templates, so a bot-block serving the host's own 404 page
- * would verify — only the guard's rate test can catch that. A verified
- * dead rate above the thresholds still holds hides, and the accumulated
- * misses of a suspicious host's events judged in the pass are unwound to
+ * is computed over UNVERIFIED dead verdicts only: a body-verified verdict
+ * was validated against an independent egress (see the header), so it
+ * counts on any host, subject only to the per-host hide cap; an unverified
+ * dead rate above the thresholds holds that host's unverified hides, and
+ * the accumulated misses of its events judged in the pass are unwound to
  * zero (see the branches below).
  */
 export function planLinkHealth(input: {
@@ -299,6 +339,7 @@ export function planLinkHealth(input: {
   const judgedByHost = new Map<string, number>()
   const deadByHost = new Map<string, number>()
   const verifiedDeadByHost = new Map<string, number>()
+  const unverifiedDeadByHost = new Map<string, number>()
   const unknownHosts = new Set<string>()
   let judged = 0
   let dead = 0
@@ -317,13 +358,20 @@ export function planLinkHealth(input: {
       if (result.verified) {
         verifiedDead++
         verifiedDeadByHost.set(host, (verifiedDeadByHost.get(host) ?? 0) + 1)
+      } else {
+        unverifiedDeadByHost.set(host, (unverifiedDeadByHost.get(host) ?? 0) + 1)
       }
     }
   }
+  // Suspicion is computed over UNVERIFIED dead verdicts only. A verified
+  // verdict carries the host's own not-found page as evidence and was
+  // validated against an independent egress (see the header), so it is
+  // not the guard's to second-guess; the guard exists for verdicts that
+  // rest on a bare status code.
   const suspiciousHosts: string[] = []
-  for (const [host, hostDead] of deadByHost) {
+  for (const [host, hostUnverifiedDead] of unverifiedDeadByHost) {
     const hostJudged = judgedByHost.get(host) ?? 0
-    if (hostDead >= LINK_SUSPICIOUS_MIN && hostJudged > 0 && hostDead > hostJudged * LINK_SUSPICIOUS_SHARE) {
+    if (hostUnverifiedDead >= LINK_SUSPICIOUS_MIN && hostJudged > 0 && hostUnverifiedDead > hostJudged * LINK_SUSPICIOUS_SHARE) {
       suspiciousHosts.push(host)
     }
   }
@@ -361,15 +409,14 @@ export function planLinkHealth(input: {
       // and their ownership record must not be disturbed.)
       misses = 0
     } else if (verdict === 'dead') {
-      if (suspicious.has(hostOf(check.url))) {
-        // A distrusted pass: the dead result does not count, and a hide it
-        // would have completed is held rather than actioned. This holds
-        // for verified dead too — the markers are the host's generic
-        // 404/error templates, so a bot-block serving the host's own 404
-        // page would verify, and only the guard's rate test can catch it.
-        // The accumulated count is unwound too: misses banked while the
-        // host may have been walled are not evidence, and left in place a
-        // single later dead read would complete a hide the wall half-built.
+      if (!result.verified && suspicious.has(hostOf(check.url))) {
+        // A distrusted pass for UNVERIFIED verdicts: the dead result does
+        // not count, and a hide it would have completed is held rather
+        // than actioned. The accumulated count is unwound too: misses
+        // banked while the host may have been walled are not evidence,
+        // and left in place a single later dead read would complete a
+        // hide the wall half-built. Verified verdicts skip this branch
+        // entirely — they count on any host (see the header).
         if (!retiredAt) misses = 0
         if (!retiredAt && !check.deletedAt && baseMisses + 1 >= LINK_MISSES_BEFORE_HIDE) {
           heldEventIds.push(check.eventId)
@@ -386,18 +433,61 @@ export function planLinkHealth(input: {
     }
     upserts.push({ eventId: check.eventId, url: check.url, misses, retiredAt })
   }
+  // The per-host hide cap: the first LINK_MAX_HIDES_PER_HOST_PER_PASS
+  // hide candidates on each host (in candidate order — the runner puts
+  // previously-hidden and miss-carrying events first) hide this pass; the
+  // rest are deferred with their miss count intact and no ownership
+  // stamped, so a later pass can complete them.
+  const cappedEventIds: string[] = []
+  const cappedByHost: Record<string, number> = {}
+  const cappedSet = new Set<string>()
+  {
+    const hidesPerHost = new Map<string, number>()
+    const checkById = new Map(input.checks.map((c) => [c.eventId, c]))
+    for (const eventId of hideEventIds) {
+      const host = hostOf(checkById.get(eventId)?.url ?? '')
+      const count = hidesPerHost.get(host) ?? 0
+      if (count >= LINK_MAX_HIDES_PER_HOST_PER_PASS) {
+        cappedSet.add(eventId)
+        cappedEventIds.push(eventId)
+        cappedByHost[host] = (cappedByHost[host] ?? 0) + 1
+      } else {
+        hidesPerHost.set(host, count + 1)
+      }
+    }
+    if (cappedSet.size) {
+      for (const upsert of upserts) {
+        if (cappedSet.has(upsert.eventId)) upsert.retiredAt = null
+      }
+    }
+  }
+  const finalHideEventIds = cappedSet.size ? hideEventIds.filter((id) => !cappedSet.has(id)) : hideEventIds
   const byHost: LinkHealthPlan['byHost'] = {}
   for (const [host, hostJudged] of judgedByHost) {
     byHost[host] = {
       judged: hostJudged,
       dead: deadByHost.get(host) ?? 0,
       verifiedDead: verifiedDeadByHost.get(host) ?? 0,
+      capped: cappedByHost[host] ?? 0,
     }
   }
   for (const host of unknownHosts) {
-    if (!byHost[host]) byHost[host] = { judged: 0, dead: 0, verifiedDead: 0 }
+    if (!byHost[host]) byHost[host] = { judged: 0, dead: 0, verifiedDead: 0, capped: 0 }
   }
-  return { upserts, hideEventIds, restoreEventIds, heldEventIds, heldByHost, suspiciousHosts, judged, dead, verifiedDead, byHost }
+  return {
+    upserts,
+    hideEventIds: finalHideEventIds,
+    restoreEventIds,
+    heldEventIds,
+    heldByHost,
+    cappedEventIds,
+    cappedByHost,
+    suspiciousHosts,
+    judged,
+    dead,
+    verifiedDead,
+    byHost,
+  }
 }
 
 /**
@@ -637,7 +727,7 @@ function isNotDeployedError(err: unknown): boolean {
   return /eventLinkHealth is not a function|Cannot read properties of undefined/i.test(message)
 }
 
-const EMPTY = { checked: 0, judged: 0, dead: 0, hidden: 0, restored: 0, held: 0, verifiedDead: 0, byHost: {} as Record<string, { judged: number; dead: number; verifiedDead: number }> }
+const EMPTY = { checked: 0, judged: 0, dead: 0, hidden: 0, restored: 0, held: 0, capped: 0, verifiedDead: 0, byHost: {} as Record<string, { judged: number; dead: number; verifiedDead: number; capped: number }> }
 
 /**
  * One link-health pass. Idempotent in the same way the retirement pass is:
@@ -853,6 +943,34 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
     console.warn('[link-health] suspicious host held hides', { hosts: plan.suspiciousHosts, held: plan.heldEventIds.length })
   }
 
+  if (plan.cappedEventIds.length) {
+    console.warn('[link-health] per-host hide cap applied', { hosts: plan.cappedByHost, capped: plan.cappedEventIds.length })
+    // A capped host is hiding at the maximum rate the cap allows. During
+    // a genuine backlog drain that is expected — but it is also exactly
+    // what a returning bot wall would look like, so it raises the same
+    // OPEN-audit escalation as a held host rather than only logging. The
+    // audit dedupes per host while OPEN; an admin closing it re-arms it.
+    for (const host of Object.keys(plan.cappedByHost)) {
+      if (Date.now() > deadline) break
+      const cappedHere = plan.cappedByHost[host] ?? 0
+      if (!cappedHere) continue
+      const existing = await prisma.qualityAudit.findFirst({
+        where: { action: 'LINK_HEALTH_CAPPED', status: 'OPEN', detail: { startsWith: `${host} —` } },
+        select: { id: true },
+      })
+      if (!existing) {
+        await prisma.qualityAudit.create({
+          data: {
+            eventId: null,
+            action: 'LINK_HEALTH_CAPPED',
+            status: 'OPEN',
+            detail: `${host} — verified-dead hides reached the per-host cap (${LINK_MAX_HIDES_PER_HOST_PER_PASS} in one pass) and ${cappedHere} more were deferred. Either a genuine dead-link backlog is draining, or this host has started answering not-found pages at an implausible rate; the pass's fingerprint lines are the evidence to judge it by.`,
+          },
+        })
+      }
+    }
+  }
+
   const result = {
     checked: plan.upserts.length,
     judged: plan.judged,
@@ -861,6 +979,7 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
     hidden,
     restored,
     held: plan.heldEventIds.length,
+    capped: plan.cappedEventIds.length,
     byHost: plan.byHost,
   }
   console.log('[link-health]', result)

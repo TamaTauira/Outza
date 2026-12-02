@@ -340,7 +340,7 @@ test('fetchVerdict: a non-marker host keeps status-only dead, and the final URL 
   assert.deepEqual(redirected, { verdict: 'dead', verified: false })
 })
 
-test('a body-verified dead rate above the guard thresholds still holds hides', () => {
+test('a body-verified dead rate above the old guard thresholds counts and hides — the guard judges unverified verdicts only', () => {
   const checks: LinkCheckInput[] = []
   const verdicts: Record<string, LinkCheckResult> = {}
   // 20 events on one host, all body-verified dead; half already carry a miss.
@@ -350,15 +350,54 @@ test('a body-verified dead rate above the guard thresholds still holds hides', (
     verdicts[c.url] = { verdict: 'dead', verified: true }
   }
   const p = planVerified(checks, verdicts)
-  // Verified is evidence, not an exemption: 20 of 20 dead trips the guard,
-  // so the hides that would have completed are held, not actioned.
-  assert.deepEqual(p.suspiciousHosts, ['events.humanitix.com'])
+  // Verification was validated against an independent egress (85 of 85
+  // verdicts agreed, 2026-12-03), so a verified rate that would have
+  // tripped the old guard is a genuinely dead population, not a broken
+  // target: nothing is suspicious, nothing is held, and the ten carriers
+  // hide — exactly at the per-host cap, so nothing is capped either.
+  assert.deepEqual(p.suspiciousHosts, [])
   assert.equal(p.verifiedDead, 20)
   assert.equal(p.dead, 20)
-  assert.deepEqual(p.hideEventIds, [])
-  assert.deepEqual(p.heldEventIds.sort(), ['v1', 'v3', 'v5', 'v7', 'v9', 'v11', 'v13', 'v15', 'v17', 'v19'].sort())
-  assert.equal(p.heldByHost['events.humanitix.com'], 10)
-  assert.deepEqual(p.byHost['events.humanitix.com'], { judged: 20, dead: 20, verifiedDead: 20 })
+  assert.deepEqual(p.hideEventIds.sort(), ['v1', 'v3', 'v5', 'v7', 'v9', 'v11', 'v13', 'v15', 'v17', 'v19'].sort())
+  assert.deepEqual(p.heldEventIds, [])
+  assert.deepEqual(p.cappedEventIds, [])
+  assert.deepEqual(p.byHost['events.humanitix.com'], { judged: 20, dead: 20, verifiedDead: 20, capped: 0 })
+})
+
+test('the per-host hide cap defers excess verified hides with their misses intact', () => {
+  const checks: LinkCheckInput[] = []
+  const verdicts: Record<string, LinkCheckResult> = {}
+  // 25 events on one host, all verified dead and all carrying a miss;
+  // 3 more on a second host in the same state.
+  for (let i = 0; i < 25; i++) {
+    const c = check({ eventId: `c${i}`, url: `https://events.humanitix.com/event-${i}`, misses: 1 })
+    checks.push(c)
+    verdicts[c.url] = { verdict: 'dead', verified: true }
+  }
+  for (let i = 0; i < 3; i++) {
+    const c = check({ eventId: `o${i}`, url: `https://tickets.example.com/other-${i}`, misses: 1 })
+    checks.push(c)
+    verdicts[c.url] = { verdict: 'dead', verified: false }
+  }
+  const p = planVerified(checks, verdicts)
+  // The first ten Humanitix candidates hide; the other fifteen are capped
+  // (deferred, not held: no suspicion, no audit, misses stand at 2 with no
+  // ownership stamped). The second host is under its own cap and hides fully.
+  assert.equal(p.hideEventIds.filter((id) => id.startsWith('c')).length, 10)
+  assert.deepEqual(p.hideEventIds.filter((id) => id.startsWith('o')).sort(), ['o0', 'o1', 'o2'])
+  assert.equal(p.cappedEventIds.length, 15)
+  assert.equal(p.cappedByHost['events.humanitix.com'], 15)
+  assert.deepEqual(p.heldEventIds, [])
+  for (const u of p.upserts) {
+    if (p.cappedEventIds.includes(u.eventId)) {
+      assert.equal(u.retiredAt, null)
+      assert.equal(u.misses, 2)
+    }
+    if (p.hideEventIds.includes(u.eventId)) {
+      assert.equal(u.retiredAt?.getTime(), NOW.getTime())
+    }
+  }
+  assert.deepEqual(p.byHost['events.humanitix.com'], { judged: 25, dead: 25, verifiedDead: 25, capped: 15 })
 })
 
 test('a body-verified dead rate inside the guard thresholds hides at two misses', () => {
@@ -377,7 +416,7 @@ test('a body-verified dead rate inside the guard thresholds hides at two misses'
   assert.deepEqual(p.heldEventIds, [])
 })
 
-test('mixed evidence: on a suspicious host, verified dead is held exactly like unverified dead', () => {
+test('mixed evidence: on a host the guard distrusts, verified dead still hides while unverified dead is held and unwound', () => {
   const checks: LinkCheckInput[] = []
   const verdicts: Record<string, LinkCheckResult> = {}
   // 20 events on one host: 10 verified dead, 10 unverified dead; every one already carries a miss.
@@ -387,21 +426,27 @@ test('mixed evidence: on a suspicious host, verified dead is held exactly like u
     verdicts[c.url] = { verdict: 'dead', verified: i < 10 }
   }
   const p = planVerified(checks, verdicts)
-  // 20 of 20 dead trips the guard, so nothing hides and everything is held.
+  // The unverified half (10 of 20 judged) trips the guard on its own. The
+  // verified half is body evidence the guard does not judge: those ten
+  // hide (exactly at the cap). The unverified ten are held and unwound.
   assert.deepEqual(p.suspiciousHosts, ['events.humanitix.com'])
-  assert.deepEqual(p.hideEventIds, [])
+  assert.deepEqual(p.hideEventIds.sort(), ['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9'].sort())
   assert.deepEqual(
     p.heldEventIds.sort(),
-    ['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14', 'm15', 'm16', 'm17', 'm18', 'm19'].sort(),
+    ['m10', 'm11', 'm12', 'm13', 'm14', 'm15', 'm16', 'm17', 'm18', 'm19'].sort(),
   )
-  assert.equal(p.heldByHost['events.humanitix.com'], 20)
+  assert.equal(p.heldByHost['events.humanitix.com'], 10)
   assert.equal(p.verifiedDead, 10)
+  for (const u of p.upserts) {
+    if (p.heldEventIds.includes(u.eventId)) assert.equal(u.misses, 0)
+    if (p.hideEventIds.includes(u.eventId)) assert.equal(u.misses, 2)
+  }
   // An all-unknown host still shows in the breakdown with zero judged.
   const unknownOnly = planVerified(
     [check({ eventId: 'u0', url: 'https://www.ticketmaster.com.au/event/x' })],
     { 'https://www.ticketmaster.com.au/event/x': { verdict: 'unknown', verified: false } },
   )
-  assert.deepEqual(unknownOnly.byHost['www.ticketmaster.com.au'], { judged: 0, dead: 0, verifiedDead: 0 })
+  assert.deepEqual(unknownOnly.byHost['www.ticketmaster.com.au'], { judged: 0, dead: 0, verifiedDead: 0, capped: 0 })
 })
 
 test('fingerprintBody: the marker, its byte offset and both hashes describe the body', () => {
@@ -483,12 +528,12 @@ test('fetchVerdict: the fingerprint sink fires for marker-host 404s and never ch
 test('on a suspicious host, an unknown verdict also unwinds a banked miss — but a retired event is untouched', () => {
   const checks: LinkCheckInput[] = []
   const verdicts: Record<string, LinkCheckResult> = {}
-  // 20 events on one host read dead (the host trips); one more event on the
-  // same host reads unknown this pass while carrying a banked miss.
+  // 20 events on one host read unverified-dead (the host trips); one more
+  // event on the same host reads unknown this pass while carrying a miss.
   for (let i = 0; i < 20; i++) {
     const c = check({ eventId: `d${i}`, url: `https://events.humanitix.com/dead-${i}` })
     checks.push(c)
-    verdicts[c.url] = { verdict: 'dead', verified: true }
+    verdicts[c.url] = { verdict: 'dead', verified: false }
   }
   const carrier = check({ eventId: 'u0', url: 'https://events.humanitix.com/blocked', misses: 1 })
   checks.push(carrier)
