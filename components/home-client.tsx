@@ -529,6 +529,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           <HeroCard
             priority
             image={cityHeroSrc(city)}
+            accent={{ src: '/mascot/hero-accent.webp', width: 699, height: 965 }}
             title={<><span className="block">What’s on in</span><span className="vp-gradient-line block text-brand-gradient">{cityResolved ? `${boardDisplayName(city || DEFAULT_CITY)}.` : '…'}</span></>}
             lede={<p>{COPY.homeHero}</p>}
           >

@@ -101,6 +101,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
         <EmptyState
           className="mt-[var(--vp-card-gap)]"
           size="page"
+          mascot={false}
           title={deviceSaves > 0 ? 'You’re saving on this device' : 'Save events. Keep them everywhere.'}
           body={deviceSaves > 0
             ? `${deviceSaves === 1 ? 'One save lives' : `${deviceSaves} saves live`} in this browser for now. Join free and they’ll move into your account — on every device, with a reminder the day before.`
@@ -141,6 +142,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
           <EmptyState
             className="mt-[var(--vp-card-gap)]"
             size="page"
+            mascot={false}
             title={saved.length && visible.length === 0 ? 'Nothing in this set.' : 'Nothing saved. Yet.'}
             body={saved.length && visible.length === 0 ? 'None of your saved events fall in this window. Try All saved, or come back when the weekend lands.' : signedIn ? 'See something you love? Tap the bookmark and we’ll keep it here for you.' : 'Your saved events live on your account. Sign in and we’ll keep them safe.'}
             action={signedIn ? <Button type="button" onClick={onBrowse}>Find something good.</Button> : { href: '/login?next=/saved', label: COPY.signIn }}

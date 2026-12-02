@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Image from 'next/image'
 import Link from 'next/link'
 import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
@@ -83,6 +84,7 @@ export default async function SearchPage({ searchParams }: Props) {
         )}
         {(q || hasPicks) && events.length === 0 && (
           <Surface tone="dashed" pad="lg" className="mt-6">
+            <Image src="/mascot/search-spot.webp" width={975} height={1452} alt="" sizes="64px" className="mx-auto -mt-9 mb-2 h-24 w-auto" />
             <p className="font-display text-h3">Nothing matched those words.</p>
             <p className="mt-1 text-sm text-muted-foreground">Try a suburb, a kind of night, or a shorter phrase.</p>
             <div className="mt-4 flex flex-wrap gap-2">
