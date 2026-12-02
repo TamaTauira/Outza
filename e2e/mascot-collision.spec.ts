@@ -26,7 +26,7 @@ test('a missing page still shows the mascot illustration', async ({ browser }) =
   const page = await context.newPage()
   const res = await page.goto(ORIGIN + '/this-page-is-not-on', { waitUntil: 'domcontentloaded', timeout: 30_000 })
   expect(res?.status()).toBe(404)
-  await expect(page.getByRole('button', { name: /VibePeep the robot, looking around and waving/i })).toBeVisible()
+  await expect(page.getByRole('img', { name: /waving at a desert crossroads/i })).toBeVisible()
   await expect(page.locator('.vp-roam')).toHaveCount(0)
   await context.close()
 })
