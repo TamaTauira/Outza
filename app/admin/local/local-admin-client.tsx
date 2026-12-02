@@ -3,6 +3,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { LOCAL_FLAG_LABEL, LOCAL_SOURCES, localCategoryLabel, fmtTime } from '@/lib/local-shared'
+import { Button } from '@/components/ui/button'
+import { Surface } from '@/components/ui/surface'
+import {
+  AdminBadge,
+  AdminEmpty,
+  AdminHeader,
+  AdminSection,
+  AdminTableShell,
+  adminRow,
+  adminTd,
+  adminTh,
+} from '@/components/admin/admin-ui'
 
 type L = { id: string; title: string; category: string; description: string; address: string; suburb: string; postcode: string; city: string; startDate: string; startTime: string; endTime: string; schedule: string; organiserName: string; contactEmail: string; websiteUrl: string | null; flags: string[]; reviewNote: string | null; addressVerified: boolean; reportCount: number; userId: string | null; createdAt: string }
 
@@ -14,42 +26,45 @@ export function LocalAdminClient() {
     const res = await fetch('/api/admin/local', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, action }) })
     if (res.ok) { toast.success('Updated'); load() } else toast.error('Failed')
   }
-  const btn = 'h-8 px-3 rounded-md text-xs font-semibold'
   const Card = ({ l, pending }: { l: L; pending: boolean }) => (
-    <div className="rounded-xl bg-card shadow-sm p-4 space-y-2">
+    <Surface pad="sm" className="space-y-2">
       <p className="font-semibold">{l.title} <span className="font-normal text-muted-foreground text-sm">· {localCategoryLabel(l.category)} · {l.city}</span></p>
       <p className="text-sm text-muted-foreground">{l.address}, {l.suburb} {l.postcode} {l.addressVerified ? '✓ address checked' : '⚠ address not checked'} · {l.schedule} from {l.startDate} · {fmtTime(l.startTime)}–{fmtTime(l.endTime)}</p>
       <p className="text-sm whitespace-pre-wrap">{l.description}</p>
       <p className="text-xs text-muted-foreground">{l.organiserName} · {l.contactEmail} · {l.userId ? 'account' : 'no account'}{l.websiteUrl ? ` · ${l.websiteUrl}` : ''}{l.reportCount ? ` · ${l.reportCount} reports` : ''}</p>
-      {l.flags.length > 0 && <div className="flex flex-wrap gap-1">{l.flags.map((f) => <span key={f} className="rounded-full bg-amber-100 text-amber-900 px-2 py-0.5 text-xs">{LOCAL_FLAG_LABEL[f] ?? f}</span>)}</div>}
+      {l.flags.length > 0 && <div className="flex flex-wrap gap-1">{l.flags.map((f) => <AdminBadge key={f} tone="warn">{LOCAL_FLAG_LABEL[f] ?? f}</AdminBadge>)}</div>}
       {l.reviewNote && <p className="text-xs text-muted-foreground">{l.reviewNote}</p>}
-      <div className="flex gap-2">
-        {pending && <button className={`${btn} bg-primary text-primary-foreground`} onClick={() => act(l.id, 'APPROVE')}>Approve</button>}
-        {pending && <button className={`${btn} border border-border`} onClick={() => act(l.id, 'REJECT')}>Reject</button>}
-        {!pending && <button className={`${btn} border border-border`} onClick={() => act(l.id, 'REMOVE')}>Take down</button>}
+      <div className="flex gap-2 pt-1">
+        {pending && <Button type="button" size="sm" onClick={() => act(l.id, 'APPROVE')}>Approve</Button>}
+        {pending && <Button type="button" size="sm" variant="outline" onClick={() => act(l.id, 'REJECT')}>Reject</Button>}
+        {!pending && <Button type="button" size="sm" variant="outline" onClick={() => act(l.id, 'REMOVE')}>Take down</Button>}
       </div>
-    </div>
+    </Surface>
   )
   return (
-    <main className="vp-page-top max-w-5xl mx-auto px-4 pb-10 sm:px-6 space-y-10">
-      <header>
-        <h1 className="font-display text-3xl font-bold">VibePeep Local moderation</h1>
-        <p className="text-muted-foreground mt-1">Community submissions flagged by duplicate, address, spam or content checks, plus visitor reports.</p>
-      </header>
-      <section>
-        <h2 className="font-display text-xl font-bold mb-3">Waiting for review ({data?.pending.length ?? '…'})</h2>
-        {data && !data.pending.length && <p className="text-sm text-muted-foreground">Nothing waiting.</p>}
-        <div className="space-y-3">{data?.pending.map((l) => <Card key={l.id} l={l} pending />)}</div>
-      </section>
-      <section>
-        <h2 className="font-display text-xl font-bold mb-3">Recently live</h2>
-        <div className="space-y-3">{data?.recent.map((l) => <Card key={l.id} l={l} pending={false} />)}</div>
-      </section>
-      <section>
-        <h2 className="font-display text-xl font-bold mb-3">Inventory sources</h2>
-        <p className="text-sm text-muted-foreground mb-3">None of these is imported. Each needs a partnership, licence or approved reuse first; never bulk-copy listings or photos.</p>
-        <div className="rounded-xl bg-card shadow-sm divide-y divide-border">{LOCAL_SOURCES.map((s) => <div key={s.name} className="p-3 text-sm grid sm:grid-cols-3 gap-2"><span className="font-semibold">{s.name}</span><span className="text-muted-foreground">{s.bestFor}</span><span>{s.status}</span></div>)}</div>
-      </section>
+    <main className="vp-page-top pb-10">
+      <AdminHeader title="Local" lede="Community submissions flagged by duplicate, address, spam or content checks, plus visitor reports." />
+      <AdminSection title={`Waiting for review (${data?.pending.length ?? '…'})`}>
+        {data && !data.pending.length && <AdminEmpty>Nothing waiting.</AdminEmpty>}
+        <div className="grid items-start gap-3 xl:grid-cols-2">{data?.pending.map((l) => <Card key={l.id} l={l} pending />)}</div>
+      </AdminSection>
+      <AdminSection title="Recently live">
+        <div className="grid items-start gap-3 xl:grid-cols-2">{data?.recent.map((l) => <Card key={l.id} l={l} pending={false} />)}</div>
+      </AdminSection>
+      <AdminSection title="Inventory sources" lede="None of these is imported. Each needs a partnership, licence or approved reuse first; never bulk-copy listings or photos.">
+        <AdminTableShell>
+          <thead><tr><th className={adminTh}>Source</th><th className={adminTh}>Best for</th><th className={adminTh}>Status</th></tr></thead>
+          <tbody>
+            {LOCAL_SOURCES.map((s) => (
+              <tr key={s.name} className={adminRow}>
+                <td className={`${adminTd} font-semibold`}>{s.name}</td>
+                <td className={`${adminTd} text-muted-foreground`}>{s.bestFor}</td>
+                <td className={adminTd}>{s.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </AdminTableShell>
+      </AdminSection>
     </main>
   )
 }

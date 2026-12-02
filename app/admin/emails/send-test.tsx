@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { Button } from '@/components/ui/button'
 
 export function SendTest({ id, inbox }: { id: string; inbox: string | null }) {
   const [to, setTo] = useState(inbox ?? '')
@@ -28,10 +29,10 @@ export function SendTest({ id, inbox }: { id: string; inbox: string | null }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <label className="text-sm" htmlFor="test-inbox">Send test to</label>
-      <input id="test-inbox" value={to} onChange={(e) => setTo(e.target.value)} autoComplete="off" className="h-9 rounded-full border border-border bg-background px-3 text-sm" placeholder="Test inbox only" />
-      <button type="button" onClick={send} disabled={busy || !inbox} className="h-9 rounded-full bg-foreground px-4 text-sm font-semibold text-background disabled:opacity-50">
+      <input id="test-inbox" value={to} onChange={(e) => setTo(e.target.value)} autoComplete="off" className="h-11 rounded-xl border border-border bg-background px-3 text-sm" placeholder="Test inbox only" />
+      <Button type="button" size="sm" onClick={send} disabled={busy || !inbox}>
         {busy ? 'Sending…' : 'Send test'}
-      </button>
+      </Button>
       {msg && <p className="text-sm text-muted-foreground">{msg}</p>}
     </div>
   )

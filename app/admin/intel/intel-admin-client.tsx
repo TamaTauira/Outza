@@ -4,6 +4,18 @@ import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Play } from 'lucide-react'
 import { INTEL_SOURCES, type SourceKey } from '@/lib/intel/sources'
+import { Button } from '@/components/ui/button'
+import { Surface } from '@/components/ui/surface'
+import {
+  AdminHeader,
+  AdminSection,
+  AdminTableShell,
+  adminRow,
+  adminTd,
+  adminTdNum,
+  adminTh,
+  adminThNum,
+} from '@/components/admin/admin-ui'
 
 type Src = { key: SourceKey; status: string; lastCheckedAt: string | null; lastSuccessAt: string | null; latestPeriod: string | null; obsCount: number; lastError: string | null; failCount: number }
 type Job = { id: string; source: string; trigger: string; status: string; startedAt: string; rows: number; message: string | null }
@@ -29,38 +41,36 @@ export function IntelAdminClient() {
   const byKey = new Map(sources.map((s) => [s.key, s]))
 
   return (
-    <main className="vp-page-top max-w-6xl mx-auto px-4 pb-10 sm:px-6 space-y-6">
-      <header>
-        <h1 className="font-display text-3xl font-bold">VibePeep Intelligence data sources</h1>
-        <p className="text-muted-foreground mt-1">Official public data only. Each source runs on its own schedule (checked hourly). A failed import keeps the last good data.</p>
-      </header>
-      <section className="rounded-xl bg-card shadow-sm p-5 overflow-x-auto">
-        <table className="w-full text-sm min-w-[760px]">
-          <thead><tr className="text-xs text-muted-foreground text-left"><th className="py-2 pr-3 font-medium">Source</th><th className="py-2 px-3 font-medium">Status</th><th className="py-2 px-3 font-medium">Last success</th><th className="py-2 px-3 font-medium">Latest data</th><th className="py-2 px-3 font-medium text-right">Rows</th><th className="py-2 pl-3" /></tr></thead>
+    <main className="vp-page-top pb-10">
+      <AdminHeader title="Intelligence" lede="Official public data only. Each source runs on its own schedule (checked hourly). A failed import keeps the last good data." />
+      <AdminSection title="Sources">
+        <AdminTableShell>
+          <thead><tr><th className={adminTh}>Source</th><th className={adminTh}>Status</th><th className={adminTh}>Last success</th><th className={adminTh}>Latest data</th><th className={adminThNum}>Rows</th><th className={adminTh} /></tr></thead>
           <tbody>
             {(Object.keys(INTEL_SOURCES) as SourceKey[]).map((k) => {
               const s = byKey.get(k), d = INTEL_SOURCES[k]
               return (
-                <tr key={k} className="border-t border-border align-top">
-                  <td className="py-3 pr-3"><b>{d.name}</b><span className="block text-xs text-muted-foreground">{d.scheduleLabel}</span></td>
-                  <td className="py-3 px-3">{s?.status ?? 'never_run'}{s?.lastError && <span className="block text-xs text-muted-foreground max-w-xs">{s.lastError}</span>}</td>
-                  <td className="py-3 px-3">{when(s?.lastSuccessAt ?? null)}</td>
-                  <td className="py-3 px-3">{s?.latestPeriod ?? '—'}</td>
-                  <td className="py-3 px-3 text-right tabular-nums">{(s?.obsCount ?? 0).toLocaleString('en-AU')}</td>
-                  <td className="py-3 pl-3 text-right"><button onClick={() => run(k)} disabled={!!busy} className="h-9 px-3 rounded-md border border-border text-sm font-medium inline-flex items-center gap-1.5 hover:bg-muted disabled:opacity-50">{busy === k ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}Run Now</button></td>
+                <tr key={k} className={adminRow}>
+                  <td className={adminTd}><b>{d.name}</b><span className="block text-xs text-muted-foreground">{d.scheduleLabel}</span></td>
+                  <td className={adminTd}>{s?.status ?? 'never_run'}{s?.lastError && <span className="block text-xs text-muted-foreground max-w-xs">{s.lastError}</span>}</td>
+                  <td className={adminTd}>{when(s?.lastSuccessAt ?? null)}</td>
+                  <td className={adminTd}>{s?.latestPeriod ?? '—'}</td>
+                  <td className={adminTdNum}>{(s?.obsCount ?? 0).toLocaleString('en-AU')}</td>
+                  <td className={`${adminTd} text-right`}><Button type="button" size="sm" variant="outline" onClick={() => run(k)} disabled={!!busy}>{busy === k ? <Loader2 className="animate-spin" /> : <Play />}Run Now</Button></td>
                 </tr>
               )
             })}
           </tbody>
-        </table>
-      </section>
-      <section className="rounded-xl bg-card shadow-sm p-5">
-        <h2 className="font-display text-lg font-bold">Recent import jobs</h2>
-        <ul className="mt-3 divide-y divide-border text-sm">
-          {jobs.map((j) => <li key={j.id} className="py-2"><b>{INTEL_SOURCES[j.source as SourceKey]?.name ?? j.source}</b> <span className="text-muted-foreground">· {when(j.startedAt)} · {j.trigger} · {j.status}</span>{j.message && <span className="block text-xs text-muted-foreground">{j.message}</span>}</li>)}
-          {!jobs.length && <li className="py-2 text-muted-foreground">No imports yet.</li>}
-        </ul>
-      </section>
+        </AdminTableShell>
+      </AdminSection>
+      <AdminSection title="Recent import jobs">
+        <Surface pad="sm">
+          <ul className="divide-y divide-border">
+            {jobs.map((j) => <li key={j.id} className="py-2 text-sm first:pt-0 last:pb-0"><b>{INTEL_SOURCES[j.source as SourceKey]?.name ?? j.source}</b> <span className="text-muted-foreground">· {when(j.startedAt)} · {j.trigger} · {j.status}</span>{j.message && <span className="block text-xs text-muted-foreground">{j.message}</span>}</li>)}
+            {!jobs.length && <li className="py-2 text-sm text-muted-foreground">No imports yet.</li>}
+          </ul>
+        </Surface>
+      </AdminSection>
     </main>
   )
 }

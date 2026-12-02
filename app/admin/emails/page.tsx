@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { catalogueSpecs, renderTemplate, type TemplateId } from '@/lib/email-catalogue'
 import { configuredTestInbox } from '@/lib/email-test-inbox'
 import { SendTest } from './send-test'
+import { AdminEmpty, AdminHeader, AdminSection, AdminTableShell, adminRow, adminTd, adminTh } from '@/components/admin/admin-ui'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Emails', robots: { index: false, follow: false }, openGraph: { title: 'Emails · VibePeep' } }
@@ -37,12 +38,9 @@ export default async function AdminEmailsPage({ searchParams }: { searchParams: 
   }
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="font-display text-3xl font-bold">Emails</h1>
-      <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-        Every customer template, with the shared header. Test sends go only to the configured test inbox. From stays the shared Resend sender until a domain is verified.
-      </p>
-      <div className="mt-6 grid gap-6 lg:grid-cols-[16rem_1fr]">
+    <main className="vp-page-top pb-10">
+      <AdminHeader title="Emails" lede="Every customer template, with the shared header. Test sends go only to the configured test inbox. From stays the shared Resend sender until a domain is verified." />
+      <div className="mt-8 grid gap-8 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <nav aria-label="Email templates" className="flex flex-col gap-1">
           {specs.map((row) => (
             <Link key={row.id} href={`/admin/emails?id=${row.id}&width=${width}`} className={`rounded-lg px-3 py-2 text-sm ${row.id === selected.id ? 'bg-foreground text-background' : 'hover:bg-muted'}`}>
@@ -63,28 +61,32 @@ export default async function AdminEmailsPage({ searchParams }: { searchParams: 
           </div>
           <iframe title={`${selected.name} preview`} src={`/api/admin/emails/preview?id=${selected.id}`} className="mt-4 rounded-2xl border border-border bg-white" style={{ width, maxWidth: '100%', height: 720 }} />
           <h3 className="mt-6 text-sm font-semibold">Plain text</h3>
-          <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded-xl bg-muted p-4 text-xs">{mail.text}</pre>
+          <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded-card border border-border bg-muted p-card text-xs">{mail.text}</pre>
           <div className="mt-4">
             <SendTest id={selected.id} inbox={inbox} />
             {!inbox && <p className="mt-2 text-sm text-muted-foreground">Set EMAIL_TEST_INBOX before a test can leave this page.</p>}
           </div>
         </section>
       </div>
-      <section className="mt-10">
-        <h2 className="font-display text-xl font-bold">Contact messages</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Stored and sorted here. The copy still goes to the owner inbox. Nothing is auto-replied.</p>
-        {messages.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No stored messages yet.</p> : (
-          <ul className="mt-3 divide-y divide-border">
-            {messages.map((row) => (
-              <li key={row.id} className="py-3 text-sm">
-                <span className="font-semibold">{row.topic}</span>
-                <span className="text-muted-foreground"> · {row.category || 'unsorted'} · {row.urgency || '—'} · {row.status}</span>
-                <span className="block text-muted-foreground">{row.email} · {when(row.createdAt)}</span>
-              </li>
-            ))}
-          </ul>
+      <AdminSection title="Contact messages" lede="Stored and sorted here. The copy still goes to the owner inbox. Nothing is auto-replied.">
+        {messages.length === 0 ? <AdminEmpty>No stored messages yet.</AdminEmpty> : (
+          <AdminTableShell>
+            <thead><tr><th className={adminTh}>Topic</th><th className={adminTh}>Category</th><th className={adminTh}>Urgency</th><th className={adminTh}>Status</th><th className={adminTh}>From</th><th className={adminTh}>When</th></tr></thead>
+            <tbody>
+              {messages.map((row) => (
+                <tr key={row.id} className={adminRow}>
+                  <td className={`${adminTd} font-semibold`}>{row.topic}</td>
+                  <td className={adminTd}>{row.category || 'unsorted'}</td>
+                  <td className={adminTd}>{row.urgency || '—'}</td>
+                  <td className={adminTd}>{row.status}</td>
+                  <td className={adminTd}>{row.email}</td>
+                  <td className={`${adminTd} whitespace-nowrap`}>{when(row.createdAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </AdminTableShell>
         )}
-      </section>
+      </AdminSection>
     </main>
   )
 }

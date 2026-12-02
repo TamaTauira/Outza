@@ -3,6 +3,9 @@ import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
 import { getSeoReport } from '@/lib/seo-report'
 import { MIN_INDEX, eventPath } from '@/lib/seo'
+import { Surface } from '@/components/ui/surface'
+import { PageHeading } from '@/components/page-heading'
+import { AdminHeader, AdminTableShell, adminRow, adminTd, adminTdNum, adminTh, adminThNum } from '@/components/admin/admin-ui'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'SEO and organic discovery', robots: { index: false }, openGraph: { title: 'SEO and organic discovery · VibePeep' } }
@@ -13,11 +16,11 @@ const SOURCE_LABEL: Record<string, string> = { SEARCH: 'Search engines (organic)
 
 function Card({ title, children, sub }: { title: string; sub?: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-xl bg-card shadow-sm p-5">
-      <h2 className="font-display text-lg font-bold">{title}</h2>
+    <Surface className="h-full">
+      <PageHeading as="h2" variant="section">{title}</PageHeading>
       {sub && <p className="text-xs text-muted-foreground mt-0.5 mb-3">{sub}</p>}
       <div className={sub ? '' : 'mt-3'}>{children}</div>
-    </section>
+    </Surface>
   )
 }
 
@@ -39,11 +42,8 @@ export default async function AdminSeoPage() {
   const totalVisits = r.referrals.reduce((s, x) => s + x.visits, 0)
 
   return (
-    <main className="vp-page-top max-w-6xl mx-auto px-4 pb-10 sm:px-6 space-y-6">
-      <header>
-        <h1 className="font-display text-3xl font-bold">SEO & organic discovery</h1>
-        <p className="text-muted-foreground mt-1">Built only from VibePeep’s own data. Nothing here is estimated. Generated {fmt(r.generatedAt)} · listings last refreshed {fmt(r.lastRefresh)}.</p>
-      </header>
+    <main className="vp-page-top pb-10 space-y-6">
+      <AdminHeader title="SEO" lede={<>Built only from VibePeep’s own data. Nothing here is estimated. Generated {fmt(r.generatedAt)} · listings last refreshed {fmt(r.lastRefresh)}.</>} />
 
       <Card title="Search Console & Bing Webmaster" sub="Impressions, clicks, average position and top queries come from the search engines themselves.">
         <ul className="text-sm space-y-1.5">
@@ -57,9 +57,9 @@ export default async function AdminSeoPage() {
         <Card title="Sitemap" sub="URLs currently listed in /sitemap.xml">
           <table className="w-full text-sm"><tbody>
             {[['Core pages', r.sitemap.static], ['City & topic guides', r.sitemap.guides], ['Suburb pages', r.sitemap.suburbs], ['Local combinations', r.sitemap.combos], ['Seasonal pages', r.sitemap.seasons], ['Editorial hubs', r.sitemap.editorial], ['Upcoming events', r.sitemap.events], ['VibePeep Local listings', r.sitemap.local]].map(([k, v]) => (
-              <tr key={k as string} className="border-b border-border/40"><td className="py-1.5">{k}</td><td className="py-1.5 text-right font-mono">{v}</td></tr>
+              <tr key={k as string} className={adminRow}><td className={adminTd}>{k}</td><td className={`${adminTdNum} font-mono`}>{v}</td></tr>
             ))}
-            <tr><td className="py-1.5 font-semibold">Total</td><td className="py-1.5 text-right font-mono font-semibold">{sitemapTotal}</td></tr>
+            <tr className={adminRow}><td className={`${adminTd} font-semibold`}>Total</td><td className={`${adminTdNum} font-mono font-semibold`}>{sitemapTotal}</td></tr>
           </tbody></table>
           <a href="/sitemap.xml" target="_blank" className="text-xs text-primary mt-2 inline-block">Open sitemap.xml</a>
         </Card>
@@ -78,7 +78,7 @@ export default async function AdminSeoPage() {
           {totalVisits === 0 ? <p className="text-sm text-muted-foreground">No visits recorded yet.</p> : (
             <table className="w-full text-sm"><tbody>
               {r.referrals.map((x) => (
-                <tr key={x.source} className="border-b border-border/40"><td className="py-1.5">{SOURCE_LABEL[x.source] ?? x.source}</td><td className="py-1.5 text-right font-mono">{x.visits}</td><td className="py-1.5 text-right text-muted-foreground w-16">{pct(x.visits, totalVisits)}</td></tr>
+                <tr key={x.source} className={adminRow}><td className={adminTd}>{SOURCE_LABEL[x.source] ?? x.source}</td><td className={`${adminTdNum} font-mono`}>{x.visits}</td><td className={`${adminTdNum} text-muted-foreground w-16`}>{pct(x.visits, totalVisits)}</td></tr>
               ))}
             </tbody></table>
           )}
@@ -116,22 +116,20 @@ export default async function AdminSeoPage() {
               <li className="flex justify-between"><span>Engaged search rate</span><span className="font-mono">{pct(r.landing.bySource.find((s) => s.source === 'SEARCH')?.detailViews ?? 0, r.landing.bySource.find((s) => s.source === 'SEARCH')?.views ?? 0)}</span></li>
             </ul>
             {r.landing.bySource.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead><tr className="text-left text-xs text-muted-foreground"><th className="py-1 pr-3">Source</th><th className="py-1 text-right">Views</th><th className="py-1 text-right">Event opens</th><th className="py-1 text-right">Saves</th><th className="py-1 text-right">Leads</th></tr></thead>
-                  <tbody>
-                    {r.landing.bySource.map((row) => (
-                      <tr key={row.source} className="border-t border-border/40">
-                        <td className="py-1.5 pr-3">{SOURCE_LABEL[row.source] ?? row.source}</td>
-                        <td className="py-1.5 text-right font-mono">{row.views}</td>
-                        <td className="py-1.5 text-right font-mono">{row.detailViews}</td>
-                        <td className="py-1.5 text-right font-mono">{row.saves}</td>
-                        <td className="py-1.5 text-right font-mono">{row.leads}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <AdminTableShell>
+                <thead><tr><th className={adminTh}>Source</th><th className={adminThNum}>Views</th><th className={adminThNum}>Event opens</th><th className={adminThNum}>Saves</th><th className={adminThNum}>Leads</th></tr></thead>
+                <tbody>
+                  {r.landing.bySource.map((row) => (
+                    <tr key={row.source} className={adminRow}>
+                      <td className={adminTd}>{SOURCE_LABEL[row.source] ?? row.source}</td>
+                      <td className={`${adminTdNum} font-mono`}>{row.views}</td>
+                      <td className={`${adminTdNum} font-mono`}>{row.detailViews}</td>
+                      <td className={`${adminTdNum} font-mono`}>{row.saves}</td>
+                      <td className={`${adminTdNum} font-mono`}>{row.leads}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </AdminTableShell>
             )}
             {r.landing.topSearch.length > 0 && (
               <div>
@@ -161,25 +159,23 @@ export default async function AdminSeoPage() {
       </Card>
 
       <Card title="Guide pages by city" sub={`Live listing counts. Green = indexed and in the sitemap (${MIN_INDEX}+); grey = noindex until there’s enough to show.`}>
-        <div className="overflow-x-auto">
-          <table className="text-xs w-full">
-            <thead><tr><th className="text-left py-1.5 pr-3">Guide</th>{cities.map((c) => <th key={c} className="px-2 py-1.5 text-right whitespace-nowrap">{c}</th>)}</tr></thead>
-            <tbody>
-              {topics.map(([key, label]) => (
-                <tr key={key} className="border-t border-border/40">
-                  <td className="py-1.5 pr-3 whitespace-nowrap">{label}</td>
-                  {cities.map((c) => {
-                    const p = r.pages.find((x) => x.city === c && x.topic === key)!
-                    return <td key={c} className="px-2 py-1.5 text-right"><Link href={p.path} target="_blank" className={`font-mono hover:underline ${p.indexed ? 'text-emerald-500 font-semibold' : 'text-muted-foreground'}`}>{p.total}</Link></td>
-                  })}
-                </tr>
-              ))}
-              <tr className="border-t border-border/40"><td className="py-1.5 pr-3">Suburb pages</td>{r.suburbs.map((s) => <td key={s.city} className="px-2 py-1.5 text-right font-mono">{s.count}</td>)}</tr>
-              <tr className="border-t border-border/40"><td className="py-1.5 pr-3">Indexable combinations</td>{r.combos.map((s) => <td key={s.city} className="px-2 py-1.5 text-right font-mono">{s.indexable}</td>)}</tr>
-              <tr className="border-t border-border/40"><td className="py-1.5 pr-3">Seasonal pages</td>{r.seasons.map((s) => <td key={s.city} className="px-2 py-1.5 text-right font-mono">{s.indexable}</td>)}</tr>
-            </tbody>
-          </table>
-        </div>
+        <AdminTableShell>
+          <thead><tr><th className={adminTh}>Guide</th>{cities.map((c) => <th key={c} className={`${adminThNum} whitespace-nowrap`}>{c}</th>)}</tr></thead>
+          <tbody>
+            {topics.map(([key, label]) => (
+              <tr key={key} className={adminRow}>
+                <td className={`${adminTd} whitespace-nowrap`}>{label}</td>
+                {cities.map((c) => {
+                  const p = r.pages.find((x) => x.city === c && x.topic === key)!
+                  return <td key={c} className={adminTdNum}><Link href={p.path} target="_blank" className={`font-mono hover:underline ${p.indexed ? 'text-emerald-500 font-semibold' : 'text-muted-foreground'}`}>{p.total}</Link></td>
+                })}
+              </tr>
+            ))}
+            <tr className={adminRow}><td className={adminTd}>Suburb pages</td>{r.suburbs.map((s) => <td key={s.city} className={`${adminTdNum} font-mono`}>{s.count}</td>)}</tr>
+            <tr className={adminRow}><td className={adminTd}>Indexable combinations</td>{r.combos.map((s) => <td key={s.city} className={`${adminTdNum} font-mono`}>{s.indexable}</td>)}</tr>
+            <tr className={adminRow}><td className={adminTd}>Seasonal pages</td>{r.seasons.map((s) => <td key={s.city} className={`${adminTdNum} font-mono`}>{s.indexable}</td>)}</tr>
+          </tbody>
+        </AdminTableShell>
       </Card>
     </main>
   )

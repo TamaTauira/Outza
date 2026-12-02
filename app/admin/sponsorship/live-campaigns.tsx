@@ -5,6 +5,8 @@ import { toast } from 'sonner'
 import { endCampaignConfirmParts } from '@/lib/promotion-end'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { formatAud } from '@/lib/tiers'
+import { Button } from '@/components/ui/button'
+import { AdminSection } from '@/components/admin/admin-ui'
 
 type Row = {
   id: string
@@ -54,18 +56,16 @@ export function LiveCampaigns() {
   const endParts = endRow ? endCampaignConfirmParts(`${endRow.product} on ${endRow.title}`, endRow.paymentMode === 'test') : null
 
   return (
-    <section className="mt-8">
-      <h2 className="font-semibold">Live campaigns</h2>
-      <p className="mt-1 text-sm text-muted-foreground">End takes a Spotlight, Boost or Headliner off the board. Test mode does not refund a card, because no card was charged. A paid campaign is not refunded from this button.</p>
-      {rows === null ? <p className="mt-3 text-sm text-muted-foreground">Loading campaigns…</p> : !rows.length ? <p className="mt-3 text-sm text-muted-foreground">No live campaigns.</p> : (
-        <ul className="mt-3 divide-y divide-border rounded-xl border border-border bg-card">
+    <AdminSection title="Live campaigns" lede="End takes a Spotlight, Boost or Headliner off the board. Test mode does not refund a card, because no card was charged. A paid campaign is not refunded from this button.">
+      {rows === null ? <p className="text-sm text-muted-foreground">Loading campaigns…</p> : !rows.length ? <p className="text-sm text-muted-foreground">No live campaigns.</p> : (
+        <ul className="divide-y divide-border rounded-card border border-border bg-card shadow-vp-sm">
           {rows.map((row) => (
             <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
               <span className="min-w-0">
                 <span className="block font-medium">{row.title}</span>
                 <span className="text-xs text-muted-foreground">{row.product}{row.days ? ` · ${row.days}d` : ''} · {row.paymentMode === 'test' ? 'test' : 'card'} · {formatAud(row.amountCents)}</span>
               </span>
-              <button type="button" onClick={() => setEndRow(row)} disabled={busy === row.eventId} className="h-11 rounded-md border border-border px-3 text-sm font-semibold disabled:opacity-60">End campaign</button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setEndRow(row)} disabled={busy === row.eventId}>End campaign</Button>
             </li>
           ))}
         </ul>
@@ -82,6 +82,6 @@ export function LiveCampaigns() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </section>
+    </AdminSection>
   )
 }

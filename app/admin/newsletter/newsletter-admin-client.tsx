@@ -2,6 +2,10 @@
 
 import { useEffect, useState } from 'react'
 import { CITY_NAMES } from '@/lib/cities'
+import { Button } from '@/components/ui/button'
+import { Surface } from '@/components/ui/surface'
+import { PageHeading } from '@/components/page-heading'
+import { AdminHeader, AdminSection, AdminStat, AdminTableShell, adminInputClass, adminRow, adminTd, adminTh } from '@/components/admin/admin-ui'
 
 type Built = {
   html: string; text: string; subject: string; preview: string; chosen: string; cta: string; sponsoredPos: string
@@ -64,12 +68,12 @@ function DigestMailPanel() {
   }
 
   return (
-    <section className="rounded-2xl bg-card shadow-sm p-5 space-y-3">
+    <Surface className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-xl font-bold">Event digests</h2>
-        <button type="button" onClick={sendTest} disabled={busy} className="rounded-full bg-brand-pink text-white px-5 py-2 text-sm font-semibold disabled:opacity-50">
+        <PageHeading as="h2" variant="section">Event digests</PageHeading>
+        <Button type="button" onClick={sendTest} disabled={busy}>
           {busy ? 'Sending…' : 'Send test digest'}
-        </button>
+        </Button>
       </div>
       <p className="text-sm text-muted-foreground">Sends a My VibePeep note and an edition email to you, using your own name, city, follows, saves, views and VibePeep Together plans. Neither one moves the schedule.</p>
       <p className="text-sm"><a className="underline font-semibold" href="/admin/digest/preview" target="_blank" rel="noreferrer">Open HTML preview</a></p>
@@ -89,7 +93,7 @@ function DigestMailPanel() {
           ))}
         </ul>
       )}
-    </section>
+    </Surface>
   )
 }
 
@@ -97,12 +101,12 @@ function Table({ title, rows }: { title: string; rows: Row[] }) {
   if (!rows?.length) return null
   const cols = Object.keys(rows[0]).filter((k) => k !== 'key')
   return (
-    <div className="rounded-xl bg-card shadow-sm p-4 overflow-x-auto">
+    <div>
       <h3 className="font-semibold mb-2 text-sm">{title}</h3>
-      <table className="w-full text-xs">
-        <thead><tr className="text-muted-foreground text-left"><th className="py-1 pr-3">Key</th>{cols.map((c) => <th key={c} className="py-1 pr-3">{c}</th>)}</tr></thead>
-        <tbody>{rows.map((r) => <tr key={r.key} className="border-t border-border/50"><td className="py-1 pr-3 font-medium">{r.key}</td>{cols.map((c) => <td key={c} className="py-1 pr-3">{r[c]}</td>)}</tr>)}</tbody>
-      </table>
+      <AdminTableShell>
+        <thead><tr><th className={adminTh}>Key</th>{cols.map((c) => <th key={c} className={adminTh}>{c}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.key} className={adminRow}><td className={`${adminTd} font-medium`}>{r.key}</td>{cols.map((c) => <td key={c} className={adminTd}>{r[c]}</td>)}</tr>)}</tbody>
+      </AdminTableShell>
     </div>
   )
 }
@@ -143,17 +147,14 @@ export function NewsletterAdminClient() {
     } finally { setBusy('') }
   }
 
-  const field = 'w-full rounded-lg border border-input bg-background px-3 py-2 text-sm'
+  const field = adminInputClass
   return (
-    <main className="vp-page-top mx-auto max-w-6xl space-y-8 px-4 pb-10">
-      <header>
-        <h1 className="font-display text-3xl font-bold">The Weekender — newsletter</h1>
-        <p className="text-muted-foreground text-sm mt-1">Preview any subscriber’s issue, run QA, send yourself a test, and track performance.</p>
-      </header>
+    <main className="vp-page-top pb-10 space-y-8">
+      <AdminHeader title="Newsletter" lede="Preview any subscriber’s issue, run QA, send yourself a test, and track performance." />
 
       <DigestMailPanel />
 
-      <section className="rounded-2xl bg-card shadow-sm p-5 grid gap-4 md:grid-cols-4 items-end">
+      <Surface className="grid gap-4 md:grid-cols-4 items-end">
         <label className="text-sm md:col-span-2">Subscriber email <span className="text-muted-foreground">(blank = you)</span>
           <input className={field} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="subscriber@example.com" />
         </label>
@@ -170,16 +171,16 @@ export function NewsletterAdminClient() {
           </select>
         </label>
         <div className="md:col-span-4 flex flex-wrap gap-3">
-          <button onClick={() => run('preview')} disabled={!!busy} className="rounded-full bg-foreground text-background px-5 py-2 text-sm font-semibold disabled:opacity-50">{busy === 'preview' ? 'Building…' : 'Preview issue'}</button>
-          <button onClick={() => run('test')} disabled={!!busy} className="rounded-full bg-brand-pink text-white px-5 py-2 text-sm font-semibold disabled:opacity-50">{busy === 'test' ? 'Sending…' : 'Send test to me'}</button>
+          <Button type="button" onClick={() => run('preview')} disabled={!!busy}>{busy === 'preview' ? 'Building…' : 'Preview issue'}</Button>
+          <Button type="button" onClick={() => run('test')} disabled={!!busy}>{busy === 'test' ? 'Sending…' : 'Send test to me'}</Button>
         </div>
         {msg && <p className={`md:col-span-4 text-sm ${msg.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>{msg.text}</p>}
-      </section>
+      </Surface>
 
       {built && (
         <section className="grid gap-6 lg:grid-cols-[1fr_660px]">
           <div className="space-y-4 min-w-0">
-            <div className="rounded-xl bg-card shadow-sm p-4">
+            <Surface pad="sm">
               <h3 className="font-semibold text-sm mb-2">Subject lines <span className="text-muted-foreground font-normal">(copy: {built.copySource}, CTA {built.cta}, sponsored {built.sponsoredPos})</span></h3>
               <ul className="space-y-2 text-sm">{built.subjects.map((s) => (
                 <li key={s.style} className={s.style === built.chosen ? 'font-semibold' : ''}>
@@ -187,15 +188,15 @@ export function NewsletterAdminClient() {
                   <div className="text-xs text-muted-foreground font-normal">{s.preview}</div>
                 </li>))}</ul>
               <p className="text-xs text-muted-foreground mt-3">Headline: {built.headline}</p>
-            </div>
-            <div className="rounded-xl bg-card shadow-sm p-4 text-sm">
+            </Surface>
+            <Surface pad="sm" className="text-sm">
               <h3 className="font-semibold mb-2">QA — <span className={built.qa.pass ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>{built.qa.pass ? 'pass' : 'blocked'}</span></h3>
               {built.qa.errors.map((e) => <p key={e} className="text-red-600 dark:text-red-400">✕ {e}</p>)}
               {built.qa.warnings.map((w) => <p key={w} className="text-amber-700 dark:text-amber-400">! {w}</p>)}
               <details className="mt-2"><summary className="cursor-pointer text-muted-foreground">{built.qa.checks.length} checks passed</summary>
                 {built.qa.checks.map((c) => <p key={c} className="text-xs text-muted-foreground">✓ {c}</p>)}</details>
-            </div>
-            <div className="rounded-xl bg-card shadow-sm p-4 text-sm">
+            </Surface>
+            <Surface pad="sm" className="text-sm">
               <h3 className="font-semibold mb-2">Why these events</h3>
               <ul className="space-y-2">{built.sections.map((s) => (
                 <li key={s.placement + s.eventId}>
@@ -205,31 +206,31 @@ export function NewsletterAdminClient() {
                   {s.whyLine && <div className="text-xs">{s.whyLine}</div>}
                   {s.why.length > 0 && <div className="text-xs text-muted-foreground">{s.why.join(' · ')}</div>}
                 </li>))}</ul>
-            </div>
+            </Surface>
           </div>
           <div className="min-w-0">
             <div className="flex gap-2 mb-2">
-              {(['html', 'text'] as const).map((t) => <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-1 text-xs font-semibold ${tab === t ? 'bg-foreground text-background' : 'bg-muted'}`}>{t === 'html' ? 'HTML' : 'Plain text'}</button>)}
+              {(['html', 'text'] as const).map((t) => <button key={t} type="button" onClick={() => setTab(t)} className={`rounded-full px-4 py-1 text-xs font-semibold ${tab === t ? 'bg-foreground text-background' : 'bg-muted'}`}>{t === 'html' ? 'HTML' : 'Plain text'}</button>)}
             </div>
             {tab === 'html'
               ? <iframe title="Newsletter preview" srcDoc={built.html} sandbox="allow-popups allow-popups-to-escape-sandbox" className="w-full max-w-[640px] h-[1400px] rounded-xl bg-white shadow" />
-              : <pre className="whitespace-pre-wrap text-xs rounded-xl bg-card shadow-sm p-4 max-h-[1400px] overflow-auto">{built.text}</pre>}
+              : <pre className="whitespace-pre-wrap text-xs rounded-card border border-border bg-card shadow-vp-sm p-card max-h-[1400px] overflow-auto">{built.text}</pre>}
           </div>
         </section>
       )}
 
       <section className="space-y-4">
-        <div className="flex items-center justify-between"><h2 className="font-display text-xl font-bold">Performance · last 90 days</h2>
-          <button onClick={loadStats} className="text-sm underline">Refresh</button></div>
+        <div className="flex items-center justify-between"><PageHeading as="h2" variant="section">Performance · last 90 days</PageHeading>
+          <Button type="button" variant="link" size="sm" onClick={loadStats}>Refresh</Button></div>
         {!stats ? <p className="text-sm text-muted-foreground">Loading…</p> : (
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
               {Object.entries(TOTAL_LABELS).map(([k, label]) => (
-                <div key={k} className="rounded-xl bg-card shadow-sm p-3"><div className="text-xl font-bold">{stats.totals[k] ?? 0}</div><div className="text-xs text-muted-foreground">{label}</div></div>
+                <AdminStat key={k} label={label} value={stats.totals[k] ?? 0} />
               ))}
             </div>
             <p className="text-xs text-muted-foreground">Opens are approximate (image-blocking and privacy proxies distort them). Delivery, bounce and spam-complaint data aren’t available from the email service.</p>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               <Table title="Clicks by placement" rows={stats.byPlacement} />
               <Table title="Clicks by category" rows={stats.byCategory} />
               <Table title="Subject style experiment" rows={stats.bySubjectStyle} />

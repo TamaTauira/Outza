@@ -4,6 +4,8 @@ import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { DUPLICATE_THRESHOLDS } from '@/lib/event-identity'
 import { SOURCE_REGISTER, type RegisterStatus } from '@/lib/sources/register'
+import { Surface } from '@/components/ui/surface'
+import { AdminHeader, AdminSection, AdminTableShell, adminRow, adminTd, adminTh } from '@/components/admin/admin-ui'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Event sources', robots: { index: false }, openGraph: { title: 'Event sources · VibePeep' } }
@@ -73,32 +75,33 @@ export default async function AdminSourcesPage() {
   }
 
   return (
-    <main className="vp-page-top max-w-5xl mx-auto px-4 pb-8 sm:px-6">
-      <h1 className="font-display text-3xl font-bold">Event sources</h1>
-      <p className="text-muted-foreground mt-1 mb-6">
-        Duplicate links need a score of {DUPLICATE_THRESHOLDS.auto} with a strong id, or {DUPLICATE_THRESHOLDS.corroborate} with a second agreeing fact.
-        An empty feed raises an alert and does not delete listings.
-      </p>
+    <main className="vp-page-top pb-10">
+      <AdminHeader
+        title="Sources"
+        lede={<>Duplicate links need a score of {DUPLICATE_THRESHOLDS.auto} with a strong id, or {DUPLICATE_THRESHOLDS.corroborate} with a second agreeing fact. An empty feed raises an alert and does not delete listings.</>}
+      />
 
-      <section className="rounded-xl bg-card shadow-sm p-5 mb-6">
-        <h2 className="font-display text-lg font-bold">Freshness</h2>
-        {!freshness && <p className="text-sm text-muted-foreground mt-2">Freshness counts could not be loaded.</p>}
+      <AdminSection title="Freshness">
+        <Surface>
+        {!freshness && <p className="text-sm text-muted-foreground">Freshness counts could not be loaded.</p>}
         {freshness && (
-          <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
+          <ul className="space-y-1 text-sm text-muted-foreground">
             <li>Last finished refresh: {freshness.lastRefresh ?? 'none stored'}. Refreshes are periodic, not live.</li>
             <li>{freshness.stale.toLocaleString('en-AU')} of {freshness.upcoming.toLocaleString('en-AU')} upcoming scheduled listings have not been re-checked in 14 days.</li>
             <li>{freshness.conflicts.toLocaleString('en-AU')} listings have a source disagreement waiting on review.</li>
             <li>An empty or failed feed does not cancel listings that are already stored.</li>
           </ul>
         )}
-      </section>
+        </Surface>
+      </AdminSection>
 
-      <section className="rounded-xl bg-card shadow-sm p-5 mb-6">
-        <h2 className="font-display text-lg font-bold">Alerts</h2>
-        {alertNote && <p className="text-sm text-muted-foreground mt-2">{alertNote}</p>}
-        {!alertNote && alerts.length === 0 && <p className="text-sm text-muted-foreground mt-2">No data-quality alerts stored.</p>}
+      <div className="grid items-start gap-x-6 xl:grid-cols-2">
+      <AdminSection title="Alerts">
+        <Surface>
+        {alertNote && <p className="text-sm text-muted-foreground">{alertNote}</p>}
+        {!alertNote && alerts.length === 0 && <p className="text-sm text-muted-foreground">No data-quality alerts stored.</p>}
         {alerts.length > 0 && (
-          <ul className="mt-3 space-y-3">
+          <ul className="space-y-3">
             {alerts.map((row) => (
               <li key={row.id} className="text-sm">
                 <p className="font-medium">{row.source} · {row.kind}</p>
@@ -108,13 +111,14 @@ export default async function AdminSourcesPage() {
             ))}
           </ul>
         )}
-      </section>
+        </Surface>
+      </AdminSection>
 
-      <section className="rounded-xl bg-card shadow-sm p-5 mb-6">
-        <h2 className="font-display text-lg font-bold">Recent duplicate decisions</h2>
-        {reviews.length === 0 && <p className="text-sm text-muted-foreground mt-2">None in the latest quality audits.</p>}
+      <AdminSection title="Recent duplicate decisions">
+        <Surface>
+        {reviews.length === 0 && <p className="text-sm text-muted-foreground">None in the latest quality audits.</p>}
         {reviews.length > 0 && (
-          <ul className="mt-3 space-y-3">
+          <ul className="space-y-3">
             {reviews.map((row) => (
               <li key={row.id} className="text-sm">
                 <p className="font-medium">{row.action}</p>
@@ -123,37 +127,36 @@ export default async function AdminSourcesPage() {
             ))}
           </ul>
         )}
-      </section>
+        </Surface>
+      </AdminSection>
+      </div>
 
-      <section className="rounded-xl bg-card shadow-sm p-5">
-        <h2 className="font-display text-lg font-bold mb-3">Source register</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <caption className="sr-only">National event source register</caption>
-            <thead>
-              <tr className="border-b border-border">
-                <th scope="col" className="py-2 pr-3 font-medium">Source</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Status</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Decision</th>
-                <th scope="col" className="py-2 font-medium">Why</th>
+      <AdminSection title="Source register">
+        <AdminTableShell>
+          <caption className="sr-only">National event source register</caption>
+          <thead>
+            <tr>
+              <th scope="col" className={adminTh}>Source</th>
+              <th scope="col" className={adminTh}>Status</th>
+              <th scope="col" className={adminTh}>Decision</th>
+              <th scope="col" className={adminTh}>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SOURCE_REGISTER.map((row) => (
+              <tr key={row.id} className={adminRow}>
+                <th scope="row" className={`${adminTd} font-medium`}>
+                  <Link href={row.website} className="underline" rel="noreferrer">{row.name}</Link>
+                  <span className="block font-normal text-muted-foreground">{row.coverage}</span>
+                </th>
+                <td className={adminTd}>{STATUS_LABEL[row.status]}</td>
+                <td className={adminTd}>{row.decision}</td>
+                <td className={`${adminTd} text-muted-foreground`}>{row.reason}</td>
               </tr>
-            </thead>
-            <tbody>
-              {SOURCE_REGISTER.map((row) => (
-                <tr key={row.id} className="border-b border-border align-top">
-                  <th scope="row" className="py-2 pr-3 font-medium">
-                    <Link href={row.website} className="underline" rel="noreferrer">{row.name}</Link>
-                    <span className="block font-normal text-muted-foreground">{row.coverage}</span>
-                  </th>
-                  <td className="py-2 pr-3">{STATUS_LABEL[row.status]}</td>
-                  <td className="py-2 pr-3">{row.decision}</td>
-                  <td className="py-2 text-muted-foreground">{row.reason}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            ))}
+          </tbody>
+        </AdminTableShell>
+      </AdminSection>
     </main>
   )
 }
