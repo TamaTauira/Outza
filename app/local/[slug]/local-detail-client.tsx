@@ -18,13 +18,15 @@ import { EventImage } from '@/components/event-image'
 import type { ClientImage } from '@/lib/images/spec'
 import { useSaved } from '@/lib/saved'
 import { cityDef } from '@/lib/cities'
+import { CATEGORIES, categoryInk } from '@/lib/categories'
+import { sectionByKey } from '@/lib/community-shared'
 import { eventDetailPrice } from '@/lib/event-facts'
 import { formatDate } from '@/lib/format'
-import { fmtDay, fmtTime, localCategoryLabel, localPath, localToBoard } from '@/lib/local-shared'
+import { fmtDay, fmtTime, localPath, localToBoard } from '@/lib/local-shared'
 import { TRANSIT } from '@/app/events/[id]/_components/event-extras'
 
 export interface LocalDetail {
-  id: string; title: string; category: string; description: string
+  id: string; title: string; category: string; section: string; description: string
   address: string; suburb: string; postcode: string; city: string
   lat: number | null; lng: number | null; addressVerified: boolean
   startDate: string; endDate: string | null; startTime: string; endTime: string
@@ -34,13 +36,18 @@ export interface LocalDetail {
   listedAt: string; upcoming: string[]; schedule: string; recurring: boolean
 }
 
-const CAT_COLOR: Record<string, string> = { GARAGE: '#b45309', WAREHOUSE: '#475569', MARKET: '#15803d', COMMUNITY: '#7c3aed' }
-
 export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; date: string }) {
   const { saved, isSaved, toggle, signedIn } = useSaved()
   const priced = eventDetailPrice({ price: l.priceNote, isFree: !!l.priceNote && /^free\b/i.test(l.priceNote.trim()) })
   const city = cityDef(l.city)
-  const ev = localToBoard({ ...l, date })
+  // The type this page shows is the listing's Local section — the same
+  // label and scene the board card and the peek carry — never the stored
+  // category. The chip takes its colour the way the peek does: the main
+  // category colour when the section's short name is one, brand rust
+  // otherwise.
+  const section = sectionByKey(l.section)
+  const chipColor = CATEGORIES.find((c) => c.name === section?.short)?.color ?? '#c2410c'
+  const ev = localToBoard({ ...l, date, sectionLabel: section?.short ?? null })
   const stop = { ...ev, venueAddress: `${l.suburb} ${l.postcode}`, lat: l.lat, lng: l.lng, imageUrl: l.imageUrl }
   const place = `${l.address}, ${l.suburb} ${l.postcode}`
   const dest = l.lat != null && l.lng != null ? `${l.lat},${l.lng}` : place
@@ -57,14 +64,12 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
         </BackLink>
 
         <div className="bg-card rounded-xl overflow-hidden border border-border">
-          {l.imageUrl && (
-            <div className="relative aspect-[16/9] bg-muted overflow-hidden">
-              <EventImage image={l.imageAsset} src={l.imageUrl} kind="hero" alt={`Image supplied by the organiser for ${l.title}`} sizes="(min-width: 1280px) 1280px, 100vw" priority category={l.category} />
-            </div>
-          )}
+          <div className="relative aspect-[16/9] bg-muted overflow-hidden">
+            <EventImage image={l.imageAsset} src={l.imageUrl} kind="hero" alt={l.imageUrl ? `Image supplied by the organiser for ${l.title}` : ''} sizes="(min-width: 1280px) 1280px, 100vw" priority category={l.section} />
+          </div>
           <div className="p-6 md:p-8">
             <div className="flex flex-wrap gap-2 mb-4">
-              <span className="px-3 py-1 rounded-lg text-sm font-semibold text-white" style={{ backgroundColor: CAT_COLOR[l.category] ?? '#c2410c' }}>{localCategoryLabel(l.category)}</span>
+              <span className="px-3 py-1 rounded-lg text-sm font-semibold" style={{ backgroundColor: chipColor, color: categoryInk(chipColor) }}>{section?.short ?? 'Local'}</span>
               <span className="px-3 py-1 rounded-lg text-sm font-medium bg-muted text-muted-foreground">
                 {l.recurring ? <Repeat className="w-3 h-3 inline mr-1" /> : <Tag className="w-3 h-3 inline mr-1" />}{l.schedule}
               </span>

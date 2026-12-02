@@ -2,6 +2,7 @@ import { cache } from 'react'
 import { prisma } from '@/lib/db'
 import { cityDef } from '@/lib/cities'
 import { addDaysStr, localPath, occurrences, recurrenceLabel, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
+import { refineStoredSection, sectionForLocal } from '@/lib/local-feed'
 import { listingPicture } from '@/lib/local-images'
 import { publicUrl } from '@/lib/s3'
 import { imageAssetSelect, type ClientImage } from '@/lib/images/spec'
@@ -20,7 +21,12 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
   const upcoming = occurrences(l, today, addDaysStr(today, MAX_AHEAD_DAYS))
   if (!upcoming.length) return null
   const { createdAt, imagePath, sourceImageUrl, imageAsset, ...rest } = l
-  return { ...rest, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }
+  // The listing's Local section, computed exactly as the feed computes it
+  // (app/api/local/route.ts), so the peek and the detail page label and
+  // picture the listing with the same section the board card carries —
+  // never the stored category, which is a coarser bucket.
+  const section = refineStoredSection(sectionForLocal(l), l.title, l.description)
+  return { ...rest, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }
 })
 
 /** Old links to a repeat copy of a listing go to the one we keep. */

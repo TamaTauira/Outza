@@ -532,6 +532,10 @@ function toBoardEvent(ev: LocalItem): BoardEvent {
     venueAddress: place.venueAddress,
     suburb: null,
     category: section?.boardCategory ?? 'Community',
+    // The Local section key rides along so the map popup's picture
+    // resolves from the section (its holding scene), not the board
+    // category the pin and the row type are keyed to.
+    section: ev.section,
     // BoardRow's Type column reads subTags[0] before the category. Carry the
     // section's own subTags — the same ones the Discover board event holds for
     // these items — so the Type column matches Discover per event; sections

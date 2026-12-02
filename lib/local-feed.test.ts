@@ -129,6 +129,52 @@ test('a stored pop-up tag gives way when the title is a market or a nature group
   assert.equal(refineStoredSection('charity-events', 'Trivia Night', ''), 'charity-events')
 })
 
+test('pop-ups and markets claim by title only — description prose cannot file them', () => {
+  const s = (title: string, description?: string, category = 'COMMUNITY') => sectionForLocal({ category, title, description })
+  // The exact reported case: a permanent venue whose own description
+  // mentions its seasonal pop-ups. Prose alone filed it as a pop-up until
+  // 2026-12; the title earns Community events.
+  assert.equal(
+    s('The Grounds of Alexandria', 'Sydney’s famous garden café precinct: lush gardens, the Potting Shed, Garden Bar & BBQ and seasonal pop-ups and themed installations. Check the website for current activations.'),
+    'community-events',
+  )
+  // A genuine pop-up names itself in the title.
+  assert.equal(s('Monthly QVB Classical Pop-Up Concert'), 'neighbourhood-popups')
+  assert.equal(s('Resonance Pop-Up Choir'), 'neighbourhood-popups')
+  // Format beats cause for pop-ups too, as it does for trivia: a charity
+  // pop-up dinner is a pop-up.
+  assert.equal(s('Charity Pop-Up Dinner', 'All proceeds to the local food bank.'), 'neighbourhood-popups')
+  // Inside the title block the format claims still beat the pop-up venue:
+  // the activity beats the venue, and a dog named in the title stays
+  // dog-friendly.
+  assert.equal(s('Pop-Up Pottery Workshop'), 'workshops-classes')
+  assert.equal(s('Pup Pop-Up Party'), 'dog-friendly')
+  // A stall is a market fixture, not a pop-up signal.
+  assert.equal(s('Christmas Stall', 'Our annual stall with cakes and jams.'), 'community-events')
+  // Markets from prose alone no longer file the shelf either.
+  assert.equal(s('Eat Street Northshore', 'A riverside food market with live music every Friday.'), 'community-events')
+  assert.equal(s('Neighbourhood Food Night', 'Stalls and a farmers market in the hall.'), 'community-events')
+  // A titled market still claims the shelf, and the stored MARKET bucket
+  // still files a market whatever its prose says.
+  assert.equal(s('Kirribilli Markets'), 'farmers-markets')
+  assert.equal(sectionForLocal({ category: 'MARKET', title: 'Twilight Bazaar', description: 'Food and crafts.' }), 'farmers-markets')
+  // Swap meets are title-led too: named in the title they file the shelf,
+  // mentioned only in the description they do not.
+  assert.equal(s('Annual Swap Meet'), 'farmers-markets')
+  assert.equal(s('Neighbourhood Exchange Day', 'Our annual swap meet at the hall.'), 'community-events')
+  assert.equal(s('Community Swap Day', 'Bring a plate; stalls down at the markets.'), 'community-events')
+  // The refine path follows the same discipline: a stored pop-up tag on a
+  // prose-only venue gives way to the title's reading.
+  assert.equal(refineStoredSection('neighbourhood-popups', 'The Grounds of Alexandria', 'seasonal pop-ups and themed installations'), 'community-events')
+  assert.equal(refineStoredSection('neighbourhood-popups', 'Monthly QVB Classical Pop-Up Concert', ''), 'neighbourhood-popups')
+  // Deliberate asymmetry, pinned: a stored Pop-ups tag is re-derived
+  // title-led even for community submissions, so a picnic tagged Pop-ups
+  // whose title names no pop-up re-files by its title — while other
+  // stored sections are trusted as tagged.
+  assert.equal(refineStoredSection('neighbourhood-popups', 'Spring Picnic in the Park', 'A pop-up picnic with blankets and hampers'), 'community-events')
+  assert.equal(refineStoredSection('farmers-markets', 'Spring Picnic in the Park', 'Blankets and hampers'), 'farmers-markets')
+})
+
 test('card blurbs use the listing text and stay short', () => {
   assert.equal(feedBlurb(''), null)
   assert.equal(feedBlurb('Too short'), null)

@@ -84,6 +84,7 @@ const DOG_NAMED = /\b(dog|puppy|pup)\b/i
 const KIDS_FAMILY = /\b(kids?|children|toddlers?|playgroup|teddy\s+bears?\s+picnic|family\s+(?:fun|day))\b/i
 const WORKSHOP_CLASS = /\b(workshops?|masterclass|classes|class|lessons?)\b/i
 const FAIR_DAY = /\b(fairs?|festivals?)\b/i
+const POPUP_TITLE = /\b(pop-?ups?|popup)\b/i
 
 /**
  * Guards against the keywords doing double duty: "fair" as an adjective or
@@ -113,7 +114,10 @@ export function sectionForText(title: string, description?: string | null, categ
   const text = `${title} ${description ?? ''}`
   if (DRIVEWAY_SALE.test(text)) return 'garage-sales'
   if (isCommunityGathering(text)) return 'community-events'
-  if (SWAP_MEET.test(text) || (/\bswaps?\b/i.test(text) && /\bmarkets?\b/i.test(text))) return 'farmers-markets'
+  // Swap meets file as markets on their title, like every other markets
+  // claim: a swap meet mentioned only in the description is prose, and
+  // prose cannot file the shelf.
+  if (SWAP_MEET.test(title) || (/\bswaps?\b/i.test(title) && /\bmarkets?\b/i.test(title))) return 'farmers-markets'
   if (category === 'GARAGE') return 'garage-sales'
   if (category === 'WAREHOUSE') return 'warehouse-sales'
   if (category === 'MARKET') return 'farmers-markets'
@@ -139,12 +143,22 @@ export function sectionForText(title: string, description?: string | null, categ
   if (KIDS_STRONG.test(title) || (KIDS_FAMILY.test(title) && !KIDS_EXCLUSION.test(title))) return 'kids-family'
   if (WORKSHOP_STRONG.test(title) || (WORKSHOP_CLASS.test(title) && !WORKSHOP_COMPOUND.test(title))) return 'workshops-classes'
   if (FESTIVAL_DAY.test(title) || (FAIR_DAY.test(title) && !FAIR_COMPOUND.test(title))) return 'fairs-festivals'
+  // Pop-ups claim by title too, last in the title block: the format claims
+  // above (a workshop, a dog event, a trivia night) beat the pop-up venue,
+  // just as the activity beats the venue for workshops. A pop-up mention in
+  // description prose never claims the shelf — a permanent venue whose
+  // blurb mentions its seasonal pop-ups is not a pop-up (The Grounds of
+  // Alexandria filed here on prose alone until 2026-12). "Stall" is not a
+  // pop-up signal at all: a stall is a market fixture.
+  if (POPUP_TITLE.test(title)) return 'neighbourhood-popups'
   if (/\b(dog|puppy|pup)\b/i.test(text)) return 'dog-friendly'
-  if (/\b(markets?|farmers)\b/i.test(text)) return 'farmers-markets'
+  // Markets are title-led as well (the claims above): a market mentioned
+  // only in the description does not file the shelf. What reaches here has
+  // no market in its title and no stored MARKET bucket, so prose alone
+  // leaves it to the remaining readings and its stored category.
   if (/\b(run(?:ning)? club|park ?runs?|athletics|sport|football|netball|cricket|soccer|footy|tennis)\b/i.test(text)) return 'community-sport'
   if (/\b(bird(?:ing|s|watch(?:ing)?)?|nature group|bushwalk|wildlife|conservation)\b/i.test(text)) return 'community-events'
   if (/\b(charity|fundraiser|donate|appeal)\b/i.test(text)) return 'charity-events'
-  if (/\b(pop-?ups?|popup|stall)\b/i.test(text)) return 'neighbourhood-popups'
   if (/\b(art|exhibition|gallery|studio)\b/i.test(text)) return 'local-art'
   if (category === 'COMMUNITY') return 'community-events'
   return 'community-events'
@@ -159,6 +173,12 @@ export function refineStoredSection(stored: string | null | undefined, title: st
   const text = `${title} ${description ?? ''}`
   if (isCommunityGathering(text)) return 'community-events'
   const guessed = sectionForText(title, description)
+  // A stored Pop-ups tag is always re-derived rather than trusted: the
+  // shelf is title-led (2026-12, Option C), so a pop-up tag the title
+  // does not earn — an import artefact, or a community submission whose
+  // title names something else — gives way to the title's reading. Other
+  // stored sections are trusted unless a rule below says otherwise; the
+  // asymmetry is deliberate, because Pop-ups was the prose-driven shelf.
   if (!stored || stored === 'neighbourhood-popups') return guessed
   if (stored === 'community-events' && guessed !== 'community-events') return guessed
   if (stored === 'garage-sales' && guessed !== 'garage-sales' && !/\b(garage|yard|moving|car[- ]?boot|boot)\s+sales?\b/i.test(text)) return guessed

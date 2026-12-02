@@ -236,7 +236,7 @@ export function LocalClient() {
     venueName: localItemVenue(ev).venueName,
     venueAddress: localItemVenue(ev).venueAddress,
     suburb: ev.suburb,
-    category: sectionByKey(ev.section)?.boardCategory ?? 'Community',
+    category: sectionByKey(ev.section)?.short ?? 'Community',
     subTags: [],
     isLGBTI: false,
     isFree: ev.isFree,

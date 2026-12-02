@@ -108,6 +108,34 @@ const ALIAS: Record<string, HoldingSlug> = {
   'fairs-festivals': 'community',
   'trivia-games': 'nightlife',
   'kids-family': 'family',
+  // The sections' own display names (the board card tag; a saved Local
+  // listing carries its section's short name as its category). Each maps
+  // to the same scene its section key maps to above, so a Local listing
+  // shows one picture on the board, in its peek and on Saved.
+  'garage-sale': 'garage-sales',
+  'warehouse-sale': 'community',
+  'school-fete': 'family',
+  'school-fetes': 'family',
+  'pop-up': 'neighbourhood-popups',
+  'pop-ups': 'neighbourhood-popups',
+  'run-clubs-sport': 'sports',
+  'charity-event': 'charity-events',
+  'art-exhibitions': 'arts-culture',
+  workshop: 'education',
+  fair: 'community',
+  'trivia-night': 'nightlife',
+  'trivia-games-nights': 'nightlife',
+  'dog-friendly-meetups': 'dog-friendly',
+  // Legacy snapshot strings: saves made before the section-label change
+  // carry the stored bucket's short or full label (LOCAL_CATEGORIES) as
+  // their category. They must land on the same scenes, not the generic
+  // fallback. ('Garage sale', 'Warehouse sale' and 'Warehouse sales' are
+  // already covered above.)
+  'market-pop-up': 'markets',
+  'community-event': 'community',
+  'garage-moving-sales': 'garage-sales',
+  'markets-pop-up-shops': 'markets',
+  'community-events-activities': 'community',
 }
 
 /**

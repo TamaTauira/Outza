@@ -142,16 +142,20 @@ export const localPath = (l: { id: string; title?: string | null }, date?: strin
   return `/local/${slug ? `${slug}-` : ''}${l.id}${date ? `?date=${date}` : ''}`
 }
 
-export interface LocalOccurrence { id: string; title: string; category: string; description?: string | null; address: string; suburb: string; city: string; startTime: string; endTime: string; priceNote: string | null; date: string; schedule: string }
+export interface LocalOccurrence { id: string; title: string; category: string; description?: string | null; address: string; suburb: string; city: string; startTime: string; endTime: string; priceNote: string | null; date: string; schedule: string; sectionLabel?: string | null }
 
 /**
  * Shapes one dated occurrence as a board row / saved favourite. Id is per date so each date can be saved or planned separately.
  * Description is optional: a stale tab can receive a feed item that no longer includes it, and that must degrade instead of throwing.
+ * The category a reader sees is the listing's Local section label when the
+ * caller knows it (the same tag the board card carries), so a saved listing
+ * wears the section's name — and, through the placeholder aliases, the
+ * section's scene — instead of the stored bucket's short name.
  */
 export function localToBoard(o: LocalOccurrence) {
   return {
     id: localFeedSaveId({ id: o.id, date: o.date }), title: o.title, description: (o.description ?? '').slice(0, 400), date: o.date, endDate: null, time: o.startTime, endTime: o.endTime,
-    venueName: o.address, suburb: o.suburb, category: localCategoryShort(o.category), subTags: [o.schedule], isLGBTI: false,
+    venueName: o.address, suburb: o.suburb, category: o.sectionLabel ?? localCategoryShort(o.category), subTags: [o.schedule], isLGBTI: false,
     isFree: !!o.priceNote && /^free\b/i.test(o.priceNote.trim()), price: o.priceNote ?? 'See listing', ticketUrl: null, city: o.city, href: localPath(o, o.date),
   }
 }

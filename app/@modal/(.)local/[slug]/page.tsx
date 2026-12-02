@@ -1,7 +1,8 @@
 import { notFound, permanentRedirect } from 'next/navigation'
 import { EventPeek } from '@/components/event-peek'
 import { cityDef } from '@/lib/cities'
-import { localCategoryLabel, localPath, localToBoard } from '@/lib/local-shared'
+import { sectionByKey } from '@/lib/community-shared'
+import { localPath, localToBoard } from '@/lib/local-shared'
 import { canonicalLocalListing, loadLocalListing } from '@/app/local/listing-load'
 
 type Props = { params: Promise<{ slug: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }
@@ -17,6 +18,9 @@ export default async function LocalPeekPage({ params, searchParams }: Props) {
   const date = typeof q === 'string' && listing.upcoming.includes(q) ? q : listing.upcoming[0]
   const row = localToBoard({ ...listing, date, description: listing.description, address: listing.address })
   const city = cityDef(listing.city)
+  // Label and hero both come from the listing's Local section — the same
+  // classification the board card carries — not the stored category.
+  const section = sectionByKey(listing.section)
   return (
     <EventPeek
       fullHref={localPath(listing, date)}
@@ -33,7 +37,7 @@ export default async function LocalPeekPage({ params, searchParams }: Props) {
         venueAddress: [listing.address, listing.suburb, listing.postcode, city.state].filter(Boolean).join(', '),
         suburb: listing.suburb,
         city: listing.city,
-        category: localCategoryLabel(listing.category),
+        category: section?.short ?? 'Local',
         subTags: [listing.schedule],
         isFree: row.isFree,
         price: listing.priceNote,
@@ -44,7 +48,7 @@ export default async function LocalPeekPage({ params, searchParams }: Props) {
         ticketUrl: listing.websiteUrl,
         sourceUrl: listing.websiteUrl,
         source: listing.sourceName,
-        communityKey: listing.category,
+        communityKey: listing.section,
       }}
     />
   )
