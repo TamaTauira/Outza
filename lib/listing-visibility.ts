@@ -31,6 +31,7 @@ export type PublicSession = {
   price?: string | null
   priceMin?: number | null
   priceMax?: number | null
+  status?: string | null
 }
 
 export function sessionDateKey(value: string | Date | null | undefined): string {
@@ -283,7 +284,12 @@ export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
  * page loads its own) must pass the same filter — hidden or finished
  * copies are not public statements about what the event costs — before
  * sameShowing decides which of them are this showing at all.
+ * Cancelled copies are out too, exactly as boardWhere excludes them
+ * (status: { not: 'CANCELLED' }): a cancelled $99 duplicate must not
+ * blank a live $40 showing, and a cancelled $40 copy must not stamp a
+ * price onto a live unpriced one. Board parity is CANCELLED only —
+ * POSTPONED and SOLD_OUT copies stay in, as they do on the board.
  */
 export function publicShowingSiblings<T extends PublicSession>(event: PublicSession, rows: T[]): T[] {
-  return rows.filter((row) => !hiddenFromPublic(row) && !isPastEvent(row) && sameShowing(event, row))
+  return rows.filter((row) => row.status !== 'CANCELLED' && !hiddenFromPublic(row) && !isPastEvent(row) && sameShowing(event, row))
 }
