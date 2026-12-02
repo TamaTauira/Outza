@@ -216,13 +216,17 @@ function AppHeader({ savedCount }: { savedCount: number }) {
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <div className="vp-header-account contents">
-              <Link href="/login" className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground hover:text-foreground md:hidden" aria-label="Sign in"><User className="h-4 w-4" /></Link>
-              <Link href="/login" className="hidden h-11 items-center px-3 text-sm text-muted-foreground hover:text-foreground md:inline-flex">Sign in</Link>
-              <Link href="/signup" aria-label="Sign up" className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary text-sm font-semibold text-primary-foreground hover:opacity-90 sm:w-auto sm:px-4">
-                <User className="h-4 w-4" /><span className="hidden sm:inline">Sign Up</span>
-              </Link>
-            </div>
+            <>
+              <div className="vp-header-account contents">
+                <Link href="/login" className="inline-flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground hover:text-foreground md:hidden" aria-label="Sign in"><User className="h-4 w-4" /></Link>
+                <Link href="/login" className="hidden h-11 items-center px-3 text-sm text-muted-foreground hover:text-foreground md:inline-flex">Sign in</Link>
+              </div>
+              {/* The Join free pill sits OUTSIDE .vp-header-account on purpose:
+                  bottom-nav.css hides the account slot on phone widths (the
+                  bottom nav's Menu carries account duties there), and R-11
+                  puts a join door in the mobile header itself. */}
+              <Link href="/signup" className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-3.5 text-sm font-semibold text-primary-foreground hover:opacity-90 sm:px-4">Join free</Link>
+            </>
           ))}
         </div>
       </SiteHeaderFrame>

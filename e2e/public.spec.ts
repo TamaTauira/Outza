@@ -27,11 +27,11 @@ test('publishing a local listing is not blocked by a required import URL', async
 test('signed-out admin, account and promoter pages ask for sign-in', async ({ page }) => {
   for (const path of ['/admin', '/account', '/promoter', '/partners']) {
     await page.goto(path)
-    await expect(page.getByRole('heading', { name: /back for more/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /welcome back/i })).toBeVisible()
   }
   // Smoke hits production, which 404s this route until the metrics deploy is live.
   const metrics = await page.goto('/admin/metrics')
   if (metrics && metrics.status() < 400) {
-    await expect(page.getByRole('heading', { name: /back for more/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /welcome back/i })).toBeVisible()
   }
 })

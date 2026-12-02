@@ -1,11 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { isPastEvent } from '@/lib/seo'
-import { LEGACY_REMOVED_KEY, LEGACY_SAVED_KEY, isSavedEvent, keepDeviceLocalSaves, pendingStorageKey, saveRemovalRows, savedStorageKey, savesToUpload } from '@/lib/saved-scope'
+import { LEGACY_REMOVED_KEY, LEGACY_SAVED_KEY, guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, pendingStorageKey, saveRemovalRows, savedStorageKey, savesToUpload } from '@/lib/saved-scope'
 import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
 
 export interface SavedEvent {
@@ -85,6 +84,70 @@ function readFor(userId: string): SavedEvent[] {
   }
 }
 
+function readGuest(): SavedEvent[] {
+  try {
+    const raw = localStorage.getItem(guestStorageKey())
+    const list = raw ? (JSON.parse(raw) as SavedEvent[]) : []
+    if (!Array.isArray(list)) return []
+    const seen = new Set<string>()
+    return list.filter((s) => s && typeof s.id === 'string' && !seen.has(s.id) && !!seen.add(s.id))
+  } catch {
+    return []
+  }
+}
+
+function writeGuest(list: SavedEvent[]) {
+  try {
+    localStorage.setItem(guestStorageKey(), JSON.stringify(list))
+    window.dispatchEvent(new Event(EVT))
+  } catch (err) {
+    console.error('Could not save bookmarks:', err)
+  }
+}
+
+function clearGuest() {
+  try { localStorage.removeItem(guestStorageKey()) } catch {}
+}
+
+/** The stored snapshot one save keeps, whichever list it lands in. */
+function snapshotOf(ev: SavedEvent): SavedEvent {
+  return {
+    id: ev.id, title: ev.title, description: ev.description, date: ev.date, endDate: ev.endDate,
+    time: ev.time, endTime: ev.endTime, venueName: ev.venueName, suburb: ev.suburb, category: ev.category,
+    subTags: ev.subTags ?? [], isLGBTI: ev.isLGBTI, isFree: ev.isFree, price: ev.price, ticketUrl: ev.ticketUrl,
+    ...(ev.href ? { href: ev.href } : {}),
+    ...(ev.city ? { city: ev.city } : {}),
+    ...(ev.latitude != null ? { latitude: ev.latitude } : {}),
+    ...(ev.longitude != null ? { longitude: ev.longitude } : {}),
+    ...(ev.imageUrl ? { imageUrl: ev.imageUrl } : {}),
+    ...(ev.priceMin != null ? { priceMin: ev.priceMin } : {}),
+    ...(ev.priceMax != null ? { priceMax: ev.priceMax } : {}),
+    ...(ev.venueAddress ? { venueAddress: ev.venueAddress } : {}),
+    ...(ev.status ? { status: ev.status } : {}),
+    ...(ev.statusSource ? { statusSource: ev.statusSource } : {}),
+    ...(ev.source ? { source: ev.source } : {}),
+    ...(ev.verified ? { verified: true } : {}),
+    ...(ev.lastVerifiedAt ? { lastVerifiedAt: ev.lastVerifiedAt } : {}),
+    ...(ev.organiserUrl ? { organiserUrl: ev.organiserUrl } : {}),
+    ...(ev.seriesKey ? { seriesKey: ev.seriesKey } : {}),
+  }
+}
+
+/** The join sheet (components/join-prompt.tsx) listens for this. */
+export const JOIN_EVENT = 'vp-open-join'
+const JOIN_ASK_KEY = 'vibepeep-join-ask-v1'
+
+function joinAskAsked(): boolean {
+  try { return localStorage.getItem(JOIN_ASK_KEY) === 'asked' } catch { return false }
+}
+
+/** Ask once, at the second device save. The flag is set before the sheet
+ * opens, so a dismissed or ignored ask never repeats on later saves. */
+function askJoin() {
+  try { localStorage.setItem(JOIN_ASK_KEY, 'asked') } catch {}
+  window.dispatchEvent(new CustomEvent(JOIN_EVENT, { detail: { next: window.location.pathname } }))
+}
+
 function readPending(userId: string): PendingSave[] {
   try {
     const v = JSON.parse(localStorage.getItem(pendingStorageKey(userId)) ?? '[]')
@@ -157,6 +220,7 @@ function pushToAccount(userId: string, eventId: string, saved: boolean, snapshot
 /**
  * Loads this account's saves from the server and replaces the device cache.
  * Does not upload another account's bookmarks. Pending toggles for this account are kept.
+ * This device's signed-out (guest) saves land here, once, at sign-in.
  */
 export async function syncSavedWithAccount(userId?: string | null) {
   const id = userId ?? activeUserId
@@ -173,14 +237,38 @@ export async function syncSavedWithAccount(userId?: string | null) {
     const events = loaded.data.events
     const server = Array.isArray(events) ? events : []
     const pending = readPending(id)
-    const uploadIds = savesToUpload(id, pending.map((p) => p.eventId))
-    const kept = pending.filter((p) => uploadIds.includes(p.eventId))
+    // This device's signed-out saves land in the account that just signed
+    // in: the ones it doesn't already hold (and that haven't already
+    // happened) become pending saves and ride the one-at-a-time upload
+    // below — never a bulk import. The guest bucket is emptied either way,
+    // so a later, different account on this device starts from its own
+    // saves only, and the join ask is re-armed for a future signed-out stint.
+    const guest = readGuest()
+    if (guest.length) {
+      const landing = guestSavesToLand(guest.filter((g) => !isPastEvent(g)), server)
+      const queued = new Set(pending.map((p) => p.eventId))
+      for (const g of landing) {
+        if (!queued.has(g.id)) pending.push({ eventId: g.id, saved: true, snapshot: g })
+      }
+      clearGuest()
+      try { localStorage.removeItem(JOIN_ASK_KEY) } catch {}
+    }
+    // A toggle that landed while the fetch above was in flight has already
+    // written its own pending entry; merge it in rather than clobber it.
+    const fresh = readPending(id)
+    const known = new Set(pending.map((p) => p.eventId))
+    const allPending = [...pending, ...fresh.filter((p) => !known.has(p.eventId))]
+    if (guest.length || allPending.length !== pending.length) writePending(id, allPending)
+    const uploadIds = savesToUpload(id, allPending.map((p) => p.eventId))
+    const kept = allPending.filter((p) => uploadIds.includes(p.eventId))
     writeFor(id, applyPending(keepDeviceLocalSaves(server, readFor(id)), kept))
     for (const p of kept) {
       const res = await fetch('/api/me/saved', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: p.eventId, saved: p.saved, ...(p.surface ? { surface: p.surface } : {}) }),
       }).catch(() => null)
       if (res?.ok) writePending(id, readPending(id).filter((row) => row.eventId !== p.eventId))
+      else if (res?.status === 404) writePending(id, readPending(id).filter((row) => row.eventId !== p.eventId))
+      else if (!res) savedSyncMissed = true
     }
   } catch (err) {
     savedSyncMissed = true
@@ -188,9 +276,8 @@ export async function syncSavedWithAccount(userId?: string | null) {
   }
 }
 
-/** This account's saved events. Signed out, the list and the badge stay empty. */
+/** The signed-in account's saved events. Signed out, this device's guest saves. */
 export function useSaved() {
-  const router = useRouter()
   const { data, status } = useSession()
   const userId = status === 'authenticated' ? (data?.user?.id ?? null) : null
   const [saved, setSaved] = useState<SavedEvent[]>([])
@@ -199,8 +286,14 @@ export function useSaved() {
     setSavedAccountLinked(!!userId, userId)
     if (!userId) {
       purgeLegacy()
-      setSaved([])
-      return
+      const syncGuest = () => setSaved(readGuest().filter((s) => !isPastEvent(s)))
+      syncGuest()
+      window.addEventListener(EVT, syncGuest)
+      window.addEventListener('storage', syncGuest)
+      return () => {
+        window.removeEventListener(EVT, syncGuest)
+        window.removeEventListener('storage', syncGuest)
+      }
     }
     const sync = () => setSaved(readFor(userId).filter((s) => !isPastEvent(s)))
     sync()
@@ -222,9 +315,18 @@ export function useSaved() {
       return
     }
     if (!userId) {
-      toast('Sign in to save events', {
-        action: { label: 'Sign in', onClick: () => router.push(`/login?next=${encodeURIComponent(window.location.pathname)}`) },
-      })
+      // Signed out, the save is kept on this device — never discarded. The
+      // join ask comes at the second save; the saves land in the account
+      // the moment one exists (syncSavedWithAccount).
+      const guest = readGuest()
+      const guestRemovals = saveRemovalRows(guest, ev)
+      if (guestRemovals.length > 0) {
+        writeGuest(guest.filter((s) => !guestRemovals.some((r) => r.id === s.id)))
+        return
+      }
+      const nextGuest = [...guest, snapshotOf(ev)]
+      writeGuest(nextGuest)
+      if (joinAskDue(nextGuest.filter((s) => !isPastEvent(s)).length, joinAskAsked())) askJoin()
       return
     }
     const list = readFor(userId)
@@ -233,26 +335,7 @@ export function useSaved() {
     // the series back out instead of stacking another date (E2E-14).
     const removalRows = saveRemovalRows(list, ev)
     const exists = removalRows.length > 0
-    const snapshot: SavedEvent = {
-      id: ev.id, title: ev.title, description: ev.description, date: ev.date, endDate: ev.endDate,
-      time: ev.time, endTime: ev.endTime, venueName: ev.venueName, suburb: ev.suburb, category: ev.category,
-      subTags: ev.subTags ?? [], isLGBTI: ev.isLGBTI, isFree: ev.isFree, price: ev.price, ticketUrl: ev.ticketUrl,
-      ...(ev.href ? { href: ev.href } : {}),
-      ...(ev.city ? { city: ev.city } : {}),
-      ...(ev.latitude != null ? { latitude: ev.latitude } : {}),
-      ...(ev.longitude != null ? { longitude: ev.longitude } : {}),
-      ...(ev.imageUrl ? { imageUrl: ev.imageUrl } : {}),
-      ...(ev.priceMin != null ? { priceMin: ev.priceMin } : {}),
-      ...(ev.priceMax != null ? { priceMax: ev.priceMax } : {}),
-      ...(ev.venueAddress ? { venueAddress: ev.venueAddress } : {}),
-      ...(ev.status ? { status: ev.status } : {}),
-      ...(ev.statusSource ? { statusSource: ev.statusSource } : {}),
-      ...(ev.source ? { source: ev.source } : {}),
-      ...(ev.verified ? { verified: true } : {}),
-      ...(ev.lastVerifiedAt ? { lastVerifiedAt: ev.lastVerifiedAt } : {}),
-      ...(ev.organiserUrl ? { organiserUrl: ev.organiserUrl } : {}),
-      ...(ev.seriesKey ? { seriesKey: ev.seriesKey } : {}),
-    }
+    const snapshot = snapshotOf(ev)
     writeFor(userId, exists ? list.filter((s) => !removalRows.some((r) => r.id === s.id)) : [...list, snapshot])
     if (!exists) {
       void pushToAccount(userId, ev.id, true, snapshot, surface).then((result) => {
@@ -290,7 +373,7 @@ export function useSaved() {
         toast('Saved on this device. It will sync when you are back online.')
       }
     })()
-  }, [userId, status, router])
+  }, [userId, status])
 
   return { saved, isSaved, toggle, signedIn: !!userId }
 }

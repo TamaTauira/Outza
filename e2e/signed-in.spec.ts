@@ -35,7 +35,7 @@ test('venue dashboard opens for Hall North and not as a signed-out page', async 
   await signIn(page, 'venue-1')
   await page.goto('/venue/qa-venue-north')
   await expect(page.getByText('QA fixture Hall North').first()).toBeVisible()
-  await expect(page.getByRole('heading', { name: /back for more/i })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: /welcome back/i })).toHaveCount(0)
 })
 
 test('consumer account page opens', async ({ page }) => {

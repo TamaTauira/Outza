@@ -94,15 +94,18 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
   ]
 
   if (!signedIn) {
+    const deviceSaves = saved.length
     return (
       <div className="mb-10">
         <PageHero variant="saved" />
         <EmptyState
           className="mt-[var(--vp-card-gap)]"
           size="page"
-          title="Sign in to save events"
-          body="Saved events live on your account. Browse what’s on, then save the ones you want."
-          action={{ href: '/login?next=/saved', label: COPY.signIn }}
+          title={deviceSaves > 0 ? 'You’re saving on this device' : 'Save events. Keep them everywhere.'}
+          body={deviceSaves > 0
+            ? `${deviceSaves === 1 ? 'One save lives' : `${deviceSaves} saves live`} in this browser for now. Join free and they’ll move into your account — on every device, with a reminder the day before.`
+            : 'Saves start on this device as you browse. Join free to keep them on every device.'}
+          action={{ href: '/signup?next=/saved', label: 'Join free' }}
           secondary={{ label: COPY.browse, onClick: onBrowse }}
         />
         <CollectionsPanel />

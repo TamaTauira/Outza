@@ -2,7 +2,7 @@
 
 import type { ComponentType, ReactNode } from 'react'
 import Link from 'next/link'
-import { Building2, List, LogOut, Megaphone, Settings, ShieldCheck, User } from 'lucide-react'
+import { Building2, List, LogOut, Megaphone, Settings, ShieldCheck, User, UserPlus } from 'lucide-react'
 import { signOutAndRedirect } from '@/lib/sign-out'
 import { TrustCount } from '@/components/admin-nav'
 import { useHasLocalListings } from '@/components/use-has-local-listings'
@@ -45,8 +45,8 @@ export function MenuSheet({
         { label: 'Sign out', Icon: LogOut, onClick: () => { close(); void signOutAndRedirect('/') } },
       ]
     : [
+        { href: '/signup', label: 'Join free', Icon: UserPlus },
         { href: '/login', label: 'Sign in', Icon: User },
-        { href: '/signup', label: 'Sign up', Icon: User },
       ]
 
   return (
@@ -59,6 +59,12 @@ export function MenuSheet({
       descriptionClassName="sr-only"
       className="vp-ask-sheet vp-menu-sheet"
     >
+        {!signedIn && (
+          <div className="px-2 pb-1">
+            <p className="text-base font-semibold">Join VibePeep — it&rsquo;s free</p>
+            <p className="mt-1 text-sm text-muted-foreground">Save events, get a reminder the day before, and keep your saves on every device.</p>
+          </div>
+        )}
         <ul className="mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-1">
           {items.map((item) => {
             const { Icon } = item

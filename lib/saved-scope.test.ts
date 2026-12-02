@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isSavedEvent, keepDeviceLocalSaves, saveRemovalRows, savedStorageKey, savesToUpload, visibleSavedCount } from './saved-scope'
+import { guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, saveRemovalRows, savedStorageKey, savesToUpload, visibleSavedCount } from './saved-scope'
 
 test('saved favourites are empty when signed out and are not shared between accounts', () => {
   assert.equal(savedStorageKey(null), null)
@@ -68,4 +68,37 @@ test('a series toggle removes every saved occurrence, and only those', () => {
   assert.deepEqual(saveRemovalRows(list, { id: 'evt-again', seriesKey: '' }), [])
   // A Local listing's other dates remove nothing: per-date saves stand.
   assert.deepEqual(saveRemovalRows(list, { id: 'local-abc-2026-12-14' }), [])
+})
+
+test('signed-out saves live in one guest bucket, never in an account cache', () => {
+  const guest = guestStorageKey()
+  assert.equal(guest, 'sydney-events-saved-v1:guest')
+  assert.notEqual(guest, savedStorageKey('user-a'))
+  assert.equal(guest.includes('user-'), false)
+})
+
+test('the join ask is due at the second device save, and only once', () => {
+  assert.equal(joinAskDue(1, false), false)
+  assert.equal(joinAskDue(2, false), true)
+  assert.equal(joinAskDue(3, false), true)
+  assert.equal(joinAskDue(2, true), false)
+  assert.equal(joinAskDue(5, true), false)
+})
+
+test('guest saves land in an account only where the account does not already hold them', () => {
+  const guest = [
+    { id: 'evt-new' },
+    { id: 'evt-held', seriesKey: 'series-a' },
+    { id: 'evt-series-mate', seriesKey: 'series-b' },
+    { id: 'local-abc-2026-12-07' },
+  ]
+  const account = [
+    { id: 'evt-held', seriesKey: 'series-a' },
+    { id: 'evt-other-date', seriesKey: 'series-b' },
+  ]
+  // evt-held is already the account's; evt-series-mate is another date of a
+  // series the account holds; the new event and the dated local save land.
+  assert.deepEqual(guestSavesToLand(guest, account).map((r) => r.id), ['evt-new', 'local-abc-2026-12-07'])
+  assert.deepEqual(guestSavesToLand(guest, []).map((r) => r.id), ['evt-new', 'evt-held', 'evt-series-mate', 'local-abc-2026-12-07'])
+  assert.deepEqual(guestSavesToLand([], account), [])
 })

@@ -23,12 +23,14 @@ export async function POST(req: Request) {
     const homeCity = typeof body.homeCity === 'string' && body.homeCity ? body.homeCity : 'Sydney'
 
     if (!/^\S+@\S+\.\S+$/.test(email)) return NextResponse.json({ error: 'Enter a valid email' }, { status: 400 })
-    // Event-goers give a birth year (anyone without one is asked for it after signing in).
+    // Event-goers give a birth year at sign-up or in the skippable post-join
+    // step (D2): the account no longer refuses to exist without one. When a
+    // year is given it is validated and age-checked exactly as before, and
+    // anyone still without one is asked for it after signing in.
     // The age block runs before the password rules so an under-16 visitor is not asked to invent a stronger password.
     let birthYear: number | undefined
-    if (role === 'CONSUMER' || (body.birthYear != null && body.birthYear !== '')) {
+    if (body.birthYear != null && body.birthYear !== '') {
       const p = parseBirthYear(body.birthYear)
-      if (role === 'CONSUMER' && (p.error || p.year == null)) return NextResponse.json({ error: p.error ?? 'Enter the year you were born' }, { status: 400 })
       if (p.error || p.year == null) return NextResponse.json({ error: p.error ?? 'Enter the year you were born' }, { status: 400 })
       const geo = under16GeoBlock(req.headers.get('x-vercel-ip-country'), p.year)
       if (geo) return NextResponse.json({ error: geo }, { status: 403 })

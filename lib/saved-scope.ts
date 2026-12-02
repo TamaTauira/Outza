@@ -1,6 +1,12 @@
 /**
- * Saved favourites are per account. A signed-out browser has no saved list,
- * and a device cache from another account is never uploaded or shown.
+ * Saved favourites are per account. A device cache from another account is
+ * never uploaded or shown.
+ *
+ * Signed-out saves are the one exception, and they belong to no account:
+ * they sit in this device's guest bucket until a sign-in lands the ones the
+ * account doesn't already hold (guestSavesToLand), through the account's own
+ * one-at-a-time save path. The bucket is emptied as they land, so the next
+ * account on this device starts from its own saves only.
  */
 
 export const SAVED_KEY_PREFIX = 'sydney-events-saved-v1'
@@ -17,6 +23,34 @@ export function savedStorageKey(userId: string | null | undefined): string | nul
 
 export function pendingStorageKey(userId: string): string {
   return `${PENDING_KEY_PREFIX}:user:${userId}`
+}
+
+export const GUEST_SAVED_KEY = 'sydney-events-saved-v1:guest'
+
+/** Storage key for this device's signed-out saves. One bucket per device; it is not an account cache. */
+export function guestStorageKey(): string {
+  return GUEST_SAVED_KEY
+}
+
+/** The join ask is made once, when the second event is saved on this device. */
+export function joinAskDue(guestCountAfterSave: number, alreadyAsked: boolean): boolean {
+  return guestCountAfterSave >= 2 && !alreadyAsked
+}
+
+/**
+ * Which of this device's signed-out saves land in an account at sign-in.
+ * A save the account already holds — the same event, or another date of a
+ * series it already holds — is not landed twice. The rest are queued
+ * through the account's own one-at-a-time save path, never a bulk import.
+ */
+export function guestSavesToLand<T extends { id: string; seriesKey?: string | null }>(guest: T[], account: T[]): T[] {
+  const ids = new Set(account.map((row) => row.id))
+  const series = new Set(account.map((row) => eventSeriesKey(row)).filter(Boolean))
+  return guest.filter((row) => {
+    if (ids.has(row.id)) return false
+    const key = eventSeriesKey(row)
+    return !(key && series.has(key))
+  })
 }
 
 /** Badge count. Signed out is always zero, even if this browser still holds another account's cache. */

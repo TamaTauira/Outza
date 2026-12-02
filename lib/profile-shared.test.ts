@@ -129,15 +129,19 @@ test('account About you enables Save Details from validity and still writes the 
   assert.match(route, /prisma\.user\.update/)
 })
 
-test('signup API requires a birth year for event-goers', async () => {
+test('signup API no longer requires a birth year for event-goers (D2: it is collected in the post-join step)', async () => {
+  // No birth year and a too-short password: the request must get past the
+  // (now optional) birth-year step and fail on the password rule instead —
+  // before D2 it was refused with the year error before anything else ran.
   const res = await POST(new NextRequest('http://localhost/api/signup', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'noyer@example.com', password: 'secret12', role: 'CONSUMER' }),
+    body: JSON.stringify({ email: 'noyer@example.com', password: 'secret', role: 'CONSUMER' }),
   }))
   assert.equal(res.status, 400)
   const body = await res.json()
-  assert.match(body.error, /year you were born/)
+  assert.match(body.error, /at least 8 characters/)
+  assert.doesNotMatch(body.error, /year you were born/)
 })
 
 test('signup API blocks an EU under-16 before creating an account', async () => {
