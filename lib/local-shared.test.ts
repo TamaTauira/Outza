@@ -30,6 +30,12 @@ test('maps a full listing and caps the description at 400 characters', () => {
   assert.equal(board.city, 'Sydney')
 })
 
+test('a known section label wins over the stored bucket short name', () => {
+  assert.equal(localToBoard({ ...full, sectionLabel: 'Pop-up' }).category, 'Pop-up')
+  assert.equal(localToBoard({ ...full, sectionLabel: null }).category, 'Garage sale')
+  assert.equal(localToBoard(full).category, 'Garage sale')
+})
+
 test('a missing or null description degrades to an empty string', () => {
   const rest: LocalOccurrence = { ...full, description: undefined }
   assert.equal(localToBoard(rest).description, '')

@@ -50,6 +50,8 @@ export interface SavedEvent {
   confidenceLevel?: 'high' | 'medium' | 'low'
   /** Detail link for non-board items (e.g. VibePeep Local listings); defaults to the event page. */
   href?: string
+  /** Local section key, set on Local board records so the map popup's picture resolves from the section's holding scene. */
+  section?: string | null
   imageUrl?: string | null
   imageWidth?: number | null
   imageHeight?: number | null

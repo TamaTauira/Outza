@@ -57,6 +57,42 @@ test('category names map onto the ten holding-image folders, and unknown categor
   }
 })
 
+test('local section display names resolve to the same scenes as their section keys', () => {
+  // A saved Local listing carries its section's short name (the board
+  // card tag) as its category; the name must land on the section's scene,
+  // not the generic fallback.
+  const shorts: Record<string, string> = {
+    'Garage sale': 'garage-sales',
+    'Warehouse sale': 'community',
+    'School fete': 'family',
+    Market: 'markets',
+    'Pop-up': 'neighbourhood-popups',
+    'Run clubs & sport': 'sports',
+    Community: 'community',
+    'Charity event': 'charity-events',
+    'Dog-friendly': 'dog-friendly',
+    'Art & exhibitions': 'arts-culture',
+    Workshop: 'education',
+    Fair: 'community',
+    'Trivia night': 'nightlife',
+    'Kids & family': 'family',
+  }
+  for (const [name, slug] of Object.entries(shorts)) assert.equal(placeholderSlug(name), slug, name)
+  // The full section labels resolve the same way.
+  assert.equal(placeholderSlug('Pop-ups'), 'neighbourhood-popups')
+  assert.equal(placeholderSlug('School fetes'), 'family')
+  assert.equal(placeholderSlug('Trivia & games nights'), 'nightlife')
+  assert.equal(placeholderSlug('Dog-friendly meetups'), 'dog-friendly')
+  // Legacy snapshot strings (pre-section-label saves) land on scenes too:
+  // the four LOCAL_CATEGORIES shorts and full labels.
+  assert.equal(placeholderSlug('Market / pop-up'), 'markets')
+  assert.equal(placeholderSlug('Community event'), 'community')
+  assert.equal(placeholderSlug('Garage & moving sales'), 'garage-sales')
+  assert.equal(placeholderSlug('Warehouse sales'), 'community')
+  assert.equal(placeholderSlug('Markets & pop-up shops'), 'markets')
+  assert.equal(placeholderSlug('Community events & activities'), 'community')
+})
+
 test('subTag hints pick the markets and stage scenes over their parent categories', () => {
   assert.equal(placeholderSlug('Food & Drink', ['Market']), 'markets')
   assert.equal(placeholderSlug('Community', ['Markets']), 'markets')

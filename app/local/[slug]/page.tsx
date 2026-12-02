@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound, permanentRedirect } from 'next/navigation'
 import { cityDef } from '@/lib/cities'
+import { sectionByKey } from '@/lib/community-shared'
 import { localCategoryLabel, localPath } from '@/lib/local-shared'
 import { jsonLdString } from '@/lib/seo-server'
 import { tzOffset } from '@/lib/seo'
@@ -15,7 +16,9 @@ type Props = { params: Promise<{ slug: string }>; searchParams: Promise<Record<s
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const l = await loadLocalListing((await params).slug)
   if (!l) return { title: 'Listing not found', robots: { index: false }, openGraph: { title: 'Listing not found · VibePeep' } }
-  const desc = `${localCategoryLabel(l.category)} in ${l.suburb}, ${l.city} · ${l.schedule}. ${l.description.replace(/\s+/g, ' ').slice(0, 120)}…`
+  // The share/search label is the listing's Local section, like every
+  // other surface — not the stored category's label.
+  const desc = `${sectionByKey(l.section)?.label ?? localCategoryLabel(l.category)} in ${l.suburb}, ${l.city} · ${l.schedule}. ${l.description.replace(/\s+/g, ' ').slice(0, 120)}…`
   const image = openGraphImage(l.imageUrl, l.title)
   return {
     title: `${l.title} · ${l.suburb}`,
