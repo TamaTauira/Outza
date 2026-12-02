@@ -9,7 +9,7 @@ type Counts = Record<ReactionKind, number>
 
 const EMPTY: Counts = { HOT: 0, LOVE: 0, INTERESTED: 0, EXCITED: 0, GOING: 0 }
 
-export function EventReactions({ eventId, signedIn }: { eventId: string; signedIn: boolean }) {
+export function EventReactions({ eventId, signedIn, compact = false }: { eventId: string; signedIn: boolean; compact?: boolean }) {
   const pathname = usePathname()
   const router = useRouter()
   const [ready, setReady] = useState(false)
@@ -68,7 +68,7 @@ export function EventReactions({ eventId, signedIn }: { eventId: string; signedI
 
   return (
     <div className="min-w-0">
-      <p className="text-xs font-medium text-muted-foreground mb-1.5">What’s the vibe?</p>
+      <p className={cn('font-medium text-muted-foreground', compact ? 'mb-1 text-caption' : 'mb-1.5 text-xs')}>What’s the vibe?</p>
       <div className="flex w-full min-w-0 flex-wrap gap-2" role="group" aria-label="Event reactions">
         {REACTION_KINDS.map((kind) => {
           const active = mine.includes(kind)
@@ -81,7 +81,8 @@ export function EventReactions({ eventId, signedIn }: { eventId: string; signedI
               disabled={busy === kind}
               onClick={() => toggle(kind)}
               className={cn(
-                'inline-flex h-11 max-w-full items-center gap-1 rounded-full border px-3 text-sm font-semibold',
+                'inline-flex max-w-full items-center gap-1 rounded-full border font-semibold',
+                compact ? 'h-10 px-3 text-xs' : 'h-11 px-3 text-sm',
                 active ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:bg-muted',
               )}
             >

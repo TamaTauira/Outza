@@ -1,7 +1,8 @@
 /**
  * Outbound listing links. Client-safe.
  * Ticket URL, then the source listing, then the organiser, then a search on that source's site.
- * "Get tickets" only when the chosen URL is a ticket link. Everything else is "More info".
+ * Labels say where the click goes, never that VibePeep sells anything:
+ * a ticket link is "Tickets at organiser"; other links name their destination.
  */
 import { SOURCES } from '@/lib/quality'
 import { eventPath } from '@/lib/seo'
@@ -195,7 +196,7 @@ export function sourceSearchUrl(source?: string | null, title?: string | null): 
 export type OutboundKind = 'ticket' | 'source' | 'organiser' | 'search'
 export interface OutboundLink {
   href: string
-  label: 'Get tickets' | 'More info'
+  label: 'Tickets at organiser' | 'More info at organiser' | 'More info at source' | 'More info'
   kind: OutboundKind
 }
 
@@ -223,13 +224,13 @@ export function eventOutbound(ev: {
     const href = sourceSearchUrl(ev.source, ev.title)
     // A web search is not a ticket page. Callers hide the button instead of sending people to Google.
     if (/google\.com\/search/i.test(href)) return null
-    return { href, label: 'More info', kind: 'search' }
+    return { href, label: 'More info at source', kind: 'search' }
   }
   const href = stripTrackingParams(chosen.href) ?? chosen.href
   if (isTicketLink(chosen.href, ev.source, chosen.field)) {
-    return { href, label: 'Get tickets', kind: 'ticket' }
+    return { href, label: 'Tickets at organiser', kind: 'ticket' }
   }
-  return { href, label: 'More info', kind: chosen.kind }
+  return { href, label: chosen.kind === 'organiser' ? 'More info at organiser' : 'More info at source', kind: chosen.kind }
 }
 
 /** Normalise URLs before they are stored. A non-ticket URL is kept as the source page, not as a ticket link. */

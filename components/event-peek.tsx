@@ -277,7 +277,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                 time={clock}
                 timeZoneLabel={city.name}
                 price={priced.label}
-                priceNote={priced.kind === 'paid' && (event.quality?.price?.fees || event.quality?.price?.freeNote) ? (<>{[event.quality?.price?.fees, event.quality?.price?.freeNote].filter((note): note is string => !!note).map((note) => (<span key={note} className="block">{note}</span>))}</>) : null}
+                priceNote={priced.kind === 'paid' && event.quality?.price?.freeNote ? (<span className="block">{event.quality.price.freeNote}</span>) : null}
                 venue={placeTitle ? (
                   <>
                     <span className="font-medium">{placeTitle}</span>
@@ -305,29 +305,6 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                 />
               </div>
               <EventReactions eventId={event.id} signedIn={signedIn} />
-              <div className={eventActionRowClass()}>
-                <SaveButton saved={saved} onClick={() => toggle(savedEvent, surface)} variant="stack" />
-                <ItineraryButton event={savedEvent} stack surface={surface} />
-                <AddToPlanButton eventId={event.id} city={event.city} icon surface={surface} className="min-w-0" />
-                <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event, surface)} />
-              </div>
-              {outbound ? (
-                <a
-                  href={outbound.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => {
-                    const kind = outbound.kind === 'ticket' ? 'ticket' : 'info'
-                    const body = new Blob([JSON.stringify({ kind })], { type: 'application/json' })
-                    navigator.sendBeacon?.(`/api/events/${event.id}/click`, body)
-                  }}
-                  className="flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-base font-semibold text-primary-foreground"
-                >
-                  {outbound.label} <ExternalLink className="h-4 w-4" />
-                </a>
-              ) : (
-                <p className="text-center text-sm text-muted-foreground">No ticket link yet</p>
-              )}
               <a
                 href={path}
                 onClick={(click) => {
@@ -341,6 +318,31 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                 Open the full event page
               </a>
             </div>
+          </div>
+          <div className="shrink-0 space-y-2 border-t border-border bg-background px-4 py-3 sm:px-6">
+            <div className={eventActionRowClass()}>
+              <SaveButton saved={saved} onClick={() => toggle(savedEvent, surface)} variant="stack" />
+              <ItineraryButton event={savedEvent} stack surface={surface} />
+              <AddToPlanButton eventId={event.id} city={event.city} icon surface={surface} className="min-w-0" />
+              <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event, surface)} />
+            </div>
+            {outbound ? (
+              <a
+                href={outbound.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  const kind = outbound.kind === 'ticket' ? 'ticket' : 'info'
+                  const body = new Blob([JSON.stringify({ kind })], { type: 'application/json' })
+                  navigator.sendBeacon?.(`/api/events/${event.id}/click`, body)
+                }}
+                className="flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-base font-semibold text-primary-foreground"
+              >
+                {outbound.label} <ExternalLink className="h-4 w-4" />
+              </a>
+            ) : (
+              <p className="text-center text-sm text-muted-foreground">No ticket link yet</p>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 import { eventPictureFrom } from '@/lib/images/display-spec'
 import Link from 'next/link'
-import { ArrowLeft, ExternalLink, Tag, Loader2, Megaphone, Users, Info, Share2, Repeat } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Tag, Loader2, Megaphone, Users, Share2, Repeat } from 'lucide-react'
 import { EventActionButton, eventActionRowClass } from '@/components/event-action-button'
 import { EventDetailRow, EventDetails } from '@/components/event-details'
 import { SaveButton } from '@/components/save-button'
@@ -37,7 +37,7 @@ import { descriptionParagraphs } from '@/lib/description-text'
 import { OrganiserUpdateNotice } from '@/components/organiser-update-notice'
 import { ClaimedTick } from '@/components/ClaimedTick'
 import { EventReactions } from '@/components/event-reactions'
-import { ListingSources } from '@/components/listing-sources'
+import { ListingSources, ListingHowItWorks } from '@/components/listing-sources'
 
 const REDUNDANT_SCHEDULE = new Set(['Start time listed', 'Start and finish listed'])
 
@@ -157,7 +157,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
     allDay: event.allDay,
     city: event.city,
   })
-  const sourceLink = (className: string) => outbound && (
+  const sourceLink = (className: string, hideIcon = false) => outbound && (
     <a
       href={outbound.href}
       onClick={() => {
@@ -169,7 +169,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
       rel="noopener noreferrer"
       className={className}
     >
-      {outbound.label} <ExternalLink className="h-4 w-4" />
+      <span className="min-w-0 truncate">{outbound.label}</span>{!hideIcon && <> <ExternalLink className="h-4 w-4 shrink-0" /></>}
     </a>
   )
   const ticketClass = 'flex h-12 items-center justify-center gap-2 rounded-full bg-primary px-4 text-base font-semibold text-primary-foreground transition-opacity hover:opacity-90'
@@ -205,18 +205,18 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
         )}
       />
 
-      {outbound && !ended ? sourceLink(`${ticketClass} w-full`) : outbound ? sourceLink('inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary underline underline-offset-2') : <p className="text-sm text-muted-foreground">No ticket link yet</p>}
-      {!ended && (
-        <div data-print-hide>
-          <EventReactions eventId={event.id} signedIn={signedIn} />
-        </div>
-      )}
+      {outbound && !ended ? sourceLink(cn(ticketClass, 'w-full max-lg:hidden')) : outbound ? sourceLink('inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary underline underline-offset-2') : <p className="text-sm text-muted-foreground">No ticket link yet</p>}
       <div data-print-hide className={eventActionRowClass(ended)}>
         {!ended && <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="stack" />}
         {!ended && <ItineraryButton event={event} stack />}
         {!ended && <AddToPlanButton eventId={event.id} city={event.city} icon className="min-w-0" />}
         <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event)} />
       </div>
+      {!ended && (
+        <div data-print-hide>
+          <EventReactions eventId={event.id} signedIn={signedIn} compact />
+        </div>
+      )}
     </aside>
   )
 
@@ -293,10 +293,6 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
             {event?.venueUpdate && <OrganiserUpdateNotice notice={event.venueUpdate} kind="venue" />}
             {event?.organiserUpdate && <OrganiserUpdateNotice notice={event.organiserUpdate} />}
             {event?.listingCaution && <p className="text-xs text-muted-foreground">{event.listingCaution}</p>}
-            <p className="flex items-start gap-1.5 text-xs leading-snug text-muted-foreground">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
-              <span>Event details may change. Confirm times, availability and prices with the organiser before attending.</span>
-            </p>
             {event?.isMine && (
               <Link href={`/promoter?tab=promote&event=${event.id}`} className="inline-flex items-center gap-2 h-9 px-3 rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90">
                 <Megaphone className="w-4 h-4" />Promote this event
@@ -312,7 +308,6 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
                 {!event.isMine && <FollowPromoterButton promoterId={event.promoter.id} initialFollowing={!!event.followingPromoter} signedIn={signedIn} />}
               </p>
             )}
-            <FollowListing category={event.category} venueName={event.venueName} city={event.city} />
           </header>
 
           <div className="lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1 lg:row-span-2">{card}</div>
@@ -320,14 +315,8 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
           <div className="min-w-0 space-y-4 lg:col-start-1">
             {event?.description ? <Lowdown text={event.description} /> : null}
             <EventExtras event={event} />
-            <div data-print-hide>
-              <ListingTrustActions event={event} />
-            </div>
+            <FollowListing category={event.category} venueName={event.venueName} city={event.city} />
           </div>
-        </div>
-
-        <div data-print-hide>
-          <LocalRecommendations eventId={event.id} eventTitle={event.title} venue={event.venueName} />
         </div>
 
         {(related?.length ?? 0) > 0 && (
@@ -340,13 +329,27 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
             </div>
           </div>
         )}
+
+        <div data-print-hide>
+          <LocalRecommendations eventId={event.id} eventTitle={event.title} venue={event.venueName} />
+        </div>
+
+        <div data-print-hide>
+          <ListingTrustActions event={event} />
+        </div>
+
+        <div className="mt-8" data-print-hide>
+          <ListingHowItWorks provenance={event?.provenance ?? null} />
+        </div>
       </main>
 
       {!ended && (
-        <div className="vp-ticket-bar fixed inset-x-0 z-30 border-t border-border bg-background/95 px-4 py-2 backdrop-blur lg:hidden">
-          <div className="mx-auto flex max-w-lg items-center gap-3">
-            <p className="min-w-0 flex-1 truncate text-sm font-semibold">{price}</p>
-            {outbound ? sourceLink(`${ticketClass} shrink-0`) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
+        <div className="vp-ticket-bar fixed inset-x-0 z-30 border-t border-border bg-background/95 px-3 py-2 backdrop-blur lg:hidden">
+          <div className="mx-auto flex max-w-lg items-center gap-1.5">
+            <SaveButton saved={savedNow} onClick={() => toggle(event)} />
+            <ItineraryButton event={event} compact className="h-11 w-11 shadow-none" />
+            <p className="shrink-0 whitespace-nowrap text-sm font-semibold">{price}</p>
+            {outbound ? sourceLink('flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90', true) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
           </div>
         </div>
       )}
