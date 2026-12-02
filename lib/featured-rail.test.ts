@@ -390,6 +390,24 @@ test('different showings on the same day keep their own prices on the rail', () 
   assert.equal(late[0].priceMax, 40)
 })
 
+test('a finished duplicate inside the window does not blank the still-running showing price', () => {
+  // The 6:30pm copy finished at 7:30pm; the 7:00pm copy runs to 10pm.
+  // Their starts sit inside the 45-minute window, but the finished
+  // copy is not a live statement about the running showing's price —
+  // its $99 must not blank the $40 the board shows.
+  const today = [
+    card({ id: 'finished-copy', title: 'Jazz Night Live', time: '18:30', endTime: '19:30', isFree: false, price: '$99', priceMin: 99, priceMax: 99 }),
+    card({ id: 'live-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }),
+  ]
+  const items = rail({ today, nowMinutes: 20 * 60 })
+  assert.equal(items.length, 1)
+  assert.equal(items[0].id, 'live-copy')
+  assert.equal(items[0].isFree, false)
+  assert.equal(items[0].price, '$40')
+  assert.equal(items[0].priceMin, 40)
+  assert.equal(items[0].priceMax, 40)
+})
+
 test('a from-floor duplicate beside its range renders the range on the rail', () => {
   const today = [
     card({ id: 'from-copy', title: 'Jazz Night Live', time: '19:00', endTime: '22:00', isFree: false, price: 'From $75', priceMin: 75, priceMax: 75 }),
