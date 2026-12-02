@@ -4,7 +4,11 @@ import { Bookmark } from 'lucide-react'
 import { EventActionButton } from '@/components/event-action-button'
 import { cn } from '@/lib/utils'
 
-/** Bookmark everywhere. The visible word is Saved once the event is saved. */
+/** Bookmark everywhere. The stack variant shows the word under the glyph;
+ * the box variant is the same outlined tile with the glyph alone — the
+ * word survives only as the accessible name (owner call, 2026-12-03:
+ * the word came off the list-row Save, where "Saved" truncated to
+ * "Sa…" inside the row's narrow actions column). */
 export function SaveButton({
   saved,
   onClick,
@@ -18,10 +22,33 @@ export function SaveButton({
   /** Accessible name. The stack variant shows Save or Saved as the visible word. */
   label?: string
   tone?: 'surface' | 'media'
-  variant?: 'icon' | 'stack'
+  variant?: 'icon' | 'stack' | 'box'
   className?: string
 }) {
   const name = label ?? (saved ? 'Saved' : 'Save')
+  if (variant === 'box') {
+    return (
+      <button
+        type="button"
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          onClick()
+        }}
+        aria-pressed={saved}
+        aria-label={name}
+        title={name}
+        className={cn(
+          'relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          saved ? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted',
+          className,
+        )}
+      >
+        <Bookmark className={cn('h-5 w-5', saved && 'fill-current')} aria-hidden />
+      </button>
+    )
+  }
   if (variant === 'stack') {
     return (
       <EventActionButton
