@@ -58,13 +58,8 @@ export const PRO_PLAN = {
   perks: ['15% off packages, add-ons and short boosts', 'Promoter Pro on your account', 'Views and ticket-link analytics on all your events'],
 }
 
-/** Monthly organiser plans. Purchase and plan changes live in the promoter dashboard. */
-export const BUSINESS_PLANS = [
-  { key: 'FREE', name: 'Free', monthlyCents: 0, value: 'List events for free and buy a one-off boost when you want the extra eyes', live: true },
-  { key: 'LOCAL_PRO', name: 'Local Pro', monthlyCents: 3900, value: 'Five short boosts at once, plan invoices, and cancel or switch without emailing us', live: false },
-  { key: 'GROWTH', name: 'Growth', monthlyCents: 9900, value: 'Fifteen short boosts, schedule 60 days ahead, hourly results and a CSV export', live: false },
-  { key: 'VENUE_PLUS', name: 'Venue Plus', monthlyCents: 19900, value: 'Forty short boosts, pause the lot, and a 7-day refund window when a boost has not been shown', live: false },
-] as const
+/** Monthly organiser plans live in ORGANISER_PLANS (lib/sponsorship) — the same
+ *  list Pro & billing renders. There is no second plan list. */
 
 /** Local business recommendation shown beneath a single event, until that event ends. Flat price. */
 export const LOCAL_AD = {

@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { CITIES } from '@/lib/cities'
 import { sydneyToday } from '@/lib/event-store'
 import { lastRefreshAt } from '@/lib/seo-server'
 
@@ -7,6 +8,12 @@ export type SupplySnapshot = {
   cities: number
   sources: number
   updated: string | null
+  /** Real first-party audience for the last 7 Sydney days. Null when it cannot be read. */
+  audience: {
+    browsers: number
+    saves: number
+    topSaved: { title: string; venue: string; saves: number } | null
+  } | null
 }
 
 /** Real catalogue counts. Returns null when the database cannot be read, and never fills in a guess. */
@@ -23,12 +30,61 @@ export async function supplySnapshot(): Promise<SupplySnapshot | null> {
     ])
     return {
       events,
-      cities: cityRows.filter((row) => row.city).length,
+      // The product has nine selectable cities; ingest-only cities (Newcastle,
+      // Wollongong) fold into Sydney and are never counted as their own city.
+      cities: cityRows.filter((row) => row.city && CITIES.some((city) => city.name === row.city)).length,
       sources: sourceRows.filter((row) => row.source).length,
       updated: refresh?.toISOString() ?? null,
+      audience: await audienceSnapshot(from),
     }
   } catch (err) {
     console.error('promoter supply snapshot failed', err instanceof Error ? err.message : err)
+    return null
+  }
+}
+
+/** Audience-side proof, computed from the product's own first-party counts. */
+async function audienceSnapshot(from: Date): Promise<SupplySnapshot['audience']> {
+  try {
+    // One window for both metrics: the last 7 Sydney days, today included.
+    // `from` is Sydney today at UTC midnight (the codebase's date convention),
+    // so the day strings and the saves window cover the same 7 calendar days.
+    const days = Array.from({ length: 7 }, (_, i) => new Date(from.getTime() - i * 86400000).toISOString().slice(0, 10))
+    const windowStart = new Date(from.getTime() - 6 * 86400000)
+    const [visitorRows, saves, topGroups] = await Promise.all([
+      prisma.audienceDay.groupBy({ by: ['visitorId'], where: { day: { in: days } } }),
+      prisma.savedEvent.count({ where: { createdAt: { gte: windowStart } } }),
+      prisma.savedEvent.groupBy({
+        by: ['eventId'],
+        where: { createdAt: { gte: windowStart } },
+        _count: { eventId: true },
+        orderBy: { _count: { eventId: 'desc' } },
+        take: 25,
+      }),
+    ])
+    let topSaved: { title: string; venue: string; saves: number } | null = null
+    const candidates = topGroups.filter((group) => group._count.eventId >= 3)
+    if (candidates.length) {
+      const events = await prisma.event.findMany({
+        where: { id: { in: candidates.map((group) => group.eventId) }, date: { gte: from }, hidden: false, deletedAt: null },
+        select: { id: true, title: true, venueName: true, moderationStatus: true, approvalState: true, status: true },
+      })
+      const byId = new Map(events.map((event) => [event.id, event]))
+      for (const group of candidates) {
+        const event = byId.get(group.eventId)
+        if (!event) continue
+        // The codebase's public-visibility standard (publicReportHref):
+        // unapproved, moderation-hidden and cancelled listings are not public.
+        if (event.approvalState && event.approvalState !== 'APPROVED') continue
+        if (event.moderationStatus === 'review' || event.moderationStatus === 'hidden') continue
+        if (event.status === 'CANCELLED') continue
+        topSaved = { title: event.title, venue: event.venueName, saves: group._count.eventId }
+        break
+      }
+    }
+    return { browsers: visitorRows.length, saves, topSaved }
+  } catch (err) {
+    console.error('promoter audience snapshot failed', err instanceof Error ? err.message : err)
     return null
   }
 }

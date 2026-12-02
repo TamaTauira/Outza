@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { BUSINESS_PLANS } from './tiers'
 import {
   BOOSTS,
+  ORGANISER_PLANS,
   campaignIsServing,
   expireReason,
   mixSponsored,
   monthlyRecurringRevenue,
   placementMargin,
   planBoost,
-  planPricesMatchPublicCatalogue,
   refundEligible,
   stripeRefundBlocked,
   repeatPurchase90d,
@@ -33,9 +32,11 @@ function boost(over: Record<string, unknown> = {}) {
   )
 }
 
-test('public plan prices match the chargeable catalogue', () => {
-  assert.equal(planPricesMatchPublicCatalogue(), true)
-  assert.equal(BUSINESS_PLANS.find((p) => p.key === 'LOCAL_PRO')?.monthlyCents, 3900)
+test('the organiser plan catalogue is the one canonical list, at the billing prices', () => {
+  assert.deepEqual(
+    ORGANISER_PLANS.map((p) => [p.id, p.monthlyCents]),
+    [['LOCAL_PRO', 3900], ['GROWTH', 9900], ['VENUE_PLUS', 19900]],
+  )
 })
 
 test('a mixed rail keeps organic matches in front and caps sponsored density', () => {

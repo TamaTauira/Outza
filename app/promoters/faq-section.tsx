@@ -2,7 +2,6 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { ChevronDown, Headphones } from 'lucide-react'
 import { PRO_PLAN, formatAud } from '@/lib/tiers'
-import { ORGANISER_PLANS } from '@/lib/sponsorship'
 import { ctaClass, sectionPad } from './styles'
 
 const proPayback = formatAud(Math.ceil(PRO_PLAN.priceCents / (PRO_PLAN.discountPct / 100) / 100) * 100)
@@ -17,7 +16,7 @@ export function FaqSection({ cardsLive = false }: { cardsLive?: boolean }) {
       q: 'When does my campaign start?',
       a: cardsLive
         ? 'Straight away, as soon as payment is confirmed. If you buy again for the same event, the new time is added on to the end.'
-        : 'From the dashboard, as soon as you confirm it. Card payments are not switched on yet, so confirming does not charge a card. Buying again for the same event adds the new time on to the end.',
+        : 'From the dashboard, as soon as you confirm it. Buying again for the same event adds the new time on to the end.',
     },
     {
       q: 'Where does my event appear?',
@@ -28,40 +27,8 @@ export function FaqSection({ cardsLive = false }: { cardsLive?: boolean }) {
       a: 'No lock-in. The packages are one-off payments, and Promoter Pro is a 30-day pass you can extend whenever you like. Monthly plans run month to month and can be cancelled from the dashboard.',
     },
     {
-      q: 'Can I promote more than one event?',
-      a: 'Yes. A package is for one event, and you can buy one for each event on your dashboard. Buying the same package again for an event adds the new time on to the end.',
-    },
-    {
-      q: 'What happens when my promotion ends?',
-      a: <>The sponsored placement stops when the days you paid for run out. A campaign that ran as described is not refunded only because it finishes before the event date, or because fewer people opened the listing than you hoped. If we remove it, the event is cancelled, or it does not appear as described, the <Link href="/refunds" className="font-semibold underline underline-offset-2">refunds page</Link> says what you get, including under the Australian Consumer Law.</>,
-    },
-    {
-      q: 'How does pricing for different durations work?',
-      a: 'Longer runs cost less per day. The price on each card is for the length you pick, and the per-day figure sits under it. The questions below do not repeat those amounts.',
-    },
-    {
       q: 'What’s included in Promoter Pro?',
-      a: `${PRO_PLAN.name} is ${formatAud(PRO_PLAN.priceCents)} for ${PRO_PLAN.days} days, and you can extend it any time. It includes ${PRO_PLAN.perks.join('; ')}. It pays for itself once you spend about ${proPayback} on promotions in a month. Ending it from billing stops the discount and the unlocked analytics. Days already used are not automatically refunded. The refunds page and the Australian Consumer Law still apply.`,
-    },
-    {
-      q: 'Is there a monthly plan?',
-      a: cardsLive
-        ? `Yes. ${ORGANISER_PLANS.map((p) => p.name).join(', ')} are monthly plans — they are in the plans section above, at the prices shown there. You start or switch a plan from Pro & billing in the promoter dashboard. Boost, Spotlight, Headliner and Promoter Pro stay one-off.`
-        : `Yes. ${ORGANISER_PLANS.map((p) => p.name).join(', ')} are monthly plans — they are in the plans section above, at the prices shown there. They are not on sale yet: card payments are not switched on, so the dashboard takes a quote and nothing is charged. Boost, Spotlight, Headliner and Promoter Pro stay one-off.`,
-    },
-    {
-      q: 'What is a short boost?',
-      a: cardsLive
-        ? 'The evening and day passes are priced in the row under the packages. Each is a Sponsored card in Coming up next for your event’s city, bought from the promoter dashboard. A boost that has not been shown can be refunded from the dashboard within 48 hours of the start you picked.'
-        : 'The evening and day passes are priced in the row under the packages, but they are not on sale until card payments are switched on. The dashboard takes a quote and does not charge a card or put the boost live.',
-    },
-    {
-      q: 'How do local recommendations work?',
-      a: <>The price and the placement are on the <Link href="/local-ads" className="font-semibold underline underline-offset-2">local business ads</Link> page. The ad runs until that event ends, always labelled Sponsored. Cancelling it yourself removes it from the event page and does not automatically refund a spot that ran. If we remove it, the event is cancelled, or it did not appear as described, the <Link href="/refunds" className="font-semibold underline underline-offset-2">refunds page</Link> applies.</>,
-    },
-    {
-      q: 'Do you guarantee views or clicks?',
-      a: <>The line by the package buttons is the rule: one-off payment, placement for the days you buy, subject to inventory, and no guarantee of ticket sales. The <Link href="/refunds" className="font-semibold underline underline-offset-2">refunds page</Link> has the rest.</>,
+      a: `${PRO_PLAN.name} is ${formatAud(PRO_PLAN.priceCents)} for ${PRO_PLAN.days} days, and you can extend it any time. It includes ${PRO_PLAN.perks.join('; ')}. It pays for itself once you spend about ${proPayback} on promotions in a month.`,
     },
   ]
 
@@ -83,6 +50,11 @@ export function FaqSection({ cardsLive = false }: { cardsLive?: boolean }) {
               </details>
             ))}
           </div>
+          <p className="mt-5 text-sm text-muted-foreground">
+            Refunds, guarantees and the rest of the fine print live in the{' '}
+            <Link href="/terms/promoters" className="font-semibold underline underline-offset-2">Promoter &amp; Advertising Terms</Link>{' '}
+            and on the <Link href="/refunds" className="font-semibold underline underline-offset-2">refunds page</Link>.
+          </p>
         </div>
         <aside className="rounded-hero bg-[var(--vp-banner)] p-card-lg text-white lg:sticky lg:top-24">
           <Headphones className="h-8 w-8 text-[var(--vp-brand-orange)]" aria-hidden />

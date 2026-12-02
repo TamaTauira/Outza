@@ -15,6 +15,47 @@ const BENEFITS = [
   'Tips written from the numbers on the listing',
 ] as const
 
+/**
+ * A sample of the real weekly recap email (same subject, same table, same
+ * summary line as lib/promoter-report). The event and figures are made up
+ * and labelled as a sample — a promoter's own recap carries their real numbers.
+ */
+export function SampleWeeklyRecap() {
+  return (
+    <figure className="mt-[var(--vp-card-gap)] min-w-0 rounded-3xl border border-border bg-card p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="font-display text-xl font-bold">The weekly recap, in your inbox</h3>
+        <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold">Sample</span>
+      </div>
+      <p className="mt-2 text-sm font-semibold">“Your VibePeep week, in one note”</p>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[30rem] text-left text-sm">
+          <thead className="text-xs uppercase tracking-wide text-muted-foreground">
+            <tr>
+              <th className="py-2 pr-3 font-medium">Event</th>
+              <th className="py-2 pr-3 text-right font-medium">Views</th>
+              <th className="py-2 pr-3 text-right font-medium">Ticket clicks</th>
+              <th className="py-2 pr-3 text-right font-medium">CTR</th>
+              <th className="py-2 text-right font-medium">Saves / going</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-t border-border">
+              <td className="py-2 pr-3">Harbour Lights Live<br /><span className="text-xs text-muted-foreground">The Foundry · figures since it went live</span></td>
+              <td className="py-2 pr-3 text-right tabular-nums">1,240</td>
+              <td className="py-2 pr-3 text-right tabular-nums">96</td>
+              <td className="py-2 pr-3 text-right tabular-nums">7.7%</td>
+              <td className="py-2 text-right tabular-nums">58 / 12</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-4 text-sm"><span className="font-semibold">This week on VibePeep.</span> Opens 312. Get tickets 24. Saves 15. Reactions 6.</p>
+      <figcaption className="mt-3 text-xs text-muted-foreground">Sample recap. The event, venue and figures are made up — yours arrives with your real numbers, every week you ask for it.</figcaption>
+    </figure>
+  )
+}
+
 /** Where each package sits. No sample numbers. */
 export function DashboardPreview() {
   return (

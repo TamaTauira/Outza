@@ -38,8 +38,8 @@ export default async function PromotersPage() {
       <PromoterSalesHeader accountHref={primaryHref} />
       <main className="vp-promoters vp-page-top">
         <Hero primaryHref={primaryHref} primaryLabel={primaryLabel} showSignIn={!signedIn} cardsLive={cardsLive} supply={supply} />
-        <HowItWorks cardsLive={cardsLive} />
         <PromotionStudio isPromoter={isPromoter} cardsLive={cardsLive} />
+        <HowItWorks cardsLive={cardsLive} />
         <BusinessPlans primaryHref={primaryHref} isPromoter={isPromoter} signedIn={signedIn} cardsLive={cardsLive} />
         <ProBand href={primaryHref} label={proLabel} />
         <DashboardSection />
