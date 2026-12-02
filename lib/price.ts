@@ -320,6 +320,23 @@ export function showingPriceConflict(rows: StoredPriceFields[]): boolean {
   return signatures.size > 1
 }
 
+/**
+ * Display rounding (owner decision D6, 2026-12-02): a shown price rounds
+ * half-up to the nearest whole dollar — $74.87 shows as $75. DISPLAY
+ * ONLY: stored values and the read/ingest path (moneyText, via
+ * priceFromAmounts) keep the exact amounts, and the $1,000 flag /
+ * $2,500 suppress thresholds in resolveStoredPrice run on the actual
+ * values before any rounding happens here.
+ */
+export function roundDisplayDollars(n: number): number {
+  return Math.round(n)
+}
+
+/** A price as shown on a surface: whole dollars, rounded half-up. */
+export function displayMoneyText(n: number): string {
+  return `$${roundDisplayDollars(n)}`
+}
+
 /** Board/card label. Resolves the stored string and columns through the one shared precedence. */
 export function formatPrice(
   isFree: boolean,
@@ -333,12 +350,16 @@ export function formatPrice(
   if (r.verbatim) return { prefix: '', value: r.verbatim, kind: 'paid', hasFree: false }
   const min = r.min!
   const max = r.max ?? min
-  if (max === min) {
-    if (r.fromOnly) return { prefix: 'From', value: moneyText(min), kind: 'paid', hasFree: r.hasFree }
-    return { prefix: '', value: moneyText(min), kind: 'paid', hasFree: r.hasFree }
+  // Each end of a range rounds independently; a range whose ends round
+  // to the same dollar shows as that single figure, never "$75–$75".
+  const lo = roundDisplayDollars(min)
+  const hi = roundDisplayDollars(max)
+  if (hi === lo) {
+    if (r.fromOnly) return { prefix: 'From', value: displayMoneyText(lo), kind: 'paid', hasFree: r.hasFree }
+    return { prefix: '', value: displayMoneyText(lo), kind: 'paid', hasFree: r.hasFree }
   }
-  if (min === 0) return { prefix: 'From', value: moneyText(max), kind: 'paid', hasFree: true }
-  return { prefix: '', value: `${moneyText(min)}–${moneyText(max)}`, kind: 'paid', hasFree: r.hasFree }
+  if (lo === 0) return { prefix: 'From', value: displayMoneyText(hi), kind: 'paid', hasFree: r.hasFree }
+  return { prefix: '', value: `${displayMoneyText(lo)}–${displayMoneyText(hi)}`, kind: 'paid', hasFree: r.hasFree }
 }
 
 /** One line for a list row or board card. Missing prices stay “See website”. */

@@ -165,3 +165,29 @@ test('showing price agreement: one signature per stated price, none for an unsta
   assert.equal(fallback.text, 'See website')
   assert.equal(fallback.kind, 'unknown')
 })
+
+test('displayed prices round half-up to whole dollars; stored values and thresholds stay exact (D6)', () => {
+  // The odd-cents figure from the Curtains case shows as a whole dollar.
+  assert.equal(formatPrice(false, '$74.87', 74.87, 74.87).value, '$75')
+  // Half-up, pinned: .50 rounds up, .49 rounds down.
+  assert.equal(formatPrice(false, null, 74.5, 74.5).value, '$75')
+  assert.equal(formatPrice(false, null, 74.49, 74.49).value, '$74')
+  // Range ends round independently.
+  assert.equal(formatPrice(false, null, 74.87, 240.4).value, '$75–$240')
+  // A range that collapses to one figure after rounding shows that
+  // figure alone, never "$75–$75".
+  assert.equal(formatPrice(false, null, 75.2, 75.4).value, '$75')
+  assert.equal(listPriceLabel(false, null, 75.2, 75.4).text, '$75')
+  // "From" uses the rounded minimum.
+  const from = formatPrice(false, 'From $74.87', 74.87, 74.87)
+  assert.equal(from.prefix, 'From')
+  assert.equal(from.value, '$75')
+  // Thresholds run on the ACTUAL amounts: 2500.40 is over the suppress
+  // bound even though it would round to $2500; 1000.40 is in the flag
+  // band and still displays, rounded.
+  assert.equal(formatPrice(false, null, 2500.4, 2500.4).kind, 'unknown')
+  assert.equal(formatPrice(false, null, 1000.4, 1000.4).value, '$1000')
+  // Free and no-price fallbacks are unchanged by rounding.
+  assert.equal(formatPrice(true, null).value, 'Free')
+  assert.equal(formatPrice(false, null).value, 'See website')
+})
