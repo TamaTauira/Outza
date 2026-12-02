@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { collapseShowings, hiddenFromPublic, publicShowingSiblings, sameShowing, titleAgreesWithSession } from './listing-visibility'
+import { resolveShowingPriceFields } from './price'
 
 const night = {
   city: 'Sydney',
@@ -210,4 +212,34 @@ test('the event-page sibling set drops non-public copies before pricing', () => 
   const otherShowing = { ...event, id: 'other-showing', time: '14:00' }
   const kept = publicShowingSiblings(event, [genuine, wrongDay, finished, otherShowing])
   assert.deepEqual(kept.map((row) => row.id), ['genuine'])
+})
+
+test('cancelled copies are not event-page price siblings; postponed copies still are', () => {
+  // Board parity (boardWhere: status not CANCELLED, and nothing else):
+  // a cancelled duplicate never prices against the live showing, while
+  // a POSTPONED copy stays in the set exactly as it does on the board.
+  const event = { city: 'Sydney', date: '2028-06-05', time: '21:00', title: 'Jazz Night Live', venueName: 'Curtains', isFree: false, price: '$40', priceMin: 40, priceMax: 40 }
+  const cancelled99 = { ...event, id: 'cancelled-99', status: 'CANCELLED', price: '$99', priceMin: 99, priceMax: 99 }
+  const postponed = { ...event, id: 'postponed', status: 'POSTPONED' }
+  const kept = publicShowingSiblings(event, [cancelled99, postponed])
+  assert.deepEqual(kept.map((row) => row.id), ['postponed'])
+  // The live $40 showing keeps its price — no false conflict from the
+  // cancelled $99 copy.
+  assert.deepEqual(resolveShowingPriceFields([event, ...kept]), { isFree: false, price: '$40', priceMin: 40, priceMax: 40 })
+  // And a cancelled $40 copy cannot stamp a price onto a live showing
+  // that states none.
+  const unpriced = { ...event, id: 'live', price: null, priceMin: null, priceMax: null }
+  const cancelled40 = { ...event, id: 'cancelled-40', status: 'CANCELLED' }
+  assert.deepEqual(publicShowingSiblings(unpriced, [cancelled40]), [])
+  assert.equal(resolveShowingPriceFields([unpriced, ...publicShowingSiblings(unpriced, [cancelled40])]), null)
+})
+
+test('the event-detail sibling query itself excludes cancelled rows and fetches status', () => {
+  // The helper filter above is the second line of defence; the query
+  // must mirror boardWhere so cancelled rows never load at all, and it
+  // must select status for the helper to see.
+  const detail = readFileSync(new URL('./event-detail.ts', import.meta.url), 'utf8')
+  const siblingQuery = detail.slice(detail.indexOf('showingSiblings'))
+  assert.ok(siblingQuery.includes("status: { not: 'CANCELLED' }"), 'the sibling query must exclude CANCELLED rows like boardWhere')
+  assert.ok(siblingQuery.includes('status: true'), 'the sibling select must fetch status')
 })
