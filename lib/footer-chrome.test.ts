@@ -42,6 +42,7 @@ test('the footer renders the subset, not the full list', () => {
 test('link groups stand open; only Cities keeps the accordion', () => {
   const footer = read('../components/site-footer.tsx')
   assert.ok(footer.includes('title="Cities" links={FOOTER_CITY_LINKS} cities accordion'), 'Cities keeps its accordion')
+  assert.ok(!/<details[^>]*\bopen\b/.test(footer), 'no footer accordion may start open (Cities stays default-closed)')
   assert.ok(footer.includes('title="Explore" links={EXPLORE_LINKS} />'), 'Explore stands open')
   assert.ok(footer.includes('title="Company" links={COMPANY_LINKS}'), 'Company stands open')
   assert.ok(footer.includes('title="Legal" links={LEGAL_LINKS} />'), 'Legal stands open')
@@ -65,10 +66,23 @@ test('nav labels cannot paint outside their cells, and the fit tracking is stepp
     const window = lines.slice(i, i + 6).join('\n')
     assert.ok(!window.includes('overflow: visible'), `bottom-nav.css:${i + 1} tab-label rule must not allow visible overflow`)
   })
-  assert.ok(css.includes('@container (max-width: 26rem)'), 'first tracking step present')
-  assert.ok(css.includes('letter-spacing: -0.07em'), '26rem tracking step present')
-  assert.ok(css.includes('letter-spacing: -0.1em'), '22.5rem tracking step present')
-  assert.ok(css.includes('letter-spacing: -0.13em'), '20.5rem tracking step present')
+  // The base rule is the containment the whole fix leans on: hidden
+  // overflow + ellipsis, so a too-wide label can never reach the Ask face.
+  const base = css.match(/\.vp-tab-label \{([^}]*)\}/)
+  assert.ok(base, 'base .vp-tab-label rule exists')
+  assert.ok(base[1].includes('overflow: hidden'), 'base label rule hides overflow')
+  assert.ok(base[1].includes('text-overflow: ellipsis'), 'base label rule ellipsises')
+  // Each tracking value is pinned to its own container block, in cascade
+  // order — swapping two steps (which would re-break the narrow widths)
+  // must fail here, not just deleting one.
+  const steps = [...css.matchAll(/@container \(max-width: ([\d.]+)rem\) \{\s*\.vp-tab-label \{\s*letter-spacing: (-[\d.]+em)/g)].map(
+    (m) => [m[1], m[2]],
+  )
+  assert.deepEqual(steps, [
+    ['26', '-0.07em'],
+    ['22.5', '-0.1em'],
+    ['21', '-0.13em'],
+  ])
 })
 
 test('mascot reaction glyphs are CSS content, not DOM text', () => {
@@ -76,14 +90,16 @@ test('mascot reaction glyphs are CSS content, not DOM text', () => {
   for (const glyph of ['♥', '🐾', '♪', '♫', '✦', '✧']) {
     assert.ok(!tsx.includes(glyph), `vibepeep-mascot.tsx must not carry the ${glyph} glyph as text`)
   }
-  assert.ok(!tsx.includes('<span>z</span>'), 'the zzz glyphs must not be DOM text either')
+  assert.ok(!tsx.includes('>z<') && !tsx.includes('>Z<'), 'the zzz glyphs must not be DOM text either')
   const css = read('../components/vibepeep-mascot.css')
   for (const rule of [
     ".vp-heart::before { content: '♥'; }",
     ".vp-zzz span::before { content: 'z'; }",
+    ".vp-zzz span:nth-child(3)::before { content: 'Z'; }",
     ".vp-paw::before { content: '🐾'; }",
     ".vp-note-a::before { content: '♪'; }",
     ".vp-note-b::before { content: '♫'; }",
+    ".vp-star-c::before { content: '✦'; }",
     ".vp-star-r::before { content: '✧'; }",
   ]) {
     assert.ok(css.includes(rule), `vibepeep-mascot.css must carry ${rule}`)
