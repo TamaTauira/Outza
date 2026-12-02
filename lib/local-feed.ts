@@ -95,9 +95,9 @@ const FAIR_DAY = /\b(fairs?|festivals?)\b/i
  * still claims its section. Apostrophes are matched curly and straight —
  * production titles carry U+2019.
  */
-const FAIR_COMPOUND = /\bfair['’]s\b|\bfair[\s-]+(?:trade|work|access|energy)\b/i
-const KIDS_EXCLUSION = /\bchildren['’]?s\s+(?:hospital|medical|research)\b/i
-const WORKSHOP_COMPOUND = /\b(?:lessons?\s+(?:and|&)\s+carols|world\s+class|first\s+class|class\s+act|class\s+of\s+\d{2,4}|business\s+class|working\s+class)\b/i
+const FAIR_COMPOUND = /\bfair['’ʼ`]s\b|\bfair[\s\-–—]+(?:trade|work|access|energy)\b/i
+const KIDS_EXCLUSION = /\bchildren['’ʼ`]?s[\s-]+(?:hospitals?|medical|research|health)\b/i
+const WORKSHOP_COMPOUND = /\b(?:lessons?[\s-]*(?:and|&|\+)[\s-]*carols|world[\s-]class|first[\s-]class|class[\s-]act|class[\s-]+of[\s-]+['’]?\d{2,4}|business[\s-]class|working[\s-]class)\b/i
 const KIDS_STRONG = /\b(kids?|toddlers?|playgroup|teddy\s+bears?\s+picnic|family\s+(?:fun|day))\b/i
 const WORKSHOP_STRONG = /\b(workshops?|masterclass)\b/i
 const FESTIVAL_DAY = /\bfestivals?\b/i
