@@ -562,7 +562,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 { label: 'Date night', run: () => { setFilters((f) => withCategories(f, ['Food & Drink', 'Music', 'Arts & Culture', 'Nightlife'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
                 { label: 'Family', run: () => { setFilters((f) => withCategories(f, ['Family'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
               ].map((chip) => (
-                <Chip key={chip.label} onDark onClick={chip.run} className="h-9 min-h-9 shrink px-2.5 text-[13px] max-[430px]:px-2 max-[430px]:text-xs sm:h-10 sm:min-h-10 sm:px-3.5 sm:text-sm">{chip.label}</Chip>
+                <Chip key={chip.label} onDark onClick={chip.run} className="h-9 min-h-9 shrink px-2.5 text-xs sm:h-10 sm:min-h-10 sm:px-3.5 sm:text-sm">{chip.label}</Chip>
               ))}
             </div>
             {authStatus === 'unauthenticated' && (
