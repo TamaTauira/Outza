@@ -121,12 +121,6 @@ function MascotFrame({ tile, className }: { tile: LocalTile | null; className?: 
   )
 }
 
-function priceLine(ev: LocalItem) {
-  if (ev.isFree) return <span className="rounded-full bg-emerald-700 px-2 py-0.5 text-xs font-bold text-white">Free</span>
-  if (ev.price) return <span className="font-mono text-xs text-foreground">{ev.price}</span>
-  return null
-}
-
 export function LocalBrowse({
   city, setCity, query, setQuery, applyQuery, appliedQuery, suburb, setSuburb, category, setCategory, when, setWhen,
   items, error, onRetry, days, today, hotKey, setHotKey,
@@ -266,7 +260,7 @@ export function LocalBrowse({
       <section className="relative mt-section" aria-labelledby="local-finds">
         <h2 id="local-finds" className="font-display text-h2">Little local finds.</h2>
         {(!items || featured.length > 0) && <p className="mt-1 text-muted-foreground">{picksLine}</p>}
-        {!items && !error && <div className="mt-4 flex gap-3 overflow-hidden">{[0, 1, 2, 3].map((i) => <div key={i} className="h-64 w-[78vw] max-w-[280px] shrink-0 animate-pulse rounded-2xl bg-muted" />)}</div>}
+        {!items && !error && <div className="mt-4 flex gap-3 overflow-hidden">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[230.5px] w-[200px] shrink-0 animate-pulse rounded-2xl bg-muted" />)}</div>}
         {error && (
           <div className="mt-4 rounded-2xl bg-card p-6 text-sm text-muted-foreground">
             <p>{error}</p>
@@ -286,23 +280,24 @@ export function LocalBrowse({
         )}
         {!!featured.length && (
           <div className="relative mt-4">
-            <div className={cn('flex snap-x gap-[var(--vp-card-gap)] overflow-x-auto pb-2 [scrollbar-width:none] lg:grid lg:overflow-visible [&::-webkit-scrollbar]:hidden', featured.length >= 4 ? 'lg:grid-cols-4' : featured.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2')}>
+            <div className="flex snap-x gap-[var(--vp-card-gap)] overflow-x-auto pb-2 [scrollbar-width:none] lg:grid lg:grid-cols-5 lg:overflow-visible [&::-webkit-scrollbar]:hidden">
               {featured.map((ev) => (
-                <article key={rowKey(ev)} onClick={(event) => { if ((event.target as HTMLElement).closest('a,button')) return; openListing(ev.href) }} className="flex w-[78vw] max-w-[280px] shrink-0 cursor-pointer snap-start flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm lg:w-auto lg:max-w-none">
-                  <Link href={ev.href || '/local'} scroll={false} className="block">
-                    <ListingPicture ev={ev} slot="hero" className="aspect-video" alt={ev.title} />
-                  </Link>
-                  <div className="flex min-w-0 flex-1 flex-col p-4" style={{ borderTop: `3px solid ${ACCENT[ev.section] ?? '#ea580c'}` }}>
+                <article key={rowKey(ev)} onClick={(event) => { if ((event.target as HTMLElement).closest('a,button')) return; openListing(ev.href) }} className="flex w-[200px] shrink-0 cursor-pointer snap-start flex-col overflow-hidden rounded-card border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:shadow-md lg:w-auto">
+                  <div className="relative">
+                    <Link href={ev.href || '/local'} scroll={false} className="block">
+                      <ListingPicture ev={ev} slot="card" className="aspect-[4/3]" alt={ev.title} />
+                    </Link>
+                    <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px]" style={{ backgroundColor: ACCENT[ev.section] ?? '#ea580c' }} />
+                    <span className="vp-media-chip absolute bottom-2 right-2 rounded-full px-1.5 py-0.5 font-mono text-xs">{listPriceLabel(ev.isFree, ev.price).text}</span>
+                    <span className="absolute right-2 top-2 z-20 flex items-start gap-1.5">
+                      <SaveButton tone="media" saved={isSaved(localFeedSaveId(ev))} onClick={() => save(ev)} label={isSaved(localFeedSaveId(ev)) ? `Remove ${ev.title} from saved` : `Save ${ev.title}`} />
+                      <LocalPlus ev={ev} onMedia />
+                    </span>
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col p-2.5">
                     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{sectionByKey(ev.section)?.short ?? 'Local'}</p>
-                    <Link href={ev.href || '/local'} scroll={false} className="mt-1 font-display text-lg font-bold leading-snug line-clamp-2 hover:text-primary">{ev.title}</Link>
-                    <p className="mt-1 text-sm text-muted-foreground">{[ev.suburb, dayLabel(ev.date, today), clock(ev.time)].filter(Boolean).join(' · ')}</p>
-                    <div className="mt-auto flex items-center justify-between gap-2 pt-3">
-                      {priceLine(ev)}
-                      <span className="flex shrink-0 items-center">
-                        <SaveButton saved={isSaved(localFeedSaveId(ev))} onClick={() => save(ev)} label={isSaved(localFeedSaveId(ev)) ? `Remove ${ev.title} from saved` : `Save ${ev.title}`} />
-                        <LocalPlus ev={ev} />
-                      </span>
-                    </div>
+                    <Link href={ev.href || '/local'} scroll={false} className="mt-1 block truncate text-sm font-semibold hover:text-primary">{ev.title}</Link>
+                    <p className="mt-1 truncate text-xs text-muted-foreground">{[ev.suburb, dayLabel(ev.date, today), clock(ev.time)].filter(Boolean).join(' · ')}</p>
                   </div>
                 </article>
               ))}
@@ -601,10 +596,11 @@ function BoardCard({ ev, hot, onHot, saved, onSave, onOpen }: { ev: LocalItem; h
   )
 }
 
-function LocalPlus({ ev }: { ev: LocalItem }) {
+function LocalPlus({ ev, onMedia = false }: { ev: LocalItem; onMedia?: boolean }) {
   return (
     <ItineraryButton
-      lineup
+      lineup={!onMedia}
+      compact={onMedia}
       surface="local"
       event={{
         id: ev.id,
@@ -620,7 +616,7 @@ function LocalPlus({ ev }: { ev: LocalItem }) {
         lng: ev.lng,
         imageUrl: ev.imageUrl,
       }}
-      className="grid h-11 w-11 place-items-center rounded-full p-0"
+      className={onMedia ? "h-11 w-11" : "grid h-11 w-11 place-items-center rounded-full p-0"}
     />
   )
 }
