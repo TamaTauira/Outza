@@ -1,3 +1,4 @@
+import { relativeWhen, type RelativeWhen } from '@/lib/daypart'
 import { venueKey } from '@/lib/together'
 
 /**
@@ -228,6 +229,13 @@ export interface SavedRow {
   venueName: string
   status: string
   duplicateOfId: string | null
+  /** The event's city — its timezone is the one the daypart is read in. */
+  city?: string | null
+  endDate?: string | null
+  endTime?: string | null
+  allDay?: boolean | null
+  startsAt?: string | Date | null
+  endsAt?: string | Date | null
 }
 
 export interface SavedPick {
@@ -235,6 +243,8 @@ export interface SavedPick {
   title: string
   time: string | null
   venueName: string
+  /** The true relative phrase for the start, from lib/daypart — never the date alone. */
+  when: RelativeWhen
 }
 
 /** The statuses under which a saved gig is still on as saved (the digest's own BOOKABLE set). */
@@ -244,19 +254,41 @@ const SPEAKABLE_STATUS = new Set(['SCHEDULED', 'RESCHEDULED'])
  * The member's own saved gigs landing today / tomorrow — the part of
  * the return strip that needs no last-visit baseline. Cancelled,
  * postponed, sold-out and duplicate copies never speak: the line
- * "your saved gig is tonight" must still be true when it renders.
+ * "your saved gig is …" must still be true when it renders, so each
+ * pick carries the phrase lib/daypart proves from the start clock —
+ * a 2:00pm start is "this afternoon", and only a 17:00-or-later start
+ * may ever say "tonight". At most two picks per day, soonest first.
  */
-export function savedDayPicks(
-  saved: SavedRow[],
-  todayKey: string,
-  tomorrowKey: string,
-): { tonight: SavedPick[]; tomorrow: SavedPick[] } {
-  const pick = (row: SavedRow): SavedPick => ({ id: row.eventId, title: row.title, time: row.time, venueName: row.venueName })
+export function savedDayPicks(saved: SavedRow[], now = new Date()): SavedPick[] {
   const live = saved.filter((row) => SPEAKABLE_STATUS.has(row.status) && !row.duplicateOfId)
   const byTime = (a: SavedRow, b: SavedRow) =>
     (a.time ?? '99:99') < (b.time ?? '99:99') ? -1 : (a.time ?? '99:99') > (b.time ?? '99:99') ? 1 : a.title < b.title ? -1 : 1
-  return {
-    tonight: live.filter((row) => row.date === todayKey).sort(byTime).slice(0, 2).map(pick),
-    tomorrow: live.filter((row) => row.date === tomorrowKey).sort(byTime).slice(0, 2).map(pick),
+  const spoken: { row: SavedRow; when: RelativeWhen }[] = []
+  for (const row of live) {
+    const when = relativeWhen({
+      date: row.date,
+      endDate: row.endDate,
+      time: row.time,
+      endTime: row.endTime,
+      city: row.city,
+      allDay: row.allDay,
+      startsAt: row.startsAt,
+      endsAt: row.endsAt,
+    }, now)
+    if (when) spoken.push({ row, when })
   }
+  // "On now" leads today's group: it is the soonest thing there is,
+  // whatever clock time it started at (a run that began last night
+  // would otherwise sort behind this evening's starts on time alone).
+  const bySpoken = (a: (typeof spoken)[number], b: (typeof spoken)[number]) =>
+    (a.when === 'on now' ? 0 : 1) - (b.when === 'on now' ? 0 : 1) || byTime(a.row, b.row)
+  const todays = spoken.filter((s) => !s.when.startsWith('tomorrow')).sort(bySpoken).slice(0, 2)
+  const tomorrows = spoken.filter((s) => s.when.startsWith('tomorrow')).sort((a, b) => byTime(a.row, b.row)).slice(0, 2)
+  return [...todays, ...tomorrows].map(({ row, when }) => ({
+    id: row.eventId,
+    title: row.title,
+    time: row.time,
+    venueName: row.venueName,
+    when,
+  }))
 }
