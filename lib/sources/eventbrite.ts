@@ -1,3 +1,4 @@
+import { splitScheduleForSpan } from '@/lib/description-schedule'
 import { fetchHtml, saveEvent, sleep, toSydneyParts } from '@/lib/event-store'
 import { noteSourceSaved, sourceFetchSignal, yieldIfBudget } from '@/lib/source-budget'
 import { INGEST_CITIES, type CityDef } from '@/lib/cities'
@@ -39,6 +40,40 @@ export function priceFromAvailability(t: any): string | null {
 /** The stable source id the other externalId feeds already pass to saveEvent. */
 export function eventbriteExternalId(e: { id?: unknown } | null | undefined): string | null {
   return e?.id != null && e.id !== '' ? String(e.id) : null
+}
+
+export type EventbriteSpan = { date: string; time: string | null; endDate: string | null; endTime: string | null }
+
+function clockPart(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const match = value.trim().match(/^(\d{1,2}):(\d{2})/)
+  return match ? `${match[1].padStart(2, '0')}:${match[2]}` : null
+}
+
+/**
+ * The spans one listing result stands for. Eventbrite flattens a multi-day
+ * run into one start/end pair ("3-5 Dec · 8 AM-5 PM") even when the
+ * description states different times per day; when the description states
+ * an exact per-day schedule the run is saved as one span per day, on the
+ * rules of lib/description-schedule. Anything less than an exact match
+ * keeps the single structured span untouched.
+ */
+export function eventbriteSessionSpans(e: any): EventbriteSpan[] {
+  const single: EventbriteSpan = {
+    date: e?.start_date,
+    time: e?.start_time ?? null,
+    endDate: e?.end_date ?? null,
+    endTime: e?.end_time ?? null,
+  }
+  if (typeof e?.start_date !== 'string' || typeof e?.end_date !== 'string' || e.end_date <= e.start_date) return [single]
+  const sessions = splitScheduleForSpan(preferDescription(e?.full_description, e?.summary), {
+    startDate: e.start_date,
+    startTime: clockPart(e?.start_time),
+    endDate: e.end_date,
+    endTime: clockPart(e?.end_time),
+  })
+  if (!sessions) return [single]
+  return sessions.map((session) => ({ date: session.date, time: session.start, endDate: null, endTime: session.end }))
 }
 
 /**
@@ -189,13 +224,9 @@ async function storeResults(city: CityDef, results: any[], forceFree: boolean): 
         ?? (e?.id ? usableUrl(`https://www.eventbrite.com.au/e/${e.id}`) : null)
       const organiser = firstListingUrl(e?.primary_organizer ?? e?.organizer, ['website_url', 'url', 'website'])
       const price = priceFromAvailability(e?.ticket_availability) ?? prices.get(String(e?.id)) ?? null
-      const ok = await saveEvent({
+      const base = {
         title: e?.name,
         description: preferDescription(e?.full_description, e?.summary),
-        date: e?.start_date,
-        time: e?.start_time,
-        endDate: e?.end_date,
-        endTime: e?.end_time,
         venueName: v?.name ?? 'TBA',
         venueAddress: v?.address?.localized_address_display ?? null,
         genres,
@@ -212,7 +243,11 @@ async function storeResults(city: CityDef, results: any[], forceFree: boolean): 
         externalId: eventbriteExternalId(e),
         status,
         city: place,
-      })
+      }
+      let ok = false
+      for (const span of eventbriteSessionSpans(e)) {
+        if (await saveEvent({ ...base, date: span.date, time: span.time, endDate: span.endDate, endTime: span.endTime })) ok = true
+      }
       if (ok) saved++
     } catch (err: any) {
       console.error(`[eventbrite] event error: ${err?.message}`)

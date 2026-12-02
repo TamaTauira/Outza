@@ -1,3 +1,4 @@
+import { splitScheduleForSpan } from '@/lib/description-schedule'
 import { saveEvent, extractNextData, sleep, toSydneyParts, BROWSER_UA, type RawEvent } from '@/lib/event-store'
 import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
 import { attachSweepProgress } from '@/lib/refresh-plan'
@@ -185,13 +186,17 @@ async function saveVertical(e: any, city: CityDef, path: string): Promise<boolea
     const outcome = await ingestEventUrl(page)
     return outcome === 'saved'
   }
-  return saveEvent({
+  // A featured card can still flatten a multi-day run into one span while
+  // its text states the per-day times. Split on the exact-match rules of
+  // lib/description-schedule, and only when start and end were read in the
+  // same timezone (the end above is read in the page city's zone, the start
+  // in the filed city's; when they differ the parts are not one span).
+  const sessions = en && filed.tz === city.tz
+    ? splitScheduleForSpan(card, { startDate: s.date, startTime: s.time, endDate: en.date, endTime: en.time })
+    : null
+  const base = {
     title: e.name,
     description: card,
-    date: s.date,
-    time: s.time,
-    endDate: en?.date,
-    endTime: en?.time,
     venueName: loc?.venueName ?? 'TBA',
     venueAddress: loc?.address ?? null,
     genres: [e?.category, e?.subcategory, path === '/music' ? 'Music' : ''].filter(Boolean),
@@ -204,7 +209,16 @@ async function saveVertical(e: any, city: CityDef, path: string): Promise<boolea
     isOnline: typeof loc?.type === 'string' && loc.type.toLowerCase() === 'online' ? true : null,
     source: 'humanitix',
     city: filed.name,
-  }).catch(() => false)
+  }
+  if (sessions) {
+    let any = false
+    for (const session of sessions) {
+      const ok = await saveEvent({ ...base, date: session.date, time: session.start, endDate: null, endTime: session.end }).catch(() => false)
+      if (ok) any = true
+    }
+    return any
+  }
+  return saveEvent({ ...base, date: s.date, time: s.time, endDate: en?.date, endTime: en?.time }).catch(() => false)
 }
 
 /**

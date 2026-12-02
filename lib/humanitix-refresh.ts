@@ -4,6 +4,7 @@
  * event URL. A run walks a saved index, soonest slug-dated events first, and
  * the next hour continues. Pure so the split can be tested without fetching.
  */
+import { splitScheduleForInstants } from '@/lib/description-schedule'
 import { isBulkTicketClass } from '@/lib/price'
 
 export const HUMANITIX_SOON_DAYS = 60
@@ -419,24 +420,37 @@ function genresOf(event: Record<string, unknown>): string[] {
   return out
 }
 
-function startsOf(event: Record<string, unknown>, schema: Record<string, unknown> | null): { start: Date; end: Date | null }[] {
+/** The fixed UTC offset a raw instant string states, in minutes. Null when it states none. */
+function offsetOfRaw(value: unknown): number | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (/[zZ]$/.test(trimmed)) return 0
+  const match = trimmed.match(/([+-])(\d{2}):?(\d{2})$/)
+  if (!match) return null
+  const minutes = Number(match[2]) * 60 + Number(match[3])
+  return match[1] === '-' ? -minutes : minutes
+}
+
+function startsOf(event: Record<string, unknown>, schema: Record<string, unknown> | null): { pairs: { start: Date; end: Date | null }[]; offsetMinutes: number | null } {
   const pairs: { start: Date; end: Date | null }[] = []
-  const push = (start: Date | null, end: Date | null) => {
+  let offsetMinutes: number | null = null
+  const push = (start: Date | null, end: Date | null, rawStart?: unknown) => {
     if (!start) return
     if (pairs.some((pair) => pair.start.getTime() === start.getTime())) return
+    if (offsetMinutes == null) offsetMinutes = offsetOfRaw(rawStart)
     pairs.push({ start, end })
   }
   const dates = event.dates
   const dateRow = dates && typeof dates === 'object' ? dates as Record<string, unknown> : null
-  push(schema ? asDate(schema.startDate) : null, schema ? asDate(schema.endDate) : null)
-  push(dateRow ? asDate(dateRow.startDate) : null, dateRow ? asDate(dateRow.endDate) : null)
+  push(schema ? asDate(schema.startDate) : null, schema ? asDate(schema.endDate) : null, schema?.startDate)
+  push(dateRow ? asDate(dateRow.startDate) : null, dateRow ? asDate(dateRow.endDate) : null, dateRow?.startDate)
   const occurrences = Array.isArray(event.occurrences) ? event.occurrences : []
   for (const occurrence of occurrences) {
     if (!occurrence || typeof occurrence !== 'object') continue
     const row = occurrence as Record<string, unknown>
-    push(asDate(row.startDate), asDate(row.endDate))
+    push(asDate(row.startDate), asDate(row.endDate), row.startDate)
   }
-  return pairs
+  return { pairs, offsetMinutes }
 }
 
 /** Online attendance as the payload's structured fields state it, or null when they state nothing either way -- a null verdict never overwrites a flag another pass derived, where a false one would. The location's own type decides first; then the schema's eventAttendanceMode (a mixed or offline mode means a physical component and wins over the schema's location, as in lib/listing-venue.ts); then, with no mode stated, the schema's location: a stated Place is a place, a VirtualLocation on its own is online. */
@@ -521,8 +535,17 @@ export function humanitixListingsFromPayload(payload: unknown): HumanitixListing
   const region = schemaAddress ? text(schemaAddress.addressRegion) : null
   const pin = pinOf(text(location.latLng))
   const starts = startsOf(event, schema)
-  if (!starts.length) return []
+  if (!starts.pairs.length) return []
   const description = descriptionOf(event, schema)
+  // A single structured pair spanning several days can be a flattened run
+  // whose real per-day times live only in the description. Split it there,
+  // on the exact-match rules of lib/description-schedule; anything less
+  // than an exact match keeps the structured pair untouched.
+  let pairs = starts.pairs
+  if (pairs.length === 1) {
+    const split = splitScheduleForInstants(description, pairs[0].start, pairs[0].end, starts.offsetMinutes)
+    if (split) pairs = split
+  }
   const shared = {
     title,
     description,
@@ -544,7 +567,7 @@ export function humanitixListingsFromPayload(payload: unknown): HumanitixListing
     status: statusOf(schema),
     isOnline: humanitixIsOnline(location, schema, title),
   }
-  return starts.map((pair) => ({ ...shared, start: pair.start, end: pair.end }))
+  return pairs.map((pair) => ({ ...shared, start: pair.start, end: pair.end }))
 }
 
 export function humanitixListingsFromJson(body: string): HumanitixListing[] {
