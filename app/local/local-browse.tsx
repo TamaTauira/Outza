@@ -695,19 +695,20 @@ function BoardCard({ ev, hot, onHot, saved, onSave, onOpen }: { ev: LocalItem; h
       onOpen={onOpen}
       actions={(
         <>
-          <SaveButton saved={saved} onClick={onSave} label={saved ? `Remove ${ev.title} from saved` : `Save ${ev.title}`} />
-          <LocalPlus ev={ev} />
+          <SaveButton variant="bare" saved={saved} onClick={onSave} label={saved ? `Remove ${ev.title} from saved` : `Save ${ev.title}`} />
+          <LocalPlus ev={ev} bare />
         </>
       )}
     />
   )
 }
 
-function LocalPlus({ ev, onMedia = false }: { ev: LocalItem; onMedia?: boolean }) {
+function LocalPlus({ ev, onMedia = false, bare = false }: { ev: LocalItem; onMedia?: boolean; bare?: boolean }) {
   return (
     <ItineraryButton
-      lineup={!onMedia}
+      lineup={!onMedia && !bare}
       compact={onMedia}
+      bare={bare}
       surface="local"
       event={{
         id: ev.id,
@@ -723,7 +724,7 @@ function LocalPlus({ ev, onMedia = false }: { ev: LocalItem; onMedia?: boolean }
         lng: ev.lng,
         imageUrl: ev.imageUrl,
       }}
-      className={onMedia ? "h-11 w-11" : "grid h-11 w-11 place-items-center rounded-full p-0"}
+      className={bare ? undefined : onMedia ? "h-11 w-11" : "grid h-11 w-11 place-items-center rounded-full p-0"}
     />
   )
 }

@@ -394,13 +394,14 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
  * shares the title baseline. End time shares the chip baseline.
  * The columns are the owner-approved grid (v15, 2026-11-30): the 74px
  * time column, a 7.7px gap, the flexible title column, a 3px gap and
- * the 80px actions column — the gaps ride as their own tracks so each
+ * the 44px actions column — the gaps ride as their own tracks so each
  * boundary keeps its own width. The old rail column is gone: the time
  * column carries its own gradient axis with a tick at each time
- * (M3 "Timetable axis"). The actions column carries two icon-only
- * tiles — Save and Add to Itinerary, 36px each with an 8px gap —
- * centred on the title's line, the pair filling the column so the
- * Itinerary tile's right edge sits behind the row's 4px right padding.
+ * (M3 "Timetable axis"). The actions column carries the row's two
+ * bare glyphs — Save over Add to Itinerary, each a true 44px target
+ * with no box around it (owner, 2026-12-03) — the 88px stack centred
+ * on the row's content block, its right edge behind the row's 4px
+ * right padding.
  */
 @layer components {
   .vp-mrow {
@@ -410,7 +411,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     position: relative;
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: 74px 7.7px minmax(0, 1fr) 3px 80px;
+    grid-template-columns: 74px 7.7px minmax(0, 1fr) 3px 44px;
     grid-template-rows: var(--vp-list-line) var(--vp-list-line) var(--vp-list-line);
     column-gap: 0;
     row-gap: var(--vp-list-gap);
@@ -487,29 +488,27 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     overflow: hidden;
   }
-  /* Two icon-only tiles — Save and Add to Itinerary (the Save shipped
-     alone under R-28 with its visible word retired by the owner,
-     2026-12-03; the Itinerary tile was restored beside it the same
-     day). The cell's tracks mirror the row's own lines — the first
-     track flexes so the pair stays centred on the title's line. The
-     pair fills the 80px column, behind the row's 4px right padding. */
+  /* Two bare glyphs, stacked — Save over Add to Itinerary (owner,
+     2026-12-03: the Itinerary button sits below the Save, and the
+     outlined tiles the pair wore earlier that day are gone — these
+     are the pre-B8 bare glyphs again, state read from the glyph
+     alone). Each button is a true 44px target, so the stack stands
+     88px in the 92px row: the cell centres itself on the row's
+     content block — align-self: center against the 72px of tracks,
+     spilling 8px into the row's padding above and below — and the
+     two hit areas meet exactly at the block's centre, neither
+     overlapping the other nor leaving a dead band between them. */
   .vp-mrow-actions {
     grid-column: 5;
     grid-row: 1 / span 3;
-    align-self: stretch;
-    display: grid;
-    grid-template-rows: minmax(0, 1fr) var(--vp-list-line) var(--vp-list-line);
-    row-gap: var(--vp-list-gap);
-    height: 100%;
+    align-self: center;
+    height: 88px;
   }
   .vp-mrow-act {
-    /* Flex, not grid: a grid box aligns an oversized child to the start
-       (safe alignment), which left the 34px buttons hanging off the bottom
-       of their 20px lines; a flex row centres them on the line, spilling
-       equally above and below. */
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 8px;
+    height: 100%;
     min-width: 0;
     min-height: 0;
   }
@@ -696,7 +695,9 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   .vp-board-body {
     box-sizing: border-box;
     display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
     grid-template-rows: 20px 20px 44px;
+    column-gap: 8px;
     row-gap: 6px;
     height: 114px;
     min-height: 114px;
@@ -705,6 +706,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     overflow: hidden;
   }
   .vp-board-line {
+    grid-column: 1;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 4.75rem;
     column-gap: 8px;
@@ -735,12 +737,35 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   }
   .vp-board-slot { width: 4.75rem; justify-self: end; }
   .vp-board-foot {
+    grid-column: 1;
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
     min-width: 0;
     height: 44px;
+  }
+  /* The card's actions column: the Save / Itinerary pair stacked
+     bare at the body's right edge (owner, 2026-12-03 — the same
+     stack the list rows wear; the pair sat side by side in the foot
+     until now). The column spans all three body lines: 96px of
+     tracks and gaps against the stack's 88px (two true 44px
+     targets), centred, so the card's height and the foot's own
+     line are untouched — the chip and price keep the foot, the
+     title and venue lines keep their clocks, and every line simply
+     ends 52px earlier to make the column's room. The hit areas meet
+     exactly at the stack's middle, and their right edge keeps the
+     pair's old inset: the body's 12px right padding plus the
+     card's 1px border. */
+  .vp-board-actions {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    position: relative;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
   }
   .vp-board-foot-main {
     display: flex;
@@ -1248,23 +1273,6 @@ a[class*="w-9"] {
 .vp-filter-cats > button,
 .vp-map-chips > button {
   min-height: 36px;
-}
-
-/* The list row's action buttons opt out of the 44px floors too: the
-   row design centres its Save and Itinerary tiles on the title's
-   line, and the height floor would push them off that line (R-28:
-   one Save per row, icon-only since 2026-12-03; the Itinerary tile
-   restored beside it the same day — each tile's hit area still
-   reaches 44px through its ::after; the Plan button that used to
-   share this cell lives in the peek, and its row dress rules stay
-   retired with it). The width floor is opted out as well: the tiles
-   are drawn 36px square in the fixed 80px actions column, and the
-   global w-9 min-width would inflate each to 44px, pushing the pair
-   16px past the column and clipping the Itinerary tile at the row's
-   right edge. */
-.vp-mrow-actions .vp-mrow-act > button {
-  min-width: 0;
-  min-height: 34px;
 }
 
 /* Frosted header fill. contain: paint clips the blur kernel so it cannot

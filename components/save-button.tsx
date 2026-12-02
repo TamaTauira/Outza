@@ -5,10 +5,13 @@ import { EventActionButton } from '@/components/event-action-button'
 import { cn } from '@/lib/utils'
 
 /** Bookmark everywhere. The stack variant shows the word under the glyph;
- * the box variant is the same outlined tile with the glyph alone — the
- * word survives only as the accessible name (owner call, 2026-12-03:
- * the word came off the list-row Save, where "Saved" truncated to
- * "Sa…" inside the row's narrow actions column). */
+ * the bare variant is the glyph alone on a true 44px target — no border,
+ * no background, the pre-B8 row dress (owner call, 2026-12-03: the word
+ * came off the list-row Save, where "Saved" truncated to "Sa…" inside
+ * the row's narrow actions column, and the outlined tile the icon-only
+ * Save wore for a day came off again the same day). The word survives
+ * only as the accessible name, and the saved state reads from the
+ * glyph alone: a filled bookmark in brand orange. */
 export function SaveButton({
   saved,
   onClick,
@@ -22,11 +25,11 @@ export function SaveButton({
   /** Accessible name. The stack variant shows Save or Saved as the visible word. */
   label?: string
   tone?: 'surface' | 'media'
-  variant?: 'icon' | 'stack' | 'box'
+  variant?: 'icon' | 'stack' | 'bare'
   className?: string
 }) {
   const name = label ?? (saved ? 'Saved' : 'Save')
-  if (variant === 'box') {
+  if (variant === 'bare') {
     return (
       <button
         type="button"
@@ -39,9 +42,9 @@ export function SaveButton({
         aria-label={name}
         title={name}
         className={cn(
-          'relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border transition-colors',
+          'relative grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-          saved ? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted',
+          saved ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
           className,
         )}
       >

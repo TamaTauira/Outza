@@ -136,9 +136,10 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   // are gone from both the markup and the stylesheet. (The axis was
   // removed by R-28 in B8 and restored on the owner's decision,
   // 2026-12-03. The actions column was 42px while the row carried one
-  // Save; the owner restored the Itinerary tile beside it the same
-  // day, widening the column to 80px — see below.)
-  assert.match(css, /\.vp-mrow\s*\{[^}]*grid-template-columns:\s*74px 7\.7px minmax\(0, 1fr\) 3px 80px/)
+  // Save, and 80px while the restored pair wore tiles side by side;
+  // the owner then stacked the pair as bare glyphs, narrowing the
+  // column to the stack's 44px — see below.)
+  assert.match(css, /\.vp-mrow\s*\{[^}]*grid-template-columns:\s*74px 7\.7px minmax\(0, 1fr\) 3px 44px/)
   assert.match(row, /vp-mrow-axis/)
   assert.ok(!row.includes('vp-mrow-rail'), 'board-row must not render the retired rail')
   assert.ok(!row.includes('vp-mrow-dot'), 'board-row must not render the retired rail dot')
@@ -163,32 +164,32 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*bottom:\s*6px/)
   assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*top:\s*5px/)
   assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*height:\s*16px/)
-  // Two icon-only tiles: Save and Add to Itinerary, both the box
-  // variant — the glyph alone in the stack's outlined tile, the word
-  // kept as the accessible name only (owner calls, 2026-12-03: the
-  // word came off the Save, and the Itinerary tile B8 cut in R-28 was
-  // restored beside it; the box variants are pinned in their own
-  // tests below). The callers' h-9 w-9 keeps each tile at the row's
-  // 36px box centred on the title's line (dropping h-9 would let the
-  // variant's 44px height take over and clip against the row's
-  // edges), and the ::after on the same class stretches the hit area
-  // to a full 44px inside the row — 6px deep vertically, since the
-  // row's overflow clips the spill past its top edge, and 4px each
-  // way horizontally, so the pair's hit areas meet at the midpoint
-  // of their 8px gap without overlapping. The plan glyph stays off
-  // the row — Together lives in the peek.
-  assert.match(row, /<SaveButton variant="box" saved=\{saved\}/)
+  // Two bare glyphs, stacked: Save over Add to Itinerary, both the
+  // bare variant — the glyph alone on a true 44px target, no border
+  // and no background, the word kept as the accessible name only
+  // (owner calls, 2026-12-03: the word came off the Save; the
+  // Itinerary glyph B8 cut in R-28 was restored beside the Save in
+  // outlined tiles, then the owner put it below the Save and took
+  // the tiles off again the same day — the pre-B8 bare glyphs; the
+  // bare variants are pinned in their own tests below). The stack
+  // stands 88px in the 92px row: the actions cell centres itself on
+  // the row's content block (align-self: center, height 88px
+  // against the 72px of tracks), the act lays the pair out as a
+  // column, and the two 44px hit areas meet exactly at the block's
+  // centre — no overlap, no dead band, and no ::after stretch,
+  // because the buttons are true 44px targets now. The tile-era
+  // opt-out that lifted the global 44px floors for the row's
+  // buttons is retired with the tiles: at h-11 w-11 the buttons
+  // satisfy both floors natively. The plan glyph stays off the
+  // row — Together lives in the peek.
+  assert.match(row, /<SaveButton variant="bare" saved=\{saved\}/)
   assert.ok(!row.includes('variant="stack"'), 'board-row must not render the labelled stack Save')
-  assert.match(row, /<ItineraryButton box event=\{ev\}/)
-  assert.equal(row.split('h-9 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5').length - 1, 2, 'both mobile tiles carry the 36px box and the 44px hit-area stretch')
-  assert.match(css, /\.vp-mrow-act\s*\{[^}]*gap:\s*8px/)
-  // The 36px width only holds because the row's opt-out lifts BOTH
-  // global 44px floors for its buttons: the w-9/h-9 min-width floor
-  // would otherwise inflate each tile to 44px wide, the pair would
-  // overflow the 80px column by 16px, and the row's overflow would
-  // clip the Itinerary tile's right edge (red review, PR #554).
-  assert.match(css, /\.vp-mrow-actions \.vp-mrow-act > button\s*\{[^}]*min-width:\s*0/)
-  assert.match(css, /\.vp-mrow-actions \.vp-mrow-act > button\s*\{[^}]*min-height:\s*34px/)
+  assert.match(row, /<ItineraryButton bare event=\{ev\}/)
+  assert.ok(!row.includes('after:-inset-y-1.5'), 'the stacked buttons are true 44px targets — no ::after hit-area stretch remains')
+  assert.match(css, /\.vp-mrow-actions\s*\{[^}]*align-self:\s*center/)
+  assert.match(css, /\.vp-mrow-actions\s*\{[^}]*height:\s*88px/)
+  assert.match(css, /\.vp-mrow-act\s*\{[^}]*flex-direction:\s*column/)
+  assert.ok(!css.includes('.vp-mrow-actions .vp-mrow-act > button'), 'globals.css must not keep the retired tile-era floor opt-out')
   assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
   assert.ok(!css.includes('.vp-row-plan'), 'globals.css must not keep the retired row plan dress')
   // The columns the children actually land in.
@@ -254,69 +255,87 @@ test('the desktop stack carries the same M3 axis and P1 floated +1 (desktop pari
   // The spoken label still names the next day (pinned in the mobile test).
 })
 
-test('the desktop row carries the Save and Itinerary tiles under an Actions heading', () => {
-  // The desktop actions cell carries the same two icon-only tiles as
-  // the mobile row (owner, 2026-12-03: the Itinerary tile restored
-  // beside the Save; the Plan glyph stays off the row — it lives in
-  // the peek). At desktop size the tiles are true 44px squares with
-  // an 8px gap — 96px exactly — so the actions column widened from
-  // B8's 5.5rem to 6rem. The heading reads "Actions": the single word
-  // that names both tiles, in the same single-noun family as Time,
+test('the desktop row carries the stacked Save and Itinerary glyphs under an Actions heading', () => {
+  // The desktop actions cell carries the same two bare glyphs as the
+  // mobile row, stacked the same way (owner, 2026-12-03: the
+  // Itinerary glyph restored beside the Save in tiles, then stacked
+  // below it and stripped of the tiles the same day; the Plan glyph
+  // stays off the row — it lives in the peek). At desktop size the
+  // stack is two true 44px targets in a column, so the actions
+  // column narrowed from the tile pair's 6rem to the stack's
+  // 2.75rem. The heading reads "Actions": the single word that
+  // names both glyphs, in the same single-noun family as Time,
   // Event, Venue, Type, Price and Status, right-aligned over the
-  // right-aligned pair. ("Save" alone misnamed the column the moment
-  // the second tile landed; pre-B8's "Quick Actions" was the same
-  // idea in two words.)
+  // column. ("Save" alone misnamed the column the moment the second
+  // glyph landed; pre-B8's "Quick Actions" was the same idea in two
+  // words.)
   assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
-  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<SaveButton variant="box"[\s\S]*?<ItineraryButton box event=\{ev\}/)
-  assert.match(row, /6\.5rem_6rem/)
+  assert.match(row, /<div className="vp-drow-actions[^"]*flex-col[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<SaveButton variant="bare"[\s\S]*?<ItineraryButton bare event=\{ev\}/)
+  assert.match(row, /6\.5rem_2\.75rem/)
   assert.match(row, /<span className="text-right">Actions<\/span>/)
 })
 
-test('the itinerary box tile mirrors the Save tile and the board card carries both tiles', () => {
-  // The itinerary box variant is the Save box's twin: the same
-  // outlined 44px tile and pressed dress, the glyph alone, the words
-  // kept as the accessible name only. Its state signal is the glyph
-  // swap the whole site uses — calendar-plus becomes calendar-check —
-  // inside the pressed dress. The behaviour is the shared
+test('the itinerary bare button mirrors the Save glyph and the board card carries the stack', () => {
+  // The itinerary bare variant is the Save bare variant's twin: the
+  // glyph alone on a true 44px target, no border and no background,
+  // the words kept as the accessible name only. Its state signal is
+  // the glyph swap the whole site uses — calendar-plus becomes
+  // calendar-check — in brand orange. The behaviour is the shared
   // ItineraryButton's (useItinerary + the added/removed notices), not
   // a row-local path.
-  const box = itineraryButton.slice(itineraryButton.indexOf('if (box)'), itineraryButton.indexOf('if (lineup || compact)'))
-  assert.match(box, /h-11 w-11/)
-  assert.match(box, /rounded-xl border/)
-  assert.match(box, /inIt \? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted'/)
-  assert.match(box, /aria-pressed=\{inIt\}/)
-  assert.match(box, /aria-label=\{iconLabel\}/)
-  assert.match(box, /title=\{iconLabel\}/)
-  assert.ok(!box.includes('{label}'), 'the box variant renders no visible word')
+  const bare = itineraryButton.slice(itineraryButton.indexOf('if (bare)'), itineraryButton.indexOf('if (lineup || compact)'))
+  assert.match(bare, /h-11 w-11/)
+  assert.ok(!bare.includes('border'), 'the bare variant draws no box around the glyph')
+  assert.match(bare, /inIt \? 'text-primary' : 'text-muted-foreground hover:text-foreground'/)
+  assert.match(bare, /aria-pressed=\{inIt\}/)
+  assert.match(bare, /aria-label=\{iconLabel\}/)
+  assert.match(bare, /title=\{iconLabel\}/)
+  assert.ok(!bare.includes('{label}'), 'the bare variant renders no visible word')
   assert.match(itineraryButton, /const Icon = inIt \? CalendarCheckIcon : CalendarPlusIcon/)
   assert.match(itineraryButton, /add\(eventToItem\(event\), surface\)/)
   // Board cards carried Save + Itinerary side by side before B8 cut
-  // the itinerary glyph (09b385c6 event-list); the card's actions slot
-  // carries both box tiles again, Save first, the itinerary tile
-  // spaced by the same 8px the rows use.
-  assert.match(eventList, /<SaveButton variant="box" saved=\{isSaved\(ev\.id, ev\.seriesKey\)\}/)
-  assert.match(eventList, /<ItineraryButton box event=\{ev\} className="relative z-20 ml-2 shrink-0" \/>/)
+  // the itinerary glyph (09b385c6 event-list); the card carries both
+  // glyphs again, Save first — stacked in the body's right-edge
+  // actions column (owner, 2026-12-03), not side by side in the
+  // foot. The column spans all three body lines and the body's own
+  // height does not move: the grid gains a 44px second column and
+  // the foot keeps only the chip and price.
+  assert.match(eventList, /<SaveButton variant="bare" saved=\{isSaved\(ev\.id, ev\.seriesKey\)\}/)
+  assert.match(eventList, /<ItineraryButton bare event=\{ev\} \/>/)
+  assert.match(card, /<span className="vp-board-actions">\{actions\}<\/span>/)
+  const foot = card.slice(card.indexOf('vp-board-foot'), card.indexOf('vp-board-actions'))
+  assert.ok(!foot.includes('{actions}'), 'the card foot no longer carries the actions')
+  assert.match(css, /\.vp-board-body\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 44px/)
+  assert.match(css, /\.vp-board-actions\s*\{[^}]*grid-row:\s*1 \/ span 3/)
+  assert.match(css, /\.vp-board-actions\s*\{[^}]*flex-direction:\s*column/)
+  // The Local board card wears the same stack: its Save is the bare
+  // variant too, and its itinerary button takes the bare path
+  // through LocalPlus (the media-overlay compact use is untouched).
+  assert.match(localBrowse, /<SaveButton variant="bare" saved=\{saved\}/)
+  assert.match(localBrowse, /<LocalPlus ev=\{ev\} bare \/>/)
 })
 
-test('the box Save variant is icon-only: glyph alone, word kept as the accessible name', () => {
-  // Owner call, 2026-12-03: the word came off the row Save — in the
+test('the bare Save variant is icon-only: glyph alone, word kept as the accessible name', () => {
+  // Owner calls, 2026-12-03: the word came off the row Save — in the
   // saved state it truncated to "Sa…" inside the row's 42px actions
-  // column. The box variant keeps the stack's outlined tile and its
-  // pressed dress (brand border, brand ink, filled glyph) so the
-  // saved state stays unmistakable, renders the bookmark alone at
-  // 44px square, and keeps the caller's words as the accessible name
-  // and tooltip only.
-  assert.match(saveButton, /variant\?: 'icon' \| 'stack' \| 'box'/)
-  const box = saveButton.slice(saveButton.indexOf("variant === 'box'"), saveButton.indexOf("variant === 'stack'"))
-  assert.ok(!box.includes('EventActionButton'), 'the box variant must not render the labelled stack button')
-  assert.ok(!box.includes('<span'), 'the box variant renders no visible word')
-  assert.match(box, /aria-pressed=\{saved\}/)
-  assert.match(box, /aria-label=\{name\}/)
-  assert.match(box, /title=\{name\}/)
-  assert.match(box, /h-11 w-11/)
-  assert.match(box, /rounded-xl border/)
-  assert.match(box, /saved \? 'border-primary text-primary' : 'border-border text-foreground hover:bg-muted'/)
-  assert.match(box, /saved && 'fill-current'/)
+  // column — and the outlined tile the icon-only Save then wore came
+  // off again the same day. The bare variant is the pre-B8 dress:
+  // the bookmark alone on a true 44px target, no border and no
+  // background, muted at rest and brand orange with a filled glyph
+  // once saved, so the state stays unmistakable from the glyph
+  // alone. The caller's words survive as the accessible name and
+  // tooltip only.
+  assert.match(saveButton, /variant\?: 'icon' \| 'stack' \| 'bare'/)
+  const bare = saveButton.slice(saveButton.indexOf("variant === 'bare'"), saveButton.indexOf("variant === 'stack'"))
+  assert.ok(!bare.includes('EventActionButton'), 'the bare variant must not render the labelled stack button')
+  assert.ok(!bare.includes('<span'), 'the bare variant renders no visible word')
+  assert.match(bare, /aria-pressed=\{saved\}/)
+  assert.match(bare, /aria-label=\{name\}/)
+  assert.match(bare, /title=\{name\}/)
+  assert.match(bare, /h-11 w-11/)
+  assert.ok(!bare.includes('border'), 'the bare variant draws no box around the glyph')
+  assert.match(bare, /saved \? 'text-primary' : 'text-muted-foreground hover:text-foreground'/)
+  assert.match(bare, /saved && 'fill-current'/)
   // The labelled stack survives for the action rows that still wear
   // it — the peek's pinned footer and the local detail page, where
   // Save sits beside three matching labelled actions. A different

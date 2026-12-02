@@ -35,7 +35,7 @@ const STATUS_CLASS: Record<Status['tone'], string> = {
   tbc: 'text-muted-foreground',
 }
 
-export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_6rem]'
+export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_2.75rem]'
 
 function timeLabel(when: BoardRange, end: string): string {
   if (!end) {
@@ -159,20 +159,20 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
         </span>
         <span className={cn('vp-price', price.kind === 'free' && 'is-free')}>{price.text}</span>
       </span>
-      {/* Two icon-only tiles per row: Save and Add to Itinerary, in
-          the peek's order (owner, 2026-12-03 — the Itinerary tile B8
-          cut in R-28 is restored beside the Save; Together stays in
-          the peek). Each tile is the stack's 36px box centred on the
-          title's line; its ::after stretches the hit area to a full
-          44px inside the row — 6px deep vertically, because the row's
-          overflow clips whatever spills past its top edge, so the
-          bottom edge has to land 44px below it, and 4px each way
-          horizontally, so the pair's hit areas meet exactly at the
-          midpoint of their 8px gap without overlapping. */}
+      {/* Two bare glyphs per row, stacked: Save over Add to Itinerary
+          (owner, 2026-12-03 — the Itinerary button sits below the
+          Save, and the outlined tiles the pair wore earlier that day
+          are gone; these are the pre-B8 bare glyphs again, and
+          Together stays in the peek). Each button is a true 44px
+          target with no box around it, so the stack fills the
+          actions cell's 88px centred on the row's content block, the
+          two hit areas meeting exactly at the block's centre. State
+          reads from the glyph alone — a filled orange bookmark, a
+          calendar-check in brand orange. */}
       <span className="vp-mrow-actions" onClick={(e) => e.stopPropagation()}>
         <span className="vp-mrow-act">
-          <SaveButton variant="box" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="h-9 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']" />
-          <ItineraryButton box event={ev} className="h-9 w-9 after:absolute after:-inset-x-1 after:-inset-y-1.5 after:content-['']" />
+          <SaveButton variant="bare" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} />
+          <ItineraryButton bare event={ev} />
         </span>
       </span>
     </div>
@@ -269,13 +269,14 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
         {status.label}
       </div>
 
-      {/* Actions: the row's two icon-only tiles (Save + Itinerary,
-          restored 2026-12-03) — true 44px tiles with an 8px gap,
-          exactly filling the 6rem column under its "Actions" heading;
-          plan lives in the peek. */}
-      <div className="vp-drow-actions hidden xl:flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-        <SaveButton variant="box" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} />
-        <ItineraryButton box event={ev} />
+      {/* Actions: the row's two bare glyphs, stacked as on the
+          mobile row (Save over Itinerary, owner 2026-12-03) — true
+          44px targets with no box around them, exactly filling the
+          2.75rem column under its "Actions" heading; plan lives in
+          the peek. */}
+      <div className="vp-drow-actions hidden xl:flex flex-col items-center justify-center" onClick={(e) => e.stopPropagation()}>
+        <SaveButton variant="bare" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} />
+        <ItineraryButton bare event={ev} />
       </div>
     </div>
     </>
