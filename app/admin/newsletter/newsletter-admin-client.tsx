@@ -172,7 +172,7 @@ export function NewsletterAdminClient() {
         </label>
         <div className="md:col-span-4 flex flex-wrap gap-3">
           <Button type="button" onClick={() => run('preview')} disabled={!!busy}>{busy === 'preview' ? 'Building…' : 'Preview issue'}</Button>
-          <Button type="button" variant="outline" onClick={() => run('test')} disabled={!!busy}>{busy === 'test' ? 'Sending…' : 'Send test to me'}</Button>
+          <Button type="button" onClick={() => run('test')} disabled={!!busy}>{busy === 'test' ? 'Sending…' : 'Send test to me'}</Button>
         </div>
         {msg && <p className={`md:col-span-4 text-sm ${msg.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>{msg.text}</p>}
       </Surface>

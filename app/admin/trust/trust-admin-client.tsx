@@ -8,7 +8,6 @@ import { PROVIDER_POLICY, PERMISSION_LABEL, type PermissionStatus } from '@/lib/
 import { eventPath } from '@/lib/seo'
 import { toggleAll, toggleSelection } from '@/lib/trust-queue'
 import { Button } from '@/components/ui/button'
-import { Surface } from '@/components/ui/surface'
 import {
   AdminBadge,
   AdminEmpty,
@@ -16,6 +15,7 @@ import {
   AdminSection,
   AdminStat,
   AdminTableShell,
+  adminCardClass,
   adminRow,
   adminTd,
   adminTh,
@@ -97,11 +97,11 @@ export function TrustAdminClient() {
           </div>
         </div>
         {items && !items.length && <AdminEmpty>Nothing needs a decision.</AdminEmpty>}
-        <div className="space-y-3">
+        <ul className="space-y-3">
           {items?.map((item) => {
             const original = item.event?.sourceUrl || item.event?.organiserUrl || item.event?.ticketUrl
             return (
-              <Surface key={item.key} pad="sm" className="flex items-start gap-3">
+              <li key={item.key} className={`${adminCardClass} flex items-start gap-3`}>
                 <input type="checkbox" className="mt-1 w-4 h-4 shrink-0 accent-[hsl(var(--primary))]" checked={picked.includes(item.key)} onChange={() => setPicked(toggleSelection(picked, item.key))} aria-label={`Select ${item.issue}`} />
                 <div className="min-w-0">
                   <p className="font-semibold">{item.issue}</p>
@@ -117,10 +117,10 @@ export function TrustAdminClient() {
                   <p className="text-xs text-muted-foreground mt-1">{fmt(item.createdAt)} · {item.who}</p>
                   {original && <a href={original} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-primary">Original listing <ExternalLink className="w-3 h-3" /></a>}
                 </div>
-              </Surface>
+              </li>
             )
           })}
-        </div>
+        </ul>
       </AdminSection>
 
       <AdminSection title="Provider reuse permissions" lede="Internal checklist, not legal advice. Statuses live in lib/trust-shared.ts.">

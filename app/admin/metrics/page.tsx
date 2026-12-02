@@ -121,7 +121,7 @@ export default async function MetricsAdminPage() {
       {error && <p className="mt-4 rounded-lg border border-border p-4 text-sm">{error}</p>}
       {data?.setup && <p className="mt-4 rounded-lg border border-border p-4 text-sm">{data.setup}</p>}
       {view && data && (
-        <div className="mt-8 grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-8 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           <Card
             title="Monthly active users"
             value={!data.audienceReady || !data.audienceStarted ? '—' : count(view.mauNow?.n ?? 0)}
