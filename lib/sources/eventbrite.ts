@@ -102,17 +102,16 @@ export function eventbriteSessionSpans(e: any): EventbriteSpan[] {
  * schedule, as opposed to a single overnight session. A span crossing one
  * midnight to an earlier end clock (20:00 → 05:00) is one club night, not a
  * run of days: no per-day schedule exists for it, so it is excluded here
- * and the event page is never fetched for one. Two more exclusions keep
- * the fetch honest: the feed already supplied the full description (the
- * split has read it; the page would only give the same words back), and
- * runs longer than 31 days, which the splitter refuses outright — a
- * season-long exhibition can never split, so fetching its page on every
- * sweep is pure waste.
+ * and the event page is never fetched for one. The day count mirrors the
+ * splitter's own (lib/description-schedule.ts): a span ending at midnight
+ * closes the day before, so it counts one day fewer; runs the splitter
+ * would refuse (a count under 2 or over 31) can never split, so fetching
+ * their pages is pure waste — a season-long exhibition most of all.
  */
 export function eventbriteSpanMaySplit(e: any): boolean {
   if (typeof e?.start_date !== 'string' || typeof e?.end_date !== 'string' || e.end_date <= e.start_date) return false
-  if (e?.full_description) return false
-  if (spanDays(e.start_date, e.end_date) > 30) return false
+  const count = spanDays(e.start_date, e.end_date) + (clockPart(e?.end_time) === '00:00' ? 0 : 1)
+  if (count < 2 || count > 31) return false
   const start = clockPart(e?.start_time)
   const end = clockPart(e?.end_time)
   if (start && end && e.end_date === addDays(e.start_date, 1) && end < start) return false
@@ -346,7 +345,11 @@ type EbWalk = {
 
 /** Note a failed page fetch: the saved cursor must never pass this point. */
 function ebNoteFailure(walk: EbWalk, start: string, end: string, nextPage: number) {
-  const at: EbPosition = { unit: walk.unit, leafStart: start, leafEnd: end, nextPage }
+  // parked: this position is a failure park, not a completion marker —
+  // the distinction travels through the watermark (see
+  // packEventbriteLeaf) so a later run can tell "sent back to re-read
+  // this leaf" from "the previous leaf happened to end the day before".
+  const at: EbPosition = { unit: walk.unit, leafStart: start, leafEnd: end, nextPage, parked: true }
   if (!walk.failedAt || compareEbPositions(at, walk.failedAt) < 0) walk.failedAt = at
 }
 
@@ -436,12 +439,16 @@ async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, sta
       // read, however done it looks. Park the walk here as a failure —
       // the sweep stays open and the next run resumes at this leaf —
       // UNLESS this run was itself sent back to re-read exactly this
-      // leaf (it is the resume position) and the answer is the same
-      // again: a listing count that contradicts its own rows twice, the
-      // second time on a purpose-built re-read, is accepted as covered,
-      // loudly, rather than starving every future sweep's completion —
-      // and with it retirement — on one leaf forever.
-      const sentBackHere = walk.resume != null && walk.resume.unit === walk.unit
+      // leaf and the answer is the same again: a listing count that
+      // contradicts its own rows twice, the second time on a
+      // purpose-built re-read, is accepted as covered, loudly, rather
+      // than starving every future sweep's completion — and with it
+      // retirement — on one leaf forever. "Sent back" requires the
+      // resume position's parked provenance, not just its coordinates:
+      // a completion marker for day D is byte-identical to a park at
+      // leaf [D+1, D+1], and a leaf the walk merely reached must never
+      // be accepted on its first phantom answer.
+      const sentBackHere = walk.resume != null && walk.resume.parked === true && walk.resume.unit === walk.unit
         && walk.resume.leafStart === start && walk.resume.leafEnd === end
       if (!sentBackHere) {
         console.warn(`[eventbrite] ${city.name} ${path} ${start}..${end}: listing reports ${first.objectCount} events but returned none; leaf counts as under-covered, not read`)

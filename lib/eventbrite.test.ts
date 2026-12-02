@@ -91,14 +91,22 @@ test('only a would-be multi-day run earns an event-page fetch, never an overnigh
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00' }), false)
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', end_date: null }), false)
   assert.equal(eventbriteSpanMaySplit(null), false)
-  // The feed already supplied the full text: the split has read it, and
-  // the page would only give the same words back — no fetch.
-  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-05', end_time: '17:00:00', full_description: 'Thursday 3 Dec: 2pm-5pm' }), false)
-  // The splitter refuses runs longer than 31 days outright: a
-  // season-long exhibition can never split, so its page is never
-  // fetched. Exactly 31 days is the boundary and still earns the fetch.
+  // A feed-supplied full description does not settle it either way: the
+  // split reads the longer of that text and the summary, and the page
+  // text can segment differently — the span still earns the fetch.
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-05', end_time: '17:00:00', full_description: 'Thursday 3 Dec: 2pm-5pm' }), true)
+  // The day count is the splitter's own: it refuses a count over 31, so
+  // a season-long exhibition never earns a fetch, and exactly 31 days
+  // is the boundary. A span ending at midnight closes the day before
+  // and counts one day fewer — 32 calendar days ending 00:00 is a
+  // 31-day run and still earns the fetch; the same span ending 17:00
+  // counts 32 and does not. A one-day count (two dates, midnight end)
+  // can never split.
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2027-03-05', end_time: '17:00:00' }), false)
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2027-01-02', end_time: '17:00:00' }), true)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2027-01-01', start_time: '08:00:00', end_date: '2027-02-01', end_time: '00:00:00' }), true)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2027-01-01', start_time: '08:00:00', end_date: '2027-02-01', end_time: '17:00:00' }), false)
+  assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '08:00:00', end_date: '2026-12-04', end_time: '00:00:00' }), false)
 })
 
 test('an empty leaf is a clean read only when the listing itself reports no events', () => {
@@ -135,10 +143,14 @@ test('the walk splits a failed window before abandoning anything, and logs every
   // rather than starving every future sweep's completion.
   const phantomBranch = eventbriteSource.indexOf("leafEmptyVerdict(first) === 'phantom'")
   assert.ok(phantomBranch >= 0)
-  const pBlock = eventbriteSource.slice(phantomBranch, phantomBranch + 1600)
+  const pBlock = eventbriteSource.slice(phantomBranch, phantomBranch + 2200)
   assert.match(pBlock, /ebNoteFailure\(walk, start, end, 1\)/)
   assert.match(pBlock, /accepting the leaf as covered/)
   assert.ok(pBlock.indexOf('ebNoteFailure') < pBlock.indexOf('accepting the leaf as covered'), 'the failure park must come before the repeat-acceptance')
+  // The acceptance requires the resume position's parked provenance,
+  // not just its coordinates — a completion marker for day D is
+  // byte-identical to a park at leaf [D+1, D+1] without it.
+  assert.match(pBlock, /walk\.resume\.parked === true/)
 })
 
 test('eventbrite events carry their source id as externalId', () => {

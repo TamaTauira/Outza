@@ -75,12 +75,20 @@ export function decodeEventbriteUnit(unit: number, windowCount: number): { cityI
  * the previous unit just completed). A leafStart one day past a
  * leaf's end, with leafEnd equal to it, is the completion marker for
  * that leaf.
+ *
+ * `parked` is provenance: the position is a FAILURE park (the walk
+ * was stopped at this leaf by a failed or unreadable page), not a
+ * completion marker. The two are otherwise byte-identical for a
+ * single-day leaf — the completion marker for day D is the position
+ * of leaf [D+1, D+1] — so the distinction has to travel with the
+ * position; see packEventbriteLeaf for how it survives the watermark.
  */
 export type EbPosition = {
   unit: number
   leafStart: string | null
   leafEnd: string | null
   nextPage: number
+  parked?: boolean
 }
 
 export const EB_FRESH_POSITION: EbPosition = { unit: 0, leafStart: null, leafEnd: null, nextPage: 1 }
@@ -117,26 +125,38 @@ export function ebSweepFinished(pos: EbPosition, unitCount: number, stopped: boo
   return !stopped && !failedAt && pos.unit >= unitCount
 }
 
+/**
+ * The packed page value that marks a failure park. Real pages clamp to
+ * EB_MAX_PAGE (60) and the field is 6 bits, so 61 is free: a position
+ * parked by a failure at page 1 packs with this page instead, and
+ * unpacks with `parked: true` and nextPage 1. Provenance is only
+ * encoded for page-1 parks — a mid-leaf park packs its real page and
+ * carries no claim about why the walk stopped there.
+ */
+export const EB_PARKED_PAGE = 61
+
 /** Pack a position's in-window leaf into the watermark's page-size integer. 0 = unit not entered. */
 export function packEventbriteLeaf(pos: EbPosition, windowStart: string): number {
   if (!pos.leafStart || !pos.leafEnd) return 0
   const offset = spanDays(windowStart, pos.leafStart)
   const span = spanDays(pos.leafStart, pos.leafEnd)
-  const page = Math.min(Math.max(pos.nextPage, 1), EB_MAX_PAGE)
+  const page = pos.parked && pos.nextPage <= 1 ? EB_PARKED_PAGE : Math.min(Math.max(pos.nextPage, 1), EB_MAX_PAGE)
   if (offset < 0 || offset > 31 || span < 0 || span > 31) return 0
   return (offset * 32 + span) * 64 + page
 }
 
 /** Inverse of packEventbriteLeaf; null when the packed value holds no leaf. */
-export function unpackEventbriteLeaf(packed: number, windowStart: string): { leafStart: string; leafEnd: string; nextPage: number } | null {
+export function unpackEventbriteLeaf(packed: number, windowStart: string): { leafStart: string; leafEnd: string; nextPage: number; parked?: boolean } | null {
   if (!Number.isFinite(packed) || packed <= 0) return null
-  const page = packed % 64
+  const rawPage = packed % 64
   const rest = Math.floor(packed / 64)
   const span = rest % 32
   const offset = Math.floor(rest / 32)
+  const parked = rawPage === EB_PARKED_PAGE
+  const page = parked ? 1 : rawPage
   if (page < 1 || page > EB_MAX_PAGE || offset > 31) return null
   const leafStart = addDays(windowStart, offset)
-  return { leafStart, leafEnd: addDays(leafStart, span), nextPage: page }
+  return { leafStart, leafEnd: addDays(leafStart, span), nextPage: page, ...(parked ? { parked: true } : {}) }
 }
 
 export function newEventbriteSweepId(now: number = Date.now(), entropy: number = Math.floor(Math.random() * 0x1000000)): string {
@@ -161,7 +181,7 @@ export function eventbritePreviousSweepOpen(flags: { more: boolean; unmarked: bo
 
 export type EventbriteStoredCursor = {
   unit: number
-  leaf: { leafStart: string; leafEnd: string; nextPage: number } | null
+  leaf: { leafStart: string; leafEnd: string; nextPage: number; parked?: boolean } | null
   sweepId: string | null
 }
 
@@ -201,6 +221,7 @@ export function eventbriteSweepPlan(input: {
       leafStart: stored.leaf?.leafStart ?? null,
       leafEnd: stored.leaf?.leafEnd ?? null,
       nextPage: stored.leaf?.nextPage ?? 1,
+      ...(stored.leaf?.parked ? { parked: true } : {}),
     },
     sweepId: stored.sweepId as string,
     continuation: true,
