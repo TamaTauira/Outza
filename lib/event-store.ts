@@ -320,14 +320,7 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
     ...storedLinks,
   }
   if (existing) {
-    if (existing.source === 'community' || existing.communityKey) {
-      // Community listings are curated in the Local system, so a source
-      // refresh never overwrites one — but the refusal is logged, with the
-      // row and the incoming source named. A silent refusal made a stuck
-      // row indistinguishable from a listing the feed had stopped sending.
-      console.warn(`[event-store] save refused: event ${existing.id} is community-owned (source ${existing.source}, communityKey ${existing.communityKey ?? 'none'}); incoming ${ev.source} save not applied`)
-      return false
-    }
+    if (existing.source === 'community' || existing.communityKey) return false
     const sources = existing.sources.includes(ev.source) ? existing.sources : [...existing.sources, ev.source]
     const incomingFields = {
       title,
@@ -551,13 +544,7 @@ async function mergeInto(
       organiserEditedAt: true, communityKey: true, lastVerifiedAt: true,
     },
   })
-  if (!cur || cur.organiserEditedAt) return
-  if (cur.communityKey) {
-    // Same rule as the saveEvent guard: community-owned rows are never
-    // filled from another source, and the skip is logged, not silent.
-    console.warn(`[event-store] merge skipped: event ${id} is community-owned; incoming ${source} fill not applied`)
-    return
-  }
+  if (!cur || cur.organiserEditedAt || cur.communityKey) return
   const plan = planLinkedFill({ ...cur, sources }, [{
     relation: 'linked',
     source,

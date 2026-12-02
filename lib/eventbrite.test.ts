@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CITIES } from './cities'
 import { readPrice } from './price'
-import { eventbriteExternalId, eventbriteSessionSpans, eventbriteSpanMaySplit, filedCity, freePassMayMarkFree, priceFromAvailability } from './sources/eventbrite'
+import { eventbriteExternalId, eventbriteSessionSpans, eventbriteSpanMaySplit, filedCity, freePassMayMarkFree, leafEmptyVerdict, priceFromAvailability } from './sources/eventbrite'
+
+const eventbriteSource = readFileSync(new URL('./sources/eventbrite.ts', import.meta.url), 'utf8')
 
 test('a flattened multi-day run splits into the per-day sessions its description states', () => {
   const e = {
@@ -88,6 +91,36 @@ test('only a would-be multi-day run earns an event-page fetch, never an overnigh
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', start_time: '19:00:00', end_date: '2026-12-03', end_time: '22:00:00' }), false)
   assert.equal(eventbriteSpanMaySplit({ start_date: '2026-12-03', end_date: null }), false)
   assert.equal(eventbriteSpanMaySplit(null), false)
+})
+
+test('an empty leaf is a clean read only when the listing itself reports no events', () => {
+  // Nothing there, and the listing says so: clean.
+  assert.equal(leafEmptyVerdict({ results: [], objectCount: 0 }), 'clean')
+  // Nothing returned, but the listing reports hundreds of events: the
+  // response came back reduced or filtered — the leaf was not read, and
+  // must count as under-covered so retirement never treats the sweep as
+  // covering it.
+  assert.equal(leafEmptyVerdict({ results: [], objectCount: 512 }), 'phantom')
+  // Rows in hand are a read either way.
+  assert.equal(leafEmptyVerdict({ results: [{}], objectCount: 512 }), 'clean')
+})
+
+test('the walk splits a failed window before abandoning anything, and logs every finished leaf', () => {
+  // A failed first page used to abandon the whole (up to 31-day) window
+  // unsplit. Now the failure branch tries the split first; only an
+  // unsplittable single-day leaf is abandoned, loudly, and noted as a
+  // failure so the sweep cannot close over the gap.
+  const failBranch = eventbriteSource.indexOf('if (!first) {')
+  assert.ok(failBranch >= 0)
+  const block = eventbriteSource.slice(failBranch, failBranch + 1200)
+  assert.match(block, /scrapeSplitWindow\(city, path, forceFree, start, end, walk\)/)
+  assert.ok(block.indexOf('scrapeSplitWindow') < block.indexOf('ebNoteFailure'), 'the split must be tried before the failure is noted')
+  assert.match(block, /console\.error\(`\[eventbrite\] \$\{city\.name\} \$\{path\} \$\{start\}\.\.\$\{end\}: first page failed and the window cannot split/)
+  // Leaf completions report their saved counts against the listing's own
+  // reported total, including the empty leaf: per-leaf coverage is
+  // provable from the log after the fact.
+  assert.match(eventbriteSource, /console\.log\(`\[eventbrite\] leaf done \$\{city\.name\} \$\{path\} \$\{start\}\.\.\$\{end\}: \$\{saved\} saved \(listing reports \$\{first\.objectCount\} events\)`\)/)
+  assert.match(eventbriteSource, /leaf counts as under-covered, not read/)
 })
 
 test('eventbrite events carry their source id as externalId', () => {

@@ -364,12 +364,42 @@ function ebLeafDone(walk: EbWalk, end: string) {
 }
 
 /**
- * One inclusive date window. Splits when the page wall would hide events;
+ * What an empty first page means. A listing that reports no events and
+ * returns none was read cleanly. A listing that reports events but
+ * returns none was NOT read — the response came back reduced or filtered
+ * — however empty it looks: the leaf counts as under-covered, never as a
+ * clean completion, so retirement cannot treat the sweep as covering it.
+ */
+export function leafEmptyVerdict(first: { results: unknown[]; objectCount: number }): 'clean' | 'phantom' {
+  if (first.results.length > 0) return 'clean'
+  return first.objectCount > 0 ? 'phantom' : 'clean'
+}
+
+/**
+ * Walk a window as two half windows. Used whenever one probe cannot cover
+ * the window: the page wall would hide rows, or the probe itself failed
+ * (the failure may be local to that query, so the halves are tried before
+ * anything is given up). Null when the window is a single day and cannot
+ * split.
+ */
+async function scrapeSplitWindow(city: CityDef, path: string, forceFree: boolean, start: string, end: string, walk: EbWalk): Promise<WindowResult | null> {
+  if (start >= end) return null
+  const leftEnd = addDays(start, Math.floor(spanDays(start, end) / 2))
+  if (leftEnd < start || leftEnd >= end) return null
+  const left = await scrapeWindow(city, path, forceFree, start, leftEnd, walk)
+  const right = await scrapeWindow(city, path, forceFree, addDays(leftEnd, 1), end, walk)
+  return { saved: left.saved + right.saved, incomplete: left.incomplete || right.incomplete }
+}
+
+/**
+ * One inclusive date window. Splits when the page wall would hide events,
+ * and splits rather than surrendering when its first page fails to load;
  * otherwise reads every returned page. `incomplete` is set whenever coverage
- * fell short — a listing page that failed to load, or a window still
- * truncated at a single day — so the caller can mark the run partial in the
- * refresh log. A run that silently under-covers must never read as a
- * completed sweep: retirement derives completed sweeps from that log.
+ * fell short — a listing page that failed to load, a window still
+ * truncated at a single day, a leaf that returned nothing while reporting
+ * events — so the caller can mark the run partial in the refresh log. A run
+ * that silently under-covers must never read as a completed sweep:
+ * retirement derives completed sweeps from that log.
  */
 async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, start: string, end: string, walk: EbWalk): Promise<WindowResult> {
   if (walk.stopped) return { saved: 0, incomplete: false }
@@ -379,24 +409,34 @@ async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, sta
   const first = await fetchListingPage(city, path, 1, start, end)
   await sleep(EB_DELAY_MS)
   if (!first) {
+    // A failed probe abandons nothing it can still split: halve the
+    // window and walk the halves. Only a single-day leaf can actually be
+    // abandoned, and that is loud — and noted as a failure, so the sweep
+    // cannot close over the gap.
+    const split = await scrapeSplitWindow(city, path, forceFree, start, end, walk)
+    if (split) return split
+    console.error(`[eventbrite] ${city.name} ${path} ${start}..${end}: first page failed and the window cannot split; abandoning the leaf under-covered`)
     ebNoteFailure(walk, start, end, resume.action === 'walk' ? resume.fromPage : 1)
     return { saved: 0, incomplete: true }
   }
   if (first.results.length === 0) {
     // A leaf resumed mid-read whose first page now reads empty has
     // changed under the walk: call it done (so the sweep can still
-    // finish) but under-covered, so this run stays partial.
+    // finish) but under-covered, so this run stays partial. The same
+    // goes for a page that reports events but returns none (see
+    // leafEmptyVerdict): done, but never a clean completion.
     const resumedMidLeaf = resume.action === 'walk' && resume.fromPage > 1
+    const phantom = leafEmptyVerdict(first) === 'phantom'
+    if (phantom) {
+      console.warn(`[eventbrite] ${city.name} ${path} ${start}..${end}: listing reports ${first.objectCount} events but returned none; leaf counts as under-covered, not read`)
+    }
     ebLeafDone(walk, end)
-    return { saved: 0, incomplete: resumedMidLeaf }
+    console.log(`[eventbrite] leaf done ${city.name} ${path} ${start}..${end}: 0 saved (listing reports ${first.objectCount} events)${phantom ? '; under-covered: no rows returned' : ''}`)
+    return { saved: 0, incomplete: resumedMidLeaf || phantom }
   }
   if (listingTruncated(first) && start < end) {
-    const leftEnd = addDays(start, Math.floor(spanDays(start, end) / 2))
-    if (leftEnd >= start && leftEnd < end) {
-      const left = await scrapeWindow(city, path, forceFree, start, leftEnd, walk)
-      const right = await scrapeWindow(city, path, forceFree, addDays(leftEnd, 1), end, walk)
-      return { saved: left.saved + right.saved, incomplete: left.incomplete || right.incomplete }
-    }
+    const split = await scrapeSplitWindow(city, path, forceFree, start, end, walk)
+    if (split) return split
   }
   let incomplete = false
   if (listingTruncated(first)) {
@@ -434,7 +474,13 @@ async function scrapeWindow(city: CityDef, path: string, forceFree: boolean, sta
   }
   // A leaf interrupted mid-read keeps the walk position at its first
   // unread page; only a fully read leaf advances the walk past it.
-  if (!leafFailed) ebLeafDone(walk, end)
+  if (!leafFailed) {
+    ebLeafDone(walk, end)
+    // The saved count against the listing's own reported total is the
+    // per-leaf coverage evidence: a leaf that read far fewer rows than
+    // the listing claims is visible in the log, not silently "done".
+    console.log(`[eventbrite] leaf done ${city.name} ${path} ${start}..${end}: ${saved} saved (listing reports ${first.objectCount} events)`)
+  }
   return { saved, incomplete }
 }
 

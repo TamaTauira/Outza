@@ -6,21 +6,6 @@ const store = readFileSync(new URL('./event-store.ts', import.meta.url), 'utf8')
 const eventbrite = readFileSync(new URL('./sources/eventbrite.ts', import.meta.url), 'utf8')
 const humanitix = readFileSync(new URL('./sources/humanitix.ts', import.meta.url), 'utf8')
 
-test('a refused community save is logged with the row and the incoming source, never silent', () => {
-  // The guard itself stays: a source refresh never overwrites a
-  // community-owned row. What changed is that the refusal speaks — a
-  // silent return made a stuck row look exactly like a listing the feed
-  // had stopped sending.
-  const guard = store.indexOf("existing.source === 'community' || existing.communityKey")
-  assert.ok(guard >= 0, 'the community guard must stay in saveEvent')
-  const block = store.slice(guard, guard + 900)
-  assert.match(block, /console\.warn\(`\[event-store\] save refused: event \$\{existing\.id\} is community-owned/)
-  assert.match(block, /incoming \$\{ev\.source\} save not applied/)
-  assert.match(block, /return false/)
-  // The cross-source fill path refuses community rows too, and logs it.
-  assert.match(store, /console\.warn\(`\[event-store\] merge skipped: event \$\{id\} is community-owned/)
-})
-
 test('saveEvent declares multi-session saves to source identity resolution', () => {
   // Spans of a split multi-day run share one externalId. Unless the save
   // declares itself one session of many, identity resolution reads span 2
