@@ -170,14 +170,28 @@ export function sameItineraryItems(a: ItineraryItemLike[], b: ItineraryItemLike[
   return a.every((item) => {
     const other = byId.get(item.id)
     if (!other) return false
-    return item.title === other.title
-      && item.venue === other.venue
+    const okWith = item.okWith ?? []
+    const otherOkWith = other.okWith ?? []
+    return item.kind === other.kind
+      && item.title === other.title
       && item.date === other.date
-      && item.timeStart === other.timeStart
-      && item.timeEnd === other.timeEnd
+      && item.time === other.time
+      && item.endTime === other.endTime
+      && item.venueName === other.venueName
       && item.suburb === other.suburb
-      && item.imageUrl === other.imageUrl
-      && (item.note ?? undefined) === (other.note ?? undefined)
+      && item.note === other.note
       && item.addedAt === other.addedAt
+      && (item.href ?? null) === (other.href ?? null)
+      && (item.place ?? null) === (other.place ?? null)
+      && (item.city ?? null) === (other.city ?? null)
+      && (item.lat ?? null) === (other.lat ?? null)
+      && (item.lng ?? null) === (other.lng ?? null)
+      && (item.geoFailed ?? false) === (other.geoFailed ?? false)
+      && okWith.length === otherOkWith.length
+      && okWith.every((id, i) => id === otherOkWith[i])
+      && (item.adId ?? null) === (other.adId ?? null)
+      && (item.stopCategory ?? null) === (other.stopCategory ?? null)
+      && (item.imageUrl ?? null) === (other.imageUrl ?? null)
+      && (item.order ?? null) === (other.order ?? null)
   })
 }

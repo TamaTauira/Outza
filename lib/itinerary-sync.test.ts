@@ -52,7 +52,7 @@ test('tombstones keep a cleared stop cleared across merges, but a re-add survive
 
 test('comparisons ignore key order (JSONB round-trips reorder keys)', () => {
   const a = stop('a')
-  const shuffled = { addedAt: a.addedAt, note: a.note, imageUrl: a.imageUrl, suburb: a.suburb, timeEnd: a.timeEnd, timeStart: a.timeStart, date: a.date, venue: a.venue, title: a.title, id: a.id } as ItineraryItemLike
+  const shuffled = { addedAt: a.addedAt, note: a.note, imageUrl: a.imageUrl, suburb: a.suburb, endTime: a.endTime, time: a.time, date: a.date, venueName: a.venueName, kind: a.kind, title: a.title, id: a.id } as ItineraryItemLike
   assert.equal(sameItineraryItems([a], [shuffled]), true)
   assert.equal(sameTombstones({ a: 1, b: 2 }, { b: 2, a: 1 }), true)
   assert.equal(sameTombstones({ a: 1 }, { a: 2 }), false)
@@ -63,6 +63,21 @@ test('comparisons ignore key order (JSONB round-trips reorder keys)', () => {
   assert.equal(Object.keys(cleaned).length, 500)
   assert.equal(cleaned.s599, 600)
   assert.equal(cleaned.s0, undefined)
+})
+
+test('same-list comparison catches an edit to any single field', () => {
+  const base = stop('a', { okWith: ['x'], lat: -33.8, lng: 151.2, order: 1, href: '/events/a', place: '1 Main St', city: 'sydney', stopCategory: 'Food', adId: 'ad1' })
+  const mutations: Partial<ItineraryItemLike>[] = [
+    { kind: 'custom' }, { title: 'Other' }, { date: '2026-12-06' }, { time: '20:00' }, { endTime: '22:00' },
+    { venueName: 'Elsewhere' }, { suburb: 'Surry Hills' }, { note: 'note' }, { addedAt: 101 },
+    { href: '/events/b' }, { place: '2 Main St' }, { city: 'melbourne' }, { lat: -33.9 }, { lng: 151.3 },
+    { geoFailed: true }, { okWith: ['y'] }, { okWith: [] }, { adId: 'ad2' }, { stopCategory: 'Drink' },
+    { imageUrl: 'https://img.example/x.jpg' }, { order: 2 },
+  ]
+  for (const mutation of mutations) {
+    assert.equal(sameItineraryItems([base], [{ ...base, ...mutation }]), false, `mutation ${JSON.stringify(mutation)} must read as different`)
+  }
+  assert.equal(sameItineraryItems([base], [{ ...base }]), true)
 })
 
 test('same-list comparison ignores order but not content', () => {

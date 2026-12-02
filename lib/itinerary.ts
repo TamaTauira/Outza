@@ -192,7 +192,10 @@ function schedulePush(userId: string) {
  * wait for the next sign-in on this device.
  */
 export async function flushItinerarySync(): Promise<void> {
-  if (pushInFlight) { await pushInFlight; return }
+  // Await any in-flight push first — then re-check the timer: a
+  // change made while that push was running arms a fresh one, and it
+  // has to land before sign-out too.
+  if (pushInFlight) await pushInFlight
   if (!pushTimer || !boundUser) return
   clearTimeout(pushTimer)
   pushTimer = null
