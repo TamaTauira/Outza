@@ -7,7 +7,6 @@ import { areaGroupFor, CATEGORIES, knownCategories, selectedSubTags } from '@/li
 import { boardDisplayName, cityDef } from '@/lib/cities'
 import { BoardRow, BoardHeadings, GroupBar, getStatus, type BoardEvent, type Status } from '@/components/board-row'
 import { ListingBoardCard } from '@/components/listing-board-card'
-import { ItineraryButton } from '@/components/itinerary-button'
 import { DAY_PARTS, categoryIcon, dayLabel, listSpan, orderedDayParts, toMinutes, type TimeWindow } from '@/lib/board'
 import { listPriceLabel } from '@/lib/price'
 import { formatBoardRange, rankBoard, resolveSchedule } from '@/lib/listing-window'
@@ -654,8 +653,11 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
           const cat = CATEGORIES.find((item) => item.name === catName)
           const price = listPriceLabel(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
           const when = formatBoardRange(ev)
+          // Board cards carry the suburb only (R-19): no venue name or
+          // street address on a card — the venue lives on the event page.
+          // The venue name is the fallback when a listing has no suburb.
           const place = listPlaceLine(
-            [tidyVenueName(ev.venueName, ev.venueAddress, ev.city), displaySuburb(ev.suburb, ev.venueAddress, ev.city)].filter(Boolean).join(' · '),
+            displaySuburb(ev.suburb, ev.venueAddress, ev.city) || tidyVenueName(ev.venueName, ev.venueAddress, ev.city),
             when.endNote,
           )
           const Icon = categoryIcon(catName)
@@ -680,10 +682,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
               when={when}
               icon={Icon}
               actions={(
-                <>
-                  <SaveButton saved={isSaved(ev.id, ev.seriesKey)} onClick={() => toggle(ev)} label={isSaved(ev.id, ev.seriesKey) ? 'Remove from saved' : 'Save event'} className={cn('relative z-20 rounded-md bg-transparent p-0', isSaved(ev.id, ev.seriesKey) ? 'text-primary' : 'text-muted-foreground')} />
-                  <ItineraryButton lineup event={ev} className="relative z-20 grid h-11 w-11 place-items-center rounded-md p-0" />
-                </>
+                <SaveButton variant="stack" saved={isSaved(ev.id, ev.seriesKey)} onClick={() => toggle(ev)} label={isSaved(ev.id, ev.seriesKey) ? 'Remove from saved' : 'Save event'} className="relative z-20 w-14 shrink-0" />
               )}
             />
           )

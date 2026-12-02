@@ -15,7 +15,7 @@ import { eventPath } from '@/lib/seo'
 import { formatPrice } from '@/lib/board'
 import { displayTitle } from '@/lib/display-public'
 import { displaySuburb, tidyVenueName } from '@/lib/cities'
-import { formatVenueLine } from '@/lib/place'
+import { SAVE_PROOF_MIN } from '@/lib/format'
 import { boardClockLine } from '@/lib/listing-window'
 import { MobileEventRow, type BoardEvent } from '@/components/board-row'
 import { useSaved } from '@/lib/saved'
@@ -52,6 +52,8 @@ interface EventData {
   availabilityKind?: 'possibly'
   endTime?: string | null
   endDate?: string | Date | null
+  /** Real SavedEvent aggregate when the feed supplies it (R-49). */
+  saveCount?: number | null
 }
 
 export function EventCard({ event, index, listingQuery }: { event: EventData; index: number; listingQuery?: string }) {
@@ -152,7 +154,8 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
             <div className="flex items-center gap-3 text-xs text-muted-foreground">
               <span className="flex items-center gap-1">
                 <MapPin className="w-3 h-3" />
-                {formatVenueLine({ venueName: tidyVenueName(event.venueName, event.venueAddress, event.city), suburb, city: event.city })}
+                {/* Suburb only on cards (R-19); the venue name is the fallback when no suburb is known. */}
+                {suburb || tidyVenueName(event.venueName, event.venueAddress, event.city)}
               </span>
             </div>
 
@@ -172,6 +175,9 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
                 <span className="text-sm font-semibold tabular-nums text-foreground">
                   {price.kind === 'unknown' ? 'See website' : [price.prefix, price.value].filter(Boolean).join(' ')}
                 </span>
+                {typeof event.saveCount === 'number' && event.saveCount >= SAVE_PROOF_MIN && (
+                  <span className="text-xs text-muted-foreground">{event.saveCount} saves</span>
+                )}
               </span>
               <span className="flex items-center gap-1 text-xs font-semibold text-primary transition-all group-hover:gap-2">
                 {ctaLabel} <ExternalLink className="w-3 h-3" />
@@ -202,7 +208,7 @@ export function EventCardRow({ event, listingQuery }: { event: EventData; listin
         <span className="line-clamp-2 font-semibold leading-snug">{displayTitle(event.title)}</span>
         <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <span className="shrink-0 rounded-md px-1.5 py-0.5 font-semibold" style={{ backgroundColor: `color-mix(in srgb, ${catDef?.color ?? '#FF7A35'} 28%, #151a19)`, color: '#F5F5F2' }}>{event.category}</span>
-          <span className="truncate">{[clock, formatVenueLine({ venueName: tidyVenueName(event.venueName, event.venueAddress, event.city), suburb, city: event.city })].filter(Boolean).join(' · ')}</span>
+          <span className="truncate">{[clock, suburb || tidyVenueName(event.venueName, event.venueAddress, event.city)].filter(Boolean).join(' · ')}</span>
         </span>
       </span>
       <span className="flex shrink-0 flex-col items-end">

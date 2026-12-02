@@ -10,6 +10,13 @@ export const TIME_UNLISTED = 'Time not listed'
 export const TIME_TBA = 'time TBA'
 
 /**
+ * Social proof floor (R-49): a card shows its real save count only at
+ * this many saves or more, so no card ever brags about one or two saves.
+ * Below the floor the count simply does not render.
+ */
+export const SAVE_PROOF_MIN = 5
+
+/**
  * A missing clock stored as midnight. 00:00–01:00 is the one-hour placeholder
  * feeds use when they have a date and no start. A real late show keeps its span.
  */

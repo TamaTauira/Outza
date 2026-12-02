@@ -2,9 +2,11 @@ import type { ReactNode } from 'react'
 import { HeroCard, ITINERARY_HERO_SRC, SAVED_HERO_SRC, TOGETHER_HERO_SRC } from '@/components/hero-card'
 
 /**
- * Picture, gradient title and one lede. Plan, Saved and Together all use
+ * Picture, title and one lede. Plan, Saved and Together all use
  * this, so the padding, title size and lede size cannot drift. Home and
- * Local keep HeroCard because their heroes also carry search.
+ * Local keep HeroCard because their heroes also carry search. The title
+ * is solid ink, not brand gradient: the gradient is rationed to the
+ * logo and the one primary CTA per screen (R-18).
  */
 type PageHeroSpec = { title: string; lede: string; image: string; imageClassName?: string }
 
@@ -37,7 +39,7 @@ export function PageHero({ variant, children }: { variant: PageHeroVariant; chil
     <HeroCard
       image={current.image}
       imageClassName={current.imageClassName}
-      title={<span className="vp-gradient-line text-brand-gradient">{current.title}</span>}
+      title={<span>{current.title}</span>}
       lede={current.lede}
     >
       {children}

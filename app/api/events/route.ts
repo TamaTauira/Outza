@@ -13,14 +13,18 @@ export async function GET(request: NextRequest) {
     const board = await getBoardFeed(args)
     const me = signedIn ? await getSessionUser().catch(() => null) : null
     const ids = board.events.map((e) => e.id)
-    const [friends, mine] = await Promise.all([
+    const [friends, mine, saveRows] = await Promise.all([
       me && ids.length ? friendsGoing(me.id, ids) : Promise.resolve({} as Record<string, string[]>),
       me && ids.length ? prisma.attendance.findMany({ where: { userId: me.id, eventId: { in: ids } }, select: { eventId: true } }) : Promise.resolve([]),
+      // One aggregate query for the whole page of events (R-49): real
+      // SavedEvent counts, attached as saveCount. Never per-card queries.
+      ids.length ? prisma.savedEvent.groupBy({ by: ['eventId'], where: { eventId: { in: ids } }, _count: { _all: true } }) : Promise.resolve([]),
     ])
     const going = new Set(mine.map((m) => m.eventId))
+    const savesById = new Map(saveRows.map((r) => [r.eventId, r._count._all]))
     const boosts = await liveBoostEventIds(ids)
     const body = {
-      events: board.events.map((e) => ({ ...e, friendsGoing: friends[e.id] ?? [], going: going.has(e.id), sponsored: boosts.has(e.id) || !!e.promoTier })),
+      events: board.events.map((e) => ({ ...e, friendsGoing: friends[e.id] ?? [], going: going.has(e.id), saveCount: savesById.get(e.id) ?? 0, sponsored: boosts.has(e.id) || !!e.promoTier })),
       total: board.total,
       // total is an exact shaped count only when totalExact; in page mode
       // it is a lower bound (see board-feed), so totalPages then only

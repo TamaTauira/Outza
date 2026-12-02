@@ -88,6 +88,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // clamped to the bottom of the short page.
   const [boardOpen, setBoardOpen] = useBackState('home:board-open', false);
   const [railIds, setRailIds] = useState<string[]>([]);
+  const [spotlightIds, setSpotlightIds] = useState<string[]>([]);
   const [personalIds, setPersonalIds] = useState<string[]>([]);
   // Ids the hero's Tonight mini-list (desktop) has already shown — the
   // rails below never repeat them on the same page (R-57).
@@ -620,7 +621,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {view === 'board' && cityResolved && userId && (
           <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} />
         )}
-        {view === 'board' && cityResolved && <FeaturedTurnstile city={city} />}
+        {view === 'board' && cityResolved && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
         {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'board' && cityResolved && (
           <HomeRails
@@ -628,7 +629,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             today={today}
             onSeeAll={(kind) => applyPlan(kind)}
             onShown={setRailIds}
-            excludeIds={[...personalIds, ...heroIds]}
+            excludeIds={[...personalIds, ...heroIds, ...spotlightIds]}
           />
         )}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
@@ -806,7 +807,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             city={city}
             initialBoard={initialBoard}
             activeId={focusId}
-            excludeIds={boardOpen || searchQuery ? [] : [...railIds, ...personalIds]}
+            excludeIds={boardOpen || searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds]}
             previewLimit={boardOpen ? undefined : 8}
             onListedCount={setBrowseCount} />
           {(boardOpen || browseCount >= 4) && <div className="flex justify-center border-t border-border px-4 py-3">

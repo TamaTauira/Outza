@@ -73,7 +73,13 @@ function crowdCards<T extends { id: string; views: number; _count: { savedBy: nu
 
 function presentCard(row: Record<string, unknown>) {
   const rest = { ...row }
+  // The crowd query already aggregates real saves per event (R-49):
+  // publish that one count as saveCount so cards can show honest social
+  // proof. The other ranking signals (attendees, views, heat) stay
+  // server-side exactly as before.
+  const saves = rest.saves
   delete rest.saves
+  if (typeof saves === 'number') rest.saveCount = saves
   delete rest.attendees
   delete rest.views
   delete rest.heat

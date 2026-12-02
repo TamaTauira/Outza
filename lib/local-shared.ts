@@ -1,4 +1,5 @@
 /** Client-safe constants and recurrence maths for VibePeep Local. */
+import { formatTime } from '@/lib/format'
 
 export const LOCAL_CATEGORIES = [
   { key: 'GARAGE', label: 'Garage & moving sales', short: 'Garage sale', blurb: 'Household goods, furniture, clothing and collectibles from local sellers.' },
@@ -130,12 +131,8 @@ export function recurrenceLabel(l: RecurringShape): string {
   return 'One-off'
 }
 
-export const fmtTime = (t: string) => {
-  const [h, m] = t.split(':').map(Number)
-  if (!Number.isFinite(h)) return ''
-  const minutes = String(Number.isFinite(m) ? m : 0).padStart(2, '0')
-  return `${h % 12 || 12}:${minutes} ${h < 12 ? 'am' : 'pm'}`
-}
+/** House clock format, shared with the rest of the site: "6:30am", one unit, no space (R-67). */
+export const fmtTime = (t: string) => formatTime(t)
 /** Canonical detail URL for a Local listing: /local/<slug>-<id> (ids never contain hyphens). */
 export const localPath = (l: { id: string; title?: string | null }, date?: string | null) => {
   const slug = (l.title ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 70).replace(/-+$/, '')

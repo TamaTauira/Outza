@@ -125,38 +125,28 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   assert.equal(listClockLabel(overnight), '10:00 pm to 2:00 am, next day')
 })
 
-test('the mobile list row carries the M3 timetable axis inside the time column', () => {
-  // v15 (owner pick, 2026-11-30): the rail column is deleted — the grid is
-  // the 74px time column, the 7.7px gap, the title column, a 3px gap and
-  // the 42px actions column. A gradient axis with a tick at each time
-  // lives inside the time column; the retired rail's dot, line and ring
-  // are gone from both the markup and the stylesheet.
+test('the mobile list row has no gradient bracket and one labelled Save (R-28)', () => {
+  // R-28 (consolidated programme, 2026-12-02): the decorative
+  // orange→pink bracket (the M3 timetable axis) is dropped from list
+  // rows — it communicated nothing — and the row's three stacked
+  // unlabelled glyphs collapse to one labelled Save. Itinerary and
+  // Together actions live in the peek's action row now.
   assert.match(css, /\.vp-mrow\s*\{[^}]*grid-template-columns:\s*74px 7\.7px minmax\(0, 1fr\) 3px 42px/)
-  assert.match(row, /vp-mrow-axis/)
+  assert.ok(!row.includes('vp-mrow-axis'), 'board-row must not render the retired gradient bracket')
+  assert.ok(!css.includes('.vp-mrow-axis'), 'globals.css must not keep the retired bracket rules')
   assert.ok(!row.includes('vp-mrow-rail'), 'board-row must not render the retired rail')
   assert.ok(!row.includes('vp-mrow-dot'), 'board-row must not render the retired rail dot')
   assert.ok(!row.includes('vp-mrow-ring'), 'board-row must not render the retired rail ring')
   assert.ok(!css.includes('.vp-mrow-rail'), 'globals.css must not keep the retired rail rule')
   assert.ok(!css.includes('.vp-mrow-dot'), 'globals.css must not keep the retired rail dot rule')
   assert.ok(!css.includes('.vp-mrow-ring'), 'globals.css must not keep the retired rail ring rule')
-  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*background:\s*linear-gradient\(var\(--vp-brand-orange\), var\(--vp-brand-pink\)\)/)
-  assert.match(css, /\.vp-mrow-axis-tick\.is-start\s*\{[^}]*background:\s*var\(--vp-brand-orange\)/)
-  assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*background:\s*var\(--vp-brand-pink\)/)
-  // The axis geometry itself, not just its colours: the line's offsets,
-  // the ticks' size and placement, and the start-only stub are the
-  // load-bearing numbers of the design (ink-centre geometry — see the
-  // axis comment in globals.css).
-  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*left:\s*4px/)
-  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*top:\s*13px/)
-  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*bottom:\s*7px/)
-  assert.match(css, /\.vp-mrow-axis-line\s*\{[^}]*width:\s*2px/)
-  assert.match(css, /\.vp-mrow-axis-tick\s*\{[^}]*width:\s*9px/)
-  assert.match(css, /\.vp-mrow-axis-tick\s*\{[^}]*height:\s*2px/)
-  assert.match(css, /\.vp-mrow-axis-tick\.is-start\s*\{[^}]*top:\s*12px/)
-  assert.match(css, /\.vp-mrow-axis-tick\.is-end\s*\{[^}]*bottom:\s*6px/)
-  assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*top:\s*5px/)
-  assert.match(css, /\.vp-mrow\.is-one \.vp-mrow-axis-line\s*\{[^}]*height:\s*16px/)
-  // The columns the children actually land in after the renumbering.
+  // One labelled Save: the stack variant, whose visible word is Save /
+  // Saved. No itinerary or plan glyphs on the row any more.
+  assert.match(row, /<SaveButton variant="stack" saved=\{saved\}/)
+  assert.ok(!row.includes('ItineraryButton'), 'board-row must not render an itinerary glyph')
+  assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
+  assert.ok(!css.includes('.vp-row-plan'), 'globals.css must not keep the retired row plan dress')
+  // The columns the children actually land in.
   assert.match(css, /\.vp-mrow-start\s*\{[^}]*grid-column:\s*1;/)
   assert.match(css, /\.vp-mrow-end\s*\{[^}]*grid-column:\s*1;/)
   assert.match(css, /\.vp-mrow-line1\s*\{[^}]*grid-column:\s*3;/)
@@ -165,17 +155,14 @@ test('the mobile list row carries the M3 timetable axis inside the time column',
   assert.match(css, /\.vp-mrow-actions\s*\{[^}]*grid-column:\s*5;/)
 })
 
-test('the desktop stack carries the same M3 axis and P1 floated +1 (desktop parity)', () => {
-  // Desktop parity (owner directive, 2026-11-30): a key visual design
-  // change lands on both form factors. The wide stack's dot, hairline
-  // and ring are retired for the same gradient axis and ticks the mobile
-  // row wears, and its cross-midnight marker is the same floated P1 +1 —
-  // the "+1 DAY" label line is gone (its track stays, empty, so finish
-  // baselines do not move).
-  assert.match(row, /vp-time-axis/)
-  assert.match(row, /vp-time-axis-line/)
-  assert.match(row, /vp-time-axis-tick is-start/)
-  assert.match(row, /vp-time-axis-tick is-end/)
+test('the desktop stack has no gradient bracket and keeps the P1 floated +1', () => {
+  // R-28: the wide stack's gradient bracket (the M3 axis) is retired on
+  // desktop too — the stack is one plain column of times. Its
+  // cross-midnight marker is still the floated P1 +1: the "+1 DAY"
+  // label line stays gone (its track stays, empty, so finish baselines
+  // do not move).
+  assert.ok(!row.includes('vp-time-axis'), 'board-row must not render the retired gradient bracket')
+  assert.ok(!css.includes('.vp-time-axis'), 'globals.css must not keep the retired bracket rules')
   assert.ok(!row.includes('vp-time-rail'), 'board-row must not render the retired stack rail')
   assert.ok(!row.includes('vp-time-dot'), 'board-row must not render the retired stack dot')
   assert.ok(!row.includes('vp-time-ring'), 'board-row must not render the retired stack ring')
@@ -183,22 +170,6 @@ test('the desktop stack carries the same M3 axis and P1 floated +1 (desktop pari
   assert.ok(!css.includes('.vp-time-dot'), 'globals.css must not keep the retired stack dot rule')
   assert.ok(!css.includes('.vp-time-ring'), 'globals.css must not keep the retired stack ring rule')
   assert.ok(!css.includes('.vp-time-line'), 'globals.css must not keep the retired stack hairline rule')
-  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*background:\s*linear-gradient\(var\(--vp-brand-orange\), var\(--vp-brand-pink\)\)/)
-  assert.match(css, /\.vp-time-axis-tick\.is-start\s*\{[^}]*background:\s*var\(--vp-brand-orange\)/)
-  assert.match(css, /\.vp-time-axis-tick\.is-end\s*\{[^}]*background:\s*var\(--vp-brand-pink\)/)
-  // The axis geometry itself: ink-centre offsets measured on the live
-  // desktop row at 1440px (start ink centre 11, finish ink centre 51 in
-  // the 60px stack — see the axis comment in globals.css).
-  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*left:\s*4px/)
-  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*top:\s*11px/)
-  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*bottom:\s*9px/)
-  assert.match(css, /\.vp-time-axis-line\s*\{[^}]*width:\s*2px/)
-  assert.match(css, /\.vp-time-axis-tick\s*\{[^}]*width:\s*9px/)
-  assert.match(css, /\.vp-time-axis-tick\s*\{[^}]*height:\s*2px/)
-  assert.match(css, /\.vp-time-axis-tick\.is-start\s*\{[^}]*top:\s*10px/)
-  assert.match(css, /\.vp-time-axis-tick\.is-end\s*\{[^}]*bottom:\s*8px/)
-  assert.match(css, /\.vp-time\.is-one \.vp-time-axis-line\s*\{[^}]*top:\s*3px/)
-  assert.match(css, /\.vp-time\.is-one \.vp-time-axis-line\s*\{[^}]*height:\s*16px/)
   // The floated +1: the end clock face opts in exactly when the range
   // crosses midnight, and the marker wears the P1 dress — 9px bold in
   // #B9C1BD (the owner-approved exception to the design check's 12px
@@ -219,29 +190,18 @@ test('the desktop stack carries the same M3 axis and P1 floated +1 (desktop pari
   // The spoken label still names the next day (pinned in the mobile test).
 })
 
-test('the desktop row carries the Plan button and the Quick Actions heading', () => {
-  // Desktop parity (owner directive, 2026-11-30): the desktop actions
-  // cell gains the same AddToPlanButton the mobile row carries — the
-  // shared component with the same props, no forked logic — dressed
-  // icon-only at the Itinerary button's box (28px wide, 44px tall), and
-  // the actions column widens from 5.5rem to 7rem to hold all three
-  // controls. The column's heading reads "Quick Actions" (owner pick,
-  // 2026-11-30), right-aligned over the right-aligned controls.
-  const planButtons = row.match(/<AddToPlanButton eventId=\{ev\.id\} city=\{ev\.city\} icon className="vp-row-plan" \/>/g) ?? []
-  assert.equal(planButtons.length, 2, 'mobile and desktop rows each render the shared Plan button')
-  assert.match(row, /vp-drow-actions/)
-  // The desktop Plan button sits inside the desktop actions cell, and the
-  // cell stops click propagation like the mobile actions cell does: the
-  // open picker's dead surface (its intro text, padding, form gaps) is
-  // not a button, so without the guard a click there would bubble to
-  // the row and navigate away mid-pick (red review, PR #466).
-  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<AddToPlanButton/)
-  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*border:\s*0/)
-  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*width:\s*28px/)
-  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button\s*\{[^}]*height:\s*44px/)
-  assert.match(css, /\.vp-drow-actions \.vp-row-plan > button > span\s*\{[^}]*display:\s*none/)
-  assert.match(row, /6\.5rem_7rem/)
-  assert.match(row, /<span className="text-right">Quick Actions<\/span>/)
+test('the desktop row carries one labelled Save and the Save heading', () => {
+  // R-28: the desktop actions cell carries the same single labelled
+  // Save as the mobile row (the shared stack variant), and the Plan /
+  // Itinerary glyphs are gone from the row — they live in the peek.
+  // The actions column narrows from 7rem to 5.5rem; the freed width
+  // goes to the flexible event column. The column's heading reads
+  // "Save", right-aligned over the right-aligned control.
+  assert.ok(!row.includes('AddToPlanButton'), 'board-row must not render a plan glyph')
+  assert.ok(!row.includes('ItineraryButton'), 'board-row must not render an itinerary glyph')
+  assert.match(row, /<div className="vp-drow-actions[^"]*" onClick=\{\(e\) => e\.stopPropagation\(\)\}>[\s\S]*?<SaveButton variant="stack"/)
+  assert.match(row, /6\.5rem_5\.5rem/)
+  assert.match(row, /<span className="text-right">Save<\/span>/)
 })
 
 test('a finish is spoken with to, and the place line stays one field', () => {
