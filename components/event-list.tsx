@@ -733,8 +733,13 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 px-3 sm:px-5 py-2.5 border-b border-border text-sm text-muted-foreground">
-        <span className="w-1.5 h-1.5 rounded-full bg-free" />
-        <span className="font-semibold text-foreground">{firstLoad || countGated ? '…' : listedCount}</span> {listedCount === 1 ? 'event' : 'events'} in {placeName}{boardWindowSuffix(effectiveWindow)}
+        {/* The count phrase is one unbreakable unit (R-27): the number and
+            its "events in …" wording never split across lines — the row's
+            trailing extras wrap instead. */}
+        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+          <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-free" />
+          <span><span className="font-semibold text-foreground">{firstLoad || countGated ? '…' : listedCount}</span> {listedCount === 1 ? 'event' : 'events'} in {placeName}{boardWindowSuffix(effectiveWindow)}</span>
+        </span>
         {span?.spanning && !loading && !staleCity && !staleQuery && <span>· {dayLabel(span.from, today)} – {dayLabel(span.to, today)}</span>}
         {!loading && !staleCity && !staleQuery && !countGated && untimed.length > 0 && <span>· {untimed.length} all-day</span>}
         {isToday && !staleCity && !staleQuery && endedTotal > 0 && effectiveWindow !== 'now' && effectiveWindow !== 'hour' && (

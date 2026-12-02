@@ -46,6 +46,28 @@ export function searchFeedArgs(q: string, cityName: string, today: string, hints
   }
 }
 
+/**
+ * The /search count line, worded so it never claims more than the feed
+ * knows. The feed's total is exact only when its scan ran to the end of
+ * the matching set (totalExact); for an unbounded query the gathered
+ * count is a lower bound, so the line states what is shown rather than
+ * a total. Before this, the line printed the page length — "40 events"
+ * whenever the first page filled, whatever the true total was. The
+ * total is the feed's count of the whole set the page draws from —
+ * ended rows included, because this page lists them rather than
+ * hiding them the way the board does — so the line can never
+ * contradict the rows listed beneath it.
+ */
+export function searchCountLine(feed: { total: number; totalExact: boolean }, shown: number, place: string): string {
+  if (feed.totalExact) {
+    const noun = feed.total === 1 ? 'event' : 'events'
+    return shown < feed.total
+      ? `${feed.total} ${noun} in ${place}. Showing the first ${shown}.`
+      : `${feed.total} ${noun} in ${place}.`
+  }
+  return `Showing ${shown} ${shown === 1 ? 'event' : 'events'} in ${place}.`
+}
+
 /** Drop the evening cutoff, then widen a single day, then drop the words. */
 export function relaxedSearchArgs(args: BoardArgs): { args: BoardArgs; note: string } | null {
   if (args.timeFrom) return { args: { ...args, timeFrom: '' }, note: 'Including events that start earlier today.' }

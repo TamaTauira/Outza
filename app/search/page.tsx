@@ -13,7 +13,7 @@ import { SearchPageForm } from '@/components/search-page-form'
 import { Button } from '@/components/ui/button'
 import { Surface } from '@/components/ui/surface'
 import { hintsFromParams, pickedHints } from '@/lib/search-hints'
-import { relaxedSearchArgs, searchFeedArgs } from '@/lib/search-feed'
+import { relaxedSearchArgs, searchCountLine, searchFeedArgs } from '@/lib/search-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
 import { SearchCityInherit } from '@/components/search-city-inherit'
 import { pageMeta } from '@/lib/page-meta'
@@ -44,6 +44,8 @@ export default async function SearchPage({ searchParams }: Props) {
   let note = ''
   let searchedCity = cityName
   let events: Awaited<ReturnType<typeof getBoardFeed>>['events'] = []
+  let feedTotal = 0
+  let feedExact = false
   if (q || hasPicks) {
     try {
       let args = searchFeedArgs(q, cityName, today, hints)
@@ -61,6 +63,12 @@ export default async function SearchPage({ searchParams }: Props) {
       // below names the city that was actually searched, not the URL's.
       searchedCity = args.city
       events = feed.events
+      // The feed's total counts the whole set this page draws from, ended
+      // rows included — and this page lists ended rows rather than hiding
+      // them the way the board does, so the stated count and the list
+      // beneath it describe the same set.
+      feedTotal = feed.total
+      feedExact = feed.totalExact
     } catch {
       note = 'Search is busy. Try again in a moment.'
     }
@@ -75,7 +83,7 @@ export default async function SearchPage({ searchParams }: Props) {
         {!requested && <SearchCityInherit seedCity={cityName} queryCity={queryCity} query={q} hints={hints} />}
         {(q || hasPicks) && events.length > 0 && (
           <p className="mt-4 text-sm text-muted-foreground" aria-live="polite">
-            {`${events.length} ${events.length === 1 ? 'event' : 'events'} in ${boardDisplayName(searchedCity)}.`}
+            {searchCountLine({ total: feedTotal, totalExact: feedExact }, events.length, boardDisplayName(searchedCity))}
             {note ? ` ${note}` : ''}
           </p>
         )}

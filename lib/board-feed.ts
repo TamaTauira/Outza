@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, redactCommunityPublic } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { dateKeyOf, liveStatus, minutesOf } from '@/lib/listing-window'
@@ -173,7 +173,7 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
   if (city && CITY_NAMES.includes(city)) {
     const def = cityDef(city)
     shown = shown.filter((e) => {
-      if (isPastEvent(e) || hiddenFromPublic(e)) return false
+      if (isPastEvent(e) || hiddenFromPublic(e) || heldBackTitle(e.title)) return false
       const blob = [e.venueAddress, e.venueName, e.suburb].filter(Boolean).join(' ')
       if (addressInOtherState(blob, def) || namesAnotherTown(city, e)) return false
       // A region member's event is measured against its own city, not the board's:
@@ -183,7 +183,7 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
       return true
     })
   } else {
-    shown = shown.filter((e) => !isPastEvent(e) && !hiddenFromPublic(e))
+    shown = shown.filter((e) => !isPastEvent(e) && !hiddenFromPublic(e) && !heldBackTitle(e.title))
   }
   shown = collapseShowings(shown)
   if (categories.length) shown = shown.filter((e) => categories.includes(e.category))
@@ -280,7 +280,8 @@ export function gatherShapedRow<T extends ShowingRow>(gather: BoardGather<T>, ro
 // such (totalExact: false) rather than passed off as an exact count.
 // No surface that prints the total as an exact number uses an unbounded
 // query: EventList and the seed are always date-bounded, and the search
-// page prints events.length, not the feed total.
+// page prints the total only when totalExact says it is one (otherwise
+// it states how many rows it is showing — see searchCountLine).
 export const BOARD_EXACT_RAW_THRESHOLD = 2000
 export const BOARD_SCAN_TAKE = 300
 // Safety valves, not silent truncations: if a scan ever reaches one,

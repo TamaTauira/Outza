@@ -79,6 +79,7 @@ export function WhenMenu({
   tone = 'card',
   separated = false,
   onPick,
+  city,
 }: {
   filters: FilterState
   onChange: (filters: FilterState) => void
@@ -89,10 +90,19 @@ export function WhenMenu({
   separated?: boolean
   /** Called after a preset pick, so a popover can close. */
   onPick?: () => void
+  /** The board's city, so the weekend preset is the bar's own weekend range. */
+  city?: string
 }) {
   const pickPreset = (key: string) => {
     if (filters.datePreset === key) onChange({ ...filters, datePreset: '', dateFrom: '', dateTo: '' })
-    else onChange({ ...filters, datePreset: key, ...datePresetRange(key) })
+    else {
+      // A weekend pick is the When bar's Weekend segment by another door:
+      // same city weekend range (datePresetRange with the city), and the
+      // same full-day window the segment sets — applied first, because
+      // onWhen clears the date fields and the preset's range lands after.
+      if (key === 'weekend') onWhen('all')
+      onChange({ ...filters, datePreset: key, ...datePresetRange(key, city) })
+    }
     onPick?.()
   }
   return (
@@ -364,7 +374,7 @@ export function FilterMenuPanel({
   const update = (partial: Partial<FilterState>) => onChange({ ...filters, ...partial })
   return (
     <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
-      <WhenMenu filters={filters} onChange={onChange} when={when} onWhen={onWhen} tone="panel" />
+      <WhenMenu filters={filters} onChange={onChange} when={when} onWhen={onWhen} tone="panel" city={city} />
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-3">
         <ToggleRow label="Free only" checked={filters.isFree} onCheckedChange={(v) => update({ isFree: v })} />
         <ToggleRow label="LGBTIQ+ events" checked={filters.isLGBTI} onCheckedChange={(v) => update({ isLGBTI: v })} />

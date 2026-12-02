@@ -456,7 +456,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       const range = weekendRange(cityDef(city || DEFAULT_CITY));
       setDay(range.from);
       setTimeWindow('all');
-      setFilters((f) => ({ ...f, dateFrom: range.from, dateTo: range.to, datePreset: '' }));
+      // The panel's "This Weekend" preset is this same choice, so the bar
+      // records the preset too: one Weekend behaviour, and either control
+      // shows the other's pick as active.
+      setFilters((f) => ({ ...f, dateFrom: range.from, dateTo: range.to, datePreset: 'weekend' }));
     }
     if (key === 'next' && nextWeek) {
       setDay(nextWeek.from);
@@ -499,6 +502,24 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             ? 'weekend'
             : '';
   const customDate = !!day && planKey !== 'today' && planKey !== 'tonight' && planKey !== 'weekend';
+  // A stored weekend preset is only "This Weekend" while its range is
+  // still the coming one. Back-state can restore last week's pick, and a
+  // city switch can move the weekend under a stored range — in both
+  // cases the panel chip would keep claiming the weekend while the bar
+  // (which re-derives the range, see planKey) and the board disagree.
+  // Drop the label and keep the dates as the custom range they now are,
+  // so the chip, the Filters badge and the board describe one state.
+  const weekendFrom = weekend?.from;
+  const weekendTo = weekend?.to;
+  useEffect(() => {
+    // Not while the city is still resolving: until it lands, `weekend`
+    // is the default city's, and clearing against it could strip the
+    // label from a fresh pick that belongs to the city on its way.
+    if (!cityResolved || filters.datePreset !== 'weekend' || !weekendFrom || !weekendTo) return;
+    if (filters.dateFrom !== weekendFrom || filters.dateTo !== weekendTo) {
+      setFilters((f) => (f.datePreset === 'weekend' ? { ...f, datePreset: '' } : f));
+    }
+  }, [cityResolved, filters.datePreset, filters.dateFrom, filters.dateTo, weekendFrom, weekendTo]);
   const freshLine = `${lastRefresh ? `Updated ${new Date(lastRefresh).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${cityResolved ? boardDisplayName(city || DEFAULT_CITY) : ''}`;
   const shortDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   // The embedded menu's When value, in the drawer's terms: the time-of-day
@@ -533,6 +554,18 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     setFilters(EMPTY_FILTERS);
     setTimeWindow('now');
     setWindowPinned(false);
+    if (today) setDay(today);
+  };
+  /** The filter menu's changes, with one repair: when a change CLEARS a
+   * date range that was there (a transition — not merely a state with no
+   * range, which is where Tomorrow and custom-day boards legitimately
+   * live), the board day a Weekend pick parked (the range's first day)
+   * is released back to today — otherwise the menu says "no date filter"
+   * while the board stays sitting on that orphaned day. */
+  const applyPanelFilters = (next: FilterState) => {
+    const hadDate = !!(filters.dateFrom || filters.dateTo || filters.datePreset);
+    setFilters(next);
+    if (today && hadDate && !next.dateFrom && !next.dateTo && !next.datePreset) setDay(today);
   };
   return (
     <div className="min-h-screen bg-background text-foreground overflow-x-clip">
@@ -604,6 +637,21 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             <BrowseHeader title="Browse everything" freshLine={freshLine}>
               <ViewToggle compact value={resultsView} label="Board, list or map" options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]} onChange={(next) => rememberLineup(next)} />
             </BrowseHeader>
+          )}
+          {/* Map selected: the map leads the panel, directly under the
+              header — the filter stack follows it instead of burying it
+              below the panel's first viewport (R-29). The map keeps its
+              own overlaid count and zoom controls, as shipped. */}
+          {view === 'board' && cityResolved && resultsView === 'map' && (
+            <div className="px-3 pb-4 pt-1 sm:px-4">
+              <MapView
+                filters={mapFilters}
+                searchQuery={searchQuery}
+                city={city}
+                focusId={focusId}
+                onSelect={setFocusId}
+              />
+            </div>
           )}
           {view === 'board' &&
           <>
@@ -678,25 +726,50 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 ))}
               </FilterBar>
 
-              {picked.length === 1 &&
-            <div className="flex gap-1.5 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:px-4">
-                  {(CATEGORIES.find((c) => c.name === picked[0])?.subTags ?? []).map((t) =>
-              <button
-                key={t}
-                onClick={() => update({ subTags: selectedTags.includes(t) ? selectedTags.filter((x) => x !== t) : [...selectedTags, t] })}
-                className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs transition-colors', selectedTags.includes(t) ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground hover:text-foreground')}>
-                
-                      {t}
-                    </button>
-              )}
-                </div>
-            }
+              {/* One styles row for every picked category — the panel's
+                  wells show styles per category, and the bar used to show
+                  them only when exactly one category was picked, so styles
+                  picked for two categories in the panel left no trace here.
+                  One merged, scrollable row (the rail's own pattern): a tag
+                  two picked categories share renders once, because subTags
+                  is one global list, and each contributing category is
+                  labelled when there is more than one. */}
+              {(() => {
+                const seen = new Set<string>()
+                const groups: { name: string; tags: string[] }[] = []
+                for (const name of picked) {
+                  const tags = (CATEGORIES.find((c) => c.name === name)?.subTags ?? []).filter((t) => {
+                    if (seen.has(t)) return false
+                    seen.add(t)
+                    return true
+                  })
+                  if (tags.length) groups.push({ name, tags })
+                }
+                if (!groups.length) return null
+                return (
+                  <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2 [scrollbar-width:none] sm:px-4">
+                    {groups.map((g) => (
+                      <span key={g.name} className="flex shrink-0 items-center gap-1.5">
+                        {groups.length > 1 && <span className="shrink-0 text-xs font-semibold text-muted-foreground">{g.name}</span>}
+                        {g.tags.map((t) =>
+                          <button
+                            key={t}
+                            onClick={() => update({ subTags: selectedTags.includes(t) ? selectedTags.filter((x) => x !== t) : [...selectedTags, t] })}
+                            className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs transition-colors', selectedTags.includes(t) ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground hover:text-foreground')}>
+                            {t}
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )
+              })()}
 
               {panelOpen ? (
                 <div className="mx-3 mt-3 hidden sm:mx-4 md:block">
                   <FilterMenuPanel
                     filters={filters}
-                    onChange={setFilters}
+                    onChange={applyPanelFilters}
                     when={menuWhen}
                     onWhen={applyMenuWhen}
                     city={city}
@@ -708,7 +781,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 <div className="px-3 pt-2.5 md:hidden">
                   <FilterMenuPanel
                     filters={filters}
-                    onChange={setFilters}
+                    onChange={applyPanelFilters}
                     when={menuWhen}
                     onWhen={applyMenuWhen}
                     city={city}
@@ -718,17 +791,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             </>
           }
 
-          {view === 'board' && cityResolved && resultsView === 'map' ? (
-            <div className="px-3 pb-4 pt-1 sm:px-4">
-              <MapView
-                filters={mapFilters}
-                searchQuery={searchQuery}
-                city={city}
-                focusId={focusId}
-                onSelect={setFocusId}
-              />
-            </div>
-          ) : view === 'board' && cityResolved &&
+          {view === 'board' && cityResolved && resultsView !== 'map' &&
           <>
           <EventList
             layout={resultsView === 'board' ? 'board' : 'list'}

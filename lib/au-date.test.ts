@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { auToIso, isoToAu } from './au-date'
+import { auToIso, isoToAu, localWeekendRange } from './au-date'
 
 test('Australian dates parse to ISO and display as dd/mm/yyyy', () => {
   assert.equal(auToIso('19/11/2026'), '2026-11-19')
@@ -12,4 +12,27 @@ test('Australian dates parse to ISO and display as dd/mm/yyyy', () => {
   assert.equal(auToIso('19-11-2026'), null)
   assert.equal(auToIso(''), null)
   assert.equal(isoToAu('not-a-date'), '')
+})
+
+test('localWeekendRange: a Saturday runs Sat-Sun, never Sat-Mon', () => {
+  // 2026-12-05 is a Saturday.
+  assert.deepEqual(localWeekendRange(new Date(2026, 11, 5, 10, 0)), { dateFrom: '2026-12-05', dateTo: '2026-12-06' })
+})
+
+test('localWeekendRange: a Sunday is a one-day weekend', () => {
+  // 2026-12-06 is a Sunday.
+  assert.deepEqual(localWeekendRange(new Date(2026, 11, 6, 10, 0)), { dateFrom: '2026-12-06', dateTo: '2026-12-06' })
+})
+
+test('localWeekendRange: Friday runs Fri-Sun and midweek names the coming Friday', () => {
+  // 2026-12-04 is a Friday; 2026-12-02 is a Wednesday.
+  assert.deepEqual(localWeekendRange(new Date(2026, 11, 4, 10, 0)), { dateFrom: '2026-12-04', dateTo: '2026-12-06' })
+  assert.deepEqual(localWeekendRange(new Date(2026, 11, 2, 10, 0)), { dateFrom: '2026-12-04', dateTo: '2026-12-06' })
+})
+
+test('localWeekendRange: Mon-Thu name the coming Friday-Sunday', () => {
+  // 2026-12-07 is a Monday, 2026-12-08 a Tuesday, 2026-12-03 a Thursday.
+  assert.deepEqual(localWeekendRange(new Date(2026, 11, 7, 10, 0)), { dateFrom: '2026-12-11', dateTo: '2026-12-13' })
+  assert.deepEqual(localWeekendRange(new Date(2026, 11, 8, 10, 0)), { dateFrom: '2026-12-11', dateTo: '2026-12-13' })
+  assert.deepEqual(localWeekendRange(new Date(2026, 11, 3, 10, 0)), { dateFrom: '2026-12-04', dateTo: '2026-12-06' })
 })

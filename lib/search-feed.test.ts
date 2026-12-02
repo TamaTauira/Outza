@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { relaxedSearchArgs, searchFeedArgs } from './search-feed'
+import { relaxedSearchArgs, searchCountLine, searchFeedArgs } from './search-feed'
 
 const FRIDAY = '2026-10-30'
 
@@ -61,4 +61,29 @@ test('a folded-in place becomes its area group on its board', () => {
   // An ordinary suburb keeps its plain name.
   const bondi = searchFeedArgs('markets in Bondi', 'Sydney', FRIDAY)
   assert.equal(bondi.suburb, 'Bondi')
+})
+
+test('the search count line never passes the page length off as a total', () => {
+  // Exact total, more than the page shows: the total is stated, and the
+  // page cap is admitted.
+  assert.equal(
+    searchCountLine({ total: 137, totalExact: true }, 40, 'Sydney & the NSW Coast'),
+    '137 events in Sydney & the NSW Coast. Showing the first 40.',
+  )
+  // Exact total, fully shown.
+  assert.equal(searchCountLine({ total: 3, totalExact: true }, 3, 'Sydney & the NSW Coast'), '3 events in Sydney & the NSW Coast.')
+  assert.equal(searchCountLine({ total: 1, totalExact: true }, 1, 'Sydney & the NSW Coast'), '1 event in Sydney & the NSW Coast.')
+  // Lower-bound total (page mode): no total is claimed at all.
+  assert.equal(
+    searchCountLine({ total: 41, totalExact: false }, 40, 'Sydney & the NSW Coast'),
+    'Showing 40 events in Sydney & the NSW Coast.',
+  )
+})
+
+test('the search count line: edge cases stay truthful', () => {
+  // A non-exact feed with a single shown row claims no total either.
+  assert.equal(searchCountLine({ total: 2, totalExact: false }, 1, 'Perth'), 'Showing 1 event in Perth.')
+  // An exact empty set states zero plainly (the page renders the line
+  // only when rows exist, but the wording itself must not invent any).
+  assert.equal(searchCountLine({ total: 0, totalExact: true }, 0, 'Perth'), '0 events in Perth.')
 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COMMUNITY_SECTIONS, redactCommunityPublic } from './community-shared'
+import { COMMUNITY_SECTIONS, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from './community-shared'
 
 /**
  * The public /api/local feed passes community venue fields through to the
@@ -74,4 +74,50 @@ test('the section list carries the 2026-12 renames and new sections, keys stable
   assert.equal(byKey.get('trivia-games'), 'Trivia & games nights')
   assert.equal(byKey.get('kids-family'), 'Kids & family')
   assert.equal(COMMUNITY_SECTIONS.length, 14)
+})
+
+test('heldBackTitle holds back private and institutional gatherings (R-45)', () => {
+  // The audit's exemplar class, and the closed-room forms around it.
+  for (const title of [
+    'Loreto Year 6 Graduation Dinner - Class of 2026',
+    'Riverside College Graduation Ball',
+    'St Mary\u2019s School Formal 2026',
+    'Invite-Only Gala Opening',
+    'An Invitation Only Evening',
+    'Warehouse Tour (By Invitation)',
+    'Smith Family Private Party',
+    'End of Year Private Function',
+    'School Formals 2026',
+    'Private Parties — Venue Hire',
+    'Graduation-Dinner 2026',
+    'School-Formal Night',
+  ]) {
+    assert.equal(heldBackTitle(title), true, `expected held back: ${title}`)
+  }
+})
+
+test('heldBackTitle leaves public inventory alone (R-45)', () => {
+  // Substring lookalikes and publicly ticketed forms must survive: the
+  // query layer's contains arms could not tell these apart, which is why
+  // the rule is a word-boundary predicate instead.
+  for (const title of [
+    'A Very Merry Unbirthday Party',
+    'The Birthday Party by Harold Pinter',
+    'Baby Shower Expo 2026',
+    'Hens Night Package \u2014 Group Tickets',
+    'Bucks Night at the Races',
+    'Wedding Reception Expo',
+    'Graduation Exhibition \u2014 Class of 2026',
+    'Formal Fridays: Jazz & Wine Night',
+    'School of Rock \u2014 The Musical',
+  ]) {
+    assert.equal(heldBackTitle(title), false, `expected public: ${title}`)
+  }
+})
+
+test('the public event queries still hold back test/QA and private-event titles', () => {
+  const arms = (HELD_BACK_TITLE_NOT as { NOT: { OR: { title?: Record<string, string> }[] } }).NOT.OR
+  const contains = arms.map((a) => a.title?.contains).filter(Boolean)
+  assert.ok(contains.includes('private event'))
+  assert.ok(PUBLIC_EVENT_AND.includes(HELD_BACK_TITLE_NOT))
 })

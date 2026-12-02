@@ -105,6 +105,33 @@ export const PUBLIC_EVENT_AND = [
   HELD_BACK_TITLE_NOT,
 ]
 
+/**
+ * Titles that name a gathering the public cannot turn up to (R-45):
+ * invitation-only listings, self-described private parties and functions,
+ * and the institutional class public search kept returning as if it were
+ * a night out — a school graduation dinner filed under Music, a school
+ * formal. This is a shaping predicate, not a query arm, on purpose: the
+ * query layer only offers substring matching, and substrings cannot tell
+ * "Unbirthday Party" from a birthday party, or a baby-shower expo from a
+ * baby shower. The word boundaries here can. The set is deliberately
+ * narrower than the PRIVATE definition the community submission rules
+ * use: an ingested listing is public inventory until its title says the
+ * room is closed, and ticketed hens/bucks packages, wedding expos and
+ * plays called "The Birthday Party" are all public inventory — so those
+ * phrases are NOT held back here, however private they are when a
+ * neighbour submits them as a community listing. The one accepted cost,
+ * stated plainly: a public act billed with a held-back phrase itself (a
+ * band called "Private Party") is held back with the private listings —
+ * a title cannot be told apart from its own billing.
+ */
+const PRIVATE_GATHERING_TITLE =
+  /\b(invite[- ]only|invitation[- ]only|by invitation|private[ -](party|parties|function|gathering)|graduation[ -](dinner|ball)s?|school[ -]formals?)\b/i
+
+/** True when the title names a private or institutional gathering (see above). */
+export function heldBackTitle(title: string): boolean {
+  return PRIVATE_GATHERING_TITLE.test(title)
+}
+
 const TICKET_HOST = /ticketmaster|ticketek|eventbrite|humanitix|moshtix|oztix|trybooking|stickytickets|universe\.com|dice\.fm/i
 const STREET = /\b\d{1,5}\s+[A-Za-z0-9][A-Za-z0-9.'’\-]*(?:\s+[A-Za-z0-9.'’\-]+){0,5}\s+(?:st|street|rd|road|ave|avenue|pde|parade|dr|drive|way|cres|crescent|cl|close|lane|ln|tce|terrace|pl|place|blvd|circuit|cct)\b\.?/gi
 const PRIVATE = /\b(birthday party|bday party|invite[- ]only|invitation[- ]only|by invitation|private (party|function|event|gathering)|wedding (reception|ceremony)|hens? (night|party)|bucks? (night|party)|baby shower|engagement party|family only|guests only)\b/i
