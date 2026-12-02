@@ -5,13 +5,15 @@ import { cn } from '@/lib/utils'
 /**
  * The When control is one segmented bar in the Board/List/Map toggle's
  * language: a muted pill track with 2px padding and 44px segments in the
- * toggle's type. The selected segment swaps the toggle's foreground fill
- * for brand orange with near-black ink (the pressed-chip colours), so the
- * active choice reads as VibePeep, not as a view switch. On narrow
- * screens the segments share the track width — the date segment takes a
- * wider share, with a floor at its own content size so its calendar icon
- * and label never clip or squeeze on long labels ("Wed, 31 Dec") — and
- * on wide screens they size to their content, like the toggle itself.
+ * toggle's type. Every pill, chip and segmented control on the site
+ * shares one selected treatment (R-55): brand orange with near-black
+ * ink, the pressed-chip colours — the When bar, the view toggle, the
+ * category chips and the shared Chip all read selected the same way.
+ * On narrow screens the segments share the track width — the date
+ * segment takes a wider share, with a floor at its own content size so
+ * its calendar icon and label never clip or squeeze on long labels
+ * ("Wed, 31 Dec") — and on wide screens they size to their content,
+ * like the toggle itself.
  */
 function whenSegmentClass(pressed: boolean, wide: boolean, content = false) {
   return cn(

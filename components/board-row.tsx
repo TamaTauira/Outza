@@ -4,8 +4,6 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ChevronRight } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
-import { ItineraryButton } from '@/components/itinerary-button'
-import { AddToPlanButton } from '@/components/add-to-plan'
 import { eventPath } from '@/lib/seo'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryIcon, checkedAgo, formatPrice, latestIso } from '@/lib/board'
@@ -36,7 +34,7 @@ const STATUS_CLASS: Record<Status['tone'], string> = {
   tbc: 'text-muted-foreground',
 }
 
-export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_7rem]'
+export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_5.5rem]'
 
 function timeLabel(when: BoardRange, end: string): string {
   if (!end) {
@@ -68,18 +66,13 @@ function ClockFace({ hm, ampm, floatNote }: { hm: string; ampm: string; floatNot
   )
 }
 
-/** Gradient axis with a tick at each time (v15 M3, desktop parity 2026-11-30). */
+/** Start over finish in one plain stack — the decorative gradient bracket is gone (R-28). */
 function TimeStack({ when }: { when: BoardRange }) {
   const end = when.endLine?.replace(/^–\s*/, '') ?? ''
   const [endHm, endAmpm = ''] = end ? end.split(' ') : ['', '']
   const hasEnd = !!endHm
   return (
     <div className={cn('vp-time', !hasEnd && 'is-one')} aria-label={timeLabel(when, end)}>
-      <span className="vp-time-axis" aria-hidden>
-        <span className="vp-time-axis-line" />
-        <span className="vp-time-axis-tick is-start" />
-        {hasEnd && <span className="vp-time-axis-tick is-end" />}
-      </span>
       <span className="vp-time-start"><ClockFace hm={when.hm} ampm={when.ampm} /></span>
       {hasEnd ? (
         <span className="vp-time-end">
@@ -99,8 +92,6 @@ interface BoardRowProps {
   trackSearch?: boolean
   active?: boolean
 }
-
-const iconBtn = 'relative z-20 grid h-[34px] w-[34px] shrink-0 place-items-center rounded-md p-0'
 
 /** Portrait list row. Fixed height, one line each for the title, the venue and the chip. */
 export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, active, className }: BoardRowProps & { className?: string }) {
@@ -135,11 +126,6 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
       className={cn('vp-mrow', !hasEnd && 'is-one', done && 'is-done', active && 'is-active', className)}
     >
       <span className="sr-only">{listClockLabel(when)}</span>
-      <span className="vp-mrow-axis" aria-hidden>
-        <span className="vp-mrow-axis-line" />
-        <span className="vp-mrow-axis-tick is-start" />
-        {hasEnd ? <span className="vp-mrow-axis-tick is-end" /> : null}
-      </span>
       <span className="vp-mrow-start" title={when.label}>
         <ListClock when={when} part="start" />
       </span>
@@ -162,15 +148,11 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
         </span>
         <span className={cn('vp-price', price.kind === 'free' && 'is-free')}>{price.text}</span>
       </span>
+      {/* One labelled Save per row (R-28). Itinerary and Together live
+          in the peek's action row, not as stacked glyphs on the row. */}
       <span className="vp-mrow-actions" onClick={(e) => e.stopPropagation()}>
         <span className="vp-mrow-act">
-          <SaveButton saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className={cn(iconBtn, 'bg-transparent', saved ? 'text-primary' : 'text-muted-foreground')} />
-        </span>
-        <span className="vp-mrow-act">
-          <ItineraryButton lineup event={ev} className={iconBtn} />
-        </span>
-        <span className="vp-mrow-act">
-          <AddToPlanButton eventId={ev.id} city={ev.city} icon className="vp-row-plan" />
+          <SaveButton variant="stack" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="h-9 w-full" />
         </span>
       </span>
     </div>
@@ -234,12 +216,6 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
         {ev.isLGBTI && <span className="relative shrink-0 rainbow-bg px-1.5 py-0.5 rounded text-caption font-bold text-white tracking-wide" title="LGBTIQ+ event">LGBTIQ+</span>}
       </div>
 
-      {/* Save + itinerary (mobile top-right) */}
-      <div className="xl:hidden justify-self-end flex items-center shrink-0">
-        <SaveButton saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className={cn('relative z-20 bg-transparent hover:bg-muted', saved ? 'text-primary' : 'text-muted-foreground')} />
-        <ItineraryButton lineup event={ev} className="hover:bg-muted" />
-      </div>
-
       {/* Venue / suburb */}
       <div className="col-start-2 col-span-2 xl:col-span-1 xl:col-start-auto min-w-0 leading-tight">
         <div className="text-sm text-foreground/90 truncate" title={ev.venueName}>
@@ -273,11 +249,9 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
         {status.label}
       </div>
 
-      {/* Actions */}
-      <div className="vp-drow-actions hidden xl:flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-        <SaveButton saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className={cn('relative z-20 rounded-md bg-transparent hover:bg-background', saved ? 'text-primary' : 'text-muted-foreground hover:text-foreground')} />
-        <ItineraryButton lineup event={ev} className="hover:bg-background" />
-        <AddToPlanButton eventId={ev.id} city={ev.city} icon className="vp-row-plan" />
+      {/* Actions: one labelled Save (R-28); itinerary and plan live in the peek. */}
+      <div className="vp-drow-actions hidden xl:flex items-center justify-end" onClick={(e) => e.stopPropagation()}>
+        <SaveButton variant="stack" saved={saved} onClick={() => onToggleSave(ev)} label={saved ? 'Remove from saved' : 'Save event'} className="w-[4.25rem] shrink-0" />
       </div>
     </div>
     </>
@@ -293,7 +267,7 @@ export function BoardHeadings() {
       <span>Type</span>
       <span>Price</span>
       <span>Status</span>
-      <span className="text-right">Quick Actions</span>
+      <span className="text-right">Save</span>
     </div>
   )
 }

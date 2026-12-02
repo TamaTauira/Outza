@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 
 type Choice<T extends string> = { key: T; text: string; Icon?: LucideIcon }
 
-/** One segmented control. Selected segment is the foreground fill. */
+/** One segmented control. The selected segment carries the one selected treatment shared by every pill, chip and segmented control on the site (R-55): brand orange with near-black ink, the pressed Chip's colours. */
 export function SegmentedControl<T extends string>({
   value,
   onChange,
@@ -32,7 +32,7 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(key)}
             className={cn(
               'inline-flex h-control min-w-0 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold sm:px-4',
-              on ? 'bg-foreground text-background shadow-vp-sm' : 'text-muted-foreground hover:text-foreground',
+              on ? 'bg-primary text-on-primary shadow-vp-sm' : 'text-muted-foreground hover:text-foreground',
             )}
           >
             {Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden /> : null}

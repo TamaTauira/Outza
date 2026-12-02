@@ -34,6 +34,8 @@ type RailEvent = {
   imageBlur?: string | null
   imageDisplay?: unknown
   sponsored?: boolean
+  /** Real SavedEvent aggregate from /api/events (R-49); the shared card renders it at or above the proof floor. */
+  saveCount?: number | null
 }
 
 const RAIL_SIZE = 5
@@ -181,7 +183,12 @@ export function HomeRails({
   const weekendOrganic = rows.filter((e) => inWeekend(e, weekend.from, weekend.to))
   const weekendSponsored = featured.filter((e) => e.sponsored && inWeekend(e, weekend.from, weekend.to))
   const tonight = railWithExclusions(tonightSponsored, tonightOrganic, excluded)
-  const weekendRows = railWithExclusions(weekendSponsored, weekendOrganic, excluded)
+  // Rails claim in page order (R-57): the weekend rail never repeats a
+  // card the tonight rail has already shown — an event on tonight (when
+  // today is a weekend day) used to appear in both rails at once. The
+  // same min-four fallback applies, so a thin weekend still gets a rail.
+  const weekendExcluded = new Set([...excluded, ...tonight.map((e) => e.id)])
+  const weekendRows = railWithExclusions(weekendSponsored, weekendOrganic, weekendExcluded)
   const place = city || 'Australia'
   const rails = [
     { key: 'tonight' as const, label: `Tonight in ${place}`, items: tonight, empty: 'Nothing still on from 5pm.' },

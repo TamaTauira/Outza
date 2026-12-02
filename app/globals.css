@@ -297,13 +297,14 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   padding-top: 0;
 }
 
-/* List time column. Gradient axis with a tick at each time (v15 M3,
-   desktop parity 2026-11-30 — the same design the mobile row shipped in
-   #460). Three fixed lines — start, an empty middle line, finish — so
-   every finish shares one baseline; the middle line is the retired
-   Option D label line's track, kept empty so the row's rhythm is
+/* List time column. Three fixed lines — start, an empty middle line,
+   finish — so every finish shares one baseline; the middle line is the
+   retired Option D label line's track, kept empty so the row's rhythm is
    unchanged now that the "+1 DAY" label is gone and the cross-midnight
-   marker floats above the finish's am/pm instead (see .vp-time-plus). */
+   marker floats above the finish's am/pm instead (see .vp-time-plus).
+   The decorative orange→pink gradient bracket that used to run down
+   the left of this stack is removed (R-28): it communicated nothing
+   and spent width the times now use. */
 .vp-time {
   --lh: 20px;
   --g: 4px;
@@ -311,39 +312,14 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   display: grid;
   width: 100%;
   max-width: 100%;
-  grid-template-columns: 10px minmax(0, 1fr);
-  column-gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--lh) var(--nlh) var(--lh);
   row-gap: var(--g);
   font-variant-numeric: tabular-nums;
 }
 .vp-time.is-one { grid-template-rows: var(--lh); }
-.vp-time-axis { grid-column: 1; grid-row: 1 / -1; position: relative; }
-/* The axis geometry is ink-centre geometry, measured on the live desktop
-   row at 1440px (2026-11-30): in the 84x60 stack the start ink runs
-   t3-b19 (centre 11) and the finish ink t43-b59 (centre 51). The 2px
-   gradient line spans ink centre to ink centre (top 11, bottom 9) on the
-   centre the retired dot, ring and hairline all shared (x=5: left 4,
-   width 2); the 9x2 ticks sit centred on the same ink centres (start
-   top 10, finish bottom 8) and run from the line's left edge toward the
-   times, crossing the 10px axis column and stopping 3px short of the
-   text column. A start-only row wears a 16px stub centred on the start
-   ink (top 3, spanning exactly the ink's t3-b19). */
-.vp-time-axis-line {
-  position: absolute;
-  left: 4px;
-  top: 11px;
-  bottom: 9px;
-  width: 2px;
-  border-radius: 2px;
-  background: linear-gradient(var(--vp-brand-orange), var(--vp-brand-pink));
-}
-.vp-time.is-one .vp-time-axis-line { top: 3px; bottom: auto; height: 16px; }
-.vp-time-axis-tick { position: absolute; left: 4px; width: 9px; height: 2px; border-radius: 2px; }
-.vp-time-axis-tick.is-start { top: 10px; background: var(--vp-brand-orange); }
-.vp-time-axis-tick.is-end { bottom: 8px; background: var(--vp-brand-pink); }
 .vp-time-start,
-.vp-time-end { grid-column: 2; display: block; height: var(--lh); line-height: var(--lh); white-space: nowrap; text-align: right; }
+.vp-time-end { grid-column: 1; display: block; height: var(--lh); line-height: var(--lh); white-space: nowrap; text-align: right; }
 .vp-time-start { grid-row: 1; }
 .vp-time-end { grid-row: 3; }
 .vp-time b { font-weight: 500; font-size: 13px; letter-spacing: -0.005em; }
@@ -395,11 +371,11 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
  * The columns are the owner-approved grid (v15, 2026-11-30): the 74px
  * time column, a 7.7px gap, the flexible title column, a 3px gap and
  * the 42px actions column — the gaps ride as their own tracks so each
- * boundary keeps its own width. The old rail column is gone: the time
- * column carries its own gradient axis with a tick at each time
- * (M3 "Timetable axis"). The three action buttons sit one per line
- * in the actions column, left-aligned so their right edge lands 12px
- * inside the row's right edge.
+ * boundary keeps its own width. The old rail column is gone, and the
+ * gradient axis that replaced it is gone too (R-28): the time column
+ * is just the two clocks. The actions column carries one labelled
+ * Save button, centred on the title's line, left-aligned so its right
+ * edge lands 12px inside the row's right edge.
  */
 @layer components {
   .vp-mrow {
@@ -428,50 +404,9 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   .vp-mrow.is-active { background: hsl(var(--primary) / 0.1); }
   .vp-mrow.is-done { opacity: 0.75; }
 
-  /* The M3 axis lives inside the time column (the element spans all
-     three lines of column 1): a 2px gradient thread running from the
-     start time's ink centre to the end time's, with a 9px tick at each
-     end pointing at its time — orange at the start, pink at the finish.
-     The offsets are ink-centre geometry, not track geometry: the line
-     starts 13px below the content top (the start ink's centre) and ends
-     7px above the content bottom (the end ink's centre), so it tracks
-     both clocks.
-     A start-only row wears a 16px stub centred on the start line. */
-  .vp-mrow-axis {
-    grid-column: 1;
-    grid-row: 1 / span 3;
-    align-self: stretch;
-    position: relative;
-  }
-  .vp-mrow-axis-line {
-    position: absolute;
-    left: 4px;
-    top: 13px;
-    bottom: 7px;
-    width: 2px;
-    border-radius: 2px;
-    background: linear-gradient(var(--vp-brand-orange), var(--vp-brand-pink));
-  }
-  .vp-mrow.is-one .vp-mrow-axis-line {
-    top: 5px;
-    bottom: auto;
-    height: 16px;
-  }
-  .vp-mrow-axis-tick {
-    position: absolute;
-    left: 4px;
-    width: 9px;
-    height: 2px;
-    border-radius: 2px;
-  }
-  .vp-mrow-axis-tick.is-start {
-    top: 12px;
-    background: var(--vp-brand-orange);
-  }
-  .vp-mrow-axis-tick.is-end {
-    bottom: 6px;
-    background: var(--vp-brand-pink);
-  }
+  /* The decorative orange→pink gradient bracket (the M3 timetable
+     axis) is removed (R-28): the time column is just the two clocks,
+     right-aligned on the column's edge. */
 
   .vp-mrow-start { grid-column: 1; grid-row: 1; justify-self: end; }
   .vp-mrow-end { grid-column: 1; grid-row: 3; justify-self: end; }
@@ -486,11 +421,10 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     overflow: hidden;
   }
-  /* One button per line. The cell's tracks mirror the row's own lines —
-     the first track flexes so its button stays centred on the title's
-     line. Buttons align to the column's left edge:
-     34px in a 42px column behind the row's 4px right padding puts every
-     button's right edge exactly 12px inside the row. */
+  /* One labelled Save button (R-28). The cell's tracks mirror the row's
+     own lines — the first track flexes so the button stays centred on
+     the title's line. The button aligns to the column's left edge,
+     behind the row's 4px right padding. */
   .vp-mrow-actions {
     grid-column: 5;
     grid-row: 1 / span 3;
@@ -510,28 +444,9 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     min-height: 0;
   }
-  /* While the Plan picker is open its panel drops below the row over the
-     rows that follow, so the row stops clipping and lifts above them. The
-     panel only exists in the DOM while it is open. */
-  .vp-mrow:has(.vp-row-plan > div) {
-    overflow: visible;
-    z-index: 50;
-  }
-  /* Local's list shell clips its rounded corners ([overflow:clip]), which
-     would also clip an open picker at the shell's bottom edge — the same
-     lift applies one level up while a picker inside it is open. The board
-     shell carries no marker class and keeps clipping. */
-  .vp-local-list-shell:has(.vp-row-plan > div) {
-    overflow: visible;
-  }
-  /* The Local browse section now sits in the shared browse panel, whose
-     [overflow:clip] is one level above the list shell — the same lift
-     applies at panel level while a picker inside it is open, so the
-     picker is not clipped at the panel's bottom edge either. Scoped to
-     the Local panel: Discover's panel keeps its overflow hidden. */
-  .vp-local-panel:has(.vp-row-plan > div) {
-    overflow: visible;
-  }
+  /* The Plan-picker lift rules that used to sit here are retired with
+     the row's Plan button (R-28): the picker now opens from the peek,
+     which is not clipped by any row or list shell. */
 
   .vp-mrow-title,
   .vp-mrow-venue,
@@ -1266,68 +1181,13 @@ a[class*="w-9"] {
   min-height: 36px;
 }
 
-/* The list row's action buttons opt out too: the approved row design draws
-   them at 34px, one centred on each of the row's three lines, and the 44px
-   floor would push the outer two off their lines. Inside the row the Plan
-   button (an EventActionButton) also sheds its stack dress — border, label
-   and full width — and wears the same icon-only 34px form as Save and
-   Itinerary; outside the row it keeps the stack look. */
-.vp-mrow-actions .vp-mrow-act > button,
-.vp-mrow-actions .vp-row-plan > button {
+/* The list row's one action button opts out of the 44px floor too: the
+   row design centres its labelled Save on the title's line, and the
+   floor would push it off that line (R-28: one labelled Save per row;
+   the Plan and Itinerary buttons that used to share this cell now live
+   in the peek, and their row dress rules are retired with them). */
+.vp-mrow-actions .vp-mrow-act > button {
   min-height: 34px;
-}
-.vp-mrow-actions .vp-row-plan > button {
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-}
-.vp-mrow-actions .vp-row-plan > button:not([aria-pressed="true"]) {
-  color: hsl(var(--muted-foreground));
-}
-/* The Plan wrapper takes the same z-20 its sibling buttons wear, so the
-   title link's row-covering ::after can never paint over it, and the button
-   keeps the hover wash its unlayered reset above would otherwise kill. */
-.vp-mrow-actions .vp-row-plan {
-  z-index: 20;
-}
-.vp-mrow-actions .vp-row-plan > button:hover {
-  background: hsl(var(--muted));
-}
-.vp-mrow-actions .vp-row-plan > button > span {
-  display: none;
-}
-
-/* The desktop row's Plan button (desktop parity, 2026-11-30) wears the
-   same icon-only form as its neighbours in the actions cell: the
-   Itinerary button's 28px-wide, 44px-tall box, no border, no label —
-   the EventActionButton stack dress stripped the same way the mobile
-   row strips it above. The wrapper takes the same z-20 its sibling
-   buttons wear, so the title link's row-covering ::after can never
-   paint over it, and its hover wash matches theirs. */
-.vp-drow-actions .vp-row-plan {
-  position: relative;
-  z-index: 20;
-}
-.vp-drow-actions .vp-row-plan > button {
-  width: 28px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-}
-.vp-drow-actions .vp-row-plan > button:not([aria-pressed="true"]) {
-  color: hsl(var(--muted-foreground));
-}
-.vp-drow-actions .vp-row-plan > button:hover {
-  background: hsl(var(--background));
-}
-.vp-drow-actions .vp-row-plan > button > span {
-  display: none;
 }
 
 /* Frosted header fill. contain: paint clips the blur kernel so it cannot

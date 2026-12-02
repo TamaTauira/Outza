@@ -7,6 +7,7 @@ import { categoryIcon, formatPrice } from '@/lib/board'
 import { CATEGORIES } from '@/lib/categories'
 import { parentCategory } from '@/lib/display-public'
 import { boardClockLine } from '@/lib/listing-window'
+import { SAVE_PROOF_MIN } from '@/lib/format'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 import type { ClientImage } from '@/lib/images/spec'
 import { eventPictureFrom } from '@/lib/images/display-spec'
@@ -21,6 +22,9 @@ export type RailCardEvent = {
   endDate?: string | null
   status?: string | null
   venueName: string
+  suburb?: string | null
+  /** Real SavedEvent aggregate for this event (R-49). Rendered only at or above SAVE_PROOF_MIN. */
+  saveCount?: number | null
   city?: string | null
   category: string
   subTags?: string[]
@@ -44,9 +48,11 @@ export type RailCardEvent = {
  * body layout, image treatment and holding-art selection cannot drift
  * apart between sections: 200px wide on the phone, 4:3 media fed by the
  * `card` holding-art slot (drawn at 4:3, so it fits the frame exactly),
- * and a body of type chip over title over clock · venue. The event type
- * sits in the body, never on the media, and every rail shows it the
- * same way.
+ * and a body of type chip over title over clock · suburb. Titles clamp
+ * to two lines at word boundaries (never a mid-word cut), and the
+ * location meta is the suburb only — no street address on a card. The
+ * event type sits in the body, never on the media, and every rail
+ * shows it the same way.
  *
  * The featured rail passes the variant props: its tier badge in place of
  * the standard Sponsored chip, and the paid creative line under the
@@ -74,6 +80,12 @@ export function RailCard({
 }) {
   const price = formatPrice(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
   const time = boardClockLine(ev) || 'time TBA'
+  // Card location meta is the suburb only (R-19): the venue's street
+  // address never prints on a card, and the venue name is the fallback
+  // only when the listing carries no suburb.
+  const place = ev.suburb?.trim() || ev.venueName
+  // Real save counts only, and only at or above the proof floor (R-49).
+  const showSaves = typeof ev.saveCount === 'number' && ev.saveCount >= SAVE_PROOF_MIN
   // The event type lives in the body, never on the media: the same chip
   // the board card carries in its foot, derived from the event's own
   // category (parent category, as the board grid labels it) so every
@@ -89,17 +101,20 @@ export function RailCard({
         <span className="vp-media-chip absolute bottom-2 right-2 rounded-full px-1.5 py-0.5 font-mono text-xs">{[price.prefix, price.value].filter(Boolean).join(' ')}</span>
       </div>
       <div className="p-2.5">
-        {typeName && (
+        {(typeName || showSaves) && (
           <div className="mb-1.5 flex items-center gap-1.5">
-            <span className="vp-chip" style={{ backgroundColor: `color-mix(in srgb, ${typeColor} 28%, #151a19)`, color: '#F5F5F2' }}>
-              <TypeIcon className="h-3 w-3 shrink-0" aria-hidden />
-              <span>{typeName}</span>
-            </span>
+            {typeName && (
+              <span className="vp-chip" style={{ backgroundColor: `color-mix(in srgb, ${typeColor} 28%, #151a19)`, color: '#F5F5F2' }}>
+                <TypeIcon className="h-3 w-3 shrink-0" aria-hidden />
+                <span>{typeName}</span>
+              </span>
+            )}
+            {showSaves && <span className="ml-auto shrink-0 text-xs font-medium text-muted-foreground">{ev.saveCount} saves</span>}
           </div>
         )}
-        <p className="truncate text-sm font-semibold">{ev.title}</p>
+        <p className="line-clamp-2 text-sm font-semibold leading-snug">{ev.title}</p>
         {creative && <p className="truncate text-xs text-primary">{creative}</p>}
-        <p className="truncate text-xs text-muted-foreground">{time} · {ev.venueName}</p>
+        <p className="truncate text-xs text-muted-foreground">{time} · {place}</p>
       </div>
     </Link>
   )

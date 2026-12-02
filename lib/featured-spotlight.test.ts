@@ -41,8 +41,8 @@ test('featured cards carry the rail geometry and the card holding-art slot', () 
   assert.match(css, /\.vp-rail-hold\s*\{[^}]*width:\s*200px/)
   assert.match(css, /\.vp-rail-hold\s*\{[^}]*height:\s*14\.5rem/)
   assert.match(css, /\.vp-rail-track\s*\{[^}]*min-height:\s*14\.5rem/)
-  // The promoter card is resized to the same card.
-  assert.match(featured, /<PromoteCard key="cta" \/>/)
+  // The house card is sized to the same card.
+  assert.match(featured, /<HouseCard key="cta" city=\{city\} \/>/)
   assert.match(featured, /flex w-\[200px\] shrink-0 snap-start flex-col justify-center/)
 })
 
@@ -99,7 +99,7 @@ test('the rail card root is block by its own classes, not by call-site layout', 
   assert.match(featured, /<div className="relative w-\[200px\] shrink-0 snap-start lg:w-\[calc\(\(100%-4\*var\(--vp-card-gap\)\)\/5\)\]">/)
 })
 
-test('coming up next: click-to-scroll chevrons, latching pause and a guarded auto-scroll', () => {
+test('coming up next: click-to-scroll chevrons only — no autoplay, no promoter furniture (R-23)', () => {
   // Obvious manual controls, labelled for assistive tech, with end
   // states driven by the track's real scroll position.
   assert.match(featured, /aria-label="Scroll left"/)
@@ -109,25 +109,27 @@ test('coming up next: click-to-scroll chevrons, latching pause and a guarded aut
   assert.match(featured, /aria-disabled=\{!canLeft\}/)
   assert.match(featured, /aria-disabled=\{!canRight\}/)
   assert.ok(!featured.includes(' disabled={'), 'chevrons must not use the disabled attribute')
-  assert.match(featured, /scrollBy\(\{ left: dir \* el\.clientWidth, behavior: reducedRef\.current \? 'auto' : 'smooth' \}\)/)
-  // The pause control is a labelled action button (no aria-pressed: its
-  // name changes with the action, so a pressed state would contradict it).
-  assert.match(featured, /aria-label=\{stopped \? 'Play auto-scroll' : 'Pause auto-scroll'\}/)
-  assert.ok(!featured.includes('aria-pressed'), 'the pause toggle must not carry aria-pressed')
-  assert.match(featured, /<span>\{stopped \? 'Play' : 'Pause'\}<\/span>/)
-  // Auto-scroll: one card per dwell, looping at the end, and it stands
-  // down for reduced-motion readers and for anyone hovering, focusing,
-  // touching or reading off screen. The guards live on the track, so
-  // the header controls never trip them, and a cancelled pointer
-  // gesture cannot latch the touch guard on.
-  assert.match(featured, /AUTO_ADVANCE_MS = 3600/)
-  assert.match(featured, /matchMedia\('\(prefers-reduced-motion: reduce\)'\)/)
-  assert.match(featured, /scrollTo\(\{ left: 0, behavior: 'auto' \}\)/)
-  assert.match(featured, /hoverRef\.current \|\| focusRef\.current \|\| touchRef\.current/)
-  assert.match(featured, /onPointerCancel=\{\(\) => \{ touchRef\.current = false \}\}/)
-  assert.match(featured, /IDLE_RESUME_MS = 5000/)
+  assert.match(featured, /scrollBy\(\{ left: dir \* el\.clientWidth, behavior: reduced \? 'auto' : 'smooth' \}\)/)
+  // R-23: the rail never moves on its own. The autoplay, its Pause/Play
+  // control and the idle-resume machinery are gone, and so is the
+  // promoter link that used to sit in this consumer rail's header.
+  assert.ok(!featured.includes('AUTO_ADVANCE_MS'), 'the auto-scroll cadence is retired')
+  assert.ok(!featured.includes('setInterval'), 'the rail carries no auto-scroll timer')
+  assert.ok(!featured.includes('Pause auto-scroll'), 'the Pause button is retired')
+  assert.ok(!featured.includes('Play auto-scroll'), 'the Play button is retired')
+  assert.ok(!featured.includes('Put your gig up here'), 'the promoter link is off the consumer rail')
+  assert.ok(!featured.includes('/promoters'), 'nothing in the rail links to promoter surfaces')
+  // The house card promotes the city's events, never the ad slot
+  // itself: no prices, no packages, no tier pitch. The HOUSE AD label
+  // is the ratified house-ad label, unchanged.
+  assert.match(featured, /function HouseCard/)
+  assert.match(featured, />HOUSE AD<\/span>/)
+  assert.match(featured, /More on in \{place\}/)
+  assert.match(featured, /href="#line-up"/)
+  assert.ok(!featured.includes('This spot could be yours'), 'the house card must not sell the slot')
+  assert.ok(!featured.includes('formatAud'), 'the house card carries no package prices')
   // Both card wrappers carry the desktop calc width (parity is pinned
   // per wrapper, not just on the first match in the file).
-  assert.match(featured, /function PromoteCard[\s\S]*?lg:w-\[calc\(\(100%-4\*var\(--vp-card-gap\)\)\/5\)\]/)
+  assert.match(featured, /function HouseCard[\s\S]*?lg:w-\[calc\(\(100%-4\*var\(--vp-card-gap\)\)\/5\)\]/)
   assert.ok(!featured.includes('lg:overflow-visible'), 'the featured track never un-clips at desktop widths')
 })
