@@ -726,6 +726,9 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     </div>
                   </PopoverContent>
                 </Popover>
+                <MenuChip active={filters.isFree} onClick={() => update({ isFree: !filters.isFree })}>
+                  Free
+                </MenuChip>
                 <MenuChip active={filters.isLGBTI} onClick={() => update({ isLGBTI: !filters.isLGBTI })}>
                   LGBTIQ+
                 </MenuChip>
