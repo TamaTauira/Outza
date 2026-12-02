@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 
-/** Follows the venue through the existing watchlist. New listings can land in that email. */
+/** Follows the venue through the existing watchlist. Its new dates feed the member's home page. */
 export function FollowVenueButton({ name, city, following, signedIn, nextPath }: {
   name: string
   city: string
@@ -33,7 +33,7 @@ export function FollowVenueButton({ name, city, following, signedIn, nextPath }:
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not update that')
       setOn(next)
-      toast.success(next ? 'You’ll hear when this venue lists something new.' : 'You’ve stopped following this venue.')
+      toast.success(next ? 'Following — new dates here now feed your home page.' : 'You’ve stopped following this venue.')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not update that')
     } finally {
@@ -43,7 +43,7 @@ export function FollowVenueButton({ name, city, following, signedIn, nextPath }:
 
   return (
     <Button type="button" variant={on ? 'outline' : 'default'} disabled={busy} onClick={toggle} className="w-full">
-      {busy ? 'Saving…' : on ? 'Following' : 'Follow this venue'}
+      {busy ? 'Saving…' : on ? 'Following' : 'Follow this venue — get new dates first'}
     </Button>
   )
 }

@@ -21,14 +21,14 @@ export function FollowPromoterButton({ promoterId, initialFollowing, signedIn }:
       const d = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(d?.error ?? 'Could not update follow')
       setFollowing(next)
-      toast.success(next ? 'Following! Their next events will find you.' : 'Unfollowed. No hard feelings.')
+      toast.success(next ? 'Following — their new dates now feed your home page.' : 'Unfollowed. No hard feelings.')
     } catch (err) { console.error('Follow failed:', err); toast.error(err instanceof Error ? err.message : 'Could not update follow') } finally { setBusy(false) }
   }
 
   return (
     <Chip pressed={following} onClick={onClick} disabled={busy}>
       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : following ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-      {following ? 'Following' : 'Follow'}
+      {following ? 'Following' : 'Follow — get new dates first'}
     </Chip>
   )
 }

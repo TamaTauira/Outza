@@ -67,10 +67,13 @@ export function HomeRails({
   today,
   onSeeAll,
   onShown,
+  excludeIds,
 }: {
   city: string
   today: string | null
   onSeeAll: (kind: 'tonight' | 'weekend') => void
+  /** Ids the personal rail above has already claimed — never shown twice on one page (B4). */
+  excludeIds?: string[]
   onShown?: (ids: string[]) => void
 }) {
   const [rows, setRows] = useState<RailEvent[]>([])
@@ -151,13 +154,15 @@ export function HomeRails({
 
   if (!today) return null
   const weekend = weekendFrom(today)
+  const excluded = new Set(excludeIds ?? [])
+  const notExcluded = (e: RailEvent) => !excluded.has(e.id)
   const tonightOrganic = orderedWindow(
-    rows.filter((e) => e.date.slice(0, 10) === today || (e.endDate ? e.endDate.slice(0, 10) >= today && e.date.slice(0, 10) <= today : false)),
+    rows.filter(notExcluded).filter((e) => e.date.slice(0, 10) === today || (e.endDate ? e.endDate.slice(0, 10) >= today && e.date.slice(0, 10) <= today : false)),
     { window: 'tonight', day: today, nowMinutes: minutesNow(city), dropEnded: true },
   )
-  const tonightSponsored = featured.filter((e) => e.sponsored && e.date.slice(0, 10) === today)
-  const weekendOrganic = rows.filter((e) => inWeekend(e, weekend.from, weekend.to))
-  const weekendSponsored = featured.filter((e) => e.sponsored && inWeekend(e, weekend.from, weekend.to))
+  const tonightSponsored = featured.filter(notExcluded).filter((e) => e.sponsored && e.date.slice(0, 10) === today)
+  const weekendOrganic = rows.filter(notExcluded).filter((e) => inWeekend(e, weekend.from, weekend.to))
+  const weekendSponsored = featured.filter(notExcluded).filter((e) => e.sponsored && inWeekend(e, weekend.from, weekend.to))
   const tonight = mixRail(tonightSponsored, tonightOrganic)
   const weekendRows = mixRail(weekendSponsored, weekendOrganic)
   const place = city || 'Australia'
