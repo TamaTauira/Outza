@@ -3,6 +3,9 @@
 import { useState } from 'react'
 import { X, Filter, ChevronDown, ChevronUp, Flag } from 'lucide-react'
 import { CATEGORIES, knownCategories, withCategories } from '@/lib/categories'
+import { localWeekendRange } from '@/lib/au-date'
+import { CITY_NAMES, cityDef } from '@/lib/cities'
+import { weekendRange } from '@/lib/seo'
 import type { TimeWindow } from '@/lib/board'
 import { cn } from '@/lib/utils'
 
@@ -38,21 +41,32 @@ const WHEN_CHOICES: { key: TimeWindow; label: string }[] = [
   { key: 'all', label: 'Full day' },
 ]
 
-/** The date range a When preset names, from today. Shared with the embedded filter menu so both surfaces compute a preset the same way. */
-export function datePresetRange(preset: string): { dateFrom: string; dateTo: string } {
+/**
+ * The date range a When preset names, from today. Shared with the embedded
+ * filter menu so both surfaces compute a preset the same way. With a city
+ * (the board's filter menu passes its own), the weekend preset is the
+ * board's own weekendRange in that city's timezone — the identical range
+ * the When bar's Weekend segment sets, so the two controls can never name
+ * different days. Without a city, localWeekendRange applies the same
+ * day-of-week semantics on the visitor's own calendar. The hand-rolled
+ * weekend math this replaced ran Sat–Mon on a Saturday, and on a Sunday
+ * named the coming Fri–Sun while the bar's weekend was the Sunday alone.
+ */
+export function datePresetRange(preset: string, cityName?: string): { dateFrom: string; dateTo: string } {
   const now = new Date()
   let from = ''
   let to = ''
 
   if (preset === 'weekend') {
-    const day = now.getDay()
-    const daysToFri = day <= 5 ? 5 - day : 0
-    const fri = new Date(now)
-    fri.setDate(now.getDate() + daysToFri)
-    const sun = new Date(fri)
-    sun.setDate(fri.getDate() + 2)
-    from = fri.toISOString().split('T')[0] ?? ''
-    to = sun.toISOString().split('T')[0] ?? ''
+    if (cityName && CITY_NAMES.includes(cityName)) {
+      const range = weekendRange(cityDef(cityName), now)
+      from = range.from
+      to = range.to
+    } else {
+      const range = localWeekendRange(now)
+      from = range.dateFrom
+      to = range.dateTo
+    }
   } else if (preset === 'week') {
     const end = new Date(now)
     end.setDate(now.getDate() + 7)

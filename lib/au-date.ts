@@ -33,3 +33,34 @@ export function auToIso(value: string): string | null {
   const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
   return validIso(iso) ? iso : null
 }
+
+/** Format a local calendar day as YYYY-MM-DD (never via toISOString, which is UTC). */
+function localIsoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * The weekend on the visitor's own calendar, with exactly the day-of-week
+ * semantics of weekendRange in lib/seo (the board's city-timezone version):
+ * Sunday is a one-day weekend, Saturday runs Sat–Sun, Friday runs Fri–Sun,
+ * and Mon–Thu name the coming Friday–Sunday. This is the fallback for the
+ * one filter surface that has no city (the standalone drawer); the board's
+ * filter menu passes its city and uses weekendRange itself, so on the
+ * board the two Weekend controls compute the identical range. The
+ * hand-rolled preset math this replaced ran Sat–Mon on a Saturday, and on
+ * a Sunday named the coming Fri–Sun while the board's weekend was the
+ * Sunday alone.
+ */
+export function localWeekendRange(now: Date): { dateFrom: string; dateTo: string } {
+  const dow = now.getDay()
+  const add = (n: number) => {
+    const d = new Date(now)
+    d.setDate(now.getDate() + n)
+    return d
+  }
+  if (dow === 0) return { dateFrom: localIsoDay(now), dateTo: localIsoDay(now) }
+  if (dow === 6) return { dateFrom: localIsoDay(now), dateTo: localIsoDay(add(1)) }
+  if (dow === 5) return { dateFrom: localIsoDay(now), dateTo: localIsoDay(add(2)) }
+  const fri = add(5 - dow)
+  return { dateFrom: localIsoDay(fri), dateTo: localIsoDay(add(7 - dow)) }
+}
