@@ -1,7 +1,13 @@
-/* Light commercial canvas, using the same brand tokens as the rest of the site.
-   Dark hero bands stay dark on purpose. The body stays light so the package cards
-   and the pale sections keep their contrast. */
+/* Commercial canvas on the site's own theme tokens. The warm light tokens
+   below are scoped to the light theme only: in dark theme the page uses the
+   site's dark tokens, so no section renders light against a dark page.
+   Dark hero bands (var(--vp-banner)) stay dark on purpose in both themes. */
 .vp-promoters {
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+}
+
+html:not(.dark) .vp-promoters {
   --background: 45 31% 95%;
   --foreground: 150 10% 9%;
   --card: 0 0% 100%;
@@ -16,8 +22,6 @@
   --primary-foreground: 160 20% 8%;
   --secondary: 42 22% 90%;
   --secondary-foreground: 150 10% 9%;
-  background: hsl(var(--background));
-  color: hsl(var(--foreground));
 }
 
 /* The hero is a dark band. The page-top gap was a cream stripe under the header. */
@@ -28,5 +32,4 @@
 /* Dark brown ink fails on a dark page. Light orange clears AA there. */
 .vp-ink-orange { color: #9a3412; }
 .dark .vp-ink-orange { color: #fdba74; }
-.vp-promoters .vp-ink-orange,
-.dark .vp-promoters .vp-ink-orange { color: #9a3412; }
+html:not(.dark) .vp-promoters .vp-ink-orange { color: #9a3412; }

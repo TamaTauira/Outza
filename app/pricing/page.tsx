@@ -22,7 +22,6 @@ export default async function PricingPage() {
   const isPromoter = role === 'PROMOTER' || role === 'ADMIN'
   const signedIn = !!session?.user
   const claimHref = isPromoter || signedIn ? '/promoter' : '/signup?role=promoter'
-  const claimLabel = isPromoter ? 'Open your dashboard' : signedIn ? 'Switch to a promoter account' : 'Claim your free account'
 
   const PACKAGE_SLUG: Record<string, string> = { SILVER: 'boost', BRONZE: 'spotlight', GOLD: 'headliner' }
 
@@ -56,7 +55,7 @@ export default async function PricingPage() {
   return (
     <div className="min-h-screen bg-background">
       <PromoterSalesHeader accountHref={claimHref} />
-      <main className="vp-wrap vp-page-top px-4 pb-28 sm:px-6">
+      <main className="vp-wrap vp-page-top px-4 pb-16 sm:px-6">
         <h1 className="font-display text-h1">What promotion costs</h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
         {!cardsLive && <p className="mt-3 max-w-2xl text-sm font-medium">{PAYMENTS_LINE}</p>}
@@ -171,12 +170,6 @@ export default async function PricingPage() {
         <p className="mt-4 text-sm text-muted-foreground">Plans are started, switched and cancelled from Pro &amp; billing in the promoter dashboard.</p>
         <p className="mt-6 text-sm"><Link href="/promoters" className="text-primary underline">Promoter packages and add-ons</Link><span className="text-muted-foreground"> · </span><Link href="/terms/promoters" className="text-primary underline">Promoter & Advertising Terms</Link><span className="text-muted-foreground"> · </span><Link href="/refunds" className="text-primary underline">Refunds</Link></p>
       </main>
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur">
-        <div className="vp-wrap flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <p className="hidden text-sm text-muted-foreground sm:block">List for free — pay only when you promote.</p>
-          <Link href={claimHref} className="flex h-11 items-center justify-center rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground">{claimLabel}</Link>
-        </div>
-      </div>
     </div>
   )
 }

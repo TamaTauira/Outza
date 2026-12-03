@@ -16,6 +16,7 @@ export const COMPANY_LINKS: SiteLink[] = [
   { href: '/contact', label: 'Contact' },
   { href: '/faq', label: 'FAQ' },
   { href: '/pricing', label: 'Pricing' },
+  { href: '/promoters', label: 'For promoters' },
   { href: '/refunds', label: 'Refunds' },
 ]
 
