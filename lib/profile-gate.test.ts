@@ -23,10 +23,14 @@ test('profile gate presents as a modal Radix dialog layer', () => {
 // The gate closes only via its own buttons (Skip / Save and Continue /
 // Sign out instead). Radix's own dismissal paths — escape key and
 // outside interactions — must stay suppressed, or the layer machinery
-// would add ways to dismiss the gate that it never had.
+// would add ways to dismiss the gate that it never had. The inline
+// pointer-events override keeps the gate itself hit-testable in every
+// layer order (the layer machinery only enables the topmost modal
+// layer; the gate must never be the inert one).
 test('profile gate suppresses Radix dismissal paths', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
   assert.match(gate, /onEscapeKeyDown=\{\(e\) => e\.preventDefault\(\)\}/)
   assert.match(gate, /onPointerDownOutside=\{\(e\) => e\.preventDefault\(\)\}/)
   assert.match(gate, /onInteractOutside=\{\(e\) => e\.preventDefault\(\)\}/)
+  assert.match(gate, /style=\{\{ pointerEvents: 'auto' \}\}/)
 })

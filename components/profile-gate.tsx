@@ -109,6 +109,9 @@ export function ProfileGate() {
   // listener) pulled focus out of the gate's fields. As a layer of its
   // own, the gate hit-tests and holds focus correctly, and the layer
   // beneath is paused — preserved, not dismissed — until the gate goes.
+  // (The layer machinery enables only the topmost modal layer, so the
+  // Content also carries an inline pointer-events override: the gate
+  // must stay hit-testable even if a layer ever mounts after it.)
   // Visuals are unchanged: same backdrop, same centred card, no
   // animations. The gate still closes only via its own buttons, so
   // escape and outside interactions are suppressed, and open-autofocus
@@ -119,6 +122,7 @@ export function ProfileGate() {
         <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm" />
         <DialogPrimitive.Content
           className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+          style={{ pointerEvents: 'auto' }}
           aria-label="Make it yours"
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => { e.preventDefault(); formRef.current?.focus() }}
