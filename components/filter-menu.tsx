@@ -171,6 +171,15 @@ export function DateRangeFields({
     setError(pairError(nextFrom, nextTo, dateFrom, dateTo))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, externalDeps)
+  // The echo suppresses the external-action effect only on the render
+  // where the commit itself lands; any later render retires it, so a
+  // stale echo can never mask a subsequent external action. No
+  // dependency array: this runs after every render, and its declaration
+  // after the externalDeps effect guarantees that effect sees the echo
+  // first on the landing render.
+  useEffect(() => {
+    echoRef.current = null
+  })
   const textFor = (field: 'dateFrom' | 'dateTo') => (field === 'dateFrom' ? textFrom : textTo)
   const setTextFor = (field: 'dateFrom' | 'dateTo', value: string) =>
     field === 'dateFrom' ? setTextFrom(value) : setTextTo(value)
