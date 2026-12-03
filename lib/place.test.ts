@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressBesideVenue, collapseRepeatedWords, formatAddress, formatVenueLine, placeLine } from './place'
+import { addressBesideVenue, collapseRepeatedWords, distanceKm, formatAddress, formatDistanceKm, formatVenueLine, looksLikeStreetAddress, normalisedAddressLine, placeLine, venueNameLine } from './place'
 
 test('venue and suburb are not repeated', () => {
   assert.equal(formatVenueLine({ venueName: 'The Rocks', suburb: 'The Rocks', city: 'Sydney' }), 'The Rocks')
@@ -38,4 +38,78 @@ test('a detail address does not repeat the venue already shown', () => {
 
 test('a doubled city token in a venue name collapses', () => {
   assert.equal(collapseRepeatedWords('Hobart Hobart City High School'), 'Hobart City High School')
+})
+
+test('the normalised address line renders street, suburb, state and postcode once (H4)', () => {
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Art Gallery', venueAddress: '3/323 Darling St', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '3/323 Darling St, Balmain NSW',
+  )
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Art Gallery', venueAddress: '323 Darling Street #7, Balmain NSW 2041', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '323 Darling Street #7, Balmain NSW 2041',
+  )
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Heaps Normal Health Club', venueAddress: '2/10 Brompton St, Marrickville NSW 2042', suburb: 'Marrickville', city: 'Sydney', state: 'NSW' }),
+    '2/10 Brompton St, Marrickville NSW 2042',
+  )
+  assert.equal(normalisedAddressLine({ venueAddress: '', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }), '')
+})
+
+test('a street address is not a followable venue name (H4)', () => {
+  assert.equal(looksLikeStreetAddress('3/323 Darling St'), true)
+  assert.equal(looksLikeStreetAddress('323 Darling Street #7'), true)
+  assert.equal(looksLikeStreetAddress('Art Gallery of NSW'), false)
+  assert.equal(looksLikeStreetAddress('The Enmore Theatre'), false)
+  assert.equal(looksLikeStreetAddress(''), false)
+})
+
+test('real venues with street-flavoured names keep their follow chip (B09 fix, red Attack 5)', () => {
+  // One half of an address is not an address: a street-type word alone,
+  // or a number alone, is a venue name.
+  assert.equal(looksLikeStreetAddress('Federation Square'), false)
+  assert.equal(looksLikeStreetAddress('The Wharf Theatre'), false)
+  assert.equal(looksLikeStreetAddress('The Street Theatre'), false)
+  assert.equal(looksLikeStreetAddress('King Street Wharf'), false)
+  assert.equal(looksLikeStreetAddress('The 606 Club'), false)
+  assert.equal(looksLikeStreetAddress('Studio 54'), false)
+  assert.equal(looksLikeStreetAddress('Bar 83'), false)
+  // Both halves together still suppress.
+  assert.equal(looksLikeStreetAddress('1 Wharf Street'), true)
+  assert.equal(looksLikeStreetAddress('54 Pier Road'), true)
+})
+
+test('a 4-digit street number is not a postcode (B09 fix, red Attack 4)', () => {
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Gallery', venueAddress: '1234 Darling St, Balmain', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '1234 Darling St, Balmain NSW',
+  )
+  // A trailing postcode still lifts, and a state-anchored one still wins.
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Gallery', venueAddress: '1234 Darling St, Balmain 2041', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '1234 Darling St, Balmain NSW 2041',
+  )
+})
+
+test('distance formats under and over 10 km (H4)', () => {
+  assert.equal(formatDistanceKm(3.24), '3.2 km')
+  assert.equal(formatDistanceKm(12.6), '13 km')
+  const km = distanceKm({ lat: -33.8688, lng: 151.2093 }, { lat: -33.8568, lng: 151.2153 })
+  assert.ok(km > 1 && km < 2, `Sydney CBD to Circular Quay should be ~1.4 km, got ${km}`)
+})
+
+test('a venue name that is a street address does not print above its own address (H4 fix round 2)', () => {
+  // The BJWC case the rig caught: venue name "3/323 Darling St" rendered
+  // as a name line directly above its own normalised address — the same
+  // premises twice, in two forms.
+  const address = normalisedAddressLine({ venueName: '3/323 Darling St', venueAddress: '323 Darling Street #7, Balmain NSW 2041', suburb: 'Balmain', city: 'Sydney', state: 'NSW' })
+  assert.equal(address, '323 Darling Street #7, Balmain NSW 2041')
+  assert.equal(venueNameLine('3/323 Darling St', address), '')
+  // A genuine venue name still prints above its address.
+  assert.equal(venueNameLine('Sydney Lyric Theatre', '55 Pirrama Rd, Pyrmont NSW 2009'), 'Sydney Lyric Theatre')
+  // With no address line, an address-like name is the only location
+  // information there is — it stands rather than leaving the card blank.
+  assert.equal(venueNameLine('3/323 Darling St', ''), '3/323 Darling St')
+  assert.equal(venueNameLine('', address), '')
+  assert.equal(venueNameLine(null, address), '')
 })

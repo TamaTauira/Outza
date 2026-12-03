@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTheme } from 'next-themes'
 import { Loader2, MapPinOff, Minus, Plus } from 'lucide-react'
-import { MapCredit } from '@/components/map-credit'
 import { createBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { EVENT_PIN_ANCHOR, EVENT_PIN_SIZE, eventPinHtml, MAP_MAX_ZOOM } from '@/lib/map-style'
@@ -111,7 +110,13 @@ export function VenueMap({ lat, lng, query, city, color = '#FF7A35', letter = '�
         <div ref={elRef} className="se-map absolute inset-0" aria-label={label ? `Map of ${label}` : 'Map'} />
       </div>
       <div className="flex items-center gap-2 px-1 pt-1.5">
-        <MapCredit className="min-w-0 flex-1" />
+        {/* N6 (Ruthless Audit v3): the event-page map carries one credit
+            line at 11px under the map — © OpenStreetMap contributors —
+            instead of the three-link legal line that wrapped beside the
+            zoom controls. Other map surfaces keep the full MapCredit. */}
+        <p className="vp-osm-credit min-w-0 flex-1 text-muted-foreground">
+          © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="underline">OpenStreetMap</a> contributors
+        </p>
         {ready && (
           <div className="inline-flex shrink-0 items-center gap-1" role="group" aria-label="Map zoom">
             <button type="button" onClick={() => { const m = mapRef.current; if (m) m.setZoom(m.getZoom() - 1) }} aria-label="Zoom out" className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-sm hover:bg-muted">

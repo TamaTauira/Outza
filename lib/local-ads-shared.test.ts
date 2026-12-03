@@ -46,14 +46,19 @@ test('already holding the slot hides the buy button even if a slot reads free', 
   assert.equal(v.showBuyButton, false)
 })
 
-test('the event-page slot gates on the shared visibility helper, not on role', () => {
+test('the event page carries no advertiser pitch: live recommendations only (H4)', () => {
+  // H4 (Ruthless Audit v3) supersedes the PRO-21 slot pin for this
+  // component: the "Put your venue here" buy button, the slot gate and
+  // the purchase form are removed from consumer event pages — promoter
+  // doors live on /promoters and the footer. The shared visibility
+  // helper and the checkout API's own enforcement are untouched (the
+  // helper's unit tests above and the point-of-sale test below stand).
   const component = read('../components/local-recommendations.tsx')
-  assert.match(component, /localAdSlotVisibility\(\{ adCount: ads\.length, slotsLeft, youHaveOne \}\)/)
-  assert.match(component, /!slot\.showSection/)
-  assert.match(component, /const canBuy = slot\.showBuyButton/)
-  // The old promoter-only render gate must not come back.
-  assert.doesNotMatch(component, /promoter && slotsLeft/)
-  assert.doesNotMatch(component, /!promoter \|\| slotsLeft/)
+  assert.doesNotMatch(component, /Put your venue here/)
+  assert.doesNotMatch(component, /localAdSlotVisibility/)
+  assert.doesNotMatch(component, /local-ads\/checkout/)
+  assert.match(component, /ads\.length === 0\) return null/, 'with no live recommendations the section renders nothing — no pitch in its place')
+  assert.match(component, /\/promoters#local/, 'the one door left on the page points at the promoter surface')
 })
 
 test('the checkout API still enforces sign-in and promoter role at the point of sale', () => {
@@ -159,25 +164,42 @@ test('the server refuses over-limit purchase input instead of cutting it', () =>
   assert.match(server, /serialised\.slice\(0, LIMITS\.url\)/)
 })
 
-test('the purchase form counts all four fields and caps none of them silently', () => {
+test('the purchase form no longer lives on the consumer event page (H4)', () => {
+  // The form this pin guarded was deleted with the pitch (H4(e)): there
+  // is no form, no field and no submit on the event page to count or cap.
+  // The server-side length enforcement the form mirrored is still pinned
+  // by the validateLocalAd tests above, and checkout still enforces
+  // sign-in and promoter role at the point of sale (test above).
   const form = read('../components/local-recommendations.tsx')
-  // No browser maxLength may come back on any field, in any spelling:
-  // it stopped typing at the limit with no counter and cut pasted text
-  // without a word.
+  assert.doesNotMatch(form, /<form/)
   assert.doesNotMatch(form, /maxLength=/)
-  // Each field's counter counts the shared normaliser the server uses.
+  assert.doesNotMatch(form, /PromoterTermsCheck/)
+  assert.doesNotMatch(form, /Activate .*go live|Pay .* and go live/)
+})
+
+test('the purchase form lives on the promoter surface instead, counters intact (B09 fix, red Attack 2)', () => {
+  // The deleted form was the only UI caller of the checkout API; the fix
+  // round rehomes it — restored, not rebuilt — in
+  // components/local-ad-buy-form.tsx, behind an event picker, and the
+  // promoter dashboard's Local recommendations tab renders that panel.
+  const form = read('../components/local-ad-buy-form.tsx')
+  assert.match(form, /fetch\('\/api\/local-ads\/checkout'/)
+  assert.doesNotMatch(form, /maxLength=/)
   assert.match(form, /normaliseBusinessName\(form\.businessName\)\.length/)
   assert.match(form, /serialiseLocalAdUrl\(form\.url\)/)
   assert.match(form, /normaliseAddress\(form\.address\)\.length/)
-  // Over-limit is an alert and a disabled submit, never a silent cut —
-  // and anyOver really is the union of the four fields' flags.
   assert.match(form, /id="local-ad-name-alert"/)
   assert.match(form, /id="local-ad-url-alert"/)
   assert.match(form, /id="local-ad-address-alert"/)
   assert.match(form, /const anyOver = blurbOver \|\| nameOver \|\| nameUnder \|\| urlOver \|\| addressOver/)
   assert.match(form, /disabled=\{busy \|\| anyOver\}/)
-  // The submit guards judge the same normalised lengths as the server.
   assert.match(form, /nameLength < 2 \|\| nameLength > LIMITS\.businessName/)
   assert.match(form, /urlSerialised !== null && urlSerialised\.length > LIMITS\.url/)
   assert.match(form, /normaliseAddress\(form\.address\)\.length > LIMITS\.address/)
+  assert.match(form, /PromoterTermsCheck/)
+  const tab = read('../app/promoter/local-ads-tab.tsx')
+  assert.match(tab, /<LocalAdBuyPanel onDone=\{load\} \/>/)
+  assert.doesNotMatch(tab, /Put your venue here/)
+  const marketing = read('../app/promoters/marketing.tsx')
+  assert.doesNotMatch(marketing, /Put your venue here/)
 })

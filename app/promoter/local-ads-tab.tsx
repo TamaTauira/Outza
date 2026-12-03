@@ -7,6 +7,7 @@ import { Loader2, MousePointerClick, Eye, Store } from 'lucide-react'
 import { LOCAL_AD, formatAud } from '@/lib/tiers'
 import { PAYMENTS_LINE } from '@/lib/payments-mode'
 import { kindLabel } from '@/lib/local-ads-shared'
+import { LocalAdBuyPanel } from '@/components/local-ad-buy-form'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
 type Ad = { id: string; kind: string; businessName: string; blurb: string; status: string; amountCents: number; paymentMode: string; endsAt: string | null; views: number; clicks: number; createdAt: string; event: { id: string; title: string; date: string; venueName: string } }
@@ -38,18 +39,24 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
             <h2 className="font-display text-xl font-bold">Local recommendation · {formatAud(LOCAL_AD.priceCents)} per event</h2>
             <p className="text-sm text-muted-foreground mt-1">Restaurants, bars, parking providers and experience operators can appear as a “Recommended” pick beneath any upcoming event — like a pre-show dinner near a theatre. It runs until the event ends and is labelled Sponsored. Paying asks you to tick the <Link href="/terms/promoters" className="underline">Promoter Terms</Link>. <Link href="/refunds" className="underline">Refunds</Link> include the Australian Consumer Law.</p>
             <ol className="mt-3 text-sm space-y-1 list-decimal list-inside text-muted-foreground">
-              <li>Find the event your customers are heading to on the <Link href="/" className="text-primary underline">event board</Link>.</li>
-              <li>Open it and choose <span className="font-medium text-foreground">Put your venue here · {formatAud(LOCAL_AD.priceCents)}</span>.</li>
-              <li>Pick Dinner, Bar, Parking, Experience or Service, add your details and {cardsLive ? `pay ${formatAud(LOCAL_AD.priceCents)}.` : `activate it now. ${PAYMENTS_LINE}`}</li>
+              <li>Search for the event your customers are heading to in <span className="font-medium text-foreground">Add a recommendation</span> below.</li>
+              <li>Pick Dinner, Bar, Parking, Experience or Service and add your details.</li>
+              <li>{cardsLive ? `Pay ${formatAud(LOCAL_AD.priceCents)} — it goes live beneath that event straight away.` : `Activate it now. ${PAYMENTS_LINE}`}</li>
             </ol>
           </div>
         </div>
       </section>
 
+      <section className="rounded-xl bg-card border border-border p-5 shadow-sm">
+        <h3 className="font-semibold">Add a recommendation</h3>
+        <p className="text-sm text-muted-foreground mt-1 mb-4">One recommendation beneath one upcoming event, {formatAud(LOCAL_AD.priceCents)} one-off. It runs until the event ends and is labelled Sponsored.</p>
+        <LocalAdBuyPanel onDone={load} />
+      </section>
+
       <section className="rounded-xl bg-card border border-border shadow-sm overflow-hidden">
         <h3 className="font-semibold px-5 pt-5">Your recommendations</h3>
         {ads === null ? <div className="py-10 flex justify-center"><Loader2 className="w-5 h-5 animate-spin text-primary" /></div>
-          : !ads.length ? <p className="px-5 py-6 text-sm text-muted-foreground">None yet. Open any upcoming event to add your first one.</p>
+          : !ads.length ? <p className="px-5 py-6 text-sm text-muted-foreground">None yet. Add your first one with the form above.</p>
           : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm min-w-[720px] mt-3">

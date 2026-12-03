@@ -100,6 +100,11 @@ for (const abs of walk(root)) {
       // consumer nav's own label rule in bottom-nav.css only; the
       // promoter tab bar's label rule keeps the 12px floor.
       if (rel === 'components/bottom-nav.css' && rule.includes('.vp-tab-label') && !rule.includes('.vp-promoter-tabbar')) continue
+      // Audit-specified exception (Ruthless Audit v3 N6, 2026-12-04): the
+      // event-page venue map's single OpenStreetMap credit line is set at
+      // 11px by the finding itself. Scoped to the .vp-osm-credit rule in
+      // app/globals.css only; every other rule keeps the 12px floor.
+      if (rel === 'app/globals.css' && rule.includes('.vp-osm-credit')) continue
       const size = rule.match(/font-size:\s*([0-9.]+)(px|rem)/)
       if (!size) continue
       const value = Number(size[1])

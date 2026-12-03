@@ -7,7 +7,8 @@ import { Accessibility, Baby, Bus, Building2, ExternalLink, Map as MapIcon } fro
 import { toast } from 'sonner'
 import { CITY_TRANSIT } from '@/lib/city-transit'
 import { descriptionFact } from '@/lib/description-text'
-import { placeLine } from '@/lib/place'
+import { distanceKm, formatDistanceKm, placeLine } from '@/lib/place'
+import { cityDef, displaySuburb } from '@/lib/cities'
 import { cn } from '@/lib/utils'
 const VenueMap = dynamic(() => import('@/components/venue-map').then((mod) => mod.VenueMap), { ssr: false })
 
@@ -92,7 +93,18 @@ export function EventExtras({ event }: { event: any }) {
           <div className="relative h-40 sm:h-48 rounded-lg overflow-hidden bg-muted border border-border">
             <VenueMap lat={precise ? event.latitude : null} lng={precise ? event.longitude : null} query={place} city={event.city} letter={event.category?.[0] ?? 'E'} label={event.venueName || event.title} />
           </div>
-          {place && <p className="text-sm text-muted-foreground mt-1.5">{place}</p>}
+          {/* H4 (Ruthless Audit v3): below the map, suburb + distance only
+              — the full address lives once, in the details card. Distance
+              is from the city centre (the cityDef anchor), and only shows
+              when the venue has real coordinates. */}
+          {(() => {
+            const suburb = displaySuburb(event.suburb, event.venueAddress, event.city)
+            const city = cityDef(event.city)
+            const km = precise ? distanceKm({ lat: event.latitude, lng: event.longitude }, { lat: city.lat, lng: city.lng }) : null
+            const dist = km != null ? formatDistanceKm(km) : ''
+            const line = [suburb || city.name, dist ? `${dist} from the ${city.name} city centre` : ''].filter(Boolean).join(' · ')
+            return line ? <p className="text-sm text-muted-foreground mt-1.5">{line}</p> : null
+          })()}
         </section>
       )}
 

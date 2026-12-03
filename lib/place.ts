@@ -116,3 +116,93 @@ export function mapsDirectionsUrl(input: {
   if (!destination) return null
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`
 }
+
+const AU_STATES = ['NSW', 'VIC', 'QLD', 'SA', 'WA', 'TAS', 'NT', 'ACT'] as const
+
+/**
+ * H4 (Ruthless Audit v3): the one normalised address line for the event
+ * page's details card — "<street>, <Suburb> <STATE> <postcode>". The raw
+ * source address is cleaned (venue name stripped, state/postcode lifted
+ * out of the street segments, suburb/city segments dropped) and the
+ * suburb, state and postcode are appended exactly once, in that order.
+ * A postcode is only ever shown when the source address carried one;
+ * the state falls back to the caller-supplied state for the event's city.
+ */
+export function normalisedAddressLine(parts: PlaceParts & { state?: string | null }): string {
+  const suburb = collapseRepeatedWords(parts.suburb ?? '')
+  const city = tidy(parts.city)
+  const raw = addressBesideVenue(parts.venueAddress, parts.venueName)
+  if (!raw) return ''
+  // The postcode is anchored to its real position — directly after the
+  // state, or trailing at the very end of the address (red Attack 4). A
+  // 4-digit street number ("1234 Darling St") is never a postcode, and
+  // the segment cleaner below strips only the state+postcode tail and a
+  // trailing postcode, never a 4-digit number mid-address.
+  const postcode = raw.match(/\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\s+(\d{4})\b/i)?.[1] ?? raw.match(/\b(\d{4})\s*$/)?.[1] ?? ''
+  const stateInRaw = raw.match(new RegExp(`\\b(${AU_STATES.join('|')})\\b`))?.[1] ?? ''
+  const state = stateInRaw || tidy(parts.state ?? '')
+  const segments = raw
+    .replace(/\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\b\s*\d{0,4}/gi, ' ')
+    .replace(/\b\d{4}\b\s*$/, ' ')
+    .replace(/\bAustralia\b/gi, ' ')
+    .split(',')
+    .map((segment) => collapseRepeatedWords(segment))
+    .filter((segment) => {
+      if (!segment) return false
+      if (suburb && same(segment, suburb)) return false
+      if (city && same(segment, city)) return false
+      return true
+    })
+  const locality = suburb || city
+  const tail = [locality, state, postcode].filter(Boolean).join(' ')
+  return [...segments, tail].filter(Boolean).join(', ')
+}
+
+const STREET_TYPE = /\b(?:st|street|rd|road|ave|avenue|dr|drive|ln|lane|pl|place|pde|parade|way|hwy|highway|cct|circuit|tce|terrace|cres|crescent|court|ct|blvd|boulevard|esplanade|wharf|pier|square)\b/i
+
+/**
+ * True when a "venue name" is really a street address. Tightened in the
+ * B09 fix round (red Attack 5): the raw STREETISH pattern fires on any
+ * digit OR any street-type word, which silently stripped the follow chip
+ * from real venues — Federation Square (square), The Wharf Theatre
+ * (wharf), The Street Theatre (street), The 606 Club (a bare digit). An
+ * address needs BOTH halves of an address: a number AND a street-type
+ * word ("3/323 Darling St", "323 Darling Street #7"). A name with only
+ * one half is a venue name, however street-flavoured it sounds.
+ */
+export function looksLikeStreetAddress(value?: string | null): boolean {
+  const text = tidy(value ?? '')
+  if (!text) return false
+  return /\d/.test(text) && STREET_TYPE.test(text)
+}
+
+/**
+ * H4(c), fix round 2: the venue NAME line for the details card. When the
+ * "venue name" is itself a street address AND a normalised address line
+ * exists, the name line is suppressed — otherwise the premises print
+ * twice, once as the name and once as its own address ("3/323 Darling St"
+ * above "323 Darling Street #7, Balmain NSW 2041", the BJWC case the rig
+ * caught). A genuine venue name always survives, and an address-like name
+ * still stands when there is no address line to stand in for it.
+ */
+export function venueNameLine(venueName?: string | null, addressLine?: string | null): string {
+  const name = tidy(venueName ?? '')
+  if (!name) return ''
+  if (tidy(addressLine ?? '') && looksLikeStreetAddress(name)) return ''
+  return name
+}
+
+/** Great-circle distance in kilometres between two coordinate pairs. */
+export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = (deg: number) => (deg * Math.PI) / 180
+  const dLat = rad(b.lat - a.lat)
+  const dLng = rad(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2
+  return 6371 * 2 * Math.asin(Math.sqrt(h))
+}
+
+/** "3.2 km" under 10 km, whole kilometres above. */
+export function formatDistanceKm(km: number): string {
+  if (!Number.isFinite(km) || km < 0) return ''
+  return km < 10 ? `${km.toFixed(1)} km` : `${Math.round(km)} km`
+}

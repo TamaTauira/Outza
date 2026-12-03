@@ -70,11 +70,14 @@
   }
 
   html.vp-nav-away .vp-ticket-bar {
-    transform: translate3d(0, var(--vp-bottom-nav-bar), 0);
+    transform: translate3d(0, calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise)), 0);
   }
 
+  /* H4 (Ruthless Audit v3): the event page's sticky action bar is raised
+     clear of the whole nav box — bar + Ask raise + safe area — so it never
+     collides with the nav or the (now in-bar) Ask face. */
   .vp-ticket-bar {
-    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom));
+    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + var(--vp-safe-bottom));
     transition: transform 220ms ease;
   }
 
@@ -148,7 +151,7 @@
   }
 
   body:has(.vp-ticket-bar) [data-sonner-toaster][data-y-position='bottom'] {
-    bottom: calc(var(--vp-bottom-nav-bar) + 4.75rem + var(--vp-safe-bottom) + 0.75rem) !important;
+    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 4.75rem + var(--vp-safe-bottom) + 0.75rem) !important;
   }
 
   html.vp-nav-away [data-sonner-toaster][data-y-position='bottom'] {
@@ -336,6 +339,18 @@
   color: #1a120e;
   box-shadow: 0 2px 6px rgba(240, 90, 157, 0.35);
   transform: translateX(-50%);
+}
+
+/* H4 (Ruthless Audit v3): on event pages the Ask face stays inside the
+   bar at icon size — no raised orb, no glow shadow — so the event page's
+   sticky action bar is the only element stacked above the nav. The orb's
+   geometry on every other page is the C1 geometry above, unchanged. */
+.vp-ask--in-bar .vp-ask-face {
+  position: static;
+  width: 1.75rem;
+  height: 1.75rem;
+  transform: none;
+  box-shadow: none;
 }
 
 .vp-ask:focus-visible {

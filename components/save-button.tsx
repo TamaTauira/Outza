@@ -25,7 +25,7 @@ export function SaveButton({
   /** Accessible name. The stack variant shows Save or Saved as the visible word. */
   label?: string
   tone?: 'surface' | 'media'
-  variant?: 'icon' | 'stack' | 'bare'
+  variant?: 'icon' | 'stack' | 'bare' | 'bar'
   className?: string
 }) {
   const name = label ?? (saved ? 'Saved' : 'Save')
@@ -67,6 +67,31 @@ export function SaveButton({
         }}
         className={className}
       />
+    )
+  }
+  if (variant === 'bar') {
+    // H4 (Ruthless Audit v3): the event page's sticky action bar carries
+    // LABELLED buttons — Save is never a bare glyph there.
+    return (
+      <button
+        type="button"
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          onClick()
+        }}
+        aria-pressed={saved}
+        aria-label={name}
+        className={cn(
+          'flex h-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 text-xs font-semibold transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          saved ? 'border-primary bg-primary/10 text-primary' : 'border-border text-foreground hover:bg-muted',
+          className,
+        )}
+      >
+        <Bookmark className={cn('h-4 w-4 shrink-0', saved && 'fill-current')} aria-hidden />
+        {name}
+      </button>
     )
   }
   return (
