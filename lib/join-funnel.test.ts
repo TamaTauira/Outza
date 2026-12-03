@@ -49,6 +49,11 @@ test('login is one door: no persona radio, role resolved after sign-in', () => {
 
 test('the verify-email banner waits for a first save and can be dismissed', () => {
   const tsx = read('../components/verify-email-banner.tsx')
-  assert.ok(tsx.includes('saved.length === 0'), 'the consumer banner must not appear before the first save')
+  // FB2: the first-save gate now lives in the shared decision
+  // (lib/verify-banner.ts, unit-tested there: savedCount 0 hides the
+  // banner); this pin holds the wiring, not the old inline expression.
+  assert.ok(tsx.includes('consumerVerifyBannerVisible'), 'the consumer banner must use the shared visibility decision')
+  assert.ok(tsx.includes('savedCount: saved.length'), 'the consumer banner must not appear before the first save')
   assert.ok(tsx.includes('vp-verify-banner-dismissed:'), 'the consumer banner must carry a persistent dismiss')
+  assert.ok(tsx.includes('/api/me/verify-banner'), 'the dismissal must persist on the account, not only on this device')
 })
