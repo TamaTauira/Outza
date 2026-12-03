@@ -1,7 +1,7 @@
 import { cache } from 'react'
 import { prisma } from '@/lib/db'
 import { cityDef } from '@/lib/cities'
-import { addDaysStr, localPath, occurrences, recurrenceLabel, seriesSchedule, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
+import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, seriesSchedule, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
 import { refineStoredSection, sectionForLocal } from '@/lib/local-feed'
 import { HELD_BACK_TITLE_NOT } from '@/lib/community-shared'
 import { localDisplayTitle, seriesKeyNorm, titleIsVenueName, venueNameFromAddress } from '@/lib/local-display'
@@ -54,19 +54,21 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
   // title is untouched, and the slug in existing links still resolves by id.
   // The chip's schedule comes from the recurrence the listing actually
   // runs to. A stored recurrence speaks for itself; a stored one-off that
-  // is one row of an imported series (same title at the same address on
-  // other dates — the venue-series population above, address-scoped)
+  // is one row of an imported series (the same listing on other dates)
   // takes the series' label, so a weekly market never reads "One-off".
   let schedule = recurrenceLabel(l)
   let recurring = l.recurrence !== 'NONE'
   if (l.recurrence === 'NONE' && !(l.endDate && l.endDate > l.startDate)) {
+    // Series identity is the feed's own: same title + suburb + city is the
+    // same listing for display (localDupKey) — address strings vary too
+    // much between imports of one series to key on.
     const siblings = await prisma.localListing.findMany({
-      where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, city: l.city, address: l.address },
-      select: { title: true, address: true, startDate: true },
-      take: 500,
+      where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, city: l.city },
+      select: { title: true, suburb: true, city: true, startDate: true },
+      take: 5000,
     }).catch(() => [])
     const dates = siblings
-      .filter((s) => seriesKeyNorm(s.title) === seriesKeyNorm(l.title) && seriesKeyNorm(s.address) === seriesKeyNorm(l.address))
+      .filter((s) => localDupKey(s) === localDupKey(l))
       .map((s) => s.startDate)
     const series = seriesSchedule(l, dates)
     schedule = series.schedule
