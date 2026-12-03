@@ -2,7 +2,7 @@ import { isPaidListing } from '@/lib/quality'
 import type { AiFilters } from '@/lib/ai-search-parse'
 import { areaGroupForPlace, CATEGORIES, matchesAreaGroup, type BoardAreaGroup } from '@/lib/categories'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
-import { foldSearchText, hasLgbtiText, isLgbtiTerm } from '@/lib/search-fold'
+import { foldSearchText, hasLgbtiText, isLgbtiTerm, NON_PLURAL_WORDS } from '@/lib/search-fold'
 
 export const ASK_LIMIT = 8
 
@@ -36,12 +36,37 @@ function fold(value: string | null | undefined): string {
   return foldSearchText(value)
 }
 
+/** Combined Music tags keyed by each single word a person types for them. */
+const COMBINED_GENRE_TAGS: Record<string, string[]> = (() => {
+  const out: Record<string, string[]> = {}
+  for (const tag of CATEGORIES.find((c) => c.name === 'Music')?.subTags ?? []) {
+    const parts = tag.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+    if (parts.length < 2) continue
+    for (const part of parts) (out[part] ??= []).push(tag)
+  }
+  return out
+})()
+
 /** Singular/plural and the Market vs Markets tag the catalogue actually stores. */
 export function tagForms(word: string): string[] {
   const stem = word.toLowerCase()
   const forms = new Set<string>([stem, stem[0].toUpperCase() + stem.slice(1)])
-  if (stem.endsWith('s')) forms.add(stem.slice(0, -1))
-  else forms.add(`${stem}s`)
+  // A non-plural word ("blues") gains no de-pluralised form: that form is
+  // a different word ("blue"), and no tag is filed under it.
+  if (!NON_PLURAL_WORDS.has(stem)) {
+    if (stem.endsWith('s')) forms.add(stem.slice(0, -1))
+    else forms.add(`${stem}s`)
+  }
+  // The catalogue files some genres under combined tags ("Folk/Acoustic",
+  // "Electronic/EDM", "Hip Hop", "World Music"). A person types one side
+  // of the combination; the stored tag is the whole combination. Without
+  // the full tag among the forms, neither the SQL hasSome arm nor tagHit
+  // can ever reach a listing filed under it unless its prose happens to
+  // repeat the typed word. Music's tags only: descriptive two-word tags
+  // elsewhere ("Food Fair", "Wine Tasting") are not genres, and expanding
+  // them would make ordinary words like "food" and "wine" behave as
+  // catalogue topics, which the topic-word tests pin against.
+  for (const tag of COMBINED_GENRE_TAGS[stem] ?? []) forms.add(tag)
   if (stem === 'market' || stem === 'markets') {
     forms.add('Market')
     forms.add('Markets')
@@ -74,8 +99,10 @@ type Strength = 'title' | 'description' | 'place' | 'tag' | 'partial' | 'lgbti' 
 /** Whole words only, so "market" matches Markets but not Haymarket, and "gay" does not match Gaylard. */
 function hasWord(blob: string, word: string): boolean {
   const forms = new Set([word])
-  if (word.length > 3 && word.endsWith('s')) forms.add(word.slice(0, -1))
-  else forms.add(`${word}s`)
+  if (!NON_PLURAL_WORDS.has(word)) {
+    if (word.length > 3 && word.endsWith('s')) forms.add(word.slice(0, -1))
+    else forms.add(`${word}s`)
+  }
   return blob.split(' ').some((token) => forms.has(token))
 }
 

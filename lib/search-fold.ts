@@ -81,3 +81,11 @@ export function hasLgbtiText(folded: string): boolean {
   if (/\bdrag queens?\b/.test(folded) || /\bdrag shows?\b/.test(folded)) return true
   return folded.split(' ').some((token) => isLgbtiTerm(token))
 }
+
+/**
+ * Words that end in "s" but are not plurals — a genre name in its own right.
+ * De-pluralising them ("blues" -> "blue") makes the matcher hunt a different
+ * word than the one the person typed, so the stemmer and the whole-word
+ * tests leave them whole.
+ */
+export const NON_PLURAL_WORDS = new Set(['blues'])

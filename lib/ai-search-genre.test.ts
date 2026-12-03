@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { interpretQuery, keywordFreeFallbackAllowed } from './ai-search-parse'
-import { rankAskRows, type AskRow } from './ai-search-rank'
+import { isTopicWord, rankAskRows, tagForms, type AskRow } from './ai-search-rank'
 
 // FB3 (audit H12, functional part): a supplied keyword/genre term must
 // actually constrain and rank Ask results. The parser files a named
@@ -143,4 +143,48 @@ test('a genre row still leads when an explicit category conflicts with its own',
   ]
   const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
   assert.equal(results[0]?.id, 'filed')
+})
+
+test('a blues ask keeps the word blues and is not answered by the Blue Mountains', () => {
+  const filters = interpretQuery('blues on Friday night', '2026-12-03')
+  assert.deepEqual(filters.keywords, ['blues'])
+  assert.equal(filters.category, 'Music')
+  const rows: AskRow[] = [
+    row({ id: 'comedy', title: 'Akmal - Blue Mountains Comedy Festival', date: FRI, category: 'Arts & Culture', description: 'A stand-up show in the mountains.' }),
+    row({ id: 'blues', title: 'Blues Night at the Vanguard', date: FRI, time: '20:00', description: 'Slow grooves till late.' }),
+  ]
+  const results = rankAskRows(rows, { ...filters, city: 'Sydney' }, 50)
+  assert.deepEqual(results.map((r) => r.id), ['blues'])
+})
+
+test('combined genre tags are reachable from the single word a person types', () => {
+  assert.ok(tagForms('electronic').includes('Electronic/EDM'))
+  assert.ok(tagForms('edm').includes('Electronic/EDM'))
+  assert.ok(tagForms('folk').includes('Folk/Acoustic'))
+  assert.ok(tagForms('acoustic').includes('Folk/Acoustic'))
+  assert.ok(tagForms('hip').includes('Hip Hop'))
+  assert.ok(tagForms('world').includes('World Music'))
+  // The expansion is Music-only: ordinary food words must not turn into
+  // catalogue topics (the topic-word tests pin the same fence).
+  assert.equal(tagForms('food').includes('Food Fair'), false)
+  assert.equal(tagForms('wine').includes('Wine Tasting'), false)
+  assert.equal(isTopicWord('food'), false)
+  assert.equal(isTopicWord('wine'), false)
+})
+
+test('slash-tag genres parse from natural phrasing and their filed rows lead', () => {
+  const electronic = interpretQuery('electronic music on Saturday night', '2026-12-03')
+  assert.equal(electronic.subTag, 'Electronic/EDM')
+  assert.equal(electronic.category, 'Music')
+  assert.deepEqual(electronic.keywords, ['electronic'])
+  const acoustic = interpretQuery('acoustic music on Sunday', '2026-12-03')
+  assert.equal(acoustic.subTag, 'Folk/Acoustic')
+  assert.deepEqual(acoustic.keywords, ['acoustic'])
+
+  const rows: AskRow[] = [
+    row({ id: 'prose', title: 'Warehouse Party', date: '2026-12-05', time: '21:00', description: 'Electronic beats and lasers all night.' }),
+    row({ id: 'filed', title: 'LF SYSTEM', date: '2026-12-05', time: '22:00', subTags: ['Electronic/EDM'], description: 'Two rooms, all night.' }),
+  ]
+  const results = rankAskRows(rows, { ...electronic, city: 'Sydney' }, 50)
+  assert.deepEqual(results.map((r) => r.id), ['filed', 'prose'])
 })
