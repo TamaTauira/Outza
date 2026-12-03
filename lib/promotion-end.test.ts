@@ -3,7 +3,10 @@ import test from 'node:test'
 import { endCampaignConfirm, endCampaignMessage } from './promotion-end'
 
 test('ending a test-mode campaign says nothing was charged', () => {
-  assert.match(endCampaignMessage(['test', 'test']), /Test mode/)
+  // Audit v3 C5: the copy no longer says "Test mode" — it states the
+  // consequence (no charge, no refund) without the test framing.
+  assert.match(endCampaignMessage(['test', 'test']), /No card was charged/)
+  assert.doesNotMatch(endCampaignMessage(['test', 'test']), /Test mode/)
   assert.match(endCampaignConfirm('Spotlight', true), /nothing is refunded/)
 })
 
