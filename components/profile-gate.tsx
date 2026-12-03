@@ -124,15 +124,15 @@ export function ProfileGate() {
   }, [status, uid])
 
   // While the gate is waiting for its natural break, watch for another
-  // dialog layer (the event peek, a sheet) opening on the home page:
-  // the gate must not present over it — as the top modal layer it
-  // would pause the layer beneath and eat its taps (C6). The gate's
-  // own layer is excluded by its label, so presenting does not trip
-  // the watch and un-present the gate.
+  // layer (the event peek, a sheet, the header city picker's listbox)
+  // opening on the home page: the gate must not present over it — as
+  // the top modal layer it would pause the layer beneath and eat its
+  // taps (C6). The gate's own layer is excluded by its label, so
+  // presenting does not trip the watch and un-present the gate.
   useEffect(() => {
     if (!needed || dismissed || pathname !== '/' || !firstStay) { setOtherLayerOpen(false); return }
     const check = () => {
-      setOtherLayerOpen(!!document.querySelector('[role="dialog"]:not([aria-label="Make it yours"]), [role="alertdialog"]'))
+      setOtherLayerOpen(!!document.querySelector('[role="dialog"]:not([aria-label="Make it yours"]), [role="alertdialog"], [role="listbox"]'))
     }
     check()
     const observer = new MutationObserver(check)

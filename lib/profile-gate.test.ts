@@ -75,6 +75,12 @@ test('profile gate never presents over another open layer', () => {
   assert.equal(shouldPresentGate({ needed: true, dismissed: false, pathname: '/', firstStay: true, otherLayerOpen: true }), false)
 })
 
+test('the layer watch also covers the city picker listbox (C6 red follow-up)', () => {
+  const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
+  assert.ok(gate.includes('[role="listbox"]'), 'the watch must treat an open city picker as another layer')
+  assert.ok(gate.includes('[role="alertdialog"]'), 'the watch must keep covering alert dialogs')
+})
+
 // Red review of PR #609 (follow-up defect): the home break was any
 // arrival at '/', including an SPA return home — e.g. event page →
 // Home straight after saving — so a first presentation could still
