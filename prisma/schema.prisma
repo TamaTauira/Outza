@@ -253,6 +253,9 @@ model User {
   name                String?
   email               String    @unique
   emailVerified       DateTime?
+  /// When the person dismissed the confirm-email banner (FB2 / H6). NULL = not dismissed.
+  /// Dismissal is honoured on every device; verification itself still gates publishing server-side.
+  emailBannerDismissedAt DateTime?
   image               String?
   password            String?
   role                String    @default("CONSUMER") // CONSUMER | PROMOTER | ADMIN | PARTNER

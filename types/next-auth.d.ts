@@ -7,6 +7,7 @@ declare module 'next-auth' {
       id: string;
       role?: string;
       verified?: boolean;
+      emailBannerDismissed?: boolean;
     } & DefaultSession['user']; // includes name, email, image
   }
 
@@ -24,5 +25,6 @@ declare module 'next-auth/jwt' {
     role?: string;
     sv?: number;
     emailVerified?: boolean;
+    emailBannerDismissed?: boolean;
   }
 }
