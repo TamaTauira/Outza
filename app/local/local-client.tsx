@@ -11,7 +11,7 @@ import { DigestCapture } from '@/components/digest-capture'
 import { LocalBrowse, localItemVenue, type LocalItem } from './local-browse'
 import { useSaved } from '@/lib/saved'
 import { CITY_NAMES, DEFAULT_CITY, cityDef } from '@/lib/cities'
-import { readCity, readUserCity, resolveBoardCity, writeCity } from '@/lib/city-pref'
+import { readCity, readUserCity, resolveBoardCity, writeCity, writeUserCity } from '@/lib/city-pref'
 import { LOCAL_SOURCES, fmtDay, fmtTime, localFeedSaveId, localPath } from '@/lib/local-shared'
 import { localTileFor } from '@/lib/local-tiles'
 import { sectionByKey } from '@/lib/community-shared'
@@ -89,7 +89,16 @@ export function LocalClient() {
   const setTab = (t: string) => writeLocal({ tab: t })
 
   const [city, setCityState] = useState(DEFAULT_CITY)
-  const setCity = (c: string) => { setCityState(c); writeCity(c) }
+  // A pick writes both stores, exactly as the board's picker does: the
+  // per-user pick outranks the device pick in the shared resolution, so
+  // writing only the device key left a signed-in person's earlier pick
+  // in charge — Local showed the new city while the board (and Ask,
+  // which resolves from the same stores) kept the old one.
+  const setCity = (c: string) => {
+    setCityState(c)
+    writeCity(c)
+    writeUserCity((session?.user as { id?: string } | undefined)?.id ?? null, c)
+  }
   const [loadError, setLoadError] = useState<{ key: string; message: string } | null>(null)
   const [categories, setCategoriesState] = useState<string[]>(() => parseCategories(params.get('category') ?? ''))
   const [suburb, setSuburbState] = useState(params.get('suburb') ?? '')
@@ -183,7 +192,19 @@ export function LocalClient() {
           }
           const home = j?.user?.homeCity
           const next = resolveBoardCity({ userCity: own, guestCity: device, homeCity: typeof home === 'string' ? home : null, signedIn: true })
-          if (CITY_NAMES.includes(next)) setCityState(next)
+          if (CITY_NAMES.includes(next)) {
+            // Write the result back to the person's store, as the
+            // board's resolution does: the home city came from the
+            // network and exists in no store, so without this every
+            // surface resolving from the stores (Ask included) falls
+            // back to the default while Local shows the home city.
+            // Only on a successful read, though: a failed read (the
+            // chain collapses it to null) settles this visit on the
+            // default but must never cement it as the person's pick —
+            // the board's apply(null, false) rule.
+            if (j !== null) writeUserCity(userId, next)
+            setCityState(next)
+          }
         })
         .catch(() => {})
     }, 0)
