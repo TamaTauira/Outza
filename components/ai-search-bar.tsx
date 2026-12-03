@@ -9,7 +9,7 @@ import { COPY } from '@/lib/copy'
 import { matchPlanPick, PLAN_PICKS, type PlanPick, type PlanView } from '@/lib/plan-picks'
 import { chipQuery, EMPTY_HINTS, hintsToQuery, isNaturalAsk, pickedHints, type SearchHints } from '@/lib/search-hints'
 import { isLgbtiTerm } from '@/lib/search-fold'
-import { fidelityLine } from '@/lib/ask-fidelity'
+import { fidelityCategoryShown, fidelityLine } from '@/lib/ask-fidelity'
 import { useSaved } from '@/lib/saved'
 import { BoardRow, getStatus, type BoardEvent } from '@/components/board-row'
 import { Button } from '@/components/ui/button'
@@ -25,7 +25,7 @@ export interface AiSearchFilters {
 }
 type Hints = SearchHints
 const NO_HINTS: Hints = EMPTY_HINTS
-interface AiResponse { filters: AiSearchFilters; ai: boolean; relaxed: boolean; keywordMiss?: string | null; total: number; results: BoardEvent[]; uncoveredPlace?: string; pastIntent?: boolean; noSignal?: boolean; degraded?: boolean; needsLocation?: boolean }
+interface AiResponse { filters: AiSearchFilters; ai: boolean; relaxed: boolean; keywordMiss?: string | null; searchCity?: string; total: number; results: BoardEvent[]; uncoveredPlace?: string; pastIntent?: boolean; noSignal?: boolean; degraded?: boolean; needsLocation?: boolean }
 
 /**
  * Ask must always answer (R-17): a hung request used to leave the sheet
@@ -494,7 +494,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
             ))}
           </div>
           {data.keywordMiss ? (
-            <p className="mt-2 text-sm text-muted-foreground">{fidelityLine({ keyword: data.keywordMiss, cityLabel: boardDisplayName(data.filters.city || city), category: data.filters.category || data.results[0]?.category || '', dateFrom: data.filters.dateFrom, dateTo: data.filters.dateTo, timeOfDay: data.filters.timeOfDay, soon: data.filters.soon, today })}</p>
+            <p className="mt-2 text-sm text-muted-foreground">{fidelityLine({ keyword: data.keywordMiss, cityLabel: boardDisplayName((data.filters.nearMe && data.searchCity) || data.filters.city || city), category: fidelityCategoryShown(data.filters.category || '', data.results.map((r) => r.category)), dateFrom: data.filters.dateFrom, dateTo: data.filters.dateTo, timeOfDay: data.filters.timeOfDay, soon: data.filters.soon, today })}</p>
           ) : data.relaxed && <p className="mt-2 text-sm text-muted-foreground">Couldn’t nail every word, but these tick most of your boxes.</p>}
           {data.uncoveredPlace && (
             <p className="mt-2 text-sm text-foreground">{data.uncoveredPlace}’s not on our map yet — VibePeep covers nine Australian cities for now.{(data.filters.city || city) ? ` Here’s what’s on in ${data.filters.city || city} instead.` : ''}</p>
