@@ -36,9 +36,7 @@ test('R-49: real save counts flow from real aggregates, gated by the proof floor
 test('R-57: home rails claim in page order and never repeat an event', () => {
   const home = read('../components/home-client.tsx')
   assert.match(home, /<FeaturedTurnstile city=\{city\} excludeIds=\{personalIds\} onShown=\{setSpotlightIds\} \/>/)
-  // B13 (audit v3 H11): the hero mini-list is deleted, so its id claim
-  // leaves the chain — the rails now exclude only personal + spotlight.
-  assert.match(home, /excludeIds=\{\[\.\.\.personalIds, \.\.\.spotlightIds\]\}/)
+  assert.match(home, /excludeIds=\{\[\.\.\.personalIds, \.\.\.heroIds, \.\.\.spotlightIds\]\}/)
   const rails = read('../components/home-rails.tsx')
   assert.match(rails, /weekendExcluded = new Set\(\[\.\.\.excluded, \.\.\.tonight\.map\(\(e\) => e\.id\)\]\)/, 'the weekend rail excludes whatever tonight claimed')
   const turnstile = read('../components/featured-turnstile.tsx')

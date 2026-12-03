@@ -41,15 +41,12 @@ function fmtTime(t: string | null): string | null {
  * and the first rail, "Your kind of night", ranked from the member's
  * own follows, saves and vibe.
  *
- * P6 (audit v2 H9, Option A as approved): the strip's new-since line
+ * P6 (audit v2 H9, Option A as approved): on the signed-in home this
+ * layer leads the page, above the hero, and the strip's new-since line
  * is its first line — the one number that answers "what's new for
  * me?" — tapping through to the rail below it. The count is the
  * server's own matcher count since the stored baseline, never
  * estimated or rounded, and the line stays absent at zero, as before.
- * P6 originally mounted this layer above the hero; the owner reversed
- * that on 2026-12-04 (standing rule): the hero stays at the top of
- * the home page because it explains what the website does, and this
- * layer now sits directly under it.
  *
  * Mounted only for signed-in members — the signed-out home never
  * renders it and stays byte-for-byte the generic one. The last-visit

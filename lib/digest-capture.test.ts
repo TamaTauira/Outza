@@ -37,24 +37,6 @@ test('the capture block sits on Home, Local, the footer and the 404', () => {
   assert.ok(block.includes("status !== 'unauthenticated'"), 'the capture is for signed-out visitors; members use account settings')
 })
 
-test('N3: the footer join block is the compact variant on the same subscribe path', () => {
-  const block = read('../components/digest-capture.tsx')
-  assert.ok(block.includes('weekend, every Thursday.`'), 'the join line is the audit line, city-aware, without the card’s “Free.”')
-  assert.ok(block.includes("DIGEST_CAPTURE_JOIN_BUTTON = 'Join free'"), 'the join button reads Join free')
-  assert.equal(
-    block.split('/api/digest/subscribe').length - 1,
-    1,
-    'one subscribe call site: the join variant reuses the capture’s submit path, no second endpoint',
-  )
-  const footer = read('../components/site-footer.tsx')
-  assert.ok(footer.includes('<DigestCapture variant="join"'), 'the footer renders the join variant')
-  assert.equal(
-    footer.split('<DigestCapture').length - 1,
-    1,
-    'one signup form in the footer, not two',
-  )
-})
-
 test('D4 at sign-up: the digest box is pre-ticked and the API honours its state', () => {
   const page = read('../app/signup/page.tsx')
   assert.ok(page.includes('useState(true)'), 'the digest box starts ticked')

@@ -79,6 +79,7 @@ export function SiteFooter() {
   return (
     <footer className="vp-site-footer mt-10 border-t border-border">
       <div className="vp-wrap px-4 py-10 sm:px-6 lg:py-14">
+        <DigestCapture className="mb-10" />
         <div className="vp-foot-grid">
           <div className="vp-foot-brand">
             <LogoHomeLink size="sm" />
@@ -104,6 +105,7 @@ export function SiteFooter() {
           <FootGroup title="Company" links={COMPANY_LINKS}>
             <SuggestionLink />
           </FootGroup>
+          <FootGroup title="Legal" links={LEGAL_LINKS} />
         </div>
 
         <div className="mt-8 flex items-start gap-3 rounded-xl border border-border bg-card/50 px-4 py-3 sm:items-center">
@@ -116,20 +118,6 @@ export function SiteFooter() {
           </p>
         </div>
         <p className="mt-4 text-xs leading-relaxed text-muted-foreground">{SITE_DISCLAIMER}</p>
-        {/* N3 (Ruthless Audit v3): the page ends on one compact join block —
-            the footer's only signup form, on the real digest path — with
-            the legal links below it in two columns at 44px rows. */}
-        <DigestCapture variant="join" className="mt-10" />
-        <nav aria-label="Legal" className="vp-foot-legal">
-          <p className="vp-foot-label">Legal</p>
-          <ul className="vp-foot-legal-list">
-            {LEGAL_LINKS.map((link) => (
-              <li key={link.href}>
-                <Link href={link.href} className="vp-foot-link">{link.label}</Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
         <p className="vp-foot-signoff">VibePeep — {BRAND_TAGLINE}</p>
       </div>
     </footer>

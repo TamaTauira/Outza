@@ -1442,28 +1442,6 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
   color: hsl(var(--muted-foreground));
 }
 
-/* N3 (Ruthless Audit v3): the legal links close the footer under the
-   join block, in two columns. Rows keep the B12 .vp-foot-link treatment
-   (6px padding, 28px line-height, 44px min-height) at every width — the
-   desktop .vp-foot-list shrink does not reach this list. */
-.vp-foot-legal { margin-top: 2rem; }
-.vp-foot-legal .vp-foot-label {
-  margin: 0 0 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: hsl(var(--muted-foreground));
-}
-.vp-foot-legal-list {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 1.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 /* The footer signs off on the tagline, under the small print (R-44). */
 .vp-foot-signoff {
   margin: 1.5rem 0 0;
@@ -1478,7 +1456,7 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
   .vp-foot-slot--open { border-top: 0; padding: 0; }
   .vp-foot-static--always .vp-foot-label { margin-bottom: 0.75rem; }
   .vp-foot-grid {
-    grid-template-columns: minmax(22.5rem, 1.35fr) minmax(0, 0.8fr) minmax(13rem, 1.45fr) minmax(0, 0.8fr);
+    grid-template-columns: minmax(22.5rem, 1.35fr) minmax(0, 0.8fr) minmax(13rem, 1.45fr) minmax(0, 0.8fr) minmax(0, 0.9fr);
     gap: 2rem;
     align-items: start;
   }

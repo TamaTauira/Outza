@@ -7,11 +7,8 @@ import { FOOTER_SOCIAL, SITE_SAME_AS, SITE_SOCIAL } from './site-social'
 // 2026-12-03 owner direction that reversed the B13 subset:
 // - the footer shows every public profile — the full SITE_SOCIAL list,
 //   in site order — and the same list backs the Organization sameAs graph;
-// - the Explore/Company footer groups stand open at every width and
+// - the Explore/Company/Legal footer groups stand open at every width and
 //   only Cities keeps its default-closed phone accordion (PR #523);
-//   Legal stood open in the grid until N3 (Ruthless Audit v3) moved it
-//   below the end-of-page join block as a two-column list — still fully
-//   visible, never behind an accordion;
 // - the footer ends on the tagline sign-off, under the disclaimer;
 // - bottom-nav labels can never paint outside their cells (the overflow
 //   exception that let a letter slide under the Ask orb is gone) and the
@@ -61,16 +58,9 @@ test('link groups stand open; only Cities keeps the accordion', () => {
   assert.ok(!/<details[^>]*\bopen\b/.test(footer), 'no footer accordion may start open (Cities stays default-closed)')
   assert.ok(footer.includes('title="Explore" links={EXPLORE_LINKS} />'), 'Explore stands open')
   assert.ok(footer.includes('title="Company" links={COMPANY_LINKS}'), 'Company stands open')
-  // N3: Legal left the grid for the two-column block under the join block.
-  assert.ok(footer.includes('className="vp-foot-legal"'), 'Legal closes the footer as its own open block (N3)')
-  assert.ok(footer.includes('LEGAL_LINKS.map'), 'the legal block renders every legal link (N3)')
-  assert.ok(
-    footer.indexOf('vp-foot-legal') > footer.indexOf('variant="join"'),
-    'the legal block sits below the join block (N3)',
-  )
+  assert.ok(footer.includes('title="Legal" links={LEGAL_LINKS} />'), 'Legal stands open')
   const globals = read('../app/globals.css')
   assert.ok(globals.includes('.vp-foot-static.vp-foot-static--always { display: block; }'), 'open groups display at every width')
-  assert.ok(globals.includes('.vp-foot-legal-list'), 'the legal list is a two-column grid (N3)')
 })
 
 test('the footer ends on the tagline sign-off, after the disclaimer', () => {

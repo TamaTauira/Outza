@@ -26,7 +26,6 @@ import { listPriceLabel } from '@/lib/price'
 import { formatBoardRange } from '@/lib/listing-window'
 import { listPlaceLine } from '@/components/list-clock'
 import { fmtTime, localFeedSaveId } from '@/lib/local-shared'
-import { picksCardTitle, picksMetaLine, picksPhoto } from '@/lib/local-picks'
 import { EventImage } from '@/components/event-image'
 import { LOCAL_TILES, localTileFor, type LocalTile } from '@/lib/local-tiles'
 import type { PlaceholderSlot } from '@/lib/placeholders'
@@ -101,16 +100,9 @@ function clock(time: string | null) {
 
 function ListingPicture({ ev, slot, className, alt, priority }: { ev: LocalItem; slot: PlaceholderSlot; className?: string; alt?: string; priority?: boolean }) {
   const kind = slot === 'hero' || slot === 'featured' || slot === 'square' ? slot : 'card'
-  // The picks card's photo runs through the board card's filter
-  // (audit v3 N2): a missing picture, a stock placeholder or filename
-  // artwork becomes null here, and EventImage renders the section's
-  // category holding image for a null source — the same fallback
-  // machinery the board uses. There is no relevance judgement beyond
-  // those deterministic filters (see lib/local-picks).
-  const photo = picksPhoto(ev.imageUrl)
   return (
     <span className={cn('relative block overflow-hidden bg-[#110e16]', className)}>
-      <EventImage src={photo} category={ev.section} slot={slot} kind={kind} alt={alt || ''} sizes={slot === 'hero' ? '(min-width: 1024px) 520px, 100vw' : '(min-width: 1024px) 280px, 45vw'} crop={!!photo} priority={priority} />
+      <EventImage src={ev.imageUrl} category={ev.section} slot={slot} kind={kind} alt={alt || ''} sizes={slot === 'hero' ? '(min-width: 1024px) 520px, 100vw' : '(min-width: 1024px) 280px, 45vw'} crop={!!ev.imageUrl} priority={priority} />
     </span>
   )
 }
@@ -317,7 +309,6 @@ export function LocalBrowse({
         image="/local/market-hero.jpg"
         density="compact"
         title={<><span className="block">Good things are happening</span><span className="vp-gradient-line block text-brand-gradient">around the corner.</span></>}
-        lede="Listed by locals, not promoters — garage sales, fetes, markets and neighbourhood stuff that never makes the big board."
       >
         <div className="mt-3 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
           <CityPicker value={city} onChange={setCity} onDark label="City" />
@@ -381,9 +372,9 @@ export function LocalBrowse({
                     </span>
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col p-2.5">
-                    <p className="break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">{sectionByKey(ev.section)?.short ?? 'Local'}{ev.venue ? ' · Venue' : ''}</p>
-                    <Link href={ev.href || '/local'} scroll={false} title={picksCardTitle(ev.title)} className="mt-1 line-clamp-2 break-words text-sm font-semibold hover:text-primary">{picksCardTitle(ev.title)}</Link>
-                    <p className="mt-1 break-words text-xs text-muted-foreground">{picksMetaLine(ev)}</p>
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{sectionByKey(ev.section)?.short ?? 'Local'}{ev.venue ? ' · Venue' : ''}</p>
+                    <Link href={ev.href || '/local'} scroll={false} className="mt-1 line-clamp-2 text-sm font-semibold hover:text-primary">{ev.title}</Link>
+                    <p className="mt-1 text-xs text-muted-foreground">{[ev.suburb, dayLabel(ev.date, today), clock(ev.time)].filter(Boolean).join(' · ')}</p>
                   </div>
                 </article>
               ))}
