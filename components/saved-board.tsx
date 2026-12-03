@@ -218,7 +218,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
       ) : resultsView === 'map' ? (
         <div className="mt-4">
           {pins.length < visible.length && <p className="mb-2 text-sm text-muted-foreground">{visible.length - pins.length} of these haven’t got a spot on the map yet.</p>}
-          <MapView filters={QUIET_FILTERS} searchQuery="" city="" bleed eventsOverride={pins} focusId={focusId} onSelect={setFocusId} countNoun="saved events" />
+          <MapView filters={QUIET_FILTERS} searchQuery="" city="" bleed eventsOverride={pins} countsOverride={{ pinned: pins.length, total: visible.length, unpinned: visible.length - pins.length }} focusId={focusId} onSelect={setFocusId} countNoun="saved events" />
         </div>
       ) : (
         <>

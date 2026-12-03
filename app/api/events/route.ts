@@ -26,6 +26,10 @@ export async function GET(request: NextRequest) {
     const body = {
       events: board.events.map((e) => ({ ...e, friendsGoing: friends[e.id] ?? [], going: going.has(e.id), saveCount: savesById.get(e.id) ?? 0, sponsored: boosts.has(e.id) || !!e.promoTier })),
       total: board.total,
+      // The map chip's scope counts (audit v2 H8): pinned / stated
+      // total / unpinned for this exact query, from the feed's full
+      // gathered set — null when the scan did not gather the whole set.
+      mapCounts: board.mapCounts,
       // total is an exact shaped count only when totalExact; in page mode
       // it is a lower bound (see board-feed), so totalPages then only
       // claims the pages known to exist instead of a derived page count.
@@ -40,6 +44,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(body, { headers: me ? PRIVATE_NO_STORE : publicCacheHeaders(PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS) })
   } catch (err: any) {
     console.error('Error fetching events:', err?.message)
-    return NextResponse.json({ events: [], total: 0, page: 1, totalPages: 0 }, { status: 500 })
+    return NextResponse.json({ events: [], total: 0, mapCounts: null, page: 1, totalPages: 0 }, { status: 500 })
   }
 }
