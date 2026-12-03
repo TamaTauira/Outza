@@ -123,8 +123,8 @@ export async function GET(req: Request) {
       listings: mine.map((l) => {
         // Same series-aware schedule the detail page shows: a stored
         // one-off that is one row of a series takes the series' label.
-        const key = `${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`
-        const dates = mine.filter((m) => `${seriesKeyNorm(m.title)}|${seriesKeyNorm(m.address)}` === key).map((m) => m.startDate)
+        const key = localDupKey(l)
+        const dates = mine.filter((m) => localDupKey(m) === key).map((m) => m.startDate)
         return { ...l, schedule: seriesSchedule(l, dates).schedule }
       }),
       community: community.map((ev) => ({ ...ev, date: ev.date.toISOString(), href: eventPath(ev) })),
