@@ -14,6 +14,34 @@ export function storedPhotoIsLowQuality(width?: number | null, height?: number |
   return Math.max(w, h) < TINY_PHOTO_EDGE
 }
 
+/**
+ * Filename-as-artwork (C3): some source images carry the literal file name
+ * baked into the artwork ("Collective_de_M\u00e9xico_Summer_2026"). The name
+ * reaches us in the image URL itself: a path segment built from
+ * underscore-joined words that ends in a 4-digit year. Such an image is
+ * never shown; callers fall back to the category holding image. A year on
+ * its own ("/2026/poster.jpg") or an underscored name with no year is a
+ * normal file and stays.
+ */
+export function imageUrlHasFilenameText(url?: string | null): boolean {
+  if (!url) return false
+  const candidates = [url]
+  try {
+    const inner = new URL(url).searchParams.get('url')
+    if (inner) candidates.push(inner)
+  } catch { /* not a URL: the raw string is still checked below */ }
+  for (const candidate of candidates) {
+    let decoded = candidate
+    try { decoded = decodeURIComponent(candidate) } catch { /* keep raw */ }
+    for (const segment of decoded.split(/[/?&#]+/)) {
+      if (!segment.includes('_')) continue
+      if (!/_(?:19|20)\d{2}(?:\.[a-z0-9]+)?$/i.test(segment) && !/_(?:19|20)\d{2}_/.test(segment)) continue
+      if ((segment.match(/_/g) ?? []).length >= 2) return true
+    }
+  }
+  return false
+}
+
 /** Both source edges are known, so the page does not need to measure the file. */
 export function hasStoredPhotoSize(width?: number | null, height?: number | null): boolean {
   return typeof width === 'number' && width > 0 && typeof height === 'number' && height > 0
