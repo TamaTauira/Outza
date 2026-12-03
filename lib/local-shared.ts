@@ -131,6 +131,59 @@ export function recurrenceLabel(l: RecurringShape): string {
   return 'One-off'
 }
 
+/** The maximal run of exact `step`-day gaps through sorted `dates` that contains `anchor`, or null. */
+function stepRun(dates: readonly string[], anchor: string, step: number): string[] | null {
+  const i = dates.indexOf(anchor)
+  if (i < 0) return null
+  let lo = i
+  while (lo > 0 && diffDays(dates[lo - 1], dates[lo]) === step) lo--
+  let hi = i
+  while (hi < dates.length - 1 && diffDays(dates[hi], dates[hi + 1]) === step) hi++
+  return dates.slice(lo, hi + 1)
+}
+
+/**
+ * The recurrence a reader should see for one listing, given every date its
+ * series runs on. A listing that itself recurs — or spans several days —
+ * keeps its stored shape. A single-day NONE listing can still belong to a
+ * series the import filed as separate one-off rows (its cross-run chain
+ * rule in lib/local-import.ts exists for exactly this shape): when the
+ * series dates form an unbroken cadence through the listing's own date —
+ * exact 7-day steps, exact 14-day steps, or the same nth weekday in
+ * consecutive months — the series' cadence is the truthful label. Three
+ * dates are required before a cadence is claimed (two Saturdays a week
+ * apart can be a two-week run), and a gap breaks the chain, so the
+ * derivation can underclaim a gapped series but never invent one.
+ */
+export function effectiveRecurrence(l: RecurringShape, seriesDates: readonly string[]): Recurrence {
+  if (l.recurrence === 'WEEKLY' || l.recurrence === 'FORTNIGHTLY' || l.recurrence === 'MONTHLY_NTH') return l.recurrence
+  if (l.endDate && l.endDate > l.startDate) return 'NONE'
+  const dates = [...new Set(seriesDates)].sort()
+  if (stepRun(dates, l.startDate, 7)?.length >= 3) return 'WEEKLY'
+  if (stepRun(dates, l.startDate, 14)?.length >= 3) return 'FORTNIGHTLY'
+  const { dow, n } = nthOf(l.startDate)
+  const monthOf = (d: string) => { const t = toUTC(d); return t.getUTCFullYear() * 12 + t.getUTCMonth() }
+  const monthly = dates.filter((d) => { const k = nthOf(d); return k.dow === dow && k.n === n })
+  const months = monthly.map(monthOf)
+  const mi = months.indexOf(monthOf(l.startDate))
+  if (mi >= 0) {
+    let count = 1
+    for (let j = mi; j > 0 && months[j - 1] === months[j] - 1; j--) count++
+    for (let j = mi; j < months.length - 1 && months[j + 1] === months[j] + 1; j++) count++
+    if (count >= 3) return 'MONTHLY_NTH'
+  }
+  return 'NONE'
+}
+
+/** recurrenceLabel over the effective shape (see effectiveRecurrence), anchored at the run's first date. */
+export function recurrenceLabelForSeries(l: RecurringShape, seriesDates: readonly string[]): string {
+  const eff = effectiveRecurrence(l, seriesDates)
+  if (eff === 'NONE' || eff === l.recurrence) return recurrenceLabel(l)
+  const dates = [...new Set(seriesDates)].sort()
+  const run = eff === 'WEEKLY' ? stepRun(dates, l.startDate, 7) : eff === 'FORTNIGHTLY' ? stepRun(dates, l.startDate, 14) : null
+  return recurrenceLabel({ ...l, recurrence: eff, startDate: run?.[0] ?? l.startDate, endDate: null })
+}
+
 /** House clock format, shared with the rest of the site: "6:30am", one unit, no space (R-67). */
 export const fmtTime = (t: string) => formatTime(t)
 /** Canonical detail URL for a Local listing: /local/<slug>-<id> (ids never contain hyphens). */
