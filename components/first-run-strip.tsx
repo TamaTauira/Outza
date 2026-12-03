@@ -15,9 +15,13 @@ export function FirstRunStrip() {
     const rails = document.getElementById('home-rails')
     if (!rails) return
     // Tonight is the first rail section when it renders; on a thin
-    // night the rails block itself is the honest landing.
+    // night the rails block itself is the honest landing. The scroll
+    // lands with the site's standard anchor clearance (112px, the
+    // scroll-mt-28 every other anchor uses) so the heading clears
+    // the fixed header.
     const tonight = rails.querySelector('section[aria-label^="Tonight in"]') ?? rails
-    tonight.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    const y = tonight.getBoundingClientRect().top + window.scrollY - 112
+    window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' })
   }
 
   return (
