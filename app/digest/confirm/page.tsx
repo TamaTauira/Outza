@@ -97,7 +97,7 @@ function ConfirmInner() {
             </p>
             <Button asChild className="mt-6">
               <Link href={`/signup?email=${encodeURIComponent(state.email)}&digest=1&city=${encodeURIComponent(state.city)}`}>
-                Create your free account
+                Join free
               </Link>
             </Button>
           </>

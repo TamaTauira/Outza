@@ -24,7 +24,7 @@ export default async function PromotersPage() {
   const isPromoter = role === 'PROMOTER' || role === 'ADMIN'
   const signedIn = !!session?.user
   const primaryHref = isPromoter || signedIn ? '/promoter' : '/signup?role=promoter'
-  const primaryLabel = isPromoter ? 'Open your dashboard' : signedIn ? 'Switch to a promoter account' : 'Claim your free promoter account'
+  const primaryLabel = isPromoter ? 'Open your dashboard' : signedIn ? 'Switch to a promoter account' : 'Join as a promoter'
   const finalLabel = primaryLabel
   const supply = await supplySnapshot()
   const proLabel = isPromoter ? 'Get Pro in your dashboard' : 'Go Pro'
