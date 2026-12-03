@@ -177,7 +177,7 @@ export function PlanClient({ token }: { token: string }) {
   const blankStop = { ...emptyStop, date: plan.planDate ?? '' }
 
   return (
-    <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
+    <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
       <Link href="/together" className="text-sm text-muted-foreground hover:text-foreground">All plans</Link>
       <h1 className="font-display text-h1 mt-2">{plan.name}</h1>
       <p className="mt-2 text-muted-foreground">{[plan.city, plan.planDate ? formatDate(plan.planDate, 'detail') : null].filter(Boolean).join(' · ') || 'City and date are optional.'} One vote each. Private stops stay on this plan. They are not listed on the board.</p>
