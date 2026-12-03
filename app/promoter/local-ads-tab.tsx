@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, MousePointerClick, Eye, Store } from 'lucide-react'
 import { LOCAL_AD, formatAud } from '@/lib/tiers'
+import { PAYMENTS_LINE } from '@/lib/payments-mode'
 import { kindLabel } from '@/lib/local-ads-shared'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 
@@ -39,7 +40,7 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
             <ol className="mt-3 text-sm space-y-1 list-decimal list-inside text-muted-foreground">
               <li>Find the event your customers are heading to on the <Link href="/" className="text-primary underline">event board</Link>.</li>
               <li>Open it and choose <span className="font-medium text-foreground">Put your venue here · {formatAud(LOCAL_AD.priceCents)}</span>.</li>
-              <li>Pick Dinner, Bar, Parking, Experience or Service, add your details and {cardsLive ? `pay ${formatAud(LOCAL_AD.priceCents)}` : `activate it in test mode. No card is charged, and the invoice is marked test`}.</li>
+              <li>Pick Dinner, Bar, Parking, Experience or Service, add your details and {cardsLive ? `pay ${formatAud(LOCAL_AD.priceCents)}.` : `activate it now. ${PAYMENTS_LINE}`}</li>
             </ol>
           </div>
         </div>
@@ -65,7 +66,7 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
                         <td className="px-3 py-3">{live ? <span className="text-emerald-700 dark:text-emerald-400 font-medium">Live until {fmt(a.endsAt)}</span> : a.status === 'PENDING' ? <span className="text-amber-700 dark:text-amber-400">Awaiting payment</span> : <span className="text-muted-foreground">Ended</span>}</td>
                         <td className="px-3 py-3 text-right tabular-nums">{a.views.toLocaleString('en-AU')}</td>
                         <td className="px-3 py-3 text-right tabular-nums">{a.clicks.toLocaleString('en-AU')}</td>
-                        <td className="px-5 py-3 text-right tabular-nums">{formatAud(a.amountCents)}{a.paymentMode === 'test' && <span className="block text-xs text-muted-foreground">test mode</span>}{live && <button type="button" onClick={() => setCancelAd(a)} className="block ml-auto mt-1 text-xs text-muted-foreground underline">Cancel</button>}</td>
+                        <td className="px-5 py-3 text-right tabular-nums">{formatAud(a.amountCents)}{a.paymentMode === 'test' && <span className="block text-xs text-muted-foreground">no charge</span>}{live && <button type="button" onClick={() => setCancelAd(a)} className="block ml-auto mt-1 text-xs text-muted-foreground underline">Cancel</button>}</td>
                       </tr>
                     )
                   })}

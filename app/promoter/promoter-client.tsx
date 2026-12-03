@@ -183,7 +183,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
     const price = formatAud(PRO_PLAN.priceCents)
     const label = stripeEnabled
       ? (account.pro ? `Extend Promoter Pro for ${price}? This is charged now.` : `Go Pro for ${price}? This is charged now.`)
-      : `${account.pro ? 'Extend' : 'Activate'} Promoter Pro for ${price}? Test mode: no card is charged. The invoice is marked test.`
+      : `${account.pro ? 'Extend' : 'Activate'} Promoter Pro for ${price}? ${PAYMENTS_LINE}`
     const cut = label.indexOf('? ')
     setProConfirm({
       title: cut >= 0 ? label.slice(0, cut + 1) : label,
@@ -266,12 +266,14 @@ function Kpi({ Icon, label, value, window, definition }: { Icon: typeof Eye; lab
 
 function ProCard({ account, onPro, proBusy, cardsLive, className }: { account: Account; onPro: () => void; proBusy: boolean; cardsLive: boolean; className?: string }) {
   const [terms, setTerms] = useState(false)
-  const action = account.pro ? 'Extend 30 days' : cardsLive ? 'Go Pro' : 'Go Pro (test mode, no charge)'
+  const action = account.pro ? 'Extend 30 days' : cardsLive ? 'Go Pro' : 'Go Pro — checkout opens soon'
   const why = !terms
-    ? `Tick the Promoter Terms to turn on ${action}. Nothing is charged until you do.`
+    ? !cardsLive && !account.pro
+      ? `Tick the Promoter Terms to turn on Go Pro. ${PAYMENTS_LINE}`
+      : `Tick the Promoter Terms to turn on ${action}. Nothing is charged until you do.`
     : cardsLive
       ? 'Ticking the terms turns the button on. The charge happens when you confirm.'
-      : 'Test mode is on. Ticking the terms turns the button on. Confirming activates Promoter Pro without charging a card, and the invoice is marked test.'
+      : PAYMENTS_LINE
   return (
     <div className={cn('flex h-full flex-col rounded-xl border border-primary/40 bg-gradient-to-br from-primary/20 via-card to-card p-5 shadow-sm', className)}>
       <div className="flex items-center gap-2"><Sparkles className="w-5 h-5 text-primary" /><p className="font-semibold">{PRO_PLAN.name}</p></div>

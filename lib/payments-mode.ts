@@ -1,7 +1,7 @@
 /**
  * One payments state.
- * Stripe is deferred: no secret key means test mode. One-off campaigns, Promoter Pro
- * and local recommendations activate without a charge and are stored as test invoices.
+ * Stripe is deferred: no secret key means checkout is closed. One-off campaigns, Promoter Pro
+ * and local recommendations activate without a charge and are stored as unpaid invoices.
  * Monthly plans and short boosts need a card, so they stay quote-only until a key exists.
  */
 export type PaymentsMode = 'live' | 'test'
@@ -14,7 +14,7 @@ export function cardPaymentsLive(env: Record<string, string | undefined> = proce
   return paymentsMode(env) === 'live'
 }
 
-/** Unpaid activation. True in test mode, never when a Stripe key is set. */
+/** Unpaid activation. True while checkout is closed, never when a Stripe key is set. */
 export function unpaidTestCheckoutAllowed(env: Record<string, string | undefined> = process.env): boolean {
   return paymentsMode(env) === 'test'
 }
@@ -28,16 +28,17 @@ export const PAYMENTS_LINE = "Checkout isn't open yet — we're finishing our pa
 
 export const PAYMENTS_COPY = {
   testBanner:
-    'Test mode: Boost, Spotlight, Headliner, Promoter Pro and local recommendations activate straight away. No card is charged, and the invoice is marked test. They show in your dashboard. Monthly plans and short boosts need card payments, which are not switched on yet.',
+    PAYMENTS_LINE +
+    ' Boost, Spotlight, Headliner, Promoter Pro and local recommendations still activate straight away. They show in your dashboard. Monthly plans and short boosts need card payments, which are not switched on yet.',
   plansOffTitle: 'Monthly plans need card payments',
   plansOffBody: 'Card payments are not switched on, so a plan can’t be started here. Request a quote. Nothing is charged.',
   boostsOffTitle: 'Short boosts need card payments',
   boostsOffBody: 'Card payments are not switched on. A quote does not charge a card and does not put the boost live.',
-  campaignActivated: 'Campaign is on (test mode — no card charged). The invoice is marked test.',
-  proActivated: 'Promoter Pro is on (test mode — no card charged). The invoice is marked test.',
-  localActivated: 'Your recommendation is on (test mode — no card charged). The invoice is marked test.',
+  campaignActivated: 'Campaign is on — no card was charged.',
+  proActivated: 'Promoter Pro is on — no card was charged.',
+  localActivated: 'Your recommendation is on — no card was charged.',
 } as const
 
 export function campaignConfirmLabel(total: string, live: boolean): string {
-  return live ? `Confirm ${total} and pay` : `Activate ${total} (test mode, no charge)`
+  return live ? `Confirm ${total} and pay` : `Activate ${total} (no charge)`
 }
