@@ -13,6 +13,7 @@ export function ViewToggle<T extends string = 'list' | 'map'>({
   mapLabel = 'Map',
   label = 'List or map',
   compact = false,
+  iconOnly = false,
   options,
   className,
 }: {
@@ -23,6 +24,8 @@ export function ViewToggle<T extends string = 'list' | 'map'>({
   label?: string
   /** Shorter buttons so the control can sit beside a heading on a phone. */
   compact?: boolean
+  /** Icons only, labels carried by aria-label — the browse sticky row's form (audit v3 H2), where Search and Filters share the row. */
+  iconOnly?: boolean
   options?: Choice<T>[]
   className?: string
 }) {
@@ -40,15 +43,20 @@ export function ViewToggle<T extends string = 'list' | 'map'>({
             type="button"
             role="tab"
             aria-selected={on}
+            aria-label={text}
             onClick={() => onChange(key)}
             className={cn(
               'inline-flex min-w-0 items-center justify-center rounded-full font-semibold transition-colors',
-              compact ? 'h-11 gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm' : 'h-11 gap-1.5 px-3 text-sm sm:px-4',
+              iconOnly
+                ? 'h-11 px-2.5'
+                : compact
+                  ? 'h-11 gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm'
+                  : 'h-11 gap-1.5 px-3 text-sm sm:px-4',
               on ? 'bg-primary text-on-primary shadow-sm' : 'text-muted-foreground hover:text-foreground',
             )}
           >
             <Icon className="h-4 w-4 shrink-0" aria-hidden />
-            <span className="truncate">{text}</span>
+            {iconOnly ? null : <span className="truncate">{text}</span>}
           </button>
         )
       })}
