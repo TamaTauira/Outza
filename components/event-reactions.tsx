@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
-import { REACTION_KINDS, REACTION_LABEL, type ReactionKind } from '@/lib/reactions'
+import { REACTION_KINDS, REACTION_LABEL, reactionStripVisible, reactionTotal, type ReactionKind } from '@/lib/reactions'
 import { cn } from '@/lib/utils'
 
 type Counts = Record<ReactionKind, number>
@@ -35,6 +35,8 @@ export function EventReactions({ eventId, signedIn, compact = false }: { eventId
   }, [eventId])
 
   if (!ready || !enabled) return null
+  // Cold start: no strip at all until the event earns it — never five zeroes.
+  if (!reactionStripVisible(reactionTotal(counts))) return null
 
   const login = `/login?next=${encodeURIComponent(pathname || `/events/${eventId}`)}`
 
@@ -88,7 +90,7 @@ export function EventReactions({ eventId, signedIn, compact = false }: { eventId
             >
               <span aria-hidden>{meta.emoji}</span>
               {meta.label}
-              {counts[kind] > 0 && <span className="tabular-nums">{counts[kind]}</span>}
+              {counts[kind] > 0 && <span className="tabular-nums">· {counts[kind]}</span>}
             </button>
           )
         })}
