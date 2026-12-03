@@ -358,7 +358,7 @@
   letter-spacing: 0;
 }
 
-/* Promoter phone bar: one 12px label, and the longest word stays inside the cell. */
+/* Promoter phone bar: 12px cell text (labels take the shared .vp-tab-label sizing above); the longest word stays inside the cell. */
 .vp-promoter-tabbar a,
 .vp-promoter-tabbar button {
   min-width: 0;

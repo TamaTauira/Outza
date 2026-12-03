@@ -217,7 +217,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
       <div>
         {loading ? <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div> : (
           <>
-            {tab === 'overview' && <Overview stats={stats} account={account} events={dashboardEvents} onPromote={startPromote} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} goEvents={() => selectTab('events')} goInsights={() => selectTab('insights')} onAccount={(a) => setAccount({ ...account, ...a })} onEnded={load} />}
+            {tab === 'overview' && <Overview stats={stats} account={account} events={dashboardEvents} onPromote={startPromote} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} goEvents={() => selectTab('events')} goCreate={goCreate} goInsights={() => selectTab('insights')} onAccount={(a) => setAccount({ ...account, ...a })} onEnded={load} />}
             {tab === 'insights' && <InsightsPanel />}
             {tab === 'boosts' && (
               <section className={card}>
@@ -445,9 +445,9 @@ function ListingHealth({ events, onPromote, goEvents }: { events: MyEvent[]; onP
   )
 }
 
-function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive, goEvents, goInsights, onAccount, onEnded }: {
+function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive, goEvents, goCreate, goInsights, onAccount, onEnded }: {
   stats: { live: number; views: number; clicks: number; fans: number; spend: number }; account: Account; events: MyEvent[]
-  onPromote: (id?: string) => void; onPro: () => void; proBusy: boolean; cardsLive: boolean; goEvents: () => void; goInsights: () => void; onAccount: (a: Partial<Account>) => void; onEnded: () => void
+  onPromote: (id?: string) => void; onPro: () => void; proBusy: boolean; cardsLive: boolean; goEvents: () => void; goCreate: () => void; goInsights: () => void; onAccount: (a: Partial<Account>) => void; onEnded: () => void
 }) {
   const referrals = events.filter((e) => unlockedFor(e, account.pro)).flatMap((e) => e.referrals ?? [])
   const anyUnlocked = events.some((e) => unlockedFor(e, account.pro))
@@ -468,7 +468,7 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
     <div className="vp-stack">
       {!events.length && (
         <section className={card}>
-          <button type="button" onClick={goEvents} className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground hover:opacity-90 sm:w-auto">
+          <button type="button" onClick={goCreate} className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground hover:opacity-90 sm:w-auto">
             <CalendarPlus className="h-4 w-4" aria-hidden />
             Add your first event
           </button>
