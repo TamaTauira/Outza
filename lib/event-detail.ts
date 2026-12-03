@@ -10,7 +10,8 @@ import { getSessionUser } from '@/lib/session'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
 import { idFromEventParam, isPastEvent } from '@/lib/seo'
-import { activityTitle, priceSummary, scheduleCue, similarity, normalizeTitle, normalizeVenue, statusInfo, sourceLabel, publicRecurrenceLabel } from '@/lib/quality'
+import { priceSummary, scheduleCue, statusInfo, sourceLabel, publicRecurrenceLabel } from '@/lib/quality'
+import { relatedWindow, selectRelated, subTagVariants } from '@/lib/related-events'
 import { queueNearStartRecheck } from '@/lib/verification-pass'
 import { recordReferral, type ReferralSource } from '@/lib/referrals'
 import { recordSignal } from '@/lib/event-signals'
@@ -92,21 +93,43 @@ async function queryEventCore(id: string) {
   // price the board card shows.
   const dayStart = new Date(`${sessionKey}T00:00:00.000Z`)
   const dayEnd = new Date(dayStart.getTime() + 86_400_000)
-  const [relatedRows, tiers, duplicateTarget, fieldSources, showingSiblings] = await Promise.all([
-    prisma.event.findMany({
-      where: {
-        id: { not: event.id },
-        city: event.city,
-        date: { gte: sydneyToday() },
-        duplicateOfId: null,
-        AND: [...PUBLIC_EVENT_AND],
-        OR: [{ category: event.category }, { venueName: event.venueName }],
-        ...(event.seriesKey ? { NOT: { seriesKey: event.seriesKey } } : {}),
-      },
-      take: 24,
-      orderBy: { date: 'asc' },
-      select: RELATED_SELECT,
-    }),
+  // Related-rail candidate pool: a deliberately wide net around the viewed
+  // event's own date (never before today), ranked afterwards by
+  // selectRelated (lib/related-events) — shared category / venue / suburb /
+  // sub-tags / date proximity, services excluded, short rail over junk.
+  // The old query took the 24 soonest same-category rows and showed the
+  // first six unranked, so every event in a category rendered the same
+  // rail, permanently led by evergreen services (audit v2, C7).
+  const { start: relatedWindowStart, end: relatedWindowEnd } = relatedWindow(event.date, sydneyToday())
+  // One pool per signal, each with its own take, merged by id: a single
+  // date-ordered pool would fill with the soonest broad-category rows and
+  // the suburb / venue / sub-tag candidates near the viewed event's own
+  // date — the ones most likely to be genuinely related — would never
+  // reach the scorer.
+  const relatedBase = {
+    id: { not: event.id },
+    city: event.city,
+    date: { gte: relatedWindowStart, lte: relatedWindowEnd },
+    duplicateOfId: null,
+    AND: [...PUBLIC_EVENT_AND],
+    ...(event.seriesKey ? { NOT: { seriesKey: event.seriesKey } } : {}),
+  }
+  // Pool matching is case-insensitive (mode: 'insensitive') — stored
+  // category / venue / suburb strings vary in casing across sources,
+  // and an exact-case pool would silently drop candidates the
+  // (case-insensitive) scorer would have ranked.
+  const relatedPools = await Promise.all([
+    prisma.event.findMany({ where: { ...relatedBase, category: { equals: event.category, mode: 'insensitive' } }, take: 80, orderBy: { date: 'asc' }, select: RELATED_SELECT }),
+    prisma.event.findMany({ where: { ...relatedBase, venueName: { equals: event.venueName, mode: 'insensitive' } }, take: 24, orderBy: { date: 'asc' }, select: RELATED_SELECT }),
+    ...(event.suburb
+      ? [prisma.event.findMany({ where: { ...relatedBase, suburb: { equals: event.suburb, mode: 'insensitive' } }, take: 40, orderBy: { date: 'asc' }, select: RELATED_SELECT })]
+      : []),
+    ...(event.subTags && event.subTags.length
+      ? [prisma.event.findMany({ where: { ...relatedBase, subTags: { hasSome: subTagVariants(event.subTags) } }, take: 40, orderBy: { date: 'asc' }, select: RELATED_SELECT })]
+      : []),
+  ])
+  const relatedRows = [...new Map(relatedPools.flat().map((row) => [row.id, row])).values()]
+  const [tiers, duplicateTarget, fieldSources, showingSiblings] = await Promise.all([
     activeTierMap([event.id]),
     event.duplicateOfId
       ? prisma.event.findUnique({ where: { id: event.duplicateOfId }, select: { id: true, title: true } })
@@ -129,16 +152,11 @@ async function queryEventCore(id: string) {
     Object.assign(redacted, priceFields)
   }
 
-  const ownActivity = activityTitle(event.title)
-  const related = relatedRows.filter((r) => !hiddenFromPublic(r) && !isPastEvent(r)).filter((r) => {
-    const ts = similarity(normalizeTitle(event.title), normalizeTitle(r.title))
-    const vs = similarity(normalizeVenue(event.venueName), normalizeVenue(r.venueName))
-    if (ts >= 0.8 && vs >= 0.34) return false
-    if (vs >= 0.8 && ts >= 0.55) return false
-    const other = activityTitle(r.title)
-    if (ownActivity && other && ownActivity === other && vs >= 0.34) return false
-    return true
-  }).slice(0, 6).map((row) => presentListing(redactCommunityPublic(row)))
+  const related = selectRelated(
+    event,
+    relatedRows.filter((r) => !hiddenFromPublic(r) && !isPastEvent(r)),
+    6,
+  ).map((row) => presentListing(redactCommunityPublic(row)))
 
   const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, ...rest } = redacted
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
@@ -184,7 +202,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v13'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v14'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 
