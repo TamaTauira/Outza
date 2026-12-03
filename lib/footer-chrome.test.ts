@@ -12,7 +12,10 @@ import { FOOTER_SOCIAL, SITE_SAME_AS, SITE_SOCIAL } from './site-social'
 // - the footer ends on the tagline sign-off, under the disclaimer;
 // - bottom-nav labels can never paint outside their cells (the overflow
 //   exception that let a letter slide under the Ask orb is gone) and the
-//   stepped tracking that makes the long labels fit is in place;
+//   labels fit by geometry: the R-12 stepped tracking was replaced by
+//   C1 (Ruthless Audit v3, owner-approved 2026-12-04) — 11px labels at
+//   letter-spacing 0, a fixed 64px Itinerary column and a fixed 54px
+//   Ask column holding the 52px orb (see lib/bottom-nav-geometry.test.ts);
 // - the mascot's reaction glyphs are CSS content, not DOM text, so they
 //   stay out of the page's text layer.
 
@@ -68,7 +71,7 @@ test('the footer ends on the tagline sign-off, after the disclaimer', () => {
   assert.ok(footer.includes('VibePeep — {BRAND_TAGLINE}'), 'the sign-off carries the brand tagline')
 })
 
-test('nav labels cannot paint outside their cells, and the fit tracking is stepped', () => {
+test('nav labels cannot paint outside their cells, and the C1 geometry holds the fit', () => {
   const css = read('../components/bottom-nav.css')
   const lines = css.split('\n')
   lines.forEach((line, i) => {
@@ -82,17 +85,15 @@ test('nav labels cannot paint outside their cells, and the fit tracking is stepp
   assert.ok(base, 'base .vp-tab-label rule exists')
   assert.ok(base[1].includes('overflow: hidden'), 'base label rule hides overflow')
   assert.ok(base[1].includes('text-overflow: ellipsis'), 'base label rule ellipsises')
-  // Each tracking value is pinned to its own container block, in cascade
-  // order — swapping two steps (which would re-break the narrow widths)
-  // must fail here, not just deleting one.
+  // C1 supersedes the R-12 stepped tracking: labels are 11px at
+  // letter-spacing 0 in the base rule, and no container tracking steps
+  // may come back — the fit is held by the column geometry instead.
+  assert.ok(base[1].includes('font-size: 11px'), 'base label rule sets 11px labels (C1)')
+  assert.ok(base[1].includes('letter-spacing: 0'), 'base label rule sets letter-spacing 0 (C1)')
   const steps = [...css.matchAll(/@container \(max-width: ([\d.]+)rem\) \{\s*\.vp-tab-label \{\s*letter-spacing: (-[\d.]+em)/g)].map(
     (m) => [m[1], m[2]],
   )
-  assert.deepEqual(steps, [
-    ['26', '-0.07em'],
-    ['22.5', '-0.1em'],
-    ['21', '-0.13em'],
-  ])
+  assert.deepEqual(steps, [])
 })
 
 test('mascot reaction glyphs are CSS content, not DOM text', () => {
