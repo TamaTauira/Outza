@@ -6,7 +6,7 @@ import { CITIES, cityDef } from '@/lib/cities'
 import { sortAreasAZ } from '@/lib/categories'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
-import { addDaysStr, occurrences, recurrenceLabel, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
+import { addDaysStr, occurrences, recurrenceLabel, seriesSchedule, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
 import { filterCommunityListings, HELD_BACK_TITLE_NOT, redactCommunityPublic, sectionByKey } from '@/lib/community-shared'
 import { eventPath, isTonightSlot } from '@/lib/seo'
 import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, refineStoredSection, sectionCounts, sectionForLocal, type FeedItem } from '@/lib/local-feed'
@@ -120,7 +120,13 @@ export async function GET(req: Request) {
       select: { id: true, title: true, suburb: true, city: true, communityKey: true, approvalState: true, status: true, date: true },
     }).catch(() => []) : []
     return NextResponse.json({
-      listings: mine.map((l) => ({ ...l, schedule: recurrenceLabel(l) })),
+      listings: mine.map((l) => {
+        // Same series-aware schedule the detail page shows: a stored
+        // one-off that is one row of a series takes the series' label.
+        const key = `${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`
+        const dates = mine.filter((m) => `${seriesKeyNorm(m.title)}|${seriesKeyNorm(m.address)}` === key).map((m) => m.startDate)
+        return { ...l, schedule: seriesSchedule(l, dates).schedule }
+      }),
       community: community.map((ev) => ({ ...ev, date: ev.date.toISOString(), href: eventPath(ev) })),
     })
   }
