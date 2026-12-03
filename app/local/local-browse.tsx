@@ -302,14 +302,13 @@ export function LocalBrowse({
         image="/local/market-hero.jpg"
         density="compact"
         title={<><span className="block">Good things are happening</span><span className="vp-gradient-line block text-brand-gradient">around the corner.</span></>}
-        lede="The neighbourhood noticeboard — garage sales, markets, school fetes and pop-ups: the local stuff the big boards miss. Some favourites show up on the main board too."
       >
-        <div className="mt-5 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
+        <div className="mt-3 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
           <CityPicker value={city} onChange={setCity} onDark label="City" />
           <SearchBar value={query} onChange={setQuery} onSubmit={() => applyQuery(query)} placeholder="Markets, sales" label={`Search names, places, dates and free events in ${city}`} />
         </div>
         <div className="relative mt-4 flex flex-wrap gap-2">
-          <button type="button" onClick={onList} className="inline-flex h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Add yours</button>
+          <button type="button" onClick={onList} className="inline-flex h-11 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white">Add yours</button>
           <button type="button" onClick={onMine} className="inline-flex h-11 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white">Your listings</button>
           <button type="button" onClick={onHow} className="inline-flex h-11 items-center rounded-full bg-white/10 px-4 text-sm font-semibold text-white">How it works</button>
         </div>
