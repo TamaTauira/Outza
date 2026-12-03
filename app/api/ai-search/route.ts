@@ -246,6 +246,27 @@ export async function POST(req: NextRequest) {
       return focusMusic(held)
     }
     let rows = await load(filters.keywords)
+    // Genre retrieval: the parser files a named genre under subTag
+    // ('Jazz', 'Hip Hop'), but the keyword passes only ever scan text
+    // and tag forms of the person's words, so a listing filed under
+    // the genre whose own text never repeats the word — a quintet
+    // billed by name — is invisible to them. Fetch the filed rows
+    // directly, hold them to still carrying the tag after presentation
+    // refines it (the same tags the ranker reads), and merge them into
+    // the strict set; the ranker's genre tier puts them first.
+    const genreTag = filters.subTag
+    if (genreTag) {
+      const taggedWhere: Prisma.EventWhereInput = { AND: [base, { subTags: { has: genreTag } }] }
+      const tagged = focusMusic(
+        (await run(taggedWhere))
+          .map((e) => presentListing(e))
+          .filter((row) => (row.subTags ?? []).some((tag) => tag.toLowerCase() === genreTag.toLowerCase())),
+      )
+      if (tagged.length) {
+        const seen = new Set(rows.map((row) => row.id))
+        rows = [...tagged.filter((row) => !seen.has(row.id)), ...rows]
+      }
+    }
     let relaxed = false
     // Broadened pass: OR-tiered retrieval. When the strict AND of every
     // word finds almost nothing, fetch rows matching ANY of the person's
@@ -281,6 +302,7 @@ export async function POST(req: NextRequest) {
     // is itself the signal that opens this gate: a sentence built around
     // a catalogue topic (markets, yoga, comedy) is not gibberish, even
     // when it carries no other filter.
+    let keywordFreePool: typeof rows = []
     if (!rows.length && (keywordFreeFallbackAllowed(filters) || filters.keywords.some((word) => isTopicWord(word)))) {
       // The same coverage gate as the broadened pass: without it, this
       // pool would resurrect the very rows the gate just rejected —
@@ -289,10 +311,29 @@ export async function POST(req: NextRequest) {
       // signal. Keyword-free and single-word asks are unaffected.
       const pool = (await run(base)).map((e) => presentListing(e))
       rows = focusMusic(filters.keywords.length >= 2 ? pool.filter((row) => broadenedRowQualifies(row, filters.keywords, filters.lgbtiq)) : pool)
+      keywordFreePool = rows
       relaxed = rows.length > 0
     }
 
-    const matched = rankAskRows(rows, { ...filters, city: searchCity }, Math.max(rows.length, 1))
+    let matched = rankAskRows(rows, { ...filters, city: searchCity }, Math.max(rows.length, 1))
+    // Graceful fallback: the keyword-free pool is in hand, but every
+    // row in it matched none of the person's words, so the ranker
+    // tiered them all out and the ask would report an empty night that
+    // has events — a junk keyword ("asdf on Friday night") or a genre
+    // with nothing on that night ("classical on Friday night"). The
+    // words failed, not the night: answer with the pool ranked by the
+    // base relevance (category, popularity, start time) under the
+    // near-miss flag, which is what the keyword-free pass exists for.
+    // Signal-less gibberish never reaches here (the noSignal guard
+    // returned earlier), and the broadened coverage gate above has
+    // already kept rescued noise out of this pool.
+    if (!matched.length && keywordFreePool.length) {
+      const baseRanked = rankAskRows(keywordFreePool, { ...filters, keywords: [], city: searchCity }, Math.max(keywordFreePool.length, 1))
+      if (baseRanked.length) {
+        matched = baseRanked
+        relaxed = true
+      }
+    }
     // If every pass came back empty-handed, nothing was broadened into:
     // the response must not claim a near-miss over an empty list. The
     // same honesty applies when the broadened pass contributed rows but
