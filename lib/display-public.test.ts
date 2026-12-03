@@ -21,3 +21,20 @@ test('raw feed categories land on a parent', () => {
   assert.equal(parentCategory('Stand-up comedy night'), 'Arts & Culture')
   assert.equal(parentCategory('Misc'), 'Community')
 })
+
+test('display titles strip leading source artefacts (C3)', () => {
+  assert.equal(displayTitle('//BJWC Art Gallery - Collective le Mexico'), 'BJWC Art Gallery - Collective le Mexico')
+  assert.equal(displayTitle('|| LIVE AT THE METRO'), 'Live At The Metro')
+  assert.equal(displayTitle('| - Jazz Night at the Basement'), 'Jazz Night at the Basement')
+  assert.equal(displayTitle('//GRAN FIESTA DE M\u00c9XICO'), 'Gran Fiesta De M\u00e9xico')
+  assert.equal(displayTitle('///'), '')
+  assert.equal(displayTitle('//'), '')
+})
+
+test('display titles keep legitimate leading punctuation, accents and internal punctuation (C3)', () => {
+  assert.equal(displayTitle('\u00a1Fiesta! Noche de M\u00fasica'), '\u00a1Fiesta! Noche de M\u00fasica')
+  assert.equal(displayTitle('"A Starry Night" \u2014 The Exhibition'), '"A Starry Night" \u2014 The Exhibition')
+  assert.equal(displayTitle('Rock \u2019n\u2019 Roll: Live!'), 'Rock \u2019n\u2019 Roll: Live!')
+  assert.equal(displayTitle('Caf\u00e9 del Mar \u2014 Sunset Sessions'), 'Caf\u00e9 del Mar \u2014 Sunset Sessions')
+  assert.equal(displayTitle('(Free) Community Yoga'), '(Free) Community Yoga')
+})
