@@ -1,8 +1,9 @@
 'use client'
 
-import { forwardRef, useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronUp } from 'lucide-react'
-import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, sortAreasAZ, withCategories, type CategoryDef } from '@/lib/categories'
+import { forwardRef, useEffect, useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { Calendar, Check, ChevronDown, ChevronUp } from 'lucide-react'
+import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, sortAreasAZ, type CategoryDef } from '@/lib/categories'
+import { auToIso, isoToAu, maskAuDateInput } from '@/lib/au-date'
 import type { TimeWindow } from '@/lib/board'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
@@ -41,11 +42,11 @@ export const MenuChip = forwardRef<HTMLButtonElement, MenuChipProps>(function Me
       aria-pressed={active}
       className={cn(
         'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full transition-colors',
-        sm ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm',
+        tone === 'panel' ? (sm ? 'h-10 px-2.5 text-xs' : 'h-10 px-3 text-sm') : sm ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm',
         active
-          ? 'bg-foreground font-semibold text-background'
+          ? 'bg-primary font-semibold text-on-primary'
           : tone === 'panel'
-            ? 'font-medium text-foreground hover:bg-foreground/5'
+            ? 'border border-input bg-background font-medium text-foreground hover:bg-muted'
             : 'bg-muted font-medium text-foreground hover:bg-muted/80',
         className,
       )}
@@ -65,6 +66,103 @@ const DATE_PRESETS: { key: string; label: string }[] = [
   { key: 'week', label: 'This Week' },
   { key: 'month', label: 'This Month' },
 ]
+
+/**
+ * The From–To date range as typed dd/mm/yyyy text fields (H4): the
+ * native date inputs rendered as a keyboard on phones, so the range is
+ * typed instead — masked as digits are entered, committed as ISO as
+ * soon as a complete real date stands, and guarded as a pair: a commit
+ * that would invert the range is refused, and on blur any text that is
+ * not the committed date raises the one helper line under the pair.
+ */
+export function DateRangeFields({
+  dateFrom,
+  dateTo,
+  onCommit,
+}: {
+  dateFrom: string
+  dateTo: string
+  onCommit: (field: 'dateFrom' | 'dateTo', iso: string) => void
+}) {
+  const [textFrom, setTextFrom] = useState(() => isoToAu(dateFrom))
+  const [textTo, setTextTo] = useState(() => isoToAu(dateTo))
+  const [focused, setFocused] = useState<'dateFrom' | 'dateTo' | null>(null)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (focused !== 'dateFrom') setTextFrom(isoToAu(dateFrom))
+  }, [dateFrom, focused])
+  useEffect(() => {
+    if (focused !== 'dateTo') setTextTo(isoToAu(dateTo))
+  }, [dateTo, focused])
+  const textFor = (field: 'dateFrom' | 'dateTo') => (field === 'dateFrom' ? textFrom : textTo)
+  const setTextFor = (field: 'dateFrom' | 'dateTo', value: string) =>
+    field === 'dateFrom' ? setTextFrom(value) : setTextTo(value)
+  const attemptCommit = (field: 'dateFrom' | 'dateTo', iso: string) => {
+    const otherIso = field === 'dateFrom' ? dateTo : dateFrom
+    if (otherIso && ((field === 'dateFrom' && iso > otherIso) || (field === 'dateTo' && iso < otherIso))) {
+      setError(true)
+      return
+    }
+    onCommit(field, iso)
+    const otherText = textFor(field === 'dateFrom' ? 'dateTo' : 'dateFrom')
+    if (otherText === '' || auToIso(otherText) === otherIso) setError(false)
+  }
+  const handleChange = (field: 'dateFrom' | 'dateTo', raw: string) => {
+    const masked = maskAuDateInput(raw)
+    setTextFor(field, masked)
+    if (masked === '') onCommit(field, '')
+    else {
+      const iso = auToIso(masked)
+      if (iso) attemptCommit(field, iso)
+    }
+  }
+  const handleBlur = () => {
+    setFocused(null)
+    const fieldError = (text: string, committed: string) => {
+      if (text === '') return false
+      const iso = auToIso(text)
+      return iso === null || iso !== committed
+    }
+    let nextError = fieldError(textFrom, dateFrom) || fieldError(textTo, dateTo)
+    if (!nextError && dateFrom && dateTo && dateFrom > dateTo) nextError = true
+    setError(nextError)
+  }
+  return (
+    <>
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
+        {(
+          [
+            ['dateFrom', 'From', 'From date'],
+            ['dateTo', 'To', 'To date'],
+          ] as const
+        ).map(([field, label, ariaLabel]) => (
+          <label key={field} className="block min-w-0">
+            <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
+            <span className="relative block">
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="dd/mm/yyyy"
+                aria-label={ariaLabel}
+                value={textFor(field)}
+                onFocus={() => setFocused(field)}
+                onBlur={handleBlur}
+                onChange={(e) => handleChange(field, e.target.value)}
+                className={cn(
+                  'vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 pr-8 text-xs text-foreground sm:px-2.5',
+                  error && 'border-destructive',
+                )}
+              />
+              <Calendar className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            </span>
+          </label>
+        ))}
+      </div>
+      {error ? <p className="mt-2 text-xs text-destructive">Dates need dd/mm/yyyy — e.g. 05/12/2026.</p> : null}
+    </>
+  )
+}
 
 /**
  * The When group: the time-of-day choices (the same value the board
@@ -134,24 +232,11 @@ export function WhenMenu({
           <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Date range</p>
         </>
       ) : null}
-      <div className="mt-3 grid grid-cols-2 gap-2.5">
-        {(
-          [
-            ['dateFrom', 'From'],
-            ['dateTo', 'To'],
-          ] as const
-        ).map(([field, label]) => (
-          <label key={field} className="block min-w-0">
-            <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
-            <input
-              type="date"
-              value={filters[field]}
-              onChange={(e) => onChange({ ...filters, [field]: e.target.value, datePreset: '' })}
-              className="vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 text-xs text-foreground sm:px-2.5"
-            />
-          </label>
-        ))}
-      </div>
+      <DateRangeFields
+        dateFrom={filters.dateFrom}
+        dateTo={filters.dateTo}
+        onCommit={(field, iso) => onChange({ ...filters, [field]: iso, datePreset: '' })}
+      />
     </div>
   )
 }
@@ -196,25 +281,9 @@ export function CategoryMenu({
   const wells = picked
     .map((name) => CATEGORIES.find((c) => c.name === name))
     .filter((c): c is CategoryDef => !!c && c.subTags.length > 0)
+  if (!wells.length) return null
   return (
-    <div>
-      <MenuGroupLabel>Category</MenuGroupLabel>
-      <div className="flex flex-wrap gap-1.5">
-        {CATEGORIES.map((cat) => {
-          const active = picked.includes(cat.name)
-          return (
-            <MenuChip
-              key={cat.name}
-              tone="panel"
-              active={active}
-              onClick={() => onChange(withCategories(filters, active ? picked.filter((n) => n !== cat.name) : [...picked, cat.name]))}
-            >
-              {cat.name}
-              {active && cat.subTags.length > 0 ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : null}
-            </MenuChip>
-          )
-        })}
-      </div>
+    <div className="mt-5">
       {wells.map((cat) => (
         <div key={cat.name} className="mt-2 rounded-xl bg-card p-3">
           <MenuGroupLabel>{cat.name} styles</MenuGroupLabel>
@@ -311,7 +380,10 @@ export function AreaMenu({
           }}
           aria-expanded={isOpen}
           aria-controls={isOpen ? panelId : undefined}
-          className="mt-2 flex min-h-11 w-full items-center gap-1.5 py-1.5 text-left text-sm font-semibold text-foreground"
+          className={cn(
+            'mt-2 flex min-h-11 w-full items-center gap-1.5 py-1.5 text-left text-sm font-semibold text-foreground',
+            tone === 'panel' && 'rounded-[10px] border border-input bg-background px-3',
+          )}
         >
           <span className="min-w-0 flex-1 truncate">{section.label}</span>
           {wholePicked ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
@@ -420,38 +492,15 @@ export function LocalFilterMenuPanel({
         </div>
         <div className="mt-3.5 border-t border-border" />
         <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Date range</p>
-        <div className="mt-3 grid grid-cols-2 gap-2.5">
-          {(
-            [
-              ['dateFrom', 'From'],
-              ['dateTo', 'To'],
-            ] as const
-          ).map(([field, label]) => (
-            <label key={field} className="block min-w-0">
-              <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
-              <input
-                type="date"
-                value={field === 'dateFrom' ? dateFrom : dateTo}
-                onChange={(e) => onRange(field === 'dateFrom' ? e.target.value : dateFrom, field === 'dateTo' ? e.target.value : dateTo)}
-                className="vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 text-xs text-foreground sm:px-2.5"
-              />
-            </label>
-          ))}
-        </div>
+        <DateRangeFields
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          onCommit={(field, iso) => (field === 'dateFrom' ? onRange(iso, dateTo) : onRange(dateFrom, iso))}
+        />
       </div>
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-3">
         <ToggleRow label="Free only" checked={isFree} onCheckedChange={(v) => onToggle('isFree', v)} />
         <ToggleRow label="LGBTIQ+ events" checked={isLGBTI} onCheckedChange={(v) => onToggle('isLGBTI', v)} />
-      </div>
-      <div className="mt-5">
-        <MenuGroupLabel>Type</MenuGroupLabel>
-        <div className="flex flex-wrap gap-1.5">
-          {types.map((t) => (
-            <MenuChip key={t.key} tone="panel" active={pickedTypes.includes(t.key)} onClick={() => onToggleType(t.key)}>
-              {t.label}
-            </MenuChip>
-          ))}
-        </div>
       </div>
       {suburbs.length > 0 || suburb ? (
         <div className="mt-5">
@@ -505,9 +554,7 @@ export function FilterMenuPanel({
         <ToggleRow label="Free only" checked={filters.isFree} onCheckedChange={(v) => update({ isFree: v })} />
         <ToggleRow label="LGBTIQ+ events" checked={filters.isLGBTI} onCheckedChange={(v) => update({ isLGBTI: v })} />
       </div>
-      <div className="mt-5">
-        <CategoryMenu filters={filters} onChange={onChange} />
-      </div>
+      <CategoryMenu filters={filters} onChange={onChange} />
       <div className="mt-5">
         <AreaMenu city={city} value={filters.suburb} onPick={(v) => update({ suburb: v })} tone="panel" />
       </div>
