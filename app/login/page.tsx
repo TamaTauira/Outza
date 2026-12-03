@@ -26,6 +26,9 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
   const requested = requestedNext(params.get('next'), params.get('callbackUrl'))
   const [showPartner, setShowPartner] = useState(partnerEntry)
   const next = safeNextPath(requested, showPartner ? '/partners' : promoterEntry ? '/promoter' : '/')
+  // Door-switching keeps the context too (audit v2 C2): switching from
+  // sign-in to promoter sign-up carries an explicit safe `next` along.
+  const explicitNext = safeNextPath(requested, '')
   const [email, setEmail] = useState(() => params.get('email') ?? '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -98,7 +101,7 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
           <p className="mt-2 text-xs text-muted-foreground">Plus boosts and {PRO_PLAN.name} ({PRO_PLAN.discountPct}% off everything).</p>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <Link href="/promoters" className="text-primary font-medium hover:underline">See packages & pricing</Link>
-            <Link href="/signup?role=promoter" className="text-primary font-medium hover:underline">Create a promoter account</Link>
+            <Link href={explicitNext ? `/signup?role=promoter&next=${encodeURIComponent(explicitNext)}` : '/signup?role=promoter'} className="text-primary font-medium hover:underline">Create a promoter account</Link>
           </div>
         </div>
       ) : (

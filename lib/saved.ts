@@ -145,7 +145,7 @@ function joinAskAsked(): boolean {
  * opens, so a dismissed or ignored ask never repeats on later saves. */
 function askJoin() {
   try { localStorage.setItem(JOIN_ASK_KEY, 'asked') } catch {}
-  window.dispatchEvent(new CustomEvent(JOIN_EVENT, { detail: { next: window.location.pathname } }))
+  window.dispatchEvent(new CustomEvent(JOIN_EVENT, { detail: { next: window.location.pathname + window.location.search } }))
 }
 
 function readPending(userId: string): PendingSave[] {

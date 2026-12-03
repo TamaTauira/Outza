@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { GoogleButton } from '@/components/google-button'
-import { safeNextPath } from '@/lib/safe-next'
+import { postJoinPath, safeNextPath } from '@/lib/safe-next'
 import { PasswordField } from '@/components/password-field'
 import { PASSWORD_RULES } from '@/lib/passwords'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
@@ -42,6 +42,13 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
     const next = safeNextPath(params.get('next'), '')
     return next ? `/login?next=${encodeURIComponent(next)}` : '/login'
   })()
+  // Audit v2 C2: a completed join lands back in the context that triggered
+  // it — the page/save behind the join wall, carried in `next` — or home.
+  // Never /account: that is a settings page, not a first reward. The same
+  // destination serves the credentials submit and both Google buttons, so
+  // no door drops the context.
+  const destination = postJoinPath(params.get('next'), role)
+  const explicitNext = safeNextPath(params.get('next'), '')
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -65,12 +72,15 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
         setNotice('')
         setError('Account created. Sign in with the email and password you just chose.')
         const q = new URLSearchParams({ created: '1', email: email.trim().toLowerCase() })
-        const next = safeNextPath(params.get('next'), '')
-        if (next) q.set('next', next)
+        // The handoff to the login door goes through postJoinPath too:
+        // only a `next` that survives it as real context is forwarded, so
+        // the created=1 retry cannot land the new member on /account.
+        const requested = safeNextPath(params.get('next'), '')
+        if (requested && destination === requested) q.set('next', destination)
         router.push(`/login?${q.toString()}`)
         return
       }
-      router.replace(safeNextPath(params.get('next'), role === 'PROMOTER' ? '/promoter' : '/account'))
+      router.replace(destination)
     } catch (err) {
       console.error(err)
       setError('Oops, that one didn’t land. Give it another go.')
@@ -84,9 +94,9 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
       {role === 'PROMOTER' && <PromoterTermsCheck id="signup-promoter-terms" checked={agreePromoterTerms} onChange={setAgreePromoterTerms} />}
       {role === 'PROMOTER' ? (
         agreePromoterTerms
-          ? <GoogleButton redirectTo={safeNextPath(params.get('next'), '/promoter')} intent="PROMOTER" label="Sign up with Google" />
+          ? <GoogleButton redirectTo={destination} intent="PROMOTER" label="Sign up with Google" />
           : <p className="text-xs text-muted-foreground">Tick the Promoter Terms above before signing up with Google.</p>
-      ) : <GoogleButton redirectTo="/account" label="Sign up with Google" digestOptIn={digestOptIn} />}
+      ) : <GoogleButton redirectTo={destination} label="Sign up with Google" digestOptIn={digestOptIn} />}
       <div className="space-y-1.5">
         <Label htmlFor="name">Your name</Label>
         <Input id="name" name="name" required value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
@@ -134,9 +144,9 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
       </p>
       <p className="text-sm text-muted-foreground text-center">
         {role === 'PROMOTER' ? (
-          <>Here for the gigs? <Link href="/signup" className="text-primary font-medium hover:underline">Join as an event-goer</Link></>
+          <>Here for the gigs? <Link href={explicitNext ? `/signup?next=${encodeURIComponent(explicitNext)}` : '/signup'} className="text-primary font-medium hover:underline">Join as an event-goer</Link></>
         ) : (
-          <>Run events? <Link href="/signup?role=promoter" className="text-primary font-medium hover:underline">Create a promoter account</Link></>
+          <>Run events? <Link href={explicitNext ? `/signup?role=promoter&next=${encodeURIComponent(explicitNext)}` : '/signup?role=promoter'} className="text-primary font-medium hover:underline">Create a promoter account</Link></>
         )}
       </p>
     </form>
