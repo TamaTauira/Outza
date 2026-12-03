@@ -74,3 +74,19 @@ export function maskAuDateInput(raw: string): string {
   if (/\/$/.test(raw) && (digits.length === 2 || digits.length === 4)) return `${masked}/`
   return masked
 }
+
+/**
+ * Interpret raw field text (typed or pasted) for the date fields: text
+ * that already parses as a real date — a dd/mm/yyyy date with or
+ * without leading zeros, or an ISO day — normalises to the padded
+ * dd/mm/yyyy display with its ISO value; anything else goes through
+ * the positional mask, so typed digit streams keep building
+ * dd/mm/yyyy and a complete but impossible date (31/02/2026) stays
+ * visible in the field with a null ISO.
+ */
+export function typedAuDate(raw: string): { text: string; iso: string | null } {
+  const parsed = auToIso(raw.trim())
+  if (parsed) return { text: isoToAu(parsed), iso: parsed }
+  const text = maskAuDateInput(raw)
+  return { text, iso: auToIso(text) }
+}

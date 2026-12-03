@@ -1,9 +1,9 @@
 'use client'
 
-import { forwardRef, useEffect, useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Calendar, Check, ChevronDown, ChevronUp } from 'lucide-react'
 import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, sortAreasAZ, type CategoryDef } from '@/lib/categories'
-import { auToIso, isoToAu, maskAuDateInput } from '@/lib/au-date'
+import { auToIso, isoToAu, typedAuDate } from '@/lib/au-date'
 import type { TimeWindow } from '@/lib/board'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
@@ -26,11 +26,11 @@ interface MenuChipProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   active?: boolean
   sm?: boolean
   children?: ReactNode
-  /** card: a muted pill on the card ground. panel: bare text on the muted panel ground, so only the selected chip reads as a pill. */
+  /** card: a muted pill on the card ground. panel: a bordered chip on the background ground. Both tones share the flat-orange selected treatment. */
   tone?: 'card' | 'panel'
 }
 
-/** One pill chip in the menu's language: quiet until it holds a value, then the solid foreground pill. */
+/** One pill chip in the menu's language: quiet until it holds a value, then the shared flat-orange selected treatment. */
 export const MenuChip = forwardRef<HTMLButtonElement, MenuChipProps>(function MenuChip(
   { active, sm, tone = 'card', className, type, ...props },
   ref,
@@ -68,6 +68,21 @@ const DATE_PRESETS: { key: string; label: string }[] = [
 ]
 
 /**
+ * Whether the date pair is in error: any field whose text is non-empty
+ * and does not parse to exactly its committed ISO value, or a committed
+ * range that is itself inverted (from after to).
+ */
+function pairError(textFrom: string, textTo: string, committedFrom: string, committedTo: string): boolean {
+  const fieldError = (text: string, committed: string) => {
+    if (text === '') return false
+    const iso = auToIso(text)
+    return iso === null || iso !== committed
+  }
+  if (fieldError(textFrom, committedFrom) || fieldError(textTo, committedTo)) return true
+  return !!(committedFrom && committedTo && committedFrom > committedTo)
+}
+
+/**
  * The From–To date range as typed dd/mm/yyyy text fields (H4): the
  * native date inputs rendered as a keyboard on phones, so the range is
  * typed instead — masked as digits are entered, committed as ISO as
@@ -86,46 +101,68 @@ export function DateRangeFields({
 }) {
   const [textFrom, setTextFrom] = useState(() => isoToAu(dateFrom))
   const [textTo, setTextTo] = useState(() => isoToAu(dateTo))
-  const [focused, setFocused] = useState<'dateFrom' | 'dateTo' | null>(null)
+  // Focus lives in a ref, not state: blurring must never by itself
+  // re-run the re-sync effects below and wipe uncommitted text — an
+  // invalid or partial entry stays in its field under the error border
+  // so it can be inspected and corrected.
+  const focusedRef = useRef<'dateFrom' | 'dateTo' | null>(null)
   const [error, setError] = useState(false)
   useEffect(() => {
-    if (focused !== 'dateFrom') setTextFrom(isoToAu(dateFrom))
-  }, [dateFrom, focused])
+    if (focusedRef.current !== 'dateFrom') setTextFrom(isoToAu(dateFrom))
+  }, [dateFrom])
   useEffect(() => {
-    if (focused !== 'dateTo') setTextTo(isoToAu(dateTo))
-  }, [dateTo, focused])
+    if (focusedRef.current !== 'dateTo') setTextTo(isoToAu(dateTo))
+  }, [dateTo])
+  // Recompute the error whenever the committed range changes externally
+  // (Reset, a preset pick): a field whose committed value just changed
+  // and that is not focused is about to be re-synced by the effects
+  // above, so its post-sync text is isoToAu(committed); every other
+  // field keeps its current text (a focused field, or one holding an
+  // uncommitted entry while only the other field's value changed).
+  // Deriving from those post-sync texts makes the pair land
+  // text-then-error consistently — a reset or preset range ends with
+  // the error off, and a sitting invalid entry stays in error.
+  const prevCommittedRef = useRef({ from: dateFrom, to: dateTo })
+  useEffect(() => {
+    const prev = prevCommittedRef.current
+    prevCommittedRef.current = { from: dateFrom, to: dateTo }
+    const nextFrom = focusedRef.current !== 'dateFrom' && dateFrom !== prev.from ? isoToAu(dateFrom) : textFrom
+    const nextTo = focusedRef.current !== 'dateTo' && dateTo !== prev.to ? isoToAu(dateTo) : textTo
+    setError(pairError(nextFrom, nextTo, dateFrom, dateTo))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFrom, dateTo])
   const textFor = (field: 'dateFrom' | 'dateTo') => (field === 'dateFrom' ? textFrom : textTo)
   const setTextFor = (field: 'dateFrom' | 'dateTo', value: string) =>
     field === 'dateFrom' ? setTextFrom(value) : setTextTo(value)
-  const attemptCommit = (field: 'dateFrom' | 'dateTo', iso: string) => {
-    const otherIso = field === 'dateFrom' ? dateTo : dateFrom
+  const attemptCommit = (field: 'dateFrom' | 'dateTo', iso: string, newText: string) => {
+    const otherField = field === 'dateFrom' ? 'dateTo' : 'dateFrom'
+    const otherIso = otherField === 'dateFrom' ? dateFrom : dateTo
+    const nextTextFrom = field === 'dateFrom' ? newText : textFrom
+    const nextTextTo = field === 'dateTo' ? newText : textTo
     if (otherIso && ((field === 'dateFrom' && iso > otherIso) || (field === 'dateTo' && iso < otherIso))) {
-      setError(true)
+      setError(pairError(nextTextFrom, nextTextTo, dateFrom, dateTo))
       return
     }
     onCommit(field, iso)
-    const otherText = textFor(field === 'dateFrom' ? 'dateTo' : 'dateFrom')
-    if (otherText === '' || auToIso(otherText) === otherIso) setError(false)
+    const intendedFrom = field === 'dateFrom' ? iso : dateFrom
+    const intendedTo = field === 'dateTo' ? iso : dateTo
+    setError(pairError(nextTextFrom, nextTextTo, intendedFrom, intendedTo))
   }
   const handleChange = (field: 'dateFrom' | 'dateTo', raw: string) => {
-    const masked = maskAuDateInput(raw)
-    setTextFor(field, masked)
-    if (masked === '') onCommit(field, '')
-    else {
-      const iso = auToIso(masked)
-      if (iso) attemptCommit(field, iso)
-    }
+    const result = typedAuDate(raw)
+    setTextFor(field, result.text)
+    if (result.text === '') {
+      onCommit(field, '')
+      const nextTextFrom = field === 'dateFrom' ? '' : textFrom
+      const nextTextTo = field === 'dateTo' ? '' : textTo
+      const intendedFrom = field === 'dateFrom' ? '' : dateFrom
+      const intendedTo = field === 'dateTo' ? '' : dateTo
+      setError(pairError(nextTextFrom, nextTextTo, intendedFrom, intendedTo))
+    } else if (result.iso) attemptCommit(field, result.iso, result.text)
   }
   const handleBlur = () => {
-    setFocused(null)
-    const fieldError = (text: string, committed: string) => {
-      if (text === '') return false
-      const iso = auToIso(text)
-      return iso === null || iso !== committed
-    }
-    let nextError = fieldError(textFrom, dateFrom) || fieldError(textTo, dateTo)
-    if (!nextError && dateFrom && dateTo && dateFrom > dateTo) nextError = true
-    setError(nextError)
+    focusedRef.current = null
+    setError(pairError(textFrom, textTo, dateFrom, dateTo))
   }
   return (
     <>
@@ -146,7 +183,9 @@ export function DateRangeFields({
                 placeholder="dd/mm/yyyy"
                 aria-label={ariaLabel}
                 value={textFor(field)}
-                onFocus={() => setFocused(field)}
+                onFocus={() => {
+                  focusedRef.current = field
+                }}
                 onBlur={handleBlur}
                 onChange={(e) => handleChange(field, e.target.value)}
                 className={cn(
@@ -260,12 +299,13 @@ export function ToggleRow({
 }
 
 /**
- * The Category group: chips for the ten categories, and under them a
- * styles well for every picked category at once. Styles are a
- * multi-select — several in one category, and across categories,
- * together — and a category's well stays open while its category stays
- * picked, so a pick in one well never folds another away. Unpicking a
- * category drops its styles with it (see withCategories).
+ * The Category group: a styles well for every picked category at once
+ * (the category picks themselves live in the chip row above the panel).
+ * Styles are a multi-select — several in one category, and across
+ * categories, together — and a category's well stays open while its
+ * category stays picked, so a pick in one well never folds another
+ * away. Unpicking a category drops its styles with it (see
+ * withCategories). Renders nothing when no picked category has styles.
  */
 export function CategoryMenu({
   filters,
@@ -435,13 +475,13 @@ const LOCAL_DATE_PRESETS: { key: 'weekend' | 'week' | 'month'; label: string; wh
 /**
  * The Local board's filter panel: the same panel shell, group labels,
  * chips and switch rows as the board's FilterMenuPanel, configured for
- * Local's own facets — its types in place of the board's categories
- * (the same multi-select union), its listings' suburbs in place of the
- * board's area catalogue, and its When presets (weekend / 7 days /
- * 30 days) with the same From–To date range. The time-of-day choices
- * are not repeated here: Local's When bar above the panel already
- * carries Day and Night. Local types carry no per-item styles, so
- * there is no styles well.
+ * Local's own facets — its When presets (weekend / 7 days / 30 days)
+ * with the same From–To date range, the Free only and LGBTIQ+ toggle
+ * rows, and its listings' suburbs in place of the board's area
+ * catalogue. Local types are picked in the chip row above the panel,
+ * not in the panel. The time-of-day choices are not repeated here:
+ * Local's When bar above the panel already carries Day and Night.
+ * Local types carry no per-item styles, so there is no styles well.
  */
 export function LocalFilterMenuPanel({
   types,

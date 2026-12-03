@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { auToIso, isoToAu, localWeekendRange, maskAuDateInput } from './au-date'
+import { auToIso, isoToAu, localWeekendRange, maskAuDateInput, typedAuDate } from './au-date'
 
 test('Australian dates parse to ISO and display as dd/mm/yyyy', () => {
   assert.equal(auToIso('19/11/2026'), '2026-11-19')
@@ -55,4 +55,21 @@ test('maskAuDateInput: paste, letters and over-length input', () => {
   assert.equal(maskAuDateInput('a0b5c1d2e2f0g2h6'), '05/12/2026')
   assert.equal(maskAuDateInput('051220269999'), '05/12/2026')
   assert.equal(maskAuDateInput(''), '')
+})
+
+test('typedAuDate: pasted dates normalise instead of being mangled by the mask', () => {
+  assert.deepEqual(typedAuDate('5/12/2026'), { text: '05/12/2026', iso: '2026-12-05' })
+  assert.deepEqual(typedAuDate('2026-12-05'), { text: '05/12/2026', iso: '2026-12-05' })
+  assert.deepEqual(typedAuDate('05/12/2026'), { text: '05/12/2026', iso: '2026-12-05' })
+})
+
+test('typedAuDate: typed digit streams keep the positional mask', () => {
+  assert.deepEqual(typedAuDate('05122026'), { text: '05/12/2026', iso: '2026-12-05' })
+  assert.deepEqual(typedAuDate('05/1'), { text: '05/1', iso: null })
+  assert.deepEqual(typedAuDate('07/1'), { text: '07/1', iso: null })
+  assert.deepEqual(typedAuDate(''), { text: '', iso: null })
+})
+
+test('typedAuDate: a complete but impossible date stays visible with no ISO', () => {
+  assert.deepEqual(typedAuDate('31022026'), { text: '31/02/2026', iso: null })
 })
