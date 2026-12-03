@@ -7,7 +7,6 @@ import { useSession } from 'next-auth/react'
 import { signOutAndRedirect } from '@/lib/sign-out'
 import { BarChart3, Brain, Building2, CalendarDays, CircleHelp, LayoutDashboard, LogOut, Megaphone, Menu, Receipt, Rocket, Settings, Store } from 'lucide-react'
 import { Logo } from '@/components/logo'
-import { VerifyEmailBanner } from '@/components/verify-email-banner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { PROMOTER_NAV_EVENT } from '@/lib/promoter-nav'
 import { useBottomInsetPublisher } from '@/components/use-bottom-inset-publisher'
@@ -168,7 +167,10 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
           </nav>
         </aside>
         <div className="min-h-screen min-w-0 bg-background pb-24 print:min-h-0 print:bg-white print:pb-0 lg:pb-0">
-          <VerifyEmailBanner embed />
+          {/* No confirm-email banner on the promoter dashboard (FB2 / H6):
+              publishing itself is gated server-side (unverifiedGate in the
+              promoter event routes returns the verify message at publish
+              time), so the strip is not the only prompt a promoter gets. */}
           {backHref && (
             <div className="px-4 pt-4 print:hidden sm:px-6">
               <Link href={backHref} onClick={(event) => onPromoterClick(event, backHref)} className="inline-flex min-h-11 items-center text-sm font-medium text-muted-foreground hover:text-foreground">

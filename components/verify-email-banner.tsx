@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { Loader2, X } from 'lucide-react'
 import { useSaved } from '@/lib/saved'
+import { consumerVerifyBannerVisible } from '@/lib/verify-banner'
 
 function promoterSurface(pathname: string): boolean {
   return pathname.startsWith('/promoter') || pathname.startsWith('/venue') || /\/events\/[^/]+\/manage/.test(pathname)
@@ -15,7 +16,9 @@ const dismissKey = (userId: string) => `vp-verify-banner-dismissed:${userId}`
 /**
  * Shown to a signed-in person until their email is verified. Browsing stays open.
  * The consumer banner is not a minute-one nag: it waits until the person has
- * saved something (R-54), and one tap dismisses it for good on this device.
+ * saved something (R-54), and one tap dismisses it for good — the dismissal is
+ * kept on this device and on the account (app/api/me/verify-banner), so it is
+ * honoured on every device and browser the person signs in on.
  * The promoter (embed) variant stays immediate — verification gates publishing.
  */
 export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
@@ -29,13 +32,29 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
 
   useEffect(() => {
     if (!userId) { setDismissed(false); return }
-    try { setDismissed(localStorage.getItem(dismissKey(userId)) === '1') } catch { setDismissed(false) }
-  }, [userId])
+    let local = false
+    try { local = localStorage.getItem(dismissKey(userId)) === '1' } catch { local = false }
+    setDismissed(local)
+    if (embed) return
+    let live = true
+    // The account dismissal is the cross-device source of truth; the
+    // device copy above keeps the banner from flashing while it loads.
+    // A failed read leaves the device state standing — never an error.
+    fetch('/api/me/verify-banner')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!live || !body?.dismissed) return
+        setDismissed(true)
+        try { localStorage.setItem(dismissKey(userId), '1') } catch {}
+      })
+      .catch(() => {})
+    return () => { live = false }
+  }, [userId, embed])
 
   const onPromoter = promoterSurface(pathname)
   if (onPromoter !== embed) return null
   if (status !== 'authenticated' || !data?.user?.id || data.user.verified) return null
-  if (!embed && (dismissed || saved.length === 0)) return null
+  if (!embed && !consumerVerifyBannerVisible({ verified: !!data.user.verified, dismissed, savedCount: saved.length })) return null
 
   async function resend() {
     setBusy(true)
@@ -59,7 +78,13 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   }
 
   function dismiss() {
-    if (userId) { try { localStorage.setItem(dismissKey(userId), '1') } catch {} }
+    if (userId) {
+      try { localStorage.setItem(dismissKey(userId), '1') } catch {}
+      // Persist on the account too, so the dismissal follows the person
+      // to their other devices. Best effort: the device copy above has
+      // already hidden the banner for this session.
+      void fetch('/api/me/verify-banner', { method: 'POST' }).catch(() => {})
+    }
     setDismissed(true)
   }
 
