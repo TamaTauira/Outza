@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { safeNextPath } from '@/lib/safe-next'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -32,7 +33,11 @@ export function BecomePromoter() {
       if (!r.ok) throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${r.status})`)
       await update?.()
       toast.success('You’re a promoter now')
-      router.replace('/promoter')
+      // Keep the query the visitor arrived with (tab/package/duration from a
+      // pricing or promoters CTA) so the dashboard opens on their pick. The
+      // pathname is fixed here, and safeNextPath rejects anything that is not
+      // a plain same-site path, falling back to the bare dashboard.
+      router.replace(safeNextPath(`/promoter${window.location.search}`, '/promoter'))
       router.refresh()
     } catch (e) {
       console.error(e)
