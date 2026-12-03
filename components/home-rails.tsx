@@ -66,8 +66,8 @@ export function mixRail(sponsored: RailEvent[], organic: RailEvent[], limit = RA
 }
 
 /**
- * Mix a rail honouring the page-level exclusions (personal rail, hero
- * mini-list) — but never at the cost of the rail itself. A rail renders
+ * Mix a rail honouring the page-level exclusions (personal rail,
+ * Spotlight) — but never at the cost of the rail itself. A rail renders
  * only at four or more cards, so if exclusions would drop it below four
  * while the unfiltered mix reaches four, the unfiltered mix stands:
  * a repeated card on a thin night beats a vanished rail.

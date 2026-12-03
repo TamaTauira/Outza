@@ -33,7 +33,6 @@ import { ViewToggle } from '@/components/view-toggle';
 import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
 import { HeroCard, cityHeroSrc } from '@/components/hero-card';
-import { HeroTonight } from '@/components/hero-tonight';
 import { FeaturedTurnstile } from '@/components/featured-turnstile';
 import { DigestCapture } from '@/components/digest-capture';
 import { COPY } from '@/lib/copy';
@@ -108,12 +107,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // while the fact is unknown the strip waits rather than painting a
   // contradiction it would then have to unmount.
   const [personalRail, setPersonalRail] = useState<boolean | null>(null);
-  // Ids the hero's Tonight mini-list (desktop) has already shown — the
-  // rails below never repeat them on the same page (R-57).
-  const [heroIds, setHeroIds] = useState<string[]>([]);
-  // Whether the hero's Tonight panel is standing; on a quiet night it
-  // steps aside and the hero column collapses back to full width.
-  const [heroPanel, setHeroPanel] = useState(true);
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
@@ -628,8 +621,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             density="compact"
             image={cityHeroSrc(city)}
             accent={{ src: '/mascot/hero-accent.webp', width: 699, height: 965 }}
-            aside={<HeroTonight city={cityResolved ? city : ''} today={today} enabled={cityResolved} onShown={setHeroIds} onPanel={setHeroPanel} />}
-            asideCollapsed={!heroPanel}
             title={<><span className="block">What’s on in</span><span className="vp-gradient-line block text-brand-gradient">{cityResolved ? `${boardDisplayName(city || DEFAULT_CITY)}.` : '…'}</span></>}
             lede={<p>{cityResolved ? COPY.homeHero(city || DEFAULT_CITY) : COPY.homeHeroPending}</p>}
           >
@@ -700,7 +691,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             today={today}
             onSeeAll={(kind) => applyPlan(kind)}
             onShown={setRailIds}
-            excludeIds={[...personalIds, ...heroIds, ...spotlightIds]}
+            excludeIds={[...personalIds, ...spotlightIds]}
           />
         )}
         {view === 'board' && cityResolved && !userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
