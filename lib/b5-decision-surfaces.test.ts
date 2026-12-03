@@ -52,19 +52,21 @@ test('the peek decision row is pinned in the sheet footer, and the peek carries 
   assert.ok(peek.includes('price?.freeNote'), 'the free-tickets note stays — it describes the price itself')
 })
 
-test('the event page sticky bar is one merged row: Save, itinerary, price, outbound', () => {
+test('the event page sticky bar is exactly three labelled actions: Save, Add to Itinerary, outbound (H4)', () => {
   const page = read('../app/events/[id]/_components/event-detail-client.tsx')
   const barAt = page.indexOf('vp-ticket-bar')
   assert.ok(barAt > 0, 'the sticky bar exists')
-  const bar = page.slice(barAt, barAt + 1400)
+  const bar = page.slice(barAt, barAt + 1600)
   assert.ok(bar.includes('<SaveButton'), 'Save rides in the sticky bar (R-30)')
+  assert.ok(bar.includes('variant="bar"'), 'Save is a LABELLED button in the bar (H4 — never a bare glyph)')
   assert.ok(bar.includes('<ItineraryButton'), 'Add to itinerary rides in the sticky bar (R-30)')
+  assert.ok(bar.includes(' bar />'), 'the itinerary action is the labelled bar variant (H4)')
   assert.ok(bar.includes('sourceLink'), 'the outbound action rides in the sticky bar (R-31)')
-  // The price is the decision datum: it never truncates in the bar (rig
-  // caught "Price …" at 390px). The outbound pill is the flexible item
-  // and its label absorbs any shortfall instead.
-  assert.ok(bar.includes('shrink-0 whitespace-nowrap text-sm font-semibold'), 'the bar price always renders in full')
-  assert.ok(bar.includes('min-w-0 flex-1'), 'the bar outbound pill flexes around the price')
+  // H4 supersedes the old merged-row pin: the price no longer sits in the
+  // bar at all — it stays in the details card, and the bar is the three
+  // actions only.
+  assert.ok(!bar.includes('{price}'), 'the price does not render in the sticky bar (H4)')
+  assert.ok(!bar.includes('shrink-0 whitespace-nowrap text-sm font-semibold'), 'the old bar price element is gone (H4)')
 })
 
 test('the How listings work disclosure renders even without a provenance record', () => {
@@ -84,8 +86,10 @@ test('Follow is demoted below the description; venue cross-sell sits below relat
   assert.ok(page.indexOf('<ListingHowItWorks') > page.indexOf('<ListingTrustActions'), 'the provenance disclosure closes the page')
 })
 
-test('reactions are shrunk on the event page and sit below the action row', () => {
+test('reactions sit below The lowdown on the event page, with the explainer (H4)', () => {
   const page = read('../app/events/[id]/_components/event-detail-client.tsx')
-  assert.ok(page.includes('signedIn={signedIn} compact'), 'the page renders the compact reaction strip')
-  assert.ok(page.indexOf('eventActionRowClass(ended)') < page.indexOf('signedIn={signedIn} compact'), 'the action row comes before the reactions in the card')
+  assert.ok(page.includes('signedIn={signedIn} explainer'), 'the page renders the reaction strip with its explainer line (H4)')
+  assert.ok(!page.includes('signedIn={signedIn} compact'), 'the compact in-card strip is gone (H4 supersedes the P4 placement)')
+  assert.ok(page.indexOf('</aside>') < page.indexOf('signedIn={signedIn} explainer'), 'the strip is out of the details card (H4)')
+  assert.ok(page.indexOf('<Lowdown') < page.indexOf('signedIn={signedIn} explainer'), 'the strip sits below The lowdown (H4)')
 })
