@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
+import { gateSkipKey, isGateBreakPath, isGateDismissed, markGateDismissed, shouldPresentGate } from './profile-gate-logic'
+
 // The gate must present as a modal Radix dialog layer — the same primitive
 // as the event peek and the sheets. Rendered inline (as it originally
 // was), it sat outside every Radix layer: a modal dialog beneath it sets
@@ -46,4 +48,62 @@ test('profile gate re-mounts its layer last on route change', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
   assert.match(gate, /key=\{layerEpoch\}/)
   assert.match(gate, /setLayerEpoch\(\(n\) => n \+ 1\)/)
+})
+
+// C6 (Ruthless Audit v3): the gate ambushed a fresh member mid-task —
+// it presented the moment its check resolved, on an event page, as
+// the top modal layer, so the member's taps on Plan, Save and the
+// city picker landed on the profile card instead, and the save they
+// had tapped never landed. The presentation rules in
+// lib/profile-gate-logic.ts are the fix: a natural break only.
+
+test('profile gate presents only at the home-page natural break', () => {
+  const base = { needed: true, dismissed: false, pathname: '/', otherLayerOpen: false }
+  assert.equal(shouldPresentGate(base), true)
+  assert.equal(shouldPresentGate({ ...base, pathname: '/events/abc' }), false)
+  assert.equal(shouldPresentGate({ ...base, pathname: '/local' }), false)
+  assert.equal(shouldPresentGate({ ...base, pathname: '/saved' }), false)
+  assert.equal(shouldPresentGate({ ...base, pathname: null }), false)
+  assert.equal(shouldPresentGate({ ...base, needed: false }), false)
+  assert.equal(isGateBreakPath('/'), true)
+  assert.equal(isGateBreakPath('/events/abc'), false)
+  assert.equal(isGateBreakPath(undefined), false)
+})
+
+test('profile gate never presents over another open layer', () => {
+  assert.equal(shouldPresentGate({ needed: true, dismissed: false, pathname: '/', otherLayerOpen: true }), false)
+})
+
+test('skip dismisses the gate for the rest of the session', () => {
+  const store = new Map<string, string>()
+  const storage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v) },
+  }
+  assert.equal(isGateDismissed('c6-user-a', storage), false)
+  markGateDismissed('c6-user-a', storage)
+  assert.equal(store.get(gateSkipKey('c6-user-a')), '1')
+  assert.equal(isGateDismissed('c6-user-a', storage), true)
+  assert.equal(shouldPresentGate({ needed: true, dismissed: isGateDismissed('c6-user-a', storage), pathname: '/', otherLayerOpen: false }), false)
+})
+
+test('skip dismissal survives storage failure via the in-memory latch', () => {
+  const broken = {
+    getItem: (): string | null => { throw new Error('blocked') },
+    setItem: () => { throw new Error('blocked') },
+  }
+  markGateDismissed('c6-user-b', broken)
+  assert.equal(isGateDismissed('c6-user-b', broken), true)
+  assert.equal(isGateDismissed('c6-user-b'), true)
+  assert.equal(isGateDismissed('c6-user-c', broken), false)
+})
+
+test('profile gate component defers to the shared presentation rules', () => {
+  const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
+  assert.match(gate, /from '@\/lib\/profile-gate-logic'/)
+  assert.match(gate, /shouldPresentGate\(\{ needed, dismissed, pathname, otherLayerOpen \}\)/)
+  assert.match(gate, /markGateDismissed\(uid, safeSessionStorage\(\)\)/)
+  // The other-layer watch must exclude the gate's own dialog by its
+  // label, or the gate would un-present itself the moment it appears.
+  assert.match(gate, /:not\(\[aria-label="Make it yours"\]\)/)
 })
