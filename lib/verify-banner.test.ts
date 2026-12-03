@@ -44,3 +44,10 @@ test('the banner is suppressed on promoter surfaces only', () => {
   const banner = read('../components/verify-email-banner.tsx')
   assert.ok(banner.includes("pathname.startsWith('/promoter')"), 'the consumer variant must still stand down on promoter surfaces')
 })
+
+test('the consumer banner never renders over the Ask overlay', () => {
+  const banner = read('../components/verify-email-banner.tsx')
+  assert.ok(banner.includes("classList.contains('vp-ask-open')"), 'the banner must track the Ask open signal on <html>')
+  assert.ok(banner.includes('MutationObserver'), 'the banner must observe the Ask signal, not just read it once')
+  assert.ok(banner.includes('saved.length === 0 || askOpen'), 'Ask-open must suppress only the consumer banner')
+})

@@ -18,6 +18,7 @@ const dismissKey = (userId: string) => `vp-verify-banner-dismissed:${userId}`
  * saved something (R-54), and one tap dismisses it for good: the dismissal is
  * kept on this device and on the account (emailBannerDismissedAt, written via
  * /api/me/verify-banner), so it is honoured on every device and browser.
+ * The consumer banner also stays out of the Ask overlay while Ask is open.
  * The promoter (embed) variant stays immediate — verification gates publishing.
  */
 export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
@@ -29,6 +30,20 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const [dismissed, setDismissed] = useState(false)
   const userId = status === 'authenticated' ? data?.user?.id ?? null : null
   const serverDismissed = status === 'authenticated' ? !!data?.user?.emailBannerDismissed : false
+  const [askOpen, setAskOpen] = useState(false)
+
+  useEffect(() => {
+    // Ask is an overlay owned by the nav, which publishes its open state as
+    // the vp-ask-open class on <html>. The consumer banner tracks it so it
+    // never renders over the Ask overlay, and returns when Ask closes.
+    // Dismissal state is not altered by Ask opening or closing.
+    const root = document.documentElement
+    const sync = () => setAskOpen(root.classList.contains('vp-ask-open'))
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     if (!userId) { setDismissed(false); return }
@@ -44,7 +59,7 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const onPromoter = promoterSurface(pathname)
   if (onPromoter !== embed) return null
   if (status !== 'authenticated' || !data?.user?.id || data.user.verified) return null
-  if (!embed && (dismissed || saved.length === 0)) return null
+  if (!embed && (dismissed || saved.length === 0 || askOpen)) return null
 
   async function resend() {
     setBusy(true)
