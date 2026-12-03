@@ -532,6 +532,23 @@ export function formatUpdated(checkedAt: string | Date | null | undefined, now =
   })
 }
 
+export const CHECKED_FRESH_MS = 72 * 60 * 60 * 1000
+
+/**
+ * The "checked" date for a public byline (C3): shown only while it is
+ * fresh (\u226472h old). An older check returns null so the byline drops
+ * the date and names the source only, instead of advertising staleness.
+ * An unparseable or future date also returns null.
+ */
+export function freshCheckedLabel(checkedAt: string | Date | null | undefined, now = new Date()): string | null {
+  if (!checkedAt) return null
+  const d = new Date(checkedAt)
+  if (Number.isNaN(d.getTime())) return null
+  const age = now.getTime() - d.getTime()
+  if (age < 0 || age > CHECKED_FRESH_MS) return null
+  return formatUpdated(checkedAt, now)
+}
+
 /** Public freshness line. No score and no verification wording. */
 export function sourceUpdatedLine(source: string | null | undefined, checkedAt: string | Date | null | undefined, now = new Date()): string {
   const label = sourceLabel(source).replace(/\bverified\b/ig, '').replace(/\s{2,}/g, ' ').trim() || 'a listing site'
