@@ -6,7 +6,7 @@ import { CITIES, cityDef } from '@/lib/cities'
 import { sortAreasAZ } from '@/lib/categories'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
-import { addDaysStr, occurrences, recurrenceLabel, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
+import { addDaysStr, occurrences, recurrenceLabelForSeries, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
 import { filterCommunityListings, HELD_BACK_TITLE_NOT, redactCommunityPublic, sectionByKey } from '@/lib/community-shared'
 import { eventPath, isTonightSlot } from '@/lib/seo'
 import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, refineStoredSection, sectionCounts, sectionForLocal, type FeedItem } from '@/lib/local-feed'
@@ -119,8 +119,27 @@ export async function GET(req: Request) {
       take: 50,
       select: { id: true, title: true, suburb: true, city: true, communityKey: true, approvalState: true, status: true, date: true },
     }).catch(() => []) : []
+    // The schedule label derives from the series, not just the stored
+    // row — the same derivation the listing page uses (listing-load.ts):
+    // a market filed as separate one-off rows must not read "One-off" in
+    // the owner's own list either. The owner's rows are the evidence to
+    // hand; group them by the shared series key (normalised title +
+    // address) and pass each row its series' dates.
+    const seriesDatesOf = (l: (typeof mine)[number]) => {
+      const key = `${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`
+      const dates = new Set<string>()
+      for (const s of mine) {
+        if (`${seriesKeyNorm(s.title)}|${seriesKeyNorm(s.address)}` !== key) continue
+        if (s.recurrence === 'NONE') {
+          if (!(s.endDate && s.endDate > s.startDate)) dates.add(s.startDate)
+        } else {
+          for (const d of occurrences(s, addDaysStr(l.startDate, -70), addDaysStr(l.startDate, 70))) dates.add(d)
+        }
+      }
+      return [...dates]
+    }
     return NextResponse.json({
-      listings: mine.map((l) => ({ ...l, schedule: recurrenceLabel(l) })),
+      listings: mine.map((l) => ({ ...l, schedule: recurrenceLabelForSeries(l, seriesDatesOf(l)) })),
       community: community.map((ev) => ({ ...ev, date: ev.date.toISOString(), href: eventPath(ev) })),
     })
   }
