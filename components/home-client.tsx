@@ -11,6 +11,7 @@ import { EventList, type BoardSeed } from '@/components/event-list';
 import { SavedBoard } from '@/components/saved-board';
 import { CATEGORIES, filterAreasForCity, knownCategories, selectedSubTags, withCategories } from '@/lib/categories';
 import { addDays, categoryIcon, listSpan, sydneyNow, type SydneyNow, type TimeWindow } from '@/lib/board';
+import { mapWindowScope } from '@/lib/count-truth';
 import { useSaved } from '@/lib/saved';
 import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
@@ -503,6 +504,13 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   };
   const span = listSpan(day, filters.dateFrom, filters.dateTo);
   const mapFilters: FilterState = span ? { ...filters, dateFrom: span.from, dateTo: span.to } : filters;
+  // The Map's scope is the whole span; the List's is narrowed by the
+  // time-of-day window on today (audit v3 C2). When a window narrows
+  // the List, the Map is told which one, so it can label its wider
+  // scope and offer to apply the window instead of stating a
+  // silently different total.
+  const mapScope = span && day && today ? mapWindowScope({ window: timeWindow, day, today, spanning: span.spanning }) : null;
+  const boardWindow = mapScope && day && today ? { ...mapScope, day, today } : null;
   const weekend = today ? weekendRange(cityDef(city || DEFAULT_CITY)) : null;
   const planKey = filters.dateFrom && nextWeek && filters.dateFrom === nextWeek.from && filters.dateTo === nextWeek.to
     ? 'next'
@@ -686,6 +694,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 filters={mapFilters}
                 searchQuery={searchQuery}
                 city={city}
+                boardWindow={boardWindow}
                 focusId={focusId}
                 onSelect={setFocusId}
               />

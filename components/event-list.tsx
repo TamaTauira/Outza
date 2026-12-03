@@ -27,6 +27,7 @@ import { eventPath, weekendRange } from '@/lib/seo'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { cityDataIsStale } from '@/lib/city-pref'
 import { boardCountGate, boardDataIsStale, boardLoadIsWindowed, boardQueryKey, boardWindowSuffix } from '@/lib/board-query'
+import { boardWindowRows } from '@/lib/count-truth'
 import { boardGenuinelyEmpty, quietBoardCopy, selectWeekendPeekRows, WEEKEND_PEEK_FETCH_LIMIT } from '@/lib/board-empty'
 export type BoardSeed = {
   city: string
@@ -622,12 +623,23 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
     capped: cappedKey !== null && cappedKey === queryKey,
   })
   const countGated = countGate === 'gated'
+  // The windowed headline counts boardWindowRows (lib/count-truth) —
+  // the one row-set construction for a windowed scope, shared with
+  // the Map's applied scope, so a windowed List and an applied Map
+  // can never state different totals for the same filter state
+  // (audit v3 C2). For 'now' it equals the rendered sections' sum
+  // and for 'evening' the evening groups plus the time-not-listed
+  // group, by the construction documented there.
   const listedCount = countGate === 'fallback'
     ? hideEnded ? total - endedTotal : total
     : windowRank
-      ? effectiveWindow === 'now'
-        ? nowSections.reduce((n, section) => n + section.rows.length, 0)
-        : eveningGroups.reduce((n, group) => n + group.rows.length, 0) + windowRank.possibly.length
+      ? boardWindowRows(listed, {
+        window: effectiveWindow === 'evening' ? 'evening' : 'now',
+        day: day ?? span?.from ?? '',
+        today: today ?? '',
+        nowMinutes,
+        hideEnded,
+      }).length
       : effectiveWindow === 'hour'
         ? timed.length + untimed.length
         : hideEnded ? total - endedTotal : total
