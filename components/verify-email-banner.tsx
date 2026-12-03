@@ -54,7 +54,10 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const serverDismissed = status === 'authenticated' ? !!data?.user?.emailBannerDismissed : false
   const isVerified = status === 'authenticated' ? !!data?.user?.verified : false
   const [askOpen, setAskOpen] = useState(false)
-  const [reminderDue, setReminderDue] = useState(false)
+  // The escalation fact, stamped with the account it was read for: on
+  // an in-place account switch the old account's fact must never paint
+  // for the new one, even for the frames before the re-read lands.
+  const [reminderDue, setReminderDue] = useState<{ userId: string; due: boolean } | null>(null)
 
   useEffect(() => {
     // Ask is an overlay owned by the nav, which publishes its open state as
@@ -85,13 +88,10 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
     // account's saved events, in their own timezones): asked for only
     // on home, only for someone the banner could otherwise show for.
     // A failed read simply means no escalation today.
-    if (pathname !== '/' || !userId || isVerified || dismissed || saved.length === 0) {
-      setReminderDue(false)
-      return
-    }
+    if (pathname !== '/' || !userId || isVerified || dismissed || saved.length === 0) return
     let live = true
     readJson<{ reminderDue?: boolean }>('/api/me/verify-banner').then((result) => {
-      if (live && result.ok) setReminderDue(result.data?.reminderDue === true)
+      if (live && result.ok) setReminderDue({ userId, due: result.data?.reminderDue === true })
     })
     return () => { live = false }
   }, [pathname, userId, isVerified, dismissed, saved.length])
@@ -103,7 +103,7 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   // Placement (P6): off the account surfaces, the consumer banner
   // renders only as the home escalation; everywhere else it stands
   // down, however eligible the account otherwise is.
-  const escalation = !embed && pathname === '/' && reminderDue
+  const escalation = !embed && pathname === '/' && reminderDue !== null && reminderDue.userId === userId && reminderDue.due
   if (!embed && !accountSurface(pathname) && !escalation) return null
 
   async function resend() {
