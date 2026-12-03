@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { signOutAndRedirect } from '@/lib/sign-out'
@@ -41,6 +42,30 @@ export function ProfileGate() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [skips, setSkips] = useState(0)
+  const formRef = useRef<HTMLFormElement>(null)
+
+  // Radix layers are mount-ordered: the last-mounted modal layer is the
+  // interactive one. The gate lives in the root providers and persists
+  // across soft navigations, so history navigation can mount a layer
+  // AFTER it — going Back or Forward to an event URL mounts the
+  // intercepting-route peek under the already-displayed gate, and the
+  // peek would take the top-layer slot (the gate's fields would lose
+  // focus to its trap and its dismissal would take the peek with it).
+  // So on any route change, the gate re-mounts its layer last —
+  // deferred past the navigation's own commit, so every layer the
+  // navigation mounted has registered first. The form's state lives in
+  // this component, above the dialog root, so the re-mount loses
+  // nothing.
+  const [layerEpoch, setLayerEpoch] = useState(0)
+  const mountedPathname = useRef(pathname)
+  useEffect(() => {
+    if (mountedPathname.current === pathname) return
+    const t = setTimeout(() => {
+      mountedPathname.current = pathname
+      setLayerEpoch((n) => n + 1)
+    }, 0)
+    return () => clearTimeout(t)
+  }, [pathname])
   const uid = session?.user?.id
 
   useEffect(() => {
@@ -97,9 +122,38 @@ export function ProfileGate() {
     } catch (err) { console.error('Profile save failed:', err); setError('Couldn’t save that. Please give it another go.') } finally { setSaving(false) }
   }
 
+  // The gate presents as a modal Radix dialog — the same primitive as the
+  // event peek and the sheets — so the layer stack treats it as the top
+  // layer when it presents over one of them. Rendered inline (as it used
+  // to be), it sat outside every layer: a modal dialog beneath it sets
+  // pointer-events: none on <body> and re-enables only its own layer, so
+  // the gate painted on top but every tap fell through to the dialog
+  // underneath, and the dialog's focus trap (a capture-phase document
+  // listener) pulled focus out of the gate's fields. As a layer of its
+  // own, the gate hit-tests and holds focus correctly, and the layer
+  // beneath is paused — preserved, not dismissed — until the gate goes.
+  // (The layer machinery enables only the topmost modal layer, so the
+  // Content also carries an inline pointer-events override: the gate
+  // must stay hit-testable even if a layer ever mounts after it.)
+  // Visuals are unchanged: same backdrop, same centred card, no
+  // animations. The gate still closes only via its own buttons, so
+  // escape and outside interactions are suppressed, and open-autofocus
+  // lands on the form itself rather than ringing the first field.
   return (
-    <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="profile-gate-title">
-      <form onSubmit={save} className="w-full max-w-md rounded-2xl bg-card shadow-2xl p-6 space-y-4">
+    <DialogPrimitive.Root key={layerEpoch} open onOpenChange={() => {}}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm" />
+        <DialogPrimitive.Content
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+          style={{ pointerEvents: 'auto' }}
+          aria-label="Make it yours"
+          aria-describedby={undefined}
+          onOpenAutoFocus={(e) => { e.preventDefault(); formRef.current?.focus() }}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <form ref={formRef} tabIndex={-1} onSubmit={save} className="w-full max-w-md rounded-2xl bg-card shadow-2xl p-6 space-y-4 outline-none">
         <div>
           <h2 id="profile-gate-title" className="font-display text-2xl font-bold">Make it yours</h2>
           <p className="text-sm text-muted-foreground mt-1">Tell us your home city and the year you were born — never the day — and we&rsquo;ll personalise your picks. You can also add them later in Your account.</p>
@@ -119,7 +173,9 @@ export function ProfileGate() {
         ) : (
           <button type="button" onClick={() => void signOutAndRedirect('/')} className="w-full text-xs text-muted-foreground hover:text-foreground">Sign out instead</button>
         )}
-      </form>
-    </div>
+          </form>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   )
 }
