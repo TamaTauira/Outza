@@ -1,4 +1,5 @@
-import { addDays } from '@/lib/board'
+import { addDays, dayLabel } from '@/lib/board'
+import { statedBoardTotal } from '@/lib/count-truth'
 import type { BoardArgs } from '@/lib/board-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
 import { applyHints, type SearchHints } from '@/lib/search-hints'
@@ -53,19 +54,54 @@ export function searchFeedArgs(q: string, cityName: string, today: string, hints
  * count is a lower bound, so the line states what is shown rather than
  * a total. Before this, the line printed the page length — "40 events"
  * whenever the first page filled, whatever the true total was. The
- * total is the feed's count of the whole set the page draws from —
- * ended rows included, because this page lists them rather than
- * hiding them the way the board does — so the line can never
- * contradict the rows listed beneath it.
+ * total is the stated total for the page's scope — the feed's count
+ * of the whole set less the rows already ended in it (see
+ * searchStatedTotal) — and the page lists exactly that stated set,
+ * so the line can never contradict the rows listed beneath it.
  */
-export function searchCountLine(feed: { total: number; totalExact: boolean }, shown: number, place: string): string {
+export function searchCountLine(feed: { total: number; totalExact: boolean }, shown: number, place: string, scope = ''): string {
   if (feed.totalExact) {
     const noun = feed.total === 1 ? 'event' : 'events'
     return shown < feed.total
-      ? `${feed.total} ${noun} in ${place}. Showing the first ${shown}.`
-      : `${feed.total} ${noun} in ${place}.`
+      ? `${feed.total} ${noun} in ${place}${scope}. Showing the first ${shown}.`
+      : `${feed.total} ${noun} in ${place}${scope}.`
   }
-  return `Showing ${shown} ${shown === 1 ? 'event' : 'events'} in ${place}.`
+  return `Showing ${shown} ${shown === 1 ? 'event' : 'events'} in ${place}${scope}.`
+}
+
+/**
+ * /search's stated total for its feed (audit v3 C2): the board's one
+ * truth for the scope — the shaped set less the rows already ended in
+ * it — never the feed's raw total. Before this, the page stated the
+ * raw total (ended rows included) while the board stated the same
+ * scope less its ended rows, so Search disagreed with List and Map
+ * even where their filters matched. The page now also lists only the
+ * stated set (see app/search/page.tsx), so the line and the rows
+ * beneath it describe the same events.
+ */
+export function searchStatedTotal(feed: { total: number; endedTotal?: number | null }): number {
+  return statedBoardTotal(feed)
+}
+
+/**
+ * The scope words /search's count line carries when its scope is not
+ * the board's default day (audit v3 C2). The query parser's default
+ * window is fourteen days (lib/ai-search-parse's normalise), so a
+ * plain "live music" search covers a fortnight the board's one-day
+ * headline does not — the line must say so, or its total reads as a
+ * third, contradictory count of the same catalogue. A single-day
+ * scope on today needs no words: it is the board's own scope. Any
+ * other single day is named, and any other range is named by its
+ * ends.
+ */
+export function searchScopeWords(args: { dateFrom: string; dateTo: string }, today: string): string {
+  const { dateFrom, dateTo } = args
+  if (!dateFrom || !dateTo) return ''
+  if (dateFrom === dateTo) {
+    return dateFrom === today ? '' : ` on ${dayLabel(dateFrom, today, 'short')}`
+  }
+  if (dateFrom === today && dateTo === addDays(today, 13)) return ' over the next 14 days'
+  return ` from ${dayLabel(dateFrom, today, 'short')} to ${dayLabel(dateTo, today, 'short')}`
 }
 
 /** Drop the evening cutoff, then widen a single day, then drop the words. */
