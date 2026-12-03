@@ -437,7 +437,7 @@ export function LocalClient() {
             {howOpen && (
               <div className="grid gap-6 px-5 pb-6 lg:grid-cols-[1fr_1.2fr]">
                 <div>
-                  <h2 className="flex items-center gap-2 font-display text-xl font-bold"><ShieldCheck className="h-5 w-5 text-primary" />Listing rules</h2>
+                  <h2 className="flex items-center gap-2 font-display text-h2"><ShieldCheck className="h-5 w-5 text-primary" />Listing rules</h2>
                   <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-relaxed text-muted-foreground">
                     <li>Public events and sales only. Birthday parties, private home gatherings and invitation-only functions are never listed.</li>
                     <li>Weekly, fortnightly and monthly events are created once and repeat automatically for up to six months. Renew any time.</li>
@@ -451,7 +451,7 @@ export function LocalClient() {
                   </ul>
                 </div>
                 <div className="overflow-x-auto">
-                  <h2 className="font-display text-xl font-bold">Where listings come from</h2>
+                  <h2 className="font-display text-h2">Where listings come from</h2>
                   <p className="mt-1 text-sm text-muted-foreground">We don’t scrape private social media events or republish anyone’s images without permission. Public listings show the facts only and always link back to the original page.</p>
                   <table className="mt-4 w-full text-sm">
                     <thead><tr className="text-left text-xs uppercase tracking-wider text-muted-foreground"><th className="pb-2 pr-3">Source</th><th className="pb-2 pr-3">Best for</th><th className="pb-2">Status</th></tr></thead>
@@ -484,7 +484,7 @@ export function LocalClient() {
             <button type="button" onClick={() => setTab('browse')} className="text-sm font-semibold text-primary">Back to what’s nearby</button>
             {!session?.user ? (
               <div className="mx-auto max-w-md rounded-3xl border border-border bg-card px-6 py-10 text-center shadow-sm">
-                <h2 className="font-display text-2xl font-bold">Your listings live here.</h2>
+                <h2 className="font-display text-h2">Your listings live here.</h2>
                 <p className="mt-2 text-sm text-muted-foreground">Sign in to see what you’ve added, or put something new on the noticeboard.</p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                   <Link href="/login?next=/local?tab=mine" className="inline-flex h-11 items-center rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">Sign in</Link>

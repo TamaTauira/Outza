@@ -392,7 +392,7 @@ export default function ItineraryPage() {
                       <button type="submit" className="h-11 rounded-full bg-primary px-4 text-sm font-semibold text-on-primary">Save name</button>
                       <button type="button" onClick={() => setNaming(false)} className="h-11 rounded-full border border-border px-4 text-sm">Cancel</button>
                     </form>
-                  ) : <h2 className="font-display text-2xl font-bold sm:text-3xl">{title}</h2>}
+                  ) : <h2 className="font-display text-h2">{title}</h2>}
                   <p className="mt-2 text-sm text-muted-foreground">
                     {days.length === 1 ? dayLabel(days[0]) : `${days.length} days`}
                     {' · '}{arranged.length} {arranged.length === 1 ? 'stop' : 'stops'}
@@ -503,7 +503,7 @@ export default function ItineraryPage() {
         )}
 
         <section ref={agendaRef} className="mt-10 scroll-mt-24">
-          <h2 className="font-display text-2xl font-bold">What’s next on the agenda?</h2>
+          <h2 className="font-display text-h2">What’s next on the agenda?</h2>
           <div className="mt-4 grid gap-3 md:grid-cols-3">
             <button type="button" onClick={() => openPanel('event')} className="rounded-3xl bg-card p-4 text-left shadow-[var(--vp-shadow-sm)] hover:shadow-[var(--vp-shadow-md)]">
               <Search className="h-5 w-5 text-primary" />

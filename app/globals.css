@@ -242,7 +242,9 @@
   min-height: 18rem;
 }
 .vp-hero-title {
-  font-size: clamp(2rem, 5vw, 3.5rem);
+  /* N1 (audit v3): the hero H1 is the --h1 token (32px) at every width —
+     the old clamp computed 56px at desktop widths. */
+  font-size: var(--h1);
   line-height: 1.12;
 }
 
@@ -253,7 +255,10 @@
   min-height: 0;
 }
 .vp-hero-card--compact .vp-hero-title {
-  font-size: clamp(1.4rem, 3.5vw, 2.45rem);
+  /* N1 (audit v3): the compact hero H1 also lands on the --h1 token (32px) —
+     the old clamp computed a fractional 22.4px at phone widths and 39.2px
+     at desktop widths. Size only: the compact structure is unchanged. */
+  font-size: var(--h1);
   line-height: 1.08;
 }
 
@@ -1210,7 +1215,9 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 
 .vp-display {
   font-family: var(--font-display), Manrope, sans-serif;
-  font-size: clamp(2rem, 6vw, var(--vp-display));
+  /* N1 (audit v3): display type is the marketing token (36px) at every
+     width — the old clamp computed 32px at 390px and 56px at 1440px. */
+  font-size: var(--vp-display);
   line-height: var(--vp-display-lh);
   font-weight: 800;
   letter-spacing: -0.03em;
