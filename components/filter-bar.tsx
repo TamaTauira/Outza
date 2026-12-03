@@ -3,17 +3,16 @@ import { SearchField } from '@/components/ui/search-field'
 import { cn } from '@/lib/utils'
 
 /**
- * The When control is one segmented bar in the Board/List/Map toggle's
- * language: a muted pill track with 2px padding and 44px segments in the
- * toggle's type. Every pill, chip and segmented control on the site
- * shares one selected treatment (R-55): brand orange with near-black
- * ink, the pressed-chip colours — the When bar, the view toggle, the
- * category chips and the shared Chip all read selected the same way.
- * On narrow screens the segments share the track width — the date
- * segment takes a wider share, with a floor at its own content size so
- * its calendar icon and label never clip or squeeze on long labels
- * ("Wed, 31 Dec") — and on wide screens they size to their content,
- * like the toggle itself.
+ * Segmented-bar language shared by the browse controls: a muted pill
+ * track with 2px padding and 44px segments. Every pill, chip and
+ * segmented control on the site shares one selected treatment (R-55):
+ * brand orange with near-black ink, the pressed-chip colours — the
+ * view toggle, the category chips and the shared Chip all read
+ * selected the same way. On narrow screens the segments share the
+ * track width — the date segment takes a wider share, with a floor at
+ * its own content size so its calendar icon and label never clip or
+ * squeeze on long labels ("Wed, 31 Dec") — and on wide screens they
+ * size to their content, like the toggle itself.
  */
 function whenSegmentClass(pressed: boolean, wide: boolean, content = false) {
   return cn(
@@ -29,15 +28,15 @@ function whenSegmentClass(pressed: boolean, wide: boolean, content = false) {
   )
 }
 
-/** Class for the date-picker trigger, which renders as the bar's last segment. */
+/** Class for the date-picker trigger, which renders as a segment. */
 export function filterChipClass(pressed: boolean) {
   return whenSegmentClass(pressed, true)
 }
 
 /**
- * Class for a segment of a SegmentBar, in the When bar's language — but
- * sized to its content rather than flexed to an equal share of the track.
- * A SegmentBar is only as wide as its segments, so the When bar's sharing
+ * Class for a segment of a SegmentBar, in the segmented language —
+ * sized to its content rather than flexed to an equal share of the
+ * track. A SegmentBar is only as wide as its segments, so the sharing
  * sizing would squeeze the longer label ("Reset Filters") into the
  * shorter segment's width and push its text onto the track's edge.
  */
@@ -46,13 +45,11 @@ export function filterSegmentClass(pressed: boolean) {
 }
 
 /**
- * One segmented bar in the When bar's language — the same muted pill
- * track, padding and segment type — for a control that is not the When
- * bar itself (the filter rail's Filters / Reset Filters bar). Sharing
- * the track markup and the segment class keeps every segmented control
- * on the board in the one treatment instead of per-surface copies. The
- * bar carries the same shrink-0 protection as the chips it sits beside,
- * so a scrolling rail scrolls past it instead of compressing it.
+ * One segmented bar in the shared language — the same muted pill
+ * track, padding and segment type — for a control that is not a When
+ * bar (the Saved toggle family). Sharing the track markup and the
+ * segment class keeps every segmented control in the one treatment
+ * instead of per-surface copies.
  */
 export function SegmentBar({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -62,9 +59,24 @@ export function SegmentBar({ label, children }: { label: string; children: React
   )
 }
 
+/**
+ * The browse control chrome, collapsed to ONE sticky row (audit v3
+ * H2): [Search] [Filters, with its active-count badge] [Board/List/Map
+ * icon toggle]. The row is 64px tall — the 48px view toggle (44px
+ * segments in a 2px-padded track; the search field and the Filters
+ * button are 44px) plus 8px of padding above and below — and it pins
+ * under the site header while the panel scrolls. The Day/Night/
+ * Weekend/date segmented bar that used to sit above the search field
+ * is gone: the one "when?" model now lives in the filter panel's When
+ * section (Day / Night / Weekend / Pick a date + From/To). The
+ * category/type rail still renders below the row (the `children`),
+ * outside the sticky element, and the count line still follows it —
+ * the collapse removes chrome rows, not the rail or the count.
+ * Discover and Local both render this component with their own
+ * search/filters/view controls slotted in, so the row can never
+ * drift between the two surfaces.
+ */
 export function FilterBar({
-  dates,
-  picker,
   searchId,
   searchValue,
   onSearch,
@@ -73,10 +85,10 @@ export function FilterBar({
   searchLabel,
   searchList,
   searchExtra,
+  filtersControl,
+  viewControl,
   children,
 }: {
-  dates: { key: string; label: string; pressed: boolean; onClick: () => void }[]
-  picker?: ReactNode
   searchId: string
   searchValue: string
   onSearch: (value: string) => void
@@ -85,38 +97,40 @@ export function FilterBar({
   searchLabel: string
   searchList?: string
   searchExtra?: ReactNode
+  /** The Filters button (with active-count badge) that opens the filter panel. */
+  filtersControl: ReactNode
+  /** The Board/List/Map toggle for this surface. */
+  viewControl: ReactNode
   children?: ReactNode
 }) {
   return (
-    <div className="px-3 sm:px-4">
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
-        <div className="flex items-center gap-1 rounded-full bg-muted p-0.5 lg:shrink-0" role="group" aria-label="When">
-          {dates.map((chip) => (
-            <button key={chip.key} type="button" aria-pressed={chip.pressed} onClick={chip.onClick} className={whenSegmentClass(chip.pressed, false)}>
-              <span className="truncate">{chip.label}</span>
-            </button>
-          ))}
-          {picker}
-        </div>
-        <div className="min-w-0 flex-1">
-          <SearchField
-            id={searchId}
-            soft
-            value={searchValue}
-            onChange={onSearch}
-            onClear={onClear}
-            placeholder={searchPlaceholder}
-            label={searchLabel}
-            list={searchList}
-          />
-          {searchExtra}
+    <>
+      <div className="sticky top-[var(--vp-header-offset)] z-30 bg-card px-3 py-2 sm:px-4">
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <SearchField
+              id={searchId}
+              soft
+              value={searchValue}
+              onChange={onSearch}
+              onClear={onClear}
+              placeholder={searchPlaceholder}
+              label={searchLabel}
+              list={searchList}
+            />
+            {searchExtra}
+          </div>
+          {filtersControl}
+          {viewControl}
         </div>
       </div>
       {children ? (
-        <div className="vp-filter-cats mt-2 flex items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
-          {children}
+        <div className="px-3 sm:px-4">
+          <div className="vp-filter-cats flex items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0">
+            {children}
+          </div>
         </div>
       ) : null}
-    </div>
+    </>
   )
 }
