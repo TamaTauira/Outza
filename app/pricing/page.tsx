@@ -120,7 +120,6 @@ export default async function PricingPage() {
             </tbody>
           </table>
         </div>
-        <p className="mt-4 text-sm text-muted-foreground">Placements are labelled Sponsored. Headliner stays in the event’s city. {ADDONS.find((addon) => addon.key === 'FRONTROW')?.name} is the add-on that can show in every city. GST is included in every price above.</p>
 
         <h2 className="mt-12 font-display text-2xl font-bold">Passes — when it’s last minute</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">One-off · a Sponsored card in Coming up next for that city. They do not replace the Featured row.</p>
@@ -148,6 +147,8 @@ export default async function PricingPage() {
             <p className="mt-3 text-sm text-muted-foreground">Runs until the event ends. One per event. Cancelling it yourself takes it off the page and does not automatically refund a spot that ran. See the refund policy.</p>
           </article>
         </div>
+
+        <p className="mt-6 text-sm text-muted-foreground">Placements are labelled Sponsored. Headliner stays in the event’s city. {ADDONS.find((addon) => addon.key === 'FRONTROW')?.name} is the add-on that can show in every city. GST is included in every price above.</p>
 
         <h2 className="mt-12 font-display text-2xl font-bold">Monthly organiser plans</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">For organisers with something on all the time. These are the same plans, at the same prices, as Pro &amp; billing in the promoter dashboard. They are separate from {PRO_PLAN.name} above: that is a one-off {PRO_PLAN.days} days pass, not a subscription.</p>
