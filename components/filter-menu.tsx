@@ -100,12 +100,15 @@ export function DateRangeFields({
   dateTo: string
   onCommit: (field: 'dateFrom' | 'dateTo', iso: string) => void
   /**
-   * Values owned by the caller that change whenever a committed filter
-   * action happens outside these fields (a preset, Reset, a bar pick, a
-   * toggle, a suburb/type pick). The date strings alone cannot signal
-   * that: an external write of the same string ('' over '', a preset
-   * whose from equals the committed from) is indistinguishable from
-   * nothing happening, so the caller passes this signal explicitly.
+   * Signal owned by the caller: it must change on every committed
+   * filter action outside these fields (a preset, Reset, a bar pick, a
+   * toggle, a suburb/type pick) — including an action that writes
+   * values equal to those already held, which the date strings alone
+   * cannot signal ('' over '' is indistinguishable from nothing
+   * happening). Discover passes its filters object, whose identity
+   * changes on every committed action; Local's panel passes its own
+   * action tick alongside its filter values, because its setters bail
+   * on a same-value write.
    */
   externalDeps: unknown[]
 }) {
@@ -171,12 +174,13 @@ export function DateRangeFields({
     setError(pairError(nextFrom, nextTo, dateFrom, dateTo))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, externalDeps)
-  // The echo suppresses the external-action effect only on the render
-  // where the commit itself lands; any later render retires it, so a
-  // stale echo can never mask a subsequent external action. No
-  // dependency array: this runs after every render, and its declaration
-  // after the externalDeps effect guarantees that effect sees the echo
-  // first on the landing render.
+  // The echo suppresses the external-action effect only on the commit's
+  // own landing render: this every-render effect, declared after the
+  // externalDeps effect, retires it on that render, and handleBlur
+  // retires it too — so an echo left by a commit that produced no
+  // render (possible on Local, whose commits do not rebuild a filters
+  // object) is gone before any later external action can be masked.
+  // No dependency array: this runs after every render.
   useEffect(() => {
     echoRef.current = null
   })
@@ -213,6 +217,14 @@ export function DateRangeFields({
   }
   const handleBlur = () => {
     focusedRef.current = null
+    // Retire the echo on blur: an echo may only suppress the
+    // external-action effect on the render where its own commit lands;
+    // that render's effects always flush before a blur is dispatched,
+    // and every pointer/keyboard path to an external action blurs the
+    // focused field first — so retiring the echo here guarantees a
+    // no-render commit's echo cannot survive to mask a later external
+    // action.
+    echoRef.current = null
     setError(pairError(textFrom, textTo, dateFrom, dateTo))
   }
   return (
@@ -571,13 +583,21 @@ export function LocalFilterMenuPanel({
   // The Area chips present A–Z (sortAreasAZ), whatever order the feed
   // supplied them in; the picked suburb's membership reads the same set.
   const orderedSuburbs = sortAreasAZ(suburbs)
+  // Local's parent setters bail when a pick writes the value already
+  // held (re-picking the active preset in Local's default state, All
+  // Areas over no suburb), which would otherwise give DateRangeFields
+  // no signal that an external action happened; the panel therefore
+  // bumps its own action tick on every panel-originated pick and
+  // passes it in externalDeps.
+  const [actionTick, setActionTick] = useState(0)
+  const bumpTick = () => setActionTick((t) => t + 1)
   return (
     <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
       <div>
         <MenuGroupLabel>When</MenuGroupLabel>
         <div className="flex flex-wrap gap-1.5">
           {LOCAL_DATE_PRESETS.map((p) => (
-            <MenuChip key={p.key} tone="panel" active={!rangeActive && when === p.when} onClick={() => onPreset(p.key)}>
+            <MenuChip key={p.key} tone="panel" active={!rangeActive && when === p.when} onClick={() => { bumpTick(); onPreset(p.key) }}>
               {p.label}
             </MenuChip>
           ))}
@@ -587,7 +607,7 @@ export function LocalFilterMenuPanel({
         <DateRangeFields
           dateFrom={dateFrom}
           dateTo={dateTo}
-          externalDeps={[when, suburb, isFree, isLGBTI, pickedTypes]}
+          externalDeps={[actionTick, when, suburb, isFree, isLGBTI, pickedTypes]}
           onCommit={(field, iso) => (field === 'dateFrom' ? onRange(iso, dateTo) : onRange(dateFrom, iso))}
         />
       </div>
@@ -599,16 +619,16 @@ export function LocalFilterMenuPanel({
         <div className="mt-5">
           <MenuGroupLabel>Area</MenuGroupLabel>
           <div className="flex flex-wrap gap-1.5">
-            <MenuChip tone="panel" active={!suburb} onClick={() => onSuburb('')}>
+            <MenuChip tone="panel" active={!suburb} onClick={() => { bumpTick(); onSuburb('') }}>
               All Areas
             </MenuChip>
             {suburb && !suburbs.includes(suburb) ? (
-              <MenuChip tone="panel" active onClick={() => onSuburb('')}>
+              <MenuChip tone="panel" active onClick={() => { bumpTick(); onSuburb('') }}>
                 {suburb}
               </MenuChip>
             ) : null}
             {orderedSuburbs.map((s) => (
-              <MenuChip key={s} tone="panel" active={suburb === s} onClick={() => onSuburb(suburb === s ? '' : s)}>
+              <MenuChip key={s} tone="panel" active={suburb === s} onClick={() => { bumpTick(); onSuburb(suburb === s ? '' : s) }}>
                 {s}
               </MenuChip>
             ))}
