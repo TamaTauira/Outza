@@ -157,7 +157,7 @@ export default async function PricingPage() {
         <div className="mt-6 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
           {PLANS.map((plan) => (
             <div key={plan.id} className="flex flex-col rounded-2xl border border-border bg-card p-6 shadow-sm">
-              {plan.monthlyCents > 0 && <span className="mb-4 flex rounded-full bg-primary px-3 py-1 text-xs font-bold uppercase tracking-wider text-primary-foreground">Subscription</span>}
+              <span className="mb-4 flex rounded-full bg-primary px-3 py-1 text-xs font-bold uppercase tracking-wider text-primary-foreground">Subscription</span>
               <p className="font-display text-xl font-bold">{plan.name}</p>
               <p className="mt-4 text-4xl font-bold">{formatAud(plan.monthlyCents)}{plan.monthlyCents > 0 && <span className="text-sm font-normal text-muted-foreground"> / month</span>}</p>
               {plan.monthlyCents === 0
