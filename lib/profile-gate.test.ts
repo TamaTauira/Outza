@@ -2,33 +2,31 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-// The gate renders inline in the app tree (components/providers.tsx), NOT
-// inside a portal. A modal Radix dialog elsewhere on the page — the event
-// peek, the sheets — sets `pointer-events: none` on <body> while it is
-// open and re-enables only its own layer. Without its own
-// `pointer-events-auto`, the gate inherits the body's `none`: it still
-// paints on top (z-[100]) but every tap falls through to the dialog
-// underneath, so its Skip button was untappable whenever the gate
-// presented over the peek (audit v2, Batch B follow-up). The class is
-// load-bearing — do not strip it in a class cleanup.
-test('profile gate root re-enables pointer events on itself', () => {
+// The gate must present as a modal Radix dialog layer — the same primitive
+// as the event peek and the sheets. Rendered inline (as it originally
+// was), it sat outside every Radix layer: a modal dialog beneath it sets
+// `pointer-events: none` on <body> and re-enables only its own layer, so
+// the gate painted on top (z-[100]) but every tap fell through to the
+// dialog underneath — its Skip button was untappable whenever the gate
+// presented over the peek — and the dialog's focus trap pulled focus out
+// of the gate's fields (audit v2, Batch B follow-up). As the top layer of
+// the stack, the gate hit-tests and holds focus correctly, and the layer
+// beneath is paused — preserved, not dismissed — until the gate goes.
+test('profile gate presents as a modal Radix dialog layer', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
-  assert.match(gate, /fixed inset-0 z-\[100\][^"]*pointer-events-auto/)
+  assert.match(gate, /DialogPrimitive\.Root open/)
+  assert.match(gate, /DialogPrimitive\.Portal/)
+  assert.match(gate, /DialogPrimitive\.Overlay className="fixed inset-0 z-\[100\] bg-black\/60 backdrop-blur-sm"/)
+  assert.match(gate, /DialogPrimitive\.Content/)
 })
 
-// The same layer also listens on the document for outside pointer-downs
-// and focus moves. Once the gate can be tapped at all, its taps must not
-// read as "outside" interactions for the layer beneath — the first tap on
-// a gate field would dismiss the peek the visitor just came from, and the
-// layer's focus trap would pull focus out of the gate's fields. The gate
-// root therefore stops pointer-down and focus events from propagating
-// past it, via native listeners on the root element (React's synthetic
-// handlers delegate from the document — the same node the layer listens
-// on — where stopPropagation cannot shield it). These listeners are
-// load-bearing for the same reason as the class.
-test('profile gate keeps its interactions from the document-level layer listeners', () => {
+// The gate closes only via its own buttons (Skip / Save and Continue /
+// Sign out instead). Radix's own dismissal paths — escape key and
+// outside interactions — must stay suppressed, or the layer machinery
+// would add ways to dismiss the gate that it never had.
+test('profile gate suppresses Radix dismissal paths', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
-  assert.match(gate, /root\.addEventListener\('pointerdown', shield\)/)
-  assert.match(gate, /root\.addEventListener\('focusin', shield\)/)
-  assert.match(gate, /ref=\{rootRef\}/)
+  assert.match(gate, /onEscapeKeyDown=\{\(e\) => e\.preventDefault\(\)\}/)
+  assert.match(gate, /onPointerDownOutside=\{\(e\) => e\.preventDefault\(\)\}/)
+  assert.match(gate, /onInteractOutside=\{\(e\) => e\.preventDefault\(\)\}/)
 })
