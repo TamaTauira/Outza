@@ -13,11 +13,12 @@ import { ProfileFields } from '@/components/profile-fields'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { isPostcode, parseBirthYear } from '@/lib/profile-shared'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
+import { firstHomeStayActive, isGateDismissed, markGateDismissed, noteRoute, shouldPresentGate } from '@/lib/profile-gate-logic'
 
 const OPEN_PATHS = ['/privacy', '/how-listings-work', '/disclaimer', '/login', '/signup']
 
-const skipKey = (uid: string) => `vp-profile-step-skip:${uid}`
 const skipCountKey = (uid: string) => `vp-profile-step-skips:${uid}`
+const safeSessionStorage = () => { try { return sessionStorage } catch { return null } }
 /** Skips are bounded: after this many, the step stops offering one and the
  * year must be supplied (or the visitor signs out) — the age check behind
  * the year cannot be put off forever. */
@@ -31,6 +32,14 @@ const MAX_SKIPS = 3
  * (MAX_SKIPS): a birth year stays required to finish, so event-goers
  * without one (e.g. Google sign-ups, older accounts) are asked until
  * it's collected.
+ *
+ * Presentation is deliberately narrow (C6): the step may only appear
+ * at a natural break — the member's first stay on the home page this
+ * session, with no other layer open — never over a page the member
+ * is acting on, and never on a later return home; a skip dismisses
+ * it for the rest of the session. The rules live in
+ * lib/profile-gate-logic.ts; this component only wires them to the
+ * session, the route and the DOM.
  */
 export function ProfileGate() {
   const { data: session, status } = useSession() || {}
@@ -42,6 +51,15 @@ export function ProfileGate() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [skips, setSkips] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const [otherLayerOpen, setOtherLayerOpen] = useState(false)
+  // Whether the member is still in their first home stay of the
+  // session. The stay itself is tracked in module scope in
+  // lib/profile-gate-logic.ts (it must survive this component's
+  // remounts); this state only mirrors it so route changes re-render
+  // the presentation decision. Seeded from the mount route, then
+  // updated by the route effect below.
+  const [firstStay, setFirstStay] = useState(() => { noteRoute(pathname); return firstHomeStayActive() })
   const formRef = useRef<HTMLFormElement>(null)
 
   // Radix layers are mount-ordered: the last-mounted modal layer is the
@@ -66,13 +84,23 @@ export function ProfileGate() {
     }, 0)
     return () => clearTimeout(t)
   }, [pathname])
+
+  // Feed every route into the first-home-stay tracker: arriving home
+  // for the first time this session opens the stay, leaving home
+  // closes it for good, and a later return home can never re-open
+  // it — so the gate can only ever present during that first stay.
+  useEffect(() => {
+    noteRoute(pathname)
+    setFirstStay(firstHomeStayActive())
+  }, [pathname])
+
   const uid = session?.user?.id
 
   useEffect(() => {
     if (status !== 'authenticated' || !uid) { setNeeded(false); return }
     try { setSkips(Number(localStorage.getItem(skipCountKey(uid)) ?? 0) || 0) } catch {}
-    let skipped = false
-    try { skipped = sessionStorage.getItem(skipKey(uid)) === '1' } catch {}
+    const skipped = isGateDismissed(uid, safeSessionStorage())
+    setDismissed(skipped)
     if (skipped) { setNeeded(false); return }
     let live = true
     const retry = createReconnectRetry()
@@ -95,15 +123,31 @@ export function ProfileGate() {
     return () => { live = false; retry.stop() }
   }, [status, uid])
 
-  if (!needed || OPEN_PATHS.some((p) => pathname?.startsWith(p))) return null
+  // While the gate is waiting for its natural break, watch for another
+  // layer (the event peek, a sheet, the header city picker's listbox)
+  // opening on the home page: the gate must not present over it — as
+  // the top modal layer it would pause the layer beneath and eat its
+  // taps (C6). The gate's own layer is excluded by its label, so
+  // presenting does not trip the watch and un-present the gate.
+  useEffect(() => {
+    if (!needed || dismissed || pathname !== '/' || !firstStay) { setOtherLayerOpen(false); return }
+    const check = () => {
+      setOtherLayerOpen(!!document.querySelector('[role="dialog"]:not([aria-label="Make it yours"]), [role="alertdialog"], [role="listbox"]'))
+    }
+    check()
+    const observer = new MutationObserver(check)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [needed, dismissed, pathname, firstStay])
+
+  if (!shouldPresentGate({ needed, dismissed, pathname, firstStay, otherLayerOpen }) || OPEN_PATHS.some((p) => pathname?.startsWith(p))) return null
 
   const skip = () => {
     if (uid) {
-      try {
-        sessionStorage.setItem(skipKey(uid), '1')
-        localStorage.setItem(skipCountKey(uid), String(skips + 1))
-      } catch {}
+      markGateDismissed(uid, safeSessionStorage())
+      try { localStorage.setItem(skipCountKey(uid), String(skips + 1)) } catch {}
     }
+    setDismissed(true)
     setNeeded(false)
   }
 
@@ -123,15 +167,18 @@ export function ProfileGate() {
   }
 
   // The gate presents as a modal Radix dialog — the same primitive as the
-  // event peek and the sheets — so the layer stack treats it as the top
-  // layer when it presents over one of them. Rendered inline (as it used
-  // to be), it sat outside every layer: a modal dialog beneath it sets
-  // pointer-events: none on <body> and re-enables only its own layer, so
-  // the gate painted on top but every tap fell through to the dialog
-  // underneath, and the dialog's focus trap (a capture-phase document
-  // listener) pulled focus out of the gate's fields. As a layer of its
-  // own, the gate hit-tests and holds focus correctly, and the layer
-  // beneath is paused — preserved, not dismissed — until the gate goes.
+  // event peek and the sheets. It only ever presents at a natural break
+  // (the first home stay of the session, with no other layer open — see
+  // the presentation rules in lib/profile-gate-logic.ts), so when it appears it is the
+  // only layer in the stack: nothing the member was doing is paused
+  // beneath it, and no tap aimed elsewhere can land on it. As a layer
+  // of its own, the gate hit-tests and holds focus correctly. Rendered
+  // inline (as it originally was), it sat outside every layer: a modal
+  // dialog beneath it sets pointer-events: none on <body> and
+  // re-enables only its own layer, so the gate painted on top but every
+  // tap fell through to the dialog underneath, and the dialog's focus
+  // trap (a capture-phase document listener) pulled focus out of the
+  // gate's fields.
   // (The layer machinery enables only the topmost modal layer, so the
   // Content also carries an inline pointer-events override: the gate
   // must stay hit-testable even if a layer ever mounts after it.)
