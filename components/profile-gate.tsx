@@ -43,6 +43,29 @@ export function ProfileGate() {
   const [saving, setSaving] = useState(false)
   const [skips, setSkips] = useState(0)
   const formRef = useRef<HTMLFormElement>(null)
+
+  // Radix layers are mount-ordered: the last-mounted modal layer is the
+  // interactive one. The gate lives in the root providers and persists
+  // across soft navigations, so history navigation can mount a layer
+  // AFTER it — going Back or Forward to an event URL mounts the
+  // intercepting-route peek under the already-displayed gate, and the
+  // peek would take the top-layer slot (the gate's fields would lose
+  // focus to its trap and its dismissal would take the peek with it).
+  // So on any route change, the gate re-mounts its layer last —
+  // deferred past the navigation's own commit, so every layer the
+  // navigation mounted has registered first. The form's state lives in
+  // this component, above the dialog root, so the re-mount loses
+  // nothing.
+  const [layerEpoch, setLayerEpoch] = useState(0)
+  const mountedPathname = useRef(pathname)
+  useEffect(() => {
+    if (mountedPathname.current === pathname) return
+    const t = setTimeout(() => {
+      mountedPathname.current = pathname
+      setLayerEpoch((n) => n + 1)
+    }, 0)
+    return () => clearTimeout(t)
+  }, [pathname])
   const uid = session?.user?.id
 
   useEffect(() => {
@@ -117,7 +140,7 @@ export function ProfileGate() {
   // escape and outside interactions are suppressed, and open-autofocus
   // lands on the form itself rather than ringing the first field.
   return (
-    <DialogPrimitive.Root open onOpenChange={() => {}}>
+    <DialogPrimitive.Root key={layerEpoch} open onOpenChange={() => {}}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm" />
         <DialogPrimitive.Content

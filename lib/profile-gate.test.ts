@@ -33,4 +33,17 @@ test('profile gate suppresses Radix dismissal paths', () => {
   assert.match(gate, /onPointerDownOutside=\{\(e\) => e\.preventDefault\(\)\}/)
   assert.match(gate, /onInteractOutside=\{\(e\) => e\.preventDefault\(\)\}/)
   assert.match(gate, /style=\{\{ pointerEvents: 'auto' \}\}/)
+  assert.doesNotMatch(gate, /modal=\{false\}/)
+})
+
+// Layers are mount-ordered, and the gate persists across soft
+// navigations while layers like the intercepting-route peek mount on
+// navigation — including Back/Forward. On a route change the gate must
+// re-mount its layer last (keyed remount, deferred past the navigation
+// commit), or a layer mounted after it takes the top slot and the
+// original defect returns in that order.
+test('profile gate re-mounts its layer last on route change', () => {
+  const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
+  assert.match(gate, /key=\{layerEpoch\}/)
+  assert.match(gate, /setLayerEpoch\(\(n\) => n \+ 1\)/)
 })
