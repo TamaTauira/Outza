@@ -59,12 +59,23 @@ export function PersonalHome({
   today,
   userId,
   onShown,
+  onRail,
   hideFallback = false,
 }: {
   city: string
   today: string | null
   userId: string
   onShown?: (ids: string[]) => void
+  /**
+   * Whether the "Your kind of night" rail is on the page, reported
+   * from the very fact that renders it (rail.length >= 3, below) —
+   * home-client stands the first-run strip down when the rail
+   * already exists, so the strip's "we'll build Your kind of night"
+   * line never sits next to the built rail (owner ruling, P6
+   * follow-up). Reported only once this member's data has loaded;
+   * until then the parent treats the rail as unknown, not absent.
+   */
+  onRail?: (shown: boolean) => void
   /**
    * The zero-save first-run strip (home-client) owns the fresh
    * account's prompt while the account has no saves, so this layer's
@@ -123,7 +134,12 @@ export function PersonalHome({
   useEffect(() => {
     // Only ids actually rendered are reported: a sub-3 rail hides, and its
     // picks must stay available to the rails below rather than be excluded.
-    if (data) onShown?.(rail.length >= 3 ? railIds : [])
+    // The rail's existence is reported from the same fact, so the parent
+    // can stand the first-run strip down when the rail is already built.
+    if (data) {
+      onShown?.(rail.length >= 3 ? railIds : [])
+      onRail?.(rail.length >= 3)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, railIds.join('|')])
 
