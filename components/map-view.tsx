@@ -18,6 +18,7 @@ import { hasCoarsePointer, mapGestureOptions } from '@/lib/map-gestures'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { areaJumpTarget, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
 import { searchEmptyKind, searchEmptyMessage, searchFitDue, searchPinPoints, searchScopeLabel, type SearchFitArm } from '@/lib/map-search'
+import { boardWindowRows, pinCounts, type MapWindowScope } from '@/lib/count-truth'
 import { isPaidListing } from '@/lib/quality'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { isBareNetworkFault } from '@/lib/network-fault'
@@ -49,6 +50,14 @@ interface MapViewProps {
    *  counts, computed from the full set the board is showing — otherwise
    *  the chip would claim every event in scope has a location. */
   countsOverride?: { pinned: number; total: number; unpinned: number }
+  /** The board's time-of-day window for today, when one is in force
+   * (Discover passes it via lib/count-truth's mapWindowScope). The
+   * map's own scope is the whole day, so the chip's total is the
+   * span's — wider than the windowed List headline beside it. When
+   * this is set the map labels that difference under the map and
+   * offers a one-tap Apply that narrows its pins and its chip to
+   * the List's exact windowed set (audit v3 C2). */
+  boardWindow?: (MapWindowScope & { day: string; today: string }) | null
   focusId?: string | null
   onSelect?: (id: string) => void
   countNoun?: string
@@ -155,7 +164,7 @@ function markerIcon(L: any, e: { category?: string | null }, color: string, tier
 const LOC_KEY = 'outza-location-v1' // 'granted' | 'declined' (consent only, coordinates are never stored)
 type LocState = LocateState
 
-export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
+export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, boardWindow = null, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
   const router = useRouter()
   const mapRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
@@ -163,7 +172,14 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const markersRef = useRef<any>(null)
   const markerById = useRef<Map<string, any>>(new Map())
   const goldRef = useRef<any>(null)
-  const [events, setEvents] = useState<any[]>([])
+  const [fetchedEvents, setEvents] = useState<any[]>([])
+  // The board's time-of-day window, applied on the visitor's tap
+  // (audit v3 C2): the held set narrows to boardWindowRows — the
+  // exact rows the List's windowed headline counts — so the pins
+  // and the chip state the List's total. Unapplied, the map keeps
+  // its whole-day scope and labels the difference (see below).
+  const [windowApplied, setWindowApplied] = useState(false)
+  useEffect(() => { setWindowApplied(false) }, [boardWindow?.window, boardWindow?.day, searchQuery, city, filters.dateFrom, filters.dateTo])
   const [featured, setFeatured] = useState<any[]>([])
   // The count chip's scope numbers from the events feed itself (audit
   // v2 H8): the feed computes them over the query's full set, so they
@@ -206,6 +222,14 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme !== 'light'
   const locked = Array.isArray(eventsOverride)
+  const windowRows = useMemo(
+    () => (boardWindow && windowApplied && !locked
+      ? boardWindowRows(fetchedEvents, { window: boardWindow.window, day: boardWindow.day, today: boardWindow.today, nowMinutes: sydneyNow().minutes, hideEnded: true })
+      : null),
+    [boardWindow, windowApplied, locked, fetchedEvents],
+  )
+  const events = windowRows ?? fetchedEvents
+  const windowCounts = windowRows ? pinCounts(windowRows) : null
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
 
@@ -685,14 +709,14 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
     for (const e of events) if (e?.latitude != null && e?.longitude != null) pinned++
     return { pinned, total: events.length, unpinned: events.length - pinned }
   })()
-  const chipCounts = countsOverride ?? (locked ? heldCounts : scopeCounts ?? heldCounts)
+  const chipCounts = windowCounts ?? countsOverride ?? (locked ? heldCounts : scopeCounts ?? heldCounts)
   // Certification comes only from a counts source that describes the
   // whole scope: a locked surface's override, or the feed's counts
   // paired with a load that gathered every counted row. A locked
   // mount WITHOUT an override deliberately does not certify — its
   // override set is pins-only, so the scope wording would repeat the
   // degenerate claim this fix removed; it degrades instead.
-  const scopeCertified = countsOverride != null || (scopeCounts != null && scopeComplete)
+  const scopeCertified = windowCounts != null || countsOverride != null || (scopeCounts != null && scopeComplete)
   // The honest search empty state (lib/map-search): which of the three
   // ways "no pins here" is true, and the line that says exactly that —
   // the day scope the search silently ran in included.
@@ -781,6 +805,21 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           under it. The count and the zoom buttons live in the map
           itself, as overlays. */}
       <div className="vp-map-below mt-3">
+      {boardWindow && !locked && scopeCounts != null && scopeComplete && (
+        <div className="relative mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-card p-3 text-sm text-card-foreground shadow-sm ring-1 ring-border" role="status">
+          {windowApplied && windowCounts ? (
+            <>
+              <span>Showing the list’s ‘{boardWindow.label}’ scope — {windowCounts.total} {windowCounts.total === 1 ? 'event' : 'events'} today.</span>
+              <button type="button" onClick={() => setWindowApplied(false)} className="rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">Show the whole day</button>
+            </>
+          ) : (
+            <>
+              <span>{scopeCounts.total} {scopeCounts.total === 1 ? 'event' : 'events'} today in total — the map shows the whole day and ignores the ‘{boardWindow.label}’ filter.</span>
+              <button type="button" onClick={() => setWindowApplied(true)} className="rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">Apply ‘{boardWindow.label}’</button>
+            </>
+          )}
+        </div>
+      )}
       {(loc === 'denied' || loc === 'unavailable') && (
         <div className="relative mb-3 rounded-xl bg-card p-3 pr-9 text-sm text-card-foreground shadow-sm ring-1 ring-border">
           <button onClick={() => setLoc('idle')} className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label="Dismiss">
