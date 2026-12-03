@@ -48,7 +48,7 @@ export function ViewToggle<T extends string = 'list' | 'map'>({
             className={cn(
               'inline-flex min-w-0 items-center justify-center rounded-full font-semibold transition-colors',
               iconOnly
-                ? 'h-11 px-2.5'
+                ? 'h-11 px-2'
                 : compact
                   ? 'h-11 gap-1 px-2 text-xs sm:gap-1.5 sm:px-4 sm:text-sm'
                   : 'h-11 gap-1.5 px-3 text-sm sm:px-4',
