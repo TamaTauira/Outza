@@ -236,7 +236,9 @@ test('the free and LGBTIQ+ toggles narrow the feed on the item flags', () => {
     row({ id: 'p', isFree: false, title: 'Ticketed sale' }),
     row({ id: 'q', section: 'community-events', title: 'Queer social', isLGBTI: true }),
   ])
-  assert.deepEqual(filterFeed(items, { isFree: true }).map((i) => i.id), ['f', 'q'])
+  // dedupeFeed returns the feed title-sorted (Queer social before
+  // Saturday garage sale), so the free subset keeps that order.
+  assert.deepEqual(filterFeed(items, { isFree: true }).map((i) => i.id), ['q', 'f'])
   // Only an explicit true survives the LGBTIQ+ toggle: listings without
   // the flag (undefined) are excluded, never guessed in.
   assert.deepEqual(filterFeed(items, { isLGBTI: true }).map((i) => i.id), ['q'])
