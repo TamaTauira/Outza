@@ -249,7 +249,7 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
         href={item.href}
         aria-current={current ? 'page' : undefined}
         aria-label={name}
-        className="vp-bottom-tab"
+        className={item.key === 'itinerary' ? 'vp-bottom-tab vp-bottom-tab--itinerary' : 'vp-bottom-tab'}
         onPointerDown={(event) => {
           bounceIcon(event.currentTarget)
           buzz()

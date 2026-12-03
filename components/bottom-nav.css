@@ -42,7 +42,7 @@
   (spanning: single-fold-vertical) {
   :root {
     --vp-bottom-nav-bar: 3.5rem;
-    --vp-ask-raise: 1.65rem;
+    --vp-ask-raise: 1.375rem;
     --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + var(--vp-safe-bottom));
   }
 
@@ -212,6 +212,14 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.vp-bottom-tab--itinerary {
+  /* C1 (Ruthless Audit v3, owner-approved 2026-12-04): "Itinerary" gets a
+     fixed 64px column. The other tabs fund it by sharing what is left —
+     at 390px they go from ~55.7px to ~54.3px each — so no label needs
+     the old negative-tracking squeeze to fit. */
+  flex: 0 0 4rem;
+}
+
 .vp-bottom-tab:hover {
   color: hsl(var(--foreground));
 }
@@ -259,8 +267,12 @@
 
 .vp-bottom-count {
   position: absolute;
-  top: -0.28rem;
-  right: -0.15rem;
+  /* C1: the badge used to spill 0.15rem past the icon box towards the
+     Menu tab and collided with the Menu avatar's space. Its right edge
+     now sits inside the Saved icon box, so the whole badge stays inside
+     the Saved column. */
+  top: -0.35rem;
+  right: 0.1rem;
   min-width: 1rem;
   padding: 0 0.2rem;
   border: 1px solid hsl(var(--border));
@@ -286,7 +298,10 @@
 .vp-ask {
   position: relative;
   display: flex;
-  flex: 1 1 0;
+  /* C1: the Ask column is fixed at 54px (x-centre ±27px) at phone widths
+     so the 52px orb below always stays inside its own column, whatever
+     the viewport does to the flexible tabs either side. */
+  flex: 0 0 3.375rem;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
@@ -307,7 +322,11 @@
 .vp-ask-face {
   position: absolute;
   left: 50%;
-  bottom: 1.35rem;
+  /* C1: lowered from bottom: 1.35rem with the reduced --vp-ask-raise.
+     The face is 52px (3.25rem) — x-centre ±26px inside the ±27px Ask
+     column — and its top now protrudes only 14px above the bar, inside
+     the 22px raise. The P1 glow shadow below is unchanged. */
+  bottom: 1.125rem;
   display: grid;
   width: 3.25rem;
   height: 3.25rem;
@@ -333,8 +352,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  letter-spacing: -0.04em;
+  /* C1: nav labels are 11px with letter-spacing 0 (owner-approved
+     exception to the 12px floor in scripts/check-design.ts). */
+  font-size: 11px;
+  letter-spacing: 0;
 }
 
 /* Promoter phone bar: one 12px label, and the longest word stays inside the cell. */
@@ -476,45 +497,16 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
   }
 }
 
-/* Label fit (R-12 / D1): the seven shipped tabs stay, so the labels earn
-   their room from tracking alone. The tracking tightens in steps as the
-   bar narrows, sized so the longest labels ("Together", "Itinerary")
-   fit their cells at every phone width from 320px up — and the label
-   box is never allowed to paint outside its cell, so no letter can
-   slide under the raised Ask face. Below 320px, or under a fallback
-   font wider than the webfont, the ellipsis on .vp-tab-label takes
-   the strain instead of the orb. */
-@container (max-width: 26rem) {
-  .vp-tab-label {
-    letter-spacing: -0.07em;
-  }
-}
-
-@container (max-width: 24rem) {
-  .vp-ask-face {
-    width: 2.4rem;
-    height: 2.4rem;
-    bottom: 1.7rem;
-  }
-}
-
-@container (max-width: 22.5rem) {
-  .vp-tab-label {
-    letter-spacing: -0.1em;
-  }
-
-  .vp-ask-face {
-    width: 2.15rem;
-    height: 2.15rem;
-    bottom: 1.85rem;
-  }
-}
-
-@container (max-width: 21rem) {
-  .vp-tab-label {
-    letter-spacing: -0.13em;
-  }
-}
+/* Label fit (C1, Ruthless Audit v3 — replaces the R-12 tracking squeeze):
+   the seven shipped tabs stay, and the labels now fit by geometry, not
+   by negative tracking: labels are 11px at letter-spacing 0, Itinerary
+   holds a fixed 64px column, Ask holds a fixed 54px column, and the
+   Ask face stays 52px at every phone width, so its bounding box never
+   crosses into the Itinerary column (orb/label overlap = 0px at 390px
+   and 375px — asserted in e2e/bottom-nav.spec.ts and
+   lib/bottom-nav-geometry.test.ts). Below the asserted widths, or
+   under a fallback font wider than the webfont, the ellipsis on
+   .vp-tab-label takes the strain instead of the orb. */
 
 /* Side-by-side fold: keep the whole page on the first screen. */
 @media (horizontal-viewport-segments: 2) {
@@ -631,7 +623,7 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
    viewport segments. Set data-vp-fold="side" on the document element. */
 html[data-vp-fold='side'] {
   --vp-bottom-nav-bar: 3.5rem;
-  --vp-ask-raise: 1.65rem;
+  --vp-ask-raise: 1.375rem;
   --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + var(--vp-safe-bottom));
   background: hsl(var(--background));
 }
@@ -752,7 +744,7 @@ html[data-vp-fold='side'] .vp-hinge {
 
 html[data-vp-fold='stack'] {
   --vp-bottom-nav-bar: 3.5rem;
-  --vp-ask-raise: 1.65rem;
+  --vp-ask-raise: 1.375rem;
   --vp-bottom-nav-offset: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 1px + var(--vp-safe-bottom));
   height: calc((100dvh - 24px) / 2);
   max-height: calc((100dvh - 24px) / 2);
