@@ -26,6 +26,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { HomeRails } from '@/components/home-rails';
 import { PersonalHome } from '@/components/personal-home';
+import { FirstRunStrip } from '@/components/first-run-strip';
 import { ViewToggle } from '@/components/view-toggle';
 import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
@@ -572,9 +573,20 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     <div className="min-h-screen bg-background text-foreground overflow-x-clip">
       <Navbar savedCount={saved.length} />
 
-      <main>
+      <main className="vp-orb-safe">
         {view === 'board' ? (
           <div className="vp-wrap vp-page-top px-4 sm:px-6">
+          {/* P6 (audit v2 H9, Option A): for a signed-in member the
+              personal layer — return strip, then their rail — leads
+              the page, above the hero; the hero itself is untouched.
+              Signed out, PersonalHome never mounts and this container
+              holds the hero alone, exactly as before. The city-data
+              surfaces mount only once the client resolution has run,
+              so none of them can fetch or paint the Sydney seed's
+              events under another city's heading (E2E-13 fix-up). */}
+          {cityResolved && userId && (
+            <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} hideFallback={saved.length === 0} />
+          )}
           <HeroCard
             priority
             density="compact"
@@ -611,23 +623,23 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         ) : null}
 
         <div className={view === 'board' ? 'vp-wrap px-4 pt-hero sm:px-6' : 'vp-wrap vp-page-top px-4 sm:px-6'}>
-        {/* The city-data surfaces mount only once the client resolution has
-            run, so none of them can fetch or paint the Sydney seed's events
-            under another city's heading in the meantime (E2E-13 fix-up). */}
-        {/* For a signed-in member the return strip and their personal rail
-            lead the page (R-09: the strip sits above the rails; R-08: the
-            personal rail is the first rail). Signed out, PersonalHome never
-            mounts and this order is exactly the anonymous one. */}
-        {view === 'board' && cityResolved && userId && (
-          <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} />
-        )}
-        {/* The organic rails lead the board, then Spotlight, then the
-            digest block (audit v2 C6 — Option 2, as approved): a cold
-            visitor meets real events in the first viewport, not paid
-            placements and a newsletter form. The hero is unchanged, and
-            the rails still honour the Spotlight exclusions — they are
-            applied from state at render, so the order of these blocks
-            does not change which cards are claimed where. */}
+        {/* The fresh account's first-run strip (P6): while a signed-in
+            account has no saves, it sits directly under the hero and
+            says what one save starts; the first save retires it for
+            good, and the personal layer above the hero takes over. */}
+        {view === 'board' && cityResolved && userId && saved.length === 0 && <FirstRunStrip />}
+        {/* The organic rails lead the board, then the digest block
+            (audit v2 C6 — Option 2, as approved): a cold visitor meets
+            real events in the first viewport, not paid placements and
+            a newsletter form. The hero is unchanged, and the rails
+            still honour the Spotlight exclusions — they are applied
+            from state at render, so the order of these blocks does
+            not change which cards are claimed where. P6 extends the
+            same reorder to members: for a signed-in member the
+            Spotlight sits below the board (its mount after the
+            BrowsePanel below), so no paid placement stands above any
+            organic content on their home; signed out it keeps this
+            position, above the digest block, exactly as C6 left it. */}
         {view === 'board' && cityResolved && (
           <HomeRails
             city={city}
@@ -637,7 +649,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             excludeIds={[...personalIds, ...heroIds, ...spotlightIds]}
           />
         )}
-        {view === 'board' && cityResolved && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
+        {view === 'board' && cityResolved && !userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
         {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
         {view === 'board' && <BrowsePanel panelRef={boardRef} id="line-up" className="mb-10 scroll-mt-28">
@@ -825,6 +837,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           </>
           }
         </BrowsePanel>}
+        {/* P6: the signed-in member's Spotlight, below the board —
+            no paid placement above any organic content on their home.
+            Same component, same claiming, later position. */}
+        {view === 'board' && cityResolved && userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
         </div>
       </main>
 

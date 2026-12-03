@@ -201,7 +201,7 @@ export function HomeRails({
   const shown = rails.flatMap((r) => r.items.map((ev) => ev.id))
 
   return (
-    <div className="mb-8 space-y-6">
+    <div id="home-rails" className="mb-8 space-y-6">
       {offline && (rows.length > 0 || featured.length > 0) && (
         <p className="text-sm text-muted-foreground" role="status">The connection dropped. Showing the last list. <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="font-semibold text-primary">Try again</button></p>
       )}

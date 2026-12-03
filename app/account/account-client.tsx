@@ -145,7 +145,7 @@ export function AccountClient() {
   const shown = visibleAboutErrors(year, pc, { yearRequired, yearTouched })
 
   return (
-    <main className="vp-wrap vp-page-top min-w-0 overflow-x-clip px-4 pb-6 sm:px-6 sm:pb-8">
+    <main className="vp-wrap vp-page-top min-w-0 overflow-x-clip px-4 pb-6 sm:px-6 sm:pb-8 vp-orb-safe">
       {promoter && <Link href="/promoter" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /> Promoter dashboard</Link>}
       <div className="mt-4">
         <PageHeading>{promoter ? 'Promoter settings' : 'Your account'} {saving && <Loader2 className="inline h-5 w-5 animate-spin text-primary" />}</PageHeading>

@@ -76,7 +76,7 @@ export default async function SearchPage({ searchParams }: Props) {
 
   return (
     <PageShell>
-      <main>
+      <main className="vp-orb-safe">
       <Page className="pb-8">
         <PageHeader title="Search" lede="Search what’s on. The link keeps your words, so you can send it." />
         <SearchPageForm city={cityName} query={q} hints={hints} />
