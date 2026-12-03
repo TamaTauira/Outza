@@ -463,10 +463,15 @@ export function clashMap(list: ItineraryItem[]): Map<string, string[]> {
 /** The visitor's itinerary: on the account when signed in (this device holds the working copy), on this device for guests. Separate from saved favourites. */
 export function useItinerary() {
   const [items, setItems] = useState<ItineraryItem[]>([])
+  // False until the first sync below has landed: `items` starts as an
+  // empty array, so consumers that must not act on a phantom empty
+  // state (e.g. the seen-once planning explainer) gate on `loaded`.
+  const [loaded, setLoaded] = useState(false)
   useEffect(() => {
     // Stops on days before today are never shown
     const sync = () => setItems(read().filter((i) => !i.date || !isPastEvent(i)))
     sync()
+    setLoaded(true)
     window.addEventListener(EVT, sync)
     window.addEventListener('storage', sync)
     return () => { window.removeEventListener(EVT, sync); window.removeEventListener('storage', sync) }
@@ -501,7 +506,7 @@ export function useItinerary() {
     write([])
   }, [])
 
-  return { items, has, add, remove, update, clear }
+  return { items, has, add, remove, update, clear, loaded }
 }
 
 /** Builds an itinerary entry from an event as returned by the APIs. */

@@ -18,6 +18,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useItinerary, useItineraryLabel, useItineraryStorage, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, itineraryFinish, eventToItem, type ItineraryItem } from '@/lib/itinerary'
 import { PlanningExplainer } from '@/components/planning-explainer'
+import { ExampleCard, ExampleCardLatch } from '@/components/example-card'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayClock, formatTime } from '@/lib/format'
 import { formatAddress, formatVenueLine } from '@/lib/place'
@@ -126,7 +127,7 @@ export default function ItineraryPage() {
   const { saved } = useSaved()
   const { status } = useSession() || {}
   const storage = useItineraryStorage()
-  const { items, add, remove, update, clear, has } = useItinerary()
+  const { items, add, remove, update, clear, has, loaded: itineraryLoaded } = useItinerary()
   const { label, save: saveLabel } = useItineraryLabel()
   const [editing, setEditing] = useState<string | null>(null)
   const [naming, setNaming] = useState(false)
@@ -340,7 +341,8 @@ export default function ItineraryPage() {
       <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
         <PageHero variant="itinerary" />
 
-        {arranged.length === 0 && <PlanningExplainer />}
+        {arranged.length === 0 && <PlanningExplainer surface="itinerary" ready={itineraryLoaded} />}
+        <ExampleCardLatch surface="itinerary" hasRealItem={arranged.length > 0} />
 
         {shared.length > 0 && (
           <section className="mt-hero rounded-card border border-border bg-card p-card" aria-label="Shared Itinerary">
@@ -368,14 +370,19 @@ export default function ItineraryPage() {
               action={<Button type="button" onClick={() => openPanel('event')}>Add a stop</Button>}
               secondary={status !== 'authenticated' ? { href: '/login?next=/itinerary', label: 'Sign in' } : undefined}
             />
-            <aside className="mt-hero rounded-card bg-card p-card shadow-vp-sm" aria-label="Example itinerary">
-              <p className="vp-eyebrow text-muted-foreground">Example only. Not your Itinerary, and not a real listing.</p>
+            {/* Audit v3 N12: the example stops live in the one
+                dismissible example card. This block renders only while
+                the itinerary is empty; the first real stop sets the
+                page-level ExampleCardLatch above, so the card never
+                returns even if the itinerary empties again. */}
+            <ExampleCard surface="itinerary" hasRealItem={arranged.length > 0} label="Example itinerary" invite="See how a plan looks — tap to clear">
+              <p className="text-sm text-muted-foreground">Not your Itinerary, and not a real listing.</p>
               <ol className="mt-3 space-y-2 text-sm text-muted-foreground">
                 <li>Evening · A gig</li>
                 <li>Later · Dinner</li>
                 <li>After · One more stop</li>
               </ol>
-            </aside>
+            </ExampleCard>
           </div>
         ) : (
           <>

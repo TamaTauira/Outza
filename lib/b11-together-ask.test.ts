@@ -40,7 +40,8 @@ test('starting a plan from an event takes one tap, no name form (R-37)', () => {
   assert.ok(!home.includes('required maxLength={80}'), 'the Together home form must not require a name')
   assert.ok(home.includes('Start a blank plan'), 'the form is optional polish under its own heading')
   assert.ok(home.indexOf('Your plans') < home.indexOf('Start a blank plan'), 'your plans come before the form')
-  assert.ok(home.includes('examplesLabel="Example plans"'), 'examples must be labelled as examples')
+  assert.ok(home.includes('<ExampleCard surface="together"'), 'example plans must live in the one dismissible example card (audit v3 N12)')
+  assert.ok(home.includes('label="Example plans"'), 'the example card must be labelled as examples')
   assert.ok(home.includes('formatDate(plan.planDate)'), 'plan rows must not print raw ISO dates')
 })
 

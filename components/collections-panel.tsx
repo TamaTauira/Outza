@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Surface } from '@/components/ui/surface'
+import { ExampleCard } from '@/components/example-card'
 import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { EventImage } from '@/components/event-image'
 import { COPY } from '@/lib/copy'
@@ -50,7 +51,7 @@ export function collectionEventFrom(ev: {
 }
 
 /** Named lists of saved events. On the account when signed in, on this device for guests. A share link carries the list, not an account. */
-export function CollectionsPanel({ showExamples = true }: { showExamples?: boolean } = {}) {
+export function CollectionsPanel({ showExamples = true, hasRealSaves = false }: { showExamples?: boolean; hasRealSaves?: boolean } = {}) {
   const { collections, create, rename, remove, moveEvent, removeEvent, signedIn } = useCollections()
   const itinerary = useItinerary()
   const [draft, setDraft] = useState('')
@@ -146,16 +147,21 @@ export function CollectionsPanel({ showExamples = true }: { showExamples?: boole
 
       {collections.length === 0 ? (
         showExamples ? (
-        <div className="mt-hero grid gap-card sm:grid-cols-3">
-          {SAMPLES.map((sample) => (
-            <Surface key={sample.name} pad="md" className="flex h-full flex-col">
-              <VibePeepMascot className="h-16 w-16" alt="" />
-              <p className="vp-eyebrow mt-3 text-muted-foreground">Example</p>
-              <h3 className="mt-1 font-display text-h3">{sample.name}</h3>
-              <p className="mt-1 flex-1 text-sm text-muted-foreground">{sample.detail}</p>
-            </Surface>
-          ))}
-        </div>
+        /* Audit v3 N12: the three example collections collapse into ONE
+           dismissible example card. hasRealSaves comes from the board's
+           real save list, so the member's first real save removes the
+           card permanently — no dismissal flag involved. The invite
+           adapts the audit's wording to this surface: these examples
+           are collections, not a plan. */
+        <ExampleCard surface="saved" hasRealItem={hasRealSaves} label="Example collections" invite="See how collections look — tap to clear">
+          <ul className="space-y-2 text-sm text-muted-foreground">
+            {SAMPLES.map((sample) => (
+              <li key={sample.name} className="rounded-card border border-dashed border-border bg-muted/40 px-3 py-2">
+                <span className="font-semibold text-foreground">{sample.name}</span> · {sample.detail}
+              </li>
+            ))}
+          </ul>
+        </ExampleCard>
         ) : null
       ) : (
         <div className="mt-hero grid gap-card sm:grid-cols-2 lg:grid-cols-3">

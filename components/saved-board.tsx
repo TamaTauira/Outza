@@ -13,6 +13,7 @@ import { CtaBanner } from '@/components/cta-banner'
 import { AddToCollection, CollectionsPanel, collectionEventFrom } from '@/components/collections-panel'
 import { FollowedVenues } from '@/components/followed-venues'
 import { PlanningExplainer } from '@/components/planning-explainer'
+import { ExampleCardLatch } from '@/components/example-card'
 import { SaveButton } from '@/components/save-button'
 import { EventImage } from '@/components/event-image'
 import { PageHero } from '@/components/page-hero'
@@ -53,7 +54,7 @@ function weekendKeys(today: string) {
 }
 
 export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | null; nowMinutes: number; onBrowse: () => void }) {
-  const { saved, isSaved, toggle, signedIn, reminderOn, toggleReminder } = useSaved()
+  const { saved, isSaved, toggle, signedIn, reminderOn, toggleReminder, loaded: savedLoaded } = useSaved()
   const itinerary = useItinerary()
   const [tab, setTab] = useState<Tab>('all')
   // The default view is the compact list (audit v3 H6): the shared 92px
@@ -174,7 +175,8 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             <Button type="button" size="md" variant="outline" onClick={onBrowse}>{COPY.browse}</Button>
           </div>
         </section>
-        {deviceSaves === 0 && <PlanningExplainer />}
+        {deviceSaves === 0 && <PlanningExplainer surface="saved" ready={savedLoaded} />}
+        <ExampleCardLatch surface="saved" hasRealItem={saved.length > 0} />
         {upcoming.length > 0 && (
           <div className="vp-card-grid mt-[var(--vp-card-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,var(--vp-card-min)),1fr))]">
             {upcoming.map((ev) => (
@@ -222,7 +224,8 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
         </div>
       </PageHero>
 
-      {saved.length === 0 && <PlanningExplainer />}
+      {saved.length === 0 && <PlanningExplainer surface="saved" ready={savedLoaded} />}
+      <ExampleCardLatch surface="saved" hasRealItem={saved.length > 0} />
 
       {saved.length === 0 ? (
         resultsView === 'map' ? (
@@ -309,7 +312,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
 
       <FollowedVenues />
 
-      <CollectionsPanel />
+      <CollectionsPanel hasRealSaves={saved.length > 0} />
 
       <CtaBanner
         tone="card"
