@@ -11,6 +11,7 @@ import { AskSheet } from '@/components/ask-sheet'
 import { DecorativeGlow } from '@/components/decorative-glow'
 import { MenuSheet } from '@/components/menu-sheet'
 import { navShouldHide, shouldPopSaved } from '@/lib/bottom-nav'
+import { readCity, readUserCity, resolveBoardCity } from '@/lib/city-pref'
 import { useBottomInsetPublisher } from '@/components/use-bottom-inset-publisher'
 import type { SearchHints } from '@/lib/search-hints'
 import { navItem } from '@/lib/nav'
@@ -69,10 +70,29 @@ function sydneyToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 }
 
-function pageCity() {
-  const select = document.querySelector('select[aria-label="Choose a city"]')
-  if (select instanceof HTMLSelectElement && select.value) return select.value
-  return 'Sydney'
+/**
+ * The city Ask searches: the one the board is showing, resolved from the
+ * same stored inputs the board itself resolves from (lib/city-pref) —
+ * never scraped from the DOM. This used to read a native
+ * select[aria-label="Choose a city"], but the picker is a button listbox
+ * (a native select cannot show its two-line entries), so the scrape found
+ * nothing on any page and every open fell back to Sydney while the board
+ * showed the person's actual city. The account home city is the one
+ * input not readable synchronously; it can only matter for a signed-in
+ * person with no pick stored anywhere, and the board's own resolution
+ * writes its result into their store when it lands — the same trade the
+ * board's hero search already makes (resolveSearchCity in home-client).
+ * An '' result is All of Australia, a real pick: the search API treats
+ * it as no city filter, so Ask searches everywhere the board does.
+ */
+function pageCity(userId: string | null) {
+  return resolveBoardCity({
+    urlCity: new URLSearchParams(window.location.search).get('city'),
+    userCity: userId ? readUserCity(userId) : null,
+    homeCity: null,
+    guestCity: readCity(),
+    signedIn: !!userId,
+  })
 }
 
 /** Fixed destination bar. Hidden from desktop and tablet landscape in CSS. */
@@ -88,6 +108,12 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   const { data: session, status } = useSession()
   const user = session?.user
   const signedIn = status === 'authenticated' && !!user
+  const userId = status === 'authenticated' ? session?.user?.id ?? null : null
+  // The Ask open handlers below include mount and event effects that
+  // outlive any single render, so they read the current user id through
+  // a ref, synced on every session change.
+  const userIdRef = useRef<string | null>(null)
+  useEffect(() => { userIdRef.current = userId }, [userId])
   const initial = (user?.name || user?.email || '?').charAt(0).toUpperCase()
   const isPromoter = user?.role === 'PROMOTER' || user?.role === 'ADMIN'
   const [pop, setPop] = useState(false)
@@ -113,7 +139,7 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     const open = (event: Event) => {
       const detail = (event as CustomEvent<{ q?: string; hints?: SearchHints }>).detail
       const text = detail?.q?.trim() ?? ''
-      setAskCity(pageCity())
+      setAskCity(pageCity(userIdRef.current))
       setAskToday(sydneyToday())
       if (text) setAskRequest({ id: Date.now(), text, hints: detail?.hints })
       setAskOpen(true)
@@ -125,11 +151,20 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   // The /ask route hands over through sessionStorage (R-50): it cannot
   // dispatch vp-open-ask itself, because it unmounts when its replace
   // to Explore commits and this listener only mounts with the board
-  // chrome. Consume the flag once, on mount, and open the sheet here.
+  // chrome. Consume the flag once, and open the sheet here.
   // The flag carries a timestamp and is honoured only while fresh: if
   // the replace never committed, a later unrelated mount in this tab
   // must not resurrect a stale question.
+  // Consumption waits for the session to settle: on a cold load the
+  // session is still loading at first commit, when a signed-in person's
+  // pick may live only in their per-user store — consuming as a guest
+  // in that window would open the sheet on the wrong city, and the
+  // snapshot is never corrected when the session lands. The board
+  // gates its own city resolution on the settled session the same way.
+  const handoverConsumed = useRef(false)
   useEffect(() => {
+    if (status === 'loading' || handoverConsumed.current) return
+    handoverConsumed.current = true
     const HANDOFF_TTL_MS = 30000
     let pending: string | null = null
     try {
@@ -142,11 +177,11 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     } catch { /* storage unavailable: nothing to hand over */ }
     if (pending === null) return
     const text = pending.trim()
-    setAskCity(pageCity())
+    setAskCity(pageCity(userIdRef.current))
     setAskToday(sydneyToday())
     if (text) setAskRequest({ id: Date.now(), text })
     setAskOpen(true)
-  }, [])
+  }, [status])
 
   useEffect(() => {
     document.documentElement.classList.toggle('vp-ask-open', askOpen)
@@ -199,7 +234,7 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   useBottomInsetPublisher(navRef)
 
   const openAsk = () => {
-    setAskCity(pageCity())
+    setAskCity(pageCity(userIdRef.current))
     setAskToday(sydneyToday())
     setAskOpen(true)
   }
