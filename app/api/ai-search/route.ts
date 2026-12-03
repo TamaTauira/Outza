@@ -9,7 +9,7 @@ import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
 import { applyHints } from '@/lib/search-hints'
-import { broadenedRowQualifies, isTopicWord, matchedWordCount, rankAskRows, rowMatchesWords, ASK_LIMIT } from '@/lib/ai-search-rank'
+import { broadenedRowQualifies, isTopicWord, keywordMiss, matchedWordCount, rankAskRows, rowMatchesWords, ASK_LIMIT } from '@/lib/ai-search-rank'
 import { isLgbtiTerm } from '@/lib/search-fold'
 import { isPaidListing } from '@/lib/quality'
 import { nearestCity } from '@/lib/travel'
@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
           filters.keywords.length || filters.category || filters.subTag || filters.suburb || filters.lgbtiq
         )
         if (!hasTopic) {
-          return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], needsLocation: true, uncoveredPlace, pastIntent, degraded: false, noSignal: false })
+          return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], keywordMiss: null, needsLocation: true, uncoveredPlace, pastIntent, degraded: false, noSignal: false })
         }
         filters.nearMe = false
       } else {
@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
     if (q.length >= 2 && !hasSignal) {
       const { noteAsk } = await import('@/lib/ops/ask-stats')
       await noteAsk(false)
-      return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], noSignal: true, uncoveredPlace, pastIntent, degraded: false })
+      return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], keywordMiss: null, noSignal: true, uncoveredPlace, pastIntent, degraded: false })
     }
 
     const now = sydneyNow()
@@ -172,9 +172,13 @@ export async function POST(req: NextRequest) {
       ...(filters.paidOnly ? { isFree: false } : {}),
       AND: [...narrowed, ...askPublicVisibilityAnd()],
     }
+    // The extra fields ride along for the board list row the sheet now
+    // renders (P5): the row, the saved snapshot and the itinerary item
+    // all read the same SavedEvent shape the board API returns.
     const select = {
-      id: true, title: true, description: true, date: true, time: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, subTags: true,
-      isLGBTI: true, isFree: true, price: true, priceMin: true, views: true, _count: { select: { savedBy: true, attendees: true } },
+      id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, allDay: true, startsAt: true, endsAt: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, subTags: true,
+      isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true, ticketUrl: true, status: true, statusSource: true, source: true, seriesKey: true,
+      imageUrl: true, latitude: true, longitude: true, lastVerifiedAt: true, updatedAt: true, views: true, _count: { select: { savedBy: true, attendees: true } },
     } as const
     const focusMusic = <T extends { title: string; description?: string | null; category: string; subTags?: string[] | null }>(list: T[]) => {
       if (!musicIntent) return list
@@ -344,11 +348,26 @@ export async function POST(req: NextRequest) {
     const { noteAsk } = await import('@/lib/ops/ask-stats')
     await noteAsk(!(degraded && matched.length === 0))
 
+    const shown = matched.slice(0, ASK_LIMIT)
+    // The fidelity signal (P5): the topic keyword, if any, that matched
+    // nothing in the rows being shown — the sheet names it in plain
+    // words ("No jazz in … — closest live music is below") instead of
+    // leaving the reader to guess whether Ask heard the word at all.
+    const miss = keywordMiss(shown, filters)
+
     return NextResponse.json({
-      filters, ai: !!parsed, relaxed, total: matched.length, uncoveredPlace, pastIntent, degraded, noSignal: false,
-      results: matched.slice(0, ASK_LIMIT).map((e) => ({
-        id: e.id, title: e.title, date: e.date.toISOString().slice(0, 10), time: e.time, venueName: e.venueName,
-        suburb: e.suburb, city: e.city, category: e.category, isFree: e.isFree, price: e.price,
+      filters, ai: !!parsed, relaxed, keywordMiss: miss, searchCity, total: matched.length, uncoveredPlace, pastIntent, degraded, noSignal: false,
+      results: shown.map((e) => ({
+        id: e.id, title: e.title, description: e.description, date: e.date.toISOString().slice(0, 10),
+        endDate: e.endDate ? e.endDate.toISOString().slice(0, 10) : null,
+        time: e.time, endTime: e.endTime, allDay: e.allDay,
+        startsAt: e.startsAt ? e.startsAt.toISOString() : null, endsAt: e.endsAt ? e.endsAt.toISOString() : null,
+        venueName: e.venueName, venueAddress: e.venueAddress, suburb: e.suburb, city: e.city, category: e.category,
+        subTags: e.subTags ?? [], isLGBTI: e.isLGBTI, isFree: e.isFree, price: e.price, priceMin: e.priceMin, priceMax: e.priceMax,
+        ticketUrl: e.ticketUrl, status: e.status, statusSource: e.statusSource, source: e.source, seriesKey: e.seriesKey,
+        imageUrl: e.imageUrl, latitude: e.latitude, longitude: e.longitude,
+        lastVerifiedAt: e.lastVerifiedAt ? e.lastVerifiedAt.toISOString() : null,
+        updatedAt: e.updatedAt ? e.updatedAt.toISOString() : undefined,
       })),
     })
   } catch (e: any) {

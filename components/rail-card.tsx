@@ -114,7 +114,7 @@ export function RailCard({
         )}
         <p className="line-clamp-2 text-sm font-semibold leading-snug">{ev.title}</p>
         {creative && <p className="truncate text-xs text-primary">{creative}</p>}
-        <p className="truncate text-xs text-muted-foreground">{time} · {place}</p>
+        <p className="text-xs text-muted-foreground">{time} · {place}</p>
       </div>
     </Link>
   )

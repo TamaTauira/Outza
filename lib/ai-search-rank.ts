@@ -340,3 +340,43 @@ export function relaxedKeywords(keywords: string[]): string[] | null {
   if (!longest || longest.length < 4) return null
   return [longest]
 }
+
+/**
+ * The keyword the Ask fidelity line may honestly name (P5 / audit H12,
+ * copy part): the first supplied topic keyword that matched NOTHING in
+ * the rows actually being shown, or null when no such claim is true.
+ *
+ * The test is the ranker's own — a row matches a word when it whole-word
+ * matches in title, description or place, or carries the word's tag
+ * form (matchedWordCount). A description-tier match is a match: a gig
+ * whose prose says "jazz" makes "No jazz in …" false, so the line stays
+ * silent and the generic near-miss note covers the answer. The line is
+ * therefore reserved for the answers the fallback passes produced —
+ * rows that matched none of the person's words at all.
+ *
+ * Only topic words (isTopicWord — a catalogue subTag or category name)
+ * can be named: a junk or glue word ("asdf", "lunch") failing is not a
+ * fact worth a headline, and naming one would read as nonsense. LGBTI
+ * terms are never candidates (rowMatchesWords excludes them for the
+ * same reason: the flag, not the word, is that leg of the ask).
+ * Read-only: this never changes what rankAskRows returns.
+ */
+export function keywordMiss<T extends AskRow>(rows: T[], filters: Pick<AiFilters, 'keywords' | 'lgbtiq'>): string | null {
+  if (!rows.length) return null
+  const pairs = filters.keywords
+    .map((raw) => ({ raw, word: raw.toLowerCase() }))
+    .filter(({ word }) => !isLgbtiTerm(word))
+  if (!pairs.length) return null
+  const candidate = pairs.find(({ word }) => isTopicWord(word))
+  if (!candidate) return null
+  // A row filed under the candidate's own category is about that word
+  // whether or not its text repeats it — the same reading
+  // broadenedRowQualifies gives category words ("a Wellness row need
+  // not repeat the word 'wellness' to be about wellness"). Without
+  // this, a category-only answer would print "No wellness in … —
+  // closest wellness is below" over a list of wellness listings.
+  if (rows.some((row) => row.category.toLowerCase() === candidate.word)) return null
+  const required = pairs.map(({ word }) => word)
+  if (rows.some((row) => matchedWordCount(row, required) > 0)) return null
+  return candidate.raw
+}

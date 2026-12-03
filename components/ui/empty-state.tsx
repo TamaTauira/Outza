@@ -5,7 +5,7 @@ import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-type ActionObject = { href?: string; label: string; onClick?: () => void }
+type ActionObject = { href?: string; label: string; onClick?: () => void; disabled?: boolean; loading?: boolean }
 
 /** One Tummer width for every page empty state. 112px on a phone, 128px from 640px. */
 const PAGE_MASCOT_CLASS = 'mx-auto w-28 sm:w-32'
@@ -33,7 +33,7 @@ export function EmptyState({
   body?: string
   lede?: string
   action?: ReactNode | ActionObject
-  secondary?: { href?: string; label: string; onClick?: () => void }
+  secondary?: { href?: string; label: string; onClick?: () => void; disabled?: boolean; loading?: boolean }
   examples?: string[]
   /** Visible heading above the examples, so samples never read as the visitor's own data. */
   examplesLabel?: string
@@ -87,6 +87,6 @@ function isActionObject(action: ReactNode | ActionObject | undefined): action is
 
 function ActionButton({ action, outline = false }: { action: ActionObject; outline?: boolean }) {
   const variant = outline ? 'outline' : 'default'
-  if (action.onClick) return <Button type="button" variant={variant} onClick={action.onClick}>{action.label}</Button>
+  if (action.onClick) return <Button type="button" variant={variant} onClick={action.onClick} disabled={action.disabled} loading={action.loading}>{action.label}</Button>
   return <Button variant={variant} asChild><Link href={action.href ?? '/'}>{action.label}</Link></Button>
 }

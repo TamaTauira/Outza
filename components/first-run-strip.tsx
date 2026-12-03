@@ -8,7 +8,11 @@
  * hero's "save your first event" pitch is gone once you join. The
  * moment the first save lands the strip unmounts for good (the
  * parent gates it on the live saved count) and the personal layer
- * takes over. Copy is the owner's approved wording, verbatim.
+ * takes over. It also stands down when the member's follows already
+ * raise the "Your kind of night" rail (owner ruling, P6 follow-up):
+ * the parent gates it on PersonalHome's own report of the rail, so
+ * this strip never promises to build what is already built above
+ * the hero. Copy is the owner's approved wording, verbatim.
  */
 export function FirstRunStrip() {
   const scrollToTonight = () => {

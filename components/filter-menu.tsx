@@ -1,8 +1,9 @@
 'use client'
 
-import { forwardRef, useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { Check, ChevronDown, ChevronUp } from 'lucide-react'
-import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, sortAreasAZ, withCategories, type CategoryDef } from '@/lib/categories'
+import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { Calendar, Check, ChevronDown, ChevronUp } from 'lucide-react'
+import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, sortAreasAZ, type CategoryDef } from '@/lib/categories'
+import { auToIso, isoToAu, typedAuDate } from '@/lib/au-date'
 import type { TimeWindow } from '@/lib/board'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
@@ -25,11 +26,11 @@ interface MenuChipProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   active?: boolean
   sm?: boolean
   children?: ReactNode
-  /** card: a muted pill on the card ground. panel: bare text on the muted panel ground, so only the selected chip reads as a pill. */
+  /** card: a muted pill on the card ground. panel: a bordered chip on the background ground. Both tones share the flat-orange selected treatment. */
   tone?: 'card' | 'panel'
 }
 
-/** One pill chip in the menu's language: quiet until it holds a value, then the solid foreground pill. */
+/** One pill chip in the menu's language: quiet until it holds a value, then the shared flat-orange selected treatment. */
 export const MenuChip = forwardRef<HTMLButtonElement, MenuChipProps>(function MenuChip(
   { active, sm, tone = 'card', className, type, ...props },
   ref,
@@ -41,11 +42,11 @@ export const MenuChip = forwardRef<HTMLButtonElement, MenuChipProps>(function Me
       aria-pressed={active}
       className={cn(
         'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full transition-colors',
-        sm ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm',
+        tone === 'panel' ? (sm ? 'h-10 px-2.5 text-xs' : 'h-10 px-3 text-sm') : sm ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm',
         active
-          ? 'bg-foreground font-semibold text-background'
+          ? 'bg-primary font-semibold text-on-primary'
           : tone === 'panel'
-            ? 'font-medium text-foreground hover:bg-foreground/5'
+            ? 'border border-input bg-background font-medium text-foreground hover:bg-muted'
             : 'bg-muted font-medium text-foreground hover:bg-muted/80',
         className,
       )}
@@ -65,6 +66,205 @@ const DATE_PRESETS: { key: string; label: string }[] = [
   { key: 'week', label: 'This Week' },
   { key: 'month', label: 'This Month' },
 ]
+
+/**
+ * Whether the date pair is in error: any field whose text is non-empty
+ * and does not parse to exactly its committed ISO value, or a committed
+ * range that is itself inverted (from after to).
+ */
+function pairError(textFrom: string, textTo: string, committedFrom: string, committedTo: string): boolean {
+  const fieldError = (text: string, committed: string) => {
+    if (text === '') return false
+    const iso = auToIso(text)
+    return iso === null || iso !== committed
+  }
+  if (fieldError(textFrom, committedFrom) || fieldError(textTo, committedTo)) return true
+  return !!(committedFrom && committedTo && committedFrom > committedTo)
+}
+
+/**
+ * The From–To date range as typed dd/mm/yyyy text fields (H4): the
+ * native date inputs rendered as a keyboard on phones, so the range is
+ * typed instead — masked as digits are entered, committed as ISO as
+ * soon as a complete real date stands, and guarded as a pair: a commit
+ * that would invert the range is refused, and on blur any text that is
+ * not the committed date raises the one helper line under the pair.
+ */
+export function DateRangeFields({
+  dateFrom,
+  dateTo,
+  onCommit,
+  externalDeps,
+}: {
+  dateFrom: string
+  dateTo: string
+  onCommit: (field: 'dateFrom' | 'dateTo', iso: string) => void
+  /**
+   * Signal owned by the caller: it must change on every committed
+   * filter action outside these fields (a preset, Reset, a bar pick, a
+   * toggle, a suburb/type pick) — including an action that writes
+   * values equal to those already held, which the date strings alone
+   * cannot signal ('' over '' is indistinguishable from nothing
+   * happening). Discover passes its filters object, whose identity
+   * changes on every committed action; Local's panel passes its own
+   * action tick alongside its filter values, because its setters bail
+   * on a same-value write.
+   */
+  externalDeps: unknown[]
+}) {
+  const [textFrom, setTextFrom] = useState(() => isoToAu(dateFrom))
+  const [textTo, setTextTo] = useState(() => isoToAu(dateTo))
+  // Focus lives in a ref, not state: blurring must never by itself
+  // re-run the re-sync effects below and wipe uncommitted text — an
+  // invalid or partial entry stays in its field under the error border
+  // so it can be inspected and corrected.
+  const focusedRef = useRef<'dateFrom' | 'dateTo' | null>(null)
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    if (focusedRef.current !== 'dateFrom') setTextFrom(isoToAu(dateFrom))
+  }, [dateFrom])
+  useEffect(() => {
+    if (focusedRef.current !== 'dateTo') setTextTo(isoToAu(dateTo))
+  }, [dateTo])
+  // Recompute the error whenever a committed date string changes: a
+  // field whose committed value just changed and that is not focused
+  // is about to be re-synced by the effects above, so its post-sync
+  // text is isoToAu(committed); every other field keeps its current
+  // text. Uncommitted text therefore survives blur and this recompute,
+  // and is re-synced only when its own committed value changes or when
+  // the external-action effect below lands.
+  const prevCommittedRef = useRef({ from: dateFrom, to: dateTo })
+  useEffect(() => {
+    const prev = prevCommittedRef.current
+    prevCommittedRef.current = { from: dateFrom, to: dateTo }
+    const nextFrom = focusedRef.current !== 'dateFrom' && dateFrom !== prev.from ? isoToAu(dateFrom) : textFrom
+    const nextTo = focusedRef.current !== 'dateTo' && dateTo !== prev.to ? isoToAu(dateTo) : textTo
+    setError(pairError(nextFrom, nextTo, dateFrom, dateTo))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFrom, dateTo])
+  // External-action signal: the effects above are keyed on the date
+  // strings, so an external committed action that writes the same
+  // strings (Reset or a bar clear over already-empty dates, a preset
+  // whose from equals the committed from) would otherwise leave
+  // uncommitted text and its error standing. This effect runs whenever
+  // the caller's externalDeps change. A commit made by these fields
+  // themselves also changes those deps (the parent rebuilds its filter
+  // state), so attemptCommit and the clear path record the intended
+  // resulting pair in echoRef before calling onCommit: if the pair
+  // that lands equals that echo, this change is our own — the commit
+  // paths already managed text and error for it, so the echo is
+  // consumed and nothing else happens (a sitting invalid entry in the
+  // other field, and its error, survive). Any other landing — an
+  // external action, or a preset batched with an own commit whose pair
+  // differs from the echo — is treated as external: unfocused fields
+  // re-sync to their committed values and the error is recomputed from
+  // the post-sync texts (a focused field keeps its current text).
+  const echoRef = useRef<[string, string] | null>(null)
+  useEffect(() => {
+    const pair: [string, string] = [dateFrom, dateTo]
+    if (echoRef.current && pair[0] === echoRef.current[0] && pair[1] === echoRef.current[1]) {
+      echoRef.current = null
+      return
+    }
+    echoRef.current = null
+    const nextFrom = focusedRef.current !== 'dateFrom' ? isoToAu(dateFrom) : textFrom
+    const nextTo = focusedRef.current !== 'dateTo' ? isoToAu(dateTo) : textTo
+    if (focusedRef.current !== 'dateFrom') setTextFrom(nextFrom)
+    if (focusedRef.current !== 'dateTo') setTextTo(nextTo)
+    setError(pairError(nextFrom, nextTo, dateFrom, dateTo))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, externalDeps)
+  // The echo suppresses the external-action effect only on the commit's
+  // own landing render: this every-render effect, declared after the
+  // externalDeps effect, retires it on that render, and handleBlur
+  // retires it too — so an echo left by a commit that produced no
+  // render (possible on Local, whose commits do not rebuild a filters
+  // object) is gone before any later external action can be masked.
+  // No dependency array: this runs after every render.
+  useEffect(() => {
+    echoRef.current = null
+  })
+  const textFor = (field: 'dateFrom' | 'dateTo') => (field === 'dateFrom' ? textFrom : textTo)
+  const setTextFor = (field: 'dateFrom' | 'dateTo', value: string) =>
+    field === 'dateFrom' ? setTextFrom(value) : setTextTo(value)
+  const attemptCommit = (field: 'dateFrom' | 'dateTo', iso: string, newText: string) => {
+    const otherField = field === 'dateFrom' ? 'dateTo' : 'dateFrom'
+    const otherIso = otherField === 'dateFrom' ? dateFrom : dateTo
+    const nextTextFrom = field === 'dateFrom' ? newText : textFrom
+    const nextTextTo = field === 'dateTo' ? newText : textTo
+    if (otherIso && ((field === 'dateFrom' && iso > otherIso) || (field === 'dateTo' && iso < otherIso))) {
+      setError(pairError(nextTextFrom, nextTextTo, dateFrom, dateTo))
+      return
+    }
+    const intendedFrom = field === 'dateFrom' ? iso : dateFrom
+    const intendedTo = field === 'dateTo' ? iso : dateTo
+    echoRef.current = [intendedFrom, intendedTo]
+    onCommit(field, iso)
+    setError(pairError(nextTextFrom, nextTextTo, intendedFrom, intendedTo))
+  }
+  const handleChange = (field: 'dateFrom' | 'dateTo', raw: string) => {
+    const result = typedAuDate(raw)
+    setTextFor(field, result.text)
+    if (result.text === '') {
+      const nextTextFrom = field === 'dateFrom' ? '' : textFrom
+      const nextTextTo = field === 'dateTo' ? '' : textTo
+      const intendedFrom = field === 'dateFrom' ? '' : dateFrom
+      const intendedTo = field === 'dateTo' ? '' : dateTo
+      echoRef.current = [intendedFrom, intendedTo]
+      onCommit(field, '')
+      setError(pairError(nextTextFrom, nextTextTo, intendedFrom, intendedTo))
+    } else if (result.iso) attemptCommit(field, result.iso, result.text)
+  }
+  const handleBlur = () => {
+    focusedRef.current = null
+    // Retire the echo on blur: an echo may only suppress the
+    // external-action effect on the render where its own commit lands;
+    // that render's effects always flush before a blur is dispatched,
+    // and every pointer/keyboard path to an external action blurs the
+    // focused field first — so retiring the echo here guarantees a
+    // no-render commit's echo cannot survive to mask a later external
+    // action.
+    echoRef.current = null
+    setError(pairError(textFrom, textTo, dateFrom, dateTo))
+  }
+  return (
+    <>
+      <div className="mt-3 grid grid-cols-2 gap-2.5">
+        {(
+          [
+            ['dateFrom', 'From', 'From date'],
+            ['dateTo', 'To', 'To date'],
+          ] as const
+        ).map(([field, label, ariaLabel]) => (
+          <label key={field} className="block min-w-0">
+            <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
+            <span className="relative block">
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="dd/mm/yyyy"
+                aria-label={ariaLabel}
+                value={textFor(field)}
+                onFocus={() => {
+                  focusedRef.current = field
+                }}
+                onBlur={handleBlur}
+                onChange={(e) => handleChange(field, e.target.value)}
+                className={cn(
+                  'vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 pr-8 text-xs text-foreground sm:px-2.5',
+                  error && 'border-destructive',
+                )}
+              />
+              <Calendar className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            </span>
+          </label>
+        ))}
+      </div>
+      {error ? <p className="mt-2 text-xs text-destructive">Dates need dd/mm/yyyy — e.g. 05/12/2026.</p> : null}
+    </>
+  )
+}
 
 /**
  * The When group: the time-of-day choices (the same value the board
@@ -134,24 +334,12 @@ export function WhenMenu({
           <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Date range</p>
         </>
       ) : null}
-      <div className="mt-3 grid grid-cols-2 gap-2.5">
-        {(
-          [
-            ['dateFrom', 'From'],
-            ['dateTo', 'To'],
-          ] as const
-        ).map(([field, label]) => (
-          <label key={field} className="block min-w-0">
-            <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
-            <input
-              type="date"
-              value={filters[field]}
-              onChange={(e) => onChange({ ...filters, [field]: e.target.value, datePreset: '' })}
-              className="vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 text-xs text-foreground sm:px-2.5"
-            />
-          </label>
-        ))}
-      </div>
+      <DateRangeFields
+        dateFrom={filters.dateFrom}
+        dateTo={filters.dateTo}
+        externalDeps={[filters]}
+        onCommit={(field, iso) => onChange({ ...filters, [field]: iso, datePreset: '' })}
+      />
     </div>
   )
 }
@@ -175,12 +363,13 @@ export function ToggleRow({
 }
 
 /**
- * The Category group: chips for the ten categories, and under them a
- * styles well for every picked category at once. Styles are a
- * multi-select — several in one category, and across categories,
- * together — and a category's well stays open while its category stays
- * picked, so a pick in one well never folds another away. Unpicking a
- * category drops its styles with it (see withCategories).
+ * The Category group: a styles well for every picked category at once
+ * (the category picks themselves live in the chip row above the panel).
+ * Styles are a multi-select — several in one category, and across
+ * categories, together — and a category's well stays open while its
+ * category stays picked, so a pick in one well never folds another
+ * away. Unpicking a category drops its styles with it (see
+ * withCategories). Renders nothing when no picked category has styles.
  */
 export function CategoryMenu({
   filters,
@@ -196,25 +385,9 @@ export function CategoryMenu({
   const wells = picked
     .map((name) => CATEGORIES.find((c) => c.name === name))
     .filter((c): c is CategoryDef => !!c && c.subTags.length > 0)
+  if (!wells.length) return null
   return (
-    <div>
-      <MenuGroupLabel>Category</MenuGroupLabel>
-      <div className="flex flex-wrap gap-1.5">
-        {CATEGORIES.map((cat) => {
-          const active = picked.includes(cat.name)
-          return (
-            <MenuChip
-              key={cat.name}
-              tone="panel"
-              active={active}
-              onClick={() => onChange(withCategories(filters, active ? picked.filter((n) => n !== cat.name) : [...picked, cat.name]))}
-            >
-              {cat.name}
-              {active && cat.subTags.length > 0 ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : null}
-            </MenuChip>
-          )
-        })}
-      </div>
+    <div className="mt-5">
       {wells.map((cat) => (
         <div key={cat.name} className="mt-2 rounded-xl bg-card p-3">
           <MenuGroupLabel>{cat.name} styles</MenuGroupLabel>
@@ -311,7 +484,10 @@ export function AreaMenu({
           }}
           aria-expanded={isOpen}
           aria-controls={isOpen ? panelId : undefined}
-          className="mt-2 flex min-h-11 w-full items-center gap-1.5 py-1.5 text-left text-sm font-semibold text-foreground"
+          className={cn(
+            'mt-2 flex min-h-11 w-full items-center gap-1.5 py-1.5 text-left text-sm font-semibold text-foreground',
+            tone === 'panel' && 'rounded-[10px] border border-input bg-background px-3',
+          )}
         >
           <span className="min-w-0 flex-1 truncate">{section.label}</span>
           {wholePicked ? <Check className="h-3.5 w-3.5 shrink-0" aria-hidden /> : null}
@@ -363,13 +539,13 @@ const LOCAL_DATE_PRESETS: { key: 'weekend' | 'week' | 'month'; label: string; wh
 /**
  * The Local board's filter panel: the same panel shell, group labels,
  * chips and switch rows as the board's FilterMenuPanel, configured for
- * Local's own facets — its types in place of the board's categories
- * (the same multi-select union), its listings' suburbs in place of the
- * board's area catalogue, and its When presets (weekend / 7 days /
- * 30 days) with the same From–To date range. The time-of-day choices
- * are not repeated here: Local's When bar above the panel already
- * carries Day and Night. Local types carry no per-item styles, so
- * there is no styles well.
+ * Local's own facets — its When presets (weekend / 7 days / 30 days)
+ * with the same From–To date range, the Free only and LGBTIQ+ toggle
+ * rows, and its listings' suburbs in place of the board's area
+ * catalogue. Local types are picked in the chip row above the panel,
+ * not in the panel. The time-of-day choices are not repeated here:
+ * Local's When bar above the panel already carries Day and Night.
+ * Local types carry no per-item styles, so there is no styles well.
  */
 export function LocalFilterMenuPanel({
   types,
@@ -407,66 +583,52 @@ export function LocalFilterMenuPanel({
   // The Area chips present A–Z (sortAreasAZ), whatever order the feed
   // supplied them in; the picked suburb's membership reads the same set.
   const orderedSuburbs = sortAreasAZ(suburbs)
+  // Local's parent setters bail when a pick writes the value already
+  // held (re-picking the active preset in Local's default state, All
+  // Areas over no suburb), which would otherwise give DateRangeFields
+  // no signal that an external action happened; the panel therefore
+  // bumps its own action tick on every panel-originated pick and
+  // passes it in externalDeps.
+  const [actionTick, setActionTick] = useState(0)
+  const bumpTick = () => setActionTick((t) => t + 1)
   return (
     <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
       <div>
         <MenuGroupLabel>When</MenuGroupLabel>
         <div className="flex flex-wrap gap-1.5">
           {LOCAL_DATE_PRESETS.map((p) => (
-            <MenuChip key={p.key} tone="panel" active={!rangeActive && when === p.when} onClick={() => onPreset(p.key)}>
+            <MenuChip key={p.key} tone="panel" active={!rangeActive && when === p.when} onClick={() => { bumpTick(); onPreset(p.key) }}>
               {p.label}
             </MenuChip>
           ))}
         </div>
         <div className="mt-3.5 border-t border-border" />
         <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Date range</p>
-        <div className="mt-3 grid grid-cols-2 gap-2.5">
-          {(
-            [
-              ['dateFrom', 'From'],
-              ['dateTo', 'To'],
-            ] as const
-          ).map(([field, label]) => (
-            <label key={field} className="block min-w-0">
-              <span className="mb-1 block text-xs font-semibold text-muted-foreground">{label}</span>
-              <input
-                type="date"
-                value={field === 'dateFrom' ? dateFrom : dateTo}
-                onChange={(e) => onRange(field === 'dateFrom' ? e.target.value : dateFrom, field === 'dateTo' ? e.target.value : dateTo)}
-                className="vp-date-input block h-9 w-full min-w-0 max-w-full rounded-[10px] border border-input bg-background px-2 text-xs text-foreground sm:px-2.5"
-              />
-            </label>
-          ))}
-        </div>
+        <DateRangeFields
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          externalDeps={[actionTick, when, suburb, isFree, isLGBTI, pickedTypes]}
+          onCommit={(field, iso) => (field === 'dateFrom' ? onRange(iso, dateTo) : onRange(dateFrom, iso))}
+        />
       </div>
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-3">
         <ToggleRow label="Free only" checked={isFree} onCheckedChange={(v) => onToggle('isFree', v)} />
         <ToggleRow label="LGBTIQ+ events" checked={isLGBTI} onCheckedChange={(v) => onToggle('isLGBTI', v)} />
       </div>
-      <div className="mt-5">
-        <MenuGroupLabel>Type</MenuGroupLabel>
-        <div className="flex flex-wrap gap-1.5">
-          {types.map((t) => (
-            <MenuChip key={t.key} tone="panel" active={pickedTypes.includes(t.key)} onClick={() => onToggleType(t.key)}>
-              {t.label}
-            </MenuChip>
-          ))}
-        </div>
-      </div>
       {suburbs.length > 0 || suburb ? (
         <div className="mt-5">
           <MenuGroupLabel>Area</MenuGroupLabel>
           <div className="flex flex-wrap gap-1.5">
-            <MenuChip tone="panel" active={!suburb} onClick={() => onSuburb('')}>
+            <MenuChip tone="panel" active={!suburb} onClick={() => { bumpTick(); onSuburb('') }}>
               All Areas
             </MenuChip>
             {suburb && !suburbs.includes(suburb) ? (
-              <MenuChip tone="panel" active onClick={() => onSuburb('')}>
+              <MenuChip tone="panel" active onClick={() => { bumpTick(); onSuburb('') }}>
                 {suburb}
               </MenuChip>
             ) : null}
             {orderedSuburbs.map((s) => (
-              <MenuChip key={s} tone="panel" active={suburb === s} onClick={() => onSuburb(suburb === s ? '' : s)}>
+              <MenuChip key={s} tone="panel" active={suburb === s} onClick={() => { bumpTick(); onSuburb(suburb === s ? '' : s) }}>
                 {s}
               </MenuChip>
             ))}
@@ -505,9 +667,7 @@ export function FilterMenuPanel({
         <ToggleRow label="Free only" checked={filters.isFree} onCheckedChange={(v) => update({ isFree: v })} />
         <ToggleRow label="LGBTIQ+ events" checked={filters.isLGBTI} onCheckedChange={(v) => update({ isLGBTI: v })} />
       </div>
-      <div className="mt-5">
-        <CategoryMenu filters={filters} onChange={onChange} />
-      </div>
+      <CategoryMenu filters={filters} onChange={onChange} />
       <div className="mt-5">
         <AreaMenu city={city} value={filters.suburb} onPick={(v) => update({ suburb: v })} tone="panel" />
       </div>
