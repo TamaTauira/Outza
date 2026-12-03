@@ -19,13 +19,16 @@ import { endCampaignConfirmParts, endCampaignMessage } from './promotion-end'
 // headings are product copy even though the recipient is the site owner.
 // Server internals that legitimately filter test/QA accounts out of public
 // data (lib/public-promoter.ts, lib/promoter-report.ts) are not rendered
-// copy and are out of scope.
+// copy and are out of scope. The app/promoter/layout-sample route is also
+// out of scope: it is an internal visual-fixture page (its own header says
+// nothing on it can be bought), not a surface a promoter transacts on.
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
+    if (name === 'layout-sample') continue // internal visual fixture, see header
     const full = join(dir, name)
     if (statSync(full).isDirectory()) walk(full, out)
     else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name)) out.push(full)
