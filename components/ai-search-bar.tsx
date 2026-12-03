@@ -445,35 +445,37 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
           )}
         />
 
-        {showChips && sheetMode && (
+        {showChips && (
           <div className="grid gap-4 px-3 pb-3 pt-3">
-            <ChipGroup onLight={surface === 'light'} label="Try asking" icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}>
-              {ASK_EXAMPLE_PROMPTS.map((s) => (
-                <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
-              ))}
-            </ChipGroup>
-            {recents.length > 0 && (
-              <ChipGroup onLight={surface === 'light'} label="Recent asks" icon={<Search className="h-3.5 w-3.5" aria-hidden />}>
-                {recents.map((s) => (
-                  <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => { setQ(s); if (sharedSearch) writeSharedSearch(s); void search(s, hints, true) }} disabled={busy}>{s}</Chip>
-                ))}
-              </ChipGroup>
+            {sheetMode ? (
+              <>
+                <ChipGroup onLight={surface === 'light'} label="Try asking" icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}>
+                  {ASK_EXAMPLE_PROMPTS.map((s) => (
+                    <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
+                  ))}
+                </ChipGroup>
+                {recents.length > 0 && (
+                  <ChipGroup onLight={surface === 'light'} label="Recent asks" icon={<Search className="h-3.5 w-3.5" aria-hidden />}>
+                    {recents.map((s) => (
+                      <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => { setQ(s); if (sharedSearch) writeSharedSearch(s); void search(s, hints, true) }} disabled={busy}>{s}</Chip>
+                    ))}
+                  </ChipGroup>
+                )}
+              </>
+            ) : (
+              <>
+                <ChipGroup onLight={surface === 'light'} label="Plan my..." icon={<CalendarRange className="h-3.5 w-3.5" aria-hidden />}>
+                  {PLAN_SUGGESTIONS.map((s) => (
+                    <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
+                  ))}
+                </ChipGroup>
+                <ChipGroup onLight={surface === 'light'} label="Search" icon={<Search className="h-3.5 w-3.5" aria-hidden />}>
+                  {SEARCH_SUGGESTIONS.map((s) => (
+                    <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
+                  ))}
+                </ChipGroup>
+              </>
             )}
-          </div>
-        )}
-
-        {showChips && !sheetMode && (
-          <div className="grid gap-4 px-3 pb-3 pt-3">
-            <ChipGroup onLight={surface === 'light'} label="Plan my..." icon={<CalendarRange className="h-3.5 w-3.5" aria-hidden />}>
-              {PLAN_SUGGESTIONS.map((s) => (
-                <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
-              ))}
-            </ChipGroup>
-            <ChipGroup onLight={surface === 'light'} label="Search" icon={<Search className="h-3.5 w-3.5" aria-hidden />}>
-              {SEARCH_SUGGESTIONS.map((s) => (
-                <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
-              ))}
-            </ChipGroup>
           </div>
         )}
 
