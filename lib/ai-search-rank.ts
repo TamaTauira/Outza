@@ -369,6 +369,13 @@ export function keywordMiss<T extends AskRow>(rows: T[], filters: Pick<AiFilters
   if (!pairs.length) return null
   const candidate = pairs.find(({ word }) => isTopicWord(word))
   if (!candidate) return null
+  // A row filed under the candidate's own category is about that word
+  // whether or not its text repeats it — the same reading
+  // broadenedRowQualifies gives category words ("a Wellness row need
+  // not repeat the word 'wellness' to be about wellness"). Without
+  // this, a category-only answer would print "No wellness in … —
+  // closest wellness is below" over a list of wellness listings.
+  if (rows.some((row) => row.category.toLowerCase() === candidate.word)) return null
   const required = pairs.map(({ word }) => word)
   if (rows.some((row) => matchedWordCount(row, required) > 0)) return null
   return candidate.raw
