@@ -26,6 +26,9 @@ export default async function PricingPage() {
 
   const PACKAGE_SLUG: Record<string, string> = { SILVER: 'boost', BRONZE: 'spotlight', GOLD: 'headliner' }
 
+  // CTA labels name the action the card starts (audit v2), never "See".
+  const TIER_CTA: Record<string, string> = { SILVER: 'Boost this event', BRONZE: 'Spotlight this event', GOLD: 'Headline this event' }
+
   // A priced card's CTA starts that package's flow, at the same destinations
   // the promoters page's package cards use: a promoter lands in the dashboard
   // Promote tab with the package and the card's displayed length preselected;
@@ -53,7 +56,7 @@ export default async function PricingPage() {
               <p className="text-sm text-muted-foreground">{t.tagline}</p>
               <p className="mt-4 text-4xl font-bold">{formatAud(t.prices[t.headlineDays])}<span className="text-sm font-normal text-muted-foreground"> / {t.headlineDays} days</span></p>
               <ul className="mt-5 flex-1 space-y-2">{t.perks.map((p) => <li key={p} className="flex gap-2 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{p}</li>)}</ul>
-              <Link href={tierHref(t)} className={`mt-6 flex h-11 items-center justify-center rounded-md text-sm font-semibold ${t.key === 'BRONZE' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-muted'}`}>See {t.name}</Link>
+              <Link href={tierHref(t)} className={`mt-6 flex h-11 items-center justify-center rounded-md text-sm font-semibold ${t.key === 'BRONZE' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-muted'}`}>{TIER_CTA[t.key]}</Link>
             </div>
           ))}
         </div>
