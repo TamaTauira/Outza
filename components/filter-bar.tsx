@@ -75,6 +75,18 @@ export function SegmentBar({ label, children }: { label: string; children: React
  * Discover and Local both render this component with their own
  * search/filters/view controls slotted in, so the row can never
  * drift between the two surfaces.
+ *
+ * Phone-width field geometry (fix round, from the pre-live rig): the
+ * shared SearchBar form is built to wrap — its input carries a
+ * 144px minimum and basis, and under 380px the bar switches to an
+ * auto height with vertical padding. In this row's ~150px slot that
+ * wrapped the input out of the pill entirely (the placeholder
+ * painted over the rail below) and would have broken the 64px row
+ * height at 375px. The SearchField className above therefore pins
+ * the form to one line at the 44px control height and lets the
+ * input shrink below its floor (min-w-0 on the input itself), so
+ * the icon and the text stay inside the pill, vertically centred,
+ * and the field clips its own text when space is short.
  */
 export function FilterBar({
   searchId,
@@ -111,6 +123,7 @@ export function FilterBar({
             <SearchField
               id={searchId}
               soft
+              className="flex-nowrap max-[380px]:h-11 max-[380px]:py-0 [&_input]:min-w-0"
               value={searchValue}
               onChange={onSearch}
               onClear={onClear}
