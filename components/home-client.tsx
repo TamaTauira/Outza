@@ -16,6 +16,7 @@ import { useSaved } from '@/lib/saved';
 import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar';
+import { clearRecentAsks, writeSharedSearch } from '@/lib/shared-search';
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell';
 import { FilterMenuPanel, panelChipClass } from '@/components/filter-menu';
 import { cn } from '@/lib/utils';
@@ -179,6 +180,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       // stay filtered by the previous account's search for a beat.
       setSearchInput('');
       setSearchQuery('');
+      // The shared search store (H3) is the same text through another
+      // door: it must not greet the next account either — and neither
+      // may the device-local recent asks the Ask sheet shows.
+      writeSharedSearch('');
+      clearRecentAsks();
       try {
         sessionStorage.setItem(FILTER_OWNER, owner);
         sessionStorage.removeItem('outza-ui:home:filters');
@@ -630,7 +636,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           >
             <div className="mt-4 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
               <CityPicker value={cityResolved ? (city || DEFAULT_CITY) : ''} onChange={setCity} onDark />
-              <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Try ‘jazz Friday’" queryRequest={askRequest} chips={false} hideFilters goToPage />
+              <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Try ‘jazz Friday’" queryRequest={askRequest} chips={false} hideFilters goToPage sharedSearch />
             </div>
             <div className="vp-chip-row relative mt-3 flex flex-nowrap items-center gap-1.5 sm:gap-2">
               {[

@@ -12,6 +12,7 @@ import { DecorativeGlow } from '@/components/decorative-glow'
 import { MenuSheet } from '@/components/menu-sheet'
 import { navShouldHide, shouldPopSaved } from '@/lib/bottom-nav'
 import { readCity, readUserCity, resolveBoardCity } from '@/lib/city-pref'
+import { readSharedSearch } from '@/lib/shared-search'
 import { useBottomInsetPublisher } from '@/components/use-bottom-inset-publisher'
 import type { SearchHints } from '@/lib/search-hints'
 import { navItem } from '@/lib/nav'
@@ -100,7 +101,7 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   const pathname = usePathname()
   const navRef = useRef<HTMLElement>(null)
   const [askOpen, setAskOpen] = useState(false)
-  const [askRequest, setAskRequest] = useState<{ id: number; text: string; hints?: SearchHints } | null>(null)
+  const [askRequest, setAskRequest] = useState<{ id: number; text: string; hints?: SearchHints; fillOnly?: boolean } | null>(null)
   const askButton = useRef<HTMLButtonElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [askCity, setAskCity] = useState('Sydney')
@@ -142,6 +143,13 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
       setAskCity(pageCity(userIdRef.current))
       setAskToday(sydneyToday())
       if (text) setAskRequest({ id: Date.now(), text, hints: detail?.hints })
+      else {
+        // No explicit question: carry whatever is already typed in the
+        // hero box / board search into the sheet verbatim (H3).
+        const carried = readSharedSearch()
+        if (carried.trim()) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+        else setAskRequest(null)
+      }
       setAskOpen(true)
     }
     window.addEventListener('vp-open-ask', open)
@@ -180,6 +188,11 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     setAskCity(pageCity(userIdRef.current))
     setAskToday(sydneyToday())
     if (text) setAskRequest({ id: Date.now(), text })
+    else {
+      const carried = readSharedSearch()
+      if (carried.trim()) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+      else setAskRequest(null)
+    }
     setAskOpen(true)
   }, [status])
 
@@ -236,6 +249,11 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   const openAsk = () => {
     setAskCity(pageCity(userIdRef.current))
     setAskToday(sydneyToday())
+    // H3: a query already typed in the hero box or the board search is
+    // carried into the sheet verbatim — the three doors are one room.
+    const carried = readSharedSearch()
+    if (carried.trim()) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+    else setAskRequest(null)
     setAskOpen(true)
   }
 
@@ -311,7 +329,17 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
           </button>
         </div>
       </nav>
-      <AskSheet open={askOpen} onOpenChange={setAskOpen} city={askCity} today={askToday} queryRequest={askRequest} returnFocus={() => askButton.current?.focus()} />
+      <AskSheet
+        open={askOpen}
+        onOpenChange={(open) => {
+          setAskOpen(open)
+          // A request lives only for the open that created it: clearing
+          // it on close means a reopened sheet reflects the shared store
+          // as it stands NOW — including "nothing", after the person
+          // cleared the hero/board — instead of replaying a stale ask.
+          if (!open) setAskRequest(null)
+        }}
+        city={askCity} today={askToday} queryRequest={askRequest} returnFocus={() => askButton.current?.focus()} />
       <MenuSheet
         open={menuOpen}
         onOpenChange={setMenuOpen}

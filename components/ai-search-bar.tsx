@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowRight, CalendarRange, Search, SlidersHorizontal } from 'lucide-react'
+import { ArrowRight, CalendarRange, Search, SlidersHorizontal, Sparkles } from 'lucide-react'
 import { dayLabel, sydneyNow } from '@/lib/board'
 import { boardDisplayName } from '@/lib/cities'
 import { COPY } from '@/lib/copy'
@@ -10,6 +10,7 @@ import { matchPlanPick, PLAN_PICKS, type PlanPick, type PlanView } from '@/lib/p
 import { chipQuery, EMPTY_HINTS, hintsToQuery, isNaturalAsk, pickedHints, type SearchHints } from '@/lib/search-hints'
 import { isLgbtiTerm } from '@/lib/search-fold'
 import { fidelityCategoryShown, fidelityLine } from '@/lib/ask-fidelity'
+import { ASK_EXAMPLE_PROMPTS, readRecentAsks, readSharedSearch, recordRecentAsk, SHARED_SEARCH_EVENT, writeSharedSearch } from '@/lib/shared-search'
 import { useSaved } from '@/lib/saved'
 import { BoardRow, getStatus, type BoardEvent } from '@/components/board-row'
 import { Button } from '@/components/ui/button'
@@ -61,8 +62,26 @@ function understood(f: AiSearchFilters, today: string | null): string[] {
 }
 
 /** Hero search and the Ask sheet. A plan-shaped ask shows a ready-made outing. */
-export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, queryRequest, chips = true, inputId = 'ai-search', goToPage = false, surface = 'light', cityPending = false, resolveCity, hideFilters = false }: { city: string; today: string | null; onShowAll: (f: AiSearchFilters) => void; onResult?: () => void; placeholder?: string; queryRequest?: { id: number; text: string; hints?: Hints } | null; chips?: boolean; inputId?: string; goToPage?: boolean; surface?: 'light' | 'theme'; cityPending?: boolean; resolveCity?: () => string; hideFilters?: boolean }) {
-  const [q, setQ] = useState('')
+export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, queryRequest, chips = true, inputId = 'ai-search', goToPage = false, surface = 'light', cityPending = false, resolveCity, hideFilters = false, sharedSearch = false, sheetMode = false }: { city: string; today: string | null; onShowAll: (f: AiSearchFilters) => void; onResult?: () => void; placeholder?: string; queryRequest?: { id: number; text: string; hints?: Hints; fillOnly?: boolean } | null; chips?: boolean; inputId?: string; goToPage?: boolean; surface?: 'light' | 'theme'; cityPending?: boolean; resolveCity?: () => string; hideFilters?: boolean; sharedSearch?: boolean; sheetMode?: boolean }) {
+  // One shared search state (audit v3 H3): a door that opts in starts
+  // from whatever the hero box / board search / Ask last held, mirrors
+  // every keystroke back to the shared store, and follows changes made
+  // in the other doors while it is mounted.
+  const [q, setQ] = useState(() => (sharedSearch ? readSharedSearch() : ''))
+  const [recents, setRecents] = useState<string[]>(() => (sheetMode ? readRecentAsks() : []))
+  const handleChange = (value: string) => {
+    setQ(value)
+    if (sharedSearch) writeSharedSearch(value)
+  }
+  useEffect(() => {
+    if (!sharedSearch) return
+    const onShared = (event: Event) => {
+      const text = (event as CustomEvent<{ text?: string }>).detail?.text
+      if (typeof text === 'string') setQ((current) => (current === text ? current : text))
+    }
+    window.addEventListener(SHARED_SEARCH_EVENT, onShared)
+    return () => window.removeEventListener(SHARED_SEARCH_EVENT, onShared)
+  }, [sharedSearch])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [data, setData] = useState<AiResponse | null>(null)
@@ -143,6 +162,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
       return
     }
     if (closeOnSend) setOpen(false)
+    if (sheetMode && text.length >= 2) setRecents(recordRecentAsk(text))
     const pick = matchPlanPick(text)
     if (pick) {
       setQ(text)
@@ -191,6 +211,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
 
   const clearBar = () => {
     setQ('')
+    if (sharedSearch) writeSharedSearch('')
     setData(null)
     setError('')
     setPlan(null)
@@ -220,7 +241,14 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
     asked.current = queryRequest.id
     const nextHints = queryRequest.hints ?? NO_HINTS
     setQ(queryRequest.text)
+    if (sharedSearch) writeSharedSearch(queryRequest.text)
     setHints(nextHints)
+    // A carried query (typed in the hero box or the board search before
+    // Ask was tapped) fills the sheet's input verbatim and waits — the
+    // person sees their own words in the sheet and submits when ready.
+    // An explicit ask (a hero natural-language submit, a /ask?q= deep
+    // link) still runs straight away, as it always has.
+    if (queryRequest.fillOnly) return
     void search(queryRequest.text, nextHints, false)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run only when a new prompt is requested
   }, [queryRequest])
@@ -377,7 +405,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
           name={goToPage ? 'q' : undefined}
           action={goToPage ? '/search' : undefined}
           value={q}
-          onChange={setQ}
+          onChange={handleChange}
           onSubmit={submitBar}
           placeholder={placeholder ?? 'Ask for a vibe'}
           label="Tell us your vibe"
@@ -419,16 +447,35 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
 
         {showChips && (
           <div className="grid gap-4 px-3 pb-3 pt-3">
-            <ChipGroup onLight={surface === 'light'} label="Plan my..." icon={<CalendarRange className="h-3.5 w-3.5" aria-hidden />}>
-              {PLAN_SUGGESTIONS.map((s) => (
-                <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
-              ))}
-            </ChipGroup>
-            <ChipGroup onLight={surface === 'light'} label="Search" icon={<Search className="h-3.5 w-3.5" aria-hidden />}>
-              {SEARCH_SUGGESTIONS.map((s) => (
-                <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
-              ))}
-            </ChipGroup>
+            {sheetMode ? (
+              <>
+                <ChipGroup onLight={surface === 'light'} label="Try asking" icon={<Sparkles className="h-3.5 w-3.5" aria-hidden />}>
+                  {ASK_EXAMPLE_PROMPTS.map((s) => (
+                    <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
+                  ))}
+                </ChipGroup>
+                {recents.length > 0 && (
+                  <ChipGroup onLight={surface === 'light'} label="Recent asks" icon={<Search className="h-3.5 w-3.5" aria-hidden />}>
+                    {recents.map((s) => (
+                      <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => { setQ(s); if (sharedSearch) writeSharedSearch(s); void search(s, hints, true) }} disabled={busy}>{s}</Chip>
+                    ))}
+                  </ChipGroup>
+                )}
+              </>
+            ) : (
+              <>
+                <ChipGroup onLight={surface === 'light'} label="Plan my..." icon={<CalendarRange className="h-3.5 w-3.5" aria-hidden />}>
+                  {PLAN_SUGGESTIONS.map((s) => (
+                    <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
+                  ))}
+                </ChipGroup>
+                <ChipGroup onLight={surface === 'light'} label="Search" icon={<Search className="h-3.5 w-3.5" aria-hidden />}>
+                  {SEARCH_SUGGESTIONS.map((s) => (
+                    <Chip key={s} onLight={surface === 'light'} type="button" onClick={() => runSuggestion(s)} disabled={busy}>{s}</Chip>
+                  ))}
+                </ChipGroup>
+              </>
+            )}
           </div>
         )}
 
@@ -534,7 +581,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">Real events only. We read your ask. We don’t invent listings.</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="ghost" size="md" onClick={() => { reqId.current++; planReq.current += 1; setBusy(false); setPlanBusy(false); setData(null); setPlan(null); setPlanHistory([]); setQ(''); setHints(NO_HINTS); setError(''); setPlanError(''); inputRef.current?.focus() }}>{COPY.startFresh}</Button>
+              <Button type="button" variant="ghost" size="md" onClick={() => { reqId.current++; planReq.current += 1; setBusy(false); setPlanBusy(false); setData(null); setPlan(null); setPlanHistory([]); setQ(''); if (sharedSearch) writeSharedSearch(''); setHints(NO_HINTS); setError(''); setPlanError(''); inputRef.current?.focus() }}>{COPY.startFresh}</Button>
               {data.total > 0 && (
                 <Button type="button" variant="outline" size="md" onClick={() => onShowAll(data.filters)}>
                   {data.total > data.results.length ? `See all ${data.total} on the board` : 'Open on the board'}<ArrowRight className="h-4 w-4" />

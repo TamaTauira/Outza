@@ -24,7 +24,7 @@ export function AskSheet({
   onOpenChange: (open: boolean) => void
   city: string
   today: string
-  queryRequest?: { id: number; text: string; hints?: SearchHints } | null
+  queryRequest?: { id: number; text: string; hints?: SearchHints; fillOnly?: boolean } | null
   returnFocus?: () => void
 }) {
   // First focus lands on the sheet's heading (BottomSheet's
@@ -103,6 +103,8 @@ export function AskSheet({
           today={today}
           inputId="ask-search"
           queryRequest={queryRequest}
+          sharedSearch
+          sheetMode
           onShowAll={() => onOpenChange(false)}
           onResult={() => onOpenChange(false)}
           surface="theme"

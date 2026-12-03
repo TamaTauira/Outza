@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation'
 import { Bell, CalendarDays, Check, ChevronDown, ChevronUp, Heart, LayoutGrid, LayoutList, MapPin, Plus, X } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar'
+import { writeSharedSearch } from '@/lib/shared-search'
 import { LocalFilterMenuPanel, panelChipClass } from '@/components/filter-menu'
 import { ViewToggle } from '@/components/view-toggle'
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell'
@@ -192,7 +193,9 @@ export function LocalBrowse({
   const whenLabel = rangeActive ? `${shortDay(dateFrom)} – ${shortDay(dateTo)}` : when === 'today' ? 'today' : when === 'tonight' ? 'tonight' : when === 'weekend' ? 'this weekend' : when === '7' ? 'this week' : when === '30' ? 'this month' : pickedDate ? new Date(`${when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'soon'
   const searching = appliedQuery.trim()
   const freshLine = `${updatedAt ? `Updated ${new Date(updatedAt).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${boardDisplayName(city)}`
-  const clearQuery = () => { setQuery(''); applyQuery('') }
+  // Clearing Local's search clears the shared store too (H3): the
+  // SearchEmpty path calls this directly, bypassing FilterBar's wrapper.
+  const clearQuery = () => { writeSharedSearch(''); setQuery(''); applyQuery('') }
   // The Filters badge counts facet groups the board's way: types, area,
   // the two toggles, and any When activity beyond the resting weekend —
   // a preset, a picked date, Day/Night, or an explicit range.
