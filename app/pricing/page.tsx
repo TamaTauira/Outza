@@ -29,6 +29,20 @@ export default async function PricingPage() {
   // CTA labels name the action the card starts (audit v2), never "See".
   const TIER_CTA: Record<string, string> = { SILVER: 'Boost this event', BRONZE: 'Spotlight this event', GOLD: 'Headline this event' }
 
+  // The Featured row is a ladder (P8): Headliner on top, Spotlight above
+  // Boost, Boost in the event's city. Cards, the ladder strip and the
+  // compare table all read in this order, top rung first.
+  const LADDER_RUNG: Record<string, string> = { GOLD: 'FEATURED ROW · RUNG 1 OF 3 — TOP', BRONZE: 'FEATURED ROW · RUNG 2 OF 3', SILVER: 'FEATURED ROW · RUNG 3 OF 3' }
+  const LADDER_STRIP: Record<string, string> = { GOLD: 'TOP OF THE FEATURED ROW', BRONZE: 'FEATURED ROW · ABOVE BOOST', SILVER: 'FEATURED ROW IN YOUR CITY' }
+  const ladderTiers = [...TIERS].sort((a, b) => ['GOLD', 'BRONZE', 'SILVER'].indexOf(a.key) - ['GOLD', 'BRONZE', 'SILVER'].indexOf(b.key))
+
+  // One plan list for the monthly group: the standing Free tier first,
+  // then ORGANISER_PLANS — the same list Pro & billing renders.
+  const PLANS = [
+    { id: 'FREE', name: 'Free', monthlyCents: 0, features: ['List events for free', 'Buy a one-off boost when you want the extra eyes'] },
+    ...ORGANISER_PLANS,
+  ]
+
   // A priced card's CTA starts that package's flow, at the same destinations
   // the promoters page's package cards use: a promoter lands in the dashboard
   // Promote tab with the package and the card's displayed length preselected;
@@ -47,10 +61,22 @@ export default async function PricingPage() {
         <p className="mt-3 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
         {!cardsLive && <p className="mt-3 max-w-2xl text-sm font-medium">{PAYMENTS_LINE}</p>}
 
+        <h2 className="mt-10 font-display text-2xl font-bold">Promote one event</h2>
+        <p className="mt-3 max-w-2xl text-muted-foreground">One-off campaigns · one payment per event · every placement labelled Sponsored. The Featured row is a ladder — each rung sits above the one below it.</p>
+        <div className="mt-6 space-y-3">
+          {ladderTiers.map((t) => (
+            <div key={t.key} className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-5 py-4">
+              <span className="font-display text-lg font-bold">{t.name}</span>
+              <span className="text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">{LADDER_STRIP[t.key]}</span>
+            </div>
+          ))}
+        </div>
+
         <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {TIERS.map((t) => (
+          {ladderTiers.map((t) => (
             <div key={t.key} className={`relative flex flex-col rounded-2xl border bg-card p-6 shadow-sm ${t.key === 'BRONZE' ? 'border-primary ring-2 ring-primary/30' : 'border-border'}`}>
               {t.key === 'BRONZE' && <span className="absolute -top-3 left-6 rounded-full bg-primary px-2.5 py-0.5 text-xs font-bold text-primary-foreground">Start here</span>}
+              <span className="mb-4 flex justify-center rounded-full border border-border px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{LADDER_RUNG[t.key]}</span>
               <span className="h-1.5 w-12 rounded-full" style={{ backgroundColor: t.color }} />
               <p className="mt-4 font-display text-xl font-bold">{t.name}</p>
               <p className="text-sm text-muted-foreground">{t.tagline}</p>
@@ -64,7 +90,7 @@ export default async function PricingPage() {
 
         <h2 id="compare" className="mt-12 scroll-mt-24 font-display text-2xl font-bold">Compare campaign lengths</h2>
         <div className="mt-4 grid gap-3 md:hidden">
-          {TIERS.map((t) => (
+          {ladderTiers.map((t) => (
             <article key={t.key} className="rounded-2xl border border-border bg-card p-4">
               <h3 className="font-semibold">{t.name}</h3>
               <ul className="mt-2 space-y-1 text-sm">
@@ -73,23 +99,6 @@ export default async function PricingPage() {
               <p className="mt-2 text-sm text-muted-foreground">{t.key === 'GOLD' ? 'Top of your city’s Featured band' : t.key === 'BRONZE' ? 'Featured band, above Boost' : 'Featured band in your city'}</p>
             </article>
           ))}
-          {Object.values(BOOSTS).map((boost) => (
-            <article key={boost.id} className="rounded-2xl border border-border bg-card p-4">
-              <h3 className="font-semibold">{boost.name}</h3>
-              <p className="mt-2 text-sm font-medium tabular-nums">{formatAud(boost.priceCents)} · up to {boost.maxMinutes / 60} hours</p>
-              <p className="mt-2 text-sm text-muted-foreground">Coming up next in the event’s city, labelled Sponsored, until the end you pick or the impression cap.</p>
-            </article>
-          ))}
-          <article className="rounded-2xl border border-border bg-card p-4">
-            <h3 className="font-semibold">{PRO_PLAN.name}</h3>
-            <p className="mt-2 text-sm font-medium tabular-nums">{formatAud(PRO_PLAN.priceCents)} / {PRO_PLAN.days} days</p>
-            <p className="mt-2 text-sm text-muted-foreground">{PRO_PLAN.discountPct}% off campaigns bought while it is active. Ending it yourself does not automatically refund days already used. The refund policy still applies.</p>
-          </article>
-          <article className="rounded-2xl border border-border bg-card p-4">
-            <h3 className="font-semibold">Local recommendation</h3>
-            <p className="mt-2 text-sm font-medium tabular-nums">{formatAud(LOCAL_AD.priceCents)}</p>
-            <p className="mt-2 text-sm text-muted-foreground">Runs until the event ends. One per event. Cancelling it yourself takes it off the page and does not automatically refund a spot that ran. See the refund policy.</p>
-          </article>
         </div>
         <div className="mt-4 hidden overflow-x-auto rounded-xl border border-border md:block">
           <table className="w-full min-w-[32rem] text-left text-sm">
@@ -101,46 +110,60 @@ export default async function PricingPage() {
               </tr>
             </thead>
             <tbody>
-              {TIERS.map((t) => (
+              {ladderTiers.map((t) => (
                 <tr key={t.key} className="border-t border-border">
                   <th className="px-4 py-3 font-semibold">{t.name}</th>
                   {DURATIONS.map((d) => <td key={d.days} className="px-4 py-3 font-mono">{formatAud(t.prices[d.days])}</td>)}
                   <td className="px-4 py-3 text-muted-foreground">{t.key === 'GOLD' ? 'Top of your city’s Featured band' : t.key === 'BRONZE' ? 'Featured band, above Boost' : 'Featured band in your city'}</td>
                 </tr>
               ))}
-              {Object.values(BOOSTS).map((boost) => (
-                <tr key={boost.id} className="border-t border-border">
-                  <th className="px-4 py-3 font-semibold">{boost.name}</th>
-                  <td className="px-4 py-3 font-mono" colSpan={3}>{formatAud(boost.priceCents)} · up to {boost.maxMinutes / 60} hours</td>
-                  <td className="px-4 py-3 text-muted-foreground">Coming up next in the event’s city, labelled Sponsored, until the end you pick or the impression cap.</td>
-                </tr>
-              ))}
-              <tr className="border-t border-border">
-                <th className="px-4 py-3 font-semibold">{PRO_PLAN.name}</th>
-                <td className="px-4 py-3 font-mono" colSpan={3}>{formatAud(PRO_PLAN.priceCents)} / {PRO_PLAN.days} days</td>
-                <td className="px-4 py-3 text-muted-foreground">{PRO_PLAN.discountPct}% off campaigns bought while it is active. Ending it yourself does not automatically refund days already used. The refund policy still applies.</td>
-              </tr>
-              <tr className="border-t border-border">
-                <th className="px-4 py-3 font-semibold">Local recommendation</th>
-                <td className="px-4 py-3 font-mono" colSpan={3}>{formatAud(LOCAL_AD.priceCents)}</td>
-                <td className="px-4 py-3 text-muted-foreground">Runs until the event ends. One per event. Cancelling it yourself takes it off the page and does not automatically refund a spot that ran. See the refund policy.</td>
-              </tr>
             </tbody>
           </table>
         </div>
-        <p className="mt-4 text-sm text-muted-foreground">Placements are labelled Sponsored. Headliner stays in the event’s city. {ADDONS.find((addon) => addon.key === 'FRONTROW')?.name} is the add-on that can show in every city. GST is included in every price above.</p>
+
+        <h2 className="mt-12 font-display text-2xl font-bold">Passes — when it’s last minute</h2>
+        <p className="mt-3 max-w-2xl text-muted-foreground">One-off · a Sponsored card in Coming up next for that city. They do not replace the Featured row.</p>
+        <div className="mt-6 grid gap-5 md:grid-cols-2">
+          {Object.values(BOOSTS).map((boost) => (
+            <article key={boost.id} className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+              <h3 className="font-display text-xl font-bold">{boost.name}</h3>
+              <p className="mt-3 text-3xl font-bold tabular-nums">{formatAud(boost.priceCents)}<span className="text-sm font-normal text-muted-foreground"> · up to {boost.maxMinutes / 60} hours</span></p>
+              <p className="mt-3 text-sm text-muted-foreground">Coming up next in the event’s city, labelled Sponsored, until the end you pick or the impression cap.</p>
+            </article>
+          ))}
+        </div>
+
+        <h2 className="mt-12 font-display text-2xl font-bold">Extras for one event</h2>
+        <div className="mt-6 grid gap-5 md:grid-cols-2">
+          <article className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+            <h3 className="font-display text-xl font-bold">{PRO_PLAN.name}</h3>
+            <p className="mt-3 text-3xl font-bold tabular-nums">{formatAud(PRO_PLAN.priceCents)}<span className="text-sm font-normal text-muted-foreground"> / {PRO_PLAN.days} days</span></p>
+            <p className="mt-3 text-sm text-muted-foreground">{PRO_PLAN.discountPct}% off campaigns bought while it is active. Ending it yourself does not automatically refund days already used. The refund policy still applies.</p>
+          </article>
+          <article className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+            <h3 className="font-display text-xl font-bold">Local recommendation</h3>
+            <p className="mt-2 text-sm text-muted-foreground">The &ldquo;Recommended&rdquo; pick beneath an event — the same product sold as Local ads, under this one name.</p>
+            <p className="mt-3 text-3xl font-bold tabular-nums">{formatAud(LOCAL_AD.priceCents)}</p>
+            <p className="mt-3 text-sm text-muted-foreground">Runs until the event ends. One per event. Cancelling it yourself takes it off the page and does not automatically refund a spot that ran. See the refund policy.</p>
+          </article>
+        </div>
+
+        <p className="mt-6 text-sm text-muted-foreground">Placements are labelled Sponsored. Headliner stays in the event’s city. {ADDONS.find((addon) => addon.key === 'FRONTROW')?.name} is the add-on that can show in every city. GST is included in every price above.</p>
 
         <h2 className="mt-12 font-display text-2xl font-bold">Monthly organiser plans</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">For organisers with something on all the time. These are the same plans, at the same prices, as Pro &amp; billing in the promoter dashboard. They are separate from {PRO_PLAN.name} above: that is a one-off {PRO_PLAN.days} days pass, not a subscription.</p>
         {cardsLive
           ? <p className="mt-3 max-w-2xl font-semibold">Every plan starts with 30 days free.</p>
           : <p className="mt-3 max-w-2xl text-muted-foreground">Every plan starts with a 30-day free trial — the paid service begins when the trial ends.</p>}
-        <div className="mt-6 grid gap-5 md:grid-cols-3">
-          {ORGANISER_PLANS.map((plan) => (
+        <div className="mt-6 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
+          {PLANS.map((plan) => (
             <div key={plan.id} className="flex flex-col rounded-2xl border border-border bg-card p-6 shadow-sm">
+              <span className="mb-4 flex rounded-full bg-primary px-3 py-1 text-xs font-bold uppercase tracking-wider text-primary-foreground">Subscription</span>
               <p className="font-display text-xl font-bold">{plan.name}</p>
-              <p className="mt-4 text-4xl font-bold">{formatAud(plan.monthlyCents)}<span className="text-sm font-normal text-muted-foreground"> / month</span></p>
-              {cardsLive && <p className="mt-1 text-sm font-medium text-muted-foreground">First 30 days free</p>}
+              <p className="mt-4 text-4xl font-bold">{formatAud(plan.monthlyCents)}{plan.monthlyCents > 0 && <span className="text-sm font-normal text-muted-foreground"> / month</span>}</p>
+              {plan.monthlyCents === 0
+                ? <p className="mt-1 text-sm text-muted-foreground">No monthly fee</p>
+                : cardsLive && <p className="mt-1 text-sm font-medium text-muted-foreground">First 30 days free</p>}
               <ul className="mt-5 flex-1 space-y-2">{plan.features.map((f) => <li key={f} className="flex gap-2 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{f}</li>)}</ul>
             </div>
           ))}
