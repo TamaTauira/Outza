@@ -22,7 +22,8 @@ const NOW_MINUTES = 10 * 60
 
 function row(partial: Partial<WindowRow> & { id: string }): WindowRow {
   return {
-    date: new Date(`${TODAY}T00:00:00.000Z`),
+    // The client-side shape: the feed serialises dates to strings.
+    date: TODAY,
     time: '20:00',
     endTime: '22:00',
     allDay: false,
