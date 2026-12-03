@@ -29,6 +29,15 @@ import { cityDataIsStale } from '@/lib/city-pref'
 import { boardCountGate, boardDataIsStale, boardLoadIsWindowed, boardQueryKey, boardWindowSuffix } from '@/lib/board-query'
 import { boardWindowRows, statedBoardTotal } from '@/lib/count-truth'
 import { boardGenuinelyEmpty, quietBoardCopy, selectWeekendPeekRows, WEEKEND_PEEK_FETCH_LIMIT } from '@/lib/board-empty'
+/**
+ * The board's first screenful, in rows, for the rail de-duplication
+ * (audit v3 N7): the same bound the home page's collapsed preview
+ * renders by (home-client's previewLimit), so the resting board and
+ * the opened board open on the same screenful.
+ */
+const BOARD_FIRST_SCREENFUL = 8
+const NO_FIRST_SCREEN_DROP: ReadonlySet<string> = new Set()
+
 export type BoardSeed = {
   city: string
   from: string
@@ -53,7 +62,14 @@ interface EventListProps {
   initialBoard?: BoardSeed | null
   activeId?: string | null
   layout?: 'list' | 'board'
-  /** Ids already shown in the Peep rails, so the preview does not repeat them. */
+  /**
+   * Ids already shown above the board on the home page (the rails,
+   * the personal rail, the Spotlight, the hero's Tonight mini-list).
+   * The board's first screenful does not repeat them (audit v3 N7):
+   * the collapsed preview leaves them out of its rows entirely, and
+   * the open board leaves them out of its first screenful only —
+   * beyond it they take their natural place in the full list.
+   */
   excludeIds?: string[]
   /** The "Show ended" toggle, controlled by the board's parent when
    * it needs the same state (the Map states its totals on the same
@@ -629,6 +645,57 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
     })()
     : []
 
+  // The board's first screenful never repeats an event a rail above
+  // it has already shown (audit v3 N7). "First screenful" is bounded
+  // in code as the first BOARD_FIRST_SCREENFUL rows of the board's
+  // own ordered row sequence — the same sequence the preview below
+  // flattens, in the same order the open board renders its groups —
+  // and it is also the collapsed preview's row bound (home-client
+  // passes previewLimit 8), so the resting board and the opened board
+  // open on the same screenful. The exclusion is a row selection made
+  // here, before anything renders — never a hidden card: in preview
+  // mode previewFlat skips the excluded ids across the whole preview;
+  // in the open board only the excluded ids that fall inside the
+  // first screenful are dropped from their groups, and an excluded
+  // event whose natural place is beyond it renders exactly where it
+  // always did. The stated count is untouched either way: it counts
+  // the full set (see listedCount), because the board IS the full
+  // list — the signpost at its head says the rails are the highlights.
+  const firstScreenDrop = ((): ReadonlySet<string> => {
+    if (previewLimit != null || railSkip.size === 0) return NO_FIRST_SCREEN_DROP
+    const sequence: string[] = []
+    if (span?.spanning) timed.forEach((row) => sequence.push(row.ev.id))
+    else if (windowRank && effectiveWindow === 'now') nowSections.forEach((section) => section.rows.forEach((row) => sequence.push(row.ev.id)))
+    else if (windowRank) {
+      eveningGroups.forEach((group) => group.rows.forEach((row) => sequence.push(row.ev.id)))
+      windowRank.possibly.forEach((ev) => sequence.push(ev.id))
+    } else groups.forEach((group) => group.rows.forEach((row) => sequence.push(row.ev.id)))
+    const first = new Set(sequence.slice(0, BOARD_FIRST_SCREENFUL))
+    const drop = new Set([...railSkip].filter((id) => first.has(id)))
+    // Never let the exclusion empty the board: if every row the board
+    // has is inside its first screenful and already in a rail, the
+    // full list stands — the same min-content fallback the rails
+    // themselves take (railWithExclusions in home-rails).
+    if (drop.size >= sequence.length) return NO_FIRST_SCREEN_DROP
+    return drop
+  })()
+  const timedShown = firstScreenDrop.size ? timed.filter((row) => !firstScreenDrop.has(row.ev.id)) : timed
+  const groupsShown = firstScreenDrop.size
+    ? groups.map((group) => ({ ...group, rows: group.rows.filter((row) => !firstScreenDrop.has(row.ev.id)) })).filter((group) => group.rows.length)
+    : groups
+  const eveningGroupsShown = firstScreenDrop.size
+    ? eveningGroups.map((group) => ({ ...group, rows: group.rows.filter((row) => !firstScreenDrop.has(row.ev.id)) })).filter((group) => group.rows.length)
+    : eveningGroups
+  const nowSectionsShown = firstScreenDrop.size
+    ? nowSections.map((section) => ({ ...section, rows: section.rows.filter((row) => !firstScreenDrop.has(row.ev.id)) })).filter((section) => section.rows.length)
+    : nowSections
+  const possiblyShown = windowRank && firstScreenDrop.size ? windowRank.possibly.filter((ev) => !firstScreenDrop.has(ev.id)) : (windowRank?.possibly ?? [])
+  // The all-day section sits below the board's groups, outside the
+  // first-screenful sequence — except in the collapsed preview, where
+  // it renders directly under the preview rows, so there the excluded
+  // ids are skipped too (the open board leaves it whole).
+  const untimedShown = previewLimit != null ? untimed.filter((ev) => !railSkip.has(ev.id)) : untimed
+
   // The summary count derives from the same set as the listed rows. In a
   // time window it counts the rendered sections themselves — the 'now'
   // sections re-admit rows rankBoard set aside, so the bucket sums and
@@ -700,12 +767,12 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
         if (rows.length < previewLimit) rows.push(row)
       }
     }
-    if (span?.spanning) push(timed.map((row) => ({ ...row, showDate: dayLabel(row.date, today) })))
-    else if (windowRank && effectiveWindow === 'now') nowSections.forEach((section) => push(section.rows.map(({ ev }) => ({ ev }))))
+    if (span?.spanning) push(timedShown.map((row) => ({ ...row, showDate: dayLabel(row.date, today) })))
+    else if (windowRank && effectiveWindow === 'now') nowSectionsShown.forEach((section) => push(section.rows.map(({ ev }) => ({ ev }))))
     else if (windowRank) {
-      eveningGroups.forEach((group) => push(group.rows))
-      push(windowRank.possibly.map((ev) => ({ ev, status: { label: 'Time not listed', tone: 'tbc' as const } })))
-    } else groups.forEach((group) => push(group.rows))
+      eveningGroupsShown.forEach((group) => push(group.rows))
+      push(possiblyShown.map((ev) => ({ ev, status: { label: 'Time not listed', tone: 'tbc' as const } })))
+    } else groupsShown.forEach((group) => push(group.rows))
     return rows
   })()
   let previewLeft = previewLimit ?? Number.POSITIVE_INFINITY
@@ -819,7 +886,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
           <span><span className="font-semibold text-foreground">{firstLoad || countGated ? '…' : listedCount}</span> {listedCount === 1 ? 'event' : 'events'} in {placeName}{boardWindowSuffix(effectiveWindow)}</span>
         </span>
         {span?.spanning && !loading && !staleCity && !staleQuery && <span>· {dayLabel(span.from, today)} – {dayLabel(span.to, today)}</span>}
-        {!loading && !staleCity && !staleQuery && !countGated && untimed.length > 0 && <span>· {untimed.length} all-day</span>}
+        {!loading && !staleCity && !staleQuery && !countGated && untimedShown.length > 0 && <span>· {untimedShown.length} all-day</span>}
         {isToday && !staleCity && !staleQuery && endedTotal > 0 && effectiveWindow !== 'now' && effectiveWindow !== 'hour' && (
           <label className="ml-2 inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} className="w-4 h-4 accent-[hsl(var(--primary))]" />
@@ -873,7 +940,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
       ) : span?.spanning && timed.length === 0 ? (
         <PeepEmpty title="Crickets. I checked twice." body="Nothing in that date range. Widen the dates or loosen your filters." />
       ) : span?.spanning ? (
-        [...timed.reduce((map, row) => map.set(row.date, [...(map.get(row.date) ?? []), row]), new Map<string, typeof timed>())].map(([date, rows]) => (
+        [...timedShown.reduce((map, row) => map.set(row.date, [...(map.get(row.date) ?? []), row]), new Map<string, typeof timed>())].map(([date, rows]) => (
           <section key={date}>
             <GroupBar label={dayLabel(date, today)} count={rows.length} open={!closed[date]} onToggle={() => setClosed((c) => ({ ...c, [date]: !c[date] }))} />
             {!closed[date] && showRows(take(rows.map((row) => ({ ...row, showDate: dayLabel(date, today) }))))}
@@ -881,7 +948,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
         ))
       ) : windowRank ? (
         <>
-          {(effectiveWindow === 'now' ? nowSections.length === 0 : eveningGroups.length === 0 && windowRank.possibly.length === 0) ? (
+          {(effectiveWindow === 'now' ? nowSectionsShown.length === 0 : eveningGroupsShown.length === 0 && possiblyShown.length === 0) ? (
             quietBoard ?? (
               <PeepEmpty
                 title="Crickets. I checked twice."
@@ -891,7 +958,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
                 ) : null}
               />
             )
-          ) : effectiveWindow === 'now' ? nowSections.map((section) => {
+          ) : effectiveWindow === 'now' ? nowSectionsShown.map((section) => {
             const open = !closed[section.key]
             return (
               <section key={section.key}>
@@ -899,7 +966,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
                 {open && showRows(take(section.rows.map(({ ev }) => ({ ev, status: section.possibly ? { label: 'Time not listed', tone: 'tbc' as const } : getStatus(ev, day ?? String(ev.date).slice(0, 10), today, nowMinutes) }))))}
               </section>
             )
-          }) : eveningGroups.map((g) => {
+          }) : eveningGroupsShown.map((g) => {
             const open = !closed[g.key]
             return (
               <section key={g.key}>
@@ -908,14 +975,14 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
               </section>
             )
           })}
-          {effectiveWindow === 'evening' && windowRank.possibly.length > 0 && (
+          {effectiveWindow === 'evening' && possiblyShown.length > 0 && (
             <section>
-              <GroupBar label="Time not listed" count={windowRank.possibly.length} open={!closed.possibly} onToggle={() => setClosed((c) => ({ ...c, possibly: !c.possibly }))} />
-              {!closed.possibly && showRows(take(windowRank.possibly.map((ev) => ({ ev, status: { label: 'Time not listed', tone: 'tbc' as const } }))))}
+              <GroupBar label="Time not listed" count={possiblyShown.length} open={!closed.possibly} onToggle={() => setClosed((c) => ({ ...c, possibly: !c.possibly }))} />
+              {!closed.possibly && showRows(take(possiblyShown.map((ev) => ({ ev, status: { label: 'Time not listed', tone: 'tbc' as const } }))))}
             </section>
           )}
         </>
-      ) : groups.length === 0 ? (
+      ) : groupsShown.length === 0 ? (
         quietBoard ?? (
           <PeepEmpty
             title="Crickets. I checked twice."
@@ -926,7 +993,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
           />
         )
       ) : (
-        groups.map((g) => {
+        groupsShown.map((g) => {
           const open = !closed[g.key]
           return (
             <section key={g.key}>
@@ -951,15 +1018,15 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
       )}
 
       {/* All-day / untimed */}
-      {!loading && !staleCity && !staleQuery && !windowRank && untimed.length > 0 && (
+      {!loading && !staleCity && !staleQuery && !windowRank && untimedShown.length > 0 && (
         <div className="border-t border-border">
           <button onClick={() => setAllDayOpen((o) => !o)} className="w-full flex items-center gap-3 px-3 sm:px-5 py-3.5 text-left hover:bg-muted/50" aria-expanded={allDayOpen}>
             <Sparkles className="w-4 h-4 text-muted-foreground" />
             <span className="text-sm">Also on {day ? dayLabel(day, today).toLowerCase() : 'today'} · exhibitions, markets & all-day events</span>
-            <span className="ml-auto font-mono text-xs text-muted-foreground">{untimed.length}</span>
+            <span className="ml-auto font-mono text-xs text-muted-foreground">{untimedShown.length}</span>
             <ChevronRight className={cn('w-4 h-4 text-muted-foreground transition-transform', allDayOpen && 'rotate-90')} />
           </button>
-          {allDayOpen && day && showRows(take(untimed.map((ev) => ({ ev, status: getStatus(ev, day, today, nowMinutes) }))))}
+          {allDayOpen && day && showRows(take(untimedShown.map((ev) => ({ ev, status: getStatus(ev, day, today, nowMinutes) }))))}
         </div>
       )}
     </div>

@@ -699,6 +699,18 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           {view === 'board' && (
             <BrowseHeader title="Browse everything" freshLine={freshLine} />
           )}
+          {/* N7 signpost (audit v3): the board is the whole list and
+              the rails above it are a highlights cut of it — one line
+              at the board head says so, naming the board's own city,
+              so the two lists stop reading as rivals. The board's
+              first screenful also leaves the rail-shown events out
+              (see EventList's excludeIds), so the line is a
+              description of what the visitor sees, not just a claim. */}
+          {view === 'board' && cityResolved && (
+            <p className="px-3 pb-2 text-sm text-muted-foreground sm:px-4">
+              Everything on in {boardDisplayName(city || DEFAULT_CITY)} — the rails above are tonight’s highlights
+            </p>
+          )}
           {/* Map selected: the map leads the panel, directly under the
               header — the filter stack follows it instead of burying it
               below the panel's first viewport (R-29). The map keeps its
@@ -912,7 +924,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             showEnded={showEnded}
             onShowEndedChange={setShowEnded}
             activeId={focusId}
-            excludeIds={boardOpen || searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds]}
+            excludeIds={searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds, ...heroIds]}
             previewLimit={boardOpen ? undefined : 8}
             onListedCount={setBrowseCount} />
           {(boardOpen || browseCount >= 4) && <div className="flex justify-center border-t border-border px-4 py-3">

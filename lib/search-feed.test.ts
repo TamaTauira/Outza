@@ -64,11 +64,13 @@ test('a folded-in place becomes its area group on its board', () => {
 })
 
 test('the search count line never passes the page length off as a total', () => {
-  // Exact total, more than the page shows: the total is stated, and the
-  // page cap is admitted.
+  // Exact total, more than the first slice shows: the total is stated
+  // plainly — the list extends by "Show more" now (audit v3 N8), so
+  // there is no capped "first 40" left to admit; the list's own footer
+  // states how many are on screen.
   assert.equal(
     searchCountLine({ total: 137, totalExact: true }, 40, 'Sydney & the NSW Coast'),
-    '137 events in Sydney & the NSW Coast. Showing the first 40.',
+    '137 events in Sydney & the NSW Coast.',
   )
   // Exact total, fully shown.
   assert.equal(searchCountLine({ total: 3, totalExact: true }, 3, 'Sydney & the NSW Coast'), '3 events in Sydney & the NSW Coast.')
