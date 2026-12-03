@@ -6,6 +6,7 @@ import {
   declaredPhotoIsLowQuality,
   hasStoredPhotoSize,
   storedPhotoIsLowQuality,
+  imageUrlHasFilenameText,
 } from './listing-photo'
 
 test('only a source whose long edge is under 300px is too small to show', () => {
@@ -46,4 +47,15 @@ test('the browser only swaps an original file under 300px wide', () => {
   assert.equal(bitmapIsLowQuality({ naturalWidth: 140, naturalHeight: 140, src: 'https://static.moshtix.com.au/a' }), true)
   assert.equal(bitmapIsLowQuality({ naturalWidth: 472, naturalHeight: 315, src: 'https://whatson.cityofsydney.nsw.gov.au/tile.webp' }), false)
   assert.equal(bitmapIsLowQuality({ naturalWidth: 1088, naturalHeight: 544, src: 'https://images.humanitix.com/i/a.jpeg@original' }), false)
+})
+
+test('a filename baked into an image URL is rejected and a normal photo URL is not (C3)', () => {
+  assert.equal(imageUrlHasFilenameText('https://cdn.example/art/Collective_de_M\u00e9xico_Summer_2026.jpg'), true)
+  assert.equal(imageUrlHasFilenameText('https://img.evbuc.com/https%3A%2F%2Fcdn.evbuc.com%2Fimages%2FMy_Event_Poster_2026.jpg'), true)
+  assert.equal(imageUrlHasFilenameText('https://cdn.example/art/poster_2026.jpg'), false)
+  assert.equal(imageUrlHasFilenameText('https://cdn.example/2026/poster.jpg'), false)
+  assert.equal(imageUrlHasFilenameText('https://cdn.example/art/summer_festival.jpg'), false)
+  assert.equal(imageUrlHasFilenameText('https://images.humanitix.com/i/abc.jpeg@original'), false)
+  assert.equal(imageUrlHasFilenameText(null), false)
+  assert.equal(imageUrlHasFilenameText(''), false)
 })
