@@ -1,17 +1,17 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowRight, CalendarDays, CalendarRange, MapPin, Search, SlidersHorizontal } from 'lucide-react'
-import { categoryIcon, dayLabel } from '@/lib/board'
+import { ArrowRight, CalendarRange, Search, SlidersHorizontal } from 'lucide-react'
+import { dayLabel, sydneyNow } from '@/lib/board'
+import { boardDisplayName } from '@/lib/cities'
 import { COPY } from '@/lib/copy'
-import { displayClock } from '@/lib/format'
-import { formatVenueLine } from '@/lib/place'
 import { matchPlanPick, PLAN_PICKS, type PlanPick, type PlanView } from '@/lib/plan-picks'
-import { eventPath } from '@/lib/seo'
 import { chipQuery, EMPTY_HINTS, hintsToQuery, isNaturalAsk, pickedHints, type SearchHints } from '@/lib/search-hints'
 import { isLgbtiTerm } from '@/lib/search-fold'
+import { fidelityCategoryShown, fidelityLine } from '@/lib/ask-fidelity'
+import { useSaved } from '@/lib/saved'
+import { BoardRow, getStatus, type BoardEvent } from '@/components/board-row'
 import { Button } from '@/components/ui/button'
 import { Chip, ChipGroup } from '@/components/ui/chip'
 import { IconButton } from '@/components/ui/icon-button'
@@ -25,8 +25,7 @@ export interface AiSearchFilters {
 }
 type Hints = SearchHints
 const NO_HINTS: Hints = EMPTY_HINTS
-interface AiResult { id: string; title: string; date: string; time: string | null; venueName: string; suburb: string | null; city: string; category: string; isFree: boolean; price: string | null }
-interface AiResponse { filters: AiSearchFilters; ai: boolean; relaxed: boolean; total: number; results: AiResult[]; uncoveredPlace?: string; pastIntent?: boolean; noSignal?: boolean; degraded?: boolean; needsLocation?: boolean }
+interface AiResponse { filters: AiSearchFilters; ai: boolean; relaxed: boolean; keywordMiss?: string | null; searchCity?: string; total: number; results: BoardEvent[]; uncoveredPlace?: string; pastIntent?: boolean; noSignal?: boolean; degraded?: boolean; needsLocation?: boolean }
 
 /**
  * Ask must always answer (R-17): a hung request used to leave the sheet
@@ -75,6 +74,9 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
   const [planHistory, setPlanHistory] = useState<PlanView[]>([])
   const [planFallback, setPlanFallback] = useState('')
   const router = useRouter()
+  // Results render as board list rows (P5), so saves wire exactly as
+  // they do on the board — guest saves and the join ask included.
+  const { isSaved, toggle } = useSaved()
   const inputRef = useRef<HTMLInputElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -357,6 +359,8 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
     void search(mapped.q, next, true, undefined, { maxPrice: mapped.maxPrice, subTag: mapped.subTag })
   }
 
+  const nowMinutes = sydneyNow().minutes
+
   const errorEl = error
     ? <p role="alert" className={open ? 'mb-3 text-sm font-medium text-red-700' : 'mt-hero rounded-card border border-border bg-card p-card text-sm font-medium text-foreground'}>{error}</p>
     : null
@@ -489,7 +493,9 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
               </span>
             ))}
           </div>
-          {data.relaxed && <p className="mt-2 text-sm text-muted-foreground">Couldn’t nail every word, but these tick most of your boxes.</p>}
+          {data.keywordMiss ? (
+            <p className="mt-2 text-sm text-muted-foreground">{fidelityLine({ keyword: data.keywordMiss, cityLabel: boardDisplayName((data.filters.nearMe && data.searchCity) || data.filters.city || city), category: fidelityCategoryShown(data.filters.category || '', data.results.map((r) => r.category)), dateFrom: data.filters.dateFrom, dateTo: data.filters.dateTo, timeOfDay: data.filters.timeOfDay, soon: data.filters.soon, today })}</p>
+          ) : data.relaxed && <p className="mt-2 text-sm text-muted-foreground">Couldn’t nail every word, but these tick most of your boxes.</p>}
           {data.uncoveredPlace && (
             <p className="mt-2 text-sm text-foreground">{data.uncoveredPlace}’s not on our map yet — VibePeep covers nine Australian cities for now.{(data.filters.city || city) ? ` Here’s what’s on in ${data.filters.city || city} instead.` : ''}</p>
           )}
@@ -498,30 +504,27 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
           )}
 
           {data.results.length ? (
-            <ul className="vp-ask-results mt-3 grid min-w-0 grid-cols-1 gap-3">
-              {data.results.map((e) => {
-                const Icon = categoryIcon(e.category)
-                const clock = e.time ? displayClock(e.time) : ''
-                const place = formatVenueLine({ venueName: e.venueName, suburb: e.suburb, city: e.city })
-                return (
-                  <li key={e.id} className="min-w-0">
-                    <Link
-                      href={eventPath(e)}
-                      onClick={() => onResult?.()}
-                      className="group grid min-w-0 grid-cols-[2.75rem_minmax(0,1fr)] gap-3 overflow-hidden rounded-control border border-border bg-background p-3 text-foreground hover:bg-muted"
-                    >
-                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-control bg-primary/15 text-primary"><Icon className="h-4 w-4" /></span>
-                      <span className="min-w-0">
-                        <span className="block min-w-0 font-semibold leading-snug line-clamp-2 group-hover:underline">{e.title}</span>
-                        <span className="mt-1 flex min-w-0 items-start gap-1 text-sm text-foreground"><CalendarDays className="mt-0.5 h-4 w-4 shrink-0" /><span className="min-w-0 line-clamp-2">{dayLabel(e.date, today, 'short')}{clock ? ` · ${clock}` : ''}</span></span>
-                        <span className="mt-0.5 flex min-w-0 items-start gap-1 text-sm text-foreground"><MapPin className="mt-0.5 h-4 w-4 shrink-0" /><span className="min-w-0 line-clamp-2">{place}</span></span>
-                        {e.isFree && <span className="mt-1 inline-flex rounded-full bg-emerald-800 px-2 py-0.5 text-xs font-semibold text-white">Free</span>}
-                      </span>
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
+            <div
+              className="vp-ask-results mt-3 grid min-w-0 grid-cols-1"
+              onClick={(e) => {
+                // A row tap navigates (the row's own handlers run first);
+                // the sheet then closes, as a tap on the old cards did.
+                // Save / Add-to-Itinerary taps never reach this handler —
+                // the row stops their propagation — so acting on a result
+                // in place keeps the sheet open.
+                if ((e.target as HTMLElement).closest('[data-event-id]')) onResult?.()
+              }}
+            >
+              {data.results.map((ev) => (
+                <BoardRow
+                  key={ev.id}
+                  ev={ev}
+                  status={getStatus(ev, ev.date.slice(0, 10), today, nowMinutes)}
+                  saved={isSaved(ev.id, ev.seriesKey)}
+                  onToggleSave={toggle}
+                />
+              ))}
+            </div>
           ) : data.degraded ? (
             <p className="mt-3 text-sm text-foreground">Ask’s having a moment. Give it another go.</p>
           ) : (

@@ -27,6 +27,15 @@ export function AskSheet({
   queryRequest?: { id: number; text: string; hints?: SearchHints } | null
   returnFocus?: () => void
 }) {
+  // First focus lands on the sheet's heading (BottomSheet's
+  // focusTitleOnOpen), never on the close button: on a cold load the
+  // search field is not mounted yet, and an unfocused sheet would let
+  // the dialog's focus trap pull focus to the first focusable element —
+  // the × — and park its ring in the sheet (N2). The effect below then
+  // moves focus on to the search field as soon as it mounts, which is
+  // the standing behaviour (R-38: the sheet opens on the input,
+  // keyboard up). A genuine Tab still rings the close button as it
+  // should; only the manufactured on-open state is gone.
   useEffect(() => {
     if (!open) return
     let stopped = false
@@ -82,6 +91,7 @@ export function AskSheet({
         event.preventDefault()
         returnFocus()
       }}
+      focusTitleOnOpen
       // No visible preamble (R-38): the sheet opens on the input, keyboard
       // up. The explanation stays as the sheet's accessible description.
       descriptionClassName="sr-only"

@@ -20,6 +20,7 @@ export function BottomSheet({
   labelledBy,
   descriptionClassName,
   onCloseAutoFocus,
+  focusTitleOnOpen,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -31,8 +32,17 @@ export function BottomSheet({
   labelledBy?: string
   descriptionClassName?: string
   onCloseAutoFocus?: (event: Event) => void
+  /**
+   * Land the sheet's first focus on its heading (programmatically
+   * focusable, ring-free) instead of leaving Radix to choose. Ask opts
+   * in (N2): the close button must never be the accidental first focus,
+   * and a screen-reader user should land inside the sheet on its title.
+   * Sheets that do not opt in keep the plain prevented default.
+   */
+  focusTitleOnOpen?: boolean
 }) {
   const sheetRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const drag = useRef<{ y: number; dy: number } | null>(null)
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -65,7 +75,10 @@ export function BottomSheet({
         id={id}
         aria-labelledby={labelledBy}
         className={cn('vp-bottom-sheet flex flex-col gap-4 px-6 pb-5 pt-2', className)}
-        onOpenAutoFocus={(event) => event.preventDefault()}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          if (focusTitleOnOpen) titleRef.current?.focus()
+        }}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <SheetHandle
@@ -75,7 +88,7 @@ export function BottomSheet({
           onPointerCancel={onPointerUp}
         />
         <SheetHeader className="space-y-2 pr-12">
-          <SheetTitle>{title}</SheetTitle>
+          <SheetTitle ref={titleRef} {...(focusTitleOnOpen ? { tabIndex: -1, className: 'outline-none' } : {})}>{title}</SheetTitle>
           {typeof description === 'string' ? (
             <SheetDescription className={cn('text-sm text-muted-foreground', descriptionClassName)}>{description}</SheetDescription>
           ) : description ? (
