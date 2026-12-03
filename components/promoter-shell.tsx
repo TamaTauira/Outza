@@ -212,7 +212,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
           </SheetHeader>
           <div className="mt-4 flex flex-col">
             {MORE.map((item) => (
-              <Link key={item.href} href={item.href} onClick={() => setMore(false)} className="flex min-h-11 items-center gap-2 text-base text-foreground">
+              <Link key={item.href} href={item.href} onClick={(event) => { onPromoterClick(event, item.href); setMore(false) }} className="flex min-h-11 items-center gap-2 text-base text-foreground">
                 <item.icon className="h-4 w-4 shrink-0" aria-hidden />
                 {item.label}
               </Link>
