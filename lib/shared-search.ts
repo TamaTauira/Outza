@@ -102,6 +102,14 @@ export function readRecentAsks(storage: StorageLike | null = defaultLocalStorage
   }
 }
 
+/** Forget every recent ask on this device (account-owner change). */
+export function clearRecentAsks(storage: StorageLike | null = defaultLocalStorage()): void {
+  if (!storage) return
+  try {
+    storage.removeItem(RECENT_ASKS_KEY)
+  } catch { /* storage unavailable: nothing persisted to forget */ }
+}
+
 export function recordRecentAsk(text: string, storage: StorageLike | null = defaultLocalStorage()): string[] {
   const next = nextRecentAsks(readRecentAsks(storage), text)
   if (storage) {

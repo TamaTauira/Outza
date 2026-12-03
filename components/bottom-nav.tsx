@@ -146,8 +146,9 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
       else {
         // No explicit question: carry whatever is already typed in the
         // hero box / board search into the sheet verbatim (H3).
-        const carried = readSharedSearch().trim()
-        if (carried) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+        const carried = readSharedSearch()
+        if (carried.trim()) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+        else setAskRequest(null)
       }
       setAskOpen(true)
     }
@@ -188,8 +189,9 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     setAskToday(sydneyToday())
     if (text) setAskRequest({ id: Date.now(), text })
     else {
-      const carried = readSharedSearch().trim()
-      if (carried) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+      const carried = readSharedSearch()
+      if (carried.trim()) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+      else setAskRequest(null)
     }
     setAskOpen(true)
   }, [status])
@@ -249,8 +251,9 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
     setAskToday(sydneyToday())
     // H3: a query already typed in the hero box or the board search is
     // carried into the sheet verbatim — the three doors are one room.
-    const carried = readSharedSearch().trim()
-    if (carried) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+    const carried = readSharedSearch()
+    if (carried.trim()) setAskRequest({ id: Date.now(), text: carried, fillOnly: true })
+    else setAskRequest(null)
     setAskOpen(true)
   }
 
@@ -326,7 +329,17 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
           </button>
         </div>
       </nav>
-      <AskSheet open={askOpen} onOpenChange={setAskOpen} city={askCity} today={askToday} queryRequest={askRequest} returnFocus={() => askButton.current?.focus()} />
+      <AskSheet
+        open={askOpen}
+        onOpenChange={(open) => {
+          setAskOpen(open)
+          // A request lives only for the open that created it: clearing
+          // it on close means a reopened sheet reflects the shared store
+          // as it stands NOW — including "nothing", after the person
+          // cleared the hero/board — instead of replaying a stale ask.
+          if (!open) setAskRequest(null)
+        }}
+        city={askCity} today={askToday} queryRequest={askRequest} returnFocus={() => askButton.current?.focus()} />
       <MenuSheet
         open={menuOpen}
         onOpenChange={setMenuOpen}

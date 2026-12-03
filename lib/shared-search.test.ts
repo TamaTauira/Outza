@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   ASK_EXAMPLE_PROMPTS,
+  clearRecentAsks,
   nextRecentAsks,
   parseRecentAsks,
   readRecentAsks,
@@ -68,7 +69,7 @@ test('the sheet leads with exactly three example prompts', () => {
 test('Ask tap opens the sheet state, carrying the shared query', () => {
   const nav = read('../components/bottom-nav.tsx')
   assert.ok(nav.includes('const openAsk = () => {'), 'the nav Ask button keeps its open handler')
-  assert.ok(nav.includes('readSharedSearch().trim()'), 'opening Ask reads the shared search state')
+  assert.ok(nav.includes('const carried = readSharedSearch()'), 'opening Ask reads the shared search state')
   assert.ok(nav.includes('fillOnly: true'), 'a carried query fills the sheet input without auto-submitting')
   assert.ok(nav.includes('setAskOpen(true)'), 'the handler opens the sheet')
   const ask = read('../components/ask-sheet.tsx')
@@ -110,4 +111,39 @@ test('the Ask sheet opens at at least 70% of the viewport', () => {
   const css = read('../components/bottom-nav.css')
   assert.ok(css.includes('min-height: min(70dvh, 40rem);'), 'the Ask sheet carries the 70dvh floor')
   assert.ok(css.includes('min-height: 0;'), 'the fold-stack half-screen sheet is exempt from the floor')
+})
+
+test('clearRecentAsks forgets the device recents (account-owner change)', () => {
+  const storage = fakeStorage()
+  recordRecentAsk('someone elses ask', storage)
+  assert.equal(readRecentAsks(storage).length, 1)
+  clearRecentAsks(storage)
+  assert.deepEqual(readRecentAsks(storage), [])
+  assert.equal(storage.map.has(RECENT_ASKS_KEY), false)
+})
+
+test('clear -> reopen: the sheet reflects the current store, including nothing (red fix 1)', () => {
+  const nav = read('../components/bottom-nav.tsx')
+  // The request is cleared when the sheet closes, so it cannot replay.
+  assert.ok(nav.includes('if (!open) setAskRequest(null)'), 'closing the sheet must clear askRequest')
+  // And every open door sets an explicit request — a fill, or null when
+  // there is nothing to carry — never leaving a previous request in place.
+  assert.equal(nav.split('else setAskRequest(null)').length - 1, 3, 'all three doors (nav tap, vp-open-ask, /ask handover) set an explicit empty request when nothing is carried')
+})
+
+test('every clear path clears the shared store (red fix 2)', () => {
+  const home = read('../components/home-client.tsx')
+  assert.ok(home.includes("writeSharedSearch('');"), "Discover's account-owner reset must clear the shared store, not just the board search")
+  assert.ok(home.includes('clearRecentAsks();'), "Discover's account-owner reset must also forget the device recent asks")
+  const local = read('../app/local/local-browse.tsx')
+  const clearStart = local.indexOf('const clearQuery')
+  assert.ok(clearStart >= 0, 'Local must keep its clearQuery')
+  assert.ok(local.slice(clearStart, clearStart + 200).includes("writeSharedSearch('')"), "Local's clearQuery (the SearchEmpty path) must clear the shared store itself, not rely on the FilterBar wrapper")
+})
+
+test('the carried text is verbatim: only the emptiness test trims (red fix 3)', () => {
+  const nav = read('../components/bottom-nav.tsx')
+  assert.ok(!nav.includes('readSharedSearch().trim()'), 'no door may trim the carried text')
+  assert.equal(nav.split('const carried = readSharedSearch()').length - 1, 3, 'all three doors read the store value untrimmed')
+  assert.ok(nav.includes('if (carried.trim())'), 'the emptiness test is the only trim')
 })

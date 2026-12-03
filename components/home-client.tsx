@@ -16,6 +16,7 @@ import { useSaved } from '@/lib/saved';
 import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar';
+import { clearRecentAsks, writeSharedSearch } from '@/lib/shared-search';
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell';
 import { FilterMenuPanel, panelChipClass } from '@/components/filter-menu';
 import { cn } from '@/lib/utils';
@@ -172,6 +173,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       // stay filtered by the previous account's search for a beat.
       setSearchInput('');
       setSearchQuery('');
+      // The shared search store (H3) is the same text through another
+      // door: it must not greet the next account either — and neither
+      // may the device-local recent asks the Ask sheet shows.
+      writeSharedSearch('');
+      clearRecentAsks();
       try {
         sessionStorage.setItem(FILTER_OWNER, owner);
         sessionStorage.removeItem('outza-ui:home:filters');
