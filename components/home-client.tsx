@@ -621,8 +621,13 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {view === 'board' && cityResolved && userId && (
           <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} />
         )}
-        {view === 'board' && cityResolved && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
-        {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
+        {/* The organic rails lead the board, then Spotlight, then the
+            digest block (audit v2 C6 — Option 2, as approved): a cold
+            visitor meets real events in the first viewport, not paid
+            placements and a newsletter form. The hero is unchanged, and
+            the rails still honour the Spotlight exclusions — they are
+            applied from state at render, so the order of these blocks
+            does not change which cards are claimed where. */}
         {view === 'board' && cityResolved && (
           <HomeRails
             city={city}
@@ -632,6 +637,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             excludeIds={[...personalIds, ...heroIds, ...spotlightIds]}
           />
         )}
+        {view === 'board' && cityResolved && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
+        {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
         {view === 'board' && <BrowsePanel panelRef={boardRef} id="line-up" className="mb-10 scroll-mt-28">
           {view === 'board' && (
