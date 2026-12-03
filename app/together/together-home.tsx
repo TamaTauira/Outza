@@ -21,6 +21,7 @@ export function TogetherHome() {
   const [city, setCity] = useState('Sydney')
   const [planDate, setPlanDate] = useState('')
   const [busy, setBusy] = useState(false)
+  const [blankBusy, setBlankBusy] = useState(false)
 
   const load = () => {
     fetch('/api/together').then((r) => r.json()).then((d) => setPlans(d?.plans ?? [])).catch(() => setPlans([]))
@@ -44,6 +45,27 @@ export function TogetherHome() {
     }
   }
 
+  // The empty state's second door (H13): the same create flow as the form,
+  // with nothing filled in — one tap and the blank plan opens. Works for
+  // guests exactly as the form does (the plan is claimed by the account if
+  // they sign in later). The guard keeps a double-tap to one plan.
+  const createBlank = async () => {
+    if (blankBusy) return
+    setBlankBusy(true)
+    try {
+      const res = await fetch('/api/together', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error ?? 'Oops, that plan didn’t land. Give it another go.')
+      router.push(`/together/${data.token}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Oops, that plan didn’t land. Give it another go.')
+      setBlankBusy(false)
+    }
+  }
+
   return (
     <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
       <PageHero variant="together" />
@@ -58,6 +80,7 @@ export function TogetherHome() {
             title="No crew plans yet. Who’s in?"
             lede="Start from any event’s Plan button and the plan builds itself — or start a blank one. Send one link and the group votes. Guests can join without an account."
             action={{ href: '/', label: 'Browse events' }}
+            secondary={{ label: 'Start a blank plan', onClick: createBlank }}
             examples={['Saturday in Newtown · 3 options', 'Sunday with the kids · 2 options', 'Friday drinks · 4 options']}
             examplesLabel="Example plans"
           />
