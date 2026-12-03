@@ -17,6 +17,9 @@ const SELECT = {
   preferredCategories: true, preferredCities: true, emailOptIn: true, emailFrequency: true, emailActivityPersonalisation: true, lastDigestAt: true,
   reminderOptIn: true, lastWatchDigestAt: true, venueMonthlyOptOut: true,
   birthYear: true, homePostcode: true, vibeProfile: true,
+  // Account creation timestamp. The account page uses it to show members
+  // under 30 days old the grouped layout (N13); read-only, never patched.
+  createdAt: true,
 } as const
 
 const out = <T extends { birthYear: number | null }>(u: T) => u
