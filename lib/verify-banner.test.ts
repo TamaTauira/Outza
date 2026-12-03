@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+// FB2 (H6) pins: the confirm-email banner dismissal lives on the account
+// (User.emailBannerDismissedAt), is written only for the signed-in person,
+// fails safe until the additive SQL lands, and the banner is suppressed on
+// promoter surfaces without touching the consumer mount. Source pins, the
+// same style as lib/join-funnel.test.ts.
+
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+test('the dismissal is an additive column on User with matching SQL', () => {
+  const schema = read('../prisma/schema.prisma')
+  assert.ok(schema.includes('emailBannerDismissedAt DateTime?'), 'User must carry the dismissal timestamp')
+  const sql = read('../prisma/sql/20261203_user_email_banner_dismissed.sql')
+  assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS "emailBannerDismissedAt"'), 'the SQL must add the column additively')
+  assert.ok(!sql.includes('DROP'), 'the SQL must never drop anything')
+})
+
+test('the dismissal route only ever touches the session account', () => {
+  const route = read('../app/api/me/verify-banner/route.ts')
+  assert.ok(route.includes('getSessionUser()'), 'the route must resolve the person from the session')
+  assert.ok(route.includes('where: { id: me.id }'), 'reads and writes must be scoped to the session user id')
+  assert.ok(!route.includes('req.json'), 'the route must never accept a user id (or anything) from the request body')
+  assert.ok(route.includes('persisted: false'), 'a not-yet-applied column must answer persisted:false, never a 500')
+})
+
+test('the session carries the account dismissal to the banner', () => {
+  const auth = read('../auth.ts')
+  assert.ok(auth.includes('emailBannerDismissedAt: true'), 'the jwt user-row selects must read the dismissal column')
+  assert.ok(auth.includes('session.user.emailBannerDismissed'), 'the session must expose the dismissal flag')
+  const banner = read('../components/verify-email-banner.tsx')
+  assert.ok(banner.includes('emailBannerDismissed'), 'the banner must read the server flag')
+  assert.ok(banner.includes("fetch('/api/me/verify-banner', { method: 'POST' })"), 'dismiss must persist on the account')
+  assert.ok(banner.includes('localStorage.removeItem(dismissKey(userId))'), 'a failed persist must roll the device flag back')
+})
+
+test('the banner is suppressed on promoter surfaces only', () => {
+  const shell = read('../components/promoter-shell.tsx')
+  assert.ok(!shell.includes('<VerifyEmailBanner embed />'), 'the promoter shell must not mount the banner')
+  const providers = read('../components/providers.tsx')
+  assert.ok(providers.includes('<VerifyEmailBanner />'), 'the consumer mount must stay')
+  const banner = read('../components/verify-email-banner.tsx')
+  assert.ok(banner.includes("pathname.startsWith('/promoter')"), 'the consumer variant must still stand down on promoter surfaces')
+})

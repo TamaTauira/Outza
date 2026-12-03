@@ -104,11 +104,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.id = user.id as string
         const row = await prisma.user.findUnique({
           where: { id: user.id as string },
-          select: { role: true, sessionVersion: true, emailVerified: true },
+          select: { role: true, sessionVersion: true, emailVerified: true, emailBannerDismissedAt: true },
         }).catch(() => null)
         token.role = row?.role ?? (user as { role?: string }).role ?? 'CONSUMER'
         token.sv = row?.sessionVersion ?? (user as { sessionVersion?: number }).sessionVersion ?? 0
         token.emailVerified = row ? !!row.emailVerified : !!(user as { emailVerified?: Date | null }).emailVerified
+        token.emailBannerDismissed = row ? !!row.emailBannerDismissedAt : false
         token.svAt = Date.now()
         return token
       }
@@ -132,7 +133,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (Date.now() - svAt < SESSION_REVALIDATE_MS) return token
       const row = await prisma.user.findUnique({
         where: { id: token.id },
-        select: { sessionVersion: true, role: true, name: true, emailVerified: true },
+        select: { sessionVersion: true, role: true, name: true, emailVerified: true, emailBannerDismissedAt: true },
       }).catch(() => undefined)
       if (row === undefined) {
         token.svAt = Date.now()
@@ -142,11 +143,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.id = ''
         token.role = undefined
         token.emailVerified = false
+        token.emailBannerDismissed = false
         return token
       }
       token.role = row.role
       token.name = row.name
       token.emailVerified = !!row.emailVerified
+      token.emailBannerDismissed = !!row.emailBannerDismissedAt
       token.svAt = Date.now()
       return token
     },
@@ -155,6 +158,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.id = token.id || ''
         session.user.role = token.role
         session.user.verified = !!token.emailVerified
+        session.user.emailBannerDismissed = !!token.emailBannerDismissed
       }
       return session
     },

@@ -15,7 +15,9 @@ const dismissKey = (userId: string) => `vp-verify-banner-dismissed:${userId}`
 /**
  * Shown to a signed-in person until their email is verified. Browsing stays open.
  * The consumer banner is not a minute-one nag: it waits until the person has
- * saved something (R-54), and one tap dismisses it for good on this device.
+ * saved something (R-54), and one tap dismisses it for good: the dismissal is
+ * kept on this device and on the account (emailBannerDismissedAt, written via
+ * /api/me/verify-banner), so it is honoured on every device and browser.
  * The promoter (embed) variant stays immediate — verification gates publishing.
  */
 export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
@@ -26,11 +28,18 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const [note, setNote] = useState('')
   const [dismissed, setDismissed] = useState(false)
   const userId = status === 'authenticated' ? data?.user?.id ?? null : null
+  const serverDismissed = status === 'authenticated' ? !!data?.user?.emailBannerDismissed : false
 
   useEffect(() => {
     if (!userId) { setDismissed(false); return }
-    try { setDismissed(localStorage.getItem(dismissKey(userId)) === '1') } catch { setDismissed(false) }
-  }, [userId])
+    let local = false
+    try { local = localStorage.getItem(dismissKey(userId)) === '1' } catch { local = false }
+    // Either flag dismisses: the account flag (set on any device) wins the
+    // merge, and is back-filled into this device's copy so the banner stays
+    // dismissed even before the next session refresh lands.
+    if (serverDismissed && !local) { try { localStorage.setItem(dismissKey(userId), '1') } catch {} }
+    setDismissed(local || serverDismissed)
+  }, [userId, serverDismissed])
 
   const onPromoter = promoterSurface(pathname)
   if (onPromoter !== embed) return null
@@ -59,8 +68,24 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   }
 
   function dismiss() {
+    // Optimistic: hide now and keep the device flag, then persist on the
+    // account. If the write fails, roll both back so the person is never
+    // told a dismissal stuck when it did not. A 200 with persisted:false
+    // means the account column is not live yet — the device flag still
+    // honours the dismissal here, exactly as before this route existed.
+    const wasDismissed = dismissed
     if (userId) { try { localStorage.setItem(dismissKey(userId), '1') } catch {} }
     setDismissed(true)
+    if (!userId) return
+    void (async () => {
+      try {
+        const res = await fetch('/api/me/verify-banner', { method: 'POST' })
+        if (!res.ok) throw new Error('dismiss write failed')
+      } catch {
+        setDismissed(wasDismissed)
+        if (!wasDismissed) { try { localStorage.removeItem(dismissKey(userId)) } catch {} }
+      }
+    })()
   }
 
   return (
