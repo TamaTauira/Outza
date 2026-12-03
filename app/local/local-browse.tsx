@@ -366,8 +366,8 @@ export function LocalBrowse({
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col p-2.5">
                     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{sectionByKey(ev.section)?.short ?? 'Local'}{ev.venue ? ' · Venue' : ''}</p>
-                    <Link href={ev.href || '/local'} scroll={false} className="mt-1 block truncate text-sm font-semibold hover:text-primary">{ev.title}</Link>
-                    <p className="mt-1 truncate text-xs text-muted-foreground">{[ev.suburb, dayLabel(ev.date, today), clock(ev.time)].filter(Boolean).join(' · ')}</p>
+                    <Link href={ev.href || '/local'} scroll={false} className="mt-1 line-clamp-2 text-sm font-semibold hover:text-primary">{ev.title}</Link>
+                    <p className="mt-1 text-xs text-muted-foreground">{[ev.suburb, dayLabel(ev.date, today), clock(ev.time)].filter(Boolean).join(' · ')}</p>
                   </div>
                 </article>
               ))}

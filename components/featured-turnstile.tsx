@@ -64,12 +64,25 @@ export function FeaturedTurnstile({ city, excludeIds, onShown }: {
   const cards = [...visibleItems.map((it) => <FeaturedRailCard key={it.id} it={it} />), <HouseCard key="cta" city={city} />]
 
   // --- Coming up next rail: one scrollable row at every width, with
-  // click-to-scroll chevrons. The rail never moves on its own (R-23):
+  // click-to-scroll chevrons on fine pointers. The rail never moves on its own (R-23):
   // no autoplay, no Pause button — the reader drives.
   const sectionRef = useRef<HTMLElement | null>(null)
   const trackRef = useRef<HTMLDivElement | null>(null)
   const [canLeft, setCanLeft] = useState(false)
   const [canRight, setCanRight] = useState(false)
+  // The chevrons are a mouse aid (N7): on a touch viewport they only
+  // duplicate the native swipe and eat header width, so they render
+  // only when the primary pointer is fine. The listener keeps the
+  // answer live if the pointer changes (a hybrid laptop reports its
+  // primary pointer; docking or detaching a mouse re-fires the query).
+  const [finePointer, setFinePointer] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia('(pointer: fine)')
+    const onChange = (e: MediaQueryListEvent) => setFinePointer(e.matches)
+    mq.addEventListener('change', onChange)
+    setFinePointer(mq.matches)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
 
   const updateEnds = () => {
     const el = trackRef.current
@@ -116,7 +129,7 @@ export function FeaturedTurnstile({ city, excludeIds, onShown }: {
           <p className="text-brand-gradient mb-1 text-xs font-bold uppercase tracking-[0.22em]">★ Spotlight</p>
           <h2 className="font-display text-h2">Coming up next</h2>
         </div>
-        {loaded && visibleItems.length > 0 && (
+        {loaded && visibleItems.length > 0 && finePointer && (
           <div className="flex items-center gap-2" role="group" aria-label="Coming up next scroll controls">
             <button type="button" onClick={() => scrollByPage(-1)} aria-disabled={!canLeft} aria-label="Scroll left" className={`grid h-11 w-11 place-items-center rounded-full border border-border bg-card text-foreground shadow-sm transition hover:border-primary ${canLeft ? '' : 'opacity-40'}`}>
               <ChevronLeft className="h-5 w-5" aria-hidden />
