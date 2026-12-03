@@ -1,15 +1,20 @@
 /** Single source of truth for the VibePeep map look (Map page + every detail-page map). */
+import type { StyleSpecification } from 'maplibre-gl'
+import { MAP_STYLE_DARK } from './map-style-dark'
 
-/** Stock OpenFreeMap styles. Light is Positron. Dark is OpenFreeMap's dark style. */
+/** Light is OpenFreeMap's stock Positron style. Dark is VibePeep's own style
+ * (lib/map-style-dark), shipped in-repo because the stock dark style's
+ * palette renders as a black void — see that file for the details. */
 export const MAP_STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/positron'
-export const MAP_STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark'
+export { MAP_STYLE_DARK }
 
 /** Keyless OpenFreeMap vector tiles (OpenMapTiles schema, OpenStreetMap data). Commercial use is allowed. Attribution is required and must stay visible. */
 export const MAP_ATTRIBUTION = '© <a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
 export const MAP_MAX_ZOOM = 18
 
-/** Style URL for the current site theme. MapLibre loads it inside the Leaflet map. */
-export function vibeMapStyle(dark: boolean): string {
+/** Basemap style for the current site theme: the stock style URL for light,
+ * the in-repo style object for dark. MapLibre loads it inside the Leaflet map. */
+export function vibeMapStyle(dark: boolean): string | StyleSpecification {
   return dark ? MAP_STYLE_DARK : MAP_STYLE_LIGHT
 }
 
