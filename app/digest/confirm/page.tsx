@@ -121,7 +121,7 @@ function ConfirmInner() {
 export default function DigestConfirmPage() {
   return (
     <PageShell>
-      <main>
+      <main className="vp-orb-safe">
         <Suspense fallback={null}>
           <ConfirmInner />
         </Suspense>

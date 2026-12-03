@@ -17,7 +17,7 @@ export const metadata: Metadata = pageMeta({
 export default function NotFound() {
   return (
     <PageShell>
-      <main>
+      <main className="vp-orb-safe">
       <Page className="flex min-h-[70vh] flex-col items-center justify-center py-16 text-center lg:grid lg:grid-cols-2 lg:items-center lg:gap-12 lg:text-left">
         <div className="flex flex-col items-center lg:items-start">
           <Image src="/mascot/notfound-scene.webp" width={1564} height={1564} priority alt="VibePeep the robot, waving at a desert crossroads with a blank signpost" className="w-64 rounded-card sm:w-80" sizes="(max-width: 640px) 256px, 320px" />
