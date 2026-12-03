@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { interpretQuery } from './ai-search-parse'
-import { broadenedRowQualifies, isTopicWord, rankAskRows, relaxedKeywords, rowMatchesWords, type AskRow } from './ai-search-rank'
+import { broadenedRowQualifies, isTopicWord, rankAskRows, relaxedKeywords, rowMatchesWords, tagForms, type AskRow } from './ai-search-rank'
 import { SANS_BOLD_UPPER, styleLetters } from './search-fold'
 
 const FRIDAY = '2026-10-30'
@@ -423,4 +423,50 @@ test('a folded-place ask keeps its own area’s rows and drops the rest of the b
   ]
   const bondiResults = rankAskRows(bondiRows, { ...bondi, city: 'Sydney' }, 50)
   assert.deepEqual(bondiResults.map((r) => r.id), ['bondi-venue'])
+})
+
+test('FB3: tagForms reaches the combined catalogue tags from one typed side', () => {
+  assert.ok(tagForms('electronic').includes('Electronic/EDM'))
+  assert.ok(tagForms('edm').includes('Electronic/EDM'))
+  assert.ok(tagForms('folk').includes('Folk/Acoustic'))
+  assert.ok(tagForms('acoustic').includes('Folk/Acoustic'))
+  assert.ok(tagForms('hip').includes('Hip Hop'))
+  assert.ok(tagForms('world').includes('World Music'))
+  // A word that is no tag's component gains no combined tag.
+  assert.equal(tagForms('enmore').some((form) => form.includes('/') || form.includes(' ')), false)
+  // Descriptive two-word tags outside Music are not genres: ordinary words
+  // keep their plain forms, so "food" and "wine" stay non-topics.
+  assert.equal(tagForms('food').includes('Food Fair'), false)
+  assert.equal(tagForms('wine').includes('Wine Tasting'), false)
+  assert.equal(isTopicWord('food'), false)
+  assert.equal(isTopicWord('wine'), false)
+  // Blues is not a plural: no "blue" form is ever offered.
+  assert.equal(tagForms('blues').includes('blue'), false)
+  assert.equal(tagForms('blues').includes('Blue'), false)
+})
+
+test('FB3: a combined-tag filing satisfies its genre keyword on its own', () => {
+  const folkRow: AskRow = { id: 'folk', title: 'Sunday Session', date: '2026-11-01', time: '15:00', venueName: 'The Hall', suburb: 'Newtown', city: 'Sydney', category: 'Music', subTags: ['Folk/Acoustic'], isFree: false, price: '$20', priceMin: 20, description: 'Live tunes all afternoon.' }
+  assert.equal(rowMatchesWords(folkRow, ['acoustic']), true)
+  assert.equal(rowMatchesWords(folkRow, ['folk']), true)
+  const edmRow: AskRow = { ...folkRow, id: 'edm', subTags: ['Electronic/EDM'] }
+  assert.equal(rowMatchesWords(edmRow, ['electronic']), true)
+})
+
+test('FB3: blues matches blues, never blue', () => {
+  const blueRow: AskRow = { id: 'blue', title: 'Blue Mountains Comedy Night', date: '2026-10-30', time: '19:30', venueName: 'The Hall', suburb: 'Katoomba', city: 'Sydney', category: 'Arts & Culture', subTags: ['Comedy'], isFree: false, price: '$30', priceMin: 30, description: 'Stand-up in the mountains.' }
+  assert.equal(rowMatchesWords(blueRow, ['blues']), false)
+  const bluesRow: AskRow = { ...blueRow, id: 'blues', title: 'Trio Night', category: 'Music', subTags: [], description: 'An evening of jazz & blues favourites.' }
+  assert.equal(rowMatchesWords(bluesRow, ['blues']), true)
+})
+
+test('FB3: the audit query returns its keyword matches, not the broader category', () => {
+  const filters = interpretQuery('live jazz on Friday night', FRIDAY)
+  const generic: AskRow = { id: 'generic-rock', title: 'Rock Night', date: '2026-10-30', time: '20:00', venueName: 'The Hall', suburb: 'Newtown', city: 'Sydney', category: 'Music', subTags: ['Rock'], isFree: false, price: '$25', priceMin: 25, description: 'Guitar bands all night.' }
+  const tagged: AskRow = { id: 'jazz-tagged', title: 'The Trio', date: '2026-10-30', time: '19:00', venueName: 'The Basement', suburb: 'CBD', city: 'Sydney', category: 'Music', subTags: ['Jazz'], isFree: false, price: '$25', priceMin: 25, description: 'Standards and originals.' }
+  const titled: AskRow = { id: 'jazz-titled', title: 'Jazz at the Basement', date: '2026-10-30', time: '19:30', venueName: 'The Basement', suburb: 'CBD', city: 'Sydney', category: 'Music', subTags: [], isFree: false, price: '$25', priceMin: 25, description: 'Standards and originals.' }
+  const byTag = rankAskRows([generic, tagged], { ...filters, city: 'Sydney' }, 8)
+  assert.deepEqual(byTag.map((row) => row.id), ['jazz-tagged'])
+  const byTitle = rankAskRows([generic, titled], { ...filters, city: 'Sydney' }, 8)
+  assert.deepEqual(byTitle.map((row) => row.id), ['jazz-titled'])
 })
