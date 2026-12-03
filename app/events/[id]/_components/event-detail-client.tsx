@@ -206,9 +206,9 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
       />
 
       {outbound && !ended ? sourceLink(cn(ticketClass, 'w-full max-lg:hidden')) : outbound ? sourceLink('inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary underline underline-offset-2') : <p className="text-sm text-muted-foreground">No ticket link yet</p>}
-      <div data-print-hide className={eventActionRowClass(ended)}>
-        {!ended && <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="stack" />}
-        {!ended && <ItineraryButton event={event} stack />}
+      <div data-print-hide className={ended ? eventActionRowClass(true) : 'grid grid-cols-2 gap-2 lg:grid-cols-4'}>
+        {!ended && <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="stack" className="max-lg:hidden" />}
+        {!ended && <ItineraryButton event={event} stack className="max-lg:hidden" />}
         {!ended && <AddToPlanButton eventId={event.id} city={event.city} icon className="min-w-0" />}
         <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event)} />
       </div>

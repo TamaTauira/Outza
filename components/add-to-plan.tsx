@@ -20,6 +20,7 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
   const panelRef = useRef<HTMLDivElement>(null)
   const [flipUp, setFlipUp] = useState(false)
   const [capH, setCapH] = useState<number | undefined>(undefined)
+  const [shiftX, setShiftX] = useState(0)
 
   useEffect(() => {
     if (!open) return
@@ -79,7 +80,10 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
   // bar), narrowed further by any ancestor that clips — the event peek's
   // dialog clips its panel at the dialog edge, not the viewport edge. The
   // board row and the Local shell lift their own clipping while the
-  // picker is open (see globals.css), so they read as visible here.
+  // picker is open (see globals.css), so they read as visible here. The
+  // same measurement also nudges the panel sideways: it is anchored to
+  // the wrap's right edge, so from a trigger sitting in the left half of
+  // a narrow screen its fixed width would run off the left edge.
   useLayoutEffect(() => {
     if (!open || !icon) return
     const place = () => {
@@ -93,12 +97,19 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
       const margin = 8
       let clipTop = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0
       let clipBottom = window.innerHeight - bottomReserve
+      let clipLeft = 0
+      let clipRight = window.innerWidth
       for (let el = wrap.parentElement; el && el !== document.body; el = el.parentElement) {
         const overflowY = getComputedStyle(el).overflowY
         if (overflowY === 'hidden' || overflowY === 'clip' || overflowY === 'auto' || overflowY === 'scroll') {
           const r = el.getBoundingClientRect()
           clipTop = Math.max(clipTop, r.top)
           clipBottom = Math.min(clipBottom, r.bottom)
+          const overflowX = getComputedStyle(el).overflowX
+          if (overflowX === 'hidden' || overflowX === 'clip' || overflowX === 'auto' || overflowX === 'scroll') {
+            clipLeft = Math.max(clipLeft, r.left)
+            clipRight = Math.min(clipRight, r.right)
+          }
         }
       }
       // The panel hangs 48px (top-12 / bottom-12) off the wrap, so its far
@@ -111,6 +122,14 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
       setFlipUp(up)
       const room = up ? availAbove : availBelow
       setCapH(natural > room ? Math.max(0, Math.floor(room)) : undefined)
+      // Sideways: the panel's left edge sits its own width back from the
+      // wrap's right edge. Measured from the wrap, never the panel, so a
+      // nudge already applied cannot feed back into the next measurement.
+      const panelLeft = wr.right - panel.offsetWidth
+      let shift = 0
+      if (panelLeft < clipLeft + margin) shift = clipLeft + margin - panelLeft
+      else if (wr.right > clipRight - margin) shift = clipRight - margin - wr.right
+      setShiftX(shift)
     }
     place()
     window.addEventListener('resize', place)
@@ -162,7 +181,7 @@ export function AddToPlanButton({ eventId, city, className, icon = false, surfac
         </button>
       )}
       {open && (
-        <div ref={panelRef} style={icon ? { overscrollBehavior: 'contain', ...(capH !== undefined ? { maxHeight: capH, overflowY: 'auto' as const } : {}) } : undefined} className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? cn('absolute right-0 z-30 w-72', flipUp ? 'bottom-12' : 'top-12') : 'mt-3 bg-muted/40')}>
+        <div ref={panelRef} style={icon ? { overscrollBehavior: 'contain', ...(capH !== undefined ? { maxHeight: capH, overflowY: 'auto' as const } : {}), ...(shiftX ? { transform: `translateX(${shiftX}px)` } : {}) } : undefined} className={cn('rounded-lg border border-border bg-card p-3 space-y-3 shadow-lg', icon ? cn('absolute right-0 z-30 w-72', flipUp ? 'bottom-12' : 'top-12') : 'mt-3 bg-muted/40')}>
           <p className="text-sm text-muted-foreground">Shortlist it with friends. They open your link and vote. No friend list required.</p>
           {plans.map((plan) => (
             <button key={plan.token} type="button" disabled={busy} onClick={() => addTo(plan.token)} className={cn('w-full text-left rounded-md bg-card px-3 py-2 text-sm hover:bg-background', busy && 'opacity-60')}>

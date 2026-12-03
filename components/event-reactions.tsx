@@ -88,7 +88,7 @@ export function EventReactions({ eventId, signedIn, compact = false }: { eventId
             >
               <span aria-hidden>{meta.emoji}</span>
               {meta.label}
-              {counts[kind] > 0 && <span className="tabular-nums">{counts[kind]}</span>}
+              {counts[kind] > 0 && <span className="tabular-nums">· {counts[kind]}</span>}
             </button>
           )
         })}
