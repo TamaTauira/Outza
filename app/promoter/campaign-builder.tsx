@@ -184,7 +184,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
           {review ? campaignConfirmLabel(formatAud(q.total), stripeEnabled) : 'Review campaign'}
         </button>
-        {!selected && <p id="campaign-activate-why" className="mt-2 text-xs text-muted-foreground">{events.length ? 'Pick an event above. The button stays off until one is selected.' : 'Add or claim an event first. Test mode can activate a campaign once a listing is on your dashboard, and it does not charge a card.'}</p>}
+        {!selected && <p id="campaign-activate-why" className="mt-2 text-xs text-muted-foreground">{events.length ? 'Pick an event above. The button stays off until one is selected.' : 'Add or claim an event first. A campaign can be activated once a listing is on your dashboard, and it does not charge a card.'}</p>}
         {blocked && <p className="mt-2 text-xs text-muted-foreground">{blocked}</p>}
         {review && <button type="button" onClick={() => setReview(false)} className="mt-2 w-full text-xs text-muted-foreground underline">Back to the package</button>}
         {!pro && (
