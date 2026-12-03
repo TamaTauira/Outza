@@ -33,11 +33,14 @@ export function imageUrlHasFilenameText(url?: string | null): boolean {
   for (const candidate of candidates) {
     let decoded = candidate
     try { decoded = decodeURIComponent(candidate) } catch { /* keep raw */ }
-    for (const segment of decoded.split(/[/?&#]+/)) {
-      if (!segment.includes('_')) continue
-      if (!/_(?:19|20)\d{2}(?:\.[a-z0-9]+)?$/i.test(segment) && !/_(?:19|20)\d{2}_/.test(segment)) continue
-      if ((segment.match(/_/g) ?? []).length >= 2) return true
-    }
+    // Only the file name (last path segment) is evidence: a dated folder
+    // (".../event_photos_2026/poster.jpg") says nothing about the artwork.
+    const filename = decoded.split(/[?#]/)[0].split('/').filter(Boolean).pop() ?? ''
+    if (!filename.includes('_')) continue
+    if ((filename.match(/_/g) ?? []).length < 2) continue
+    if (/_(?:19|20)\d{2}(?:\.[a-z0-9]+)?$/i.test(filename)) return true
+    if (/_(?:19|20)\d{2}_/.test(filename)) return true
+    if (/^(?:19|20)\d{2}_/.test(filename)) return true
   }
   return false
 }

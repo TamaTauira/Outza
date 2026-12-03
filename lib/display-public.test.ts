@@ -38,3 +38,10 @@ test('display titles keep legitimate leading punctuation, accents and internal p
   assert.equal(displayTitle('Caf\u00e9 del Mar \u2014 Sunset Sessions'), 'Caf\u00e9 del Mar \u2014 Sunset Sessions')
   assert.equal(displayTitle('(Free) Community Yoga'), '(Free) Community Yoga')
 })
+
+test('display titles strip artefacts a removed source tag was hiding, and keep # and * names (C3 red fixes)', () => {
+  assert.equal(displayTitle('[model pending] //BJWC Art Show'), 'BJWC Art Show')
+  assert.equal(displayTitle('//[model unconfirmed] Jazz Night'), 'Jazz Night')
+  assert.equal(displayTitle('#1 Hits of the 90s'), '#1 Hits of the 90s')
+  assert.equal(displayTitle('*NSYNC Tribute Night'), '*NSYNC Tribute Night')
+})

@@ -59,3 +59,9 @@ test('a filename baked into an image URL is rejected and a normal photo URL is n
   assert.equal(imageUrlHasFilenameText(null), false)
   assert.equal(imageUrlHasFilenameText(''), false)
 })
+
+test('the filename guard reads the file name only and catches year-first names (C3 red fixes)', () => {
+  assert.equal(imageUrlHasFilenameText('https://cdn.example/event_photos_2026/poster.jpg'), false)
+  assert.equal(imageUrlHasFilenameText('https://cdn.example/family_day_2026/banner.jpg'), false)
+  assert.equal(imageUrlHasFilenameText('https://cdn.example/art/2026_Summer_Festival.jpg'), true)
+})

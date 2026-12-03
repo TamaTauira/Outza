@@ -6,14 +6,18 @@ const EMOJI = /[\p{Extended_Pictographic}\uFE0F\u200D]/gu
 // Leading source artefacts (C3): separators and slashes a feed glued to the
 // front of a title ("//BJWC Art Gallery", "|| TITLE", "- Live Night").
 // Legitimate leading punctuation is NOT in this set: inverted marks (¡, ¿),
-// quotes, brackets and ellipses survive untouched.
-const LEADING_ARTEFACTS = /^[\s/|\\\-–—•·*#~^_=+<>]+/u
+// quotes, brackets and ellipses survive untouched — and so do # and *, which
+// are real title characters in music names ("#1 Hits of the 90s", "*NSYNC").
+const LEADING_ARTEFACTS = /^[\s/|\\\-–—•·~^_=+<>]+/u
 
 export function displayTitle(raw: string | null | undefined): string {
   const original = (raw ?? '').replace(/\s+/g, ' ').trim()
   let title = original.replace(EMOJI, ' ').replace(/\s+/g, ' ').trim()
-  title = title.replace(LEADING_ARTEFACTS, '').trim()
+  // Source tags come off FIRST: removing one can expose a leading artefact
+  // behind it ("[model pending] //BJWC Art Show"), and the strip below has
+  // to see the title the tag was hiding.
   title = title.replace(/\[model (?:pending|unconfirmed)\]/gi, ' ').replace(/\s+/g, ' ').trim()
+  title = title.replace(LEADING_ARTEFACTS, '').trim()
   title = title.replace(/\s*\|\s*[^|]+$/u, '').trim()
   title = title.replace(/\s*[|–—-]\s*(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{4})?)\s*$/u, '').trim()
   const letters = title.replace(/[^\p{L}]/gu, '')
