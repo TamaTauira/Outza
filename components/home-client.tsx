@@ -718,7 +718,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </datalist>
                 )}
                 filtersControl={(
-                  <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-3 sm:px-3')}>
+                  <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
                     Filters
                     {activeFilterCount > 0 && (
                       <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
