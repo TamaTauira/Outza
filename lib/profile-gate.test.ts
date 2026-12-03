@@ -14,7 +14,7 @@ import test from 'node:test'
 // beneath is paused — preserved, not dismissed — until the gate goes.
 test('profile gate presents as a modal Radix dialog layer', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
-  assert.match(gate, /DialogPrimitive\.Root open/)
+  assert.match(gate, /DialogPrimitive\.Root key=\{layerEpoch\} open/)
   assert.match(gate, /DialogPrimitive\.Portal/)
   assert.match(gate, /DialogPrimitive\.Overlay className="fixed inset-0 z-\[100\] bg-black\/60 backdrop-blur-sm"/)
   assert.match(gate, /DialogPrimitive\.Content/)
