@@ -222,7 +222,7 @@ export function AccountClient() {
         </label>
         <label className="mt-4 flex items-start gap-3 text-sm cursor-pointer">
           <input type="checkbox" checked={me.emailActivityPersonalisation !== false} onChange={(e) => save({ emailActivityPersonalisation: e.target.checked })} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />
-          <span>Use my email opens and clicks to rank my picks. When this is on, we store which of our emails you open and which links in them you tap, and use them to rank later picks. When it is off, opens and link clicks are not stored and are not used to rank later picks.</span>
+          <span>Store my email opens and clicks, and use my clicks to rank my picks. When this is on, we store which of our emails you open and which links in them you tap, and use the links you tap to rank later picks. When it is off, opens are not stored and link clicks are not stored or used to rank your picks, except the unsubscribe link, which is always recorded so your unsubscribe works.</span>
         </label>
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={() => { void watchPreview() }} className="h-9 rounded-md border border-border px-4 text-sm hover:bg-muted">Send me a preview</button>
