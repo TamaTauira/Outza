@@ -174,7 +174,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             <Button type="button" size="md" variant="outline" onClick={onBrowse}>{COPY.browse}</Button>
           </div>
         </section>
-        {deviceSaves === 0 && <PlanningExplainer />}
+        {deviceSaves === 0 && <PlanningExplainer surface="saved" />}
         {upcoming.length > 0 && (
           <div className="vp-card-grid mt-[var(--vp-card-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,var(--vp-card-min)),1fr))]">
             {upcoming.map((ev) => (
@@ -222,7 +222,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
         </div>
       </PageHero>
 
-      {saved.length === 0 && <PlanningExplainer />}
+      {saved.length === 0 && <PlanningExplainer surface="saved" />}
 
       {saved.length === 0 ? (
         resultsView === 'map' ? (
@@ -309,7 +309,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
 
       <FollowedVenues />
 
-      <CollectionsPanel />
+      <CollectionsPanel hasRealSaves={saved.length > 0} />
 
       <CtaBanner
         tone="card"

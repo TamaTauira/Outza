@@ -8,6 +8,8 @@ import { toast } from 'sonner'
 import { CITIES } from '@/lib/cities'
 import { formatDate } from '@/lib/format'
 import { PageHero } from '@/components/page-hero'
+import { PlanningExplainer } from '@/components/planning-explainer'
+import { ExampleCard } from '@/components/example-card'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Surface } from '@/components/ui/surface'
@@ -87,15 +89,28 @@ export function TogetherHome() {
         <h2 className="mb-3 font-display text-2xl font-bold">Your plans</h2>
         {plans === null && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
         {plans?.length === 0 && (
-          <EmptyState
-            size="page"
-            title="No crew plans yet. Who’s in?"
-            lede="Start from any event’s Plan button and the plan builds itself — or start a blank one. Send one link and the group votes. Guests can join without an account."
-            action={{ href: '/', label: 'Browse events' }}
-            secondary={{ label: 'Start a blank plan', onClick: createBlank, disabled: busy || blankBusy, loading: blankBusy }}
-            examples={['Saturday in Newtown · 3 options', 'Sunday with the kids · 2 options', 'Friday drinks · 4 options']}
-            examplesLabel="Example plans"
-          />
+          <>
+            <PlanningExplainer surface="together" />
+            <EmptyState
+              className="mt-[var(--vp-card-gap)]"
+              size="page"
+              title="No crew plans yet. Who’s in?"
+              lede="Start from any event’s Plan button and the plan builds itself — or start a blank one. Send one link and the group votes. Guests can join without an account."
+              action={{ href: '/', label: 'Browse events' }}
+              secondary={{ label: 'Start a blank plan', onClick: createBlank, disabled: busy || blankBusy, loading: blankBusy }}
+            />
+            {/* Audit v3 N12: the example plans collapse into the one
+                dismissible example card. This block renders only while
+                the member has no plans, so their first real plan
+                removes the card permanently from the data itself. */}
+            <ExampleCard surface="together" hasRealItem={plans.length > 0} label="Example plans" invite="See how a plan looks — tap to clear">
+              <ul className="space-y-2 text-sm text-muted-foreground">
+                {['Saturday in Newtown · 3 options', 'Sunday with the kids · 2 options', 'Friday drinks · 4 options'].map((example) => (
+                  <li key={example} className="rounded-card border border-dashed border-border bg-muted/40 px-3 py-2">{example}</li>
+                ))}
+              </ul>
+            </ExampleCard>
+          </>
         )}
         <ul className="space-y-2">
           {plans?.map((plan) => (
