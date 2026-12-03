@@ -33,7 +33,6 @@ import { ViewToggle } from '@/components/view-toggle';
 import { CategoryChip } from '@/components/filter-chips';
 import { AiSearchBar, type AiSearchFilters } from '@/components/ai-search-bar';
 import { HeroCard, cityHeroSrc } from '@/components/hero-card';
-import { HeroTonight } from '@/components/hero-tonight';
 import { FeaturedTurnstile } from '@/components/featured-turnstile';
 import { DigestCapture } from '@/components/digest-capture';
 import { COPY } from '@/lib/copy';
@@ -108,12 +107,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // while the fact is unknown the strip waits rather than painting a
   // contradiction it would then have to unmount.
   const [personalRail, setPersonalRail] = useState<boolean | null>(null);
-  // Ids the hero's Tonight mini-list (desktop) has already shown — the
-  // rails below never repeat them on the same page (R-57).
-  const [heroIds, setHeroIds] = useState<string[]>([]);
-  // Whether the hero's Tonight panel is standing; on a quiet night it
-  // steps aside and the hero column collapses back to full width.
-  const [heroPanel, setHeroPanel] = useState(true);
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
@@ -613,24 +606,21 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       <main className="vp-orb-safe">
         {view === 'board' ? (
           <div className="vp-wrap vp-page-top px-4 sm:px-6">
-          {/* P6 (audit v2 H9, Option A): for a signed-in member the
-              personal layer — return strip, then their rail — leads
-              the page, above the hero; the hero itself is untouched.
-              Signed out, PersonalHome never mounts and this container
-              holds the hero alone, exactly as before. The city-data
+          {/* The hero leads the page for everyone, signed in or out
+              (owner ruling, 2026-12-04 — standing): it explains what
+              the website does, so it stays at the top and never moves.
+              This reverses P6's Option A ordering, which led the
+              signed-in home with the personal layer; that layer now
+              mounts below, in the rails container, and this container
+              holds the hero alone for every audience. The city-data
               surfaces mount only once the client resolution has run,
               so none of them can fetch or paint the Sydney seed's
               events under another city's heading (E2E-13 fix-up). */}
-          {cityResolved && userId && (
-            <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} onRail={setPersonalRail} hideFallback={saved.length === 0} />
-          )}
           <HeroCard
             priority
             density="compact"
             image={cityHeroSrc(city)}
             accent={{ src: '/mascot/hero-accent.webp', width: 699, height: 965 }}
-            aside={<HeroTonight city={cityResolved ? city : ''} today={today} enabled={cityResolved} onShown={setHeroIds} onPanel={setHeroPanel} />}
-            asideCollapsed={!heroPanel}
             title={<><span className="block">What’s on in</span><span className="vp-gradient-line block text-brand-gradient">{cityResolved ? `${boardDisplayName(city || DEFAULT_CITY)}.` : '…'}</span></>}
             lede={<p>{cityResolved ? COPY.homeHero(city || DEFAULT_CITY) : COPY.homeHeroPending}</p>}
           >
@@ -663,7 +653,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {/* The fresh account's first-run strip (P6): while a signed-in
             account has no saves, it sits directly under the hero and
             says what one save starts; the first save retires it for
-            good, and the personal layer above the hero takes over. It
+            good, and the personal layer below the hero takes over. It
             also stands down when that layer's rail already exists
             (owner ruling, P6 follow-up): a member whose follows
             already built "Your kind of night" must not be told it
@@ -671,6 +661,18 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             PersonalHome reports, so the strip never paints on a
             guess. */}
         {view === 'board' && cityResolved && userId && saved.length === 0 && personalRail === false && <FirstRunStrip />}
+        {/* For a signed-in member the personal layer — return strip,
+            then their rail — sits directly under the hero and leads
+            the rails (R-09: the strip sits above the rails; R-08: the
+            personal rail is the first rail). The hero itself stays at
+            the top of the page for every audience (owner ruling,
+            2026-12-04 — standing; it reverses P6's Option A, which
+            mounted this layer above the hero). Signed out,
+            PersonalHome never mounts and this order is exactly the
+            anonymous one. */}
+        {view === 'board' && cityResolved && userId && (
+          <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} onRail={setPersonalRail} hideFallback={saved.length === 0} />
+        )}
         {/* The organic rails lead the board, then the digest block
             (audit v2 C6 — Option 2, as approved): a cold visitor meets
             real events in the first viewport, not paid placements and
@@ -689,7 +691,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             today={today}
             onSeeAll={(kind) => applyPlan(kind)}
             onShown={setRailIds}
-            excludeIds={[...personalIds, ...heroIds, ...spotlightIds]}
+            excludeIds={[...personalIds, ...spotlightIds]}
           />
         )}
         {view === 'board' && cityResolved && !userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
@@ -924,7 +926,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             showEnded={showEnded}
             onShowEndedChange={setShowEnded}
             activeId={focusId}
-            excludeIds={searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds, ...heroIds]}
+            excludeIds={searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds]}
             previewLimit={boardOpen ? undefined : 8}
             onListedCount={setBrowseCount} />
           {(boardOpen || browseCount >= 4) && <div className="flex justify-center border-t border-border px-4 py-3">

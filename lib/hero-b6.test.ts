@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 
 // B6 (hero & first impression) pins. The build target is the owner-approved
 // Discover after-images: compact hero, wedge subhead, honest placeholder,
-// no instruction manual, chips on a strict single row, one hero join CTA,
-// and a live Tonight mini-list as the desktop second column.
+// no instruction manual, chips on a strict single row, one hero join CTA.
+// B13 (audit v3 H11) supersedes the B6/P10 mini-list pick: the desktop
+// second column is deleted and the H1/search column takes the full width.
 
 const home = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
 const heroCard = readFileSync(new URL('../components/hero-card.tsx', import.meta.url), 'utf8')
-const tonight = readFileSync(new URL('../components/hero-tonight.tsx', import.meta.url), 'utf8')
 const rails = readFileSync(new URL('../components/home-rails.tsx', import.meta.url), 'utf8')
 const globals = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8')
 
@@ -36,9 +36,12 @@ test('hero chips sit on one strict row at phone widths (no orphan wrap)', () => 
   assert.doesNotMatch(home, /vp-chip-row relative mt-3 flex flex-wrap/)
 })
 
-test('the hero is compact and two-column, headline a true ~30% smaller', () => {
+test('the hero is compact and single-column, headline a true ~30% smaller', () => {
   assert.match(home, /density="compact"/)
-  assert.match(home, /aside=\{<HeroTonight/)
+  // H11: no second column — the mini-list panel and its HeroCard plumbing
+  // are gone, so the H1/search column takes the full hero width.
+  assert.doesNotMatch(home, /HeroTonight/)
+  assert.doesNotMatch(heroCard, /aside/)
   assert.match(heroCard, /vp-hero-card--compact/)
   assert.match(globals, /\.vp-hero-card--compact \{\s*min-height: 0;/)
   // 2rem/5vw/3.5rem -> 1.4rem/3.5vw/2.45rem is 0.7x at floor, slope and cap.
@@ -46,10 +49,10 @@ test('the hero is compact and two-column, headline a true ~30% smaller', () => {
 })
 
 test('default-density HeroCard keeps the original structure (Local, Saved, Itinerary, Together)', () => {
-  // The restructure is gated: without compact density and without an
-  // aside, the card renders the original h1 with its 18ch cap and the
-  // original accent placements — the shared consumers cannot drift.
-  assert.match(heroCard, /const restructured = compact \|\| !!aside/)
+  // The restructure is gated on compact density alone: without it, the
+  // card renders the original h1 with its 18ch cap and the original
+  // accent placements — the shared consumers cannot drift.
+  assert.match(heroCard, /const restructured = compact/)
   assert.match(heroCard, /vp-hero-title max-w-\[18ch\]/)
   assert.match(heroCard, /h-\[150px\] lg:hidden/)
   // The compact accent placements exist behind the gate.
@@ -57,15 +60,15 @@ test('default-density HeroCard keeps the original structure (Local, Saved, Itine
   assert.match(heroCard, /h-\[148px\] w-auto/)
 })
 
-test('the Tonight mini-list is organic, live and reports its ids for rail dedupe', () => {
-  assert.match(tonight, /data-hero-tonight/)
-  assert.match(tonight, /orderedWindow/)
-  assert.match(tonight, /onShown/)
-  assert.doesNotMatch(tonight, /\/api\/featured/)
-  // R-57 (B8) extended the chain: Spotlight also reports its shown ids, and
-  // the rails below exclude them too. The hero ids stay in the chain.
-  assert.match(home, /excludeIds=\{\[\.\.\.personalIds, \.\.\.heroIds, \.\.\.spotlightIds\]\}/)
+test('the Tonight mini-list is deleted and the rails exclude only personal and spotlight ids (H11)', () => {
+  // The panel duplicated the Tonight rail directly beneath the hero with
+  // titles truncated to ~9 characters; it is gone, component and all.
+  assert.equal(existsSync(new URL('../components/hero-tonight.tsx', import.meta.url)), false)
+  assert.doesNotMatch(home, /heroIds/)
+  assert.doesNotMatch(home, /heroPanel/)
+  // R-57 (B8) chain, minus the hero: the personal layer and Spotlight
+  // still report their shown ids and the rails below exclude them.
+  assert.match(home, /excludeIds=\{\[\.\.\.personalIds, \.\.\.spotlightIds\]\}/)
   // Exclusions backfill rather than killing a thin rail.
   assert.match(rails, /railWithExclusions/)
-  assert.match(home, /asideCollapsed=\{!heroPanel\}/)
 })

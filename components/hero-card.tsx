@@ -31,11 +31,18 @@ export const TOGETHER_HERO_SRC = '/heroes/together-crew-1-hq.webp'
  *
  * The default rendering is the original one, byte for byte — Local and the
  * PageHero surfaces (Saved, Itinerary, Together) consume it and must not
- * drift. Only the Discover home hero opts into the B6 treatment via
+ * drift. The Home and Local heroes opt into the B6 treatment via
  * `density="compact"` (tighter padding, smaller title, no min-height, a
- * deliberate ring in both themes) plus an `aside` second column on
- * desktop; those two props switch the card to the new structure, and no
- * other caller passes them.
+ * deliberate ring in both themes); that prop switches the card to the new
+ * structure. Only Home ever passed the deleted second-column prop.
+ *
+ * B13 (audit v3 H11): the compact hero's desktop second column — the
+ * "Tonight in <city>" mini-list — is deleted. It duplicated the rail
+ * directly beneath the hero with titles truncated to ~9 characters. The
+ * H1/search column now takes the full hero width at every size; the
+ * accent keeps its desktop footprint in a narrow gutter column of its
+ * own (same size, same bottom-right placement it had inside the old
+ * column), so Tummer's position on the card is unchanged.
  */
 export function HeroCard({
   image,
@@ -44,8 +51,6 @@ export function HeroCard({
   children,
   priority = false,
   accent,
-  aside,
-  asideCollapsed = false,
   density = 'default',
   imageClassName = 'object-cover object-right',
 }: {
@@ -57,19 +62,14 @@ export function HeroCard({
   /** Cut-out character placed over the hero photo: large at the right on
    * desktop, a smaller figure below the content on phones. In the compact
    * layout it sits at accent size beside the headline on phones and at
-   * the bottom of the aside column on desktop. */
+   * the bottom of its gutter column on desktop. */
   accent?: { src: string; width: number; height: number }
-  /** Desktop-only second column (rendered hidden below lg by the caller). */
-  aside?: ReactNode
-  /** The aside stepped aside (e.g. a quiet night): collapse its column so
-   * the pitch takes the full width. The aside stays mounted. */
-  asideCollapsed?: boolean
   density?: 'default' | 'compact'
   /** Focal framing for the hero photo; defaults to the right-anchored crop. */
   imageClassName?: string
 }) {
   const compact = density === 'compact'
-  const restructured = compact || !!aside
+  const restructured = compact
   return (
     <header className={`vp-hero-card relative overflow-hidden rounded-3xl bg-[#0c0f0e] text-white shadow-[var(--vp-shadow-lg)]${compact ? ' vp-hero-card--compact ring-1 ring-black/10 dark:ring-white/15' : ''}`}>
       <Image
@@ -107,8 +107,8 @@ export function HeroCard({
         </>
       ) : (
         <div className={`relative ${compact ? 'px-4 py-4 sm:px-8 sm:py-7' : 'px-5 py-6 sm:px-8 sm:py-8'}`}>
-          <div className={aside ? `grid items-stretch gap-6 ${asideCollapsed ? '' : 'lg:grid-cols-[minmax(0,1fr)_21rem]'}` : undefined}>
-            <div>
+          <div className={accent ? 'flex items-stretch gap-6' : undefined}>
+            <div className={accent ? 'min-w-0 flex-1' : undefined}>
               <div className="flex items-start gap-2">
                 <h1 className="vp-hero-title min-w-0 flex-1 font-display font-extrabold tracking-tight">{title}</h1>
                 {accent ? (
@@ -125,19 +125,16 @@ export function HeroCard({
               {lede ? <div className="mt-3 max-w-xl text-sm leading-relaxed text-white/80 sm:text-lg">{lede}</div> : null}
               {children}
             </div>
-            {aside ? (
-              <div className={asideCollapsed ? 'hidden' : 'relative hidden lg:block'}>
-                {aside}
-                {accent ? (
-                  <Image
-                    src={accent.src}
-                    alt=""
-                    width={accent.width}
-                    height={accent.height}
-                    sizes="107px"
-                    className="pointer-events-none absolute bottom-1 right-2 h-[148px] w-auto"
-                  />
-                ) : null}
+            {accent ? (
+              <div className="relative hidden w-[107px] shrink-0 lg:block" aria-hidden>
+                <Image
+                  src={accent.src}
+                  alt=""
+                  width={accent.width}
+                  height={accent.height}
+                  sizes="107px"
+                  className="pointer-events-none absolute bottom-1 right-2 h-[148px] w-auto"
+                />
               </div>
             ) : null}
           </div>
