@@ -122,6 +122,48 @@ export function occurrences(l: RecurringShape, from: string, to: string): string
   return out
 }
 
+/**
+ * The schedule a listing actually runs to, given the start dates of its
+ * series siblings (same listing, other dates). A stored recurrence always
+ * wins. Imported series — markets especially — arrive as one stored
+ * one-off row per date, the same title at the same address on a run of
+ * equally spaced dates, so a NONE row belonging to such a run takes the
+ * run's label instead of "One-off": three or more dates seven days apart
+ * read "Every <weekday>", fourteen days apart "Every second <weekday>",
+ * and a run on the same nth weekday of consecutive months reads as the
+ * monthly label — the same vocabulary recurrenceLabel uses for stored
+ * recurrences. Anything else — a lone row, a pair, an irregular or
+ * seasonal run, a multi-day span — keeps recurrenceLabel's reading, so
+ * genuine one-offs stay "One-off".
+ */
+export function seriesSchedule(l: RecurringShape, seriesDates: string[]): { schedule: string; recurring: boolean } {
+  const fallback = { schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }
+  if (l.recurrence !== 'NONE') return fallback
+  if (l.endDate && l.endDate > l.startDate) return fallback
+  const dates = [...new Set([...seriesDates, l.startDate])].filter(isDateStr).sort()
+  const at = dates.indexOf(l.startDate)
+  if (at < 0 || dates.length < 3) return fallback
+  // Length of the run containing this listing's own date, counting
+  // neighbours on both sides that keep the given step.
+  const runWith = (step: (d: string) => string | null) => {
+    let n = 1
+    for (let d = step(l.startDate); d && dates.includes(d); d = step(d)) n++
+    const back = (d: string) => dates.find((x) => step(x) === d) ?? null
+    for (let d = back(l.startDate); d; d = back(d)) n++
+    return n
+  }
+  const dow = DOW[toUTC(l.startDate).getUTCDay()]
+  if (runWith((d) => addDaysStr(d, 7)) >= 3) return { schedule: `Every ${dow}`, recurring: true }
+  if (runWith((d) => addDaysStr(d, 14)) >= 3) return { schedule: `Every second ${dow}`, recurring: true }
+  const { dow: mdow, n: mn } = nthOf(l.startDate)
+  const monthStep = (d: string, dir: 1 | -1) => {
+    const t = toUTC(d)
+    return nthWeekday(t.getUTCFullYear(), t.getUTCMonth() + dir, mdow, mn)
+  }
+  if (runWith((d) => monthStep(d, 1)) >= 3) return { schedule: recurrenceLabel({ ...l, recurrence: 'MONTHLY_NTH' }), recurring: true }
+  return fallback
+}
+
 export function recurrenceLabel(l: RecurringShape): string {
   const dow = DOW[toUTC(l.startDate).getUTCDay()]
   if (l.recurrence === 'WEEKLY') return `Every ${dow}`
