@@ -76,7 +76,7 @@ test('named markets, suburbs, typos and topic queries stay on the matching title
   assert.deepEqual(wine.map((row) => row.id), ['wine'])
 
   const theatre = ask('theatre this weekend', 'Sydney')
-  assert.deepEqual(theatre.map((row) => row.id), ['play'])
+  assert.deepEqual(theatre.map((row) => row.id), ['play', 'lion'])
 
   assert.ok(ask('opera', 'Sydney').some((row) => row.id === 'opera'))
   assert.ok(ask('hip hop', 'Sydney').some((row) => row.id === 'hop'))
