@@ -12,6 +12,13 @@ export const DIGEST_CAPTURE_LEDE = 'One short email with the best of the weekend
 export const DIGEST_CAPTURE_BUTTON = 'Get the digest'
 export const DIGEST_CAPTURE_SENT = 'Check your inbox — tap the link in the email to confirm, and your first digest lands on Thursday.'
 
+// N3 (Ruthless Audit v3): the footer's end-of-page join block is the same
+// capture in a compact cut — the audit's line verbatim (city-aware), the
+// email field and the Join free button, one row each. Same submit path,
+// same double opt-in; only the presentation differs.
+export const DIGEST_CAPTURE_JOIN_HEADING = (city: string) => `${city}’s weekend, every Thursday.`
+export const DIGEST_CAPTURE_JOIN_BUTTON = 'Join free'
+
 /**
  * The site's email capture (B3, R-02): one field, one button, for
  * signed-out visitors. Subscribing is a double opt-in — the form asks the
@@ -19,7 +26,7 @@ export const DIGEST_CAPTURE_SENT = 'Check your inbox — tap the link in the ema
  * starts when the person taps it. Signed-in members manage the same
  * digest in Your account, so the block hides for them.
  */
-export function DigestCapture({ city: cityProp, className }: { city?: string; className?: string }) {
+export function DigestCapture({ city: cityProp, className, variant = 'card' }: { city?: string; className?: string; variant?: 'card' | 'join' }) {
   const { status } = useSession()
   const inputId = useId()
   const [email, setEmail] = useState('')
@@ -57,6 +64,35 @@ export function DigestCapture({ city: cityProp, className }: { city?: string; cl
       setError('That didn’t go through. Give it another go.')
       setState('error')
     }
+  }
+
+  if (variant === 'join') {
+    return (
+      <section aria-label="Get the weekly digest" className={`w-full max-w-[26rem] rounded-3xl border border-border bg-card px-5 py-5 sm:px-6 ${className ?? ''}`}>
+        <h2 className="font-display text-2xl leading-tight">{DIGEST_CAPTURE_JOIN_HEADING(place)}</h2>
+        {state === 'sent' ? (
+          <p className="mt-3 text-sm font-medium" role="status">{DIGEST_CAPTURE_SENT}</p>
+        ) : (
+          <form onSubmit={onSubmit} className="mt-3 flex flex-col gap-2">
+            <label htmlFor={inputId} className="sr-only">Email address</label>
+            <Input
+              id={inputId}
+              type="email"
+              autoComplete="email"
+              required
+              placeholder="Email address"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="h-11"
+            />
+            <Button type="submit" className="h-11" disabled={state === 'sending'}>
+              {state === 'sending' ? 'Sending…' : DIGEST_CAPTURE_JOIN_BUTTON}
+            </Button>
+          </form>
+        )}
+        {state === 'error' && error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
+      </section>
+    )
   }
 
   return (
