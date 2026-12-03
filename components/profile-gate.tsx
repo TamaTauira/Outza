@@ -98,7 +98,7 @@ export function ProfileGate() {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="profile-gate-title">
+    <div className="fixed inset-0 z-[100] pointer-events-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="profile-gate-title">
       <form onSubmit={save} className="w-full max-w-md rounded-2xl bg-card shadow-2xl p-6 space-y-4">
         <div>
           <h2 id="profile-gate-title" className="font-display text-2xl font-bold">Make it yours</h2>
