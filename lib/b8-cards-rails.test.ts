@@ -50,11 +50,16 @@ test('R-67: Local times use the shared house format — "6:30am", no space', () 
 })
 
 test('R-55: one selected treatment across pills, chips and segmented controls', () => {
-  for (const path of ['../components/ui/segmented-control.tsx', '../components/view-toggle.tsx', '../components/filter-chips.tsx', '../components/ui/chip.tsx', '../components/filter-bar.tsx']) {
+  for (const path of ['../components/ui/segmented-control.tsx', '../components/filter-chips.tsx', '../components/ui/chip.tsx', '../components/filter-bar.tsx']) {
     const src = read(path)
     assert.ok(src.includes('bg-primary'), `${path} carries the brand selected treatment`)
     assert.ok(!src.includes('bg-foreground font-semibold text-background') && !src.includes('bg-foreground text-background'), `${path} no longer selects with the foreground fill`)
   }
+  // Audit v3 H7: ViewToggle no longer carries its own treatment — it is
+  // an adapter over the one SegmentedControl, which carries bg-primary.
+  const toggle = read('../components/view-toggle.tsx')
+  assert.ok(toggle.includes('SegmentedControl'), 'the view toggle renders through the one segmented control')
+  assert.ok(!toggle.includes('bg-foreground font-semibold text-background') && !toggle.includes('bg-foreground text-background'), 'the view toggle no longer selects with the foreground fill')
 })
 
 test('R-18: page heroes no longer wear gradient text', () => {

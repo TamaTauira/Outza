@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { Bell, BellOff, LayoutList, Map as MapIcon, MapPin } from 'lucide-react'
+import { Bell, BellOff, ChevronDown, LayoutGrid, LayoutList, Map as MapIcon, MapPin } from 'lucide-react'
 import { CalendarCheckIcon, CalendarPlusIcon } from '@/components/calendar-plus-icon'
-import { SegmentedControl } from '@/components/ui/segmented-control'
+import { ViewToggle } from '@/components/view-toggle'
+import { BoardRow, getStatus } from '@/components/board-row'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { CtaBanner } from '@/components/cta-banner'
@@ -26,7 +27,7 @@ import { formatVenueLine } from '@/lib/place'
 import { notifyAddedToItinerary, notifyRemovedFromItinerary } from '@/lib/notify'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayTitle } from '@/lib/display-public'
-import { isLocalSaveId, savedWhenParts, sortSavedSoonest } from '@/lib/saved-scope'
+import { isLocalSaveId, nextUpSave, partitionSaved, savedWhenParts, sortSavedSoonest } from '@/lib/saved-scope'
 import { displaySuburb, tidyVenueName } from '@/lib/cities'
 import { coordsFitCity } from '@/lib/travel'
 import { eventPath } from '@/lib/seo'
@@ -40,7 +41,7 @@ const MapView = dynamic(() => import('@/components/map-view').then((m) => m.MapV
 
 const QUIET_FILTERS: FilterState = { category: '', categories: [], subTags: [], suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: '' }
 type Tab = 'all' | 'upcoming' | 'weekend' | 'past'
-type ResultsView = 'list' | 'map'
+type ResultsView = 'list' | 'board' | 'map'
 
 const located = (ev: SavedEvent) => ev.latitude != null && ev.longitude != null && coordsFitCity(ev.latitude, ev.longitude, ev.city)
 
@@ -53,16 +54,21 @@ function weekendKeys(today: string) {
 
 export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | null; nowMinutes: number; onBrowse: () => void }) {
   const { saved, isSaved, toggle, signedIn, reminderOn, toggleReminder } = useSaved()
-  void nowMinutes
   const itinerary = useItinerary()
   const [tab, setTab] = useState<Tab>('all')
+  // The default view is the compact list (audit v3 H6): the shared 92px
+  // list row, with Board — the image cards — as the opt-in visual mode.
   const [resultsView, setResultsView] = useState<ResultsView>('list')
   const [focusId, setFocusId] = useState<string | null>(null)
+  const [pastOpen, setPastOpen] = useState(false)
+  // One "now" for the whole render pass, taken at mount: the past /
+  // upcoming partition and the NEXT UP pick both judge against it.
+  const [now] = useState(() => new Date())
 
   useEffect(() => {
     try {
       const remembered = sessionStorage.getItem('vp-saved-view')
-      if (remembered === 'list' || remembered === 'map') setResultsView(remembered)
+      if (remembered === 'list' || remembered === 'board' || remembered === 'map') setResultsView(remembered)
     } catch {}
   }, [])
 
@@ -82,20 +88,28 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
   const weekend = useMemo(() => (today ? weekendKeys(today) : []), [today])
   // Soonest first, always (B10 / R-47): tonight leads, next year trails.
   const sorted = useMemo(() => sortSavedSoonest(saved), [saved])
-  const weekendEvents = useMemo(() => sorted.filter((ev) => weekend.includes(ev.date.slice(0, 10))), [sorted, weekend])
-  const visible = useMemo(() => (tab === 'weekend' ? weekendEvents : tab === 'past' ? [] : sorted), [tab, weekendEvents, sorted])
+  // Audit v3 H6: a save whose end time has passed leaves Coming up for
+  // the collapsed Past saves section — it is excluded from the Coming up
+  // count and can never be NEXT UP. Display partitioning only; what is
+  // stored does not change.
+  const { upcoming, past } = useMemo(() => partitionSaved(sorted, now), [sorted, now])
+  // NEXT UP is the earliest upcoming save whose start is still ahead;
+  // a save that is on now is upcoming, but it is not next up.
+  const nextUp = useMemo(() => nextUpSave(upcoming, now), [upcoming, now])
+  const weekendEvents = useMemo(() => upcoming.filter((ev) => weekend.includes(ev.date.slice(0, 10))), [upcoming, weekend])
+  const visible = useMemo(() => (tab === 'weekend' ? weekendEvents : tab === 'past' ? past : upcoming), [tab, weekendEvents, upcoming, past])
   const pins = useMemo(() => visible.filter(located), [visible])
 
   useEffect(() => {
-    if (resultsView !== 'list' || !focusId) return
+    if (resultsView === 'map' || !focusId) return
     document.getElementById(`saved-${focusId}`)?.scrollIntoView({ block: 'center' })
   }, [resultsView, focusId])
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: 'all', label: 'All saved', count: saved.length },
-    { key: 'upcoming', label: 'Coming up', count: saved.length },
+    { key: 'upcoming', label: 'Coming up', count: upcoming.length },
     { key: 'weekend', label: 'This weekend', count: weekendEvents.length },
-    { key: 'past', label: 'Past events' },
+    { key: 'past', label: 'Past saves', count: past.length > 0 ? past.length : undefined },
   ]
 
   const cardProps = (ev: SavedEvent) => ({
@@ -117,6 +131,27 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
     // work is worse than none.
     reminder: signedIn && !isLocalSaveId(ev.id) ? { on: reminderOn(ev), onToggle: () => { void toggleReminder(ev) } } : undefined,
   })
+
+  const pastSection = past.length > 0 && tab !== 'past' ? (
+    <section className="mt-[var(--vp-card-gap)]" aria-label="Past saves">
+      <button
+        type="button"
+        aria-expanded={pastOpen}
+        onClick={() => setPastOpen((open) => !open)}
+        className="flex min-h-11 w-full items-center gap-3 rounded-card border border-border bg-card px-4 py-2 text-left"
+      >
+        <span className="font-semibold text-sm">Past saves</span>
+        <span className="font-mono text-xs text-muted-foreground">{past.length} {past.length === 1 ? 'event' : 'events'}</span>
+        <span className="h-px flex-1 bg-primary/25" />
+        <ChevronDown className={cn('h-4 w-4 text-primary transition-transform', pastOpen && 'rotate-180')} aria-hidden />
+      </button>
+      {pastOpen && (
+        <div className="mt-[var(--vp-card-gap)]">
+          <SavedRows events={past} today={today} nowMinutes={nowMinutes} isSaved={isSaved} onToggleSave={toggle} activeId={focusId} />
+        </div>
+      )}
+    </section>
+  ) : null
 
   if (!signedIn) {
     const deviceSaves = sorted.length
@@ -140,13 +175,14 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
           </div>
         </section>
         {deviceSaves === 0 && <PlanningExplainer />}
-        {deviceSaves > 0 && (
+        {upcoming.length > 0 && (
           <div className="vp-card-grid mt-[var(--vp-card-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,var(--vp-card-min)),1fr))]">
-            {sorted.map((ev) => (
+            {upcoming.map((ev) => (
               <SavedCard key={ev.id} {...cardProps(ev)} />
             ))}
           </div>
         )}
+        {pastSection}
         <CollectionsPanel showExamples={false} />
         <CtaBanner
           tone="card"
@@ -158,22 +194,31 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
     )
   }
 
-  // The next thing on gets the hero card (R-47); the grid holds the rest.
-  const heroEvent = resultsView === 'list' && (tab === 'all' || tab === 'upcoming') && visible.length > 0 ? visible[0] : null
-  const gridEvents = heroEvent ? visible.slice(1) : visible
+  // The NEXT UP hero (R-47) belongs to Board mode and only to a save
+  // whose start is still ahead; in List mode the same save leads the
+  // rows under a NEXT UP eyebrow. The grid/rows hold the rest.
+  const heroEvent = resultsView === 'board' && (tab === 'all' || tab === 'upcoming') && nextUp && visible.includes(nextUp) ? nextUp : null
+  const gridEvents = heroEvent ? visible.filter((ev) => ev !== heroEvent) : visible
+  const listEvents = resultsView === 'list' && (tab === 'all' || tab === 'upcoming') && nextUp && visible.includes(nextUp) ? visible.filter((ev) => ev !== nextUp) : visible
 
   return (
     <div className="mb-10">
       <PageHero variant="saved">
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
+          {/* The standard rail edge treatment (audit v3 H6/H7): the rail
+              snaps chip-by-chip so a chip never rests clipped mid-word,
+              and its right edge fades at phone widths where it overflows
+              (the fade lifts at sm, where the rail fits its row). The
+              chips themselves are the standard Chip — flat-orange
+              selected, the one treatment. */}
+          <div className="flex snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] sm:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
             {tabs.map((item) => (
-              <Chip key={item.key} onDark pressed={tab === item.key} onClick={() => setTab(item.key)}>
+              <Chip key={item.key} onDark pressed={tab === item.key} onClick={() => setTab(item.key)} className="snap-start">
                 {item.label}{saved.length > 0 && item.count != null ? ` (${item.count})` : ''}
               </Chip>
             ))}
           </div>
-          <SegmentedControl value={resultsView} onChange={chooseView} label="List or map" className="bg-white/90" options={[{ key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapIcon }]} />
+          <ViewToggle value={resultsView} onChange={chooseView} label="List, board or map" options={[{ key: 'list', text: 'List', Icon: LayoutList }, { key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'map', text: 'Map', Icon: MapIcon }]} />
         </div>
       </PageHero>
 
@@ -192,8 +237,8 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             action={<Button type="button" onClick={onBrowse}>Find something good.</Button>}
           />
         )
-      ) : tab === 'past' ? (
-        <p className="mt-[var(--vp-card-gap)] rounded-2xl border border-dashed border-border bg-muted/40 px-4 py-6 text-sm text-muted-foreground">The ones that have been. We’ll line them up here.</p>
+      ) : tab === 'past' && past.length === 0 ? (
+        <p className="mt-[var(--vp-card-gap)] rounded-2xl border border-dashed border-border bg-muted/40 px-4 py-6 text-sm text-muted-foreground">Nothing here yet — saves move here once they’ve been and gone.</p>
       ) : visible.length === 0 ? (
         tab === 'weekend' && weekend.length === 2 ? (
           <EmptyState
@@ -203,6 +248,14 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             title="Nothing saved for this weekend."
             body="None of your keepers land this Saturday or Sunday. The board, on the other hand, is full."
             action={{ href: `/?dateFrom=${weekend[0]}&dateTo=${weekend[1]}`, label: 'See what’s on this weekend' }}
+          />
+        ) : upcoming.length === 0 ? (
+          <EmptyState
+            className="mt-[var(--vp-card-gap)]"
+            size="page"
+            mascot={false}
+            title="Nothing coming up."
+            body="Everything you’ve saved has been and gone — your past saves are kept below."
           />
         ) : (
           <EmptyState
@@ -221,6 +274,24 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
           {pins.length < visible.length && <p className="mb-2 text-sm text-muted-foreground">{visible.length - pins.length} of these haven’t got a spot on the map yet.</p>}
           <MapView filters={QUIET_FILTERS} searchQuery="" city="" bleed eventsOverride={pins} countsOverride={{ pinned: pins.length, total: visible.length, unpinned: visible.length - pins.length }} focusId={focusId} onSelect={setFocusId} countNoun="saved events" />
         </div>
+      ) : resultsView === 'list' ? (
+        <div className="mt-[var(--vp-card-gap)]">
+          {listEvents !== visible && nextUp && (
+            <>
+              <p className="vp-eyebrow mb-2 text-primary">Next up</p>
+              <div className="overflow-hidden rounded-card border border-border bg-card">
+                <div id={`saved-${nextUp.id}`}>
+                  <BoardRow ev={nextUp} status={getStatus(nextUp, nextUp.date.slice(0, 10), today, nowMinutes)} saved={isSaved(nextUp.id, nextUp.seriesKey)} onToggleSave={toggle} active={focusId === nextUp.id} />
+                </div>
+              </div>
+            </>
+          )}
+          {listEvents.length > 0 && (
+            <div className={listEvents !== visible && nextUp ? 'mt-[var(--vp-card-gap)]' : undefined}>
+              <SavedRows events={listEvents} today={today} nowMinutes={nowMinutes} isSaved={isSaved} onToggleSave={toggle} activeId={focusId} />
+            </div>
+          )}
+        </div>
       ) : (
         <>
           {heroEvent && <NextUpCard {...cardProps(heroEvent)} />}
@@ -234,6 +305,8 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
         </>
       )}
 
+      {pastSection}
+
       <FollowedVenues />
 
       <CollectionsPanel />
@@ -244,6 +317,52 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
         lede="The good stuff is still out there."
         action={<Button type="button" size="md" onClick={onBrowse}>{COPY.browse}</Button>}
       />
+    </div>
+  )
+}
+
+/**
+ * The compact default view (audit v3 H6): the shared Discover list row
+ * (BoardRow — 92px on phones, the owner-settled Save / Add to Itinerary
+ * glyph stack included) grouped under a heading per day, soonest first.
+ * The full cards — reminder toggle, collections, remove — live in Board
+ * mode; the row's own glyphs cover save and plan here.
+ */
+function SavedRows({ events, today, nowMinutes, isSaved, onToggleSave, activeId }: {
+  events: SavedEvent[]
+  today: string | null
+  nowMinutes: number
+  isSaved: (id: string, seriesKey?: string | null) => boolean
+  onToggleSave: (ev: SavedEvent) => void
+  activeId: string | null
+}) {
+  const groups: { key: string; rows: SavedEvent[] }[] = []
+  for (const ev of events) {
+    const key = ev.date.slice(0, 10)
+    const last = groups[groups.length - 1]
+    if (last && last.key === key) last.rows.push(ev)
+    else groups.push({ key, rows: [ev] })
+  }
+  return (
+    <div className="flex flex-col gap-[var(--vp-card-gap)]">
+      {groups.map((group) => {
+        const parts = today ? savedWhenParts(group.key, today) : { year: null, relative: null }
+        return (
+          <div key={group.key}>
+            <p className="mb-2 flex items-baseline gap-2 px-1 text-sm font-semibold">
+              <span>{formatDate(group.key, 'card')}{parts.year ? ` ${parts.year}` : ''}</span>
+              {parts.relative && <span className="text-xs font-semibold text-primary">{parts.relative}</span>}
+            </p>
+            <div className="overflow-hidden rounded-card border border-border bg-card">
+              {group.rows.map((ev) => (
+                <div key={ev.id} id={`saved-${ev.id}`}>
+                  <BoardRow ev={ev} status={getStatus(ev, group.key, today, nowMinutes)} saved={isSaved(ev.id, ev.seriesKey)} onToggleSave={onToggleSave} active={activeId === ev.id} />
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
