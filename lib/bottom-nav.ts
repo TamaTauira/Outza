@@ -17,6 +17,21 @@ export type BottomNavInput = {
 export const BOTTOM_NAV_MAX_WIDTH = 767
 
 /**
+ * The marketing surfaces that wear the consumer bottom nav (via the
+ * marketing header) without belonging to any consumer section:
+ * /promoters, /pricing and /local-ads. No tab is current on these
+ * routes — /local-ads in particular is not VibePeep Local (/local),
+ * and neither sales page is Explore. Matched on the first path
+ * segment so sub-paths behave the same and '/local-ads' can never
+ * be read as '/local'.
+ */
+export function isMarketingPath(pathname: string | null): boolean {
+  if (!pathname) return false
+  const head = pathname.split('/').filter(Boolean)[0]
+  return head === 'promoters' || head === 'pricing' || head === 'local-ads'
+}
+
+/**
  * Whether the bar should leave the screen. `null` means keep the current state.
  * Locked (focused field or an open sheet) always shows it, as do the top of the
  * page and the last screenful.

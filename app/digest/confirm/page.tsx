@@ -93,7 +93,7 @@ function ConfirmInner() {
           <>
             <h1 className="font-display text-h1">Nearly there.</h1>
             <p className="mt-2 text-base text-muted-foreground">
-              Create your free account and the digest is yours — your email’s already filled in.
+              Join free and the digest is yours — your email’s already filled in.
             </p>
             <Button asChild className="mt-6">
               <Link href={`/signup?email=${encodeURIComponent(state.email)}&digest=1&city=${encodeURIComponent(state.city)}`}>
