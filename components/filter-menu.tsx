@@ -2,7 +2,7 @@
 
 import { forwardRef, useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronUp } from 'lucide-react'
-import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, withCategories, type CategoryDef } from '@/lib/categories'
+import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTags, sortAreasAZ, withCategories, type CategoryDef } from '@/lib/categories'
 import type { TimeWindow } from '@/lib/board'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
@@ -268,13 +268,16 @@ export function AreaMenu({
   const claimed = new Set<string>()
   for (const g of groups) for (const s of g.suburbs) claimed.add(s)
   const home = all.filter((s) => !claimed.has(s) && !groups.some((g) => g.label === s))
+  // Suburbs present A–Z inside every section (sortAreasAZ); the section
+  // structure itself — the board's area groups, in their own order — is
+  // unchanged, and membership reads the same sets either way.
   const sections: { label: string; pickable: boolean; suburbs: string[] }[] = groups.length
     ? groups.map((g) => ({
         label: g.label,
         pickable: true,
-        suburbs: g.suburbs.length ? g.suburbs : g.storedCities.includes(city) ? home : [],
+        suburbs: sortAreasAZ(g.suburbs.length ? g.suburbs : g.storedCities.includes(city) ? home : []),
       }))
-    : [{ label: city, pickable: false, suburbs: all }]
+    : [{ label: city, pickable: false, suburbs: sortAreasAZ(all) }]
   const q = query.trim().toLowerCase()
   const matches = (s: string) => !q || s.toLowerCase().includes(q)
   const baseId = useId().replace(/[^a-zA-Z0-9]/g, '')
@@ -401,6 +404,9 @@ export function LocalFilterMenuPanel({
   onRange: (from: string, to: string) => void
 }) {
   const rangeActive = !!(dateFrom && dateTo)
+  // The Area chips present A–Z (sortAreasAZ), whatever order the feed
+  // supplied them in; the picked suburb's membership reads the same set.
+  const orderedSuburbs = sortAreasAZ(suburbs)
   return (
     <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
       <div>
@@ -459,7 +465,7 @@ export function LocalFilterMenuPanel({
                 {suburb}
               </MenuChip>
             ) : null}
-            {suburbs.map((s) => (
+            {orderedSuburbs.map((s) => (
               <MenuChip key={s} tone="panel" active={suburb === s} onClick={() => onSuburb(suburb === s ? '' : s)}>
                 {s}
               </MenuChip>

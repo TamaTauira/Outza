@@ -571,6 +571,25 @@ export function filterAreasForCity(city: string): string[] {
   return out
 }
 
+/**
+ * The one order every suburb/area list is presented in (owner directive,
+ * 2026-12-03): plain A–Z, case-insensitive, en-AU collation — the order a
+ * person scans a list for a name. Presentation only: the catalogue arrays
+ * above keep their curated order (the matching and reconcile logic reads
+ * them, and the first entries are region names, not an ordering), and
+ * each rendered list sorts a copy through here — the board's Area menu
+ * sections, the Local panel's Area chips, the filter drawer's options —
+ * so no surface can drift back to catalogue or feed order.
+ */
+export function compareAreasAZ(a: string, b: string): number {
+  return a.localeCompare(b, 'en-AU', { sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0)
+}
+
+/** A sorted copy of a suburb/area list in presentation order; the input is never mutated. */
+export function sortAreasAZ(list: readonly string[]): string[] {
+  return [...list].sort(compareAreasAZ)
+}
+
 type AreaEvent = { city?: string | null; suburb?: string | null; latitude?: number | null; longitude?: number | null }
 
 function inAreaGroup(e: AreaEvent, g: BoardAreaGroup): boolean {

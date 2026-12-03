@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { EventImage } from '@/components/event-image'
 import { Navbar } from '@/components/navbar'
 import { boardDisplayName, CITIES } from '@/lib/cities'
+import { sortAreasAZ } from '@/lib/categories'
 import { loadCommunityPage, pageKindFor, recordCommunityEntrance } from '@/lib/community'
 import {
   communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath, freshListingCount,
@@ -98,7 +99,7 @@ export async function CommunityBoard({
     suburbSlug,
     whenParam && isWhenKey(whenParam) ? whenParam : null,
   ].filter(Boolean).join('/')
-  const suburbs = [...new Set(rows.map((row) => row.suburb).filter((s): s is string => !!s))].sort()
+  const suburbs = sortAreasAZ([...new Set(rows.map((row) => row.suburb).filter((s): s is string => !!s))])
 
   return (
     <div className="min-h-screen bg-background">

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { X, Filter, ChevronDown, ChevronUp, Flag } from 'lucide-react'
-import { CATEGORIES, knownCategories, withCategories } from '@/lib/categories'
+import { CATEGORIES, knownCategories, sortAreasAZ, withCategories } from '@/lib/categories'
 import { localWeekendRange } from '@/lib/au-date'
 import { CITY_NAMES, cityDef } from '@/lib/cities'
 import { weekendRange } from '@/lib/seo'
@@ -267,12 +267,12 @@ export function FilterPanel({ filters, onChange, onClose, isMobile, when = '', o
                 ))}
               </optgroup>
               <optgroup label="Suburbs">
-                {areas.filter((s) => !groups.includes(s)).map((s) => (
+                {sortAreasAZ(areas.filter((s) => !groups.includes(s))).map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </optgroup>
             </>
-          ) : areas.map((s) => (
+          ) : sortAreasAZ(areas).map((s) => (
             <option key={s} value={s}>{s}</option>
           ))}
         </select>

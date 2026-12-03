@@ -3,6 +3,7 @@ import { queueLocalImage } from '@/lib/images/runner'
 import { prisma } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { CITIES, cityDef } from '@/lib/cities'
+import { sortAreasAZ } from '@/lib/categories'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
 import { addDaysStr, occurrences, recurrenceLabel, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
@@ -281,13 +282,14 @@ export async function GET(req: Request) {
   // choices stay stable while the user searches and filters — the Local
   // counterpart of the board's fixed area catalogue, drawn from the feed
   // because Local suburbs are the listings' own, not a fixed list.
-  // Deduped case-insensitively, matching suburbMatches.
+  // Deduped case-insensitively, matching suburbMatches, and ordered
+  // A–Z (sortAreasAZ) — the one presentation order for suburb lists.
   const suburbByLower = new Map<string, string>()
   for (const item of merged) {
     const s = (item.suburb ?? '').trim()
     if (s && !suburbByLower.has(s.toLowerCase())) suburbByLower.set(s.toLowerCase(), s)
   }
-  const suburbs = [...suburbByLower.values()].sort((a, b) => a.localeCompare(b)).slice(0, 200)
+  const suburbs = sortAreasAZ([...suburbByLower.values()]).slice(0, 200)
   const communityIds = items.filter((item) => item.kind === 'community').map((item) => item.id).slice(0, 12)
   if (communityIds.length) {
     const { recordSeen } = await import('@/lib/product-metrics')
