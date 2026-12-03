@@ -13,7 +13,7 @@ import { CATEGORIES, filterAreasForCity, knownCategories, selectedSubTags, withC
 import { addDays, categoryIcon, listSpan, sydneyNow, type SydneyNow, type TimeWindow } from '@/lib/board';
 import { mapWindowScope } from '@/lib/count-truth';
 import { useSaved } from '@/lib/saved';
-import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin } from 'lucide-react';
+import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin, X } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar';
 import { clearRecentAsks, writeSharedSearch } from '@/lib/shared-search';
@@ -37,19 +37,22 @@ import { FeaturedTurnstile } from '@/components/featured-turnstile';
 import { DigestCapture } from '@/components/digest-capture';
 import { COPY } from '@/lib/copy';
 import { displayTitle } from '@/lib/display-public';
-import { onSoftNavigate, useBackState } from '@/lib/scroll-memory';
+import { isHistoryNav, onSoftNavigate, useBackState } from '@/lib/scroll-memory';
 import { parseBoardUrlParams, shouldIngestOnNav } from '@/lib/board-url';
 import { lineupView } from '@/lib/lineup-view';
 import { readCity, readUserCity, resolveBoardCity, writeCity, writeUserCity } from '@/lib/city-pref';
+import { clearGuestBoard, EMPTY_BOARD_FILTERS, isDefaultFilters, markRestoreRowSeen, readGuestBoard, restoreRowSeen, restoredSummary, writeGuestBoard } from '@/lib/board-restore';
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch';
 const MapView = dynamic(() => import('@/components/map-view').then((m) => m.MapView), {
   ssr: false,
   loading: () => <div className="flex h-full min-h-[50vh] items-center justify-center text-sm text-muted-foreground">Unfolding the map…</div>,
 });
 
-const EMPTY_FILTERS: FilterState = {
-  category: '', categories: [], subTags: [], suburb: '', isFree: false, isLGBTI: false, dateFrom: '', dateTo: '', datePreset: ''
-};
+// The board's resting filter state lives in lib/board-restore,
+// beside the guest device memory that restores it on a return visit
+// (audit v3 H14) — one definition, so "restored" and "defaults" can
+// never drift apart.
+const EMPTY_FILTERS = EMPTY_BOARD_FILTERS;
 const CAT_KEY = 'se-categories-v1';
 const FILTER_OWNER = 'outza-filter-owner';
 const DAYS_AHEAD = 30;
@@ -107,6 +110,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // while the fact is unknown the strip waits rather than painting a
   // contradiction it would then have to unmount.
   const [personalRail, setPersonalRail] = useState<boolean | null>(null);
+  // The signed-out restore row's content (audit v3 H14): the city the
+  // device remembered and the summary of the filters it restored, or
+  // null when nothing was restored on this visit (or the row has been
+  // cleared with its ×).
+  const [restored, setRestored] = useState<{ city: string; summary: string[] } | null>(null);
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
@@ -160,6 +168,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   });
 
   const filterUser = useRef<string | null | undefined>(undefined);
+  // The live filter state, readable inside effects that must not
+  // re-run when it changes (the guest restore below).
+  const filtersRef = useRef(filters);
+  useEffect(() => { filtersRef.current = filters; });
   useEffect(() => {
     if (authStatus === 'loading') return;
     const owner = userId ?? '';
@@ -167,6 +179,12 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     try { previous = sessionStorage.getItem(FILTER_OWNER) ?? ''; } catch {}
     if (previous !== owner) {
       setFilters(EMPTY_FILTERS);
+      // The guest device memory (H14) is a shared store in the same
+      // sense: an account arriving or leaving clears it, so a guest's
+      // restored filters never greet a member, and a member's board
+      // never becomes the next guest's "restored" state.
+      setRestored(null);
+      clearGuestBoard();
       // The board search is back-state too (E2E-30): without this, one
       // person's search text greets the next account in the same tab.
       // The debounced query is reset directly so the board does not
@@ -294,6 +312,57 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     loadHome();
     return () => { cancelled = true; retry.stop(); };
   }, [authStatus, userId]);
+
+  // The signed-out return visit (audit v3 H14): the device remembers
+  // the last city (lib/city-pref, as always) and now the last filter
+  // state too (lib/board-restore), and the board says so — the
+  // restore row above the board names what came back, and its ×
+  // clears the restored filters back to defaults. The row shows only
+  // when state was actually restored: never on a first-ever visit
+  // (no device memory exists yet) and never when what came back is
+  // just the defaults. History navigations are not this: Back's
+  // remembered state owns those landings, as before. Signed-in
+  // members never touch any of it — their board is their account's,
+  // and the owner-change reset above clears the guest memory the
+  // moment an account signs in or out.
+  const guestRestoreDone = useRef(false);
+  const guestJustRestored = useRef(false);
+  useEffect(() => {
+    if (authStatus !== 'unauthenticated' || !cityResolved || guestRestoreDone.current) return;
+    guestRestoreDone.current = true;
+    if (isHistoryNav() || restoreRowSeen()) return;
+    const memory = readGuestBoard();
+    if (!memory) return;
+    const filtersRestored = !isDefaultFilters(memory.filters);
+    if (filtersRestored) {
+      // A link's own parameters are the newest explicit intent: when
+      // the board already carries picks (a ?category= hand-off), the
+      // memory does not stomp them, and nothing counts as restored.
+      if (!isDefaultFilters(filtersRef.current)) return;
+      guestJustRestored.current = true;
+      setFilters(memory.filters);
+    }
+    // The city counts as restored when the device pick itself — not
+    // a ?city= link, not the edge default — is what the board
+    // resolved to, and it is not the default city.
+    const urlCity = new URLSearchParams(window.location.search).get('city');
+    const devicePick = readCity();
+    const cityRestored = !urlCity && devicePick !== null && devicePick === city && city !== DEFAULT_CITY;
+    if (!filtersRestored && !cityRestored) return;
+    setRestored({ city, summary: restoredSummary(memory.filters) });
+    markRestoreRowSeen();
+  }, [authStatus, cityResolved, city]);
+
+  // The guest memory is written only while signed out, and only once
+  // the restore above has had its read — a first write must never
+  // clobber a stored record with the landing defaults before it is
+  // read. The restore's own application is not written back either;
+  // the next genuine change is.
+  useEffect(() => {
+    if (authStatus !== 'unauthenticated' || !guestRestoreDone.current) return;
+    if (guestJustRestored.current) { guestJustRestored.current = false; return; }
+    writeGuestBoard({ filters });
+  }, [authStatus, filters]);
 
   // The board's URL parameters (?q=, ?category=, ?date=, …) applied to
   // board state — one path for a document load and for an in-app
@@ -588,6 +657,14 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     setWindowPinned(false);
     if (today) setDay(today);
   };
+  /** The restore row's ×: the restored filters go back to defaults —
+   * on the board and in the device memory, so they are not restored
+   * again — and the row dismisses for the rest of this visit. */
+  const clearRestored = () => {
+    setFilters(EMPTY_FILTERS);
+    setRestored(null);
+    writeGuestBoard({ filters: EMPTY_FILTERS });
+  };
   /** The filter menu's changes, with one repair: when a change CLEARS a
    * date range that was there (a transition — not merely a state with no
    * range, which is where Tomorrow and custom-day boards legitimately
@@ -697,6 +774,24 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {view === 'board' && cityResolved && !userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
         {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
+        {/* The restore row (audit v3 H14): a signed-out return visit
+            opens on the city and filters the device remembered, and
+            this row above the board says so — "Still Sydney · This
+            weekend" — with a × that clears the restored filters back
+            to defaults and dismisses the row for this visit. It
+            renders only when state was actually restored (the restore
+            effect above sets it); a first-ever visit never sees it. */}
+        {view === 'board' && restored && (
+          <div className="mb-4 flex items-center gap-2 rounded-card border border-border bg-card px-4 py-2.5" role="status">
+            <p className="min-w-0 flex-1 text-sm">
+              <span className="font-semibold">Still {restored.city === '' ? 'All of Australia' : restored.city}</span>
+              {restored.summary.length > 0 && <span className="text-muted-foreground"> · {restored.summary.join(' · ')}</span>}
+            </p>
+            <button type="button" onClick={clearRestored} aria-label="Clear the restored filters" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        )}
         {view === 'board' && <BrowsePanel clip panelRef={boardRef} id="line-up" className="mb-10 scroll-mt-28">
           {view === 'board' && (
             <BrowseHeader title="Browse everything" freshLine={freshLine} />

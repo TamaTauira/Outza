@@ -171,6 +171,7 @@ export async function GET(request: NextRequest) {
         date: e.date.toISOString().slice(0, 10),
         time: e.time,
         venueName: e.venueName,
+        suburb: e.suburb,
         status: e.status,
         duplicateOfId: e.duplicateOfId,
         city: e.city,
