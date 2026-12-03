@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { signOutAndRedirect } from '@/lib/sign-out'
@@ -70,6 +70,32 @@ export function ProfileGate() {
     return () => { live = false; retry.stop() }
   }, [status, uid])
 
+  // The gate can present over a modal Radix dialog (the event peek, a
+  // sheet). That layer listens on the document for outside pointer-downs
+  // and focus moves — and the gate, rendered inline outside the layer,
+  // reads as "outside" to it: the first tap on a gate field would dismiss
+  // the peek the visitor just came from, and the layer's focus trap would
+  // pull focus out of the gate's fields. A gate tap is not an outside
+  // interaction — the gate is a modal step of its own, and the layer below
+  // must sit preserved until the gate is dealt with. So while the gate is
+  // up, pointer-down and focus events that land inside it stop at its
+  // root and never reach the document-level listeners. (Native listeners
+  // on the root element itself: React's synthetic handlers delegate from
+  // the document in this app, the same node the layer listens on, where a
+  // stopPropagation cannot shield it.)
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = rootRef.current
+    if (!needed || !root) return
+    const shield = (e: Event) => e.stopPropagation()
+    root.addEventListener('pointerdown', shield)
+    root.addEventListener('focusin', shield)
+    return () => {
+      root.removeEventListener('pointerdown', shield)
+      root.removeEventListener('focusin', shield)
+    }
+  }, [needed, pathname])
+
   if (!needed || OPEN_PATHS.some((p) => pathname?.startsWith(p))) return null
 
   const skip = () => {
@@ -99,20 +125,11 @@ export function ProfileGate() {
 
   return (
     <div
+      ref={rootRef}
       className="fixed inset-0 z-[100] pointer-events-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-gate-title"
-      // While a modal Radix dialog (the event peek, a sheet) is open beneath
-      // the gate, its layer listens on the document for outside pointer-downs
-      // and focus moves. The gate is a modal step of its own: interactions
-      // that land on it are its business, not an "outside" signal for the
-      // layer below — otherwise the first tap on a gate field would dismiss
-      // the peek the visitor just came from, and the layer's focus trap
-      // would pull focus out of the gate's fields. Keep gate interactions
-      // from ever reaching the document-level listeners.
-      onPointerDown={(e) => e.stopPropagation()}
-      onFocus={(e) => e.stopPropagation()}
     >
       <form onSubmit={save} className="w-full max-w-md rounded-2xl bg-card shadow-2xl p-6 space-y-4">
         <div>

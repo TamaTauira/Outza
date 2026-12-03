@@ -22,9 +22,13 @@ test('profile gate root re-enables pointer events on itself', () => {
 // a gate field would dismiss the peek the visitor just came from, and the
 // layer's focus trap would pull focus out of the gate's fields. The gate
 // root therefore stops pointer-down and focus events from propagating
-// past it. These handlers are load-bearing for the same reason.
+// past it, via native listeners on the root element (React's synthetic
+// handlers delegate from the document — the same node the layer listens
+// on — where stopPropagation cannot shield it). These listeners are
+// load-bearing for the same reason as the class.
 test('profile gate keeps its interactions from the document-level layer listeners', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
-  assert.match(gate, /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}/)
-  assert.match(gate, /onFocus=\{\(e\) => e\.stopPropagation\(\)\}/)
+  assert.match(gate, /root\.addEventListener\('pointerdown', shield\)/)
+  assert.match(gate, /root\.addEventListener\('focusin', shield\)/)
+  assert.match(gate, /ref=\{rootRef\}/)
 })
