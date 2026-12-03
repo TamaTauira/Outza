@@ -21,6 +21,13 @@ test('Local renders the shared sticky browse row and a panel built from the shar
   assert.match(browse, /filtersControl=\{\(/)
   assert.match(browse, /viewControl=\{\(/)
   assert.match(bar, /sticky top-\[var\(--vp-header-offset\)\]/)
+  // The search field must stay inside its pill at phone width: the
+  // shared SearchBar wraps and floors its input at 144px, which
+  // spilled the input over the rail in the rig (B07 fix round) — the
+  // row pins the form to one line and lets the input shrink.
+  assert.ok(bar.includes('flex-nowrap'), 'the sticky row search form must not wrap')
+  assert.ok(bar.includes('[&_input]:min-w-0'), 'the sticky row search input must be allowed below its 144px floor')
+  assert.ok(bar.includes('max-[380px]:h-11'), 'the sticky row search must keep the 44px control height under 380px')
   assert.ok(!bar.includes('dates:'), 'the FilterBar must not carry a Day/Night/Weekend segmented bar again')
   assert.ok(!browse.includes('SegmentBar'), 'the Filters/Reset segment bar must not come back')
   assert.ok(!home.includes('SegmentBar'), 'Discover must not carry the Filters/Reset segment bar either')
