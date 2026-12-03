@@ -83,7 +83,7 @@ export function SaveButton({
         aria-pressed={saved}
         aria-label={name}
         className={cn(
-          'flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm font-semibold transition-colors',
+          'flex h-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 text-xs font-semibold transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           saved ? 'border-primary bg-primary/10 text-primary' : 'border-border text-foreground hover:bg-muted',
           className,

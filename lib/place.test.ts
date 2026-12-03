@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressBesideVenue, collapseRepeatedWords, distanceKm, formatAddress, formatDistanceKm, formatVenueLine, looksLikeStreetAddress, normalisedAddressLine, placeLine } from './place'
+import { addressBesideVenue, collapseRepeatedWords, distanceKm, formatAddress, formatDistanceKm, formatVenueLine, looksLikeStreetAddress, normalisedAddressLine, placeLine, venueNameLine } from './place'
 
 test('venue and suburb are not repeated', () => {
   assert.equal(formatVenueLine({ venueName: 'The Rocks', suburb: 'The Rocks', city: 'Sydney' }), 'The Rocks')
@@ -96,4 +96,20 @@ test('distance formats under and over 10 km (H4)', () => {
   assert.equal(formatDistanceKm(12.6), '13 km')
   const km = distanceKm({ lat: -33.8688, lng: 151.2093 }, { lat: -33.8568, lng: 151.2153 })
   assert.ok(km > 1 && km < 2, `Sydney CBD to Circular Quay should be ~1.4 km, got ${km}`)
+})
+
+test('a venue name that is a street address does not print above its own address (H4 fix round 2)', () => {
+  // The BJWC case the rig caught: venue name "3/323 Darling St" rendered
+  // as a name line directly above its own normalised address — the same
+  // premises twice, in two forms.
+  const address = normalisedAddressLine({ venueName: '3/323 Darling St', venueAddress: '323 Darling Street #7, Balmain NSW 2041', suburb: 'Balmain', city: 'Sydney', state: 'NSW' })
+  assert.equal(address, '323 Darling Street #7, Balmain NSW 2041')
+  assert.equal(venueNameLine('3/323 Darling St', address), '')
+  // A genuine venue name still prints above its address.
+  assert.equal(venueNameLine('Sydney Lyric Theatre', '55 Pirrama Rd, Pyrmont NSW 2009'), 'Sydney Lyric Theatre')
+  // With no address line, an address-like name is the only location
+  // information there is — it stands rather than leaving the card blank.
+  assert.equal(venueNameLine('3/323 Darling St', ''), '3/323 Darling St')
+  assert.equal(venueNameLine('', address), '')
+  assert.equal(venueNameLine(null, address), '')
 })

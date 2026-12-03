@@ -32,7 +32,7 @@ import { eventDetailPrice } from '@/lib/event-facts'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayTitle } from '@/lib/display-public'
 import { formatDate } from '@/lib/format'
-import { mapsDirectionsUrl, normalisedAddressLine, placeLine } from '@/lib/place'
+import { mapsDirectionsUrl, normalisedAddressLine, placeLine, venueNameLine } from '@/lib/place'
 import { descriptionParagraphs } from '@/lib/description-text'
 import { OrganiserUpdateNotice } from '@/components/organiser-update-notice'
 import { ClaimedTick } from '@/components/ClaimedTick'
@@ -111,7 +111,10 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
   // second copy of the address.
   const addressLine = normalisedAddressLine({ venueAddress: addressText, venueName: venueLabel, suburb, city: event.city, state: city.state })
   const showAddress = !!addressLine
-  const nameLabel = venueLabel || (showAddress ? '' : where)
+  // Fix round 2 (H4(c)): a venue name that is itself a street address
+  // does not print above its own normalised address line — the address
+  // stands alone (venueNameLine, lib/place). A real venue name still does.
+  const nameLabel = venueNameLine(venueLabel, addressLine) || (showAddress ? '' : where)
   const mapsHref = mapsDirectionsUrl({
     latitude: event.latitude,
     longitude: event.longitude,
@@ -350,16 +353,16 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
       </main>
 
       {!ended && (
-        <div className="vp-ticket-bar fixed inset-x-0 z-30 border-t border-border bg-background/95 px-3 py-2 backdrop-blur lg:hidden">
+        <div className="vp-ticket-bar fixed inset-x-0 z-30 border-t border-border bg-background/95 px-2 py-2 backdrop-blur lg:hidden">
           {/* H4 (Ruthless Audit v3): exactly three LABELLED actions —
               [Save] [Add to Itinerary] [Tickets at organiser] — raised
               clear of the nav (bottom-nav.css), with the Ask orb
               suppressed on event pages. The price no longer sits in the
               bar; it stays in the details card. */}
-          <div className="mx-auto flex max-w-lg items-center gap-1.5">
+          <div className="mx-auto flex max-w-lg items-center gap-1">
             <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="bar" />
             <ItineraryButton event={event} bar />
-            {outbound ? sourceLink('flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-3 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90', true) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
+            {outbound ? sourceLink('flex h-11 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-primary px-2 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90', true) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
           </div>
         </div>
       )}

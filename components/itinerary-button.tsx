@@ -59,7 +59,7 @@ export function ItineraryButton({ event, compact = false, lineup = false, outlin
         aria-pressed={inIt}
         aria-label={iconLabel}
         className={cn(
-          'flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-semibold transition-colors',
+          'flex h-11 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 text-xs font-semibold transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           inIt ? 'border-primary bg-primary/10 text-primary' : 'border-border text-foreground hover:bg-muted',
           className,

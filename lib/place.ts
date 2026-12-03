@@ -176,6 +176,22 @@ export function looksLikeStreetAddress(value?: string | null): boolean {
   return /\d/.test(text) && STREET_TYPE.test(text)
 }
 
+/**
+ * H4(c), fix round 2: the venue NAME line for the details card. When the
+ * "venue name" is itself a street address AND a normalised address line
+ * exists, the name line is suppressed — otherwise the premises print
+ * twice, once as the name and once as its own address ("3/323 Darling St"
+ * above "323 Darling Street #7, Balmain NSW 2041", the BJWC case the rig
+ * caught). A genuine venue name always survives, and an address-like name
+ * still stands when there is no address line to stand in for it.
+ */
+export function venueNameLine(venueName?: string | null, addressLine?: string | null): string {
+  const name = tidy(venueName ?? '')
+  if (!name) return ''
+  if (tidy(addressLine ?? '') && looksLikeStreetAddress(name)) return ''
+  return name
+}
+
 /** Great-circle distance in kilometres between two coordinate pairs. */
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const rad = (deg: number) => (deg * Math.PI) / 180
