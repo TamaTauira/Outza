@@ -47,6 +47,7 @@ export function MenuSheet({
     : [
         { href: '/signup', label: 'Join free', Icon: UserPlus },
         { href: '/login', label: 'Sign in', Icon: User },
+        { href: '/promoters', label: 'For promoters', Icon: Megaphone },
       ]
 
   return (
