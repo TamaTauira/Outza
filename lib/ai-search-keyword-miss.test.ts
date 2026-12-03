@@ -37,6 +37,19 @@ test('a row filed under the genre tag is a match: the line stays silent', () => 
   assert.equal(keywordMiss(rows, filters), null)
 })
 
+test('rows filed under the keyword’s own category are matches: the line stays silent', () => {
+  // A Wellness listing need not repeat the word "wellness" to be about
+  // wellness (the reading broadenedRowQualifies gives category words).
+  const rows = [
+    row({ id: 'bath', title: 'Sound Bath & Breathwork', date: FRI, category: 'Wellness', description: 'An evening of guided breathing.' }),
+    row({ id: 'yoga', title: 'Sunrise Yoga in the Park', date: FRI, category: 'Wellness', description: 'Mats provided, all levels.' }),
+  ]
+  assert.equal(keywordMiss(rows, { keywords: ['wellness'], lgbtiq: false }), null)
+  // Control: the same listings under another category do not cover the word.
+  const other = rows.map((r) => ({ ...r, category: 'Community' }))
+  assert.equal(keywordMiss(other, { keywords: ['wellness'], lgbtiq: false }), 'wellness')
+})
+
 test('a partial answer stays silent: one supplied word matched, the other did not', () => {
   const rows = [row({ id: 'vinyl', title: 'Vinyl Nights', date: FRI, description: 'Crates and turntables.' })]
   assert.equal(keywordMiss(rows, { keywords: ['jazz', 'vinyl'], lgbtiq: false }), null)
