@@ -1,7 +1,7 @@
 import { cache } from 'react'
 import { prisma } from '@/lib/db'
 import { cityDef } from '@/lib/cities'
-import { addDaysStr, localPath, occurrences, recurrenceLabel, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
+import { addDaysStr, effectiveRecurrence, localPath, occurrences, recurrenceLabel, recurrenceLabelForSeries, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
 import { refineStoredSection, sectionForLocal } from '@/lib/local-feed'
 import { HELD_BACK_TITLE_NOT } from '@/lib/community-shared'
 import { localDisplayTitle, seriesKeyNorm, titleIsVenueName, venueNameFromAddress } from '@/lib/local-display'
@@ -50,9 +50,42 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
       venue = siblings.length >= 3
     }
   }
+  // The recurrence chip tells the truth about the series, not just the
+  // stored row: the import can file one weekly market as a row of
+  // single-day NONE listings (see planBucketDrafts in lib/local-import.ts),
+  // and such a row read alone labels a weekly market "One-off". For a
+  // single-day NONE listing, gather the series' dates from the city's
+  // live listings matched the way the venue check above matches them
+  // (same seriesKeyNorm title + address), and derive the label from the
+  // cadence those dates form. No expiresAt filter: last week's one-off
+  // expires the day after its date, and its date is exactly the evidence
+  // that proves this week's row is weekly — the importer's prior-series
+  // lookup reasons the same way. Only APPROVED, unlinked rows count.
+  let schedule = recurrenceLabel(l)
+  let recurring = l.recurrence !== 'NONE'
+  if (l.recurrence === 'NONE' && !(l.endDate && l.endDate > l.startDate)) {
+    const rows = await prisma.localListing.findMany({
+      where: { status: 'APPROVED', duplicateOfId: null, city: l.city, ...HELD_BACK_TITLE_NOT },
+      select: { title: true, address: true, startDate: true, endDate: true, recurrence: true, recurUntil: true },
+      orderBy: { id: 'asc' },
+      take: 5000,
+    }).catch(() => [])
+    const series = rows.filter((s) => seriesKeyNorm(s.title) === seriesKeyNorm(l.title) && seriesKeyNorm(s.address) === seriesKeyNorm(l.address))
+    const dates = new Set<string>([l.startDate])
+    for (const s of series) {
+      if (s.recurrence === 'NONE') {
+        if (!(s.endDate && s.endDate > s.startDate)) dates.add(s.startDate)
+      } else {
+        for (const d of occurrences(s, addDaysStr(l.startDate, -70), addDaysStr(l.startDate, 70))) dates.add(d)
+      }
+    }
+    const seriesDates = [...dates]
+    schedule = recurrenceLabelForSeries(l, seriesDates)
+    recurring = effectiveRecurrence(l, seriesDates) !== 'NONE'
+  }
   // Display casing for the title (R-36), as on the feed — the stored
   // title is untouched, and the slug in existing links still resolves by id.
-  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }
+  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring }
 })
 
 /** Old links to a repeat copy of a listing go to the one we keep. */
