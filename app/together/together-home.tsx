@@ -9,7 +9,7 @@ import { CITIES } from '@/lib/cities'
 import { formatDate } from '@/lib/format'
 import { PageHero } from '@/components/page-hero'
 import { PlanningExplainer } from '@/components/planning-explainer'
-import { ExampleCard } from '@/components/example-card'
+import { ExampleCard, ExampleCardLatch } from '@/components/example-card'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Surface } from '@/components/ui/surface'
@@ -83,6 +83,7 @@ export function TogetherHome() {
   return (
     <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
       <PageHero variant="together" />
+      <ExampleCardLatch surface="together" hasRealItem={plans !== null && plans.length > 0} />
 
       <div className="mt-6 grid min-w-0 items-start gap-6 lg:grid-cols-2">
       <section className="min-w-0">
@@ -90,7 +91,7 @@ export function TogetherHome() {
         {plans === null && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
         {plans?.length === 0 && (
           <>
-            <PlanningExplainer surface="together" />
+            <PlanningExplainer surface="together" ready={plans !== null} />
             <EmptyState
               className="mt-[var(--vp-card-gap)]"
               size="page"
@@ -101,8 +102,9 @@ export function TogetherHome() {
             />
             {/* Audit v3 N12: the example plans collapse into the one
                 dismissible example card. This block renders only while
-                the member has no plans, so their first real plan
-                removes the card permanently from the data itself. */}
+                the member has no plans; their first real plan sets the
+                page-level ExampleCardLatch above, so the card never
+                returns even if the last plan is later deleted. */}
             <ExampleCard surface="together" hasRealItem={plans.length > 0} label="Example plans" invite="See how a plan looks — tap to clear">
               <ul className="space-y-2 text-sm text-muted-foreground">
                 {['Saturday in Newtown · 3 options', 'Sunday with the kids · 2 options', 'Friday drinks · 4 options'].map((example) => (

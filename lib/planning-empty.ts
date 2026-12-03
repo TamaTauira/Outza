@@ -12,12 +12,21 @@
  * device. The explainer key deliberately carries NO surface segment —
  * seeing it on any one surface spends it for all three.
  *
+ * The showing is spent only when the explainer actually becomes
+ * visible on a genuinely empty, fully loaded surface
+ * (explainerShouldShow): the surfaces pass a ready signal from their
+ * data hooks, because useSaved/useItinerary start as empty arrays and
+ * only populate when their first sync lands — spending on that initial
+ * render would burn the one showing on a flash the member never sees.
+ *
  * N12: example content on each surface collapses to a single
  * dismissible example card. The card is gone for good once the surface
- * holds a real item (driven by the real data state at render time, via
- * exampleCardVisible) or once the member dismisses it — and that
- * dismissal persists per account AND per surface, so clearing the
- * Saved example does not clear the Itinerary one.
+ * has EVER held a real item of the member's own: the first real item
+ * sets a per-account, per-surface latch (exampleHasRealKey), so
+ * emptying the surface again never brings the example back. It is
+ * also gone once the member dismisses it — and that dismissal
+ * persists per account AND per surface, so clearing the Saved example
+ * does not clear the Itinerary one.
  */
 
 export type PlanningSurface = 'saved' | 'itinerary' | 'together'
@@ -32,9 +41,12 @@ export const SURFACE_LINES: Record<PlanningSurface, string> = {
 const EXPLAINER_KEY_PREFIX = 'vp-planning-explainer-v2'
 const EXAMPLE_KEY_PREFIX = 'vp-example-card-v1'
 
-/** The pre-N11 explainer's global key. A member who already saw or
- * dismissed the explainer under the old global flag has spent their
- * one showing — the new per-account key must not resurrect it. */
+/** The pre-N11 explainer's global key. It is honoured ONLY for the
+ * guest bucket (see explainerMayShow): the flag was written by
+ * whichever visitor used this device under the old build, so letting
+ * it suppress a signed-in account's showing would leak one account's
+ * spend across every other account on the device. A signed-in
+ * account's showing is governed by its own per-account v2 key alone. */
 export const LEGACY_EXPLAINER_SEEN_KEY = 'vp-planning-explainer-v1'
 
 function scopeOf(userId: string | null | undefined): string {
@@ -56,20 +68,46 @@ export function exampleDismissedKey(userId: string | null | undefined, surface: 
 }
 
 /**
- * Whether the shared explainer may show: only when this account has
- * not seen it on any surface yet — under the per-account key or under
- * the legacy global one.
+ * The example-card "has had a real item" latch key: per account AND
+ * per surface, in the same vp-example-card-v1 namespace as the
+ * dismissal key. Set the first time real data is observed for that
+ * account + surface; once set, the example card never returns on that
+ * surface, even if the surface empties again.
  */
-export function explainerMayShow(seenScoped: boolean, seenLegacy: boolean): boolean {
-  return !seenScoped && !seenLegacy
+export function exampleHasRealKey(userId: string | null | undefined, surface: PlanningSurface): string {
+  return `${EXAMPLE_KEY_PREFIX}:${scopeOf(userId)}:${surface}:has-real`
+}
+
+/**
+ * Whether the shared explainer may show: only when this account has
+ * not seen it on any surface yet under its per-account key. The
+ * legacy global flag counts as a spend ONLY where it cannot cross
+ * accounts — the guest bucket (`legacyApplies` is true only signed
+ * out). For a signed-in account the legacy flag is ignored: account
+ * A's old-build showing must not deny account B its one showing.
+ */
+export function explainerMayShow(seenScoped: boolean, seenLegacy: boolean, legacyApplies: boolean): boolean {
+  return !seenScoped && !(legacyApplies && seenLegacy)
+}
+
+/**
+ * Whether the explainer may become visible — and spend its one
+ * showing — right now: the surface's data must have actually loaded
+ * (`ready`) AND the member must be allowed a showing. Before the data
+ * loads, an empty list may just be the not-yet-synced initial state,
+ * so nothing renders and nothing is spent.
+ */
+export function explainerShouldShow(ready: boolean, seenScoped: boolean, seenLegacy: boolean, legacyApplies: boolean): boolean {
+  return ready && explainerMayShow(seenScoped, seenLegacy, legacyApplies)
 }
 
 /**
  * Whether a surface's example card renders (audit v3 N12): never once
- * the surface holds a real item of the member's own (first real save /
- * stop / plan removes it permanently, from the data itself), and never
- * after the member dismissed it.
+ * the surface holds a real item of the member's own, never once it
+ * has EVER held one (the hasHadRealItem latch — removing the last
+ * real item does not resurrect the example), and never after the
+ * member dismissed it.
  */
-export function exampleCardVisible(hasRealItem: boolean, dismissed: boolean): boolean {
-  return !hasRealItem && !dismissed
+export function exampleCardVisible(hasRealItem: boolean, dismissed: boolean, hasHadRealItem = false): boolean {
+  return !hasRealItem && !dismissed && !hasHadRealItem
 }

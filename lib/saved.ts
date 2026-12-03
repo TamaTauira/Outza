@@ -314,6 +314,13 @@ export function useSaved() {
   const { data, status } = useSession()
   const userId = status === 'authenticated' ? (data?.user?.id ?? null) : null
   const [saved, setSaved] = useState<SavedEvent[]>([])
+  // `loaded` is false until the first sync below has landed FOR THE
+  // CURRENT userId: `saved` starts as an empty array, so consumers
+  // that must not act on a phantom empty state (e.g. the seen-once
+  // planning explainer) gate on it. Keying it to the synced userId
+  // means an account switch re-arms it until that account's sync runs.
+  const [syncedFor, setSyncedFor] = useState<string | null | undefined>(undefined)
+  const loaded = syncedFor === userId
   const [reminders, setReminders] = useState<ReminderState>({ globalOn: false, off: [] })
 
   useEffect(() => {
@@ -399,6 +406,7 @@ export function useSaved() {
       purgeLegacy()
       const syncGuest = () => setSaved(readGuest().filter((s) => !isPastEvent(s)))
       syncGuest()
+      setSyncedFor(null)
       window.addEventListener(EVT, syncGuest)
       window.addEventListener('storage', syncGuest)
       return () => {
@@ -408,6 +416,7 @@ export function useSaved() {
     }
     const sync = () => setSaved(readFor(userId).filter((s) => !isPastEvent(s)))
     sync()
+    setSyncedFor(userId)
     window.addEventListener(EVT, sync)
     window.addEventListener('storage', sync)
     const stopRetry = listenForOneReconnect(() => { void syncSavedWithAccount(userId) }, () => savedSyncMissed)
@@ -486,5 +495,5 @@ export function useSaved() {
     })()
   }, [userId, status])
 
-  return { saved, isSaved, toggle, signedIn: !!userId, reminderOn, toggleReminder }
+  return { saved, isSaved, toggle, signedIn: !!userId, reminderOn, toggleReminder, loaded }
 }

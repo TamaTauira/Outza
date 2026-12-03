@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useSession } from 'next-auth/react'
 import { Bookmark, Users, X } from 'lucide-react'
 import { CalendarPlusIcon } from '@/components/calendar-plus-icon'
-import { LEGACY_EXPLAINER_SEEN_KEY, SURFACE_LINES, explainerMayShow, explainerSeenKey, type PlanningSurface } from '@/lib/planning-empty'
+import { LEGACY_EXPLAINER_SEEN_KEY, SURFACE_LINES, explainerSeenKey, explainerShouldShow, type PlanningSurface } from '@/lib/planning-empty'
 
 /**
  * The head of a planning surface's empty state (audit v3 N11).
@@ -18,10 +18,21 @@ import { LEGACY_EXPLAINER_SEEN_KEY, SURFACE_LINES, explainerMayShow, explainerSe
  * spends it, for every surface, under a per-account key (the
  * codebase's `:user:<id>` localStorage pattern, lib/planning-empty) —
  * never a global flag another account on this device could inherit.
- * A member who already saw or dismissed it under the pre-N11 global
- * key (vp-planning-explainer-v1) has spent their showing too.
+ * The pre-N11 global key (vp-planning-explainer-v1) is honoured only
+ * for the guest bucket: it cannot be attributed to any one account,
+ * so a signed-in account's showing is governed by its own v2 key
+ * alone and one account's legacy spend never denies another's.
+ *
+ * The showing is spent only when the explainer actually becomes
+ * visible on a genuinely empty, loaded surface: the parent passes
+ * `ready` from its data hook (useSaved/useItinerary start as empty
+ * arrays and populate on their first sync), and until `ready` is true
+ * this component neither renders the explainer nor writes the seen
+ * flag — a member WITH saves/stops never burns their one showing on
+ * the initial not-yet-loaded flash. Together passes ready once its
+ * plans fetch has resolved, the same pattern.
  */
-export function PlanningExplainer({ surface }: { surface: PlanningSurface }) {
+export function PlanningExplainer({ surface, ready = true }: { surface: PlanningSurface; ready?: boolean }) {
   const { data, status } = useSession() || {}
   const userId = status === 'authenticated' ? (data?.user?.id ?? null) : null
   const [showExplainer, setShowExplainer] = useState(false)
@@ -35,14 +46,17 @@ export function PlanningExplainer({ surface }: { surface: PlanningSurface }) {
     try {
       const seenScoped = localStorage.getItem(explainerSeenKey(userId)) === 'seen'
       const seenLegacy = localStorage.getItem(LEGACY_EXPLAINER_SEEN_KEY) === 'seen'
-      if (!explainerMayShow(seenScoped, seenLegacy)) { setShowExplainer(false); return }
+      // Not ready (the surface's data has not loaded yet): render
+      // nothing and spend nothing — the empty list may be a phantom.
+      // The legacy flag applies only to the guest bucket (!userId).
+      if (!explainerShouldShow(ready, seenScoped, seenLegacy, !userId)) { setShowExplainer(false); return }
       // The showing itself spends the once — not the dismissal — so
       // the next surface this member empties into shows its own line
       // only, whether or not they tap this one away.
       localStorage.setItem(explainerSeenKey(userId), 'seen')
       setShowExplainer(true)
     } catch { setShowExplainer(false) }
-  }, [userId, status])
+  }, [userId, status, ready])
 
   const dismiss = () => setShowExplainer(false)
 
