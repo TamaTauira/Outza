@@ -45,7 +45,7 @@ export function PromotionStudio({ isPromoter, cardsLive = false }: { isPromoter:
       <section id="packages" className="scroll-mt-24 border-y border-border bg-card/40 py-12 sm:py-16">
         <div className={sectionPad}>
           <p className="text-xs font-semibold text-[var(--vp-brand-orange-ink)]">One-off · per event · AUD incl. GST</p>
-          <h2 className="mt-2 max-w-3xl font-display text-3xl font-bold tracking-tight sm:text-4xl">Give your event the spotlight.</h2>
+          <h2 className="mt-2 max-w-3xl font-display text-h2">Give your event the spotlight.</h2>
           <p className="mt-2 max-w-2xl text-muted-foreground">Three ways to get noticed. One easy way to get started.</p>
 
           <div className="mt-8 grid items-stretch gap-[var(--vp-card-gap)] xl:grid-cols-[minmax(0,1fr)_20rem]">
