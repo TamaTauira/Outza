@@ -93,6 +93,13 @@ for (const abs of walk(root)) {
       // .vp-clock-plus on the mobile row, .vp-time-plus on the desktop
       // stack (desktop parity, 2026-11-30).
       if (rule.includes('.vp-clock-plus') || rule.includes('.vp-time-plus')) continue
+      // Owner-approved exception (Ruthless Audit v3 C1, 2026-12-04): the
+      // bottom nav's labels are set at 11px so all seven labels — above
+      // all "Itinerary" in its 64px column — fit their columns at phone
+      // widths without the Ask orb occluding a letter. Scoped to the
+      // consumer nav's own label rule in bottom-nav.css only; the
+      // promoter tab bar's label rule keeps the 12px floor.
+      if (rel === 'components/bottom-nav.css' && rule.includes('.vp-tab-label') && !rule.includes('.vp-promoter-tabbar')) continue
       const size = rule.match(/font-size:\s*([0-9.]+)(px|rem)/)
       if (!size) continue
       const value = Number(size[1])
