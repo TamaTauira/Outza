@@ -47,7 +47,7 @@ export function PlanningExplainer() {
           <li key={name} className="flex gap-3">
             <Icon className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden />
             <p className="text-sm">
-              <Link href={href} className="font-semibold hover:text-primary">{name}</Link>
+              <Link href={href} className="inline-block py-1.5 font-semibold leading-7 hover:text-primary">{name}</Link>
               <span className="mt-0.5 block text-muted-foreground">{line}</span>
             </p>
           </li>

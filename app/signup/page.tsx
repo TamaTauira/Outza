@@ -127,7 +127,12 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
       )}
       {role === 'CONSUMER' && (
         <label className="flex items-start gap-3 text-sm cursor-pointer">
-          <input type="checkbox" checked={digestOptIn} onChange={(e) => setDigestOptIn(e.target.checked)} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />
+          {/* Audit v3 H10: the hit area is 44×44px while the visual box
+              stays 16px — the 44px wrapper is offset by -14px margins so
+              the label's layout footprint is unchanged. */}
+          <span className="-m-3.5 grid h-11 w-11 shrink-0 place-items-center">
+            <input type="checkbox" checked={digestOptIn} onChange={(e) => setDigestOptIn(e.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />
+          </span>
           <span>Email me the weekly digest — the weekend’s best gigs, markets and free things, every Thursday. Free.</span>
         </label>
       )}

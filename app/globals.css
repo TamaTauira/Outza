@@ -1411,6 +1411,10 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
+  /* Audit v3 H10: link lists get 6px of vertical padding and a 28px
+     line-height so footer city/legal links are comfortably tappable. */
+  padding: 6px 0;
+  line-height: 1.75rem;
   font-size: 0.9375rem;
   color: hsl(var(--foreground));
 }

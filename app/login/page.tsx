@@ -75,7 +75,7 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
       <div className="space-y-1.5">
         <Label htmlFor="password">Password</Label>
         <PasswordField id="password" name="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="h-11" />
-        <p className="text-right text-sm"><Link href="/forgot-password" className="text-primary font-medium hover:underline">Forgot password</Link></p>
+        <p className="text-right text-sm"><Link href="/forgot-password" className="inline-block py-1.5 leading-7 text-primary font-medium hover:underline">Forgot password</Link></p>
       </div>
       {created && !error && <p className="text-sm text-foreground" role="status">You’re in. Sign in with the email and password you just picked, and peek at your inbox to verify the address.</p>}
       {params.get('reset') === '1' && !error && <p className="text-sm text-foreground" role="status">Password updated. Sign in with the new one.</p>}
