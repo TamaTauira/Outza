@@ -3,17 +3,27 @@ import { CATEGORIES } from '@/lib/categories'
 const EMOJI = /[\p{Extended_Pictographic}\uFE0F\u200D]/gu
 
 /** Public title. Stored titles stay as the feed sent them. */
+// Leading source artefacts (C3): separators and slashes a feed glued to the
+// front of a title ("//BJWC Art Gallery", "|| TITLE", "- Live Night").
+// Legitimate leading punctuation is NOT in this set: inverted marks (¡, ¿),
+// quotes, brackets and ellipses survive untouched.
+const LEADING_ARTEFACTS = /^[\s/|\\\-–—•·*#~^_=+<>]+/u
+
 export function displayTitle(raw: string | null | undefined): string {
   const original = (raw ?? '').replace(/\s+/g, ' ').trim()
   let title = original.replace(EMOJI, ' ').replace(/\s+/g, ' ').trim()
+  title = title.replace(LEADING_ARTEFACTS, '').trim()
   title = title.replace(/\[model (?:pending|unconfirmed)\]/gi, ' ').replace(/\s+/g, ' ').trim()
   title = title.replace(/\s*\|\s*[^|]+$/u, '').trim()
   title = title.replace(/\s*[|–—-]\s*(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{4})?)\s*$/u, '').trim()
-  const letters = title.replace(/[^A-Za-z]/g, '')
+  const letters = title.replace(/[^\p{L}]/gu, '')
   if (letters.length >= 8 && letters === letters.toUpperCase()) {
-    title = title.toLowerCase().replace(/(^|[\s(/-])([a-z])/g, (_m, lead, letter) => `${lead}${letter.toUpperCase()}`)
+    title = title.toLowerCase().replace(/(^|[\s(/\-–—])([\p{L}])/gu, (_m, lead, letter) => `${lead}${letter.toUpperCase()}`)
   }
-  return title || original
+  if (title) return title
+  // Nothing survived cleaning: fall back to the original only when it
+  // carries a letter or digit of its own, never to pure artefact junk.
+  return /[\p{L}\p{N}]/u.test(original) ? original : ''
 }
 
 /** Public price line. An unknown price points at the source instead of “Price TBA”. */
