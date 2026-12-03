@@ -258,7 +258,9 @@ export function HomeRails({
   // card the tonight rail has already shown — an event on tonight (when
   // today is a weekend day) used to appear in both rails at once. The
   // same min-four fallback applies, so a thin weekend still gets a rail.
-  const weekendExcluded = new Set([...excluded, ...tonight.map((e) => e.id), ...coastTonight.map((e) => e.id)])
+  const weekendExcluded = new Set([...excluded, ...tonight.map((e) => e.id)])
+  // H13: the coast rail claims in page order too — its cards never repeat below either.
+  for (const e of coastTonight) weekendExcluded.add(e.id)
   const weekendRows = railWithExclusions(weekendSponsored, weekendOrganic, weekendExcluded)
   const place = city || 'Australia'
   const rails = [
