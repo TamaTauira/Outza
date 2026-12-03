@@ -41,6 +41,13 @@ function fmtTime(t: string | null): string | null {
  * and the first rail, "Your kind of night", ranked from the member's
  * own follows, saves and vibe.
  *
+ * P6 (audit v2 H9, Option A as approved): on the signed-in home this
+ * layer leads the page, above the hero, and the strip's new-since line
+ * is its first line — the one number that answers "what's new for
+ * me?" — tapping through to the rail below it. The count is the
+ * server's own matcher count since the stored baseline, never
+ * estimated or rounded, and the line stays absent at zero, as before.
+ *
  * Mounted only for signed-in members — the signed-out home never
  * renders it and stays byte-for-byte the generic one. The last-visit
  * baseline lives on this device, under the member's own key (the same
@@ -52,11 +59,19 @@ export function PersonalHome({
   today,
   userId,
   onShown,
+  hideFallback = false,
 }: {
   city: string
   today: string | null
   userId: string
   onShown?: (ids: string[]) => void
+  /**
+   * The zero-save first-run strip (home-client) owns the fresh
+   * account's prompt while the account has no saves, so this layer's
+   * own "Make this page yours" card stands down for them — one
+   * prompt per state, never two cards saying save something.
+   */
+  hideFallback?: boolean
 }) {
   const [owned, setOwned] = useState<{ city: string; userId: string; data: HomeData } | null>(null)
   const [ready, setReady] = useState(false)
@@ -140,16 +155,36 @@ export function PersonalHome({
       </li>
     )
   }
+  // The new-since line leads the strip (P6): it is the one line that
+  // answers "what's new for me?", so it reads first — ahead of the
+  // saved-gig lines — and the whole line taps through to the rail it
+  // counts, when that rail is on the page. The words and the count
+  // are the site's own, unchanged: the matcher count since the
+  // stored baseline, absent at zero.
+  const railShown = rail.length >= 3
+  const scrollToRail = () => {
+    document.getElementById('your-kind-of-night')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const newSinceLine = strip.newCount && strip.newCount > 0
+    ? (
+      <li key="new-count">
+        {railShown ? (
+          <button type="button" onClick={scrollToRail} className="text-left hover:underline">
+            <span className="font-semibold">{strip.newCount} new {strip.newCount === 1 ? 'match' : 'matches'}</span>
+            <span className="text-muted-foreground"> in your world since {sinceDay}</span>
+          </button>
+        ) : (
+          <>
+            <span className="font-semibold">{strip.newCount} new {strip.newCount === 1 ? 'match' : 'matches'}</span>
+            <span className="text-muted-foreground"> in your world since {sinceDay}</span>
+          </>
+        )}
+      </li>
+    )
+    : null
   const stripLines = [
+    ...(newSinceLine ? [newSinceLine] : []),
     ...strip.savedPicks.map((pick) => savedLine(pick)),
-    ...(strip.newCount && strip.newCount > 0
-      ? [(
-        <li key="new-count">
-          <span className="font-semibold">{strip.newCount} new {strip.newCount === 1 ? 'match' : 'matches'}</span>
-          <span className="text-muted-foreground"> in your world since {sinceDay}</span>
-        </li>
-      )]
-      : []),
     ...strip.venueNews.map((news) => (
       <li key={`venue-${news.venueName}`}>
         <span className="font-semibold">{news.count} new {news.count === 1 ? 'date' : 'dates'}</span>
@@ -166,7 +201,7 @@ export function PersonalHome({
         </section>
       )}
       {rail.length >= 3 && (
-        <section aria-label="Your kind of night" className="mb-8">
+        <section id="your-kind-of-night" aria-label="Your kind of night" className="mb-8 scroll-mt-28">
           <div className="mb-2">
             <h2 className="font-display text-h2">Your kind of night</h2>
             {data.reasons.length > 0 && (
@@ -178,7 +213,7 @@ export function PersonalHome({
           </div>
         </section>
       )}
-      {ready && stripLines.length === 0 && rail.length < 3 && !data.hasSignals && (
+      {ready && stripLines.length === 0 && rail.length < 3 && !data.hasSignals && !hideFallback && (
         <section aria-label="Make this page yours" className="mb-8 rounded-card border border-border bg-card px-4 py-3">
           <p className="text-sm">
             <span className="font-semibold">Make this page yours.</span>{' '}
