@@ -418,6 +418,11 @@
    bottom: 0 override is below), so it keeps the shared cap. */
 .vp-ask-sheet:not(.vp-menu-sheet) {
   max-height: min(85dvh, calc(100dvh - var(--vp-bottom-nav-bar) - var(--vp-safe-bottom) - 1rem), 40rem);
+  /* H3: the Ask sheet opens at at least 70% of the viewport — a primary
+     nav destination must read as a destination, not a sliver. The cap
+     above still wins on short screens (min-height never exceeds it in
+     the range where 70dvh < 40rem, which is every phone viewport). */
+  min-height: min(70dvh, 40rem);
 }
 
 .dark .vp-ask-sheet,
@@ -759,6 +764,7 @@ html[data-vp-fold='stack'] body {
 html[data-vp-fold='stack'] .vp-menu-sheet,
 html[data-vp-fold='stack'] .vp-ask-sheet {
   max-height: calc((100dvh - 24px) / 2 - 3.5rem);
+  min-height: 0;
 }
 
 html[data-vp-fold='stack'] .vp-hinge {

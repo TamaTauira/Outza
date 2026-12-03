@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { SearchField } from '@/components/ui/search-field'
+import { writeSharedSearch } from '@/lib/shared-search'
 import { cn } from '@/lib/utils'
 
 /**
@@ -125,8 +126,8 @@ export function FilterBar({
               soft
               className="flex-nowrap max-[380px]:h-11 max-[380px]:py-0 [&_input]:min-w-0"
               value={searchValue}
-              onChange={onSearch}
-              onClear={onClear}
+              onChange={(value) => { writeSharedSearch(value); onSearch(value) }}
+              onClear={() => { writeSharedSearch(''); onClear() }}
               placeholder={searchPlaceholder}
               label={searchLabel}
               list={searchList}

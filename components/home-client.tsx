@@ -623,7 +623,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           >
             <div className="mt-4 grid gap-3 lg:grid-cols-[19rem_minmax(0,1fr)] lg:items-start">
               <CityPicker value={cityResolved ? (city || DEFAULT_CITY) : ''} onChange={setCity} onDark />
-              <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Try ‘jazz Friday’" queryRequest={askRequest} chips={false} hideFilters goToPage />
+              <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Try ‘jazz Friday’" queryRequest={askRequest} chips={false} hideFilters goToPage sharedSearch />
             </div>
             <div className="vp-chip-row relative mt-3 flex flex-nowrap items-center gap-1.5 sm:gap-2">
               {[
