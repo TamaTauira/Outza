@@ -7,7 +7,7 @@ import type { AudienceInsights, Share, TopEvent } from '@/lib/audience-insights'
 import { AUDIENCE_DISCLAIMER, MIN_GROUP } from '@/lib/profile-shared'
 function Bars({ title, Icon, items, empty }: { title: string; Icon: typeof Users; items: Share[]; empty: string }) {
   return (
-    <div className="rounded-lg bg-background border border-border p-4">
+    <div className="min-w-0">
       <p className="font-semibold text-sm flex items-center gap-2 mb-3"><Icon className="w-4 h-4 text-primary" />{title}</p>
       {items.length ? (
         <ul className="space-y-2">
@@ -25,7 +25,7 @@ function Bars({ title, Icon, items, empty }: { title: string; Icon: typeof Users
 
 function Top({ title, Icon, items, unit }: { title: string; Icon: typeof Users; items: TopEvent[]; unit: string }) {
   return (
-    <div className="rounded-lg bg-background border border-border p-4">
+    <div className="min-w-0">
       <p className="font-semibold text-sm flex items-center gap-2 mb-3"><Icon className="w-4 h-4 text-primary" />{title}</p>
       {items.length ? (
         <ol className="space-y-1.5">

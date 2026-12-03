@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import Link from 'next/link'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
-import { BadgeCheck, BarChart3, Brain, CalendarPlus, Download, Eye, FileText, LineChart, Loader2, Lock, Mail, Megaphone, MousePointerClick, Pencil, Receipt, Rocket, Search, Share2, Sparkles, Store, Trash2, Users, Wallet } from 'lucide-react'
+import { BadgeCheck, BarChart3, Brain, CalendarPlus, Download, Eye, FileText, LineChart, Loader2, Lock, Mail, Megaphone, MousePointerClick, Pencil, Receipt, Rocket, Search, Share2, Sparkles, Store, Trash2, Users, Wallet, X } from 'lucide-react'
 import { REFERRAL_LABELS, REFERRAL_SOURCES } from '@/lib/referral-labels'
 import { auToIso } from '@/lib/au-date'
 import { applyListingField, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
@@ -217,7 +217,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
       <div>
         {loading ? <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-primary" /></div> : (
           <>
-            {tab === 'overview' && <Overview stats={stats} account={account} events={dashboardEvents} onPromote={startPromote} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} goEvents={() => selectTab('events')} goInsights={() => selectTab('insights')} onAccount={(a) => setAccount({ ...account, ...a })} onEnded={load} />}
+            {tab === 'overview' && <Overview stats={stats} account={account} events={dashboardEvents} onPromote={startPromote} onPro={buyPro} proBusy={proBusy} cardsLive={stripeEnabled} goEvents={() => selectTab('events')} goCreate={goCreate} goInsights={() => selectTab('insights')} onAccount={(a) => setAccount({ ...account, ...a })} onEnded={load} />}
             {tab === 'insights' && <InsightsPanel />}
             {tab === 'boosts' && (
               <section className={card}>
@@ -445,9 +445,9 @@ function ListingHealth({ events, onPromote, goEvents }: { events: MyEvent[]; onP
   )
 }
 
-function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive, goEvents, goInsights, onAccount, onEnded }: {
+function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive, goEvents, goCreate, goInsights, onAccount, onEnded }: {
   stats: { live: number; views: number; clicks: number; fans: number; spend: number }; account: Account; events: MyEvent[]
-  onPromote: (id?: string) => void; onPro: () => void; proBusy: boolean; cardsLive: boolean; goEvents: () => void; goInsights: () => void; onAccount: (a: Partial<Account>) => void; onEnded: () => void
+  onPromote: (id?: string) => void; onPro: () => void; proBusy: boolean; cardsLive: boolean; goEvents: () => void; goCreate: () => void; goInsights: () => void; onAccount: (a: Partial<Account>) => void; onEnded: () => void
 }) {
   const referrals = events.filter((e) => unlockedFor(e, account.pro)).flatMap((e) => e.referrals ?? [])
   const anyUnlocked = events.some((e) => unlockedFor(e, account.pro))
@@ -457,11 +457,22 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
     { Icon: BarChart3, title: 'Track the results', body: 'Opens, saves, reactions, Spotlight and the drop-off in between.', action: goInsights, cta: 'Open results' },
   ]
   const allZero = overviewStatsAllZero(stats)
+  const [howItWorksOpen, setHowItWorksOpen] = useState(() => {
+    try { return window.localStorage.getItem('vp-promoter-how-it-works-dismissed') !== '1' } catch { return true }
+  })
+  const dismissHowItWorks = () => {
+    setHowItWorksOpen(false)
+    try { window.localStorage.setItem('vp-promoter-how-it-works-dismissed', '1') } catch { /* private mode: the strip still closes for this view */ }
+  }
   return (
     <div className="vp-stack">
       {!events.length && (
         <section className={card}>
-          <p className="font-medium">Nothing on your board yet</p>
+          <button type="button" onClick={goCreate} className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary px-5 text-sm font-semibold text-primary-foreground hover:opacity-90 sm:w-auto">
+            <CalendarPlus className="h-4 w-4" aria-hidden />
+            Add your first event
+          </button>
+          <p className="mt-4 font-medium">Nothing on your board yet</p>
           <p className="mt-1 text-sm text-muted-foreground">Create an event you can edit, claim one you organise, or add a local business ad. Views and ticket taps show up here once people open your listings.</p>
         </section>
       )}
@@ -475,19 +486,41 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
       </div>
       )}
 
-      <section className={card}>
-        <h2 className="font-semibold mb-4">How it works</h2>
-        <ol className="vp-card-grid md:grid-cols-3">
-          {steps.map((s, i) => (
-            <li key={s.title} className="flex h-full flex-col rounded-lg border border-border bg-background p-5">
-              <div className="flex items-center gap-2"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">{i + 1}</span><s.Icon className="h-4 w-4 text-primary" /></div>
-              <p className="mt-3 text-sm font-semibold">{s.title}</p>
-              <p className="mt-1 flex-1 text-sm text-muted-foreground">{s.body}</p>
-              <button onClick={s.action} className="mt-3 whitespace-nowrap text-left text-sm font-semibold text-primary hover:underline">{s.cta} →</button>
-            </li>
-          ))}
-        </ol>
-      </section>
+      {events.length === 0 ? (
+        <section className={card}>
+          <h2 className="font-semibold mb-4">How it works</h2>
+          <ol className="divide-y divide-border">
+            {steps.map((s, i) => (
+              <li key={s.title} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">{i + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-2 text-sm font-semibold"><s.Icon className="h-4 w-4 shrink-0 text-primary" />{s.title}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{s.body}</p>
+                  <button onClick={s.action} className="mt-2 whitespace-nowrap text-left text-sm font-semibold text-primary hover:underline">{s.cta} →</button>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : howItWorksOpen ? (
+        <section className={card} aria-label="How it works">
+          <div className="flex items-start justify-between gap-3">
+            <h2 className="font-semibold">How it works</h2>
+            <button type="button" onClick={dismissHowItWorks} aria-label="Dismiss how it works" className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground">
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+          <ol className="divide-y divide-border">
+            {steps.map((s, i) => (
+              <li key={s.title} className="flex items-center gap-3 py-2 text-sm">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">{i + 1}</span>
+                <span className="min-w-0 flex-1 truncate"><span className="font-semibold">{s.title}</span><span className="text-muted-foreground"> — {s.body}</span></span>
+                <button onClick={s.action} className="shrink-0 whitespace-nowrap text-sm font-semibold text-primary hover:underline">{s.cta} →</button>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
       <div className="vp-card-grid items-start lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="vp-stack">
           {events.length > 0 && (
