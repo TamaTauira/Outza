@@ -5,6 +5,8 @@ import { test } from 'node:test'
 const browse = readFileSync(new URL('../app/local/local-browse.tsx', import.meta.url), 'utf8')
 const client = readFileSync(new URL('../app/local/local-client.tsx', import.meta.url), 'utf8')
 const menu = readFileSync(new URL('../components/filter-menu.tsx', import.meta.url), 'utf8')
+const home = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
+const bar = readFileSync(new URL('../components/filter-bar.tsx', import.meta.url), 'utf8')
 const route = readFileSync(new URL('../app/api/local/route.ts', import.meta.url), 'utf8')
 
 // The Discover↔Local parity rule (owner directive, 2026-12-03): Local's
@@ -13,9 +15,28 @@ const route = readFileSync(new URL('../app/api/local/route.ts', import.meta.url)
 // the missing Filters panel, the single-select type rail, and the
 // narrowed view selector — closed.
 
-test('Local renders the shared Filters segment bar and a panel built from the shared primitives', () => {
-  assert.match(browse, /SegmentBar label="Filters"/)
-  assert.match(browse, /Reset Filters/)
+test('Local renders the shared sticky browse row and a panel built from the shared primitives', () => {
+  // Audit v3 H2: one sticky row — [Search] [Filters with badge]
+  // [Board/List/Map icon toggle] — shared with Discover via FilterBar.
+  assert.match(browse, /filtersControl=\{\(/)
+  assert.match(browse, /viewControl=\{\(/)
+  assert.match(bar, /sticky top-\[var\(--vp-header-offset\)\]/)
+  // The search field must stay inside its pill at phone width: the
+  // shared SearchBar wraps and floors its input at 144px, which
+  // spilled the input over the rail in the rig (B07 fix round) — the
+  // row pins the form to one line and lets the input shrink.
+  assert.ok(bar.includes('flex-nowrap'), 'the sticky row search form must not wrap')
+  assert.ok(bar.includes('[&_input]:min-w-0'), 'the sticky row search input must be allowed below its 144px floor')
+  assert.ok(bar.includes('max-[380px]:h-11'), 'the sticky row search must keep the 44px control height under 380px')
+  assert.ok(!bar.includes('dates:'), 'the FilterBar must not carry a Day/Night/Weekend segmented bar again')
+  assert.ok(!browse.includes('SegmentBar'), 'the Filters/Reset segment bar must not come back')
+  assert.ok(!home.includes('SegmentBar'), 'Discover must not carry the Filters/Reset segment bar either')
+  // Reset is the panel footer's text button, only when state ≠ default.
+  assert.match(menu, /PanelResetFooter/)
+  assert.match(browse, /showReset=\{!isDefaultLocal\}/)
+  assert.match(home, /showReset=\{!isDefaultBrowse\}/)
+  assert.ok(!browse.includes('Reset Filters'), 'the always-on Reset Filters segment must not come back')
+  assert.ok(!home.includes('Reset Filters'), 'Discover must not carry the always-on Reset Filters segment either')
   assert.match(browse, /<LocalFilterMenuPanel/)
   assert.match(menu, /export function LocalFilterMenuPanel/)
   assert.match(menu, /export function ToggleRow/)
@@ -34,16 +55,41 @@ test('Local type picks toggle a multi-select set instead of replacing a single p
   assert.ok(!client.includes('const [category, setCategory]'), 'the client must not hold a single category again')
 })
 
-test('the view toggle is the browse header direct child, so its track stretches like Discover', () => {
-  const start = browse.indexOf('<BrowseHeader')
-  const end = browse.indexOf('</BrowseHeader>')
-  assert.ok(start >= 0 && end > start)
-  const header = browse.slice(start, end)
-  assert.match(header, /<ViewToggle/)
-  // The wrapper that stranded the track at content width (with a header
-  // Reset beside it) is gone; the reset lives in the filter rail now.
-  assert.ok(!header.includes('<button'), 'the browse header must not carry its own Reset button again')
-  assert.ok(!header.includes('flex items-center gap-2'), 'the toggle must not be wrapped beside another control again')
+test('the view toggle lives in the shared sticky row on both surfaces, not in the browse header', () => {
+  for (const [name, source] of [['Local', browse], ['Discover', home]] as const) {
+    const start = source.indexOf('<BrowseHeader')
+    const end = source.indexOf('/>', start)
+    assert.ok(start >= 0 && end > start, `${name} must render the shared BrowseHeader`)
+    const header = source.slice(start, end)
+    assert.ok(!header.includes('ViewToggle'), `${name}'s browse header must not carry the view toggle again — it lives in the sticky row (audit v3 H2)`)
+    assert.ok(!header.includes('<button'), `${name}'s browse header must not carry its own buttons`)
+    assert.match(source, /iconOnly/, `${name}'s sticky-row toggle is the icon toggle`)
+  }
+})
+
+test('Local always lands on List and never touches a stored view (audit v3 N5)', () => {
+  assert.match(browse, /useState<'board' | 'map' | 'list'>\('list'\)/)
+  assert.ok(!browse.includes('vp-results-view'), 'Local must not read or write any stored view key')
+  assert.ok(!browse.includes('lineupView'), 'Local must not restore a remembered view')
+  // Discover keeps remembering its own view under its own key.
+  assert.match(home, /sessionStorage\.getItem\('vp-results-view'\)/)
+  assert.match(home, /sessionStorage\.setItem\('vp-results-view', next\)/)
+})
+
+test('both panels carry the one When model as their first row (audit v3 H2)', () => {
+  for (const [name, source] of [['Local', browse], ['Discover', home]] as const) {
+    for (const label of ['Day', 'Night', 'Weekend']) {
+      assert.ok(source.includes(`label: '${label}'`), `${name}'s panel lead must offer ${label}`)
+    }
+    assert.ok(source.includes('Pick a date'), `${name}'s panel lead must carry the Pick a date trigger`)
+    assert.ok(source.includes('panelChipClass'), `${name}'s Pick a date trigger uses the shared panel chip class`)
+  }
+  // The panel's duplicate time-of-day set is deleted from the lead
+  // path: the lead row replaces it, and This Weekend is not repeated
+  // as a preset chip beside the lead Weekend.
+  assert.match(menu, /lead \? \(/)
+  assert.match(menu, /p\.key !== 'weekend'/)
+  assert.match(menu, /preset\.key !== 'weekend'/)
 })
 
 test('the feed unions a comma-joined category pick and honours the toggle and range params', () => {

@@ -15,9 +15,9 @@ import { mapWindowScope } from '@/lib/count-truth';
 import { useSaved } from '@/lib/saved';
 import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin } from 'lucide-react';
 import { Chip } from '@/components/ui/chip';
-import { FilterBar, SegmentBar, filterChipClass, filterSegmentClass } from '@/components/filter-bar';
+import { FilterBar, filterSegmentClass } from '@/components/filter-bar';
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell';
-import { FilterMenuPanel } from '@/components/filter-menu';
+import { FilterMenuPanel, panelChipClass } from '@/components/filter-menu';
 import { cn } from '@/lib/utils';
 import { boardDisplayName, CITIES, cityDef, DEFAULT_CITY } from '@/lib/cities';
 import { CityPicker } from '@/components/city-picker';
@@ -564,6 +564,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     filters.isLGBTI,
     whenActive ? 'when' : '',
   ].filter(Boolean).length;
+  // The resting state the panel footer's Reset returns to (audit v3
+  // H2): no filter facets, today as the board day, and the landing
+  // time window ('now', unpinned). Reset renders only outside it.
+  const isDefaultBrowse = !picked.length && !selectedTags.length && !filters.suburb && !filters.isFree && !filters.isLGBTI && !filters.dateFrom && !filters.dateTo && !filters.datePreset && timeWindow === 'now' && day === today;
   /** The menu's time-of-day pick, with the drawer's semantics: it names today and clears any date range. */
   const applyMenuWhen = (w: TimeWindow) => {
     if (!today) return;
@@ -678,11 +682,9 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {view === 'board' && cityResolved && !userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
         {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
-        {view === 'board' && <BrowsePanel panelRef={boardRef} id="line-up" className="mb-10 scroll-mt-28">
+        {view === 'board' && <BrowsePanel clip panelRef={boardRef} id="line-up" className="mb-10 scroll-mt-28">
           {view === 'board' && (
-            <BrowseHeader title="Browse everything" freshLine={freshLine}>
-              <ViewToggle compact value={resultsView} label="Board, list or map" options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]} onChange={(next) => rememberLineup(next)} />
-            </BrowseHeader>
+            <BrowseHeader title="Browse everything" freshLine={freshLine} />
           )}
           {/* Map selected: the map leads the panel, directly under the
               header — the filter stack follows it instead of burying it
@@ -703,43 +705,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           {view === 'board' &&
           <>
               <FilterBar
-                dates={[
-                  { key: 'today', label: 'Day', pressed: planKey === 'today', onClick: () => applyPlan('today') },
-                  { key: 'tonight', label: 'Night', pressed: planKey === 'tonight', onClick: () => applyPlan('tonight') },
-                  { key: 'weekend', label: 'Weekend', pressed: planKey === 'weekend', onClick: () => applyPlan('weekend') },
-                ]}
-                picker={(
-                  <Popover modal open={calOpen} onOpenChange={(open) => {
-                    setCalOpen(open);
-                    if (open) {
-                      const iso = filters.dateFrom || day;
-                      if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
-                    }
-                  }}>
-                    <PopoverTrigger asChild>
-                      <button type="button" aria-pressed={customDate} className={filterChipClass(customDate)}>
-                        <CalendarDays className="h-4 w-4" /> {customDate && day ? shortDate(day) : 'Pick a date'}
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0" align="start">
-                      <Calendar
-                        mode="single"
-                        month={calMonth}
-                        onMonthChange={setCalMonth}
-                        selected={day ? new Date(`${day}T12:00:00`) : undefined}
-                        disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
-                        onSelect={(d) => {
-                          if (!d) return;
-                          const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                          setDay(iso);
-                          pinWindow('all');
-                          setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
-                          setCalOpen(false);
-                        }}
-                        initialFocus />
-                    </PopoverContent>
-                  </Popover>
-                )}
                 searchId="board-search"
                 searchValue={searchInput}
                 onSearch={setSearchInput}
@@ -752,9 +717,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     {searchHints.map((title) => <option key={title} value={title} />)}
                   </datalist>
                 )}
-              >
-                <SegmentBar label="Filters">
-                  <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={filterSegmentClass(false)}>
+                filtersControl={(
+                  <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
                     Filters
                     {activeFilterCount > 0 && (
                       <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
@@ -763,10 +727,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     )}
                     {panelOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
                   </button>
-                  <button type="button" onClick={resetAllFilters} className={filterSegmentClass(false)}>
-                    Reset Filters
-                  </button>
-                </SegmentBar>
+                )}
+                viewControl={(
+                  <ViewToggle compact iconOnly value={resultsView} label="Board, list or map" options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]} onChange={(next) => rememberLineup(next)} />
+                )}
+              >
                 <CategoryChip active={!picked.length} onClick={() => setFilters((f) => withCategories(f, []))} label="All" Icon={LayoutGrid} />
                 {CATEGORIES.map((c) => (
                   <CategoryChip key={c.name} active={picked.includes(c.name)} onClick={() => setFilters((f) => withCategories(f, picked.includes(c.name) ? picked.filter((n) => n !== c.name) : [...picked, c.name]))} label={c.name} Icon={categoryIcon(c.name)} color={c.color} />
@@ -820,6 +785,45 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     when={menuWhen}
                     onWhen={applyMenuWhen}
                     city={city}
+                    lead={[
+                      { key: 'today', label: 'Day', active: planKey === 'today', onClick: () => applyPlan('today') },
+                      { key: 'tonight', label: 'Night', active: planKey === 'tonight', onClick: () => applyPlan('tonight') },
+                      { key: 'weekend', label: 'Weekend', active: planKey === 'weekend', onClick: () => applyPlan('weekend') },
+                    ]}
+                    leadExtra={(
+                  <Popover modal open={calOpen} onOpenChange={(open) => {
+                    setCalOpen(open);
+                    if (open) {
+                      const iso = filters.dateFrom || day;
+                      if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
+                    }
+                  }}>
+                    <PopoverTrigger asChild>
+                      <button type="button" aria-pressed={customDate} className={panelChipClass(customDate)}>
+                        <CalendarDays className="h-4 w-4" /> {customDate && day ? shortDate(day) : 'Pick a date'}
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0" align="start">
+                      <Calendar
+                        mode="single"
+                        month={calMonth}
+                        onMonthChange={setCalMonth}
+                        selected={day ? new Date(`${day}T12:00:00`) : undefined}
+                        disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                        onSelect={(d) => {
+                          if (!d) return;
+                          const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                          setDay(iso);
+                          pinWindow('all');
+                          setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+                          setCalOpen(false);
+                        }}
+                        initialFocus />
+                    </PopoverContent>
+                  </Popover>
+                    )}
+                    showReset={!isDefaultBrowse}
+                    onReset={resetAllFilters}
                   />
                 </div>
               ) : null}
@@ -832,6 +836,45 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     when={menuWhen}
                     onWhen={applyMenuWhen}
                     city={city}
+                    lead={[
+                      { key: 'today', label: 'Day', active: planKey === 'today', onClick: () => applyPlan('today') },
+                      { key: 'tonight', label: 'Night', active: planKey === 'tonight', onClick: () => applyPlan('tonight') },
+                      { key: 'weekend', label: 'Weekend', active: planKey === 'weekend', onClick: () => applyPlan('weekend') },
+                    ]}
+                    leadExtra={(
+                  <Popover modal open={calOpen} onOpenChange={(open) => {
+                    setCalOpen(open);
+                    if (open) {
+                      const iso = filters.dateFrom || day;
+                      if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
+                    }
+                  }}>
+                    <PopoverTrigger asChild>
+                      <button type="button" aria-pressed={customDate} className={panelChipClass(customDate)}>
+                        <CalendarDays className="h-4 w-4" /> {customDate && day ? shortDate(day) : 'Pick a date'}
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0" align="start">
+                      <Calendar
+                        mode="single"
+                        month={calMonth}
+                        onMonthChange={setCalMonth}
+                        selected={day ? new Date(`${day}T12:00:00`) : undefined}
+                        disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                        onSelect={(d) => {
+                          if (!d) return;
+                          const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                          setDay(iso);
+                          pinWindow('all');
+                          setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+                          setCalOpen(false);
+                        }}
+                        initialFocus />
+                    </PopoverContent>
+                  </Popover>
+                    )}
+                    showReset={!isDefaultBrowse}
+                    onReset={resetAllFilters}
                   />
                 </div>
               ) : null}
