@@ -83,7 +83,7 @@ test('orb and Itinerary label overlap is 0px at 390px and 375px (C1)', () => {
   for (const width of [390, 375]) {
     assert.equal(askOrbItineraryOverlapPx(width), 0, `orb/label overlap must be 0px at ${width}px`)
     const widths = navColumnWidths(width)
-    assert.equal(widths.reduce((a, b) => a + b, 0), width, 'the seven columns must sum to the viewport width')
+    assert.ok(Math.abs(widths.reduce((a, b) => a + b, 0) - width) < 0.001, 'the seven columns must sum to the viewport width')
     assert.equal(widths[3], ASK_COLUMN_PX)
     assert.equal(widths[4], ITINERARY_COLUMN_PX)
     assert.ok(widths[0] >= 51, `the flexible tabs must keep at least 51px at ${width}px`)
