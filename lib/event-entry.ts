@@ -49,7 +49,32 @@ const BOOKING_CLAIM =
 const WALK_IN_WELCOME = /\bwalk[-\s]?ins?\b[^.!?]{0,24}\bwelcome\b/gi
 
 const WALK_IN_CLAIM =
-  /\bno\s+bookings?\s+(?:required|needed|necessary)\b|\bbookings?\s+not\s+(?:required|needed|essential)\b|\bno\s+need\s+to\s+book\b/i
+  /\bno\s+bookings?\s+(?:required|needed|necessary)\b|\bbookings?\s+not\s+(?:required|needed|essential)\b|\bno\s+need\s+to\s+book\b/gi
+
+/** Scope words (fix round 2): a claim whose sentence carries ANY of
+ * these is scoped to a subgroup of visitors, a class of entrant, or a
+ * kind of gathering — never to the general visitor — so the
+ * unqualified general claim would fabricate. This is a category
+ * detector, NOT an adjective/noun enumeration: it fires on the scope
+ * word itself in any form ("for school groups", "for a group",
+ * "(groups only)", "for non-members", "for ticket holders only"),
+ * however the sentence dresses it up. "for this performance" carries
+ * no scope word — it scopes to the event itself — and still renders. */
+const SCOPE_WORD =
+  /\bgroups?\b|\bnon[-\s]?members?\b|\bmembers?\b|\bticket[-\s]?holders?\b|\bpart(?:y|ies)\b|\bfunctions?\b|\bcorporate\b|\bprivate\b|\bguests?\b/i
+
+/** A conditional in the claim's sentence ("…if you are a group of
+ * 10 or more", "…if booking for a large party") makes the claim hold
+ * only under that condition — scoped, not general. */
+const CONDITIONAL_SCOPE = /\bif\b/i
+
+/** The part of `text` from just after position `from` to the end of
+ * that sentence. */
+function sentenceRemainder(text: string, from: number): string {
+  const rest = text.slice(from)
+  const end = rest.search(/[.!?]/)
+  return end === -1 ? rest : rest.slice(0, end)
+}
 
 /** Negators that flip a claim's polarity: "walk-ins are NOT welcome"
  * states the opposite of the walk-in claim. Covers not / no / never /
@@ -68,11 +93,37 @@ function walkInWelcomeNegated(text: string, match: RegExpMatchArray): boolean {
   return /\b(?:not|no|never|cannot)$/i.test(before) || /n['’]t$/i.test(before)
 }
 
+/** True when the text AFTER a walk-in match scopes it to less than
+ * the general visitor (fix round 2): an "… only" restriction in the
+ * remainder of the sentence ("welcome for members only", "welcome
+ * for ticket holders only" — a non-member/non-holder is told the
+ * exact opposite of their situation, the dangerous direction), or a
+ * subgroup scope word / conditional in that remainder. Party wording
+ * alone does NOT disqualify here: "walk-ins welcome for small
+ * parties" states those visitors may walk in and carries no
+ * exclusion, and that accepted form stays. */
+function walkInSuffixDisqualified(text: string, endIndex: number): boolean {
+  const sentence = sentenceRemainder(text, endIndex)
+  if (/\bonly\b/i.test(sentence)) return true
+  if (/\bgroups?\b|\bnon[-\s]?members?\b|\bmembers?\b|\bticket[-\s]?holders?\b|\bfunctions?\b|\bcorporate\b|\bprivate\b|\bguests?\b/i.test(sentence))
+    return true
+  if (CONDITIONAL_SCOPE.test(sentence)) return true
+  return false
+}
+
 function hasWalkInClaim(text: string): boolean {
   for (const match of text.matchAll(WALK_IN_WELCOME)) {
-    if (!walkInWelcomeNegated(text, match)) return true
+    if (walkInWelcomeNegated(text, match)) continue
+    if (typeof match.index !== 'number') continue
+    if (walkInSuffixDisqualified(text, match.index + match[0].length)) continue
+    return true
   }
-  return WALK_IN_CLAIM.test(text)
+  for (const match of text.matchAll(WALK_IN_CLAIM)) {
+    if (typeof match.index !== 'number') continue
+    if (walkInSuffixDisqualified(text, match.index + match[0].length)) continue
+    return true
+  }
+  return false
 }
 
 /** True when a booking-claim match does not state the general claim:
@@ -97,13 +148,14 @@ function claimSuffixDisqualified(text: string, endIndex: number): boolean {
   const rest = text.slice(endIndex)
   const end = rest.search(/[.!?]/)
   const sentence = end === -1 ? rest : rest.slice(0, end)
-  // Scoping continuation at the start of what follows the match.
-  if (
-    /^[\s,;:—–-]*?(?:in\s+advance\s+)?for\s+(?:(?:large|big|small)\s+)?(?:groups?|group\s+bookings|parties|party|functions?|members|corporate|private)\b/i.test(
-      sentence,
-    )
-  )
-    return true
+  // General scope detector (fix round 2): ANY group/member/holder/
+  // party/function/corporate/private/guest scope word, or any
+  // conditional, ANYWHERE in the remainder of the claim's sentence
+  // disqualifies — not just the forms a list happens to start with.
+  // This catches "for school/community/senior groups", "for a/your
+  // group", "(groups only)", ", groups only.", "(for groups)",
+  // "if you are a group of 10 or more" and "for non-members" alike.
+  if (SCOPE_WORD.test(sentence) || CONDITIONAL_SCOPE.test(sentence)) return true
   // Scoped to one named component of the event, not the event itself.
   if (
     /^[\s,;:—–-]*?(?:in\s+advance\s+)?for\s+(?:the\s+|a\s+|an\s+|our\s+)?(?:[\w'&-]+\s+){0,3}?(?:dinner|lunch|brunch|breakfast|tour|component|session|class|workshop|masterclass|tasting|lecture|seminar)\b/i.test(
@@ -123,10 +175,20 @@ function claimSuffixDisqualified(text: string, endIndex: number): boolean {
   return false
 }
 
+/** The part of the claim's own sentence that precedes the match:
+ * a scope word there ("For school groups, bookings essential…")
+ * scopes the claim just as surely as one after it. */
+function sentenceHead(text: string, index: number): string {
+  const before = text.slice(0, index)
+  const start = Math.max(before.lastIndexOf('.'), before.lastIndexOf('!'), before.lastIndexOf('?')) + 1
+  return before.slice(start)
+}
+
 function hasBookingClaim(text: string): boolean {
   for (const match of text.matchAll(BOOKING_CLAIM)) {
     if (typeof match.index !== 'number') continue
     if (claimPrefixDisqualified(text, match.index)) continue
+    if (SCOPE_WORD.test(sentenceHead(text, match.index))) continue
     if (claimSuffixDisqualified(text, match.index + match[0].length)) continue
     return true
   }

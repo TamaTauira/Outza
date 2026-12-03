@@ -73,6 +73,26 @@ test('N15d: the entry line renders only from source data that states the claim',
   assert.equal(eventEntryLine({ description: 'Walk-ins welcome for small parties. Bookings essential for groups of eight or more.' }), 'Walk-ins welcome', 'the general walk-in statement wins over the group-scoped booking claim')
   assert.equal(eventEntryLine({ description: 'No bookings required for general admission; bookings essential for the VIP dinner.' }), 'Walk-ins welcome', 'general admission needs no booking; the dinner scope does not become the general claim')
   assert.equal(eventEntryLine({ description: 'You must book by Friday to get the discount. Walk-ins welcome on the night.' }), 'Walk-ins welcome', 'the early-bird deadline is not a booking requirement; the walk-in statement stands')
+  // Fix round 2 (delta red review): the suffix guard must be a
+  // general scope detector, not an adjective list — ANY group /
+  // member / conditional scope in the claim's sentence renders
+  // nothing, in whatever form the listing dresses it up.
+  assert.equal(eventEntryLine({ description: 'Bookings essential for school groups.' }), null, 'a school-group-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for community groups.' }), null, 'a community-group-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for senior groups.' }), null, 'a senior-group-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for a group.' }), null, 'an article + group scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for your group.' }), null, 'a possessive + group scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential (groups only).' }), null, 'a parenthesised groups-only scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential, groups only.' }), null, 'a comma groups-only scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential — groups only.' }), null, 'a dash groups-only scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential (for groups).' }), null, 'a parenthesised for-groups scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential if you are a group of 10 or more.' }), null, 'a conditional group scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for non-members.' }), null, 'a non-member scope renders nothing — the negation of a listed word is still a scope')
+  // Fix round 2 (delta red review): the walk-in claim carries the
+  // same scoping hole in the dangerous direction — an "… only"
+  // restriction after "welcome" must render nothing.
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for members only.' }), null, 'a members-only walk-in restriction renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for ticket holders only.' }), null, 'a ticket-holders-only walk-in restriction renders nothing')
   // The page wires it into the details card's structured facts only.
   assert.ok(detail.includes('eventEntryLine({ isFree: event?.isFree, description: event?.description })'))
   assert.match(detail, /entryLine \? <EventDetailRow icon=\{entryIcon\}>\{entryLine\}<\/EventDetailRow> : null/)
