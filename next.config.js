@@ -59,6 +59,7 @@ const nextConfig = {
       { source: '/explore', destination: '/', statusCode: 308 },
       { source: '/promote', destination: '/promoters', statusCode: 308 },
       { source: '/signin', destination: '/login', statusCode: 308 },
+      { source: '/join', destination: '/signup', statusCode: 308 },
       { source: '/community', destination: '/local', statusCode: 301 },
       { source: '/community/submit', destination: '/local?tab=submit', statusCode: 301 },
       { source: '/community/verify', destination: '/local/verify', statusCode: 301 },
