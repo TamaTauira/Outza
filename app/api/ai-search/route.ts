@@ -356,7 +356,7 @@ export async function POST(req: NextRequest) {
     const miss = keywordMiss(shown, filters)
 
     return NextResponse.json({
-      filters, ai: !!parsed, relaxed, keywordMiss: miss, total: matched.length, uncoveredPlace, pastIntent, degraded, noSignal: false,
+      filters, ai: !!parsed, relaxed, keywordMiss: miss, searchCity, total: matched.length, uncoveredPlace, pastIntent, degraded, noSignal: false,
       results: shown.map((e) => ({
         id: e.id, title: e.title, description: e.description, date: e.date.toISOString().slice(0, 10),
         endDate: e.endDate ? e.endDate.toISOString().slice(0, 10) : null,
