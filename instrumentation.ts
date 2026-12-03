@@ -1,3 +1,5 @@
+import { inProcessSchedulerEnabled } from '@/lib/scheduler-gate'
+
 /** Any uncaught server error (pages, API routes, server actions) emails the owner immediately. */
 export async function onRequestError(err: unknown, request: { path: string; method: string }, context: { routePath?: string; routeType?: string }) {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
@@ -21,8 +23,11 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
   // On Vercel these jobs are the cron routes in vercel.json (digest at 21:00 UTC,
   // plus refresh, watchlist, quality, intel and owner alerts). Running them in
-  // this process shares the database pool with page traffic.
-  if (process.env.VERCEL) return
+  // this process shares the database pool with page traffic. Off Vercel the
+  // scheduler stays off unless the host opts in (IN_PROCESS_SCHEDULER): a host
+  // with an external scheduler — Fly — would otherwise run every job once per
+  // process on top of the scheduled runs, digests included.
+  if (!inProcessSchedulerEnabled(process.env)) return
 
   const REFRESH_MS = 2 * 60 * 60 * 1000
   const run = async (label: string, onlyIfStale: boolean) => {
