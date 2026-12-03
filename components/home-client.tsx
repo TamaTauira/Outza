@@ -91,6 +91,14 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const [railIds, setRailIds] = useState<string[]>([]);
   const [spotlightIds, setSpotlightIds] = useState<string[]>([]);
   const [personalIds, setPersonalIds] = useState<string[]>([]);
+  // Whether the personal rail ("Your kind of night") is on the page, as
+  // reported by PersonalHome from the same fact that renders it; null
+  // until it reports. The first-run strip stands down when the rail
+  // already exists (owner ruling, P6 follow-up): its "we'll build Your
+  // kind of night" line must never sit next to the built rail — and
+  // while the fact is unknown the strip waits rather than painting a
+  // contradiction it would then have to unmount.
+  const [personalRail, setPersonalRail] = useState<boolean | null>(null);
   // Ids the hero's Tonight mini-list (desktop) has already shown — the
   // rails below never repeat them on the same page (R-57).
   const [heroIds, setHeroIds] = useState<string[]>([]);
@@ -111,6 +119,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // on sign-out or an account change they clear, so the anonymous home
   // (and the next member's) is never filtered by someone else's picks.
   useEffect(() => { setPersonalIds([]); }, [userId]);
+  // The rail's existence belongs to one member in one city the same
+  // way: on an account or city change it is unknown again until
+  // PersonalHome reports for the new pairing.
+  useEffect(() => { setPersonalRail(null); }, [userId, city]);
   const boardRef = useRef<HTMLDivElement>(null);
   const cityTouched = useRef(false);
   const setCity = (c: string) => {
@@ -585,7 +597,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               so none of them can fetch or paint the Sydney seed's
               events under another city's heading (E2E-13 fix-up). */}
           {cityResolved && userId && (
-            <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} hideFallback={saved.length === 0} />
+            <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} onRail={setPersonalRail} hideFallback={saved.length === 0} />
           )}
           <HeroCard
             priority
@@ -626,8 +638,14 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {/* The fresh account's first-run strip (P6): while a signed-in
             account has no saves, it sits directly under the hero and
             says what one save starts; the first save retires it for
-            good, and the personal layer above the hero takes over. */}
-        {view === 'board' && cityResolved && userId && saved.length === 0 && <FirstRunStrip />}
+            good, and the personal layer above the hero takes over. It
+            also stands down when that layer's rail already exists
+            (owner ruling, P6 follow-up): a member whose follows
+            already built "Your kind of night" must not be told it
+            will be built from saves. personalRail is null until
+            PersonalHome reports, so the strip never paints on a
+            guess. */}
+        {view === 'board' && cityResolved && userId && saved.length === 0 && personalRail === false && <FirstRunStrip />}
         {/* The organic rails lead the board, then the digest block
             (audit v2 C6 — Option 2, as approved): a cold visitor meets
             real events in the first viewport, not paid placements and

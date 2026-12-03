@@ -64,3 +64,29 @@ export function localWeekendRange(now: Date): { dateFrom: string; dateTo: string
   const fri = add(5 - dow)
   return { dateFrom: localIsoDay(fri), dateTo: localIsoDay(add(7 - dow)) }
 }
+
+/** Mask typed or pasted text into the dd/mm/yyyy shape: digits only, capped at eight, with a slash after the day pair and after the month pair. */
+export function maskAuDateInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 8)
+  let masked = digits
+  if (digits.length > 4) masked = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`
+  else if (digits.length > 2) masked = `${digits.slice(0, 2)}/${digits.slice(2)}`
+  if (/\/$/.test(raw) && (digits.length === 2 || digits.length === 4)) return `${masked}/`
+  return masked
+}
+
+/**
+ * Interpret raw field text (typed or pasted) for the date fields: text
+ * that already parses as a real date — a dd/mm/yyyy date with or
+ * without leading zeros, or an ISO day — normalises to the padded
+ * dd/mm/yyyy display with its ISO value; anything else goes through
+ * the positional mask, so typed digit streams keep building
+ * dd/mm/yyyy and a complete but impossible date (31/02/2026) stays
+ * visible in the field with a null ISO.
+ */
+export function typedAuDate(raw: string): { text: string; iso: string | null } {
+  const parsed = auToIso(raw.trim())
+  if (parsed) return { text: isoToAu(parsed), iso: parsed }
+  const text = maskAuDateInput(raw)
+  return { text, iso: auToIso(text) }
+}
