@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fidelityCategoryPhrase, fidelityLine, fidelityWhen } from './ask-fidelity'
+import { fidelityCategoryPhrase, fidelityCategoryShown, fidelityLine, fidelityWhen } from './ask-fidelity'
 
 // P5 (audit H12, copy part): the fidelity line's exact wording. The
 // pack's worked example — asked Thursday for Friday night — must come
@@ -41,6 +41,14 @@ test('a further-out single day names its weekday', () => {
 
 test('the coming Saturday–Sunday span is "this weekend"', () => {
   assert.equal(fidelityWhen({ dateFrom: '2026-12-05', dateTo: '2026-12-06', timeOfDay: 'any', soon: false }, '2026-12-03'), 'this weekend')
+  assert.equal(fidelityWhen({ dateFrom: '2026-12-05', dateTo: '2026-12-06', timeOfDay: 'any', soon: false }, '2026-12-04'), 'this weekend')
+  assert.equal(fidelityWhen({ dateFrom: '2026-12-05', dateTo: '2026-12-06', timeOfDay: 'any', soon: false }, '2026-12-05'), 'this weekend')
+})
+
+test('"next weekend" asked on a Saturday is NOT "this weekend"', () => {
+  // The parser's next-weekend span starts exactly seven days out; the
+  // phrase must fall back to the explicit dates rather than claim it.
+  assert.equal(fidelityWhen({ dateFrom: '2026-12-12', dateTo: '2026-12-13', timeOfDay: 'any', soon: false }, '2026-12-05'), 'from Sat 12 Dec to Sun 13 Dec')
 })
 
 test('a longer span keeps its explicit dates', () => {
@@ -55,6 +63,15 @@ test('categories speak naturally: Music is live music, others use their name', (
   assert.equal(fidelityCategoryPhrase('Music'), 'live music')
   assert.equal(fidelityCategoryPhrase('Arts & Culture'), 'arts & culture')
   assert.equal(line({ category: 'Arts & Culture', keyword: 'opera' }), 'No opera in Sydney & the NSW Coast tomorrow night — closest arts & culture is below.')
+})
+
+test('the named category must be one the shown rows actually carry', () => {
+  // The inferred category is sometimes only a ranking hint: naming it
+  // over rows of other categories would claim a closeness not shown.
+  assert.equal(fidelityCategoryShown('Arts & Culture', ['Music', 'Community']), 'Music')
+  assert.equal(fidelityCategoryShown('Music', ['Music', 'Community']), 'Music')
+  assert.equal(fidelityCategoryShown('', ['Community']), 'Community')
+  assert.equal(fidelityCategoryShown('Music', []), '')
 })
 
 test('with no matched category the line falls back to the matches themselves', () => {
