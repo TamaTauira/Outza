@@ -30,10 +30,24 @@ test('the rules are wired into the surfaces they govern', () => {
   assert.ok(read('../app/promoters/supply.ts').includes('visibleTopSaved(topSaved)'))
   assert.ok(read('../app/promoters/marketing.tsx').includes('visibleTopSaved(supply?.audience?.topSaved)'))
   const client = read('../app/promoter/promoter-client.tsx')
-  // The Overview stats wall is gated on the all-zero rule.
+  // The Overview stats wall is gated on the all-zero rule: all five KPIs sit
+  // inside the {!allZero && (…)} block, ahead of "How it works".
   assert.ok(client.includes('overviewStatsAllZero(stats)'))
-  // The test-mode banner is gone from the dashboard; the settled payments
-  // line appears on Pro & billing only, in place of the banner's slot.
+  const gate = client.indexOf('{!allZero && (')
+  assert.ok(gate >= 0, 'the KPI grid is wrapped in the all-zero gate')
+  const gated = client.slice(gate, client.indexOf('How it works', gate))
+  for (const label of ['Live campaigns', 'Listing views', 'Ticket clicks', 'Saves and going', 'Total invested']) {
+    assert.ok(gated.includes(label), `${label} KPI sits inside the all-zero gate`)
+  }
+  // The getting-started card leads the Overview — ahead of the stats wall —
+  // with its copy verbatim.
+  const cardAt = client.indexOf('Nothing on your board yet')
+  assert.ok(cardAt >= 0 && cardAt < gate, 'the getting-started card renders ahead of the stats wall')
+  assert.ok(client.includes('Create an event you can edit, claim one you organise, or add a local business ad. Views and ticket taps show up here once people open your listings.'))
+  // The test-mode banner is gone from the dashboard — neither the copy
+  // constant nor its literal text — and the settled payments line appears
+  // on Pro & billing only, in place of the banner's slot.
   assert.ok(!client.includes('PAYMENTS_COPY.testBanner'))
+  assert.ok(!client.includes('Test mode: Boost, Spotlight, Headliner'))
   assert.ok(client.includes("tab === 'billing' && <p className=\"mt-5 text-sm text-muted-foreground\">{PAYMENTS_LINE}</p>"))
 })
