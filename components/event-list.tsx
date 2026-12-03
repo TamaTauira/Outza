@@ -27,7 +27,7 @@ import { eventPath, weekendRange } from '@/lib/seo'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { cityDataIsStale } from '@/lib/city-pref'
 import { boardCountGate, boardDataIsStale, boardLoadIsWindowed, boardQueryKey, boardWindowSuffix } from '@/lib/board-query'
-import { boardWindowRows } from '@/lib/count-truth'
+import { boardWindowRows, statedBoardTotal } from '@/lib/count-truth'
 import { boardGenuinelyEmpty, quietBoardCopy, selectWeekendPeekRows, WEEKEND_PEEK_FETCH_LIMIT } from '@/lib/board-empty'
 export type BoardSeed = {
   city: string
@@ -55,6 +55,12 @@ interface EventListProps {
   layout?: 'list' | 'board'
   /** Ids already shown in the Peep rails, so the preview does not repeat them. */
   excludeIds?: string[]
+  /** The "Show ended" toggle, controlled by the board's parent when
+   * it needs the same state (the Map states its totals on the same
+   * ended basis — audit v3 B02b). Omit both props and the list keeps
+   * its own back-state, as before. */
+  showEnded?: boolean
+  onShowEndedChange?: (showEnded: boolean) => void
   /** When set, only this many rows render. Omit it for the full list. */
   previewLimit?: number
   onListedCount?: (count: number) => void
@@ -67,7 +73,7 @@ function filtersAreOpen(filters: FilterState) {
   )
 }
 
-export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWindow, onWindowChange, windowPinned, city, initialBoard = null, activeId = null, layout = 'list', excludeIds = [], previewLimit, onListedCount }: EventListProps) {
+export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWindow, onWindowChange, windowPinned, city, initialBoard = null, activeId = null, layout = 'list', excludeIds = [], previewLimit, onListedCount, showEnded: showEndedProp, onShowEndedChange }: EventListProps) {
   const { status: authStatus } = useSession()
   const span = listSpan(day, filters.dateFrom, filters.dateTo)
   const selectedTags = selectedSubTags(filters)
@@ -167,7 +173,15 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
   const railSkip = useMemo(() => new Set(excludeIds), [excludeIds])
   const [loadingMore, setLoadingMore] = useState(false)
   // Ended rows are hidden by default; "Show ended" is the opt-in.
-  const [showEnded, setShowEnded] = useBackState('board:showEnded', false)
+  // The state is the board's parent's when it controls it (so the
+  // Map can state the same basis — audit v3 B02b); otherwise the
+  // list's own back-state holds it, as before.
+  const [ownShowEnded, setOwnShowEnded] = useBackState('board:showEnded', false)
+  const showEnded = showEndedProp ?? ownShowEnded
+  const setShowEnded = (next: boolean) => {
+    if (showEndedProp === undefined) setOwnShowEnded(next)
+    onShowEndedChange?.(next)
+  }
   const hideEnded = !showEnded
   const [closed, setClosed] = useBackState<Record<string, boolean>>('board:closed', {})
   const [allDayOpen, setAllDayOpen] = useBackState('board:allDayOpen', false)
@@ -629,9 +643,12 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
   // can never state different totals for the same filter state
   // (audit v3 C2). For 'now' it equals the rendered sections' sum
   // and for 'evening' the evening groups plus the time-not-listed
-  // group, by the construction documented there.
+  // group, by the construction documented there. The unwindowed and
+  // fallback headlines likewise state lib/count-truth's
+  // statedBoardTotal on the toggle's basis (audit v3 B02b) — no
+  // inline copy of the formula survives in this component.
   const listedCount = countGate === 'fallback'
-    ? hideEnded ? total - endedTotal : total
+    ? statedBoardTotal({ total, endedTotal }, hideEnded)
     : windowRank
       ? boardWindowRows(listed, {
         window: effectiveWindow === 'evening' ? 'evening' : 'now',
@@ -642,7 +659,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
       }).length
       : effectiveWindow === 'hour'
         ? timed.length + untimed.length
-        : hideEnded ? total - endedTotal : total
+        : statedBoardTotal({ total, endedTotal }, hideEnded)
   useEffect(() => { onListedCount?.(staleCity || staleQuery || countGated ? 0 : listedCount) }, [listedCount, staleCity, staleQuery, countGated, onListedCount])
   const previewFlat = previewLimit == null ? null : (() => {
     const rows: { ev: BoardEvent; status?: Status; showDate?: string }[] = []

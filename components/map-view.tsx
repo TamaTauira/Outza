@@ -59,6 +59,13 @@ interface MapViewProps {
    * offers a one-tap Apply that narrows its pins and its chip to
    * the List's exact windowed set (audit v3 C2). */
   boardWindow?: (MapWindowScope & { day: string; today: string }) | null
+  /** The board's ended basis (audit v3 B02b): false when the visitor
+   * has the List's "Show ended" toggle on. The chip then states the
+   * feed's ended-shown counts (mapCountsWithEnded) and an applied
+   * window counts its rows on the same basis, so the Map states the
+   * List's total for the same state. Defaults to the board's
+   * hide-ended default, which is every other surface's behaviour. */
+  hideEnded?: boolean
   focusId?: string | null
   onSelect?: (id: string) => void
   countNoun?: string
@@ -165,7 +172,7 @@ function markerIcon(L: any, e: { category?: string | null }, color: string, tier
 const LOC_KEY = 'outza-location-v1' // 'granted' | 'declined' (consent only, coordinates are never stored)
 type LocState = LocateState
 
-export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, boardWindow = null, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
+export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, boardWindow = null, hideEnded = true, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
   const router = useRouter()
   const mapRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
@@ -189,6 +196,11 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   // not gather the whole set (or has not answered yet); the chip then
   // degrades to a held-pins-only claim instead of borrowing them.
   const [scopeCounts, setScopeCounts] = useState<{ pinned: number; total: number; unpinned: number } | null>(null)
+  // The same scope counts on the ended-shown basis, from the same
+  // feed response (audit v3 B02b): the chip states these instead
+  // when the board's "Show ended" toggle is on, so its total is the
+  // List's total for that state.
+  const [scopeCountsWithEnded, setScopeCountsWithEnded] = useState<{ pinned: number; total: number; unpinned: number } | null>(null)
   // Whether the held set actually is the whole certified scope: the
   // chip's scope wording is only earned when the page load gathered
   // every row the feed counted (see fetchEvents).
@@ -225,9 +237,9 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const locked = Array.isArray(eventsOverride)
   const windowRows = useMemo(
     () => (boardWindow && windowApplied && !locked
-      ? boardWindowRows(fetchedEvents, { window: boardWindow.window, day: boardWindow.day, today: boardWindow.today, nowMinutes: sydneyNow().minutes, hideEnded: true })
+      ? boardWindowRows(fetchedEvents, { window: boardWindow.window, day: boardWindow.day, today: boardWindow.today, nowMinutes: sydneyNow().minutes, hideEnded })
       : null),
-    [boardWindow, windowApplied, locked, fetchedEvents],
+    [boardWindow, windowApplied, locked, fetchedEvents, hideEnded],
   )
   const events = windowRows ?? fetchedEvents
   const windowCounts = windowRows ? pinCounts(windowRows) : null
@@ -271,7 +283,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       if (filters.isLGBTI) params.set('isLGBTI', 'true')
       if (filters.dateFrom) params.set('dateFrom', filters.dateFrom)
       if (filters.dateTo) params.set('dateTo', filters.dateTo)
-      type EventsBody = { events?: { id?: string; price?: string | null; priceMin?: number | null }[]; total?: number; totalPages?: number; mapCounts?: { pinned: number; total: number; unpinned: number } | null }
+      type EventsBody = { events?: { id?: string; price?: string | null; priceMin?: number | null }[]; total?: number; totalPages?: number; mapCounts?: { pinned: number; total: number; unpinned: number } | null; mapCountsWithEnded?: { pinned: number; total: number; unpinned: number } | null }
       const featuredPromise = readJson<{ items?: unknown[] }>(`/api/featured${city ? `?city=${encodeURIComponent(city)}` : ''}`)
       const first = await readJson<EventsBody>(`/api/events?${params.toString()}`)
       const featuredResult = await featuredPromise
@@ -332,6 +344,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       const list = deduped.filter((ev) => !filters.isFree || !isPaidListing(ev))
       setEvents(list)
       setScopeCounts(first.data.mapCounts ?? null)
+      setScopeCountsWithEnded(first.data.mapCountsWithEnded ?? null)
       // Complete only when the distinct held rows are exactly the
       // scope the feed counted: a short load is missing counted pins,
       // and an over-long or duplicate-padded one means the set shifted
@@ -705,19 +718,25 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   // Panning and zooming never change any of them: the in-view count
   // above survives only as an internal input to the empty-state logic
   // below and is not displayed anywhere.
+  // The scope counts on the board's current ended basis (audit v3
+  // B02b): with "Show ended" on, the feed's ended-shown counts state
+  // the chip — the same total the List states for that state. The
+  // ended-hidden counts are the fallback only when the feed did not
+  // provide the second basis (an older cached feed response).
+  const statedScopeCounts = hideEnded ? scopeCounts : scopeCountsWithEnded ?? scopeCounts
   const heldCounts = (() => {
     let pinned = 0
     for (const e of events) if (e?.latitude != null && e?.longitude != null) pinned++
     return { pinned, total: events.length, unpinned: events.length - pinned }
   })()
-  const chipCounts = windowCounts ?? countsOverride ?? (locked ? heldCounts : scopeCounts ?? heldCounts)
+  const chipCounts = windowCounts ?? countsOverride ?? (locked ? heldCounts : statedScopeCounts ?? heldCounts)
   // Certification comes only from a counts source that describes the
   // whole scope: a locked surface's override, or the feed's counts
   // paired with a load that gathered every counted row. A locked
   // mount WITHOUT an override deliberately does not certify — its
   // override set is pins-only, so the scope wording would repeat the
   // degenerate claim this fix removed; it degrades instead.
-  const scopeCertified = windowCounts != null || countsOverride != null || (scopeCounts != null && scopeComplete)
+  const scopeCertified = windowCounts != null || countsOverride != null || (statedScopeCounts != null && scopeComplete)
   // The honest search empty state (lib/map-search): which of the three
   // ways "no pins here" is true, and the line that says exactly that —
   // the day scope the search silently ran in included.
@@ -806,7 +825,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           under it. The count and the zoom buttons live in the map
           itself, as overlays. */}
       <div className="vp-map-below mt-3">
-      {boardWindow && !locked && scopeCounts != null && scopeComplete && (
+      {boardWindow && !locked && statedScopeCounts != null && scopeComplete && (
         <div className="relative mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-card p-3 text-sm text-card-foreground shadow-sm ring-1 ring-border" role="status">
           {windowApplied && windowCounts ? (
             <>
@@ -815,7 +834,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
             </>
           ) : (
             <>
-              <span>{scopeCounts.total} {scopeCounts.total === 1 ? 'event' : 'events'} today in total — the map shows the whole day and ignores the ‘{boardWindow.label}’ filter.</span>
+              <span>{statedScopeCounts.total} {statedScopeCounts.total === 1 ? 'event' : 'events'} today in total — the map shows the whole day and ignores the ‘{boardWindow.label}’ filter.</span>
               <button type="button" onClick={() => setWindowApplied(true)} className="rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">Apply ‘{boardWindow.label}’</button>
             </>
           )}

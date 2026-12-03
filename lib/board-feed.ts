@@ -15,7 +15,8 @@ import { eventPictureSelect } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
-import { dateKeyOf, liveStatus, minutesOf } from '@/lib/listing-window'
+import { minutesOf } from '@/lib/listing-window'
+import { endedRowCount, statedPinCounts } from '@/lib/count-truth'
 import { toSydneyParts } from '@/lib/event-store-parts'
 import { isPaidListing } from '@/lib/quality'
 
@@ -362,10 +363,14 @@ export async function gatherBoardRows<T extends ShowingRow>(
  * How many of the gathered rows are already over, by the same status
  * rule the list renders with (liveStatus on the row's board day: the
  * span's single day, or the row's own date on a spanning board). The
- * board's stated count is total - endedTotal while ended rows are
+ * board's stated count excludes the ended rows while they are
  * hidden, so the number is a property of the full set — never of the
  * pages loaded so far (E2E-17). It is computed when the feed is, so it
  * shares the feed's cache freshness, exactly like the total itself.
+ *
+ * The counting itself is lib/count-truth's endedRowCount (audit v3
+ * B02b): one implementation of the ended-row rule for every surface,
+ * so the feed's number and the clients' stated totals cannot drift.
  */
 export function boardEndedCount(
   rows: readonly { date: Date | string; time?: string | null; endTime?: string | null; allDay?: boolean | null; startsAt?: Date | string | null; endsAt?: Date | string | null; endDate?: Date | string | null; city?: string | null; status?: string | null }[],
@@ -373,14 +378,7 @@ export function boardEndedCount(
   today: string,
   nowMinutes: number,
 ): number {
-  const singleDay = !!span.dateFrom && span.dateFrom === span.dateTo
-  let ended = 0
-  for (const row of rows) {
-    const day = singleDay ? span.dateFrom : dateKeyOf(row.date)
-    if (!day) continue
-    if (liveStatus(row, day, today, nowMinutes).tone === 'done') ended++
-  }
-  return ended
+  return endedRowCount(rows, span, today, nowMinutes)
 }
 
 export interface BoardMapCounts {
@@ -406,13 +404,19 @@ export interface BoardMapCounts {
  *
  * The counted set is the board's stated set: the whole shaped set less
  * the ended rows, judged by the identical per-row rule boardEndedCount
- * applies (liveStatus on the row's board day), so
- * total === rows.length - boardEndedCount(rows, span, today, nowMinutes)
- * by construction. A row's pin is its post-shaping coordinates:
+ * applies (liveStatus on the row's board day), so the total equals the
+ * shaped set's length less boardEndedCount over the same rows, by
+ * construction. A row's pin is its post-shaping coordinates:
  * shapeBoard has already nulled the pins of online listings, of
  * community listings without a precise location, and of pins that
  * failed correction — a null coordinate here is exactly "this event
  * has no map location", the same truth the markers draw from.
+ *
+ * The counting itself is lib/count-truth's statedPinCounts on its
+ * default (ended-hidden) basis (audit v3 B02b): one implementation
+ * for the chip, the List headline and /search, so they cannot drift.
+ * The feed also computes the ended-shown basis (mapCountsWithEnded,
+ * below) so the chip can follow the board's "Show ended" toggle.
  */
 export function boardMapCounts(
   rows: readonly { date: Date | string; time?: string | null; endTime?: string | null; allDay?: boolean | null; startsAt?: Date | string | null; endsAt?: Date | string | null; endDate?: Date | string | null; city?: string | null; status?: string | null; latitude?: number | null; longitude?: number | null }[],
@@ -420,16 +424,7 @@ export function boardMapCounts(
   today: string,
   nowMinutes: number,
 ): BoardMapCounts {
-  const singleDay = !!span.dateFrom && span.dateFrom === span.dateTo
-  let pinned = 0
-  let total = 0
-  for (const row of rows) {
-    const day = singleDay ? span.dateFrom : dateKeyOf(row.date)
-    if (day && liveStatus(row, day, today, nowMinutes).tone === 'done') continue
-    total++
-    if (row.latitude != null && row.longitude != null) pinned++
-  }
-  return { pinned, total, unpinned: total - pinned }
+  return statedPinCounts(rows, span, today, nowMinutes)
 }
 
 async function queryBoard(raw: string) {
@@ -463,6 +458,13 @@ async function queryBoard(raw: string) {
   // withheld (null) and the map degrades its chip to a held-pins-only
   // claim rather than borrow numbers it cannot certify.
   const mapCounts = outcome.totalExact ? boardMapCounts(outcome.rows, a, nowParts.date, nowMinutes) : null
+  // The same chip counts on the ended-shown basis (audit v3 B02b):
+  // when the board's "Show ended" toggle is on, the List's stated
+  // total includes the ended rows, so the chip must state this set
+  // instead — computed here, from the same gathered set, by the same
+  // shared implementation (lib/count-truth's statedPinCounts), and
+  // withheld under exactly the same totalExact condition.
+  const mapCountsWithEnded = outcome.totalExact ? statedPinCounts(outcome.rows, a, nowParts.date, nowMinutes, false) : null
   return {
     events: shown.map((e) => ({
       ...e,
@@ -485,10 +487,11 @@ async function queryBoard(raw: string) {
     hasMore: outcome.hasMore,
     endedTotal,
     mapCounts,
+    mapCountsWithEnded,
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v14'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v15'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 
