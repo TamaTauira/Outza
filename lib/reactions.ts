@@ -24,21 +24,6 @@ export function reactionRateLimited(writesInLastHour: number): boolean {
   return writesInLastHour >= REACTION_HOUR_CAP
 }
 
-/**
- * Total reactions across all kinds an event or listing needs before the
- * vibe strip shows at all. Below it the page shows no strip — never a row
- * of five zeroes on a fresh listing. One number, retunable here.
- */
-export const REACTION_STRIP_THRESHOLD = 10
-
-export function reactionTotal(counts: Record<ReactionKind, number>): number {
-  return REACTION_KINDS.reduce((sum, kind) => sum + (counts[kind] ?? 0), 0)
-}
-
-export function reactionStripVisible(total: number): boolean {
-  return total >= REACTION_STRIP_THRESHOLD
-}
-
 /** One row per person, event and kind. Turning a kind off removes that row only. */
 export function reactionWrite(input: { active: boolean; turnOn: boolean }): 'add' | 'remove' | 'unchanged' {
   if (input.turnOn && input.active) return 'unchanged'
