@@ -15,3 +15,16 @@ test('profile gate root re-enables pointer events on itself', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
   assert.match(gate, /fixed inset-0 z-\[100\][^"]*pointer-events-auto/)
 })
+
+// The same layer also listens on the document for outside pointer-downs
+// and focus moves. Once the gate can be tapped at all, its taps must not
+// read as "outside" interactions for the layer beneath — the first tap on
+// a gate field would dismiss the peek the visitor just came from, and the
+// layer's focus trap would pull focus out of the gate's fields. The gate
+// root therefore stops pointer-down and focus events from propagating
+// past it. These handlers are load-bearing for the same reason.
+test('profile gate keeps its interactions from the document-level layer listeners', () => {
+  const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
+  assert.match(gate, /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}/)
+  assert.match(gate, /onFocus=\{\(e\) => e\.stopPropagation\(\)\}/)
+})

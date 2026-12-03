@@ -98,7 +98,22 @@ export function ProfileGate() {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] pointer-events-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="profile-gate-title">
+    <div
+      className="fixed inset-0 z-[100] pointer-events-auto bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="profile-gate-title"
+      // While a modal Radix dialog (the event peek, a sheet) is open beneath
+      // the gate, its layer listens on the document for outside pointer-downs
+      // and focus moves. The gate is a modal step of its own: interactions
+      // that land on it are its business, not an "outside" signal for the
+      // layer below — otherwise the first tap on a gate field would dismiss
+      // the peek the visitor just came from, and the layer's focus trap
+      // would pull focus out of the gate's fields. Keep gate interactions
+      // from ever reaching the document-level listeners.
+      onPointerDown={(e) => e.stopPropagation()}
+      onFocus={(e) => e.stopPropagation()}
+    >
       <form onSubmit={save} className="w-full max-w-md rounded-2xl bg-card shadow-2xl p-6 space-y-4">
         <div>
           <h2 id="profile-gate-title" className="font-display text-2xl font-bold">Make it yours</h2>
