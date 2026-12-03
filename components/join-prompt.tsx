@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { Button } from '@/components/ui/button'
 import { JOIN_EVENT } from '@/lib/saved'
-import { safeNextPath } from '@/lib/safe-next'
+import { joinWallNext } from '@/lib/safe-next'
 
 /**
  * The join door, shown once when a signed-out visitor saves a second event
@@ -19,7 +19,7 @@ export function JoinPrompt() {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent<{ next?: string }>).detail
-      setNext(safeNextPath(detail?.next ?? null, '/'))
+      setNext(joinWallNext(detail?.next))
       setOpen(true)
     }
     window.addEventListener(JOIN_EVENT, onOpen)
