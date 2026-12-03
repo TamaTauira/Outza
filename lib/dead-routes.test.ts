@@ -10,6 +10,7 @@ import test from 'node:test'
 //     Explore tab at '/'); there is no separate explore page.
 //   /signin — sign-in lives at /login only (the header links there); there
 //     is no /signin page.
+//   /join — joining lives at /signup only; there is no /join page (FB1/N4).
 // None of the three was ever a real route, and nothing in the app links to
 // them, so they only bite people who follow an old/external link or type
 // the obvious URL. Following the /watchlist and /outings precedent, they
@@ -25,6 +26,7 @@ const ALIASES: { source: string; destination: string; routeDir: string }[] = [
   { source: '/explore', destination: '/', routeDir: '../app/(board)' },
   { source: '/promote', destination: '/promoters', routeDir: '../app/promoters' },
   { source: '/signin', destination: '/login', routeDir: '../app/login' },
+  { source: '/join', destination: '/signup', routeDir: '../app/signup' },
 ]
 
 for (const { source, destination, routeDir } of ALIASES) {
