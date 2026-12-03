@@ -52,7 +52,27 @@ test('N15d: the entry line renders only from source data that states the claim',
   assert.equal(eventEntryLine({ isFree: false, description: 'A lovely evening of jazz.' }), null)
   assert.equal(eventEntryLine({ description: 'Book your team in for trivia night fun.' }), null)
   assert.equal(eventEntryLine({ description: 'Group bookings required for tables of eight.' }), null, 'a group-only qualification does not support the general claim')
+  assert.equal(eventEntryLine({ description: 'Book online — bookings essential.' }), 'Bookings essential', 'the general form with an online-booking lead-in still renders')
+  assert.equal(eventEntryLine({ description: 'You must book tickets in advance.' }), 'Bookings essential', '"must book" followed by its entry object still renders')
+  assert.equal(eventEntryLine({ description: 'Tickets must be booked in advance.' }), 'Bookings essential', 'the general tickets-must-be-booked form still renders')
   assert.equal(eventEntryLine({ description: null, isFree: null }), null)
+  // Fix round 1 (red review, defect 1): a negated walk-in statement
+  // states the opposite of the walk-in claim — it must render
+  // nothing, never "Walk-ins welcome".
+  assert.equal(eventEntryLine({ description: 'Walk-ins are not welcome — this is a ticketed event only.' }), null, 'a negated walk-in statement renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins not welcome.' }), null, 'the short negated walk-in form renders nothing')
+  // Fix round 1 (red review, defect 2): booking claims scoped by
+  // what follows them do not support the unqualified general claim.
+  assert.equal(eventEntryLine({ description: 'Bookings essential for groups of 10 or more. Everyone else can just turn up.' }), null, 'a group-scoped booking claim with a turn-up contrast renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for the VIP dinner.' }), null, 'a component-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Tickets must be booked in advance for the guided tour component; the exhibition itself is walk-in.' }), null, 'a tour-scoped claim over a walk-in exhibition renders nothing')
+  assert.equal(eventEntryLine({ description: 'Attendees must book their own accommodation.' }), null, '"must book" an unrelated object is not an entry claim')
+  assert.equal(eventEntryLine({ description: 'You must book by Friday to get the early-bird discount.' }), null, '"must book" by a deadline for a discount is not an entry claim')
+  // The scoped forms whose general admission IS walk-in render the
+  // walk-in line the source states — never the scoped booking claim.
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for small parties. Bookings essential for groups of eight or more.' }), 'Walk-ins welcome', 'the general walk-in statement wins over the group-scoped booking claim')
+  assert.equal(eventEntryLine({ description: 'No bookings required for general admission; bookings essential for the VIP dinner.' }), 'Walk-ins welcome', 'general admission needs no booking; the dinner scope does not become the general claim')
+  assert.equal(eventEntryLine({ description: 'You must book by Friday to get the discount. Walk-ins welcome on the night.' }), 'Walk-ins welcome', 'the early-bird deadline is not a booking requirement; the walk-in statement stands')
   // The page wires it into the details card's structured facts only.
   assert.ok(detail.includes('eventEntryLine({ isFree: event?.isFree, description: event?.description })'))
   assert.match(detail, /entryLine \? <EventDetailRow icon=\{entryIcon\}>\{entryLine\}<\/EventDetailRow> : null/)
