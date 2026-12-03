@@ -13,7 +13,7 @@ import { ProfileFields } from '@/components/profile-fields'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { isPostcode, parseBirthYear } from '@/lib/profile-shared'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
-import { isGateDismissed, markGateDismissed, shouldPresentGate } from '@/lib/profile-gate-logic'
+import { firstHomeStayActive, isGateDismissed, markGateDismissed, noteRoute, shouldPresentGate } from '@/lib/profile-gate-logic'
 
 const OPEN_PATHS = ['/privacy', '/how-listings-work', '/disclaimer', '/login', '/signup']
 
@@ -34,9 +34,10 @@ const MAX_SKIPS = 3
  * it's collected.
  *
  * Presentation is deliberately narrow (C6): the step may only appear
- * at a natural break — the home page load, with no other layer open —
- * never over a page the member is acting on, and a skip dismisses it
- * for the rest of the session. The rules live in
+ * at a natural break — the member's first stay on the home page this
+ * session, with no other layer open — never over a page the member
+ * is acting on, and never on a later return home; a skip dismisses
+ * it for the rest of the session. The rules live in
  * lib/profile-gate-logic.ts; this component only wires them to the
  * session, the route and the DOM.
  */
@@ -52,6 +53,13 @@ export function ProfileGate() {
   const [skips, setSkips] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const [otherLayerOpen, setOtherLayerOpen] = useState(false)
+  // Whether the member is still in their first home stay of the
+  // session. The stay itself is tracked in module scope in
+  // lib/profile-gate-logic.ts (it must survive this component's
+  // remounts); this state only mirrors it so route changes re-render
+  // the presentation decision. Seeded from the mount route, then
+  // updated by the route effect below.
+  const [firstStay, setFirstStay] = useState(() => { noteRoute(pathname); return firstHomeStayActive() })
   const formRef = useRef<HTMLFormElement>(null)
 
   // Radix layers are mount-ordered: the last-mounted modal layer is the
@@ -76,6 +84,16 @@ export function ProfileGate() {
     }, 0)
     return () => clearTimeout(t)
   }, [pathname])
+
+  // Feed every route into the first-home-stay tracker: arriving home
+  // for the first time this session opens the stay, leaving home
+  // closes it for good, and a later return home can never re-open
+  // it — so the gate can only ever present during that first stay.
+  useEffect(() => {
+    noteRoute(pathname)
+    setFirstStay(firstHomeStayActive())
+  }, [pathname])
+
   const uid = session?.user?.id
 
   useEffect(() => {
@@ -112,7 +130,7 @@ export function ProfileGate() {
   // own layer is excluded by its label, so presenting does not trip
   // the watch and un-present the gate.
   useEffect(() => {
-    if (!needed || dismissed || pathname !== '/') { setOtherLayerOpen(false); return }
+    if (!needed || dismissed || pathname !== '/' || !firstStay) { setOtherLayerOpen(false); return }
     const check = () => {
       setOtherLayerOpen(!!document.querySelector('[role="dialog"]:not([aria-label="Make it yours"]), [role="alertdialog"]'))
     }
@@ -120,9 +138,9 @@ export function ProfileGate() {
     const observer = new MutationObserver(check)
     observer.observe(document.body, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [needed, dismissed, pathname])
+  }, [needed, dismissed, pathname, firstStay])
 
-  if (!shouldPresentGate({ needed, dismissed, pathname, otherLayerOpen }) || OPEN_PATHS.some((p) => pathname?.startsWith(p))) return null
+  if (!shouldPresentGate({ needed, dismissed, pathname, firstStay, otherLayerOpen }) || OPEN_PATHS.some((p) => pathname?.startsWith(p))) return null
 
   const skip = () => {
     if (uid) {
@@ -150,8 +168,8 @@ export function ProfileGate() {
 
   // The gate presents as a modal Radix dialog — the same primitive as the
   // event peek and the sheets. It only ever presents at a natural break
-  // (the home page load, with no other layer open — see the presentation
-  // rules in lib/profile-gate-logic.ts), so when it appears it is the
+  // (the first home stay of the session, with no other layer open — see
+  // the presentation rules in lib/profile-gate-logic.ts), so when it appears it is the
   // only layer in the stack: nothing the member was doing is paused
   // beneath it, and no tap aimed elsewhere can land on it. As a layer
   // of its own, the gate hit-tests and holds focus correctly. Rendered

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import { gateSkipKey, isGateBreakPath, isGateDismissed, markGateDismissed, shouldPresentGate } from './profile-gate-logic'
+import { firstHomeStayActive, gateSkipKey, isGateBreakPath, isGateDismissed, markGateDismissed, noteRoute, shouldPresentGate } from './profile-gate-logic'
 
 // The gate must present as a modal Radix dialog layer — the same primitive
 // as the event peek and the sheets. Rendered inline (as it originally
@@ -58,20 +58,53 @@ test('profile gate re-mounts its layer last on route change', () => {
 // lib/profile-gate-logic.ts are the fix: a natural break only.
 
 test('profile gate presents only at the home-page natural break', () => {
-  const base = { needed: true, dismissed: false, pathname: '/', otherLayerOpen: false }
+  const base = { needed: true, dismissed: false, pathname: '/', firstStay: true, otherLayerOpen: false }
   assert.equal(shouldPresentGate(base), true)
   assert.equal(shouldPresentGate({ ...base, pathname: '/events/abc' }), false)
   assert.equal(shouldPresentGate({ ...base, pathname: '/local' }), false)
   assert.equal(shouldPresentGate({ ...base, pathname: '/saved' }), false)
   assert.equal(shouldPresentGate({ ...base, pathname: null }), false)
   assert.equal(shouldPresentGate({ ...base, needed: false }), false)
+  assert.equal(shouldPresentGate({ ...base, firstStay: false }), false)
   assert.equal(isGateBreakPath('/'), true)
   assert.equal(isGateBreakPath('/events/abc'), false)
   assert.equal(isGateBreakPath(undefined), false)
 })
 
 test('profile gate never presents over another open layer', () => {
-  assert.equal(shouldPresentGate({ needed: true, dismissed: false, pathname: '/', otherLayerOpen: true }), false)
+  assert.equal(shouldPresentGate({ needed: true, dismissed: false, pathname: '/', firstStay: true, otherLayerOpen: true }), false)
+})
+
+// Red review of PR #609 (follow-up defect): the home break was any
+// arrival at '/', including an SPA return home — e.g. event page →
+// Home straight after saving — so a first presentation could still
+// ambush the member on the home surface itself. The gate may only
+// present during the FIRST home stay of the session: the first
+// period spent on the home route after the session begins. Leaving
+// home ends that stay for the rest of the session.
+test('profile gate presents only during the first home stay of the session', () => {
+  const atHome = () => ({ needed: true, dismissed: false, pathname: '/', firstStay: firstHomeStayActive(), otherLayerOpen: false })
+  // The session may begin off home (e.g. straight to an event page):
+  // no stay has started, and being off home does not spend it.
+  noteRoute('/events/abc')
+  assert.equal(firstHomeStayActive(), false)
+  assert.equal(shouldPresentGate({ ...atHome(), pathname: '/events/abc' }), false)
+  // First arrival home opens the stay — the gate may present in it.
+  noteRoute('/')
+  assert.equal(firstHomeStayActive(), true)
+  assert.equal(shouldPresentGate(atHome()), true)
+  // Staying on home (re-noted route) keeps the same stay open, so a
+  // presentation deferred within the stay can still land.
+  noteRoute('/')
+  assert.equal(firstHomeStayActive(), true)
+  assert.equal(shouldPresentGate(atHome()), true)
+  // Leaving home ends the stay for the rest of the session…
+  noteRoute('/events/abc')
+  assert.equal(firstHomeStayActive(), false)
+  // …and returning home is a second stay: the gate never presents.
+  noteRoute('/')
+  assert.equal(firstHomeStayActive(), false)
+  assert.equal(shouldPresentGate(atHome()), false)
 })
 
 test('skip dismisses the gate for the rest of the session', () => {
@@ -84,7 +117,7 @@ test('skip dismisses the gate for the rest of the session', () => {
   markGateDismissed('c6-user-a', storage)
   assert.equal(store.get(gateSkipKey('c6-user-a')), '1')
   assert.equal(isGateDismissed('c6-user-a', storage), true)
-  assert.equal(shouldPresentGate({ needed: true, dismissed: isGateDismissed('c6-user-a', storage), pathname: '/', otherLayerOpen: false }), false)
+  assert.equal(shouldPresentGate({ needed: true, dismissed: isGateDismissed('c6-user-a', storage), pathname: '/', firstStay: true, otherLayerOpen: false }), false)
 })
 
 test('skip dismissal survives storage failure via the in-memory latch', () => {
@@ -101,7 +134,9 @@ test('skip dismissal survives storage failure via the in-memory latch', () => {
 test('profile gate component defers to the shared presentation rules', () => {
   const gate = readFileSync(new URL('../components/profile-gate.tsx', import.meta.url), 'utf8')
   assert.match(gate, /from '@\/lib\/profile-gate-logic'/)
-  assert.match(gate, /shouldPresentGate\(\{ needed, dismissed, pathname, otherLayerOpen \}\)/)
+  assert.match(gate, /shouldPresentGate\(\{ needed, dismissed, pathname, firstStay, otherLayerOpen \}\)/)
+  assert.match(gate, /noteRoute\(pathname\)/)
+  assert.match(gate, /firstHomeStayActive\(\)/)
   assert.match(gate, /markGateDismissed\(uid, safeSessionStorage\(\)\)/)
   // The other-layer watch must exclude the gate's own dialog by its
   // label, or the gate would un-present itself the moment it appears.

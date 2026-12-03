@@ -21,6 +21,16 @@
  *   so it survives a remount of the gate component and a storage
  *   write that fails (private mode, storage blocked): a skip must
  *   never silently un-happen inside the session it was given in.
+ * - The home break is the FIRST home stay of the session only: the
+ *   first period spent on the home route after the session begins
+ *   (which covers the post-join landing). Once the member leaves
+ *   home, no later return may present the gate this session — a
+ *   return home is itself the end of a task elsewhere (e.g. saving
+ *   on an event page), so presenting there would ambush the member
+ *   on the home surface exactly as the original defect did on the
+ *   event page. Within that first stay the other rules still apply,
+ *   so a presentation deferred by an open layer may still land later
+ *   in the same stay.
  */
 
 export interface GateStorage {
@@ -47,16 +57,44 @@ export function isGateBreakPath(pathname: string | null | undefined): boolean {
   return pathname === '/'
 }
 
+/**
+ * First-home-stay tracking. Module scope, like the dismissal latch
+ * above, so it survives the gate component's remounts across soft
+ * navigations: the stay is a property of the session, not of one
+ * mount. States: the session has not reached home yet ('before'),
+ * the member is in their first period on the home route ('active'),
+ * or that period has ended ('ended') — after which no return home
+ * this session can ever present the gate. An unknown route (null /
+ * undefined pathname) changes nothing.
+ */
+type HomeStay = 'before' | 'active' | 'ended'
+
+let homeStay: HomeStay = 'before'
+
+export function noteRoute(pathname: string | null | undefined): void {
+  if (isGateBreakPath(pathname)) {
+    if (homeStay === 'before') homeStay = 'active'
+  } else if (pathname != null) {
+    if (homeStay === 'active') homeStay = 'ended'
+  }
+}
+
+export function firstHomeStayActive(): boolean {
+  return homeStay === 'active'
+}
+
 export interface GatePresentation {
   needed: boolean
   dismissed: boolean
   pathname: string | null | undefined
+  firstStay: boolean
   otherLayerOpen: boolean
 }
 
 export function shouldPresentGate(input: GatePresentation): boolean {
   if (!input.needed || input.dismissed) return false
   if (!isGateBreakPath(input.pathname)) return false
+  if (!input.firstStay) return false
   if (input.otherLayerOpen) return false
   return true
 }
