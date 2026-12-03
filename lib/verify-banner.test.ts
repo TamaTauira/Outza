@@ -51,3 +51,15 @@ test('the consumer banner never renders over the Ask overlay', () => {
   assert.ok(banner.includes('MutationObserver'), 'the banner must observe the Ask signal, not just read it once')
   assert.ok(banner.includes('saved.length === 0 || askOpen'), 'Ask-open must suppress only the consumer banner')
 })
+
+test('P6 placement: Saved and the account are the banner surfaces; home is escalation-only', () => {
+  const banner = read('../components/verify-email-banner.tsx')
+  assert.ok(banner.includes("pathname === '/saved'"), 'Saved is a banner surface')
+  assert.ok(banner.includes("pathname === '/account'"), 'the account is a banner surface')
+  assert.ok(banner.includes('Confirm your email so we can send reminders. You can keep browsing and saving.'), 'the standard copy stays verbatim on the account surfaces')
+  assert.ok(banner.includes('Confirm your email today — a saved event is coming up and its reminder can’t be sent yet.'), 'the escalation copy is the approved line, verbatim')
+  assert.ok(banner.includes("readJson<{ reminderDue?: boolean }>('/api/me/verify-banner')"), 'the escalation fact is read from the server, on home only')
+  const route = read('../app/api/me/verify-banner/route.ts')
+  assert.ok(route.includes('reminderDue'), 'the route reports the escalation fact alongside the dismissal')
+  assert.ok(route.includes('savedEventTomorrow(me.id)'), 'the fact is computed for the session account only')
+})
