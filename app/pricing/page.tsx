@@ -23,6 +23,19 @@ export default async function PricingPage() {
   const signedIn = !!session?.user
   const claimHref = isPromoter || signedIn ? '/promoter' : '/signup?role=promoter'
   const claimLabel = isPromoter ? 'Open your dashboard' : signedIn ? 'Switch to a promoter account' : 'Claim your free account'
+
+  const PACKAGE_SLUG: Record<string, string> = { SILVER: 'boost', BRONZE: 'spotlight', GOLD: 'headliner' }
+
+  // A priced card's CTA starts that package's flow, at the same destinations
+  // the promoters page's package cards use: a promoter lands in the dashboard
+  // Promote tab with the package and the card's displayed length preselected;
+  // anyone else goes through promoter sign-up carrying that destination in
+  // `next`, so the choice survives joining.
+  const tierHref = (t: (typeof TIERS)[number]) => {
+    const slug = PACKAGE_SLUG[t.key] ?? 'boost'
+    const dest = `/promoter?tab=promote&package=${slug}&duration=${t.headlineDays}`
+    return isPromoter || signedIn ? dest : `/signup?role=promoter&package=${slug}&duration=${t.headlineDays}&next=${encodeURIComponent(dest)}`
+  }
   return (
     <div className="min-h-screen bg-background">
       <PromoterSalesHeader accountHref={claimHref} />
@@ -40,7 +53,7 @@ export default async function PricingPage() {
               <p className="text-sm text-muted-foreground">{t.tagline}</p>
               <p className="mt-4 text-4xl font-bold">{formatAud(t.prices[t.headlineDays])}<span className="text-sm font-normal text-muted-foreground"> / {t.headlineDays} days</span></p>
               <ul className="mt-5 flex-1 space-y-2">{t.perks.map((p) => <li key={p} className="flex gap-2 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{p}</li>)}</ul>
-              <Link href="/promoters" className={`mt-6 flex h-11 items-center justify-center rounded-md text-sm font-semibold ${t.key === 'BRONZE' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-muted'}`}>See {t.name}</Link>
+              <Link href={tierHref(t)} className={`mt-6 flex h-11 items-center justify-center rounded-md text-sm font-semibold ${t.key === 'BRONZE' ? 'bg-primary text-primary-foreground' : 'border border-border hover:bg-muted'}`}>See {t.name}</Link>
             </div>
           ))}
         </div>
