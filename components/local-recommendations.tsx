@@ -13,8 +13,8 @@ const ICONS: Record<string, typeof Store> = { DINING: Utensils, BAR: Wine, PARKI
 /**
  * Paid local recommendations ("Local recommendation" slots) shown on a
  * consumer event page. H4 (Ruthless Audit v3): the advertiser pitch that
- * used to sit here — the "Put your venue here · $59" buy button, the
- * purchase form and the empty-state pitch — is removed from consumer
+ * used to sit here — the priced buy button, the purchase form and
+ * the empty-state pitch — is removed from consumer
  * event pages. Promoter doors live on /promoters (linked from the
  * sponsored line below) and the footer; this surface only displays
  * recommendations that are already live.

@@ -52,6 +52,23 @@ export function SaveButton({
       </button>
     )
   }
+  if (variant === 'stack') {
+    return (
+      <EventActionButton
+        icon={Bookmark}
+        label={saved ? 'Saved' : 'Save'}
+        ariaLabel={name}
+        pressed={saved}
+        iconClassName={saved ? 'fill-current' : undefined}
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          onClick()
+        }}
+        className={className}
+      />
+    )
+  }
   if (variant === 'bar') {
     // H4 (Ruthless Audit v3): the event page's sticky action bar carries
     // LABELLED buttons — Save is never a bare glyph there.
@@ -75,23 +92,6 @@ export function SaveButton({
         <Bookmark className={cn('h-4 w-4 shrink-0', saved && 'fill-current')} aria-hidden />
         {name}
       </button>
-    )
-  }
-  if (variant === 'stack') {
-    return (
-      <EventActionButton
-        icon={Bookmark}
-        label={saved ? 'Saved' : 'Save'}
-        ariaLabel={name}
-        pressed={saved}
-        iconClassName={saved ? 'fill-current' : undefined}
-        onClick={(event) => {
-          event.preventDefault()
-          event.stopPropagation()
-          onClick()
-        }}
-        className={className}
-      />
     )
   }
   return (
