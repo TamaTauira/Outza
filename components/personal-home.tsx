@@ -6,7 +6,7 @@ import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch
 import { RailCard, type RailCardEvent } from '@/components/rail-card'
 import { eventPath } from '@/lib/seo'
 
-type SavedPick = { id: string; title: string; time: string | null; venueName: string; when: string }
+type SavedPick = { id: string; title: string; time: string | null; venueName: string; suburb: string | null; when: string }
 
 type HomeData = {
   city: string
@@ -42,14 +42,23 @@ function fmtTime(t: string | null): string | null {
  * own follows, saves and vibe.
  *
  * P6 (audit v2 H9, Option A as approved): the strip's new-since line
- * is its first line — the one number that answers "what's new for
- * me?" — tapping through to the rail below it. The count is the
- * server's own matcher count since the stored baseline, never
- * estimated or rounded, and the line stays absent at zero, as before.
+ * led the strip — the one number that answers "what's new for me?" —
+ * tapping through to the rail below it. The count is the server's
+ * own matcher count since the stored baseline, never estimated or
+ * rounded, and the line stays absent at zero, as before. (B15 below
+ * reorders the strip into a single line; the count itself is
+ * unchanged.)
  * P6 originally mounted this layer above the hero; the owner reversed
  * that on 2026-12-04 (standing rule): the hero stays at the top of
  * the home page because it explains what the website does, and this
  * layer now sits directly under it.
+ *
+ * B15 (audit v3 H14, under the same standing rule): the strip is now
+ * ONE personal line — a saved gig landing today or tomorrow first,
+ * then the new-since count, then, on a return visit with neither,
+ * the teaching line. A first-ever visit shows no line at all: there
+ * is nothing truthful to greet a day-one member with yet. The line
+ * is passive — no pop-up, no gate (the C6 settlement stands).
  *
  * Mounted only for signed-in members — the signed-out home never
  * renders it and stays byte-for-byte the generic one. The last-visit
@@ -161,56 +170,75 @@ export function PersonalHome({
           : d.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })
       })()
     : null
-  // The phrase is the server's, from lib/daypart: it is read from the
-  // start clock, so a 2:00pm save says "this afternoon", never "tonight".
-  const savedLine = (pick: SavedPick) => {
-    const time = fmtTime(pick.time)
-    return (
-      <li key={`saved-${pick.id}`}>
-        <Link href={eventPath(pick)} className="font-semibold text-primary hover:underline">
-          Your saved gig is {pick.when}: {pick.title}
-        </Link>
-        <span className="text-muted-foreground"> · {pick.venueName}{time ? ` · ${time}` : ''}</span>
-      </li>
-    )
-  }
-  // The new-since line leads the strip (P6): it is the one line that
-  // answers "what's new for me?", so it reads first — ahead of the
-  // saved-gig lines — and the whole line taps through to the rail it
-  // counts, when that rail is on the page. The words and the count
-  // are the site's own, unchanged: the matcher count since the
-  // stored baseline, absent at zero.
+  // B15 (audit v3 H14): the strip is ONE personal line, the first
+  // available of three, in the audit's forms. The followed-venue news
+  // the strip used to list under the count is folded into the count
+  // itself: one line is the greeting, the rail below carries detail.
+  //
+  // (1) A saved gig landing today or tomorrow. The day word is the
+  // server's phrase from lib/daypart, read from the start clock — a
+  // 2:00pm save says "This afternoon", never "Tonight" — capitalised
+  // to lead the line. The place named is the suburb as presented;
+  // the venue name stands in where no suburb may be shown (an online
+  // listing's suburb is null and its venue name reads "Online").
+  const firstPick = strip.savedPicks[0]
+  const savedLine = firstPick
+    ? (() => {
+        const time = fmtTime(firstPick.time)
+        const place = firstPick.suburb || firstPick.venueName
+        const dayWord = firstPick.when.charAt(0).toUpperCase() + firstPick.when.slice(1)
+        return (
+          <li key={`saved-${firstPick.id}`}>
+            <Link href={eventPath(firstPick)} className="font-semibold text-primary hover:underline">
+              {dayWord}: {firstPick.title}
+            </Link>
+            <span className="text-muted-foreground">{time ? ` · ${time}` : ''}{place ? ` · ${place}` : ''}</span>
+          </li>
+        )
+      })()
+    : null
+  // (2) What's new since the last visit: the server's own matcher
+  // count since the stored baseline, never estimated or rounded, and
+  // absent at zero. The whole line taps through to the rail it
+  // counts, when that rail is on the page (P6). It speaks only when
+  // no saved gig does — the saved gig is the member's own plan; the
+  // count is news.
   const railShown = rail.length >= 3
   const scrollToRail = () => {
     document.getElementById('your-kind-of-night')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
-  const newSinceLine = strip.newCount && strip.newCount > 0
+  const newSinceLine = !savedLine && strip.newCount && strip.newCount > 0
     ? (
       <li key="new-count">
         {railShown ? (
           <button type="button" onClick={scrollToRail} className="text-left hover:underline">
             <span className="font-semibold">{strip.newCount} new {strip.newCount === 1 ? 'match' : 'matches'}</span>
-            <span className="text-muted-foreground"> in your world since {sinceDay}</span>
+            <span className="text-muted-foreground"> since {sinceDay}</span>
           </button>
         ) : (
           <>
             <span className="font-semibold">{strip.newCount} new {strip.newCount === 1 ? 'match' : 'matches'}</span>
-            <span className="text-muted-foreground"> in your world since {sinceDay}</span>
+            <span className="text-muted-foreground"> since {sinceDay}</span>
           </>
         )}
       </li>
     )
     : null
-  const stripLines = [
-    ...(newSinceLine ? [newSinceLine] : []),
-    ...strip.savedPicks.map((pick) => savedLine(pick)),
-    ...strip.venueNews.map((news) => (
-      <li key={`venue-${news.venueName}`}>
-        <span className="font-semibold">{news.count} new {news.count === 1 ? 'date' : 'dates'}</span>
-        <span className="text-muted-foreground"> at {news.venueName}</span>
+  // (3) The teaching line, for a return visit with neither of the
+  // above: strip.since is set exactly when the server counted from a
+  // stored baseline, which is to say a previous visit exists. On a
+  // first-ever visit it is null and no line shows — a day-one member
+  // with no history has nothing truthful to be greeted with.
+  const teachingLine = !savedLine && !newSinceLine && strip.since
+    ? (
+      <li key="teach">
+        <span className="font-semibold">Save anything</span>
+        <span className="text-muted-foreground"> and we’ll watch it for you.</span>
       </li>
-    )),
-  ]
+    )
+    : null
+  const theLine = savedLine ?? newSinceLine ?? teachingLine
+  const stripLines = theLine ? [theLine] : []
 
   return (
     <>

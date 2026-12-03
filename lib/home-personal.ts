@@ -227,6 +227,7 @@ export interface SavedRow {
   date: string
   time: string | null
   venueName: string
+  suburb?: string | null
   status: string
   duplicateOfId: string | null
   /** The event's city — its timezone is the one the daypart is read in. */
@@ -243,6 +244,8 @@ export interface SavedPick {
   title: string
   time: string | null
   venueName: string
+  /** The suburb as presented (null for online listings and redacted community pins). */
+  suburb: string | null
   /** The true relative phrase for the start, from lib/daypart — never the date alone. */
   when: RelativeWhen
 }
@@ -289,6 +292,7 @@ export function savedDayPicks(saved: SavedRow[], now = new Date()): SavedPick[] 
     title: row.title,
     time: row.time,
     venueName: row.venueName,
+    suburb: row.suburb ?? null,
     when,
   }))
 }
