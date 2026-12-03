@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { boardEndedCount, boardScanPlan, boardWhere, gatherBoardRows, gatherShapedRow, newBoardGather, type BoardArgs } from './board-feed'
+import { boardEndedCount, boardMapCounts, boardScanPlan, boardWhere, gatherBoardRows, gatherShapedRow, newBoardGather, type BoardArgs } from './board-feed'
 
 const args: BoardArgs = {
   page: 1, limit: 20, search: '', categories: [], subTags: [], suburb: '',
@@ -241,4 +241,53 @@ test('a board search word also matches the catalogue subTags', () => {
   const tagArm = clause.OR.find((b: any) => Array.isArray(b?.subTags?.hasSome))
   assert.ok(tagArm, 'the word clause carries a subTags arm')
   assert.ok(tagArm.subTags.hasSome.includes('Jazz'), 'the stored Jazz tag is among the searched forms')
+})
+
+test('the map counts partition the board\u2019s stated set: pinned + unpinned = total', () => {
+  // The chip's three numbers come from the one full gathered set (H8):
+  // the stated set is the whole set less the ended rows — the same rule
+  // boardEndedCount applies — and every counted row is either pinned or
+  // without a location, so the three numbers can never contradict the
+  // board or each other.
+  const today = '2026-12-05'
+  const pin = { latitude: -33.89, longitude: 151.19 }
+  const rows = [
+    { date: new Date('2026-12-05T00:00:00Z'), time: '19:00', endTime: '20:00', ...pin },
+    { date: new Date('2026-12-05T00:00:00Z'), time: '20:00', endTime: '21:00', ...pin },
+    { date: new Date('2026-12-05T00:00:00Z'), time: '19:30', endTime: '20:30', latitude: null, longitude: null },
+    { date: new Date('2026-12-05T00:00:00Z'), time: null, endTime: null, latitude: null, longitude: null },
+    // Already over by midday: excluded from all three numbers, pinned or not.
+    { date: new Date('2026-12-05T00:00:00Z'), time: '09:00', endTime: '10:00', ...pin },
+    { date: new Date('2026-12-05T00:00:00Z'), time: '08:00', endTime: '09:00', latitude: null, longitude: null },
+  ]
+  const span = { dateFrom: today, dateTo: today }
+  const counts = boardMapCounts(rows, span, today, 12 * 60)
+  assert.deepEqual(counts, { pinned: 2, total: 4, unpinned: 2 })
+  assert.equal(counts.pinned + counts.unpinned, counts.total)
+  assert.equal(counts.total, rows.length - boardEndedCount(rows, span, today, 12 * 60), 'the total is the stated set boardEndedCount leaves')
+})
+
+test('the map counts judge a spanning board\u2019s rows on their own dates', () => {
+  const today = '2026-12-05'
+  const pin = { latitude: -33.89, longitude: 151.19 }
+  const rows = [
+    { date: new Date('2026-12-05T00:00:00Z'), time: '09:00', endTime: '10:00', ...pin },
+    { date: new Date('2026-12-06T00:00:00Z'), time: '09:00', endTime: '10:00', ...pin },
+    { date: new Date('2026-12-06T00:00:00Z'), time: '09:00', endTime: '10:00', latitude: null, longitude: null },
+  ]
+  const counts = boardMapCounts(rows, { dateFrom: today, dateTo: '2026-12-06' }, today, 12 * 60)
+  assert.deepEqual(counts, { pinned: 1, total: 2, unpinned: 1 }, 'today\u2019s finished listing is out; tomorrow\u2019s morning listing is upcoming, not ended')
+})
+
+test('the map counts hold at the boundaries: empty set, none pinned, all pinned', () => {
+  const today = '2026-12-05'
+  const span = { dateFrom: today, dateTo: today }
+  assert.deepEqual(boardMapCounts([], span, today, 12 * 60), { pinned: 0, total: 0, unpinned: 0 })
+  const unpinned = [{ date: new Date('2026-12-05T00:00:00Z'), time: '19:00', endTime: '20:00', latitude: null, longitude: null }]
+  assert.deepEqual(boardMapCounts(unpinned, span, today, 12 * 60), { pinned: 0, total: 1, unpinned: 1 })
+  const pinned = [{ date: new Date('2026-12-05T00:00:00Z'), time: '19:00', endTime: '20:00', latitude: -33.89, longitude: 151.19 }]
+  assert.deepEqual(boardMapCounts(pinned, span, today, 12 * 60), { pinned: 1, total: 1, unpinned: 0 })
+  // A half-located row is no pin at all — the markers draw on the same pair.
+  const half = [{ date: new Date('2026-12-05T00:00:00Z'), time: '19:00', endTime: '20:00', latitude: -33.89, longitude: null }]
+  assert.deepEqual(boardMapCounts(half, span, today, 12 * 60), { pinned: 0, total: 1, unpinned: 1 })
 })

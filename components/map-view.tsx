@@ -44,6 +44,11 @@ interface MapViewProps {
   chips?: ReactNode
   /** When set, the map draws these records instead of fetching. Same pin, popup and cluster behaviour. */
   eventsOverride?: any[]
+  /** Locked surfaces whose override set is pins-only (Saved passes its
+   *  located subset, Local its located listings) pass the scope's real
+   *  counts, computed from the full set the board is showing — otherwise
+   *  the chip would claim every event in scope has a location. */
+  countsOverride?: { pinned: number; total: number; unpinned: number }
   focusId?: string | null
   onSelect?: (id: string) => void
   countNoun?: string
@@ -150,7 +155,7 @@ function markerIcon(L: any, e: { category?: string | null }, color: string, tier
 const LOC_KEY = 'outza-location-v1' // 'granted' | 'declined' (consent only, coordinates are never stored)
 type LocState = LocateState
 
-export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
+export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
   const router = useRouter()
   const mapRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
@@ -160,6 +165,17 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const goldRef = useRef<any>(null)
   const [events, setEvents] = useState<any[]>([])
   const [featured, setFeatured] = useState<any[]>([])
+  // The count chip's scope numbers from the events feed itself (audit
+  // v2 H8): the feed computes them over the query's full set, so they
+  // describe the board's scope — never the rows this page happens to
+  // hold, and never the map's current frame. Null when the feed did
+  // not gather the whole set (or has not answered yet); the chip then
+  // degrades to a held-pins-only claim instead of borrowing them.
+  const [scopeCounts, setScopeCounts] = useState<{ pinned: number; total: number; unpinned: number } | null>(null)
+  // Whether the held set actually is the whole certified scope: the
+  // chip's scope wording is only earned when the page load gathered
+  // every row the feed counted (see fetchEvents).
+  const [scopeComplete, setScopeComplete] = useState(false)
   const [loading, setLoading] = useState(true)
   const [offline, setOffline] = useState(false)
   const [ready, setReady] = useState(false)
@@ -230,22 +246,73 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       if (filters.isLGBTI) params.set('isLGBTI', 'true')
       if (filters.dateFrom) params.set('dateFrom', filters.dateFrom)
       if (filters.dateTo) params.set('dateTo', filters.dateTo)
-      const [eventsResult, featuredResult] = await Promise.all([
-        readJson<{ events?: { price?: string | null; priceMin?: number | null }[] }>(`/api/events?${params.toString()}`),
-        readJson<{ items?: unknown[] }>(`/api/featured${city ? `?city=${encodeURIComponent(city)}` : ''}`),
-      ])
+      type EventsBody = { events?: { id?: string; price?: string | null; priceMin?: number | null }[]; total?: number; totalPages?: number; mapCounts?: { pinned: number; total: number; unpinned: number } | null }
+      const featuredPromise = readJson<{ items?: unknown[] }>(`/api/featured${city ? `?city=${encodeURIComponent(city)}` : ''}`)
+      const first = await readJson<EventsBody>(`/api/events?${params.toString()}`)
+      const featuredResult = await featuredPromise
       if (seq !== fetchSeq.current) return
-      if ((!eventsResult.ok && eventsResult.reason === 'abort') || (!featuredResult.ok && featuredResult.reason === 'abort')) return
-      if ((!eventsResult.ok && eventsResult.reason === 'network') || (!featuredResult.ok && featuredResult.reason === 'network')) {
+      if ((!first.ok && first.reason === 'abort') || (!featuredResult.ok && featuredResult.reason === 'abort')) return
+      if ((!first.ok && first.reason === 'network') || (!featuredResult.ok && featuredResult.reason === 'network')) {
         setOffline(true)
         return
       }
-      if (!eventsResult.ok) {
-        console.error('Failed to fetch events for map:', eventsResult.status)
+      if (!first.ok) {
+        console.error('Failed to fetch events for map:', first.status)
         return
       }
-      const list = (eventsResult.data.events ?? []).filter((ev) => !filters.isFree || !isPaidListing(ev))
+      // The map holds the board's whole scope, not its first page: the
+      // list loads every page of the board so its stated count matches
+      // its cards, and the chip's pinned count is only true of this map
+      // if the same is done here (H8) — otherwise the pins counted past
+      // page 1 are never held, never drawn, and no pan or zoom can
+      // reveal them. When the feed certifies the scope (mapCounts
+      // present, which is exactly when its totalPages is the real page
+      // count), pages follow page 1 in order to the end of the set,
+      // under a high safety ceiling; the load then proves itself
+      // complete against the body's own total, and only a complete
+      // load earns the scope wording (see scopeCertified below) — a
+      // load that ends short degrades the chip instead of claiming
+      // pins it doesn't hold. When the feed cannot certify the scope
+      // its totalPages only claims the pages known to exist, so page 1
+      // alone is held, as before. State is replaced only once the load
+      // finishes, so a failed later page keeps the previous query's
+      // consistent events/counts pair on screen.
+      const PAGE_CEILING = 40
+      const certified = first.data.mapCounts != null
+      const totalPages = certified ? Math.max(1, Math.min(first.data.totalPages ?? 1, PAGE_CEILING)) : 1
+      const gathered = [...(first.data.events ?? [])]
+      let failed = false
+      for (let pageNum = 2; pageNum <= totalPages; pageNum++) {
+        params.set('page', String(pageNum))
+        const more = await readJson<EventsBody>(`/api/events?${params.toString()}`)
+        if (seq !== fetchSeq.current) return
+        if (!more.ok) {
+          if (more.reason === 'network') setOffline(true)
+          else if (more.reason !== 'abort') console.error('Failed to fetch events for map:', more.status)
+          failed = true
+          break
+        }
+        const rows = more.data.events ?? []
+        gathered.push(...rows)
+        if (rows.length === 0) break
+      }
+      if (failed) return
+      // Pages are separate cached gathers, so a set that shifts
+      // mid-load can hand back an overlapping page: dedupe by id so
+      // the held set never carries a row twice, and judge completeness
+      // on distinct ids — a page count alone proves nothing about
+      // which rows are held, and a duplicate would otherwise mask a
+      // missing row behind an equal length.
+      const deduped = [...new Map(gathered.map((row) => [row.id, row])).values()]
+      const list = deduped.filter((ev) => !filters.isFree || !isPaidListing(ev))
       setEvents(list)
+      setScopeCounts(first.data.mapCounts ?? null)
+      // Complete only when the distinct held rows are exactly the
+      // scope the feed counted: a short load is missing counted pins,
+      // and an over-long or duplicate-padded one means the set shifted
+      // under the load. Either way the chip must not claim the scope
+      // — it degrades to the held-pins wording.
+      setScopeComplete(deduped.length === (first.data.total ?? -1))
       if (featuredResult.ok) setFeatured(featuredResult.data.items ?? [])
       setOffline(false)
     } catch (err) {
@@ -600,10 +667,32 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   }
   const visiblePins = events.filter(inView)
   const count = visiblePins.length
-  // While a search is applied the count chip counts the matches the map
-  // holds, not just the ones in frame — the same total the empty card
-  // cites when the matches sit out of frame, so the two never contradict.
-  const pillCount = searchQuery ? displayPoints.length : count
+  // The chip's three numbers (audit v2 H8): pinned / board total /
+  // without a location, all from the one scope the map was fetched
+  // for — the feed's own full-set counts when it provides them, a
+  // locked surface's countsOverride when it passes one (its override
+  // set is pins-only, so deriving from the held set there would claim
+  // nothing lacks a location). When the feed could not certify the
+  // scope (mapCounts null — a truncated scan), or the page load ended
+  // short of the certified scope's total, the claim degrades with the
+  // data: the chip falls back to the held-pins-only wording rather
+  // than present a held page's numbers as the scope's totals.
+  // Panning and zooming never change any of them: the in-view count
+  // above survives only as an internal input to the empty-state logic
+  // below and is not displayed anywhere.
+  const heldCounts = (() => {
+    let pinned = 0
+    for (const e of events) if (e?.latitude != null && e?.longitude != null) pinned++
+    return { pinned, total: events.length, unpinned: events.length - pinned }
+  })()
+  const chipCounts = countsOverride ?? (locked ? heldCounts : scopeCounts ?? heldCounts)
+  // Certification comes only from a counts source that describes the
+  // whole scope: a locked surface's override, or the feed's counts
+  // paired with a load that gathered every counted row. A locked
+  // mount WITHOUT an override deliberately does not certify — its
+  // override set is pins-only, so the scope wording would repeat the
+  // degenerate claim this fix removed; it degrades instead.
+  const scopeCertified = countsOverride != null || (scopeCounts != null && scopeComplete)
   // The honest search empty state (lib/map-search): which of the three
   // ways "no pins here" is true, and the line that says exactly that —
   // the day scope the search silently ran in included.
@@ -673,7 +762,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
         </button>
       )}
       <p className="vp-map-count absolute left-4 top-4 z-20 inline-flex items-center rounded-full bg-white/90 px-4 py-2 text-sm text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/80 dark:text-white">
-        {loading && events.length === 0 ? <span>Loading map…</span> : <><span className="font-bold text-primary">{pillCount}</span>&nbsp;{countNoun} on map{offline ? ' \u00b7 last loaded' : ''}</>}
+        {loading && events.length === 0 ? <span>Loading map…</span> : scopeCertified ? <><span className="font-bold text-primary">{chipCounts.pinned}</span>&nbsp;of {chipCounts.total} on the map · {chipCounts.unpinned} without a location{offline ? ' \u00b7 last loaded' : ''}</> : <><span className="font-bold text-primary">{heldCounts.pinned}</span>&nbsp;{countNoun} on map{offline ? ' \u00b7 last loaded' : ''}</>}
       </p>
       {ready && (
         <div className="absolute bottom-4 right-4 z-20 flex flex-col gap-2" role="group" aria-label="Map zoom">

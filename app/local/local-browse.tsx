@@ -290,6 +290,10 @@ export function LocalBrowse({
     }
     return out
   }, [items])
+  // The map chip's scope total (H8): the distinct listings in the same
+  // filtered set the pins come from — one per listing id, matching the
+  // pins' unit — so the chip can state how many of them have no pin.
+  const mapScopeTotal = useMemo(() => new Set((items ?? []).map((ev) => ev.id)).size, [items])
 
   // Type picks are a multi-select union, the board's category semantics:
   // picking a second type adds its listings to the first's instead of
@@ -548,7 +552,7 @@ export function LocalBrowse({
               {!items ? (
                 <div className="space-y-2">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div>
               ) : mapPins.length > 0 ? (
-                <MapView filters={QUIET_FILTERS} searchQuery="" city={city} eventsOverride={mapPins} countNoun="listings" />
+                <MapView filters={QUIET_FILTERS} searchQuery="" city={city} eventsOverride={mapPins} countsOverride={{ pinned: mapPins.length, total: mapScopeTotal, unpinned: mapScopeTotal - mapPins.length }} countNoun="listings" />
               ) : (
                 <p className="text-sm text-muted-foreground">No pins for this filter yet. The list still has the goods.</p>
               )}
