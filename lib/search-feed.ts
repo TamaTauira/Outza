@@ -1,10 +1,13 @@
 import { addDays, dayLabel } from '@/lib/board'
 import { statedBoardTotal } from '@/lib/count-truth'
-import type { BoardArgs } from '@/lib/board-feed'
+import { getBoardFeed, type BoardArgs, type BoardFeed } from '@/lib/board-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
 import { applyHints, type SearchHints } from '@/lib/search-hints'
 import { areaGroupForPlace } from '@/lib/categories'
 import { boardCityForPlace, CITY_NAMES } from '@/lib/cities'
+import { dateKeyOf, liveStatus, minutesOf } from '@/lib/listing-window'
+import { toSydneyParts } from '@/lib/event-store-parts'
+import { rankSearchEvents, SEARCH_FETCH_LIMIT } from '@/lib/search-rank'
 
 const DATE_NIGHT = ['Food & Drink', 'Music', 'Arts & Culture', 'Nightlife']
 
@@ -58,13 +61,19 @@ export function searchFeedArgs(q: string, cityName: string, today: string, hints
  * of the whole set less the rows already ended in it (see
  * searchStatedTotal) — and the page lists exactly that stated set,
  * so the line can never contradict the rows listed beneath it.
+ *
+ * The exact line no longer appends "Showing the first N" (audit v3
+ * N8): the list under it is no longer capped at a first page — it
+ * opens with the first slice of the ranked set and its own "Show
+ * more" extends the same list, with the list's own footer stating
+ * how many of the total are on screen. A total in the header plus a
+ * shown-count at the list's foot says the same thing without
+ * implying the rest is unreachable.
  */
 export function searchCountLine(feed: { total: number; totalExact: boolean }, shown: number, place: string, scope = ''): string {
   if (feed.totalExact) {
     const noun = feed.total === 1 ? 'event' : 'events'
-    return shown < feed.total
-      ? `${feed.total} ${noun} in ${place}${scope}. Showing the first ${shown}.`
-      : `${feed.total} ${noun} in ${place}${scope}.`
+    return `${feed.total} ${noun} in ${place}${scope}.`
   }
   return `Showing ${shown} ${shown === 1 ? 'event' : 'events'} in ${place}${scope}.`
 }
@@ -112,4 +121,77 @@ export function relaxedSearchArgs(args: BoardArgs): { args: BoardArgs; note: str
   }
   if (args.search) return { args: { ...args, search: '' }, note: 'Nothing matched those words, so this is the wider list.' }
   return null
+}
+
+export interface SearchResults {
+  /** The board args actually searched, after any relaxation. */
+  args: BoardArgs
+  /** The relaxation note, when the first args came back empty and were widened. */
+  note: string
+  /** The stated set — the feed's rows less the ended ones — in ranked order. */
+  events: BoardFeed['events']
+  /** Where the loose group starts in `events` (lib/search-rank), or null. */
+  looseStart: number | null
+  /** The tag the loose group is labelled with, when there is one. */
+  looseTag: string
+  /** The stated total for the scope: lib/count-truth's truth, via searchStatedTotal. */
+  total: number
+  totalExact: boolean
+  /** The city actually searched (the words can name one over the URL's). */
+  searchedCity: string
+}
+
+/**
+ * One load of a /search result set, shared by the page (which renders
+ * the first slice) and the /api/search route (which serves the slices
+ * "Show more" appends) — one implementation, so a later slice is a
+ * slice of the same ranked list the page opened with, never a
+ * re-ranked or differently-filtered set (audit v3 N8).
+ *
+ * The fetch asks the feed for the whole set at once (SEARCH_FETCH_LIMIT
+ * rows; the feed's bounded search scopes gather exactly well past
+ * that — see lib/search-rank) instead of a first page of 40, because
+ * the ranking is a property of the whole set: a strong match on the
+ * old page three must outrank a loose one on page one. The ended-row
+ * filter is the page's own C2 rule, unchanged — the stated set is the
+ * shaped set less the rows already ended in it, judged exactly as
+ * boardEndedCount judges them — now applied to the whole set rather
+ * than to a 40-row page, so the list and the stated total describe
+ * the same events at every depth the visitor pages to.
+ */
+export async function loadSearchResults(q: string, cityName: string, today: string, hints?: SearchHints | null): Promise<SearchResults> {
+  let args = searchFeedArgs(q, cityName, today, hints)
+  let note = ''
+  let feed = await getBoardFeed({ ...args, page: 1, limit: SEARCH_FETCH_LIMIT })
+  if (feed.events.length === 0) {
+    const relaxed = relaxedSearchArgs(args)
+    // A nonsense query stays empty. Widening by dropping the words hid the miss.
+    if (relaxed && !/wider list/i.test(relaxed.note)) {
+      args = relaxed.args
+      note = relaxed.note
+      feed = await getBoardFeed({ ...args, page: 1, limit: SEARCH_FETCH_LIMIT })
+    }
+  }
+  const nowParts = toSydneyParts(new Date())
+  const nowMinutes = minutesOf(nowParts.time) ?? 0
+  const singleDay = !!args.dateFrom && args.dateFrom === args.dateTo
+  const live = feed.events.filter((event) => {
+    const day = singleDay ? args.dateFrom : dateKeyOf(event.date)
+    if (!day) return true
+    return liveStatus(event, day, nowParts.date, nowMinutes).tone !== 'done'
+  })
+  const { ranked, looseStart, looseTag } = rankSearchEvents(live, {
+    search: args.search,
+    category: args.categories.length === 1 ? args.categories[0] : '',
+  })
+  return {
+    args,
+    note,
+    events: ranked,
+    looseStart,
+    looseTag,
+    total: searchStatedTotal(feed),
+    totalExact: feed.totalExact,
+    searchedCity: args.city,
+  }
 }
