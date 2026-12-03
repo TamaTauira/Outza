@@ -6,11 +6,10 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Bell, CalendarDays, Check, ChevronDown, ChevronUp, Heart, LayoutGrid, LayoutList, MapPin, Plus, X } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
-import { FilterBar, SegmentBar, filterChipClass, filterSegmentClass } from '@/components/filter-bar'
-import { LocalFilterMenuPanel } from '@/components/filter-menu'
+import { FilterBar, filterSegmentClass } from '@/components/filter-bar'
+import { LocalFilterMenuPanel, panelChipClass } from '@/components/filter-menu'
 import { ViewToggle } from '@/components/view-toggle'
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell'
-import { lineupView } from '@/lib/lineup-view'
 import { CategoryChip } from '@/components/filter-chips'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, isGenericPlaceName } from '@/lib/cities'
@@ -175,19 +174,15 @@ export function LocalBrowse({
 }) {
   const router = useRouter()
   const [mode, setModeState] = useState<'board' | 'map' | 'list'>('list')
-  // One view memory for every browse surface: the same session key
-  // Discover's board reads and writes through lineupView, so the
-  // Board/List/Map choice follows the person between browse pages and
-  // Back returns to the view they left, exactly as on Discover.
-  useEffect(() => {
-    try {
-      const remembered = lineupView(sessionStorage.getItem('vp-results-view'))
-      if (remembered !== 'list') setModeState(remembered)
-    } catch {}
-  }, [])
+  // View persistence is scoped per surface (audit v3 N5): Discover
+  // remembers its view under its own key (lib/lineup-view), but Local
+  // ALWAYS lands on List — its listings lead, never a map — so Local
+  // neither reads nor writes any stored view. A Board/Map pick made
+  // here lives only in this visit's state and is never carried into
+  // Discover, and Discover's Map pick can no longer bury Local's
+  // listings under a map on arrival.
   const setMode = (next: 'board' | 'map' | 'list') => {
     setModeState(next)
-    try { sessionStorage.setItem('vp-results-view', next) } catch {}
   }
   const [calOpen, setCalOpen] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
@@ -202,6 +197,11 @@ export function LocalBrowse({
   // the two toggles, and any When activity beyond the resting weekend —
   // a preset, a picked date, Day/Night, or an explicit range.
   const activeFilterCount = [categories.length ? 'types' : '', suburb, isFree, isLGBTI, rangeActive || when !== 'weekend' ? 'when' : ''].filter(Boolean).length
+  // Local's resting state, which the panel footer's Reset returns to
+  // (audit v3 H2): no type picks, no area, both toggles off, no
+  // explicit range, and the resting weekend window. Reset renders
+  // only outside it.
+  const isDefaultLocal = !categories.length && !suburb && !isFree && !isLGBTI && !rangeActive && when === 'weekend'
   const pickedLabels = categories.map((key) => localTileFor(key)?.label ?? key)
   const typesLabel = pickedLabels.length === 1 ? pickedLabels[0] : pickedLabels.length === 2 ? `${pickedLabels[0]} or ${pickedLabels[1]}` : 'the picked types'
   const featured = useMemo(() => {
@@ -413,62 +413,16 @@ export function LocalBrowse({
 
       <section id="local-board" className="mt-section scroll-mt-24" aria-labelledby="local-results">
         <BrowsePanel clip className="vp-local-panel">
-          <BrowseHeader title="Your weekend, laid out." freshLine={freshLine} headingId="local-results" headingTabIndex={-1} headingClassName="outline-none">
-            {/* The toggle is the header's direct child, exactly as on
-                Discover: in the stacked phone header it stretches the
-                full content width, and on wider screens it sits at the
-                right at its natural width. (It used to sit inside a
-                wrapper beside a Reset button, which left the track
-                stranded at content width with dead space at its right;
-                the reset lives in the filter rail's SegmentBar now, as
-                on Discover.) */}
-            <ViewToggle
-              compact
-              value={mode}
-              onChange={setMode}
-              label="Local board view"
-              options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]}
-            />
-          </BrowseHeader>
+          <BrowseHeader title="Your weekend, laid out." freshLine={freshLine} headingId="local-results" headingTabIndex={-1} headingClassName="outline-none" />
           <FilterBar
-            dates={[
-              { key: 'today', label: 'Day', pressed: !rangeActive && when === 'today', onClick: () => { onRange('', ''); setWhen('today') } },
-              { key: 'tonight', label: 'Night', pressed: !rangeActive && when === 'tonight', onClick: () => { onRange('', ''); setWhen('tonight') } },
-              { key: 'weekend', label: 'Weekend', pressed: !rangeActive && when === 'weekend', onClick: () => { onRange('', ''); setWhen('weekend') } },
-            ]}
-            picker={(
-              <Popover modal open={calOpen} onOpenChange={setCalOpen}>
-                <PopoverTrigger asChild>
-                  <button type="button" aria-pressed={pickedDate} className={filterChipClass(pickedDate)}>
-                    <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
-                    disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
-                    onSelect={(d) => {
-                      if (!d) return
-                      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                      onRange('', '')
-                      setWhen(iso)
-                      setCalOpen(false)
-                    }}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
-            )}
             searchId="local-board-search"
             searchValue={query}
             onSearch={setQuery}
             onClear={clearQuery}
             searchPlaceholder="Search events or venues"
             searchLabel="Search local listings"
-          >
-            <SegmentBar label="Filters">
-              <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={filterSegmentClass(false)}>
+            filtersControl={(
+              <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-3 sm:px-3')}>
                 Filters
                 {activeFilterCount > 0 && (
                   <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
@@ -477,10 +431,18 @@ export function LocalBrowse({
                 )}
                 {panelOpen ? <ChevronUp className="h-3.5 w-3.5" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden />}
               </button>
-              <button type="button" onClick={onResetFilters} className={filterSegmentClass(false)}>
-                Reset Filters
-              </button>
-            </SegmentBar>
+            )}
+            viewControl={(
+              <ViewToggle
+                compact
+                iconOnly
+                value={mode}
+                onChange={setMode}
+                label="Local board view"
+                options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]}
+              />
+            )}
+          >
             <CategoryChip active={!categories.length} onClick={() => setCategories([])} label="All" Icon={LayoutGrid} />
             {LOCAL_TILES.map((tile) => {
               const tileCategory = sectionByKey(tile.key)?.boardCategory ?? 'Community'
@@ -513,6 +475,37 @@ export function LocalBrowse({
                 dateFrom={dateFrom}
                 dateTo={dateTo}
                 onRange={onRange}
+                lead={[
+                  { key: 'today', label: 'Day', active: !rangeActive && when === 'today', onClick: () => { onRange('', ''); setWhen('today') } },
+                  { key: 'tonight', label: 'Night', active: !rangeActive && when === 'tonight', onClick: () => { onRange('', ''); setWhen('tonight') } },
+                  { key: 'weekend', label: 'Weekend', active: !rangeActive && when === 'weekend', onClick: () => { onRange('', ''); setWhen('weekend') } },
+                ]}
+                leadExtra={(
+              <Popover modal open={calOpen} onOpenChange={setCalOpen}>
+                <PopoverTrigger asChild>
+                  <button type="button" aria-pressed={pickedDate} className={panelChipClass(pickedDate)}>
+                    <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
+                    disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                    onSelect={(d) => {
+                      if (!d) return
+                      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                      onRange('', '')
+                      setWhen(iso)
+                      setCalOpen(false)
+                    }}
+                    initialFocus
+                  />
+                </PopoverContent>
+              </Popover>
+                )}
+                showReset={!isDefaultLocal}
+                onReset={onResetFilters}
               />
             </div>
           ) : null}
@@ -533,6 +526,37 @@ export function LocalBrowse({
                 dateFrom={dateFrom}
                 dateTo={dateTo}
                 onRange={onRange}
+                lead={[
+                  { key: 'today', label: 'Day', active: !rangeActive && when === 'today', onClick: () => { onRange('', ''); setWhen('today') } },
+                  { key: 'tonight', label: 'Night', active: !rangeActive && when === 'tonight', onClick: () => { onRange('', ''); setWhen('tonight') } },
+                  { key: 'weekend', label: 'Weekend', active: !rangeActive && when === 'weekend', onClick: () => { onRange('', ''); setWhen('weekend') } },
+                ]}
+                leadExtra={(
+              <Popover modal open={calOpen} onOpenChange={setCalOpen}>
+                <PopoverTrigger asChild>
+                  <button type="button" aria-pressed={pickedDate} className={panelChipClass(pickedDate)}>
+                    <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
+                    disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                    onSelect={(d) => {
+                      if (!d) return
+                      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                      onRange('', '')
+                      setWhen(iso)
+                      setCalOpen(false)
+                    }}
+                    initialFocus
+                  />
+                </PopoverContent>
+              </Popover>
+                )}
+                showReset={!isDefaultLocal}
+                onReset={onResetFilters}
               />
             </div>
           ) : null}
@@ -596,7 +620,7 @@ export function LocalBrowse({
                 const hidden = rows.length - shown.length
                 return (
                   <section key={day}>
-                    <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
+                    <GroupBar label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
                     {open && (
                       <div className="vp-board-grid is-local">
                         {shown.map((ev) => <BoardCard key={rowKey(ev)} ev={ev} hot={hotKey === rowKey(ev)} onHot={setHotKey} saved={isSaved(localFeedSaveId(ev))} onSave={() => save(ev)} onOpen={() => openListing(ev.href)} />)}
@@ -622,7 +646,7 @@ export function LocalBrowse({
                 const hidden = rows.length - shown.length
                 return (
                   <div key={day}>
-                    <GroupBar pin="page" label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
+                    <GroupBar label={dayLabel(day, today)} count={rows.length} open={open} onToggle={() => setClosed((current) => ({ ...current, [day]: open }))} />
                     {open && shown.map((ev) => {
                       const key = rowKey(ev)
                       const board = toBoardEvent(ev)
