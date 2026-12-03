@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { ArrowLeft, Loader2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Loader2 } from 'lucide-react'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { ProfileFields } from '@/components/profile-fields'
@@ -18,10 +18,30 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Input } from '@/components/ui/input'
 
-type Me = { id?: string; name?: string | null; email: string; image?: string | null; role?: string; orgName?: string | null; bio?: string | null; website?: string | null; birthYear?: number | null; homePostcode?: string | null; homeCity?: string | null; vibeProfile?: unknown; preferredCategories: string[]; preferredCities: string[]; emailOptIn: boolean; emailFrequency: string; emailActivityPersonalisation?: boolean; reminderOptIn?: boolean }
+type Me = { id?: string; name?: string | null; email: string; image?: string | null; role?: string; orgName?: string | null; bio?: string | null; website?: string | null; birthYear?: number | null; homePostcode?: string | null; homeCity?: string | null; vibeProfile?: unknown; preferredCategories: string[]; preferredCities: string[]; emailOptIn: boolean; emailFrequency: string; emailActivityPersonalisation?: boolean; reminderOptIn?: boolean; createdAt?: string | null }
 type Person = { friendshipId: string; id: string; name: string | null; email: string }
 
 const card = 'min-w-0 w-full max-w-full rounded-card border border-border bg-card p-card-lg shadow-vp-sm'
+
+/**
+ * One collapsed group on a new member's account page (N13). The header is
+ * a real button carrying the group's name and a one-line summary of what
+ * is inside; the group's cards render only while it is expanded.
+ */
+function AccountGroup({ title, lede, open, onToggle, children }: { title: string; lede: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <section className="min-w-0 lg:col-span-2">
+      <button type="button" aria-expanded={open} onClick={onToggle} className={`${card} flex items-center justify-between gap-3 text-left`}>
+        <span className="min-w-0">
+          <span className="block font-semibold leading-snug">{title}</span>
+          <span className="mt-1 block text-sm leading-relaxed text-muted-foreground">{lede}</span>
+        </span>
+        <ChevronDown aria-hidden="true" className={`h-5 w-5 shrink-0 text-muted-foreground transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && <div className="vp-card-grid mt-[var(--vp-card-gap)] min-w-0 items-start lg:grid-cols-2">{children}</div>}
+    </section>
+  )
+}
 
 export function AccountClient() {
   const [me, setMe] = useState<Me | null>(null)
@@ -33,6 +53,10 @@ export function AccountClient() {
   const [friends, setFriends] = useState<{ friends: Person[]; incoming: Person[]; outgoing: Person[] }>({ friends: [], incoming: [], outgoing: [] })
   const [friendEmail, setFriendEmail] = useState('')
   const [saving, setSaving] = useState(false)
+  // N13: which of the three new-member groups is expanded. All start
+  // collapsed; each toggles independently of the others.
+  const [openGroups, setOpenGroups] = useState({ details: false, emails: false, danger: false })
+  const toggleGroup = (key: 'details' | 'emails' | 'danger') => setOpenGroups((g) => ({ ...g, [key]: !g[key] }))
 
   const load = useCallback(async () => {
     try {
@@ -144,16 +168,16 @@ export function AccountClient() {
   const about = aboutYouStatus(year, pc, { saving, yearRequired })
   const shown = visibleAboutErrors(year, pc, { yearRequired, yearTouched })
 
-  return (
-    <main className="vp-wrap vp-page-top min-w-0 overflow-x-clip px-4 pb-6 sm:px-6 sm:pb-8 vp-orb-safe">
-      {promoter && <Link href="/promoter" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /> Promoter dashboard</Link>}
-      <div className="mt-4">
-        <PageHeading>{promoter ? 'Promoter settings' : 'Your account'} {saving && <Loader2 className="inline h-5 w-5 animate-spin text-primary" />}</PageHeading>
-        <p className="text-sm text-muted-foreground mt-1 break-all">{me.email}</p>
-      </div>
-      <div className="vp-card-grid mt-[var(--vp-card-gap)] min-w-0 items-start lg:grid-cols-2">
+  // N13: a member under 30 days old gets the account page grouped into
+  // three collapsed sections (below) instead of the full page at once.
+  // Account age comes from the user record's creation timestamp, served
+  // by /api/me as createdAt. A missing or unparseable timestamp falls
+  // back to the full layout, so a data gap never hides a setting.
+  const createdMs = me.createdAt ? Date.parse(me.createdAt) : NaN
+  const newMember = !promoter && Number.isFinite(createdMs) && Date.now() - createdMs < 30 * 24 * 60 * 60 * 1000
 
-      {!promoter && <section className={`${card} lg:col-span-2`}>
+  const aboutCard = (
+      <section className={`${card} lg:col-span-2`}>
         <AccountCardHeader title="About you" lede={yearRequired ? 'Year of birth keeps things fair for event-goers. We don’t store the day. Postcode is your call.' : 'Optional for promoter accounts.'} />
         <form noValidate onSubmit={(e) => { e.preventDefault(); void saveAbout() }}>
           <ProfileFields idPrefix="acct" birthYear={year} homePostcode={pc} onBirthYear={setYear} onPostcode={setPc} showNote={false} yearRequired={yearRequired} yearError={shown.yearError} postcodeError={shown.postcodeError} onBirthYearBlur={() => setYearTouched(true)} onEnter={() => { void saveAbout() }} yearRef={yearRef} postcodeRef={pcRef} />
@@ -162,11 +186,13 @@ export function AccountClient() {
             <Button type="button" disabled={!about.canSave} className="mt-3">{saving ? 'Saving…' : 'Save details'}</Button>
           </span>
         </form>
-      </section>}
+      </section>
+  )
 
-      {promoter && <div className="lg:col-span-2"><PromoterProfile me={me} onSaved={(patch) => setMe((m) => (m ? { ...m, ...patch } : m))} /></div>}
+  const promoterBlock = (<div className="lg:col-span-2"><PromoterProfile me={me} onSaved={(patch) => setMe((m) => (m ? { ...m, ...patch } : m))} /></div>)
 
-      {!promoter && <section className={`${card} lg:col-span-2`}>
+  const profileCard = (
+      <section className={`${card} lg:col-span-2`}>
         <label htmlFor="acct-city" className="font-semibold block mb-3">Home city</label>
         <select id="acct-city" value={me.homeCity ?? ''} onChange={(e) => save({ homeCity: e.target.value })} className="h-control w-full rounded-control border border-border bg-background px-3 text-base sm:w-auto">
           {CITIES.map((c) => <option key={c.name} value={c.name}>{boardDisplayName(c.name)}</option>)}
@@ -175,11 +201,13 @@ export function AccountClient() {
         <div className="flex flex-wrap gap-2">{CATEGORIES.map((c) => <Chip key={c.name} pressed={(me.preferredCategories ?? []).includes(c.name)} onClick={() => save({ preferredCategories: toggleIn(me.preferredCategories ?? [], c.name) })}>{c.name}</Chip>)}</div>
         <AccountCardHeader className="mt-5" title="Cities to include" />
         <div className="flex flex-wrap gap-2">{CITIES.map((c) => <Chip key={c.name} pressed={(me.preferredCities ?? []).includes(c.name)} onClick={() => save({ preferredCities: toggleIn(me.preferredCities ?? [], c.name) })}>{boardDisplayName(c.name)}</Chip>)}</div>
-      </section>}
+      </section>
+  )
 
-      {!promoter && <FollowsCard />}
+  const followsCard = <FollowsCard />
 
-      {!promoter && <section id="inbox" className={card}>
+  const emailCard = (
+      <section id="inbox" className={card}>
         <AccountCardHeader title="Email" lede="Your digest and reminder switches, in plain language. Joining starts the digest, and saving your first event switches the day-before nudge on — turn either off here, any time. Nothing here is locked on." />
         <label className="flex items-start gap-3 text-sm cursor-pointer">
           <input type="checkbox" checked={me.emailOptIn} onChange={(e) => save({ emailOptIn: e.target.checked })} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />
@@ -194,22 +222,26 @@ export function AccountClient() {
         </label>
         <label className="mt-4 flex items-start gap-3 text-sm cursor-pointer">
           <input type="checkbox" checked={me.emailActivityPersonalisation !== false} onChange={(e) => save({ emailActivityPersonalisation: e.target.checked })} className="mt-1 w-4 h-4 accent-[hsl(var(--primary))]" />
-          <span>Personalise using my email activity. When this is off, newsletter opens and link clicks are not stored and are not used to rank later picks.</span>
+          <span>Use my email opens and clicks to rank my picks. When this is on, we store which of our emails you open and which links in them you tap, and use them to rank later picks. When it is off, opens and link clicks are not stored and are not used to rank later picks.</span>
         </label>
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={() => { void watchPreview() }} className="h-9 rounded-md border border-border px-4 text-sm hover:bg-muted">Send me a preview</button>
           <button type="button" onClick={preview} className="h-9 rounded-md border border-border px-4 text-sm hover:bg-muted">Preview the city digest</button>
         </div>
-      </section>}
+      </section>
+  )
 
-      {!promoter && <section className={card}>
+  const itineraryCard = (
+      <section className={card}>
         <AccountCardHeader title="Itinerary" lede={itinOnAccount
           ? 'Your plan lives on your account, on every device. Sign out and it’s still there when you come back — it isn’t stored on the device you happened to use. It’s separate from Saved: Saved is the keepers, the Itinerary is the plan for the day.'
           : 'The Itinerary is the plan for the day, stop by stop — separate from Saved, which is the keepers. Where your plan is kept is shown at the top of the Itinerary page.'} />
         <Button asChild size="md" variant="outline"><Link href="/itinerary">Open your Itinerary</Link></Button>
-      </section>}
+      </section>
+  )
 
-      {!promoter && <section className={card}>
+  const friendsCard = (
+      <section className={card}>
         <AccountCardHeader title="Friends" />
         <form onSubmit={(e) => { e.preventDefault(); if (friendEmail) { friendAction({ email: friendEmail }, 'POST'); setFriendEmail('') } }} className="flex gap-2">
           <Input type="email" value={friendEmail} onChange={(e) => setFriendEmail(e.target.value)} placeholder="Friend's email" aria-label="Friend's email" className="min-w-0 flex-1" />
@@ -232,12 +264,50 @@ export function AccountClient() {
           </div>
         ))}
         {!friends.friends.length && <p className="mt-3 text-xs text-muted-foreground">Add friends to see which events they&apos;re going to.</p>}
-      </section>}
+      </section>
+  )
 
-      <div className="lg:col-span-2"><SecurityCard email={me.email} /></div>
+  const securityBlock = (<div className="lg:col-span-2"><SecurityCard email={me.email} /></div>)
 
-      {!promoter && <div className="lg:col-span-2"><VibeCard initial={me.vibeProfile} onSaved={(v) => setMe((m) => (m ? { ...m, vibeProfile: v } : m))} /></div>}
+  const vibeBlock = (<div className="lg:col-span-2"><VibeCard initial={me.vibeProfile} onSaved={(v) => setMe((m) => (m ? { ...m, vibeProfile: v } : m))} /></div>)
+
+  return (
+    <main className="vp-wrap vp-page-top min-w-0 overflow-x-clip px-4 pb-6 sm:px-6 sm:pb-8 vp-orb-safe">
+      {promoter && <Link href="/promoter" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /> Promoter dashboard</Link>}
+      <div className="mt-4">
+        <PageHeading>{promoter ? 'Promoter settings' : 'Your account'} {saving && <Loader2 className="inline h-5 w-5 animate-spin text-primary" />}</PageHeading>
+        <p className="text-sm text-muted-foreground mt-1 break-all">{me.email}</p>
       </div>
+      {newMember ? (
+        <div className="vp-card-grid mt-[var(--vp-card-gap)] min-w-0 items-start lg:grid-cols-2">
+          <AccountGroup title="Your details" lede="About you, your interests, who you follow and your friends." open={openGroups.details} onToggle={() => toggleGroup('details')}>
+            {aboutCard}
+            {profileCard}
+            {followsCard}
+            {itineraryCard}
+            {friendsCard}
+            {vibeBlock}
+          </AccountGroup>
+          <AccountGroup title="Emails & reminders" lede="Your digest, the day-before nudge and how your email opens and clicks are used." open={openGroups.emails} onToggle={() => toggleGroup('emails')}>
+            {emailCard}
+          </AccountGroup>
+          <AccountGroup title="Danger zone" lede="Change your password, or close your account for good." open={openGroups.danger} onToggle={() => toggleGroup('danger')}>
+            {securityBlock}
+          </AccountGroup>
+        </div>
+      ) : (
+        <div className="vp-card-grid mt-[var(--vp-card-gap)] min-w-0 items-start lg:grid-cols-2">
+          {!promoter && aboutCard}
+          {promoter && promoterBlock}
+          {!promoter && profileCard}
+          {!promoter && followsCard}
+          {!promoter && emailCard}
+          {!promoter && itineraryCard}
+          {!promoter && friendsCard}
+          {securityBlock}
+          {!promoter && vibeBlock}
+        </div>
+      )}
     </main>
   )
 }
