@@ -36,6 +36,12 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
     const c = params.get('city')
     return c && CITIES.some((x) => x.name === c) ? c : null
   })()
+  // The sign-in pivot keeps the return path, forwarded the same way the
+  // session-failure path in onSubmit sends it to /login.
+  const signInHref = (() => {
+    const next = safeNextPath(params.get('next'), '')
+    return next ? `/login?next=${encodeURIComponent(next)}` : '/login'
+  })()
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -78,7 +84,7 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
       {role === 'PROMOTER' && <PromoterTermsCheck id="signup-promoter-terms" checked={agreePromoterTerms} onChange={setAgreePromoterTerms} />}
       {role === 'PROMOTER' ? (
         agreePromoterTerms
-          ? <GoogleButton redirectTo="/promoter" intent="PROMOTER" label="Sign up with Google" />
+          ? <GoogleButton redirectTo={safeNextPath(params.get('next'), '/promoter')} intent="PROMOTER" label="Sign up with Google" />
           : <p className="text-xs text-muted-foreground">Tick the Promoter Terms above before signing up with Google.</p>
       ) : <GoogleButton redirectTo="/account" label="Sign up with Google" digestOptIn={digestOptIn} />}
       <div className="space-y-1.5">
@@ -124,7 +130,7 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
         By creating an account you agree to our <Link href="/terms" className="underline hover:text-foreground">terms</Link>, <Link href="/disclaimer" className="underline hover:text-foreground">disclaimer</Link> and <Link href="/privacy" className="underline hover:text-foreground">privacy policy</Link>.
       </p>
       <p className="text-sm text-muted-foreground text-center">
-        Already have an account? <Link href="/login" className="text-primary font-medium hover:underline">Sign in</Link>
+        Already have an account? <Link href={signInHref} className="text-primary font-medium hover:underline">Sign in</Link>
       </p>
       <p className="text-sm text-muted-foreground text-center">
         {role === 'PROMOTER' ? (
