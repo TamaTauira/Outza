@@ -6,6 +6,7 @@ import { LOCAL_AD, PRO_PLAN, formatAud } from '@/lib/tiers'
 import { PAYMENTS_LINE } from '@/lib/payments-mode'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
 import { CITIES } from '@/lib/cities'
+import { visibleTopSaved } from '@/lib/promoter-rules'
 import { DashboardPreview, SampleWeeklyRecap } from './dashboard-preview'
 import { HeroStage } from './hero-stage'
 import { PlanInterest } from './plan-interest'
@@ -50,6 +51,7 @@ const PLANS = [
 ]
 
 export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false, supply }: { primaryHref: string; primaryLabel: string; showSignIn: boolean; cardsLive?: boolean; supply?: { events: number; cities: number; sources: number; updated: string | null; audience?: { browsers: number; saves: number; topSaved: { title: string; venue: string; saves: number } | null } | null } | null }) {
+  const topSaved = visibleTopSaved(supply?.audience?.topSaved)
   return (
     <section className="overflow-x-clip bg-[var(--vp-banner)] text-white">
       <div className={`${sectionPad} grid items-center gap-10 pb-8 sm:pb-12 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:pb-14`}>
@@ -93,10 +95,11 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
             </p>
           )}
           {/* The browsing/saves proof line stays deleted until weekly saves
-              pass 1,000 (audit v3 H8); then saves only, never browsers. */}
+              pass 1,000 (audit v3 H8); the browsers figure never returns. */}
           {supply?.audience && supply.audience.saves > 1000 && (
             <p className="mt-2 text-sm text-white/75">
               {supply.audience.saves.toLocaleString('en-AU')} events saved this week
+              {topSaved ? <> · Most saved: {topSaved.title} at {topSaved.venue} ({topSaved.saves.toLocaleString('en-AU')} saves)</> : null}
             </p>
           )}
         </div>
