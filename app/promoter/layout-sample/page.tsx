@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 }
 
-/** Visual fixture for the package and boost cards. Nothing on this page can be bought. */
+/** Visual sample for the package and boost cards. Nothing on this page can be bought. */
 export default function LayoutSamplePage() {
   return (
     <main className="vp-wrap vp-page-top vp-stack bg-background px-4 pb-8 text-foreground sm:px-6">
