@@ -369,16 +369,16 @@
   letter-spacing: -0.04em;
 }
 
+/* H9: promoter labels use the consumer nav's label sizing — the shared
+   .vp-tab-label rule above (11px, letter-spacing 0, weight inherited from
+   the tab) — so this rule now only carries the promoter bar's layout:
+   block, full cell width, centred, clipped rather than ellipsised. */
 .vp-promoter-tabbar .vp-tab-label {
   display: block;
   width: 100%;
   overflow: hidden;
   text-overflow: clip;
   text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: -0.05em;
-  line-height: 1.15;
 }
 
 .vp-menu-initial {

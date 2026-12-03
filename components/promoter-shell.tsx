@@ -113,9 +113,9 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
   return (
     <div className="min-h-screen bg-background print:bg-white">
       <style>{'body.vp-promoter-app .vp-site-footer{display:none}'}</style>
-      <div className="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-border bg-card px-4 print:hidden lg:hidden">
+      <div className="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-border bg-card px-4 print:hidden sm:h-16 lg:hidden">
         <Link href="/promoter?tab=overview" onClick={(event) => onPromoterClick(event, '/promoter?tab=overview')} aria-label="VibePeep promoter dashboard" className="inline-flex min-w-0 items-center">
-          <Logo size="sm" decorative />
+          <Logo size="md" decorative />
         </Link>
         <button type="button" onClick={signOutPromoter} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 px-2 text-sm font-semibold text-foreground">
           <LogOut className="h-4 w-4" aria-hidden />
@@ -126,7 +126,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
         <aside className="sticky top-0 hidden h-screen w-[240px] flex-col border-r border-border bg-card text-foreground print:hidden lg:flex">
           <div className="vp-page-top px-4 pb-2">
             <Link href="/promoter?tab=overview" onClick={(event) => onPromoterClick(event, '/promoter?tab=overview')} aria-label="VibePeep promoter dashboard" className="block w-full">
-              <Logo size="sm" decorative />
+              <Logo size="md" decorative />
             </Link>
             <p className="mt-2 text-xs text-muted-foreground">Promoter</p>
           </div>
@@ -166,7 +166,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
             </div>
           </nav>
         </aside>
-        <div className="min-h-screen min-w-0 bg-background pb-24 print:min-h-0 print:bg-white print:pb-0 lg:pb-0">
+        <div className="min-h-screen min-w-0 bg-background pb-28 print:min-h-0 print:bg-white print:pb-0 lg:pb-0">
           {/* No confirm-email banner on promoter surfaces (FB2 / H6): publishing is gated server-side (unverifiedGate in the promoter event routes returns the verify message at publish time), so the strip is a prompt, not the gate. */}
           {backHref && (
             <div className="px-4 pt-4 print:hidden sm:px-6">
@@ -186,7 +186,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
               href={item.href}
               aria-current={active(item.tab) ? 'page' : undefined}
               onClick={(event) => onPromoterClick(event, item.href)}
-              className={cn('flex min-h-11 w-full min-w-0 flex-col items-center justify-center gap-1 py-1.5', active(item.tab) ? 'font-semibold text-foreground' : 'text-muted-foreground')}
+              className={cn('flex min-h-16 w-full min-w-0 flex-col items-center justify-center gap-1 py-1.5', active(item.tab) ? 'font-semibold text-foreground' : 'text-muted-foreground')}
             >
               <item.icon className="h-5 w-5" aria-hidden />
               <span className="vp-tab-label">{item.label}</span>
@@ -194,7 +194,7 @@ export function PromoterAppShell({ children, backHref, backLabel = 'My events' }
           ))}
           <button
             type="button"
-            className="flex min-h-11 w-full min-w-0 flex-col items-center justify-center gap-1 py-1.5 text-muted-foreground"
+            className="flex min-h-16 w-full min-w-0 flex-col items-center justify-center gap-1 py-1.5 text-muted-foreground"
             aria-expanded={more}
             aria-haspopup="dialog"
             onClick={() => setMore(true)}
