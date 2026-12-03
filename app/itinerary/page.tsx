@@ -337,10 +337,10 @@ export default function ItineraryPage() {
   return (
     <div className="min-h-screen bg-background">
       <Navbar savedCount={saved.length} />
-      <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
+      <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
         <PageHero variant="itinerary" />
 
-        <PlanningExplainer />
+        {arranged.length === 0 && <PlanningExplainer />}
 
         {shared.length > 0 && (
           <section className="mt-hero rounded-card border border-border bg-card p-card" aria-label="Shared Itinerary">

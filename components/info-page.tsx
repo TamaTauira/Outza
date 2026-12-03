@@ -24,7 +24,7 @@ export function InfoPage({
 }) {
   return (
     <PageShell>
-      <main>
+      <main className="vp-orb-safe">
       <Page className="pb-10 lg:grid lg:grid-cols-[minmax(0,42rem)_minmax(16rem,1fr)] lg:items-start lg:gap-10 xl:gap-16">
         <div className="min-w-0">
           <PageHeader title={title} lede={lede} />

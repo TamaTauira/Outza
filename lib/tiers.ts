@@ -61,9 +61,9 @@ export const PRO_PLAN = {
 /** Monthly organiser plans live in ORGANISER_PLANS (lib/sponsorship) — the same
  *  list Pro & billing renders. There is no second plan list. */
 
-/** Local business recommendation shown beneath a single event, until that event ends. Flat price. */
+/** Local recommendation shown beneath a single event, until that event ends. Flat price. */
 export const LOCAL_AD = {
-  name: 'Local business recommendation',
+  name: 'Local recommendation',
   priceCents: 5900,
   desc: 'Restaurants, bars, parking and experience operators: appear as a “Recommended” pick beneath a specific event, until it ends.',
 }

@@ -3,17 +3,14 @@ import { auth } from '@/auth'
 import './promoters.css'
 import { PromoterSalesHeader } from '@/components/promoter-sales-header'
 import { FaqSection } from './faq-section'
-import { BusinessPlans, DashboardSection, FinalCta, Hero, HowItWorks, ProBand } from './marketing'
-import { PromotionStudio } from './promotion-studio'
+import { DashboardSection, FinalCta, Hero, HowItWorks, PricingSummary, ProBand } from './marketing'
 import { supplySnapshot } from './supply'
-import { TIERS, formatAud } from '@/lib/tiers'
 import { cardPaymentsLive } from '@/lib/payments-mode'
 import { pageMeta } from '@/lib/page-meta'
 
-const boost = TIERS.find((tier) => tier.key === 'SILVER')!
-
 export const dynamic = 'force-dynamic'
-const promoterDescription = `Put your event in front of people planning their weekend. List for free. Boost is ${formatAud(boost.prices[boost.headlineDays])} for ${boost.headlineDays} days.`
+const promoterDescription =
+  'Put your event in front of people planning their weekend. List for free. Boost, Spotlight and Headliner, priced on one page.'
 
 export const metadata: Metadata = pageMeta({
   title: 'For promoters',
@@ -38,9 +35,8 @@ export default async function PromotersPage() {
       <PromoterSalesHeader accountHref={primaryHref} />
       <main className="vp-promoters vp-page-top">
         <Hero primaryHref={primaryHref} primaryLabel={primaryLabel} showSignIn={!signedIn} cardsLive={cardsLive} supply={supply} />
-        <PromotionStudio isPromoter={isPromoter} cardsLive={cardsLive} />
         <HowItWorks cardsLive={cardsLive} />
-        <BusinessPlans primaryHref={primaryHref} isPromoter={isPromoter} signedIn={signedIn} cardsLive={cardsLive} />
+        <PricingSummary cardsLive={cardsLive} />
         <ProBand href={primaryHref} label={proLabel} />
         <DashboardSection />
         <FaqSection cardsLive={cardsLive} />
