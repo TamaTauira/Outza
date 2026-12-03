@@ -10,7 +10,8 @@ import { auToIso } from '@/lib/au-date'
 import { applyListingField, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
 import { PROMOTER_NAV_EVENT, promoterTabHref } from '@/lib/promoter-nav'
 import { PRO_PLAN, TIER_KEYS, formatAud, isDuration, productName, tierDef, type Duration } from '@/lib/tiers'
-import { PAYMENTS_COPY } from '@/lib/payments-mode'
+import { PAYMENTS_COPY, PAYMENTS_LINE } from '@/lib/payments-mode'
+import { overviewStatsAllZero } from '@/lib/promoter-rules'
 import { finishTimeError } from '@/lib/promoter-listing'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
@@ -210,7 +211,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
         {account.displayName ? <p className="mt-1 text-sm text-muted-foreground">{account.displayName}</p> : null}
         {tab === 'overview' ? <p className="mt-1 text-sm text-muted-foreground">Your events, your campaigns, your results.</p> : null}
       </div>
-      {!stripeEnabled && <div className="mt-5 rounded-lg border border-primary/60 px-4 py-3 text-sm text-primary">{PAYMENTS_COPY.testBanner}</div>}
+      {!stripeEnabled && tab === 'billing' && <p className="mt-5 text-sm text-muted-foreground">{PAYMENTS_LINE}</p>}
 
       <div className="mt-6">
       <div>
@@ -453,8 +454,16 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
     { Icon: Megaphone, title: 'Choose a package', body: 'Boost, Spotlight or Headliner for 7, 14 or 30 days, plus optional add-ons.', action: () => onPromote(), cta: 'Build a campaign' },
     { Icon: BarChart3, title: 'Track the results', body: 'Opens, saves, reactions, Spotlight and the drop-off in between.', action: goInsights, cta: 'Open results' },
   ]
+  const allZero = overviewStatsAllZero(stats)
   return (
     <div className="vp-stack">
+      {!events.length && (
+        <section className={card}>
+          <p className="font-medium">Nothing on your board yet</p>
+          <p className="mt-1 text-sm text-muted-foreground">Create an event you can edit, claim one you organise, or add a local business ad. Views and ticket taps show up here once people open your listings.</p>
+        </section>
+      )}
+      {!allZero && (
       <div className="vp-card-grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
         <Kpi Icon={Rocket} label="Live campaigns" value={String(stats.live)} window="Right now" definition="Campaigns still active, whose end time has not passed." />
         <Kpi Icon={Eye} label="Listing views" value={stats.views.toLocaleString('en-AU')} window="All time" definition="Event page visits stored on your events." />
@@ -462,6 +471,7 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
         <Kpi Icon={Users} label="Saves and going" value={stats.fans.toLocaleString('en-AU')} window="All time" definition="Saves plus people marked going, from the counts on your events." />
         <Kpi Icon={Wallet} label="Total invested" value={formatAud(stats.spend)} window="All time" definition="Active and expired campaigns, plus active and cancelled passes and local ads. AUD." />
       </div>
+      )}
 
       <section className={card}>
         <h2 className="font-semibold mb-4">How it works</h2>
@@ -478,12 +488,6 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
       </section>
       <div className="vp-card-grid items-start lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="vp-stack">
-          {!events.length && (
-            <section className={card}>
-              <p className="font-medium">Nothing on your board yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">Create an event you can edit, claim one you organise, or add a local business ad. Views and ticket taps show up here once people open your listings.</p>
-            </section>
-          )}
           {events.length > 0 && (
             <div className="vp-card-grid items-stretch sm:grid-cols-2">
               <ListingHealth events={events} onPromote={onPromote} goEvents={goEvents} />

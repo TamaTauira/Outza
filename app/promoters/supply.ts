@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma'
 import { CITIES } from '@/lib/cities'
 import { sydneyToday } from '@/lib/event-store'
 import { lastRefreshAt } from '@/lib/seo-server'
+import { visibleTopSaved } from '@/lib/promoter-rules'
 
 export type SupplySnapshot = {
   events: number
@@ -82,7 +83,7 @@ async function audienceSnapshot(from: Date): Promise<SupplySnapshot['audience']>
         break
       }
     }
-    return { browsers: visitorRows.length, saves, topSaved }
+    return { browsers: visitorRows.length, saves, topSaved: visibleTopSaved(topSaved) }
   } catch (err) {
     console.error('promoter audience snapshot failed', err instanceof Error ? err.message : err)
     return null
