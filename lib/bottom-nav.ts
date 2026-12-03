@@ -114,3 +114,54 @@ export function roamBottomChrome(opts: {
   const air = opts.navOffset > 0 ? 16 : 0
   return base + opts.navOffset + air
 }
+
+/**
+ * C1 (Ruthless Audit v3, owner-approved 2026-12-04): the bottom nav's
+ * label geometry, as pure numbers so the fit is testable without a DOM.
+ * The CSS in components/bottom-nav.css implements exactly these values:
+ * the Ask orb is 52px across, centred in a fixed 54px Ask column
+ * (x-centre ±27px, so the orb's bounding box never leaves its column),
+ * and Itinerary holds a fixed 64px column while the other five tabs
+ * share what remains. At 390px and 375px that leaves the orb and the
+ * Itinerary label with zero horizontal overlap.
+ */
+export const ASK_ORB_PX = 52
+export const ASK_COLUMN_PX = 54
+export const ITINERARY_COLUMN_PX = 64
+export const NAV_TAB_COUNT = 7
+
+export type NavBox = { left: number; right: number; top: number; bottom: number }
+
+/** Widths of the seven nav columns at a given viewport width, left to right. */
+export function navColumnWidths(viewportWidth: number): number[] {
+  const other = (viewportWidth - ASK_COLUMN_PX - ITINERARY_COLUMN_PX) / (NAV_TAB_COUNT - 2)
+  return [other, other, other, ASK_COLUMN_PX, ITINERARY_COLUMN_PX, other, other]
+}
+
+/** Horizontal overlap in px between two boxes; 0 when they merely touch or clear. */
+export function horizontalOverlapPx(a: { left: number; right: number }, b: { left: number; right: number }): number {
+  return Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+}
+
+/** Overlap in px between two boxes on both axes; 0 when either axis clears. */
+export function boxOverlapPx(a: NavBox, b: NavBox): number {
+  const vertical = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+  if (vertical <= 0) return 0
+  return horizontalOverlapPx(a, b)
+}
+
+/**
+ * The Ask orb's box versus the Itinerary label's box (the label taken at
+ * its full column width — the widest it can ever paint), laid out from
+ * the column widths above. The orb is vertically raised, but the boxes
+ * are compared on the horizontal axis the audit measured: the returned
+ * overlap must be 0 at the asserted phone widths.
+ */
+export function askOrbItineraryOverlapPx(viewportWidth: number): number {
+  const widths = navColumnWidths(viewportWidth)
+  const askLeft = widths[0] + widths[1] + widths[2]
+  const orbLeft = askLeft + (ASK_COLUMN_PX - ASK_ORB_PX) / 2
+  const orb = { left: orbLeft, right: orbLeft + ASK_ORB_PX }
+  const itinerary = { left: askLeft + ASK_COLUMN_PX, right: askLeft + ASK_COLUMN_PX + ITINERARY_COLUMN_PX }
+  return horizontalOverlapPx(orb, itinerary)
+}
