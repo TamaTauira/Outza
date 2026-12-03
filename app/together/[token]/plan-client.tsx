@@ -165,7 +165,7 @@ export function PlanClient({ token }: { token: string }) {
 
   if (missing) {
     return (
-      <main className="vp-wrap vp-page-top px-4 pb-12 text-center sm:px-6">
+      <main className="vp-wrap vp-page-top px-4 pb-12 text-center sm:px-6 vp-orb-safe">
         <h1 className="font-display text-h1">That plan has wandered off</h1>
         <Link href="/together" className="mt-4 inline-block text-primary underline">Start another</Link>
       </main>

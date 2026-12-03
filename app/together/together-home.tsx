@@ -45,7 +45,7 @@ export function TogetherHome() {
   }
 
   return (
-    <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6">
+    <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
       <PageHero variant="together" />
 
       <div className="mt-6 grid min-w-0 items-start gap-6 lg:grid-cols-2">

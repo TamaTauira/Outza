@@ -572,7 +572,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     <div className="min-h-screen bg-background text-foreground overflow-x-clip">
       <Navbar savedCount={saved.length} />
 
-      <main>
+      <main className="vp-orb-safe">
         {view === 'board' ? (
           <div className="vp-wrap vp-page-top px-4 sm:px-6">
           <HeroCard
