@@ -23,6 +23,12 @@ test('a dismissal hides the consumer banner even with saves', () => {
   assert.equal(consumerVerifyBannerVisible({ verified: false, dismissed: true, savedCount: 0 }), false)
 })
 
+test('the consumer banner never renders over the Ask overlay', () => {
+  assert.equal(consumerVerifyBannerVisible({ verified: false, dismissed: false, savedCount: 3, askOpen: true }), false)
+  assert.equal(consumerVerifyBannerVisible({ verified: false, dismissed: false, savedCount: 3, askOpen: false }), true)
+  assert.equal(consumerVerifyBannerVisible({ verified: false, dismissed: false, savedCount: 3 }), true)
+})
+
 test('the consumer banner waits for a first save (R-54) when not dismissed', () => {
   assert.equal(consumerVerifyBannerVisible({ verified: false, dismissed: false, savedCount: 0 }), false)
   assert.equal(consumerVerifyBannerVisible({ verified: false, dismissed: false, savedCount: 1 }), true)

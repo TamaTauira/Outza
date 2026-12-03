@@ -20,14 +20,18 @@ export const VERIFY_BANNER_EVENT_ID = 'account'
  * (the session's verified flag), a dismissal — device-local or the
  * server-side account marker — hides it for good, and it stays a
  * not-minute-one nag: it waits until the person has saved something
- * (R-54). The promoter (embed) variant does not use this decision.
+ * (R-54). It also never renders over the Ask overlay: while Ask is open
+ * the banner stays out of the way and returns when Ask closes. The
+ * promoter (embed) variant does not use this decision.
  */
 export function consumerVerifyBannerVisible(input: {
   verified: boolean
   dismissed: boolean
   savedCount: number
+  askOpen?: boolean
 }): boolean {
   if (input.verified) return false
   if (input.dismissed) return false
+  if (input.askOpen) return false
   return input.savedCount > 0
 }

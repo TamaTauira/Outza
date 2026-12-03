@@ -19,6 +19,7 @@ const dismissKey = (userId: string) => `vp-verify-banner-dismissed:${userId}`
  * saved something (R-54), and one tap dismisses it for good — the dismissal is
  * kept on this device and on the account (app/api/me/verify-banner), so it is
  * honoured on every device and browser the person signs in on.
+ * The consumer banner also stays out of the Ask overlay while Ask is open.
  * The promoter (embed) variant stays immediate — verification gates publishing.
  */
 export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
@@ -28,7 +29,21 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [dismissed, setDismissed] = useState(false)
+  const [askOpen, setAskOpen] = useState(false)
   const userId = status === 'authenticated' ? data?.user?.id ?? null : null
+
+  useEffect(() => {
+    // Ask is an overlay owned by the nav, which publishes its open state
+    // as the vp-ask-open class on <html> — the same signal the bottom
+    // nav itself reads. The banner tracks it so it never renders over
+    // the Ask overlay, and comes back when Ask closes.
+    const root = document.documentElement
+    const sync = () => setAskOpen(root.classList.contains('vp-ask-open'))
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     if (!userId) { setDismissed(false); return }
@@ -54,7 +69,7 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const onPromoter = promoterSurface(pathname)
   if (onPromoter !== embed) return null
   if (status !== 'authenticated' || !data?.user?.id || data.user.verified) return null
-  if (!embed && !consumerVerifyBannerVisible({ verified: !!data.user.verified, dismissed, savedCount: saved.length })) return null
+  if (!embed && !consumerVerifyBannerVisible({ verified: !!data.user.verified, dismissed, savedCount: saved.length, askOpen })) return null
 
   async function resend() {
     setBusy(true)
