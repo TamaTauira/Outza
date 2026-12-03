@@ -1,60 +1,70 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import { PAYMENTS_COPY, PAYMENTS_LINE, campaignConfirmLabel } from './payments-mode'
 import { endCampaignConfirmParts, endCampaignMessage } from './promotion-end'
 
 // Ruthless Audit v3, finding C5: the production promoter dashboard labelled
-// its paid tier "Go Pro (test mode, no charge)" and every activation string
-// carried the same test framing. The words below must never render on a
-// promoter surface again. This lint scans the promoter surfaces' source
-// (dashboard + marketing pages + the shared copy modules they render from)
-// so the class cannot regress. Server internals that legitimately filter
-// test/QA accounts out of public data (lib/public-promoter.ts,
-// lib/promoter-report.ts) are not rendered copy and are out of scope.
+// its paid tier "Go Pro (test mode, no charge)" and test-state framing kept
+// surfacing on promoter surfaces (activation strings, an invoice banner, a
+// billing badge, a refund error). The wordings below must never render on a
+// promoter surface again. This lint scans promoter surface SOURCE so the
+// class cannot regress: the whole app/promoter and app/promoters trees
+// (dashboard, invoice, help, settings, marketing), the promoter components,
+// and the shared copy modules those surfaces render from — including the
+// purchase-notification email module (lib/promotion-email.ts), whose
+// headings are product copy even though the recipient is the site owner.
+// Server internals that legitimately filter test/QA accounts out of public
+// data (lib/public-promoter.ts, lib/promoter-report.ts) are not rendered
+// copy and are out of scope.
 
+const here = fileURLToPath(new URL('.', import.meta.url))
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
-const SURFACES = [
-  './payments-mode.ts',
-  './promotion-end.ts',
-  '../app/promoter/promoter-client.tsx',
-  '../app/promoter/boost-studio.tsx',
-  '../app/promoter/campaign-builder.tsx',
-  '../app/promoter/local-ads-tab.tsx',
-  '../app/promoter/organiser-plans.tsx',
-  '../app/promoter/become-promoter.tsx',
-  '../app/promoter/placement-preview.tsx',
-  '../app/promoter/audience-card.tsx',
-  '../app/promoter/insights-panel.tsx',
-  '../app/promoter/intel-tab.tsx',
-  '../app/promoter/edit-event-panel.tsx',
-  '../app/promoter/page.tsx',
-  '../app/promoters/page.tsx',
-  '../app/promoters/marketing.tsx',
-  '../app/promoters/plan-interest.tsx',
-  '../app/promoters/promotion-studio.tsx',
-  '../app/promoters/dashboard-preview.tsx',
-  '../app/promoters/hero-stage.tsx',
-  '../app/promoters/faq-section.tsx',
-  '../app/promoters/supply.ts',
-  '../components/promoter-shell.tsx',
-  '../components/promoter-terms-check.tsx',
+function walk(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    if (statSync(full).isDirectory()) walk(full, out)
+    else if (/\.(ts|tsx)$/.test(name) && !/\.test\.(ts|tsx)$/.test(name)) out.push(full)
+  }
+  return out
+}
+
+const SURFACE_FILES: Array<[string, string]> = [
+  ...walk(join(here, '../app/promoter')).map((f): [string, string] => [f, readFileSync(f, 'utf8')]),
+  ...walk(join(here, '../app/promoters')).map((f): [string, string] => [f, readFileSync(f, 'utf8')]),
+  ['../components/promoter-shell.tsx', read('../components/promoter-shell.tsx')],
+  ['../components/promoter-terms-check.tsx', read('../components/promoter-terms-check.tsx')],
+  ['../components/promoter-sales-header.tsx', read('../components/promoter-sales-header.tsx')],
+  ['./payments-mode.ts', read('./payments-mode.ts')],
+  ['./promotion-end.ts', read('./promotion-end.ts')],
+  ['./promotion-email.ts', read('./promotion-email.ts')],
+  ['./tiers.ts', read('./tiers.ts')],
+  ['./sponsorship.ts', read('./sponsorship.ts')],
+  ['./digital-service.ts', read('./digital-service.ts')],
 ]
 
+// Patterns target rendered wording, not code: internal identifiers and
+// values (paymentMode === 'test', the testBanner key, an sk_test_ key
+// prefix, RegExp .test() calls) are implementation, not copy, and are not
+// matched by any pattern below.
 const BANNED: Array<[string, RegExp]> = [
-  ['test mode', /test mode/i],
+  ['test mode (any separator)', /test[\s-]?mode/i],
+  ['a bare "test" JSX label', />\s*test\s*</i],
+  ['a "test ·" pill prefix', /\btest\s*·/i],
   ['QA', /\bQA\b/],
   ['fixture', /fixture/i],
   ['lorem', /lorem/i],
 ]
 
 test('no banned test-state wording anywhere in promoter surface source', () => {
-  for (const rel of SURFACES) {
-    const src = read(rel)
+  assert.ok(SURFACE_FILES.length >= 30, `surface scan should cover the promoter trees (saw ${SURFACE_FILES.length} files)`)
+  for (const [rel, src] of SURFACE_FILES) {
     for (const [label, pattern] of BANNED) {
-      assert.ok(!pattern.test(src), `${rel} must not contain "${label}"`)
+      assert.ok(!pattern.test(src), `${rel} must not contain ${label}`)
     }
   }
 })
@@ -78,7 +88,7 @@ test('closed-checkout copy strings carry no banned wording', () => {
   ]
   for (const s of strings) {
     for (const [label, pattern] of BANNED) {
-      assert.ok(!pattern.test(s), `rendered string must not contain "${label}": ${s}`)
+      assert.ok(!pattern.test(s), `rendered string must not contain ${label}: ${s}`)
     }
   }
 })
@@ -90,7 +100,7 @@ test('the Pro card CTA for closed checkout is the approved label', () => {
     'promoter-client.tsx must carry the exact closed-checkout CTA',
   )
   assert.ok(
-    !client.includes('test mode'),
+    !/test[\s-]?mode/i.test(client),
     'promoter-client.tsx must not carry test-mode copy in any branch',
   )
 })

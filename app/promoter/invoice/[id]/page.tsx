@@ -100,10 +100,10 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
             <p className="text-2xl font-bold">Tax invoice</p>
             <p className="text-sm text-neutral-600 mt-1">No. {number}</p>
             <p className="text-sm text-neutral-600">Issued {issued ? fmt(issued) : ''}</p>
-            <p className="mt-2 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold bg-neutral-100">{test ? `Test · ${status}` : status}</p>
+            <p className="mt-2 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold bg-neutral-100">{test ? (status === 'Cancelled' ? 'Cancelled · no charge' : 'No charge') : status}</p>
           </div>
         </header>
-        {test && <p className="mt-6 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">Test-mode purchase: no card was charged. This document is for your records only.</p>}
+        {test && <p className="mt-6 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">No card was charged for this purchase. This document is for your records only.</p>}
         <section className="mt-8 grid gap-6 text-sm sm:grid-cols-2">
           <div className="min-w-0"><p className="text-xs uppercase tracking-wider text-neutral-500">From</p><p className="font-semibold mt-1">VibePeep</p><p className="text-neutral-600">Event promotion services</p>{abnLabel ? <p className="text-neutral-600">{abnLabel}</p> : null}</div>
           <div className="min-w-0"><p className="text-xs uppercase tracking-wider text-neutral-500">Billed to</p><p className="mt-1 font-semibold break-words">{buyer.name || buyer.email}</p>{buyer.name && buyer.email ? <p className="break-all text-neutral-600">{buyer.email}</p> : null}</div>

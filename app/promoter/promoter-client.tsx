@@ -876,7 +876,7 @@ function Billing({ events, passes, ads, account, onPro, proBusy, cardsLive, onEn
                   <tr key={r.id} className="align-top">
                     <td className="px-5 py-3 whitespace-nowrap">{fmt(r.date)}</td>
                     <td className="px-3 py-3"><p className="font-medium">{r.title}</p><p className="text-xs text-muted-foreground">{r.items.join(' + ')}</p></td>
-                    <td className="px-3 py-3"><span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', statusLabel(r) === 'Active' ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground')}>{statusLabel(r)}</span>{r.test && <span className="ml-1.5 text-xs text-muted-foreground">test</span>}</td>
+                    <td className="px-3 py-3"><span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', statusLabel(r) === 'Active' ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground')}>{statusLabel(r)}</span>{r.test && <span className="ml-1.5 text-xs text-muted-foreground">no charge</span>}</td>
                     <td className="px-3 py-3 text-right tabular-nums font-medium">{formatAud(r.cents)}</td>
                     <td className="px-5 py-3 text-right">
                       <span className="inline-flex flex-wrap items-center justify-end gap-2">
