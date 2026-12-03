@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, saveRemovalRows, savedStorageKey, savedWhenParts, savesToUpload, sortSavedSoonest, visibleSavedCount } from './saved-scope'
+import { guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, nextUpSave, partitionSaved, saveRemovalRows, savedStartInFuture, savedStorageKey, savedWhenParts, savesToUpload, sortSavedSoonest, visibleSavedCount } from './saved-scope'
 
 test('saved favourites are empty when signed out and are not shared between accounts', () => {
   assert.equal(savedStorageKey(null), null)
@@ -109,6 +109,66 @@ test('saved when-labels carry the year across a year boundary and relative label
   assert.deepEqual(savedWhenParts('2027-01-02', today), { year: 2027, relative: null })
   assert.deepEqual(savedWhenParts('2027-01-01', '2026-12-31'), { year: 2027, relative: 'Tomorrow' })
   assert.deepEqual(savedWhenParts('not-a-date', today), { year: null, relative: null })
+})
+
+test('past saves leave Coming up: a save is past once its end time has passed (audit v3 H6)', () => {
+  // Fri 4 Dec 2026, 12:40pm in Sydney (AEDT, UTC+11).
+  const now = new Date('2026-12-04T01:40:00Z')
+  const list = [
+    // The audit's own capture: Thu 3 Dec, 12:00pm–1:00pm — ended the day before.
+    { id: 'evt-yesterday', date: '2026-12-03', time: '12:00', endTime: '13:00', city: 'Sydney' },
+    // Ended earlier today.
+    { id: 'evt-this-morning', date: '2026-12-04', time: '09:00', endTime: '10:00', city: 'Sydney' },
+    // On now: started, not yet finished.
+    { id: 'evt-on-now', date: '2026-12-04', time: '11:00', endTime: '14:00', city: 'Sydney' },
+    // Still to come today and tomorrow.
+    { id: 'evt-tonight', date: '2026-12-04', time: '18:00', endTime: '20:00', city: 'Sydney' },
+    { id: 'evt-tomorrow', date: '2026-12-05', time: '08:00', endTime: '09:00', city: 'Sydney' },
+  ]
+  const { upcoming, past } = partitionSaved(list, now)
+  assert.deepEqual(past.map((r) => r.id), ['evt-yesterday', 'evt-this-morning'])
+  assert.deepEqual(upcoming.map((r) => r.id), ['evt-on-now', 'evt-tonight', 'evt-tomorrow'])
+})
+
+test('multi-day saves stay upcoming while the run is going, and no-end saves keep their whole last day', () => {
+  const now = new Date('2026-12-04T01:40:00Z') // Fri 4 Dec, 12:40pm Sydney
+  const list = [
+    // A run Wed–Sat: still going on Friday, whatever Wednesday's clock said.
+    { id: 'evt-run-going', date: '2026-12-02', endDate: '2026-12-05', time: '09:00', endTime: '17:00', city: 'Sydney' },
+    // A run that ended Wednesday is past by Friday.
+    { id: 'evt-run-done', date: '2026-12-02', endDate: '2026-12-03', time: '09:00', endTime: '17:00', city: 'Sydney' },
+    // No end time: no finish is invented — today's save is upcoming all day.
+    { id: 'evt-no-end-today', date: '2026-12-04', time: '09:00', endTime: null, city: 'Sydney' },
+    // No end time, but the day itself is over.
+    { id: 'evt-no-end-yesterday', date: '2026-12-03', time: '09:00', endTime: null, city: 'Sydney' },
+    // After-midnight finish: Friday 10pm–1am is not past at Friday lunchtime…
+    { id: 'evt-overnight', date: '2026-12-04', time: '22:00', endTime: '01:00', city: 'Sydney' },
+  ]
+  const { upcoming, past } = partitionSaved(list, now)
+  assert.deepEqual(past.map((r) => r.id), ['evt-run-done', 'evt-no-end-yesterday'])
+  assert.deepEqual(upcoming.map((r) => r.id), ['evt-run-going', 'evt-no-end-today', 'evt-overnight'])
+  // …and it is past by 2am on Saturday (15:00Z Friday = 02:00 AEDT Saturday).
+  assert.deepEqual(partitionSaved([list[4]], new Date('2026-12-04T15:00:00Z')).past.map((r) => r.id), ['evt-overnight'])
+})
+
+test('NEXT UP is the earliest save whose start is still ahead; on-now and past saves never take it', () => {
+  const now = new Date('2026-12-04T01:40:00Z') // Fri 4 Dec, 12:40pm Sydney
+  const onNow = { id: 'evt-on-now', date: '2026-12-04', time: '11:00', endTime: '14:00', city: 'Sydney' }
+  const tonight = { id: 'evt-tonight', date: '2026-12-04', time: '18:00', endTime: '20:00', city: 'Sydney' }
+  const tomorrow = { id: 'evt-tomorrow', date: '2026-12-05', time: '08:00', endTime: '09:00', city: 'Sydney' }
+  const untimedToday = { id: 'evt-untimed-today', date: '2026-12-04', time: null, endTime: null, city: 'Sydney' }
+  // Soonest-first upcoming: the one on now leads the list but has begun,
+  // so NEXT UP is tonight's — the earliest start still ahead.
+  assert.equal(nextUpSave([onNow, tonight, tomorrow], now)?.id, 'evt-tonight')
+  assert.equal(nextUpSave([onNow], now), null)
+  assert.equal(nextUpSave([], now), null)
+  // An untimed save for today has begun (on now, not next up); one for
+  // tomorrow has not.
+  assert.equal(savedStartInFuture(untimedToday, now), false)
+  assert.equal(savedStartInFuture({ ...untimedToday, date: '2026-12-05' }, now), true)
+  // A stored startsAt instant decides directly.
+  assert.equal(savedStartInFuture({ date: '2026-12-04', startsAt: '2026-12-04T08:00:00Z', city: 'Sydney' }, now), true)
+  assert.equal(savedStartInFuture({ date: '2026-12-04', startsAt: '2026-12-04T00:00:00Z', city: 'Sydney' }, now), false)
 })
 
 test('guest saves land in an account only where the account does not already hold them', () => {

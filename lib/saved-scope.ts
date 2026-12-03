@@ -1,3 +1,7 @@
+import { CITIES } from './cities'
+import { toSydneyParts } from './event-store-parts'
+import { isPastEvent } from './seo'
+
 /**
  * Saved favourites are per account. A device cache from another account is
  * never uploaded or shown.
@@ -133,6 +137,82 @@ export function sortSavedSoonest<T extends { id: string; date: string; time?: st
 }
 
 const DAY_MS = 86400000
+
+/** The slice of a saved event the past/upcoming partition reads. */
+export type SavedTiming = {
+  date: string
+  endDate?: string | null
+  time?: string | null
+  endTime?: string | null
+  endsAt?: string | null
+  startsAt?: string | null
+  allDay?: boolean | null
+  city?: string | null
+}
+
+/**
+ * Past vs upcoming for the Saved page (audit v3 H6): a save is PAST once
+ * its END time has passed, judged by the site's one finished-event rule
+ * (isPastEvent in lib/seo) — the same rule that keeps finished events off
+ * the board. That rule carries the edge cases deliberately:
+ * - a multi-day save whose run is still going is NOT past: its endDate
+ *   keeps it upcoming until the run's last day, and on that day its own
+ *   clock finish governs;
+ * - a save with no end time invents no finish: it stays upcoming for the
+ *   whole of its (last) day — the multi-day end-time guard's convention,
+ *   never a guessed closing time;
+ * - an after-midnight finish (end earlier than start) rolls to the next
+ *   morning, so a late night out is not "past" at midnight.
+ * The partition is display-only: nothing stored changes, and a past save
+ * is still the user's save — it is shown under "Past saves", excluded
+ * from the "Coming up" count and never badged NEXT UP.
+ */
+export function partitionSaved<T extends SavedTiming>(list: T[], now = new Date()): { upcoming: T[]; past: T[] } {
+  const upcoming: T[] = []
+  const past: T[] = []
+  for (const ev of list) (isPastEvent(ev, now) ? past : upcoming).push(ev)
+  return { upcoming, past }
+}
+
+function clockMinutesOf(value?: string | null): number | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec((value ?? '').trim())
+  if (!m) return null
+  const mins = Number(m[1]) * 60 + Number(m[2])
+  return mins >= 0 && mins < 1440 ? mins : null
+}
+
+/**
+ * Whether a save's start is still ahead at `now` (audit v3 H6: NEXT UP =
+ * the earliest save with start > now). A stored startsAt instant decides
+ * directly. Otherwise the start is the event's own wall clock in its own
+ * city (Sydney for a city-less save, matching isPastEvent): a future
+ * date is ahead; today is ahead only with a clock time still to come —
+ * an untimed or all-day save for today has already begun (it is on now,
+ * not next up), and a past date never is.
+ */
+export function savedStartInFuture(ev: SavedTiming, now = new Date()): boolean {
+  const startsAtMs = ev.startsAt ? new Date(ev.startsAt).getTime() : NaN
+  if (!Number.isNaN(startsAtMs)) return startsAtMs > now.getTime()
+  const city = CITIES.find((c) => c.name === ev.city) ?? CITIES[0]
+  const parts = toSydneyParts(now, city.tz)
+  const startKey = (ev.date ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startKey)) return false
+  if (startKey !== parts.date) return startKey > parts.date
+  const start = clockMinutesOf(ev.time)
+  if (start == null) return false
+  const nowMin = clockMinutesOf(parts.time)
+  return nowMin != null && start > nowMin
+}
+
+/**
+ * The NEXT UP save (audit v3 H6): from the upcoming saves in soonest
+ * order, the first whose start is still ahead. A save that is on now —
+ * started, not yet finished — is upcoming but is not NEXT UP; when no
+ * save starts in the future there is no NEXT UP at all.
+ */
+export function nextUpSave<T extends SavedTiming>(upcomingSoonest: T[], now = new Date()): T | null {
+  return upcomingSoonest.find((ev) => savedStartInFuture(ev, now)) ?? null
+}
 
 /**
  * The parts of a saved event's "when" (B10 / R-47): a date label that
