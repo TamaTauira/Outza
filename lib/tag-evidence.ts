@@ -101,6 +101,16 @@ function runningEvidence(text: string): TagEvidence {
   const boilerplate = /\brunning times\b|\brunning stitch(?:es)?\b|\bup and running\b|\brunning late\b|\brunning regularly\b/i
   // A campaign or a rules line, not a running event.
   const notARace = /\brun to the\b|\b(?:unforgettable|famous|career(?:-defining)?|sensational|winning|title) run\b|\brunning to (?:either|a|an|the)\b/i
+  // Bare-run idioms: the run-word does figurative work (emotions run
+  // high, a dry run, a run of shows, a session run by someone else),
+  // never naming a footrace. Consulted only after the activity test
+  // has had the full text — see below.
+  const idiomRun = /\bruns?\s+(?:high|deep|low|dry|wild|riot|amok|cold|empty)\b|\bdry\s+run\b|\btrial\s+run\b|\brun[-\s]through\b|\brun\s+of\b|\brun\s+by\b|\bon\s+the\s+run\b/i
+  // Genuine runs win on the full, unstripped text before any frame is
+  // read: "Fun Run by the River" and "Trail Run by Moonlight" carry
+  // their activity phrase whole, and the idiom frames ("run by") must
+  // never be allowed to dismantle it.
+  if (activity.test(text)) return 'clear'
   // One pass down a drag strip is "a run". A fun run at the same event still counts.
   if (/\b(drag[\s-]?racing|dragway)\b/i.test(text)) {
     const rest = text.replace(/\ba run\b/gi, ' ').replace(/\brunning to\b/gi, ' ').replace(notARace, ' ')
@@ -118,6 +128,10 @@ function runningEvidence(text: string): TagEvidence {
     if (activity.test(rest)) return 'clear'
     return 'misleading'
   }
+  // No activity phrase anywhere: a run-word that survives only inside
+  // an idiom frame is figurative, so a stored Running tag built on it
+  // is misleading and the read-time cleanup can drop it.
+  if (idiomRun.test(text)) return 'misleading'
   if (activity.test(text) || nounRun.test(text)) return 'clear'
   return 'absent'
 }

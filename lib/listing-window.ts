@@ -7,6 +7,7 @@ import { cityDef } from '@/lib/cities'
 import { toSydneyParts } from '@/lib/event-store-parts'
 import { zonedWallTime } from '@/lib/zoned-time'
 import { confidence, isSameEvent, normalizeVenue, similarity, sourceLabel } from '@/lib/quality'
+import { serviceRank } from '@/lib/service-listing'
 import { isPartialRefresh, refreshFailure } from '@/lib/refresh-plan'
 
 export type AvailabilityKind = 'confirmed' | 'soon' | 'possibly' | 'exclude'
@@ -39,6 +40,13 @@ export type WindowOpts = {
   nowMinutes: number
   /** Drop listings whose known finish is already past, when `day` is today. */
   dropEnded?: boolean
+  /**
+   * The C8 quality floor for default surfaces: inside each bucket,
+   * service listings (lib/service-listing) sort behind genuine events,
+   * each class keeping its usual start/title order. Opt-in per caller —
+   * when unset or false the comparators are exactly today's.
+   */
+  floorServices?: boolean
 }
 
 const TONIGHT_START = 17 * 60
@@ -342,9 +350,12 @@ export function rankWindow<T extends SlotInput>(rows: T[], opts: WindowOpts): { 
     else if (bucket === 'possibly') possibly.push(row)
   }
   const sort = (a: T, b: T) => byStart(a, b, opts.day)
-  confirmed.sort(sort)
-  soon.sort(sort)
-  possibly.sort(sort)
+  const floored = opts.floorServices
+    ? (a: T, b: T) => serviceRank(a.title) - serviceRank(b.title) || sort(a, b)
+    : sort
+  confirmed.sort(floored)
+  soon.sort(floored)
+  possibly.sort(floored)
   return { confirmed, soon, possibly }
 }
 
@@ -383,12 +394,19 @@ export function rankBoard<T extends SlotInput>(rows: T[], opts: WindowOpts): Ran
     lead.push(row)
   }
   const sort = (a: T, b: T) => byStart(a, b, opts.day)
-  lead.sort(sort)
-  soon.sort(sort)
+  const floored = opts.floorServices
+    ? (a: T, b: T) => serviceRank(a.title) - serviceRank(b.title) || sort(a, b)
+    : sort
+  lead.sort(floored)
+  soon.sort(floored)
   // Latest start first, so a long afternoon session sits above a morning one.
-  still.sort((a, b) => sort(b, a))
-  allday.sort(sort)
-  possibly.sort(sort)
+  // The floor key is applied unreversed on top of that: folding it into the
+  // reversed comparator would put service listings FIRST in this bucket.
+  still.sort(opts.floorServices
+    ? (a, b) => serviceRank(a.title) - serviceRank(b.title) || sort(b, a)
+    : (a, b) => sort(b, a))
+  allday.sort(floored)
+  possibly.sort(floored)
   return { lead, soon, still, allday, possibly }
 }
 

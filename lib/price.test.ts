@@ -270,3 +270,32 @@ test('verbatim canonical form prefers a non-all-caps variant, order-independentl
   assert.deepEqual(resolveShowingPriceFields([caps, capsSpaced]), canonicalCaps)
   assert.deepEqual(resolveShowingPriceFields([capsSpaced, caps]), canonicalCaps)
 })
+
+test('the C8 range cap: a pooled span beyond the sanity ratio displays its floor', () => {
+  // The audit's sip-and-paint: $37.54–$683.66 stored (18.2×) renders "From $38".
+  assert.equal(listPriceLabel(false, null, 37.54, 683.66).text, 'From $38')
+  assert.deepEqual(formatPrice(false, null, 37.54, 683.66), { prefix: 'From', value: '$38', kind: 'paid', hasFree: false })
+  // 16× is beyond the ratio too.
+  assert.equal(listPriceLabel(false, null, 25, 400).text, 'From $25')
+  // A plausible per-ticket span (GA→VIP ≈12×) renders whole.
+  assert.equal(listPriceLabel(false, null, 99, 1200).text, '$99–$1200')
+  // Below the $5 floor the ratio is not judged: small spans stay whole,
+  // even at ratios that would cap a larger floor (2/40 is 20×).
+  assert.equal(listPriceLabel(false, null, 2, 25).text, '$2–$25')
+  assert.equal(listPriceLabel(false, null, 2, 40).text, '$2–$40')
+  // The cap is display-only: the uncapped read keeps the full range.
+  assert.equal(listPriceLabel(false, null, 37.54, 683.66, { uncapped: true }).text, '$38–$684')
+})
+
+test('the C8 range cap never reaches the signature path: capped displays still conflict', () => {
+  const wide = { isFree: false, price: null, priceMin: 37.54, priceMax: 683.66 }
+  const narrower = { isFree: false, price: null, priceMin: 37.54, priceMax: 600 }
+  // Both rows DISPLAY identically under the cap…
+  assert.equal(listPriceLabel(wide.isFree, wide.price, wide.priceMin, wide.priceMax).text, 'From $38')
+  assert.equal(listPriceLabel(narrower.isFree, narrower.price, narrower.priceMin, narrower.priceMax).text, 'From $38')
+  // …but their statements are built uncapped, so the signatures still
+  // differ and the showing is still a genuine price conflict.
+  assert.notEqual(storedPriceSignature(wide), storedPriceSignature(narrower))
+  assert.equal(showingPriceConflict([wide, narrower]), true)
+  assert.deepEqual(resolveShowingPriceFields([wide, narrower]), UNKNOWN_PRICE_FIELDS)
+})

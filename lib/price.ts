@@ -32,6 +32,29 @@ const SUPPRESSED: PriceRead = { price: null, isFree: false, min: null, max: null
 export const PRICE_FLAG_ABOVE = 1000
 export const PRICE_SUPPRESS_ABOVE = 2500
 
+/**
+ * Display sanity bound on a range's WIDTH (ruthless audit v2, C8). A
+ * stored range wider than this ratio pools classes that are not
+ * per-ticket prices — a group or table total sitting beside a single
+ * admission — so surfaces show the floor ("From $min", an existing
+ * display form) instead of the full span. Judged on the RAW stored
+ * ends, before D6 display rounding, and only once the floor is a real
+ * ticket price (min >= 5): below that, small absolute spans explode
+ * the ratio without pooling anything. Display only — stored values,
+ * price filters and the $1,000 / $2,500 bounds above are untouched,
+ * and the price-statement path opts out (uncapped) so showing-price
+ * conflict detection keeps distinguishing genuinely different ranges.
+ * The ratio is a policy parameter, not a derivation: plausible
+ * per-ticket structures (GA→VIP, early-bird→final release) stay well
+ * under it, and it can be retuned here, in one place.
+ */
+export const PRICE_RANGE_CAP_RATIO = 15
+
+/** True when a stored range is too wide to be a per-ticket span. */
+export function rangeBeyondSanity(min: number, max: number): boolean {
+  return Number.isFinite(min) && Number.isFinite(max) && min >= 5 && max / min > PRICE_RANGE_CAP_RATIO
+}
+
 export type PriceOutlier = 'suppressed' | 'flagged' | null
 
 /** The outlier level of a numeric range, if any. Compares the largest amount: it is the one that would be displayed. */
@@ -337,7 +360,11 @@ function priceStatement(row: StoredPriceFields): PriceStatement | null {
   if (r.verbatim) {
     return { row: fields, kind: 'verbatim', display: `verbatim:${normaliseVerbatimLabel(r.verbatim)}`, min: null, max: null, fromOnly: false, hasFree: false }
   }
-  const label = listPriceLabel(fields.isFree === true, fields.price, fields.priceMin, fields.priceMax)
+  // Uncapped on purpose: a statement is the row's price FOR COMPARISON,
+  // and signatures must keep distinguishing genuinely different ranges
+  // ($38–$684 vs $38–$400 still conflict) even though both display as
+  // "From $38" under the C8 range cap.
+  const label = listPriceLabel(fields.isFree === true, fields.price, fields.priceMin, fields.priceMax, { uncapped: true })
   return { row: fields, kind: 'paid', display: label.text, min: r.min, max: r.max, fromOnly: r.fromOnly, hasFree: r.hasFree }
 }
 
@@ -482,6 +509,7 @@ export function formatPrice(
   price: string | null,
   priceMin?: number | null,
   priceMax?: number | null,
+  opts?: { uncapped?: boolean },
 ): { prefix: string; value: string; kind: 'free' | 'paid' | 'unknown'; hasFree: boolean } {
   const r = resolveStoredPrice(isFree, price, priceMin, priceMax)
   if (r.kind === 'free') return { prefix: '', value: 'Free', kind: 'free', hasFree: false }
@@ -489,6 +517,11 @@ export function formatPrice(
   if (r.verbatim) return { prefix: '', value: r.verbatim, kind: 'paid', hasFree: false }
   const min = r.min!
   const max = r.max ?? min
+  // The C8 range cap: a pooled span beyond the sanity ratio shows its
+  // floor instead. Judged on the raw ends, before display rounding.
+  if (!opts?.uncapped && rangeBeyondSanity(min, max)) {
+    return { prefix: 'From', value: displayMoneyText(min), kind: 'paid', hasFree: r.hasFree }
+  }
   // Each end of a range rounds independently; a range whose ends round
   // to the same dollar shows as that single figure, never "$75–$75".
   const lo = roundDisplayDollars(min)
@@ -507,8 +540,9 @@ export function listPriceLabel(
   price: string | null,
   priceMin?: number | null,
   priceMax?: number | null,
+  opts?: { uncapped?: boolean },
 ): { text: string; kind: 'free' | 'paid' | 'unknown'; hasFree: boolean } {
-  const parsed = formatPrice(isFree, price, priceMin, priceMax)
+  const parsed = formatPrice(isFree, price, priceMin, priceMax, opts)
   if (parsed.kind === 'free') return { text: 'Free', kind: 'free', hasFree: false }
   if (parsed.kind === 'unknown') return { text: 'See website', kind: 'unknown', hasFree: false }
   return { text: [parsed.prefix, parsed.value].filter(Boolean).join(' '), kind: 'paid', hasFree: parsed.hasFree }

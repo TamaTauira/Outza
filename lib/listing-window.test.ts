@@ -326,3 +326,46 @@ test('a midnight-to-midnight listing reads as all day', () => {
   const timed = formatBoardRange({ ...base, time: '19:30', endTime: null })
   assert.equal(timed.label, '7:30pm')
 })
+
+test('the C8 floor is off unless a caller opts in: tonight order is start, then title', () => {
+  const rows = [
+    { ...base, id: 'agm', title: 'Building Belonging Together: Community Gathering & AGM', time: '17:00', endTime: '18:30' },
+    { ...base, id: 'gig', title: "Chuck Trailer's Presents Halfpipe Anthems Unplugged", time: '17:00', endTime: '19:00' },
+    { ...base, id: 'jp', title: 'Justice of the Peace (JP) – St Clair Library', time: '18:00', endTime: '20:00' },
+    { ...base, id: 'zebra', title: 'Zebra Night Markets', time: '18:00', endTime: '21:00' },
+  ]
+  const opts = { window: 'tonight' as const, day, nowMinutes: 16 * 60, dropEnded: true }
+  assert.deepEqual(rankWindow(rows, opts).confirmed.map((row) => row.id), ['agm', 'gig', 'jp', 'zebra'])
+  assert.deepEqual(rankWindow(rows, { ...opts, floorServices: false }).confirmed.map((row) => row.id), ['agm', 'gig', 'jp', 'zebra'])
+})
+
+test('the C8 floor demotes AGM and JP listings behind genuine events in the tonight window', () => {
+  const rows = [
+    { ...base, id: 'agm', title: 'Building Belonging Together: Community Gathering & AGM', time: '17:00', endTime: '18:30' },
+    { ...base, id: 'gig', title: "Chuck Trailer's Presents Halfpipe Anthems Unplugged", time: '17:00', endTime: '19:00' },
+    { ...base, id: 'jp', title: 'Justice of the Peace (JP) – St Clair Library', time: '18:00', endTime: '20:00' },
+    { ...base, id: 'zebra', title: 'Zebra Night Markets', time: '18:00', endTime: '21:00' },
+  ]
+  const opts = { window: 'tonight' as const, day, nowMinutes: 16 * 60, dropEnded: true, floorServices: true }
+  assert.deepEqual(rankWindow(rows, opts).confirmed.map((row) => row.id), ['gig', 'zebra', 'agm', 'jp'])
+  assert.deepEqual(orderedWindow(rows, opts).map((row) => row.id), ['gig', 'zebra', 'agm', 'jp'])
+})
+
+test('the C8 floor demotes service listings in the now buckets, and the still bucket keeps the floor unreversed', () => {
+  const rows = [
+    { ...base, id: 'jp', title: 'Justice of the Peace (JP) – Penrith Library', time: '12:30', endTime: '16:00' },
+    { ...base, id: 'gig', title: 'Alpha Street Gig', time: '13:00', endTime: '15:00' },
+    { ...base, id: 'agm', title: 'Annual General Meeting – Strata Plan 4521', time: '10:00', endTime: '18:00' },
+    { ...base, id: 'yoga', title: 'Morning Yoga in the Park', time: '09:00', endTime: '18:00' },
+  ]
+  const opts = { window: 'now' as const, day, nowMinutes: 14 * 60 }
+  const unfloored = rankBoard(rows, opts)
+  assert.deepEqual(unfloored.lead.map((row) => row.id), ['jp', 'gig'])
+  // Latest start first: the 10:00 AGM sits above the 09:00 yoga session.
+  assert.deepEqual(unfloored.still.map((row) => row.id), ['agm', 'yoga'])
+  const floored = rankBoard(rows, { ...opts, floorServices: true })
+  assert.deepEqual(floored.lead.map((row) => row.id), ['gig', 'jp'])
+  // The floor is the primary key even where the start order reverses:
+  // the genuine session leads the bucket, the AGM follows.
+  assert.deepEqual(floored.still.map((row) => row.id), ['yoga', 'agm'])
+})

@@ -11,14 +11,15 @@ import { imageAssetSelect } from '@/lib/images/spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
 import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
+import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
 import { fakePublicUrl, isRally } from '@/lib/listing-moderation'
 
 export const revalidate = 600
 
 const evSelect = {
-  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, suburb: true, city: true,
-  category: true, isFree: true, price: true, priceMin: true, priceMax: true, imageUrl: true, latitude: true, longitude: true,
+  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, city: true,
+  category: true, subTags: true, isOnline: true, isFree: true, price: true, priceMin: true, priceMax: true, imageUrl: true, latitude: true, longitude: true,
   status: true, duplicateOfId: true, allDay: true, startsAt: true, endsAt: true, seriesKey: true,
   promoter: { select: { id: true, orgName: true } },
   imageAsset: { select: imageAssetSelect },
@@ -91,6 +92,26 @@ function presentCard(row: Record<string, unknown>) {
   }
   if (fakePublicUrl(typeof rest.ticketUrl === 'string' ? rest.ticketUrl : null) || fakePublicUrl(typeof rest.imageUrl === 'string' ? rest.imageUrl : null)) return null
   if (isRally(String(rest.title ?? ''), typeof rest.description === 'string' ? rest.description : null)) return null
+  // Board parity (ruthless audit v2, C8): the board feed runs every row
+  // through presentListing, so a stored category the read-time rules
+  // correct — and the suburb/venue reconciliation — reaches the board
+  // but never reached this rail, which served the raw stored values.
+  // The refinement runs here, in presentCard, after buildFeaturedRail
+  // (whose grouping reads the raw venue), and only the refined display
+  // fields are copied across. The helper fields that feed it
+  // (subTags, venueAddress, isOnline) are deleted again, so the public
+  // payload keeps exactly its previous shape; no description is
+  // selected anywhere in this route, so the isRally check above stays
+  // title-only, exactly as it is today.
+  const listed = presentListing(rest as { title: string; category: string; subTags?: string[] | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; isOnline?: boolean | null }) as Record<string, unknown>
+  rest.category = listed.category
+  rest.suburb = listed.suburb
+  rest.venueName = listed.venueName
+  rest.latitude = listed.latitude
+  rest.longitude = listed.longitude
+  delete rest.subTags
+  delete rest.venueAddress
+  delete rest.isOnline
   if (!rest.sponsored) delete rest.tier
   return rest
 }
@@ -239,7 +260,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v11'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v12'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {

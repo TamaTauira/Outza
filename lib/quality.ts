@@ -8,7 +8,7 @@
 import { CITIES } from '@/lib/cities'
 import { boardClockLine, resolveSchedule } from '@/lib/listing-window'
 import { cityToday } from '@/lib/seo'
-import { BOOKING_FEES_NOTE, readPrice, resolveStoredPrice, roundDisplayDollars } from '@/lib/price'
+import { BOOKING_FEES_NOTE, rangeBeyondSanity, readPrice, resolveStoredPrice, roundDisplayDollars } from '@/lib/price'
 
 export type EventStatus = 'SCHEDULED' | 'CANCELLED' | 'POSTPONED' | 'RESCHEDULED' | 'SOLD_OUT'
 export type Recurrence = 'DAILY' | 'WEEKLY' | 'FORTNIGHTLY' | 'MONTHLY' | 'RECURRING'
@@ -171,7 +171,11 @@ export function priceSummary(ev: { isFree: boolean; price?: string | null; price
   // rendered as a "Free – $X" range.
   // A range whose ends round to the same dollar shows as that single
   // figure, never "$75 – $75".
-  const range = r.hasFree ? `From ${money(max)}` : roundDisplayDollars(max) !== roundDisplayDollars(min) ? `${money(min)} – ${money(max)}` : r.fromOnly ? `From ${money(min)}` : money(min)
+  // The C8 display cap applies here too, through the shared helper, so
+  // the event page never shows a pooled span the cards have capped.
+  // (hasFree rows are untouched by construction: their min is 0 and
+  // the cap requires min >= 5.)
+  const range = rangeBeyondSanity(min, max) ? `From ${money(min)}` : r.hasFree ? `From ${money(max)}` : roundDisplayDollars(max) !== roundDisplayDollars(min) ? `${money(min)} – ${money(max)}` : r.fromOnly ? `From ${money(min)}` : money(min)
   return { range, fees, freeNote }
 }
 

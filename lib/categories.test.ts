@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { areaGroupsFor, areasForCity, compareAreasAZ, presentListing, selectedSubTags, sortAreasAZ, withCategories } from './categories'
+import { areaGroupsFor, areasForCity, classifyCategory, compareAreasAZ, presentListing, refineStoredCategory, selectedSubTags, sortAreasAZ, withCategories } from './categories'
 
 // The E2E-35 shape: an event the source states is online, whose record
 // also carries the organiser's physical venue.
@@ -163,4 +163,30 @@ test('selectedSubTags reads a restored single-style set as the one-item list', (
   assert.deepEqual(selectedSubTags({ subTag: 'Jazz' } as never), ['Jazz'])
   assert.deepEqual(selectedSubTags({ subTags: ['Jazz'], subTag: 'Rock' } as never), ['Jazz'], 'the list wins once it exists')
   assert.deepEqual(selectedSubTags({ subTags: ['Jazz', 'Jazz', 'Nonsense'] }), ['Jazz'], 'dupes and junk drop out')
+})
+
+test('the audit title: "Emotions Run High" is an idiom, not a footrace — never Sports', () => {
+  const title = 'Staying Connected When Emotions Run High'
+  const description = 'For better mental health. An intervention for families and carers.'
+  const classified = classifyCategory(title, description, [])
+  assert.notEqual(classified.category, 'Sports')
+  assert.ok(!classified.subTags.includes('Running'))
+  // A stored Sports row carrying only the idiom's Running tag is
+  // rescued at read time: the tag's evidence is misleading, the tag
+  // drops, and with no other sport evidence the category reclassifies.
+  const rescued = refineStoredCategory({ title, description, category: 'Sports', subTags: ['Running'] })
+  assert.ok(rescued)
+  assert.notEqual(rescued.category, 'Sports')
+  assert.ok(!rescued.subTags.includes('Running'))
+})
+
+test('genuine runs keep their Sports classification, including "run by" phrasing', () => {
+  // The activity phrase is tested on the full text before any idiom
+  // frame is read, so "Fun Run by the River" is never dismantled by
+  // the "run by" frame.
+  const funRun = classifyCategory('Fun Run by the River', '', [])
+  assert.equal(funRun.category, 'Sports')
+  assert.ok(funRun.subTags.includes('Running'))
+  const trailRun = classifyCategory('Trail Run by Moonlight', '', [])
+  assert.equal(trailRun.category, 'Sports')
 })
