@@ -4,7 +4,6 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { ArrowLeft, Loader2 } from 'lucide-react'
-import { BackToEventsLink } from '@/components/back-to-events-link'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { ProfileFields } from '@/components/profile-fields'
@@ -147,7 +146,7 @@ export function AccountClient() {
 
   return (
     <main className="vp-wrap vp-page-top min-w-0 overflow-x-clip px-4 pb-6 sm:px-6 sm:pb-8">
-      {promoter ? <Link href="/promoter" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /> Promoter dashboard</Link> : <BackToEventsLink className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /> Back to events</BackToEventsLink>}
+      {promoter && <Link href="/promoter" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /> Promoter dashboard</Link>}
       <div className="mt-4">
         <PageHeading>{promoter ? 'Promoter settings' : 'Your account'} {saving && <Loader2 className="inline h-5 w-5 animate-spin text-primary" />}</PageHeading>
         <p className="text-sm text-muted-foreground mt-1 break-all">{me.email}</p>
@@ -164,8 +163,6 @@ export function AccountClient() {
           </span>
         </form>
       </section>}
-
-      {!promoter && <div className="lg:col-span-2"><VibeCard initial={me.vibeProfile} onSaved={(v) => setMe((m) => (m ? { ...m, vibeProfile: v } : m))} /></div>}
 
       {promoter && <div className="lg:col-span-2"><PromoterProfile me={me} onSaved={(patch) => setMe((m) => (m ? { ...m, ...patch } : m))} /></div>}
 
@@ -238,6 +235,8 @@ export function AccountClient() {
       </section>}
 
       <div className="lg:col-span-2"><SecurityCard email={me.email} /></div>
+
+      {!promoter && <div className="lg:col-span-2"><VibeCard initial={me.vibeProfile} onSaved={(v) => setMe((m) => (m ? { ...m, vibeProfile: v } : m))} /></div>}
       </div>
     </main>
   )
