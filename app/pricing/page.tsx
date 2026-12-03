@@ -75,7 +75,7 @@ export default async function PricingPage() {
           {ladderTiers.map((t) => (
             <div key={t.key} className={`relative flex flex-col rounded-2xl border bg-card p-6 shadow-sm ${t.key === 'BRONZE' ? 'border-primary ring-2 ring-primary/30' : 'border-border'}`}>
               {t.key === 'BRONZE' && <span className="absolute -top-3 left-6 rounded-full bg-primary px-2.5 py-0.5 text-xs font-bold text-primary-foreground">Start here</span>}
-              <span className="mb-4 flex justify-center rounded-full border border-border px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{LADDER_RUNG[t.key]}</span>
+              <span className="mb-4 flex justify-center rounded-full border border-border px-3 py-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">{LADDER_RUNG[t.key]}</span>
               <span className="h-1.5 w-12 rounded-full" style={{ backgroundColor: t.color }} />
               <p className="mt-4 font-display text-xl font-bold">{t.name}</p>
               <p className="text-sm text-muted-foreground">{t.tagline}</p>
