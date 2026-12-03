@@ -25,6 +25,10 @@ test('PersonalHome reports the rail from the same fact that renders it', () => {
   assert.ok(personal.includes('{rail.length >= 3 && ('), 'the rail section renders on rail.length >= 3')
   assert.ok(personal.includes('onRail?.(rail.length >= 3)'), 'the report keys on that same expression, not a second derivation')
   assert.ok(personal.includes('onShown?.(rail.length >= 3 ? railIds : [])'), 'the exclusions report is untouched')
+  // The report must stay behind the data guard: data is null until the
+  // city/account-tagged payload lands, so an unguarded report could
+  // call the rail absent on a guess and flash the strip on the page.
+  assert.ok(personal.includes('if (data) {\n      onShown?.(rail.length >= 3 ? railIds : [])\n      onRail?.(rail.length >= 3)\n    }'), 'both reports fire only once the tagged data is present')
 })
 
 test('home-client stands the strip down on PersonalHome’s rail report', () => {
