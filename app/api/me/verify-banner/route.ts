@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
+import { savedEventTomorrow } from '@/lib/reminder-due'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +17,12 @@ export const dynamic = 'force-dynamic'
  * POST answers 200 { ok: true, persisted: false }, so the banner behaves
  * exactly as it did before this route existed (device-local dismissal only)
  * and this route can never 500 over a not-yet-live column.
+ *
+ * GET also reports reminderDue (P6): whether a saved event starts
+ * tomorrow, so its day-before reminder falls due and cannot be sent
+ * while the address is unconfirmed — the one fact that brings the
+ * banner back onto home for a day. It is computed the same fail-safe
+ * way: any failure answers reminderDue:false, never a 500.
  */
 export async function GET() {
   const me = await getSessionUser()
@@ -30,7 +37,13 @@ export async function GET() {
   } catch (err) {
     console.error('[verify-banner] dismissal read failed', err instanceof Error ? err.message : err)
   }
-  return NextResponse.json({ dismissed }, { headers: { 'cache-control': 'no-store' } })
+  let reminderDue = false
+  try {
+    reminderDue = await savedEventTomorrow(me.id)
+  } catch (err) {
+    console.error('[verify-banner] reminder-due read failed', err instanceof Error ? err.message : err)
+  }
+  return NextResponse.json({ dismissed, reminderDue }, { headers: { 'cache-control': 'no-store' } })
 }
 
 export async function POST() {
