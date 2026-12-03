@@ -56,12 +56,14 @@ export function fidelityWhen(f: FidelityWhenInput, today: string | null): string
     return `on ${weekdayLong(f.dateFrom)}${part}`
   }
   // The coming Saturday–Sunday pair is "this weekend" (the parser's own
-  // span for the phrase). A pair further out, or any longer span, keeps
-  // the explicit dates.
+  // span for the phrase): its Saturday is never more than six days out.
+  // A pair further out — "next weekend" asked on a Saturday starts
+  // exactly seven days out — or any longer span keeps the explicit
+  // dates rather than a relative word that would not be true of it.
   if (today) {
     const from = new Date(`${f.dateFrom}T00:00:00Z`)
     const spanDays = Math.round((Date.parse(`${f.dateTo}T00:00:00Z`) - Date.parse(`${f.dateFrom}T00:00:00Z`)) / 86400000)
-    if (from.getUTCDay() === 6 && spanDays === 1 && f.dateTo >= today && f.dateFrom <= addDaysKey(today, 7)) return 'this weekend'
+    if (from.getUTCDay() === 6 && spanDays === 1 && f.dateTo >= today && f.dateFrom <= addDaysKey(today, 6)) return 'this weekend'
   }
   return `from ${dayLabel(f.dateFrom, today, 'short')} to ${dayLabel(f.dateTo, today, 'short')}`
 }
@@ -70,6 +72,19 @@ export function fidelityWhen(f: FidelityWhenInput, today: string | null): string
 export function fidelityCategoryPhrase(category: string): string {
   if (category === 'Music') return 'live music'
   return category.toLowerCase()
+}
+
+/**
+ * The category the line may name: the category the ask was matched
+ * under, but only when a shown row actually carries it. The inferred
+ * category is sometimes only a ranking hint and the fallback pool is
+ * not filtered by it, so naming it over rows of other categories would
+ * claim a closeness the list does not show. Otherwise the top shown
+ * row's own category is the honest one.
+ */
+export function fidelityCategoryShown(filtersCategory: string, shownCategories: string[]): string {
+  if (filtersCategory && shownCategories.includes(filtersCategory)) return filtersCategory
+  return shownCategories[0] ?? ''
 }
 
 export function fidelityLine(input: FidelityWhenInput & { keyword: string; cityLabel: string; category: string; today: string | null }): string {
