@@ -10,6 +10,7 @@ import { CATEGORIES, knownCategories, selectedSubTags } from '@/lib/categories'
 import { cityDef } from '@/lib/cities'
 import { formatPrice, sydneyNow } from '@/lib/board'
 import { boardClockLine } from '@/lib/listing-window'
+import { displayTitle } from '@/lib/display-public'
 import { createBasemap, onBasemapReady, preloadBasemap } from '@/lib/map-basemap'
 import { destroyLeafletMap, detachBasemap, mapIsLive } from '@/lib/leaflet-map'
 import { categoryPinHtml, CATEGORY_PIN_ANCHOR, CATEGORY_PIN_SIZE, MAP_ATTRIBUTION, MAP_MAX_ZOOM } from '@/lib/map-style'
@@ -113,7 +114,7 @@ function popupHtml(e: any, tier?: string) {
   // link below (owner, 2026-12-01). A record with no title keeps the
   // plain heading div — an empty anchor would be a focusable link with
   // no accessible name.
-  const title = String(e?.title ?? '')
+  const title = displayTitle(String(e?.title ?? ''))
   const titleHtml = title.trim()
     ? `<a class="se-pop-title" data-event-peek="1" href="${esc(detailHref)}">${esc(title)}</a>`
     : `<div class="se-pop-title">${esc(title)}</div>`
