@@ -154,3 +154,18 @@ test('the public-visibility arms keep hidden listings out of Ask', () => {
   assert.equal(visibilityMatches(arms, row({ title: 'QA Test — Valley Late Set' })), false) // a QA row stays out (E2E-51)
   assert.equal(visibilityMatches(arms, row({ title: 'QA Testing Workshop' })), true) // a real QA-careers event stays in
 })
+
+test('FB3: the tag arm of a genre clause carries the combined catalogue tags', () => {
+  const electronic = JSON.stringify(askTextWhere(['electronic'], false))
+  assert.ok(electronic.includes('"Electronic/EDM"'), electronic)
+  const folk = JSON.stringify(askTextWhere(['folk'], false))
+  assert.ok(folk.includes('"Folk/Acoustic"'), folk)
+  const hip = JSON.stringify(askTextWhere(['hip'], false))
+  assert.ok(hip.includes('"Hip Hop"'), hip)
+})
+
+test('FB3: a blues clause never degrades into a blue clause', () => {
+  const blob = JSON.stringify(askTextWhere(['blues'], false))
+  assert.ok(blob.includes('"blues"'), blob)
+  assert.equal(blob.includes('"blue"'), false, blob)
+})

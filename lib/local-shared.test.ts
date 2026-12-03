@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { localFeedSaveId, localToBoard, parseLocalSaveId, type LocalOccurrence } from './local-shared'
+import { localFeedSaveId, localToBoard, parseLocalSaveId, seriesSchedule, type LocalOccurrence } from './local-shared'
 
 const full: LocalOccurrence = {
   id: 'abc',
@@ -68,4 +68,43 @@ test('a local find saves under the dated listing id, and a community row keeps t
   assert.equal(localFeedSaveId({ id: 'evt1', date: '2026-11-28', kind: 'community' }), 'evt1')
   assert.deepEqual(parseLocalSaveId('local-cmwc19-2026-11-28'), { listingId: 'cmwc19', date: '2026-11-28' })
   assert.equal(parseLocalSaveId('evt1'), null)
+})
+
+const none = { startDate: '2026-12-05', endDate: null, recurrence: 'NONE', recurUntil: null, category: 'MARKET' }
+
+test('a stored recurrence always wins over series dates', () => {
+  assert.deepEqual(seriesSchedule({ ...none, recurrence: 'WEEKLY' }, []), { schedule: 'Every Saturday', recurring: true })
+  assert.deepEqual(seriesSchedule({ ...none, recurrence: 'FORTNIGHTLY' }, []), { schedule: 'Every second Saturday', recurring: true })
+  assert.deepEqual(seriesSchedule({ ...none, recurrence: 'MONTHLY_NTH' }, []), { schedule: 'First Saturday of the month', recurring: true })
+})
+
+test('a weekly imported series reads Every Saturday, not One-off', () => {
+  const dates = ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26']
+  assert.deepEqual(seriesSchedule(none, dates), { schedule: 'Every Saturday', recurring: true })
+  // The middle row of the run reads the same.
+  assert.deepEqual(seriesSchedule({ ...none, startDate: '2026-12-19' }, dates), { schedule: 'Every Saturday', recurring: true })
+})
+
+test('a fortnightly imported series reads Every second Saturday', () => {
+  assert.deepEqual(seriesSchedule(none, ['2026-12-05', '2026-12-19', '2027-01-02']), { schedule: 'Every second Saturday', recurring: true })
+})
+
+test('a monthly nth-weekday series reads the monthly label', () => {
+  const firstSundays = { startDate: '2026-12-06', endDate: null, recurrence: 'NONE', recurUntil: null, category: 'MARKET' }
+  assert.deepEqual(seriesSchedule(firstSundays, ['2026-12-06', '2027-01-03', '2027-02-07']), { schedule: 'First Sunday of the month', recurring: true })
+})
+
+test('genuine one-offs keep One-off', () => {
+  assert.deepEqual(seriesSchedule(none, []), { schedule: 'One-off', recurring: false })
+  assert.deepEqual(seriesSchedule(none, ['2026-12-05']), { schedule: 'One-off', recurring: false })
+  // A pair seven days apart is not yet a weekly series.
+  assert.deepEqual(seriesSchedule(none, ['2026-12-05', '2026-12-12']), { schedule: 'One-off', recurring: false })
+  // Irregular and seasonal spacings are not a recurrence.
+  assert.deepEqual(seriesSchedule(none, ['2026-12-05', '2026-12-12', '2026-12-21']), { schedule: 'One-off', recurring: false })
+  assert.deepEqual(seriesSchedule(none, ['2026-12-05', '2027-03-06', '2027-06-05']), { schedule: 'One-off', recurring: false })
+})
+
+test('a multi-day span keeps its span label even in a spaced series', () => {
+  const span = { startDate: '2026-12-05', endDate: '2026-12-07', recurrence: 'NONE', recurUntil: null, category: 'GARAGE' }
+  assert.deepEqual(seriesSchedule(span, ['2026-12-05', '2026-12-12', '2026-12-19']), { schedule: '3-day sale', recurring: false })
 })
