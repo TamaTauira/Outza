@@ -57,13 +57,49 @@ interface EventListProps {
   excludeIds?: string[]
   /** The "Show ended" toggle, controlled by the board's parent when
    * it needs the same state (the Map states its totals on the same
-   * ended basis — audit v3 B02b). Omit both props and the list keeps
-   * its own back-state, as before. */
+   * ended basis — audit v3 B02b). Omit both props and the toggle is
+   * held by EventListUncontrolled's back-state instead (see the
+   * dispatcher below). */
   showEnded?: boolean
   onShowEndedChange?: (showEnded: boolean) => void
   /** When set, only this many rows render. Omit it for the full list. */
   previewLimit?: number
   onListedCount?: (count: number) => void
+}
+
+type EventListInnerProps = Omit<EventListProps, 'showEnded' | 'onShowEndedChange'> & {
+  showEnded: boolean
+  onShowEndedChange: (showEnded: boolean) => void
+}
+
+/**
+ * The board's "Show ended" toggle has exactly one storage owner per
+ * mount (audit v3 B02b, fix round). When the board's parent controls
+ * it (home-client, so the Map can state the same basis), the parent
+ * holds the back-state hook and the inner component runs no storage
+ * hook on the key at all. When nobody controls it,
+ * EventListUncontrolled holds the hook — the only place in this
+ * file that does — and passes the value down as props.
+ *
+ * The first B02b shape kept an unconditional dummy back-state hook
+ * inside the controlled component: the hook is an active
+ * sessionStorage writer, and EventList unmounts whenever the Map
+ * shows, so a Map → List remount (not a history navigation) mounted
+ * the dummy at its default and overwrote the parent's persisted
+ * value; the parent, its value unchanged, never rewrote it, and a
+ * later event → Back restored the toggle off after the UI had shown
+ * it on. Single ownership removes the second writer entirely.
+ */
+export function EventList(props: EventListProps) {
+  if (props.showEnded !== undefined) {
+    return <EventListInner {...props} showEnded={props.showEnded} onShowEndedChange={props.onShowEndedChange ?? (() => {})} />
+  }
+  return <EventListUncontrolled {...props} />
+}
+
+function EventListUncontrolled(props: EventListProps) {
+  const [showEnded, setShowEnded] = useBackState('board:showEnded', false)
+  return <EventListInner {...props} showEnded={showEnded} onShowEndedChange={setShowEnded} />
 }
 
 function filtersAreOpen(filters: FilterState) {
@@ -73,7 +109,7 @@ function filtersAreOpen(filters: FilterState) {
   )
 }
 
-export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWindow, onWindowChange, windowPinned, city, initialBoard = null, activeId = null, layout = 'list', excludeIds = [], previewLimit, onListedCount, showEnded: showEndedProp, onShowEndedChange }: EventListProps) {
+function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWindow, onWindowChange, windowPinned, city, initialBoard = null, activeId = null, layout = 'list', excludeIds = [], previewLimit, onListedCount, showEnded, onShowEndedChange }: EventListInnerProps) {
   const { status: authStatus } = useSession()
   const span = listSpan(day, filters.dateFrom, filters.dateTo)
   const selectedTags = selectedSubTags(filters)
@@ -173,16 +209,11 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
   const railSkip = useMemo(() => new Set(excludeIds), [excludeIds])
   const [loadingMore, setLoadingMore] = useState(false)
   // Ended rows are hidden by default; "Show ended" is the opt-in.
-  // The state is the board's parent's when it controls it (so the
-  // Map can state the same basis — audit v3 B02b); otherwise the
-  // list's own back-state holds it, as before.
-  const [ownShowEnded, setOwnShowEnded] = useBackState('board:showEnded', false)
-  const showEnded = showEndedProp ?? ownShowEnded
-  const setShowEnded = (next: boolean) => {
-    if (showEndedProp === undefined) setOwnShowEnded(next)
-    onShowEndedChange?.(next)
-  }
+  // The state arrives as a required prop from the toggle's single
+  // owner (the controlling parent, or EventListUncontrolled above)
+  // — this component holds no back-state for it (audit v3 B02b).
   const hideEnded = !showEnded
+  const setShowEnded = onShowEndedChange
   const [closed, setClosed] = useBackState<Record<string, boolean>>('board:closed', {})
   const [allDayOpen, setAllDayOpen] = useBackState('board:allDayOpen', false)
   const { isSaved, toggle } = useSaved()

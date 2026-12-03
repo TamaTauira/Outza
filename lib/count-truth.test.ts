@@ -138,6 +138,33 @@ test('the surfaces route through the shared truth — no inline copy survives (B
   assert.ok(boardFeed.includes('return endedRowCount(rows, span, today, nowMinutes)'))
 })
 
+test('the "Show ended" key has exactly one storage owner per surface (B02b fix round)', () => {
+  const occurrences = (src: string) => src.split("useBackState('board:showEnded'").length - 1
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  // The back-state hook exists exactly once in the list, inside the
+  // uncontrolled wrapper; the exported component dispatches on the
+  // controlled prop and the inner component takes the toggle as a
+  // required prop. A controlled mount therefore runs no storage
+  // writer on the key, so a Map → List remount cannot overwrite the
+  // parent's persisted toggle with a dummy hook's mount value (the
+  // first B02b shape's defect: Back restored the toggle off after
+  // the UI had shown it on).
+  assert.equal(occurrences(eventList), 1)
+  assert.ok(eventList.includes('function EventListUncontrolled(props: EventListProps)'))
+  assert.ok(eventList.indexOf("useBackState('board:showEnded'") > eventList.indexOf('function EventListUncontrolled'))
+  assert.ok(eventList.includes('if (props.showEnded !== undefined)'))
+  assert.ok(eventList.includes('function EventListInner('))
+
+  // The board parent is the controlled owner: it holds the one hook
+  // for its subtree and passes the toggle to both surfaces, so the
+  // List and the Map state one basis (red note 7b wiring pin).
+  const homeClient = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
+  assert.equal(occurrences(homeClient), 1)
+  assert.ok(homeClient.includes('showEnded={showEnded}'))
+  assert.ok(homeClient.includes('onShowEndedChange={setShowEnded}'))
+  assert.ok(homeClient.includes('hideEnded={!showEnded}'))
+})
+
 test('the Map labels its wider scope only when a window actually narrows the List', () => {
   assert.deepEqual(mapWindowScope({ window: 'now', day: TODAY, today: TODAY, spanning: false }), { window: 'now', label: 'from now' })
   assert.deepEqual(mapWindowScope({ window: 'evening', day: TODAY, today: TODAY, spanning: false }), { window: 'evening', label: 'tonight' })
