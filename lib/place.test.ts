@@ -64,6 +64,33 @@ test('a street address is not a followable venue name (H4)', () => {
   assert.equal(looksLikeStreetAddress(''), false)
 })
 
+test('real venues with street-flavoured names keep their follow chip (B09 fix, red Attack 5)', () => {
+  // One half of an address is not an address: a street-type word alone,
+  // or a number alone, is a venue name.
+  assert.equal(looksLikeStreetAddress('Federation Square'), false)
+  assert.equal(looksLikeStreetAddress('The Wharf Theatre'), false)
+  assert.equal(looksLikeStreetAddress('The Street Theatre'), false)
+  assert.equal(looksLikeStreetAddress('King Street Wharf'), false)
+  assert.equal(looksLikeStreetAddress('The 606 Club'), false)
+  assert.equal(looksLikeStreetAddress('Studio 54'), false)
+  assert.equal(looksLikeStreetAddress('Bar 83'), false)
+  // Both halves together still suppress.
+  assert.equal(looksLikeStreetAddress('1 Wharf Street'), true)
+  assert.equal(looksLikeStreetAddress('54 Pier Road'), true)
+})
+
+test('a 4-digit street number is not a postcode (B09 fix, red Attack 4)', () => {
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Gallery', venueAddress: '1234 Darling St, Balmain', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '1234 Darling St, Balmain NSW',
+  )
+  // A trailing postcode still lifts, and a state-anchored one still wins.
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Gallery', venueAddress: '1234 Darling St, Balmain 2041', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '1234 Darling St, Balmain NSW 2041',
+  )
+})
+
 test('distance formats under and over 10 km (H4)', () => {
   assert.equal(formatDistanceKm(3.24), '3.2 km')
   assert.equal(formatDistanceKm(12.6), '13 km')

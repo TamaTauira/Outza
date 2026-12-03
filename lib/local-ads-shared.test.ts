@@ -176,3 +176,30 @@ test('the purchase form no longer lives on the consumer event page (H4)', () => 
   assert.doesNotMatch(form, /PromoterTermsCheck/)
   assert.doesNotMatch(form, /Activate .*go live|Pay .* and go live/)
 })
+
+test('the purchase form lives on the promoter surface instead, counters intact (B09 fix, red Attack 2)', () => {
+  // The deleted form was the only UI caller of the checkout API; the fix
+  // round rehomes it — restored, not rebuilt — in
+  // components/local-ad-buy-form.tsx, behind an event picker, and the
+  // promoter dashboard's Local recommendations tab renders that panel.
+  const form = read('../components/local-ad-buy-form.tsx')
+  assert.match(form, /fetch\('\/api\/local-ads\/checkout'/)
+  assert.doesNotMatch(form, /maxLength=/)
+  assert.match(form, /normaliseBusinessName\(form\.businessName\)\.length/)
+  assert.match(form, /serialiseLocalAdUrl\(form\.url\)/)
+  assert.match(form, /normaliseAddress\(form\.address\)\.length/)
+  assert.match(form, /id="local-ad-name-alert"/)
+  assert.match(form, /id="local-ad-url-alert"/)
+  assert.match(form, /id="local-ad-address-alert"/)
+  assert.match(form, /const anyOver = blurbOver \|\| nameOver \|\| nameUnder \|\| urlOver \|\| addressOver/)
+  assert.match(form, /disabled=\{busy \|\| anyOver\}/)
+  assert.match(form, /nameLength < 2 \|\| nameLength > LIMITS\.businessName/)
+  assert.match(form, /urlSerialised !== null && urlSerialised\.length > LIMITS\.url/)
+  assert.match(form, /normaliseAddress\(form\.address\)\.length > LIMITS\.address/)
+  assert.match(form, /PromoterTermsCheck/)
+  const tab = read('../app/promoter/local-ads-tab.tsx')
+  assert.match(tab, /<LocalAdBuyPanel onDone=\{load\} \/>/)
+  assert.doesNotMatch(tab, /Put your venue here/)
+  const marketing = read('../app/promoters/marketing.tsx')
+  assert.doesNotMatch(marketing, /Put your venue here/)
+})

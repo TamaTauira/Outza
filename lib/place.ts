@@ -133,12 +133,17 @@ export function normalisedAddressLine(parts: PlaceParts & { state?: string | nul
   const city = tidy(parts.city)
   const raw = addressBesideVenue(parts.venueAddress, parts.venueName)
   if (!raw) return ''
-  const postcode = raw.match(/\b(\d{4})\b/)?.[1] ?? ''
+  // The postcode is anchored to its real position — directly after the
+  // state, or trailing at the very end of the address (red Attack 4). A
+  // 4-digit street number ("1234 Darling St") is never a postcode, and
+  // the segment cleaner below strips only the state+postcode tail and a
+  // trailing postcode, never a 4-digit number mid-address.
+  const postcode = raw.match(/\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\s+(\d{4})\b/i)?.[1] ?? raw.match(/\b(\d{4})\s*$/)?.[1] ?? ''
   const stateInRaw = raw.match(new RegExp(`\\b(${AU_STATES.join('|')})\\b`))?.[1] ?? ''
   const state = stateInRaw || tidy(parts.state ?? '')
   const segments = raw
     .replace(/\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\b\s*\d{0,4}/gi, ' ')
-    .replace(/\b\d{4}\b/g, ' ')
+    .replace(/\b\d{4}\b\s*$/, ' ')
     .replace(/\bAustralia\b/gi, ' ')
     .split(',')
     .map((segment) => collapseRepeatedWords(segment))
@@ -153,11 +158,22 @@ export function normalisedAddressLine(parts: PlaceParts & { state?: string | nul
   return [...segments, tail].filter(Boolean).join(', ')
 }
 
-/** True when a "venue name" is really a street address (a number or a street-type word). */
+const STREET_TYPE = /\b(?:st|street|rd|road|ave|avenue|dr|drive|ln|lane|pl|place|pde|parade|way|hwy|highway|cct|circuit|tce|terrace|cres|crescent|court|ct|blvd|boulevard|esplanade|wharf|pier|square)\b/i
+
+/**
+ * True when a "venue name" is really a street address. Tightened in the
+ * B09 fix round (red Attack 5): the raw STREETISH pattern fires on any
+ * digit OR any street-type word, which silently stripped the follow chip
+ * from real venues — Federation Square (square), The Wharf Theatre
+ * (wharf), The Street Theatre (street), The 606 Club (a bare digit). An
+ * address needs BOTH halves of an address: a number AND a street-type
+ * word ("3/323 Darling St", "323 Darling Street #7"). A name with only
+ * one half is a venue name, however street-flavoured it sounds.
+ */
 export function looksLikeStreetAddress(value?: string | null): boolean {
   const text = tidy(value ?? '')
   if (!text) return false
-  return STREETISH.test(text)
+  return /\d/.test(text) && STREET_TYPE.test(text)
 }
 
 /** Great-circle distance in kilometres between two coordinate pairs. */
