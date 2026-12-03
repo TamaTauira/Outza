@@ -10,6 +10,7 @@ import { ListingBoardCard } from '@/components/listing-board-card'
 import { DAY_PARTS, categoryIcon, dayLabel, listSpan, orderedDayParts, toMinutes, type TimeWindow } from '@/lib/board'
 import { listPriceLabel } from '@/lib/price'
 import { formatBoardRange, rankBoard, resolveSchedule } from '@/lib/listing-window'
+import { serviceRank } from '@/lib/service-listing'
 import { isPaidListing } from '@/lib/quality'
 import { useSaved } from '@/lib/saved'
 import { ChevronRight, Loader2, Sparkles } from 'lucide-react'
@@ -69,6 +70,11 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
   const { status: authStatus } = useSession()
   const span = listSpan(day, filters.dateFrom, filters.dateTo)
   const selectedTags = selectedSubTags(filters)
+  // The C8 quality floor applies only in the board's default state. A
+  // search or an explicit category/subtag/suburb choice is the visitor
+  // asking for exactly those listings, so service desks and meetings
+  // keep their natural order there.
+  const floorActive = !searchQuery && !filters.category && !filters.categories?.length && !selectedTags.length && !filters.suburb
   const subTagsKey = selectedTags.join(',')
   const seedMatches = !!initialBoard
     && !searchQuery
@@ -513,8 +519,9 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
       day: dayKey,
       nowMinutes,
       dropEnded: !!today && dayKey === today && hideEnded,
+      floorServices: floorActive,
     })
-  }, [listed, day, span, today, nowMinutes, effectiveWindow, hideEnded])
+  }, [listed, day, span, today, nowMinutes, effectiveWindow, hideEnded, floorActive])
 
   const rowFor = (ev: BoardEvent) => {
     const date = String(ev.date).slice(0, 10)
@@ -522,7 +529,15 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
     return { ev, status: getStatus(ev, rowDay, today, nowMinutes), start: toMinutes(ev.time) ?? 0, date }
   }
   const partOrder = isToday ? orderedDayParts(nowMinutes) : [...DAY_PARTS]
-  const groups = partOrder.map((p) => ({ ...p, rows: timed.filter((r) => r.start >= p.from && r.start < p.to) })).filter((g) => g.rows.length)
+  const groups = partOrder.map((p) => {
+    const rows = timed.filter((r) => r.start >= p.from && r.start < p.to)
+    // Default state only: a stable floor-only pass within each day-part,
+    // so service listings sit behind genuine events while the feed
+    // order stands inside each class. (A new insertion, not a change
+    // to any existing comparator: the groups path had none.)
+    if (floorActive) rows.sort((a, b) => serviceRank(a.ev.title) - serviceRank(b.ev.title))
+    return { ...p, rows }
+  }).filter((g) => g.rows.length)
   const eveningGroups = windowRank && effectiveWindow === 'evening'
     ? partOrder.map((p) => ({
       ...p,
@@ -557,7 +572,7 @@ export function EventList({ filters, searchQuery, day, today, nowMinutes, timeWi
         if (seen.has(ev.id)) return false
         seen.add(ev.id)
         return true
-      }).sort((a, b) => (resolveSchedule(a, dayKey).start ?? 0) - (resolveSchedule(b, dayKey).start ?? 0))
+      }).sort((a, b) => (floorActive ? serviceRank(a.title) - serviceRank(b.title) : 0) || (resolveSchedule(a, dayKey).start ?? 0) - (resolveSchedule(b, dayKey).start ?? 0))
       const happening = [...windowRank.lead, ...windowRank.still].filter((ev) => !seen.has(ev.id))
       return [
         { key: 'next', label: 'Coming up', rows: coming.map(rowFor), possibly: false },

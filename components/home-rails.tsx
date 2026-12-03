@@ -5,6 +5,7 @@ import { holdScrollRestore } from '@/lib/scroll-memory'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { addDays } from '@/lib/board'
 import { minutesNow, orderedWindow } from '@/lib/listing-window'
+import { serviceRank } from '@/lib/service-listing'
 import { RailCard } from '@/components/rail-card'
 import type { ClientImage } from '@/lib/images/spec'
 
@@ -177,10 +178,13 @@ export function HomeRails({
   const excluded = new Set(excludeIds ?? [])
   const tonightOrganic = orderedWindow(
     rows.filter((e) => e.date.slice(0, 10) === today || (e.endDate ? e.endDate.slice(0, 10) >= today && e.date.slice(0, 10) <= today : false)),
-    { window: 'tonight', day: today, nowMinutes: minutesNow(city), dropEnded: true },
+    { window: 'tonight', day: today, nowMinutes: minutesNow(city), dropEnded: true, floorServices: true },
   )
   const tonightSponsored = featured.filter((e) => e.sponsored && e.date.slice(0, 10) === today)
-  const weekendOrganic = rows.filter((e) => inWeekend(e, weekend.from, weekend.to))
+  // A stable floor-only pass (C8): service listings sit behind genuine
+  // events in the weekend rail; the merged feed order stands within
+  // each class — no new compound sort.
+  const weekendOrganic = rows.filter((e) => inWeekend(e, weekend.from, weekend.to)).sort((a, b) => serviceRank(a.title) - serviceRank(b.title))
   const weekendSponsored = featured.filter((e) => e.sponsored && inWeekend(e, weekend.from, weekend.to))
   const tonight = railWithExclusions(tonightSponsored, tonightOrganic, excluded)
   // Rails claim in page order (R-57): the weekend rail never repeats a

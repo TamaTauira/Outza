@@ -63,3 +63,15 @@ test('price summary rounds displayed amounts the same way as the cards (D6)', ()
   assert.equal(priceSummary({ isFree: false, price: null, priceMin: 75.2, priceMax: 75.4 }).range, '$75')
   assert.equal(priceSummary({ isFree: false, price: null, priceMin: 74.87, priceMax: 240.4 }).range, '$75 – $240')
 })
+
+test('price summary applies the C8 range cap through the shared helper', () => {
+  // The audit's sip-and-paint span, stored raw: the event page shows
+  // the same capped floor the cards show, never the pooled range.
+  const capped = priceSummary({ isFree: false, price: null, priceMin: 37.54, priceMax: 683.66 })
+  assert.equal(capped.range, 'From $38')
+  assert.equal(capped.fees, 'Booking fees may apply at checkout')
+  // A pooled free class is untouched by construction (min is 0).
+  const pooled = priceSummary({ isFree: false, price: 'Free – $683.66', priceMin: 0, priceMax: 683.66 })
+  assert.equal(pooled.range, 'From $684')
+  assert.equal(pooled.freeNote, FREE_TICKETS_NOTE)
+})

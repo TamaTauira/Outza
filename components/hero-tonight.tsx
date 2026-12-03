@@ -97,7 +97,7 @@ export function HeroTonight({
         const inTonight = (res.data.events ?? []).filter(
           (e) => e.date.slice(0, 10) === today || (e.endDate ? e.endDate.slice(0, 10) >= today && e.date.slice(0, 10) <= today : false),
         )
-        const ordered = orderedWindow(inTonight, { window: 'tonight', day: today, nowMinutes: minutesNow(city), dropEnded: true })
+        const ordered = orderedWindow(inTonight, { window: 'tonight', day: today, nowMinutes: minutesNow(city), dropEnded: true, floorServices: true })
         setRows(ordered.slice(0, 3))
       }
       setReady(true)
