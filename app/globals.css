@@ -182,6 +182,10 @@
 }
 /* The tile licence credit: small print below the map, never over it. */
 .vp-map-credit { margin: 0; }
+/* N6 (Ruthless Audit v3): the event-page venue map's single credit line.
+   11px is the audit-specified size for this legal credit only — the scoped
+   exception in scripts/check-design.ts covers this rule alone. */
+.vp-osm-credit { margin: 0; font-size: 11px; line-height: 1.35; }
 .vp-map-credit a { color: inherit; text-decoration: underline; }
 @media (max-height: 520px) and (max-width: 1023px) {
   .vp-map-toolbar { padding-top: 0.35rem; padding-bottom: 0.35rem; }

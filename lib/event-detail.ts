@@ -70,7 +70,7 @@ const cachedResolve = unstable_cache(resolveEventId, ['event-resolve-v1'], { rev
 async function queryEventCore(id: string) {
   const event = await prisma.event.findUnique({
     where: { id },
-    include: { promoter: { select: { id: true, name: true, orgName: true, proUntil: true } }, _count: { select: { attendees: true } }, imageAsset: { select: imageAssetSelect } },
+    include: { promoter: { select: { id: true, name: true, orgName: true, proUntil: true } }, _count: { select: { attendees: true } }, imageAsset: { select: imageAssetSelect }, venue: { select: { address: true } } },
   })
   if (!event || event.deletedAt) return null
   const sessionKey = sessionDateKey(event.date)
@@ -158,7 +158,12 @@ async function queryEventCore(id: string) {
     6,
   ).map((row) => presentListing(redactCommunityPublic(row)))
 
-  const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, ...rest } = redacted
+  const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, venue: _venueRecord, ...rest } = redacted as typeof redacted & { venue?: { address: string | null } | null }
+  // H4 (Ruthless Audit v3): when the event's own address and the structured
+  // Venue record disagree, the Venue record wins — the page renders one
+  // address, never both. The venue relation itself is not sent to the client.
+  const venueRecordAddress = typeof _venueRecord?.address === 'string' ? _venueRecord.address.trim() : ''
+  if (!event.communityKey && venueRecordAddress && venueRecordAddress !== (rest.venueAddress ?? '').trim()) rest.venueAddress = venueRecordAddress
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
   const payload = {
     event: {
@@ -202,7 +207,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v14'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v15'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

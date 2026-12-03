@@ -105,9 +105,12 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
             />
 
             {/* Date badge */}
-            <div className="absolute z-10 top-3 left-3 bg-white/95 dark:bg-card/95 backdrop-blur-sm rounded-lg px-2.5 py-1.5 text-center shadow-md">
-              <div className="text-lg font-bold text-primary leading-none">{day}</div>
-              <div className="text-xs font-medium text-muted-foreground uppercase">{month}</div>
+            {/* Date badge: the numeral is the day of the month, labelled
+                by the month beneath it (N6, Ruthless Audit v3 — the
+                numeral carries real meaning, so it stays, labelled). */}
+            <div className="absolute z-10 top-3 left-3 bg-white/95 dark:bg-card/95 backdrop-blur-sm rounded-lg px-2.5 py-1.5 text-center shadow-md" role="img" aria-label={`Date: ${day} ${month}`} title={`Date: ${day} ${month}`}>
+              <div className="text-lg font-bold text-primary leading-none" aria-hidden="true">{day}</div>
+              <div className="text-xs font-medium text-muted-foreground uppercase" aria-hidden="true">{month}</div>
             </div>
 
             {/* Free badge */}

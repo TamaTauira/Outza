@@ -19,7 +19,7 @@ const STACK_LABEL = navItem('itinerary').label
  * background, the pre-B8 row dress the list rows and board cards wear
  * (owner, 2026-12-03); the added state is the calendar-check glyph in
  * brand orange, the same signal the other variants give. */
-export function ItineraryButton({ event, compact = false, lineup = false, outline = false, stack = false, bare = false, surface, className }: { event: Ev; compact?: boolean; lineup?: boolean; outline?: boolean; stack?: boolean; bare?: boolean; surface?: string; className?: string }) {
+export function ItineraryButton({ event, compact = false, lineup = false, outline = false, stack = false, bare = false, bar = false, surface, className }: { event: Ev; compact?: boolean; lineup?: boolean; outline?: boolean; stack?: boolean; bare?: boolean; bar?: boolean; surface?: string; className?: string }) {
   const { has, add, remove } = useItinerary()
   const inIt = has(event.id)
   const onClick = (e: React.MouseEvent) => {
@@ -46,6 +46,28 @@ export function ItineraryButton({ event, compact = false, lineup = false, outlin
         onClick={onClick}
         className={className}
       />
+    )
+  }
+
+  if (bar) {
+    // H4 (Ruthless Audit v3): labelled button for the event page's sticky
+    // action bar, matching the bar's labelled Save.
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={inIt}
+        aria-label={iconLabel}
+        className={cn(
+          'flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-semibold transition-colors',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          inIt ? 'border-primary bg-primary/10 text-primary' : 'border-border text-foreground hover:bg-muted',
+          className,
+        )}
+      >
+        <Icon className="h-4 w-4 shrink-0" aria-hidden />
+        {iconLabel}
+      </button>
     )
   }
 

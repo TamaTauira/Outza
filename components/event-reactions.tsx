@@ -9,7 +9,7 @@ type Counts = Record<ReactionKind, number>
 
 const EMPTY: Counts = { HOT: 0, LOVE: 0, INTERESTED: 0, EXCITED: 0, GOING: 0 }
 
-export function EventReactions({ eventId, signedIn, compact = false }: { eventId: string; signedIn: boolean; compact?: boolean }) {
+export function EventReactions({ eventId, signedIn, compact = false, explainer = false }: { eventId: string; signedIn: boolean; compact?: boolean; explainer?: boolean }) {
   const pathname = usePathname()
   const router = useRouter()
   const [ready, setReady] = useState(false)
@@ -69,6 +69,9 @@ export function EventReactions({ eventId, signedIn, compact = false }: { eventId
   return (
     <div className="min-w-0">
       <p className={cn('font-medium text-muted-foreground', compact ? 'mb-1 text-caption' : 'mb-1.5 text-xs')}>What’s the vibe?</p>
+      {explainer && (
+        <p className="mb-1.5 text-xs text-muted-foreground">Reactions just update the tally — nothing is booked or saved. Going adds your name to the going list; it doesn’t add this event to your itinerary.</p>
+      )}
       <div className="flex w-full min-w-0 flex-wrap gap-2" role="group" aria-label="Event reactions">
         {REACTION_KINDS.map((kind) => {
           const active = mine.includes(kind)

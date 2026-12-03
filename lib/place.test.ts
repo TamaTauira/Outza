@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressBesideVenue, collapseRepeatedWords, formatAddress, formatVenueLine, placeLine } from './place'
+import { addressBesideVenue, collapseRepeatedWords, distanceKm, formatAddress, formatDistanceKm, formatVenueLine, looksLikeStreetAddress, normalisedAddressLine, placeLine } from './place'
 
 test('venue and suburb are not repeated', () => {
   assert.equal(formatVenueLine({ venueName: 'The Rocks', suburb: 'The Rocks', city: 'Sydney' }), 'The Rocks')
@@ -38,4 +38,35 @@ test('a detail address does not repeat the venue already shown', () => {
 
 test('a doubled city token in a venue name collapses', () => {
   assert.equal(collapseRepeatedWords('Hobart Hobart City High School'), 'Hobart City High School')
+})
+
+test('the normalised address line renders street, suburb, state and postcode once (H4)', () => {
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Art Gallery', venueAddress: '3/323 Darling St', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '3/323 Darling St, Balmain NSW',
+  )
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Art Gallery', venueAddress: '323 Darling Street #7, Balmain NSW 2041', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }),
+    '323 Darling Street #7, Balmain NSW 2041',
+  )
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Heaps Normal Health Club', venueAddress: '2/10 Brompton St, Marrickville NSW 2042', suburb: 'Marrickville', city: 'Sydney', state: 'NSW' }),
+    '2/10 Brompton St, Marrickville NSW 2042',
+  )
+  assert.equal(normalisedAddressLine({ venueAddress: '', suburb: 'Balmain', city: 'Sydney', state: 'NSW' }), '')
+})
+
+test('a street address is not a followable venue name (H4)', () => {
+  assert.equal(looksLikeStreetAddress('3/323 Darling St'), true)
+  assert.equal(looksLikeStreetAddress('323 Darling Street #7'), true)
+  assert.equal(looksLikeStreetAddress('Art Gallery of NSW'), false)
+  assert.equal(looksLikeStreetAddress('The Enmore Theatre'), false)
+  assert.equal(looksLikeStreetAddress(''), false)
+})
+
+test('distance formats under and over 10 km (H4)', () => {
+  assert.equal(formatDistanceKm(3.24), '3.2 km')
+  assert.equal(formatDistanceKm(12.6), '13 km')
+  const km = distanceKm({ lat: -33.8688, lng: 151.2093 }, { lat: -33.8568, lng: 151.2153 })
+  assert.ok(km > 1 && km < 2, `Sydney CBD to Circular Quay should be ~1.4 km, got ${km}`)
 })

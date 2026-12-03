@@ -8,6 +8,7 @@ import { Check, Plus } from 'lucide-react'
 import { Chip } from '@/components/ui/chip'
 import { cn } from '@/lib/utils'
 import { venueKey } from '@/lib/together'
+import { looksLikeStreetAddress } from '@/lib/place'
 
 /** Follow an interest tag (stored with account categories) or a venue. Signed-in only. */
 export function FollowListing({ category, venueName, city, className }: { category?: string | null; venueName?: string | null; city?: string | null; className?: string }) {
@@ -17,7 +18,12 @@ export function FollowListing({ category, venueName, city, className }: { catego
   const [venues, setVenues] = useState<string[]>([])
   const [emailOptIn, setEmailOptIn] = useState(false)
   const [loaded, setLoaded] = useState(false)
-  const key = venueName ? venueKey(venueName, city) : ''
+  // H4 (Ruthless Audit v3): some listings carry a street address in the
+  // venue-name field ("3/323 Darling St"). Following a street address is
+  // meaningless, so the venue chip is suppressed for those; the category
+  // chip ("Follow Arts & Culture") is unaffected.
+  const followableVenue = venueName && !looksLikeStreetAddress(venueName) ? venueName : null
+  const key = followableVenue ? venueKey(followableVenue, city) : ''
 
   useEffect(() => {
     if (status !== 'authenticated') return
@@ -52,7 +58,7 @@ export function FollowListing({ category, venueName, city, className }: { catego
   // Until the follows fetch lands the chips would render "+ Follow" and then
   // flip to "Following" (PRO-19). Hold them, the same way the session-loading
   // state above already holds them, until the real state is known.
-  if (status === 'loading' || (status === 'authenticated' && !loaded) || (!category && !venueName)) return null
+  if (status === 'loading' || (status === 'authenticated' && !loaded) || (!category && !followableVenue)) return null
   const tagOn = !!category && tags.includes(category)
   const venueOn = !!key && venues.includes(key)
 
@@ -64,10 +70,10 @@ export function FollowListing({ category, venueName, city, className }: { catego
           {tagOn ? `Following ${category}` : `Follow ${category} — get new dates first`}
         </Chip>
       )}
-      {venueName && (
-        <Chip pressed={venueOn} onClick={() => toggle('venue', venueName, venueOn)}>
+      {followableVenue && (
+        <Chip pressed={venueOn} onClick={() => toggle('venue', followableVenue, venueOn)}>
           {venueOn ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {venueOn ? `Following ${venueName}` : `Follow ${venueName} — get new dates first`}
+          {venueOn ? `Following ${followableVenue}` : `Follow ${followableVenue} — get new dates first`}
         </Chip>
       )}
     </div>

@@ -32,7 +32,7 @@ import { eventDetailPrice } from '@/lib/event-facts'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayTitle } from '@/lib/display-public'
 import { formatDate } from '@/lib/format'
-import { addressBesideVenue, mapsDirectionsUrl, placeLine } from '@/lib/place'
+import { mapsDirectionsUrl, normalisedAddressLine, placeLine } from '@/lib/place'
 import { descriptionParagraphs } from '@/lib/description-text'
 import { OrganiserUpdateNotice } from '@/components/organiser-update-notice'
 import { ClaimedTick } from '@/components/ClaimedTick'
@@ -103,7 +103,13 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
   const where = placeLine({ ...event, suburb })
   const addressText = typeof event.venueAddress === 'string' ? event.venueAddress.trim() : ''
   const venueLabel = typeof event.venueName === 'string' ? event.venueName.trim() : ''
-  const addressLine = addressBesideVenue(addressText, venueLabel)
+  // H4 (Ruthless Audit v3): the address renders ONCE, normalised, in this
+  // details card — "<street>, <Suburb> <STATE> <postcode>". The payload's
+  // venueAddress already prefers the structured Venue record over the
+  // event's own address when the two conflict (lib/event-detail), and the
+  // map section below the map now shows suburb + distance only, never a
+  // second copy of the address.
+  const addressLine = normalisedAddressLine({ venueAddress: addressText, venueName: venueLabel, suburb, city: event.city, state: city.state })
   const showAddress = !!addressLine
   const nameLabel = venueLabel || (showAddress ? '' : where)
   const mapsHref = mapsDirectionsUrl({
@@ -212,11 +218,6 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
         {!ended && <AddToPlanButton eventId={event.id} city={event.city} icon className="min-w-0" />}
         <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event)} />
       </div>
-      {!ended && (
-        <div data-print-hide>
-          <EventReactions eventId={event.id} signedIn={signedIn} compact />
-        </div>
-      )}
     </aside>
   )
 
@@ -314,6 +315,11 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
 
           <div className="min-w-0 space-y-4 lg:col-start-1">
             {event?.description ? <Lowdown text={event.description} /> : null}
+            {!ended && (
+              <div data-print-hide>
+                <EventReactions eventId={event.id} signedIn={signedIn} explainer />
+              </div>
+            )}
             <EventExtras event={event} />
             <FollowListing category={event.category} venueName={event.venueName} city={event.city} />
           </div>
@@ -345,11 +351,15 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
 
       {!ended && (
         <div className="vp-ticket-bar fixed inset-x-0 z-30 border-t border-border bg-background/95 px-3 py-2 backdrop-blur lg:hidden">
+          {/* H4 (Ruthless Audit v3): exactly three LABELLED actions —
+              [Save] [Add to Itinerary] [Tickets at organiser] — raised
+              clear of the nav (bottom-nav.css), with the Ask orb
+              suppressed on event pages. The price no longer sits in the
+              bar; it stays in the details card. */}
           <div className="mx-auto flex max-w-lg items-center gap-1.5">
-            <SaveButton saved={savedNow} onClick={() => toggle(event)} />
-            <ItineraryButton event={event} compact className="h-11 w-11 shadow-none" />
-            <p className="shrink-0 whitespace-nowrap text-sm font-semibold">{price}</p>
-            {outbound ? sourceLink('flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full bg-primary px-3 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90', true) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
+            <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="bar" />
+            <ItineraryButton event={event} bar />
+            {outbound ? sourceLink('flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-primary px-3 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90', true) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
           </div>
         </div>
       )}

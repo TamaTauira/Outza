@@ -116,3 +116,61 @@ export function mapsDirectionsUrl(input: {
   if (!destination) return null
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`
 }
+
+const AU_STATES = ['NSW', 'VIC', 'QLD', 'SA', 'WA', 'TAS', 'NT', 'ACT'] as const
+
+/**
+ * H4 (Ruthless Audit v3): the one normalised address line for the event
+ * page's details card — "<street>, <Suburb> <STATE> <postcode>". The raw
+ * source address is cleaned (venue name stripped, state/postcode lifted
+ * out of the street segments, suburb/city segments dropped) and the
+ * suburb, state and postcode are appended exactly once, in that order.
+ * A postcode is only ever shown when the source address carried one;
+ * the state falls back to the caller-supplied state for the event's city.
+ */
+export function normalisedAddressLine(parts: PlaceParts & { state?: string | null }): string {
+  const suburb = collapseRepeatedWords(parts.suburb ?? '')
+  const city = tidy(parts.city)
+  const raw = addressBesideVenue(parts.venueAddress, parts.venueName)
+  if (!raw) return ''
+  const postcode = raw.match(/\b(\d{4})\b/)?.[1] ?? ''
+  const stateInRaw = raw.match(new RegExp(`\\b(${AU_STATES.join('|')})\\b`))?.[1] ?? ''
+  const state = stateInRaw || tidy(parts.state ?? '')
+  const segments = raw
+    .replace(/\b(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\b\s*\d{0,4}/gi, ' ')
+    .replace(/\b\d{4}\b/g, ' ')
+    .replace(/\bAustralia\b/gi, ' ')
+    .split(',')
+    .map((segment) => collapseRepeatedWords(segment))
+    .filter((segment) => {
+      if (!segment) return false
+      if (suburb && same(segment, suburb)) return false
+      if (city && same(segment, city)) return false
+      return true
+    })
+  const locality = suburb || city
+  const tail = [locality, state, postcode].filter(Boolean).join(' ')
+  return [...segments, tail].filter(Boolean).join(', ')
+}
+
+/** True when a "venue name" is really a street address (a number or a street-type word). */
+export function looksLikeStreetAddress(value?: string | null): boolean {
+  const text = tidy(value ?? '')
+  if (!text) return false
+  return STREETISH.test(text)
+}
+
+/** Great-circle distance in kilometres between two coordinate pairs. */
+export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = (deg: number) => (deg * Math.PI) / 180
+  const dLat = rad(b.lat - a.lat)
+  const dLng = rad(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2
+  return 6371 * 2 * Math.asin(Math.sqrt(h))
+}
+
+/** "3.2 km" under 10 km, whole kilometres above. */
+export function formatDistanceKm(km: number): string {
+  if (!Number.isFinite(km) || km < 0) return ''
+  return km < 10 ? `${km.toFixed(1)} km` : `${Math.round(km)} km`
+}

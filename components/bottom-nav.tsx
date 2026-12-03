@@ -233,6 +233,12 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
   // is on the page. Shared with the promoter tab bar.
   useBottomInsetPublisher(navRef)
 
+  // H4 (Ruthless Audit v3): on event pages the Ask item renders without
+  // the raised orb (see .vp-ask--in-bar in bottom-nav.css), so the event
+  // page's sticky action bar is the only bar stacked above the nav. The
+  // Ask sheet itself still opens from the same button.
+  const isEventPage = pathname?.startsWith('/events/') ?? false
+
   const openAsk = () => {
     setAskCity(pageCity(userIdRef.current))
     setAskToday(sydneyToday())
@@ -275,7 +281,7 @@ export function BottomNav({ savedCount, ready = true }: { savedCount: number; re
           <button
             ref={askButton}
             type="button"
-            className="vp-ask"
+            className={isEventPage ? 'vp-ask vp-ask--in-bar' : 'vp-ask'}
             aria-label="Ask: search in your own words"
             aria-expanded={askOpen}
             aria-controls="vp-ask-sheet"
