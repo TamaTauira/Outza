@@ -94,10 +94,20 @@ export function DateRangeFields({
   dateFrom,
   dateTo,
   onCommit,
+  externalDeps,
 }: {
   dateFrom: string
   dateTo: string
   onCommit: (field: 'dateFrom' | 'dateTo', iso: string) => void
+  /**
+   * Values owned by the caller that change whenever a committed filter
+   * action happens outside these fields (a preset, Reset, a bar pick, a
+   * toggle, a suburb/type pick). The date strings alone cannot signal
+   * that: an external write of the same string ('' over '', a preset
+   * whose from equals the committed from) is indistinguishable from
+   * nothing happening, so the caller passes this signal explicitly.
+   */
+  externalDeps: unknown[]
 }) {
   const [textFrom, setTextFrom] = useState(() => isoToAu(dateFrom))
   const [textTo, setTextTo] = useState(() => isoToAu(dateTo))
@@ -113,15 +123,13 @@ export function DateRangeFields({
   useEffect(() => {
     if (focusedRef.current !== 'dateTo') setTextTo(isoToAu(dateTo))
   }, [dateTo])
-  // Recompute the error whenever the committed range changes externally
-  // (Reset, a preset pick): a field whose committed value just changed
-  // and that is not focused is about to be re-synced by the effects
-  // above, so its post-sync text is isoToAu(committed); every other
-  // field keeps its current text (a focused field, or one holding an
-  // uncommitted entry while only the other field's value changed).
-  // Deriving from those post-sync texts makes the pair land
-  // text-then-error consistently — a reset or preset range ends with
-  // the error off, and a sitting invalid entry stays in error.
+  // Recompute the error whenever a committed date string changes: a
+  // field whose committed value just changed and that is not focused
+  // is about to be re-synced by the effects above, so its post-sync
+  // text is isoToAu(committed); every other field keeps its current
+  // text. Uncommitted text therefore survives blur and this recompute,
+  // and is re-synced only when its own committed value changes or when
+  // the external-action effect below lands.
   const prevCommittedRef = useRef({ from: dateFrom, to: dateTo })
   useEffect(() => {
     const prev = prevCommittedRef.current
@@ -131,6 +139,38 @@ export function DateRangeFields({
     setError(pairError(nextFrom, nextTo, dateFrom, dateTo))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateFrom, dateTo])
+  // External-action signal: the effects above are keyed on the date
+  // strings, so an external committed action that writes the same
+  // strings (Reset or a bar clear over already-empty dates, a preset
+  // whose from equals the committed from) would otherwise leave
+  // uncommitted text and its error standing. This effect runs whenever
+  // the caller's externalDeps change. A commit made by these fields
+  // themselves also changes those deps (the parent rebuilds its filter
+  // state), so attemptCommit and the clear path record the intended
+  // resulting pair in echoRef before calling onCommit: if the pair
+  // that lands equals that echo, this change is our own — the commit
+  // paths already managed text and error for it, so the echo is
+  // consumed and nothing else happens (a sitting invalid entry in the
+  // other field, and its error, survive). Any other landing — an
+  // external action, or a preset batched with an own commit whose pair
+  // differs from the echo — is treated as external: unfocused fields
+  // re-sync to their committed values and the error is recomputed from
+  // the post-sync texts (a focused field keeps its current text).
+  const echoRef = useRef<[string, string] | null>(null)
+  useEffect(() => {
+    const pair: [string, string] = [dateFrom, dateTo]
+    if (echoRef.current && pair[0] === echoRef.current[0] && pair[1] === echoRef.current[1]) {
+      echoRef.current = null
+      return
+    }
+    echoRef.current = null
+    const nextFrom = focusedRef.current !== 'dateFrom' ? isoToAu(dateFrom) : textFrom
+    const nextTo = focusedRef.current !== 'dateTo' ? isoToAu(dateTo) : textTo
+    if (focusedRef.current !== 'dateFrom') setTextFrom(nextFrom)
+    if (focusedRef.current !== 'dateTo') setTextTo(nextTo)
+    setError(pairError(nextFrom, nextTo, dateFrom, dateTo))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, externalDeps)
   const textFor = (field: 'dateFrom' | 'dateTo') => (field === 'dateFrom' ? textFrom : textTo)
   const setTextFor = (field: 'dateFrom' | 'dateTo', value: string) =>
     field === 'dateFrom' ? setTextFrom(value) : setTextTo(value)
@@ -143,20 +183,22 @@ export function DateRangeFields({
       setError(pairError(nextTextFrom, nextTextTo, dateFrom, dateTo))
       return
     }
-    onCommit(field, iso)
     const intendedFrom = field === 'dateFrom' ? iso : dateFrom
     const intendedTo = field === 'dateTo' ? iso : dateTo
+    echoRef.current = [intendedFrom, intendedTo]
+    onCommit(field, iso)
     setError(pairError(nextTextFrom, nextTextTo, intendedFrom, intendedTo))
   }
   const handleChange = (field: 'dateFrom' | 'dateTo', raw: string) => {
     const result = typedAuDate(raw)
     setTextFor(field, result.text)
     if (result.text === '') {
-      onCommit(field, '')
       const nextTextFrom = field === 'dateFrom' ? '' : textFrom
       const nextTextTo = field === 'dateTo' ? '' : textTo
       const intendedFrom = field === 'dateFrom' ? '' : dateFrom
       const intendedTo = field === 'dateTo' ? '' : dateTo
+      echoRef.current = [intendedFrom, intendedTo]
+      onCommit(field, '')
       setError(pairError(nextTextFrom, nextTextTo, intendedFrom, intendedTo))
     } else if (result.iso) attemptCommit(field, result.iso, result.text)
   }
@@ -274,6 +316,7 @@ export function WhenMenu({
       <DateRangeFields
         dateFrom={filters.dateFrom}
         dateTo={filters.dateTo}
+        externalDeps={[filters]}
         onCommit={(field, iso) => onChange({ ...filters, [field]: iso, datePreset: '' })}
       />
     </div>
@@ -535,6 +578,7 @@ export function LocalFilterMenuPanel({
         <DateRangeFields
           dateFrom={dateFrom}
           dateTo={dateTo}
+          externalDeps={[when, suburb, isFree, isLGBTI, pickedTypes]}
           onCommit={(field, iso) => (field === 'dateFrom' ? onRange(iso, dateTo) : onRange(dateFrom, iso))}
         />
       </div>
