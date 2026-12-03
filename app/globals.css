@@ -1266,17 +1266,17 @@ a[class*="w-9"] {
   min-height: 44px;
 }
 
-/* The category rows opt out, like the date picker: every item in them
-   is drawn on a 36px grid (each declares h-9), and inflated to 44px only
-   the items that paint a background show their box — so the pressed
-   category pill towers over the bare-text labels beside it, off the row's
-   rhythm. The chips stay wide targets; the rows keep their designed height
-   and every item centres on the one line. The same chips render in two
-   rows — the board's (see .vp-filter-cats in filter-bar.tsx) and the one
-   over the map (see .vp-map-chips in map-view.tsx) — so both opt out. */
+/* The category rows carry the 44px tap-target floor (audit v3 H10):
+   the shared CategoryChip declares min-h-11, and this unlayered rule
+   must never cap it below that floor — unlayered CSS outranks the
+   layered Tailwind utility, so a lower value here silently vetoes the
+   component. The same chips render in two rows — the board's (see
+   .vp-filter-cats in filter-bar.tsx) and the one over the map (see
+   .vp-map-chips in map-view.tsx) — so both selectors carry the floor.
+   Pinned by lib/b12-tap-targets.test.ts. */
 .vp-filter-cats > button,
 .vp-map-chips > button {
-  min-height: 36px;
+  min-height: 44px;
 }
 
 /* Frosted header fill. contain: paint clips the blur kernel so it cannot
@@ -1415,6 +1415,10 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
+  /* Audit v3 H10: link lists get 6px of vertical padding and a 28px
+     line-height so footer city/legal links are comfortably tappable. */
+  padding: 6px 0;
+  line-height: 1.75rem;
   font-size: 0.9375rem;
   color: hsl(var(--foreground));
 }

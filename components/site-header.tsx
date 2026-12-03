@@ -282,7 +282,7 @@ function AuthHeader() {
   return (
     <SiteHeaderFrame>
       <LogoHomeLink size="md" className="vp-header-brand" />
-      <Link href="/" className="ml-auto inline-flex h-11 items-center px-3 text-sm font-medium text-muted-foreground hover:text-foreground">Back</Link>
+      <Link href="/" className="ml-auto inline-flex h-11 items-center px-3 text-base font-semibold text-muted-foreground hover:text-foreground">← Back</Link>
     </SiteHeaderFrame>
   )
 }

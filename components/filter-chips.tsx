@@ -2,7 +2,8 @@ import { LayoutGrid } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /**
- * The category chip of the browse filter bars: a 36px pill carrying the
+ * The category chip of the browse filter bars: a 44px-minimum pill (audit
+ * v3 H10: 10px vertical padding, min-height 44px) carrying the
  * category's icon in its brand colour, the active one carrying the one
  * selected treatment shared by every pill, chip and segmented control
  * (R-55): brand orange with near-black ink at weight 600. First built for Explore's "Browse everything" header and shared
@@ -16,7 +17,7 @@ export function CategoryChip({ active, onClick, label, Icon, color }: { active: 
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors',
+        'inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2.5 text-sm transition-colors',
         active ? 'bg-primary font-semibold text-on-primary' : 'text-foreground'
       )}
     >

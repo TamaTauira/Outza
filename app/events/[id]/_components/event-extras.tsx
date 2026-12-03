@@ -112,11 +112,14 @@ export function EventExtras({ event }: { event: any }) {
         <section>
           <h3 className="text-sm font-semibold mb-1 flex items-center gap-1.5"><Bus className="w-3.5 h-3.5 text-primary" />Getting there</h3>
           {travel && <p className="text-sm text-foreground mb-1.5">{travel}</p>}
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-muted-foreground">
-            <a href={dir('transit')} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">Public transport</a>
-            <a href={dir('walking')} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">Walking</a>
-            <a href={dir('driving')} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">Driving</a>
-            {transit && <a href={transit.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">{transit.name} trip planner</a>}
+          {/* Audit v3 H10: the transport links are 44px pill buttons in
+              a row, not 16–20px text links. Map attribution stays legal
+              text elsewhere; these are actions. */}
+          <div className="flex flex-wrap gap-2">
+            <a href={dir('transit')} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted">Public transport</a>
+            <a href={dir('walking')} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted">Walking</a>
+            <a href={dir('driving')} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted">Driving</a>
+            {transit && <a href={transit.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center rounded-full border border-border bg-card px-4 text-sm font-semibold text-foreground hover:bg-muted">{transit.name} trip planner</a>}
           </div>
         </section>
       )}
