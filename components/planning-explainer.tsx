@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Bookmark, ListOrdered, Users, X } from 'lucide-react'
+import { Bookmark, Users, X } from 'lucide-react'
+import { CalendarPlusIcon } from '@/components/calendar-plus-icon'
 
 const SEEN_KEY = 'vp-planning-explainer-v1'
 
@@ -29,7 +30,7 @@ export function PlanningExplainer() {
 
   const rows = [
     { Icon: Bookmark, name: 'Saved', line: 'The keepers you like the look of. No date pressure — they wait here until you’re ready.', href: '/saved' },
-    { Icon: ListOrdered, name: 'Itinerary', line: 'One day, stop by stop: times, travel and the order you’ll do them in.', href: '/itinerary' },
+    { Icon: CalendarPlusIcon, name: 'Itinerary', line: 'One day, stop by stop: times, travel and the order you’ll do them in.', href: '/itinerary' },
     { Icon: Users, name: 'Together', line: 'A shortlist you share with your people, so the group can vote.', href: '/together' },
   ]
 
