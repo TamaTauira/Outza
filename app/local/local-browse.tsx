@@ -137,7 +137,7 @@ export function LocalBrowse({
   city, setCity, query, setQuery, applyQuery, appliedQuery, suburb, setSuburb, suburbs, categories, setCategories, when, setWhen,
   isFree, isLGBTI, onToggleFilter, onResetFilters, dateFrom, dateTo, onRange, onPreset,
   items, error, onRetry, days, today, hotKey, setHotKey,
-  closed, setClosed, more, setMore, isSaved, save, onList, onMine, onHow, nowMinutes, updatedAt,
+  closed, setClosed, more, setMore, isSaved, save, onList, onMine, onHow, hasListings, nowMinutes, updatedAt,
 }: {
   city: string
   setCity: (city: string) => void
@@ -325,7 +325,13 @@ export function LocalBrowse({
         </div>
         <div className="relative mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={onList} className="inline-flex h-11 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white">Add yours</button>
-          <button type="button" onClick={onMine} className="inline-flex h-11 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white">Your listings</button>
+          {/* Audit v3 N15b: "Your listings" addresses a first-timer who
+              has none. With zero listings the same button (same
+              destination, same onMine behaviour) reads as the invitation
+              instead; anyone with a listing keeps "Your listings".
+              hasListings is the parent's own count (local-client: the
+              signed-in user's loaded listings + community listings). */}
+          <button type="button" onClick={onMine} className="inline-flex h-11 items-center rounded-full bg-white/15 px-4 text-sm font-semibold text-white">{hasListings ? 'Your listings' : 'List something'}</button>
           <button type="button" onClick={onHow} className="inline-flex h-11 items-center rounded-full bg-white/10 px-4 text-sm font-semibold text-white">How it works</button>
         </div>
       </HeroCard>

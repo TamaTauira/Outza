@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 import { eventPictureFrom } from '@/lib/images/display-spec'
 import Link from 'next/link'
-import { ArrowLeft, ExternalLink, Tag, Loader2, Megaphone, Users, Share2, Repeat } from 'lucide-react'
+import { ArrowLeft, CalendarCheck, DoorOpen, ExternalLink, Tag, Loader2, Megaphone, Ticket, Users, Share2, Repeat } from 'lucide-react'
 import { EventActionButton, eventActionRowClass } from '@/components/event-action-button'
 import { EventDetailRow, EventDetails } from '@/components/event-details'
 import { SaveButton } from '@/components/save-button'
@@ -29,6 +29,7 @@ import { AddToPlanButton } from '@/components/add-to-plan'
 import { cityDef, displaySuburb } from '@/lib/cities'
 import { cityPath, isPastEvent } from '@/lib/seo'
 import { eventDetailPrice } from '@/lib/event-facts'
+import { eventEntryLine } from '@/lib/event-entry'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayTitle } from '@/lib/display-public'
 import { formatDate } from '@/lib/format'
@@ -145,6 +146,15 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
     range: event.quality?.price?.range,
   })
   const price = priced.label
+  // The one structured entry line (audit v3 N15d): rendered only when
+  // the event's own source data states it — explicit wording in the
+  // captured description, or the structured isFree flag (see
+  // lib/event-entry for the mapping and the never-infer rule). Null
+  // renders nothing. The line states the ORGANISER's entry rule; it
+  // carries no link and implies no VibePeep booking (VibePeep never
+  // sells tickets).
+  const entryLine = eventEntryLine({ isFree: event?.isFree, description: event?.description })
+  const entryIcon = entryLine === 'Bookings essential' ? CalendarCheck : entryLine === 'Walk-ins welcome' ? DoorOpen : Ticket
   const tags: string[] = event?.subTags ?? []
   const savedNow = isSaved(event.id, event.seriesKey)
   const outbound = eventOutbound(event)
@@ -210,6 +220,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
           <>
             {event?.capacity > 0 ? <EventDetailRow icon={Users}>Capacity {Number(event.capacity).toLocaleString('en-AU')}</EventDetailRow> : null}
             {event.quality?.recurrence ? <EventDetailRow icon={Repeat}>{event.quality.recurrence}</EventDetailRow> : null}
+            {entryLine ? <EventDetailRow icon={entryIcon}>{entryLine}</EventDetailRow> : null}
           </>
         )}
       />

@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { holdScrollRestore } from '@/lib/scroll-memory'
-import Link from 'next/link'
-import { ChevronLeft, ChevronRight, MapPin } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, MapPin } from 'lucide-react'
 import { SaveButton } from '@/components/save-button'
 import { RailCard } from '@/components/rail-card'
 import { useSaved, type SavedEvent } from '@/lib/saved'
@@ -195,13 +194,22 @@ function FeaturedRailCard({ it }: { it: FeaturedItem }) {
  */
 function HouseCard({ city }: { city: string }) {
   const place = city || 'Australia'
+  // Audit v3 N15c: this tile was a card-styled anchor link to the
+  // board's line-up id whose only effect was scrolling to the board — a control look for
+  // a scroll, which read as "did that do anything?" when tapped. It is
+  // now what it always was: a plain signpost at the end of the rail.
+  // No link, no button, no card chrome or hover affordance — just the
+  // HOUSE AD label (owner-ratified, unchanged), the line, and a down
+  // cue saying the board is below. The #line-up anchor target itself
+  // (the board panel in home-client) is untouched, and the rail's real
+  // cards keep their links.
   return (
-    <Link href="#line-up" className="flex w-[200px] shrink-0 snap-start flex-col justify-center gap-2 rounded-card border border-border bg-card p-4 transition hover:shadow-md lg:w-[calc((100%-4*var(--vp-card-gap))/5)]">
+    <div className="flex w-[200px] shrink-0 snap-start flex-col justify-center gap-2 p-4 lg:w-[calc((100%-4*var(--vp-card-gap))/5)]">
       <span className="self-start rounded bg-black px-1.5 py-0.5 text-xs font-bold text-white">HOUSE AD</span>
       <MapPin className="h-6 w-6 text-primary" aria-hidden />
       <p className="text-sm font-semibold">More on in {place}</p>
-      <p className="text-xs text-muted-foreground">Gigs, markets, fairs and free things — the whole board, one tap away.</p>
-      <p className="text-xs font-semibold text-primary">Browse the board</p>
-    </Link>
+      <p className="text-xs text-muted-foreground">Gigs, markets, fairs and free things — the whole board is just below.</p>
+      <p className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground">Keep scrolling <ChevronDown className="h-3.5 w-3.5" aria-hidden /></p>
+    </div>
   )
 }
