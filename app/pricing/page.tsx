@@ -28,12 +28,17 @@ export default async function PricingPage() {
   // CTA labels name the action the card starts (audit v2), never "See".
   const TIER_CTA: Record<string, string> = { SILVER: 'Boost this event', BRONZE: 'Spotlight this event', GOLD: 'Headline this event' }
 
-  // The Featured row is a ladder (P8): Headliner on top, Spotlight above
-  // Boost, Boost in the event's city. Cards, the ladder strip and the
-  // compare table all read in this order, top rung first.
-  const LADDER_RUNG: Record<string, string> = { GOLD: 'FEATURED ROW · RUNG 1 OF 3 — TOP', BRONZE: 'FEATURED ROW · RUNG 2 OF 3', SILVER: 'FEATURED ROW · RUNG 3 OF 3' }
-  const LADDER_STRIP: Record<string, string> = { GOLD: 'TOP OF THE FEATURED ROW', BRONZE: 'FEATURED ROW · ABOVE BOOST', SILVER: 'FEATURED ROW IN YOUR CITY' }
-  const ladderTiers = [...TIERS].sort((a, b) => ['GOLD', 'BRONZE', 'SILVER'].indexOf(a.key) - ['GOLD', 'BRONZE', 'SILVER'].indexOf(b.key))
+  // The Featured row order (P8, restated as outcomes in audit v3 B04):
+  // Headliner on top, Spotlight above Boost, Boost in the event's city.
+  // The first-viewport price rows, the cards and the compare table all
+  // read in this order, top placement first. Copy names what the buyer
+  // gets and where it appears — never the mechanics behind the order.
+  const ROW_OUTCOME: Record<string, string> = { GOLD: "Top of your city's Featured row", BRONZE: 'Featured row, above Boost', SILVER: 'Featured row in your city' }
+  // Extra campaign lengths named in each first-viewport price row, after
+  // the headline length. Every price renders from TIERS (the billing
+  // config), never from a hard-coded figure.
+  const ROW_ALT_DAYS: Record<string, (7 | 14 | 30)[]> = { GOLD: [], BRONZE: [30], SILVER: [14, 30] }
+  const orderedTiers = [...TIERS].sort((a, b) => ['GOLD', 'BRONZE', 'SILVER'].indexOf(a.key) - ['GOLD', 'BRONZE', 'SILVER'].indexOf(b.key))
 
   // One plan list for the monthly group: the standing Free tier first,
   // then ORGANISER_PLANS — the same list Pro & billing renders.
@@ -57,25 +62,27 @@ export default async function PricingPage() {
       <PromoterSalesHeader accountHref={claimHref} />
       <main className="vp-wrap vp-page-top px-4 pb-16 sm:px-6">
         <h1 className="font-display text-h1">What promotion costs</h1>
-        <p className="mt-3 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
         {!cardsLive && <p className="mt-3 max-w-2xl text-sm font-medium">{PAYMENTS_LINE}</p>}
-
-        <h2 className="mt-10 font-display text-2xl font-bold">Promote one event</h2>
-        <p className="mt-3 max-w-2xl text-muted-foreground">One-off campaigns · one payment per event · every placement labelled Sponsored. The Featured row is a ladder — each rung sits above the one below it.</p>
-        <div className="mt-6 space-y-3">
-          {ladderTiers.map((t) => (
-            <div key={t.key} className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-5 py-4">
-              <span className="font-display text-lg font-bold">{t.name}</span>
-              <span className="text-right text-xs font-bold uppercase tracking-wider text-muted-foreground">{LADDER_STRIP[t.key]}</span>
+        <div className="mt-5 space-y-2">
+          {orderedTiers.map((t) => (
+            <div key={t.key} className="rounded-2xl border border-border bg-card px-4 py-3">
+              <p className="text-base leading-snug"><span className="font-display font-bold">{t.name}</span> — {formatAud(t.prices[t.headlineDays])} / {t.headlineDays} days{ROW_ALT_DAYS[t.key].length > 0 && <> (also {ROW_ALT_DAYS[t.key].map((d) => `${formatAud(t.prices[d])} / ${d} days`).join(', ')})</>} · {ROW_OUTCOME[t.key]}</p>
             </div>
           ))}
+          <div className="rounded-2xl border border-border bg-card px-4 py-3">
+            <p className="text-base leading-snug"><span className="font-display font-bold">{PRO_PLAN.name}</span> — {formatAud(PRO_PLAN.priceCents)} / {PRO_PLAN.days} days · {PRO_PLAN.discountPct}% off campaigns, add-ons and short boosts while it is active</p>
+          </div>
         </div>
+        <p className="mt-5 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
+
+        <h2 className="mt-10 font-display text-2xl font-bold">Promote one event</h2>
+        <p className="mt-3 max-w-2xl text-muted-foreground">One-off campaigns · one payment per event · every placement labelled Sponsored. Headliner sits at the top of your city’s Featured row, Spotlight sits above Boost, and Boost sits in your city’s Featured row.</p>
 
         <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {ladderTiers.map((t) => (
+          {orderedTiers.map((t) => (
             <div key={t.key} className={`relative flex flex-col rounded-2xl border bg-card p-6 shadow-sm ${t.key === 'BRONZE' ? 'border-primary ring-2 ring-primary/30' : 'border-border'}`}>
               {t.key === 'BRONZE' && <span className="absolute -top-3 left-6 rounded-full bg-primary px-2.5 py-0.5 text-xs font-bold text-primary-foreground">Start here</span>}
-              <span className="mb-4 flex justify-center rounded-full border border-border px-3 py-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">{LADDER_RUNG[t.key]}</span>
+              <span className="mb-4 flex justify-center rounded-full border border-border px-3 py-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">{ROW_OUTCOME[t.key]}</span>
               <span className="h-1.5 w-12 rounded-full" style={{ backgroundColor: t.color }} />
               <p className="mt-4 font-display text-xl font-bold">{t.name}</p>
               <p className="text-sm text-muted-foreground">{t.tagline}</p>
@@ -87,15 +94,18 @@ export default async function PricingPage() {
         </div>
         <p className="mt-4 text-sm text-muted-foreground">{DIGITAL_SERVICE_LINE}</p>
 
-        <h2 id="compare" className="mt-12 scroll-mt-24 font-display text-2xl font-bold">Compare campaign lengths</h2>
+        <h2 className="mt-12 font-display text-2xl font-bold">More ways to promote</h2>
+        <p className="mt-3 max-w-2xl text-muted-foreground">Shorter, smaller placements for a single event — the Featured row above is the main offer.</p>
+
+        <h3 id="compare" className="mt-8 scroll-mt-24 font-display text-xl font-bold">Compare campaign lengths</h3>
         <div className="mt-4 grid gap-3 md:hidden">
-          {ladderTiers.map((t) => (
+          {orderedTiers.map((t) => (
             <article key={t.key} className="rounded-2xl border border-border bg-card p-4">
               <h3 className="font-semibold">{t.name}</h3>
               <ul className="mt-2 space-y-1 text-sm">
                 {DURATIONS.map((d) => <li key={d.days} className="flex justify-between gap-3"><span className="text-muted-foreground">{d.label}</span><span className="font-medium tabular-nums">{formatAud(t.prices[d.days])}</span></li>)}
               </ul>
-              <p className="mt-2 text-sm text-muted-foreground">{t.key === 'GOLD' ? 'Top of your city’s Featured band' : t.key === 'BRONZE' ? 'Featured band, above Boost' : 'Featured band in your city'}</p>
+              <p className="mt-2 text-sm text-muted-foreground">{t.key === 'GOLD' ? 'Top of your city’s Featured row' : t.key === 'BRONZE' ? 'Featured row, above Boost' : 'Featured row in your city'}</p>
             </article>
           ))}
         </div>
@@ -109,30 +119,30 @@ export default async function PricingPage() {
               </tr>
             </thead>
             <tbody>
-              {ladderTiers.map((t) => (
+              {orderedTiers.map((t) => (
                 <tr key={t.key} className="border-t border-border">
                   <th className="px-4 py-3 font-semibold">{t.name}</th>
                   {DURATIONS.map((d) => <td key={d.days} className="px-4 py-3 font-mono">{formatAud(t.prices[d.days])}</td>)}
-                  <td className="px-4 py-3 text-muted-foreground">{t.key === 'GOLD' ? 'Top of your city’s Featured band' : t.key === 'BRONZE' ? 'Featured band, above Boost' : 'Featured band in your city'}</td>
+                  <td className="px-4 py-3 text-muted-foreground">{t.key === 'GOLD' ? 'Top of your city’s Featured row' : t.key === 'BRONZE' ? 'Featured row, above Boost' : 'Featured row in your city'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <h2 className="mt-12 font-display text-2xl font-bold">Passes — when it’s last minute</h2>
-        <p className="mt-3 max-w-2xl text-muted-foreground">One-off · a Sponsored card in Coming up next for that city. They do not replace the Featured row.</p>
+        <h3 className="mt-10 font-display text-xl font-bold">Passes — when it’s last minute</h3>
+        <p className="mt-3 max-w-2xl text-muted-foreground">One-off · your event as a Sponsored card in Coming up next in its city. They do not replace the Featured row.</p>
         <div className="mt-6 grid gap-5 md:grid-cols-2">
           {Object.values(BOOSTS).map((boost) => (
             <article key={boost.id} className="rounded-2xl border border-border bg-card p-6 shadow-sm">
               <h3 className="font-display text-xl font-bold">{boost.name}</h3>
               <p className="mt-3 text-3xl font-bold tabular-nums">{formatAud(boost.priceCents)}<span className="text-sm font-normal text-muted-foreground"> · up to {boost.maxMinutes / 60} hours</span></p>
-              <p className="mt-3 text-sm text-muted-foreground">Coming up next in the event’s city, labelled Sponsored, until the end you pick or the impression cap.</p>
+              <p className="mt-3 text-sm text-muted-foreground">Your event in Coming up next in its city, labelled Sponsored, until the end you pick or the impression cap.</p>
             </article>
           ))}
         </div>
 
-        <h2 className="mt-12 font-display text-2xl font-bold">Extras for one event</h2>
+        <h3 className="mt-10 font-display text-xl font-bold">Extras for one event</h3>
         <div className="mt-6 grid gap-5 md:grid-cols-2">
           <article className="rounded-2xl border border-border bg-card p-6 shadow-sm">
             <h3 className="font-display text-xl font-bold">{PRO_PLAN.name}</h3>
@@ -141,7 +151,7 @@ export default async function PricingPage() {
           </article>
           <article className="rounded-2xl border border-border bg-card p-6 shadow-sm">
             <h3 className="font-display text-xl font-bold">Local recommendation</h3>
-            <p className="mt-2 text-sm text-muted-foreground">The &ldquo;Recommended&rdquo; pick beneath an event — the same product sold as Local ads, under this one name.</p>
+            <p className="mt-2 text-sm text-muted-foreground">Your place as the &ldquo;Recommended&rdquo; pick beneath an event, until that event ends.</p>
             <p className="mt-3 text-3xl font-bold tabular-nums">{formatAud(LOCAL_AD.priceCents)}</p>
             <p className="mt-3 text-sm text-muted-foreground">Runs until the event ends. One per event. Cancelling it yourself takes it off the page and does not automatically refund a spot that ran. See the refund policy.</p>
           </article>
