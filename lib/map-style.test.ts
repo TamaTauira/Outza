@@ -4,15 +4,58 @@ import { test } from 'node:test'
 import { categoryPinHtml, categoryTint, CATEGORY_PIN_ANCHOR, CATEGORY_PIN_GLYPHS, CATEGORY_PIN_SIZE, eventPinHtml, MAP_ATTRIBUTION, MAP_STYLE_DARK, MAP_STYLE_LIGHT, vibeMapStyle } from './map-style'
 import { TIERS, tierDef } from './tiers'
 
-test('the basemap uses OpenFreeMap stock styles and keeps attribution', () => {
+test('the basemap uses OpenFreeMap and keeps attribution', () => {
   assert.equal(vibeMapStyle(false), MAP_STYLE_LIGHT)
   assert.equal(vibeMapStyle(true), MAP_STYLE_DARK)
   assert.equal(MAP_STYLE_LIGHT, 'https://tiles.openfreemap.org/styles/positron')
-  assert.equal(MAP_STYLE_DARK, 'https://tiles.openfreemap.org/styles/dark')
   assert.match(MAP_ATTRIBUTION, /href="https:\/\/openfreemap.org"/)
   assert.match(MAP_ATTRIBUTION, /href="https:\/\/www\.openmaptiles\.org\/"/)
   assert.match(MAP_ATTRIBUTION, /href="https:\/\/www\.openstreetmap\.org\/copyright"/)
   assert.match(MAP_ATTRIBUTION, /OpenStreetMap<\/a> contributors/)
+})
+
+test('the dark basemap is our own style on the same OpenFreeMap tiles, with the corrected palette', () => {
+  // The stock OpenFreeMap dark style painted its background rgb(12,12,12)
+  // and its land, roads and water within a point or two of it, so the dark
+  // map rendered as a black void. The dark style is ours now (owner-approved
+  // Option 1, 2026-12-03): same free, keyless tile service, corrected palette.
+  assert.equal(MAP_STYLE_DARK.version, 8)
+  const sources = MAP_STYLE_DARK.sources as Record<string, { url?: string }>
+  assert.equal(sources.openmaptiles?.url, 'https://tiles.openfreemap.org/backup_planet')
+  assert.match(String(MAP_STYLE_DARK.glyphs), /^https:\/\/tiles\.openfreemap\.org\/fonts\//)
+  assert.match(String(MAP_STYLE_DARK.sprite), /^https:\/\/tiles\.openfreemap\.org\/sprites\//)
+  const paint = (id: string) =>
+    (MAP_STYLE_DARK.layers.find((l) => l.id === id) as { paint?: Record<string, unknown> } | undefined)?.paint ?? {}
+  assert.equal(paint('background')['background-color'], '#0d1114')
+  assert.equal(paint('water')['fill-color'], '#1c2f42')
+  assert.equal(paint('landuse_residential')['fill-color'], '#161b20')
+  assert.equal(paint('landcover_wood')['fill-color'], '#182420')
+  assert.equal(paint('landuse_park')['fill-color'], '#182420')
+  assert.equal(paint('building')['fill-color'], '#1e242a')
+  assert.equal(paint('building')['fill-outline-color'], '#30363d')
+  assert.equal(paint('highway_minor')['line-color'], '#2c333a')
+  assert.equal(paint('highway_major_inner')['line-color'], '#4b545e')
+  assert.equal(paint('highway_motorway_inner')['line-color'], '#66707b')
+  assert.equal(paint('highway_motorway_casing')['line-color'], '#05070a')
+  assert.equal(paint('place_city')['text-color'], '#aeb8c0')
+  assert.equal(paint('water_name')['text-color'], '#7e97a8')
+  assert.equal(paint('boundary_country_z5-')['line-color'], '#595959')
+  // The rest of the palette's reach, so no layer family can silently drift
+  // back to the stock near-black values either.
+  assert.equal(MAP_STYLE_DARK.layers.length, 47)
+  assert.equal(paint('waterway')['line-color'], '#1c2f42')
+  assert.equal(paint('railway')['line-color'], '#2c333a')
+  assert.equal(paint('railway_dashline')['line-color'], '#0d1114')
+  assert.equal(paint('aeroway-runway')['line-color'], '#4b545e')
+  assert.equal(paint('aeroway-taxiway')['line-color'], '#2c333a')
+  assert.equal(paint('road_pier')['line-color'], '#2c333a')
+  assert.equal(paint('highway_path')['line-color'], '#2c333a')
+  assert.equal(paint('highway_major_casing')['line-color'], '#05070a')
+  assert.equal(paint('highway_name_other')['text-color'], '#aeb8c0')
+  assert.equal(paint('highway_name_motorway')['text-color'], '#aeb8c0')
+  assert.equal(paint('place_suburb')['text-color'], '#aeb8c0')
+  assert.equal(paint('place_country_major')['text-color'], '#aeb8c0')
+  assert.equal(paint('boundary_state')['line-color'], '#595959')
 })
 
 test('the event pin is an orange teardrop', () => {
