@@ -383,6 +383,55 @@ export function boardEndedCount(
   return ended
 }
 
+export interface BoardMapCounts {
+  /** Counted rows carrying a pin (post-shaping latitude/longitude). */
+  pinned: number
+  /** The board's stated total for the scope: the whole set less the ended rows. */
+  total: number
+  /** Counted rows with no pin — total - pinned, by construction. */
+  unpinned: number
+}
+
+/**
+ * The map chip's three numbers for one board query (audit v2 H8): how
+ * many of the board's events are on the map, the board's total for the
+ * same scope, and how many have no location. All three come from the
+ * same full gathered set the feed's total comes from — never from the
+ * page of rows a surface happens to hold, and never from the map's
+ * current frame — so the chip's total is the board's stated total for
+ * the span scope the map fetches: the number the board's unwindowed
+ * headline states. (The list's windowed headlines — 'now', 'evening' —
+ * are subsets of that span by design and state less; the map holds
+ * the whole span, so the span is the scope its chip states.)
+ *
+ * The counted set is the board's stated set: the whole shaped set less
+ * the ended rows, judged by the identical per-row rule boardEndedCount
+ * applies (liveStatus on the row's board day), so
+ * total === rows.length - boardEndedCount(rows, span, today, nowMinutes)
+ * by construction. A row's pin is its post-shaping coordinates:
+ * shapeBoard has already nulled the pins of online listings, of
+ * community listings without a precise location, and of pins that
+ * failed correction — a null coordinate here is exactly "this event
+ * has no map location", the same truth the markers draw from.
+ */
+export function boardMapCounts(
+  rows: readonly { date: Date | string; time?: string | null; endTime?: string | null; allDay?: boolean | null; startsAt?: Date | string | null; endsAt?: Date | string | null; endDate?: Date | string | null; city?: string | null; status?: string | null; latitude?: number | null; longitude?: number | null }[],
+  span: { dateFrom: string; dateTo: string },
+  today: string,
+  nowMinutes: number,
+): BoardMapCounts {
+  const singleDay = !!span.dateFrom && span.dateFrom === span.dateTo
+  let pinned = 0
+  let total = 0
+  for (const row of rows) {
+    const day = singleDay ? span.dateFrom : dateKeyOf(row.date)
+    if (day && liveStatus(row, day, today, nowMinutes).tone === 'done') continue
+    total++
+    if (row.latitude != null && row.longitude != null) pinned++
+  }
+  return { pinned, total, unpinned: total - pinned }
+}
+
 async function queryBoard(raw: string) {
   const a = JSON.parse(raw) as BoardArgs
   const where = boardWhere(a)
@@ -405,7 +454,15 @@ async function queryBoard(raw: string) {
   const shown = outcome.rows.slice(skip, skip + a.limit)
   const tiers = await activeTierMap(shown.map((e) => e.id))
   const nowParts = toSydneyParts(new Date())
-  const endedTotal = boardEndedCount(outcome.rows, a, nowParts.date, minutesOf(nowParts.time) ?? 0)
+  const nowMinutes = minutesOf(nowParts.time) ?? 0
+  const endedTotal = boardEndedCount(outcome.rows, a, nowParts.date, nowMinutes)
+  // The map chip's counts, from the same full gathered set — only when
+  // the scan gathered the whole set. In page mode the rows are a
+  // partial gather, and a partial count presented as the scope's total
+  // would be the dishonesty H8 exists to remove, so the counts are
+  // withheld (null) and the map degrades its chip to a held-pins-only
+  // claim rather than borrow numbers it cannot certify.
+  const mapCounts = outcome.totalExact ? boardMapCounts(outcome.rows, a, nowParts.date, nowMinutes) : null
   return {
     events: shown.map((e) => ({
       ...e,
@@ -427,10 +484,11 @@ async function queryBoard(raw: string) {
     scanTruncated: outcome.scanTruncated,
     hasMore: outcome.hasMore,
     endedTotal,
+    mapCounts,
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v13'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v14'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 
