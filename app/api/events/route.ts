@@ -30,6 +30,10 @@ export async function GET(request: NextRequest) {
       // total / unpinned for this exact query, from the feed's full
       // gathered set — null when the scan did not gather the whole set.
       mapCounts: board.mapCounts,
+      // The same counts on the ended-shown basis (audit v3 B02b), so
+      // the map chip can state the List's total when the board's
+      // "Show ended" toggle is on. Null under the same condition.
+      mapCountsWithEnded: board.mapCountsWithEnded,
       // total is an exact shaped count only when totalExact; in page mode
       // it is a lower bound (see board-feed), so totalPages then only
       // claims the pages known to exist instead of a derived page count.

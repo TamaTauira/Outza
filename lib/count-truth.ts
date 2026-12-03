@@ -1,5 +1,5 @@
 import type { TimeWindow } from '@/lib/board'
-import { dateKeyOf, rankBoard, resolveSchedule } from '@/lib/listing-window'
+import { dateKeyOf, liveStatus, rankBoard, resolveSchedule } from '@/lib/listing-window'
 
 /**
  * One catalogue, one truth (audit v3 C2). Three surfaces used to state
@@ -34,6 +34,20 @@ import { dateKeyOf, rankBoard, resolveSchedule } from '@/lib/listing-window'
  *   counts. EventList's headline counts these rows, and the Map's
  *   "Apply" action (below) filters its pins to these same rows, so
  *   an applied map states the List's total by construction.
+ * - endedRowCount / statedPinCounts: the ended-row rule and the
+ *   pinned/total/unpinned counts over a gathered set, on either
+ *   ended basis. lib/board-feed's boardEndedCount and
+ *   boardMapCounts delegate here (audit v3 B02b), so the server's
+ *   map counts and the client's stated totals are one
+ *   implementation, not three copies of one formula.
+ *
+ * The board's "Show ended" toggle is part of the filter state
+ * (audit v3 B02b): every stated total takes the toggle's basis —
+ * with ended rows shown, statedBoardTotal returns the full total
+ * and statedPinCounts counts the ended rows too — so the List and
+ * the Map chip state the same number for the same state. The
+ * toggle's state itself is held by the board's parent and passed
+ * to both surfaces; neither surface keeps a private copy.
  *
  * The Map's whole-span scope is intentional — a map of "now & next"
  * would hide most of the day's pins — so where the board's window
@@ -43,9 +57,90 @@ import { dateKeyOf, rankBoard, resolveSchedule } from '@/lib/listing-window'
  * unwindowed, so its stated total and its map counts already agree.
  */
 
-/** The stated total for one scope: the shaped set less its ended rows. */
-export function statedBoardTotal(feed: { total: number; endedTotal?: number | null }): number {
-  return feed.total - (feed.endedTotal ?? 0)
+/**
+ * The stated total for one scope, on the board's current ended
+ * basis: the shaped set less its ended rows while ended rows are
+ * hidden (the default), or the full shaped set when the visitor
+ * has toggled "Show ended" on — the List states the full total in
+ * that state, so every other surface must too.
+ */
+export function statedBoardTotal(feed: { total: number; endedTotal?: number | null }, hideEnded = true): number {
+  return hideEnded ? feed.total - (feed.endedTotal ?? 0) : feed.total
+}
+
+export interface SpanRow {
+  date: Date | string
+  time?: string | null
+  endTime?: string | null
+  allDay?: boolean | null
+  startsAt?: Date | string | null
+  endsAt?: Date | string | null
+  endDate?: Date | string | null
+  city?: string | null
+  status?: string | null
+  latitude?: number | null
+  longitude?: number | null
+}
+
+/**
+ * The board day a row is judged on for ended-ness: the span's own
+ * day on a single-day board, the row's own date on a spanning one.
+ * Null when the row's date cannot be read.
+ */
+export function rowBoardDay(row: { date: Date | string }, span: { dateFrom: string; dateTo: string }): string | null {
+  const singleDay = !!span.dateFrom && span.dateFrom === span.dateTo
+  return singleDay ? span.dateFrom : dateKeyOf(row.date)
+}
+
+/**
+ * How many of a gathered set are already over, by the same status
+ * rule the list renders with (liveStatus on the row's board day).
+ * The one implementation of the ended-row count: lib/board-feed's
+ * boardEndedCount delegates here.
+ */
+export function endedRowCount(
+  rows: readonly SpanRow[],
+  span: { dateFrom: string; dateTo: string },
+  today: string,
+  nowMinutes: number,
+): number {
+  let ended = 0
+  for (const row of rows) {
+    const day = rowBoardDay(row, span)
+    if (!day) continue
+    if (liveStatus(row as never, day, today, nowMinutes).tone === 'done') ended++
+  }
+  return ended
+}
+
+/**
+ * Pinned / total / unpinned over a gathered set, on the board's
+ * current ended basis — the Map chip's three numbers for the span
+ * scope. With ended rows hidden, the total is the set less its
+ * ended rows (so it equals statedBoardTotal of the same set); with
+ * "Show ended" on, the ended rows count too, exactly as the List's
+ * headline states them. The one implementation: lib/board-feed's
+ * boardMapCounts delegates here, and the feed computes both bases
+ * so the Map can follow the toggle without recounting.
+ */
+export function statedPinCounts(
+  rows: readonly SpanRow[],
+  span: { dateFrom: string; dateTo: string },
+  today: string,
+  nowMinutes: number,
+  hideEnded = true,
+): { pinned: number; total: number; unpinned: number } {
+  let pinned = 0
+  let total = 0
+  for (const row of rows) {
+    if (hideEnded) {
+      const day = rowBoardDay(row, span)
+      if (day && liveStatus(row as never, day, today, nowMinutes).tone === 'done') continue
+    }
+    total++
+    if (row.latitude != null && row.longitude != null) pinned++
+  }
+  return { pinned, total, unpinned: total - pinned }
 }
 
 export interface WindowRow {

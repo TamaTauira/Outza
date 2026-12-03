@@ -78,6 +78,13 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // Land on what's on now. Full day stays on the Today chip, and ended rows stay hidden until "Show ended".
   const [timeWindow, setTimeWindow] = useBackState<TimeWindow>('home:window-v2', 'now');
   const [windowPinned, setWindowPinned] = useState(false);
+  // The board's "Show ended" toggle lives here, not inside the List
+  // (audit v3 B02b): the List and the Map are two views of one board
+  // state, and both state their totals on this toggle's basis via
+  // lib/count-truth, so switching views can never swap the stated
+  // total. Same back-state key the List used when it held the state
+  // itself, so a remembered board restores the same toggle.
+  const [showEnded, setShowEnded] = useBackState('board:showEnded', false);
   const [city, setCityState] = useState<string>(DEFAULT_CITY);
   // True once the client city resolution has run, or a pick has been made.
   // Until then, the surfaces that would show a city's events stay in their
@@ -697,6 +704,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 searchQuery={searchQuery}
                 city={city}
                 boardWindow={boardWindow}
+                hideEnded={!showEnded}
                 focusId={focusId}
                 onSelect={setFocusId}
               />
@@ -895,6 +903,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             windowPinned={windowPinned}
             city={city}
             initialBoard={initialBoard}
+            showEnded={showEnded}
+            onShowEndedChange={setShowEnded}
             activeId={focusId}
             excludeIds={boardOpen || searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds]}
             previewLimit={boardOpen ? undefined : 8}
