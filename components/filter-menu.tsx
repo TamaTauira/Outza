@@ -55,6 +55,27 @@ export const MenuChip = forwardRef<HTMLButtonElement, MenuChipProps>(function Me
   )
 })
 
+/** The MenuChip panel tone as a class string, for a control that is
+ * not a MenuChip itself (the When section's Pick-a-date popover
+ * trigger, which Radix renders as its own button) — same 40px height,
+ * same flat-orange selected treatment (the primary token),
+ * so the trigger reads as one of the panel's chips. */
+export function panelChipClass(active: boolean) {
+  return cn(
+    'inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-sm transition-colors',
+    active ? 'bg-primary font-semibold text-on-primary' : 'border border-input bg-background font-medium text-foreground hover:bg-muted',
+  )
+}
+
+/** One choice in a When section's lead row — the bar model (Day /
+ * Night / Weekend) carried into the panel (audit v3 H2). */
+export interface WhenLeadChoice {
+  key: string
+  label: string
+  active: boolean
+  onClick: () => void
+}
+
 const TIME_CHOICES: { key: TimeWindow; label: string }[] = [
   { key: 'now', label: 'Now & next' },
   { key: 'hour', label: 'Next 60 min' },
@@ -267,9 +288,11 @@ export function DateRangeFields({
 }
 
 /**
- * The When group: the time-of-day choices (the same value the board
- * highlights, via `when`/`onWhen`), the date presets, and the from–to
- * range. Evening is not a choice here — the When bar's Night covers it.
+ * The When group: with a `lead` supplied (both browse surfaces), the
+ * one "when?" model — Day / Night / Weekend / Pick a date as the
+ * first row, then This Week / This Month presets and the from–to
+ * range. Without a lead, the legacy time-of-day choices (the same
+ * value the board highlights, via `when`/`onWhen`) render instead.
  */
 export function WhenMenu({
   filters,
@@ -280,6 +303,8 @@ export function WhenMenu({
   separated = false,
   onPick,
   city,
+  lead,
+  leadExtra,
 }: {
   filters: FilterState
   onChange: (filters: FilterState) => void
@@ -292,6 +317,17 @@ export function WhenMenu({
   onPick?: () => void
   /** The board's city, so the weekend preset is the bar's own weekend range. */
   city?: string
+  /**
+   * The one "when?" model (audit v3 H2): Day / Night / Weekend as the
+   * When section's first row, supplied by the surface that owns the
+   * plan state. When present, the old duplicate time-of-day set
+   * (Now & next / Next 60 min / Full day) and the This Weekend preset
+   * chip are NOT rendered — the lead row's Weekend is that preset —
+   * leaving This Week / This Month and the From/To range below it.
+   */
+  lead?: WhenLeadChoice[]
+  /** The Pick-a-date calendar trigger, rendered as the lead row's last chip. */
+  leadExtra?: ReactNode
 }) {
   const pickPreset = (key: string) => {
     if (filters.datePreset === key) onChange({ ...filters, datePreset: '', dateFrom: '', dateTo: '' })
@@ -308,26 +344,46 @@ export function WhenMenu({
   return (
     <div>
       <MenuGroupLabel>When</MenuGroupLabel>
-      <div className="flex flex-wrap gap-1.5">
-        {TIME_CHOICES.map((p) => (
-          <MenuChip
-            key={p.key}
-            tone={tone}
-            active={when === p.key}
-            onClick={() => {
-              onWhen(p.key)
-              onPick?.()
-            }}
-          >
-            {p.label}
-          </MenuChip>
-        ))}
-        {DATE_PRESETS.map((p) => (
-          <MenuChip key={p.key} tone={tone} active={filters.datePreset === p.key} onClick={() => pickPreset(p.key)}>
-            {p.label}
-          </MenuChip>
-        ))}
-      </div>
+      {lead ? (
+        <>
+          <div className="flex flex-wrap gap-1.5">
+            {lead.map((p) => (
+              <MenuChip key={p.key} tone={tone} active={p.active} onClick={p.onClick}>
+                {p.label}
+              </MenuChip>
+            ))}
+            {leadExtra}
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {DATE_PRESETS.filter((p) => p.key !== 'weekend').map((p) => (
+              <MenuChip key={p.key} tone={tone} active={filters.datePreset === p.key} onClick={() => pickPreset(p.key)}>
+                {p.label}
+              </MenuChip>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {TIME_CHOICES.map((p) => (
+            <MenuChip
+              key={p.key}
+              tone={tone}
+              active={when === p.key}
+              onClick={() => {
+                onWhen(p.key)
+                onPick?.()
+              }}
+            >
+              {p.label}
+            </MenuChip>
+          ))}
+          {DATE_PRESETS.map((p) => (
+            <MenuChip key={p.key} tone={tone} active={filters.datePreset === p.key} onClick={() => pickPreset(p.key)}>
+              {p.label}
+            </MenuChip>
+          ))}
+        </div>
+      )}
       {separated ? (
         <>
           <div className="mt-3.5 border-t border-border" />
@@ -530,6 +586,21 @@ export function AreaMenu({
   )
 }
 
+/** The filter panel's footer (audit v3 H2): Reset lives here, as a
+ * text button, and renders ONLY when the surface's state differs
+ * from its default — in the default state there is nothing to reset,
+ * so the footer (and the button) do not render at all. */
+export function PanelResetFooter({ showReset, onReset }: { showReset?: boolean; onReset?: () => void }) {
+  if (!showReset || !onReset) return null
+  return (
+    <div className="mt-5 flex justify-end border-t border-border pt-3">
+      <button type="button" onClick={onReset} className="text-sm font-semibold text-muted-foreground underline hover:text-foreground">
+        Reset
+      </button>
+    </div>
+  )
+}
+
 const LOCAL_DATE_PRESETS: { key: 'weekend' | 'week' | 'month'; label: string; when: string }[] = [
   { key: 'weekend', label: 'This Weekend', when: 'weekend' },
   { key: 'week', label: 'This Week', when: '7' },
@@ -539,12 +610,15 @@ const LOCAL_DATE_PRESETS: { key: 'weekend' | 'week' | 'month'; label: string; wh
 /**
  * The Local board's filter panel: the same panel shell, group labels,
  * chips and switch rows as the board's FilterMenuPanel, configured for
- * Local's own facets — its When presets (weekend / 7 days / 30 days)
- * with the same From–To date range, the Free only and LGBTIQ+ toggle
- * rows, and its listings' suburbs in place of the board's area
- * catalogue. Local types are picked in the chip row above the panel,
- * not in the panel. The time-of-day choices are not repeated here:
- * Local's When bar above the panel already carries Day and Night.
+ * Local's own facets — its When section with the same From–To date
+ * range, the Free only and LGBTIQ+ toggle rows, and its listings'
+ * suburbs in place of the board's area catalogue. Local types are
+ * picked in the chip row above the panel, not in the panel. The When
+ * section's first row is the one "when?" model (audit v3 H2), the
+ * same lead the board's panel carries: Day / Night / Weekend /
+ * Pick a date, supplied via `lead`/`leadExtra`; This Weekend is the
+ * lead row's Weekend, so the preset row below it keeps only
+ * This Week / This Month.
  * Local types carry no per-item styles, so there is no styles well.
  */
 export function LocalFilterMenuPanel({
@@ -562,6 +636,10 @@ export function LocalFilterMenuPanel({
   dateFrom,
   dateTo,
   onRange,
+  lead,
+  leadExtra,
+  showReset,
+  onReset,
 }: {
   types: { key: string; label: string }[]
   pickedTypes: string[]
@@ -578,6 +656,13 @@ export function LocalFilterMenuPanel({
   dateFrom: string
   dateTo: string
   onRange: (from: string, to: string) => void
+  /** The one "when?" model lead row (Day / Night / Weekend), as on the board's panel. */
+  lead?: WhenLeadChoice[]
+  /** The Pick-a-date calendar trigger, the lead row's last chip. */
+  leadExtra?: ReactNode
+  /** Render the panel footer's Reset text button — only when state ≠ default. */
+  showReset?: boolean
+  onReset?: () => void
 }) {
   const rangeActive = !!(dateFrom && dateTo)
   // The Area chips present A–Z (sortAreasAZ), whatever order the feed
@@ -595,13 +680,33 @@ export function LocalFilterMenuPanel({
     <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
       <div>
         <MenuGroupLabel>When</MenuGroupLabel>
-        <div className="flex flex-wrap gap-1.5">
-          {LOCAL_DATE_PRESETS.map((p) => (
-            <MenuChip key={p.key} tone="panel" active={!rangeActive && when === p.when} onClick={() => { bumpTick(); onPreset(p.key) }}>
-              {p.label}
-            </MenuChip>
-          ))}
-        </div>
+        {lead ? (
+          <>
+            <div className="flex flex-wrap gap-1.5">
+              {lead.map((choice) => (
+                <MenuChip key={choice.key} tone="panel" active={choice.active} onClick={() => { bumpTick(); choice.onClick() }}>
+                  {choice.label}
+                </MenuChip>
+              ))}
+              {leadExtra}
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {LOCAL_DATE_PRESETS.filter((preset) => preset.key !== 'weekend').map((preset) => (
+                <MenuChip key={preset.key} tone="panel" active={!rangeActive && when === preset.when} onClick={() => { bumpTick(); onPreset(preset.key) }}>
+                  {preset.label}
+                </MenuChip>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {LOCAL_DATE_PRESETS.map((preset) => (
+              <MenuChip key={preset.key} tone="panel" active={!rangeActive && when === preset.when} onClick={() => { bumpTick(); onPreset(preset.key) }}>
+                {preset.label}
+              </MenuChip>
+            ))}
+          </div>
+        )}
         <div className="mt-3.5 border-t border-border" />
         <p className="mt-3 text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">Date range</p>
         <DateRangeFields
@@ -635,15 +740,17 @@ export function LocalFilterMenuPanel({
           </div>
         </div>
       ) : null}
+      <PanelResetFooter showReset={showReset} onReset={onReset} />
     </div>
   )
 }
 
 /**
  * The full filter menu as one panel in the section's muted-panel style:
- * When, the toggles, Category and Area, with no header row — the rail's
- * Filters segment above the panel carries the active count and the
- * reset, and it is also what closes the panel. One panel serves every
+ * When, the toggles, Category and Area, with no header row — the
+ * sticky row's Filters button carries the active count and is what
+ * closes the panel; Reset is the panel footer's text button, rendered
+ * only when state ≠ default (audit v3 H2). One panel serves every
  * surface, phone and desktop alike.
  */
 export function FilterMenuPanel({
@@ -652,17 +759,28 @@ export function FilterMenuPanel({
   when,
   onWhen,
   city,
+  lead,
+  leadExtra,
+  showReset,
+  onReset,
 }: {
   filters: FilterState
   onChange: (filters: FilterState) => void
   when: '' | TimeWindow
   onWhen: (when: TimeWindow) => void
   city: string
+  /** The one "when?" model lead row (Day / Night / Weekend) for the When section. */
+  lead?: WhenLeadChoice[]
+  /** The Pick-a-date calendar trigger, the lead row's last chip. */
+  leadExtra?: ReactNode
+  /** Render the panel footer's Reset text button — only when state ≠ default. */
+  showReset?: boolean
+  onReset?: () => void
 }) {
   const update = (partial: Partial<FilterState>) => onChange({ ...filters, ...partial })
   return (
     <div className="rounded-2xl bg-muted px-3.5 py-3 pb-4 sm:px-[18px] sm:pb-[18px] sm:pt-3.5">
-      <WhenMenu filters={filters} onChange={onChange} when={when} onWhen={onWhen} tone="panel" city={city} />
+      <WhenMenu filters={filters} onChange={onChange} when={when} onWhen={onWhen} tone="panel" city={city} lead={lead} leadExtra={leadExtra} />
       <div className="mt-5 flex flex-wrap gap-x-6 gap-y-3">
         <ToggleRow label="Free only" checked={filters.isFree} onCheckedChange={(v) => update({ isFree: v })} />
         <ToggleRow label="LGBTIQ+ events" checked={filters.isLGBTI} onCheckedChange={(v) => update({ isLGBTI: v })} />
@@ -671,6 +789,7 @@ export function FilterMenuPanel({
       <div className="mt-5">
         <AreaMenu city={city} value={filters.suburb} onPick={(v) => update({ suburb: v })} tone="panel" />
       </div>
+      <PanelResetFooter showReset={showReset} onReset={onReset} />
     </div>
   )
 }
