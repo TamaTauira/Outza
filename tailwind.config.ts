@@ -21,9 +21,14 @@ const config: Config = {
         body: ['16px', { lineHeight: '24px' }],
         lead: ['18px', { lineHeight: '28px' }],
         h3: ['clamp(18px, 1rem + 0.4vw, 20px)', { lineHeight: '1.3', fontWeight: '600' }],
-        h2: ['clamp(24px, 1.2rem + 1.2vw, 32px)', { lineHeight: '1.15', letterSpacing: '-0.02em', fontWeight: '700' }],
-        h1: ['clamp(32px, 0.5rem + 3.4vw, 52px)', { lineHeight: '1.05', letterSpacing: '-0.025em', fontWeight: '700' }],
-        display: ['clamp(40px, 1.5rem + 4.5vw, 64px)', { lineHeight: '1', letterSpacing: '-0.03em', fontWeight: '800' }],
+        /* N1 type-scale tokens (audit v3): flat token sizes, no fluid clamps —
+           --h2 is 24px, --h1 is 32px, --h1-marketing is 36px and
+           --section-head is 16px at every width (app/design-tokens.css). */
+        h2: ['var(--h2)', { lineHeight: '1.15', letterSpacing: '-0.02em', fontWeight: '700' }],
+        h1: ['var(--h1)', { lineHeight: '1.05', letterSpacing: '-0.025em', fontWeight: '700' }],
+        'h1-marketing': ['var(--h1-marketing)', { lineHeight: '1.05', letterSpacing: '-0.025em', fontWeight: '700' }],
+        'section-head': ['var(--section-head)', { lineHeight: '1.25', fontWeight: '600' }],
+        display: ['var(--h1-marketing)', { lineHeight: '1', letterSpacing: '-0.03em', fontWeight: '800' }],
       },
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',

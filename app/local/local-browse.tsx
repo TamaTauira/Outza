@@ -688,7 +688,7 @@ export function LocalBrowse({
       </section>
 
       <section className="mt-12 rounded-3xl bg-gradient-to-br from-primary/15 via-card to-accent/15 p-6 sm:p-8">
-        <h2 className="font-display text-2xl font-bold">Got something happening?</h2>
+        <h2 className="font-display text-h2">Got something happening?</h2>
         <p className="mt-2 max-w-2xl text-muted-foreground">Big community event or little neighbourhood find? There’s a place for it on VibePeep. Garage sales, fundraisers, school fetes, markets and pop-ups are all welcome, and it’s free to add yours.</p>
         <button type="button" onClick={onList} className="mt-4 inline-flex h-12 items-center gap-1.5 rounded-full bg-primary px-5 text-base font-semibold text-primary-foreground">
           <Plus className="h-4 w-4" />List your thing free

@@ -22,7 +22,7 @@ export function AccountCardHeader({
   return (
     <div className={cn('mb-3', className)}>
       <div className="flex items-start justify-between gap-3">
-        <h2 className="min-w-0 font-semibold leading-snug">{title}</h2>
+        <h2 className="min-w-0 text-section-head leading-snug">{title}</h2>
         {aside ? <div className="shrink-0">{aside}</div> : null}
       </div>
       {lede ? <div className={cn('mt-2', accountLedeClass)}>{lede}</div> : null}
@@ -49,7 +49,7 @@ export function SettingsSection({
 }) {
   return (
     <section id={id} className={className}>
-      <h2 className="font-semibold leading-snug">{title}</h2>
+      <h2 className="text-section-head leading-snug">{title}</h2>
       {lede ? <div className={cn('mt-2 space-y-3', accountLedeClass)}>{lede}</div> : null}
       <div className="mt-3">{children}</div>
     </section>

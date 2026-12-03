@@ -376,7 +376,7 @@ function FollowsCard() {
       {loading ? <Loader2 className="h-5 w-5 animate-spin text-primary" /> : (
         <div className="grid gap-5 sm:grid-cols-2">
           <div>
-            <h3 className="text-sm font-semibold">Interests</h3>
+            <h3 className="text-section-head">Interests</h3>
             <div className="mt-2 flex flex-wrap gap-2">
               {tags.map((tag) => (
                 <Button key={tag} type="button" size="sm" onClick={() => { void unfollowTag(tag) }}>{tag} · Unfollow</Button>
@@ -385,7 +385,7 @@ function FollowsCard() {
             </div>
           </div>
           <div>
-            <h3 className="text-sm font-semibold">Venues</h3>
+            <h3 className="text-section-head">Venues</h3>
             <ul className="mt-2 space-y-2">
               {venues.map((venue) => (
                 <li key={venue.venueKey} className="flex items-center justify-between gap-3 text-sm">

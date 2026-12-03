@@ -162,7 +162,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             and the visitor's real device saves as the preview — no
             mascot stack, no fake example collections. */}
         <section className="rounded-card bg-card px-5 py-6 shadow-vp-md sm:px-8 sm:py-8">
-          <h1 className="font-display text-h2 font-bold tracking-tight">
+          <h1 className="font-display text-h1 font-bold tracking-tight">
             {deviceSaves > 0 ? 'Your saves are on this device.' : 'Save events. Get them on every device.'}
           </h1>
           <p className="mt-2 max-w-[var(--vp-measure)] text-body text-muted-foreground">

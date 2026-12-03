@@ -87,7 +87,7 @@ export function TogetherHome() {
 
       <div className="mt-6 grid min-w-0 items-start gap-6 lg:grid-cols-2">
       <section className="min-w-0">
-        <h2 className="mb-3 font-display text-2xl font-bold">Your plans</h2>
+        <h2 className="mb-3 font-display text-h2">Your plans</h2>
         {plans === null && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
         {plans?.length === 0 && (
           <>
@@ -129,7 +129,7 @@ export function TogetherHome() {
       </section>
 
       <Surface pad="lg" radius="hero" className="min-w-0 border-0">
-      <h2 className="font-display text-2xl font-bold">Start a blank plan</h2>
+      <h2 className="font-display text-h2">Start a blank plan</h2>
       <p className="mt-1 text-sm text-muted-foreground">Every field is optional — name it now, or when you share the link.</p>
       <form onSubmit={create} className="mt-4 space-y-3">
         <label className="block text-sm font-semibold" htmlFor="plan-name">Plan name <span className="font-normal text-muted-foreground">(optional)</span></label>

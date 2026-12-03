@@ -60,7 +60,7 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
             Back to events
           </BackToEventsLink>
           <p className="mt-4 text-xs font-semibold text-[var(--vp-brand-orange)]">For promoters</p>
-          <h1 className="mt-3 font-display text-h1">
+          <h1 className="mt-3 font-display text-h1-marketing">
             Put your event in front of people planning their weekend.
           </h1>
           <p className="mt-4 max-w-xl text-lg text-white/90">List for free. Boost, Spotlight and Headliner, priced on one page. Public listings and organiser pages already sit in one place.</p>
@@ -113,7 +113,7 @@ export function PathCards() {
   return (
     <section id="paths" className="scroll-mt-24 py-12 sm:py-14">
       <div className={sectionPad}>
-        <h2 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">What are you here for?</h2>
+        <h2 className="font-display text-h2">What are you here for?</h2>
         <div className="mt-6 grid items-stretch gap-[var(--vp-card-gap)] md:grid-cols-3">
           {PATHS.map((path) => (
             <a
@@ -142,7 +142,7 @@ export function HowItWorks({ cardsLive = false }: { cardsLive?: boolean }) {
   return (
     <section id="how" className="scroll-mt-24 border-y border-border bg-card/50 py-10 sm:py-12">
       <div className={sectionPad}>
-        <h2 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">How it works</h2>
+        <h2 className="font-display text-h2">How it works</h2>
         <ol className="mt-6 grid items-stretch gap-[var(--vp-card-gap)] md:grid-cols-3">
           {steps.map((step) => (
             <li key={step.n} className="min-w-0 rounded-2xl border border-border bg-card p-4 shadow-sm">
@@ -165,7 +165,7 @@ export function BusinessPlans({ primaryHref, isPromoter, signedIn, cardsLive = f
     <section id="plans" className="scroll-mt-24 bg-card/40 py-12 sm:py-16">
       <div className={sectionPad}>
         <p className="text-xs font-semibold text-[var(--vp-brand-orange-ink)]">Monthly · separate from one-off packages</p>
-        <h2 className="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">For crews who always have something on.</h2>
+        <h2 className="mt-2 font-display text-h2">For crews who always have something on.</h2>
         <p className="mt-2 max-w-2xl text-muted-foreground">For venues, organisers and businesses that have things happening regularly.</p>
         {cardsLive
           ? <p className="mt-2 max-w-2xl font-semibold">Every paid plan starts with 30 days free.</p>
@@ -229,8 +229,8 @@ export function LocalAds({ href, label, heading = 'h2' }: { href: string; label:
         <div className="min-w-0">
           <p className="vp-ink-orange text-xs font-semibold">For restaurants, bars, parking and experiences</p>
           {heading === 'h1'
-            ? <h1 className="mt-2 font-display text-h1 font-bold">Get recommended. Get noticed.</h1>
-            : <h2 className="mt-2 font-display text-3xl font-bold tracking-tight sm:text-4xl">Get recommended. Get noticed.</h2>}
+            ? <h1 className="mt-2 font-display text-h1-marketing font-bold">Get recommended. Get noticed.</h1>
+            : <h2 className="mt-2 font-display text-h2">Get recommended. Get noticed.</h2>}
           <p className="mt-2 text-muted-foreground">Your next customers might already be deciding where to go.</p>
           <p className="mt-4 font-display text-4xl font-bold tabular-nums" data-testid="local-price">
             {formatAud(LOCAL_AD.priceCents)}
@@ -260,7 +260,7 @@ export function ProBand({ href, label }: { href: string; label: string }) {
       <div className={`${sectionPad} grid items-center gap-[var(--vp-card-gap)] lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]`}>
         <div className="min-w-0">
           <p className="text-xs font-semibold text-[var(--vp-brand-orange)]">For people who promote more than once</p>
-          <h2 className="mt-2 font-display text-3xl font-bold tracking-tight sm:text-5xl">Promote more. Save more.</h2>
+          <h2 className="mt-2 font-display text-h2">Promote more. Save more.</h2>
           <p className="mt-4 max-w-xl text-4xl font-bold leading-tight text-brand-gradient sm:text-5xl">{PRO_PLAN.discountPct}% off</p>
           <p className="mt-2 max-w-xl text-lg text-white/85">packages, add-ons and short boosts, while the pass is active.</p>
           <ul className="mt-6 space-y-2">
@@ -291,7 +291,7 @@ export function DashboardSection() {
   return (
     <section id="dashboard" className="scroll-mt-24 py-12 sm:py-16">
       <div className={sectionPad}>
-        <h2 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">Your events. Your numbers. Your next move.</h2>
+        <h2 className="font-display text-h2">Your events. Your numbers. Your next move.</h2>
         <p className="mt-2 max-w-2xl text-muted-foreground">Your listings, your campaigns, your numbers. One screen.</p>
         <div className="mt-8">
           <DashboardPreview />
@@ -306,7 +306,7 @@ export function FinalCta({ href, label }: { href: string; label: string }) {
   return (
     <section className="bg-[var(--vp-banner)] py-14 text-white sm:py-16">
       <div className={`${sectionPad} text-center`}>
-        <h2 className="font-display text-3xl font-bold tracking-tight sm:text-5xl">Ready to get on the radar?</h2>
+        <h2 className="font-display text-h2">Ready to get on the radar?</h2>
         <p className="mx-auto mt-3 max-w-xl text-lg text-white/80">Your event deserves an audience. Let’s get it out there.</p>
         <Link href={href} className={`${ctaClass} mt-6`}>{label}</Link>
         <p className="mt-4 text-sm text-white/70">Free to list. Flexible promotion. No lock-in. Paid accounts agree to the <Link href="/terms/promoters" className="underline underline-offset-4">Promoter & Advertising Terms</Link>.</p>
@@ -324,7 +324,7 @@ export function PricingSummary({ cardsLive = false }: { cardsLive?: boolean }) {
     <section id="packages" className="scroll-mt-24 border-y border-border bg-card/40 py-12 sm:py-16">
       <div className={sectionPad}>
         <p className="text-xs font-bold uppercase tracking-wider text-primary">Pricing</p>
-        <h2 className="mt-2 font-display text-3xl font-bold">Every price, on one page.</h2>
+        <h2 className="mt-2 font-display text-h2">Every price, on one page.</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Boost, Spotlight and Headliner campaigns, the evening and day passes, Promoter Pro,
           Local recommendation and the monthly organiser plans — each with its placement,

@@ -36,11 +36,18 @@
   --vp-space-16: 64px;
   --vp-space-24: 96px;
   /* Report type scale. Caption is the floor: nothing smaller than 12px. */
-  --vp-display: 3.5rem;
+  /* N1 type-scale tokens (Ruthless Audit v3, 2026-12-04): one flat size per
+     level — no fluid clamps, so computed sizes are integers at every width.
+     Consumer H1 32px, marketing H1 36px, H2 24px, section head 16px. */
+  --h1: 32px;
+  --h1-marketing: 36px;
+  --h2: 24px;
+  --section-head: 16px;
+  --vp-display: var(--h1-marketing);
   --vp-display-lh: 1.07;
-  --vp-h1: 2.5rem;
+  --vp-h1: var(--h1);
   --vp-h1-lh: 1.1;
-  --vp-h2: 1.75rem;
+  --vp-h2: var(--h2);
   --vp-h2-lh: 1.21;
   --vp-h3: 1.25rem;
   --vp-h3-lh: 1.3;

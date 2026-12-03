@@ -36,7 +36,7 @@ export function FaqSection({ cardsLive = false }: { cardsLive?: boolean }) {
     <section id="faq" className="scroll-mt-24 py-12 sm:py-16">
       <div className={`${sectionPad} grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]`}>
         <div className="min-w-0">
-          <h2 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">Questions? We’ve got you.</h2>
+          <h2 className="font-display text-h2">Questions? We’ve got you.</h2>
           <div className="mt-6 grid items-start gap-3 md:grid-cols-2">
             {items.map((item) => (
               <details key={item.q} className="group min-w-0 rounded-2xl border border-border bg-card px-4 shadow-sm">

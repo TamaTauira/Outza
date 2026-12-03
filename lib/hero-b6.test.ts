@@ -36,7 +36,7 @@ test('hero chips sit on one strict row at phone widths (no orphan wrap)', () => 
   assert.doesNotMatch(home, /vp-chip-row relative mt-3 flex flex-wrap/)
 })
 
-test('the hero is compact and single-column, headline a true ~30% smaller', () => {
+test('the hero is compact and single-column, headline on the N1 type token', () => {
   assert.match(home, /density="compact"/)
   // H11: no second column — the mini-list panel and its HeroCard plumbing
   // are gone, so the H1/search column takes the full hero width.
@@ -44,8 +44,10 @@ test('the hero is compact and single-column, headline a true ~30% smaller', () =
   assert.doesNotMatch(heroCard, /aside/)
   assert.match(heroCard, /vp-hero-card--compact/)
   assert.match(globals, /\.vp-hero-card--compact \{\s*min-height: 0;/)
-  // 2rem/5vw/3.5rem -> 1.4rem/3.5vw/2.45rem is 0.7x at floor, slope and cap.
-  assert.match(globals, /\.vp-hero-card--compact \.vp-hero-title \{\s*font-size: clamp\(1\.4rem, 3\.5vw, 2\.45rem\);/)
+  // N1 (audit v3) supersedes the B6 fluid size: the compact hero H1 lands
+  // on the --h1 token (32px) at every width — the old clamp computed a
+  // fractional 22.4px at phone widths and 39.2px at desktop widths.
+  assert.match(globals, /\.vp-hero-card--compact \.vp-hero-title \{[^}]*font-size: var\(--h1\);/)
 })
 
 test('default-density HeroCard keeps the original structure (Local, Saved, Itinerary, Together)', () => {

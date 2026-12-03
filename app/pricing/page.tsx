@@ -61,7 +61,7 @@ export default async function PricingPage() {
     <div className="min-h-screen bg-background">
       <PromoterSalesHeader accountHref={claimHref} />
       <main className="vp-wrap vp-page-top px-4 pb-16 sm:px-6">
-        <h1 className="font-display text-h1">What promotion costs</h1>
+        <h1 className="font-display text-h1-marketing">What promotion costs</h1>
         {!cardsLive && <p className="mt-3 max-w-2xl text-sm font-medium">{PAYMENTS_LINE}</p>}
         <div className="mt-5 space-y-2">
           {orderedTiers.map((t) => (
@@ -75,7 +75,7 @@ export default async function PricingPage() {
         </div>
         <p className="mt-5 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
 
-        <h2 className="mt-10 font-display text-2xl font-bold">Promote one event</h2>
+        <h2 className="mt-10 font-display text-h2">Promote one event</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">One-off campaigns · one payment per event · every placement labelled Sponsored. Headliner sits at the top of your city’s Featured row, Spotlight sits above Boost, and Boost sits in your city’s Featured row.</p>
 
         <div className="mt-8 grid gap-5 md:grid-cols-3">
@@ -94,7 +94,7 @@ export default async function PricingPage() {
         </div>
         <p className="mt-4 text-sm text-muted-foreground">{DIGITAL_SERVICE_LINE}</p>
 
-        <h2 className="mt-12 font-display text-2xl font-bold">More ways to promote</h2>
+        <h2 className="mt-12 font-display text-h2">More ways to promote</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">Shorter, smaller placements for a single event — the Featured row above is the main offer.</p>
 
         <h3 id="compare" className="mt-8 scroll-mt-24 font-display text-xl font-bold">Compare campaign lengths</h3>
@@ -159,7 +159,7 @@ export default async function PricingPage() {
 
         <p className="mt-6 text-sm text-muted-foreground">Placements are labelled Sponsored. Headliner stays in the event’s city. {ADDONS.find((addon) => addon.key === 'FRONTROW')?.name} is the add-on that can show in every city. GST is included in every price above.</p>
 
-        <h2 className="mt-12 font-display text-2xl font-bold">Monthly organiser plans</h2>
+        <h2 className="mt-12 font-display text-h2">Monthly organiser plans</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">For organisers with something on all the time. These are the same plans, at the same prices, as Pro &amp; billing in the promoter dashboard. They are separate from {PRO_PLAN.name} above: that is a one-off {PRO_PLAN.days} days pass, not a subscription.</p>
         {cardsLive
           ? <p className="mt-3 max-w-2xl font-semibold">Every plan starts with 30 days free.</p>
