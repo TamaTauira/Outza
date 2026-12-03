@@ -165,8 +165,6 @@ export function AccountClient() {
         </form>
       </section>}
 
-      {!promoter && <div className="lg:col-span-2"><VibeCard initial={me.vibeProfile} onSaved={(v) => setMe((m) => (m ? { ...m, vibeProfile: v } : m))} /></div>}
-
       {promoter && <div className="lg:col-span-2"><PromoterProfile me={me} onSaved={(patch) => setMe((m) => (m ? { ...m, ...patch } : m))} /></div>}
 
       {!promoter && <section className={`${card} lg:col-span-2`}>
@@ -238,6 +236,8 @@ export function AccountClient() {
       </section>}
 
       <div className="lg:col-span-2"><SecurityCard email={me.email} /></div>
+
+      {!promoter && <div className="lg:col-span-2"><VibeCard initial={me.vibeProfile} onSaved={(v) => setMe((m) => (m ? { ...m, vibeProfile: v } : m))} /></div>}
       </div>
     </main>
   )
