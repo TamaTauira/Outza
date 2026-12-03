@@ -59,6 +59,11 @@ const nextConfig = {
       { source: '/explore', destination: '/', statusCode: 308 },
       { source: '/promote', destination: '/promoters', statusCode: 308 },
       { source: '/signin', destination: '/login', statusCode: 308 },
+      // /join is the word people type and share for the signup page; it
+      // never had a route, so it 404'd (audit v2 N4). Permanent alias to
+      // /signup, which reads ?next / ?email / ?city — Next carries the
+      // query string through the redirect, so those keep working.
+      { source: '/join', destination: '/signup', statusCode: 308 },
       { source: '/community', destination: '/local', statusCode: 301 },
       { source: '/community/submit', destination: '/local?tab=submit', statusCode: 301 },
       { source: '/community/verify', destination: '/local/verify', statusCode: 301 },
