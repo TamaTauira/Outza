@@ -75,7 +75,7 @@ export function FeaturedTurnstile({ city, excludeIds, onShown }: {
   // only when the primary pointer is fine. The listener keeps the
   // answer live if the pointer changes (a hybrid laptop reports its
   // primary pointer; docking or detaching a mouse re-fires the query).
-  const [finePointer, setFinePointer] = useState(false)
+  const [finePointer, setFinePointer] = useState(() => typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches)
   useEffect(() => {
     const mq = window.matchMedia('(pointer: fine)')
     const onChange = (e: MediaQueryListEvent) => setFinePointer(e.matches)

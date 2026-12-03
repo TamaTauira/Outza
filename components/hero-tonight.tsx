@@ -180,15 +180,20 @@ export function HeroTonight({
       ) : (
         <ul className="mt-3 space-y-1 pr-[104px]">
           {rows.map((ev) => {
+            const time = boardClockLine(ev) || 'time TBA'
             return (
               <li key={ev.id}>
-                <Link href={eventPath(ev)} scroll={false} className="-m-1.5 flex items-center gap-3 rounded-xl p-1.5 transition hover:bg-white/10">
+                <Link href={eventPath(ev)} scroll={false} aria-label={`${ev.title}, ${time}`} className="-m-1.5 flex items-center gap-3 rounded-xl p-1.5 transition hover:bg-white/10">
                   <span className="relative block h-14 w-14 shrink-0 overflow-hidden rounded-lg">
                     <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes="112px" category={ev.category} subTags={ev.subTags} slot="card" />
                   </span>
-                  <span className="min-w-0">
+                  {/* The visible title may be word-trimmed by MiniRowTitle;
+                      the link's aria-label above carries the full title and
+                      time, so this text is hidden from assistive tech to
+                      keep it from being announced twice (once trimmed). */}
+                  <span className="min-w-0" aria-hidden="true">
                     <MiniRowTitle title={ev.title} />
-                    <span className="block truncate text-xs text-white/70">{boardClockLine(ev) || 'time TBA'}</span>
+                    <span className="block truncate text-xs text-white/70">{time}</span>
                   </span>
                 </Link>
               </li>
