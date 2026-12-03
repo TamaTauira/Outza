@@ -66,11 +66,11 @@ export default async function PricingPage() {
         <div className="mt-5 space-y-2">
           {orderedTiers.map((t) => (
             <div key={t.key} className="rounded-2xl border border-border bg-card px-4 py-3">
-              <p className="text-[15px] leading-snug"><span className="font-display font-bold">{t.name}</span> — {formatAud(t.prices[t.headlineDays])} / {t.headlineDays} days{ROW_ALT_DAYS[t.key].length > 0 && <> (also {ROW_ALT_DAYS[t.key].map((d) => `${formatAud(t.prices[d])} / ${d} days`).join(', ')})</>} · {ROW_OUTCOME[t.key]}</p>
+              <p className="text-base leading-snug"><span className="font-display font-bold">{t.name}</span> — {formatAud(t.prices[t.headlineDays])} / {t.headlineDays} days{ROW_ALT_DAYS[t.key].length > 0 && <> (also {ROW_ALT_DAYS[t.key].map((d) => `${formatAud(t.prices[d])} / ${d} days`).join(', ')})</>} · {ROW_OUTCOME[t.key]}</p>
             </div>
           ))}
           <div className="rounded-2xl border border-border bg-card px-4 py-3">
-            <p className="text-[15px] leading-snug"><span className="font-display font-bold">{PRO_PLAN.name}</span> — {formatAud(PRO_PLAN.priceCents)} / {PRO_PLAN.days} days · {PRO_PLAN.discountPct}% off campaigns, add-ons and short boosts while it is active</p>
+            <p className="text-base leading-snug"><span className="font-display font-bold">{PRO_PLAN.name}</span> — {formatAud(PRO_PLAN.priceCents)} / {PRO_PLAN.days} days · {PRO_PLAN.discountPct}% off campaigns, add-ons and short boosts while it is active</p>
           </div>
         </div>
         <p className="mt-5 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
