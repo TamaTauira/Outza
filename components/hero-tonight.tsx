@@ -1,9 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { readJson } from '@/lib/client-fetch'
-import { formatPrice } from '@/lib/board'
 import { boardClockLine, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { eventPath } from '@/lib/seo'
 import { EventImage } from '@/components/event-image'
@@ -36,10 +35,47 @@ type TonightEvent = {
 }
 
 /**
+ * A mini-list row title, trimmed at a word boundary when it cannot fit
+ * whole (N7). The CSS ellipsis alone cuts mid-word, so once the row has
+ * laid out, the text is walked back to the last whole word that fits
+ * and the ellipsis sits there instead. A single word longer than the
+ * column has no boundary to walk back to — it keeps the plain CSS cut,
+ * the only honest treatment for it. Refits on resize, when the column
+ * can change width.
+ */
+function MiniRowTitle({ title }: { title: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const fit = () => {
+      el.textContent = title
+      if (el.scrollWidth <= el.clientWidth + 1) return
+      let t = title.trim()
+      let guard = 80
+      while (guard-- > 0 && t.includes(' ') && el.scrollWidth > el.clientWidth + 1) {
+        t = t.slice(0, t.lastIndexOf(' ')).trimEnd()
+        el.textContent = `${t}…`
+      }
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [title])
+  return (
+    <span ref={ref} className="block truncate text-sm font-semibold text-white">
+      {title}
+    </span>
+  )
+}
+
+/**
  * The hero's desktop second column (B6, per the owner-approved Discover
  * after-images): a live "Tonight in <city>" mini-list — three organic
- * events still on tonight, each row title · time · price at the same
- * single price the cards below render (formatPrice over the B1 fields).
+ * events still on tonight, each row title · time (N7: the price segment
+ * left the row's meta so the full time range always fits; the cards
+ * below carry the price). Titles trim at a word boundary, never
+ * mid-word (see MiniRowTitle).
  * Sponsored placements never lead the hero; the paid rail sits below.
  * The rows it shows are reported up so the rails below never repeat them
  * (R-57). On a quiet night (fewer than two events still on) the panel
@@ -144,17 +180,20 @@ export function HeroTonight({
       ) : (
         <ul className="mt-3 space-y-1 pr-[104px]">
           {rows.map((ev) => {
-            const price = formatPrice(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
-            const priceText = [price.prefix, price.value].filter(Boolean).join(' ')
+            const time = boardClockLine(ev) || 'time TBA'
             return (
               <li key={ev.id}>
-                <Link href={eventPath(ev)} scroll={false} className="-m-1.5 flex items-center gap-3 rounded-xl p-1.5 transition hover:bg-white/10">
+                <Link href={eventPath(ev)} scroll={false} aria-label={`${ev.title}, ${time}`} className="-m-1.5 flex items-center gap-3 rounded-xl p-1.5 transition hover:bg-white/10">
                   <span className="relative block h-14 w-14 shrink-0 overflow-hidden rounded-lg">
                     <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes="112px" category={ev.category} subTags={ev.subTags} slot="card" />
                   </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-white">{ev.title}</span>
-                    <span className="block truncate text-xs text-white/70">{boardClockLine(ev) || 'time TBA'} · {priceText}</span>
+                  {/* The visible title may be word-trimmed by MiniRowTitle;
+                      the link's aria-label above carries the full title and
+                      time, so this text is hidden from assistive tech to
+                      keep it from being announced twice (once trimmed). */}
+                  <span className="min-w-0" aria-hidden="true">
+                    <MiniRowTitle title={ev.title} />
+                    <span className="block truncate text-xs text-white/70">{time}</span>
                   </span>
                 </Link>
               </li>
