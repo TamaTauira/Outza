@@ -1,5 +1,5 @@
 import type { TimeWindow } from '@/lib/board'
-import { rankBoard, resolveSchedule } from '@/lib/listing-window'
+import { dateKeyOf, rankBoard, resolveSchedule } from '@/lib/listing-window'
 
 /**
  * One catalogue, one truth (audit v3 C2). Three surfaces used to state
@@ -93,7 +93,7 @@ export function boardWindowRows<T extends WindowRow>(
   }
   const horizon = input.nowMinutes + 12 * 60
   const upcoming = rows.filter((ev) => {
-    if (String(ev.date).slice(0, 10) !== input.day) return false
+    if (dateKeyOf(ev.date) !== input.day) return false
     const sched = resolveSchedule(ev as never, input.day)
     if (sched.dropIn || sched.start == null) return false
     return sched.start >= input.nowMinutes && sched.start <= horizon
