@@ -4,6 +4,7 @@ import { BackToEventsLink } from '@/components/back-to-events-link'
 import { BOOSTS, ORGANISER_PLANS } from '@/lib/sponsorship'
 import { LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
+import { visibleTopSaved } from '@/lib/promoter-rules'
 import { DashboardPreview, SampleWeeklyRecap } from './dashboard-preview'
 import { HeroStage } from './hero-stage'
 import { PlanInterest } from './plan-interest'
@@ -55,6 +56,7 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
   const passLine = cardsLive
     ? `An evening pass is ${formatAud(BOOSTS.EVENING.priceCents)}. ${boostLine}`
     : boostLine
+  const topSaved = visibleTopSaved(supply?.audience?.topSaved)
   return (
     <section className="overflow-x-clip bg-[var(--vp-banner)] text-white">
       <div className={`${sectionPad} grid items-center gap-10 pb-8 sm:pb-12 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:pb-14`}>
@@ -101,7 +103,7 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
           {supply?.audience && (
             <p className="mt-2 text-sm text-white/75">
               {supply.audience.browsers.toLocaleString('en-AU')} people browsing this week · {supply.audience.saves.toLocaleString('en-AU')} events saved
-              {supply.audience.topSaved ? <> · Most saved: {supply.audience.topSaved.title} at {supply.audience.topSaved.venue} ({supply.audience.topSaved.saves.toLocaleString('en-AU')} saves)</> : null}
+              {topSaved ? <> · Most saved: {topSaved.title} at {topSaved.venue} ({topSaved.saves.toLocaleString('en-AU')} saves)</> : null}
             </p>
           )}
         </div>
