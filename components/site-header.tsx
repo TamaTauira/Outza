@@ -18,7 +18,6 @@ import { useHasLocalListings } from '@/components/use-has-local-listings'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Button } from '@/components/ui/button'
 import { CITY_NAMES } from '@/lib/cities'
 import { COPY } from '@/lib/copy'
 import { navItem } from '@/lib/nav'
@@ -235,12 +234,14 @@ function AppHeader({ savedCount }: { savedCount: number }) {
   )
 }
 
-function MarketingHeader({ accountHref }: { accountHref: string }) {
+function MarketingHeader({ accountHref, savedCount }: { accountHref: string; savedCount: number }) {
+  const mounted = useMounted()
   const { data, status, update } = useSession()
   const sessionStuck = useSessionStuck(status, update)
   const user = status === 'authenticated' ? data?.user : null
   const isPromoter = user?.role === 'PROMOTER' || user?.role === 'ADMIN'
   return (
+    <>
     <SiteHeaderFrame>
       <LogoHomeLink size="md" className="vp-header-brand" />
       <p className="hidden shrink-0 text-sm font-semibold lg:block">for Promoters</p>
@@ -259,18 +260,21 @@ function MarketingHeader({ accountHref }: { accountHref: string }) {
           // header does (PRO-17). Without this the marketing header paints
           // with no account area at all until /api/auth/session returns,
           // then the sign-in links or the dashboard links pop in. The
-          // block approximates the Create free account button's footprint; the
+          // block approximates the Join as a promoter pill's footprint; the
           // signed-in links that can replace it are wider, as they already
           // were when they appeared from nothing.
           <span className="block h-9 w-32 shrink-0 rounded-md bg-muted" aria-hidden="true" />
         ) : (
           <>
             <Link href="/login?next=/promoter" className="inline-flex min-h-11 items-center whitespace-nowrap font-medium text-muted-foreground hover:text-foreground">{COPY.signIn}</Link>
-            <Button asChild size="sm"><Link href={accountHref}><span className="sm:hidden">Join</span><span className="hidden sm:inline">Create free account</span></Link></Button>
+            <Link href={accountHref} className="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-primary px-3.5 text-sm font-semibold text-primary-foreground hover:opacity-90 sm:px-4">Join as a promoter</Link>
           </>
         )}
+        <AppearanceMenu />
       </nav>
     </SiteHeaderFrame>
+    <BottomNav savedCount={mounted ? savedCount : 0} ready={mounted} />
+    </>
   )
 }
 
@@ -291,7 +295,7 @@ type SiteHeaderProps =
 /** One header. app, marketing and auth share the bar, the logo and the height. */
 export function SiteHeader(props: SiteHeaderProps = {}) {
   const { saved } = useSaved()
-  if (props.variant === 'marketing') return <MarketingHeader accountHref={props.accountHref} />
+  if (props.variant === 'marketing') return <MarketingHeader accountHref={props.accountHref} savedCount={saved.length} />
   if (props.variant === 'auth') return <AuthHeader />
   return <AppHeader savedCount={props.savedCount ?? saved.length} />
 }

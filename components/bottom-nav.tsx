@@ -10,7 +10,7 @@ import { useSession } from 'next-auth/react'
 import { AskSheet } from '@/components/ask-sheet'
 import { DecorativeGlow } from '@/components/decorative-glow'
 import { MenuSheet } from '@/components/menu-sheet'
-import { navShouldHide, shouldPopSaved } from '@/lib/bottom-nav'
+import { isMarketingPath, navShouldHide, shouldPopSaved } from '@/lib/bottom-nav'
 import { readCity, readUserCity, resolveBoardCity } from '@/lib/city-pref'
 import { readSharedSearch } from '@/lib/shared-search'
 import { useBottomInsetPublisher } from '@/components/use-bottom-inset-publisher'
@@ -34,6 +34,9 @@ type TabKey = (typeof LEFT)[number]['key'] | (typeof RIGHT)[number]['key']
 function tabCurrent(key: TabKey, pathname: string | null) {
   // The map is a mode of Discover now and has no tab of its own: on '/'
   // Explore is current in every Discover mode, map included.
+  // The marketing routes wear this nav but are no consumer section:
+  // no tab claims current there (audit v3 B11 red note 1).
+  if (isMarketingPath(pathname)) return false
   if (pathname?.startsWith('/account')) return false
   if (key === 'local') return pathname?.startsWith('/local') ?? false
   if (key === 'together') return pathname?.startsWith('/together') ?? false

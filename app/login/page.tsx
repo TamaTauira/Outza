@@ -110,8 +110,8 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
         </p>
       )}
       {!showPartner && (
-        <p className="text-center text-sm">
-          <button type="button" className="font-medium text-primary hover:underline" onClick={() => setShowPartner(true)}>Listing partner? Sign in here</button>
+        <p className="text-center text-sm text-muted-foreground">
+          Listing partner? <button type="button" className="font-medium text-foreground underline underline-offset-4 hover:underline" onClick={() => setShowPartner(true)}>Sign in here</button>
         </p>
       )}
     </form>

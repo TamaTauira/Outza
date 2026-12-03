@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isTextEntryField, navShouldHide, obscuredBottomInset, roamBottomChrome, shouldPopSaved, wantsBottomNav } from './bottom-nav'
+import { isMarketingPath, isTextEntryField, navShouldHide, obscuredBottomInset, roamBottomChrome, shouldPopSaved, wantsBottomNav } from './bottom-nav'
 
 const phone = { pointerCoarse: true, horizontalSegments: 1 }
 const tablet = { pointerCoarse: true, horizontalSegments: 1 }
@@ -35,6 +35,24 @@ test('tablets and desktop keep the header links', () => {
   assert.equal(wantsBottomNav({ ...desktop, width: 1440, height: 900 }), false)
   assert.equal(wantsBottomNav({ ...desktop, width: 1100, height: 1400 }), false)
   assert.equal(wantsBottomNav({ ...desktop, width: 900, height: 800 }), false)
+})
+
+test('the marketing routes belong to no consumer tab', () => {
+  // The marketing header mounts this nav on /promoters, /pricing and
+  // /local-ads; tabCurrent reports no current tab on any of them.
+  assert.equal(isMarketingPath('/promoters'), true)
+  assert.equal(isMarketingPath('/pricing'), true)
+  assert.equal(isMarketingPath('/local-ads'), true)
+  assert.equal(isMarketingPath('/promoters/anything'), true)
+  // Consumer routes are untouched — '/local-ads' is not '/local'.
+  assert.equal(isMarketingPath('/'), false)
+  assert.equal(isMarketingPath('/local'), false)
+  assert.equal(isMarketingPath('/local/some-listing'), false)
+  assert.equal(isMarketingPath('/saved'), false)
+  assert.equal(isMarketingPath('/together'), false)
+  assert.equal(isMarketingPath('/itinerary'), false)
+  assert.equal(isMarketingPath('/account'), false)
+  assert.equal(isMarketingPath(null), false)
 })
 
 test('the bar hides on the way down and returns on the way up, at the ends, and while locked', () => {

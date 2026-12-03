@@ -131,11 +131,11 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
           </h1>
           <p className="mt-2 max-w-[var(--vp-measure)] text-body text-muted-foreground">
             {deviceSaves > 0
-              ? `${deviceSaves === 1 ? 'One save lives' : `${deviceSaves} saves live`} in this browser for now. Create a free account and they’ll move into it — on every device, with a reminder the day before.`
+              ? `${deviceSaves === 1 ? 'One save lives' : `${deviceSaves} saves live`} in this browser for now. Join free and they’ll move into it — on every device, with a reminder the day before.`
               : 'Tap the bookmark on anything you like and it starts here, on this device. A free account keeps your keepers on every device, with a reminder the day before.'}
           </p>
           <div className="mt-5 flex flex-wrap items-center gap-2">
-            <Button asChild size="md"><Link href="/signup?next=/saved">Create free account</Link></Button>
+            <Button asChild size="md"><Link href="/signup?next=/saved">Join free</Link></Button>
             <Button type="button" size="md" variant="outline" onClick={onBrowse}>{COPY.browse}</Button>
           </div>
         </section>

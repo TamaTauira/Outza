@@ -5,6 +5,7 @@ import { ORGANISER_PLANS } from '@/lib/sponsorship'
 import { LOCAL_AD, PRO_PLAN, formatAud } from '@/lib/tiers'
 import { PAYMENTS_LINE } from '@/lib/payments-mode'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
+import { CITIES } from '@/lib/cities'
 import { visibleTopSaved } from '@/lib/promoter-rules'
 import { DashboardPreview, SampleWeeklyRecap } from './dashboard-preview'
 import { HeroStage } from './hero-stage'
@@ -50,7 +51,6 @@ const PLANS = [
 ]
 
 export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false, supply }: { primaryHref: string; primaryLabel: string; showSignIn: boolean; cardsLive?: boolean; supply?: { events: number; cities: number; sources: number; updated: string | null; audience?: { browsers: number; saves: number; topSaved: { title: string; venue: string; saves: number } | null } | null } | null }) {
-  const updated = supply?.updated ? new Date(supply.updated).toLocaleString('en-AU', { timeZone: 'Australia/Sydney', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null
   const topSaved = visibleTopSaved(supply?.audience?.topSaved)
   return (
     <section className="overflow-x-clip bg-[var(--vp-banner)] text-white">
@@ -60,7 +60,7 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
             Back to events
           </BackToEventsLink>
           <p className="mt-4 text-xs font-semibold text-[var(--vp-brand-orange)]">For promoters</p>
-          <h1 className="mt-3 font-display text-display">
+          <h1 className="mt-3 font-display text-h1">
             Put your event in front of people planning their weekend.
           </h1>
           <p className="mt-4 max-w-xl text-lg text-white/90">List for free. Boost, Spotlight and Headliner, priced on one page. Public listings and organiser pages already sit in one place.</p>
@@ -91,13 +91,14 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
           </ul>
           {supply && (
             <p className="mt-6 text-sm text-white/75">
-              {supply.events.toLocaleString('en-AU')} events listed · {supply.cities.toLocaleString('en-AU')} cities · {supply.sources.toLocaleString('en-AU')} sources
-              {updated ? ` · updated ${updated}` : ''}
+              {supply.events.toLocaleString('en-AU')} events listed · {CITIES.length} cities · updated daily
             </p>
           )}
-          {supply?.audience && (
+          {/* The browsing/saves proof line stays deleted until weekly saves
+              pass 1,000 (audit v3 H8); the browsers figure never returns. */}
+          {supply?.audience && supply.audience.saves > 1000 && (
             <p className="mt-2 text-sm text-white/75">
-              {supply.audience.browsers.toLocaleString('en-AU')} people browsing this week · {supply.audience.saves.toLocaleString('en-AU')} events saved
+              {supply.audience.saves.toLocaleString('en-AU')} events saved this week
               {topSaved ? <> · Most saved: {topSaved.title} at {topSaved.venue} ({topSaved.saves.toLocaleString('en-AU')} saves)</> : null}
             </p>
           )}
