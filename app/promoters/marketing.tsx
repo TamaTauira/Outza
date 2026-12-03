@@ -1,8 +1,9 @@
 import Link from 'next/link'
 import { BadgeCheck, BarChart3, Building2, CalendarPlus, Car, Compass, LineChart, Megaphone, SlidersHorizontal, Ticket, Utensils, Wine } from 'lucide-react'
 import { BackToEventsLink } from '@/components/back-to-events-link'
-import { BOOSTS, ORGANISER_PLANS } from '@/lib/sponsorship'
-import { LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
+import { ORGANISER_PLANS } from '@/lib/sponsorship'
+import { LOCAL_AD, PRO_PLAN, formatAud } from '@/lib/tiers'
+import { PAYMENTS_LINE } from '@/lib/payments-mode'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
 import { visibleTopSaved } from '@/lib/promoter-rules'
 import { DashboardPreview, SampleWeeklyRecap } from './dashboard-preview'
@@ -48,14 +49,8 @@ const PLANS = [
   ...ORGANISER_PLANS.map((plan) => ({ key: plan.id, name: plan.name, monthlyCents: plan.monthlyCents, features: [...plan.features] })),
 ]
 
-const boost = TIERS.find((tier) => tier.key === 'SILVER')!
-
 export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false, supply }: { primaryHref: string; primaryLabel: string; showSignIn: boolean; cardsLive?: boolean; supply?: { events: number; cities: number; sources: number; updated: string | null; audience?: { browsers: number; saves: number; topSaved: { title: string; venue: string; saves: number } | null } | null } | null }) {
   const updated = supply?.updated ? new Date(supply.updated).toLocaleString('en-AU', { timeZone: 'Australia/Sydney', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null
-  const boostLine = `Boost is ${formatAud(boost.prices[boost.headlineDays])} for ${boost.headlineDays} days.`
-  const passLine = cardsLive
-    ? `An evening pass is ${formatAud(BOOSTS.EVENING.priceCents)}. ${boostLine}`
-    : boostLine
   const topSaved = visibleTopSaved(supply?.audience?.topSaved)
   return (
     <section className="overflow-x-clip bg-[var(--vp-banner)] text-white">
@@ -68,7 +63,7 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
           <h1 className="mt-3 font-display text-display">
             Put your event in front of people planning their weekend.
           </h1>
-          <p className="mt-4 max-w-xl text-lg text-white/90">List for free. {passLine} Public listings and organiser pages already sit in one place.</p>
+          <p className="mt-4 max-w-xl text-lg text-white/90">List for free. Boost, Spotlight and Headliner, priced on one page. Public listings and organiser pages already sit in one place.</p>
           <p className="mt-3"><Link href="/local-ads" className="text-sm font-semibold text-[var(--vp-brand-orange)] underline underline-offset-4">Running a restaurant, bar or local business? See local ads.</Link></p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link href={primaryHref} className={ctaClass}>{primaryLabel}</Link>
@@ -314,6 +309,31 @@ export function FinalCta({ href, label }: { href: string; label: string }) {
         <p className="mx-auto mt-3 max-w-xl text-lg text-white/80">Your event deserves an audience. Let’s get it out there.</p>
         <Link href={href} className={`${ctaClass} mt-6`}>{label}</Link>
         <p className="mt-4 text-sm text-white/70">Free to list. Flexible promotion. No lock-in. Paid accounts agree to the <Link href="/terms/promoters" className="underline underline-offset-4">Promoter & Advertising Terms</Link>.</p>
+      </div>
+    </section>
+  )
+}
+
+// The packages and plans sections retired into this one summary block:
+// /pricing is the single commercial surface, so this page keeps the
+// persuasion and points at the one place prices live. The id keeps the
+// long-standing #packages anchor landing somewhere useful.
+export function PricingSummary({ cardsLive = false }: { cardsLive?: boolean }) {
+  return (
+    <section id="packages" className="scroll-mt-24 border-y border-border bg-card/40 py-12 sm:py-16">
+      <div className={sectionPad}>
+        <p className="text-xs font-bold uppercase tracking-wider text-primary">Pricing</p>
+        <h2 className="mt-2 font-display text-3xl font-bold">Every price, on one page.</h2>
+        <p className="mt-3 max-w-2xl text-muted-foreground">
+          Boost, Spotlight and Headliner campaigns, the evening and day passes, Promoter Pro,
+          Local recommendation and the monthly organiser plans — each with its placement,
+          price and length — are on the pricing page, at the same prices as Pro &amp; billing
+          in the promoter dashboard.
+        </p>
+        {!cardsLive && <p className="mt-3 max-w-2xl text-sm font-medium">{PAYMENTS_LINE}</p>}
+        <div className="mt-6">
+          <Link href="/pricing" className={ctaClass}>See pricing</Link>
+        </div>
       </div>
     </section>
   )

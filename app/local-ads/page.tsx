@@ -7,7 +7,7 @@ import '../promoters/promoters.css'
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = pageMeta({
-  title: 'Local business ads',
+  title: 'Local recommendation',
   path: '/local-ads',
   description: 'Put a local business beside an event people are already planning to attend. Always labelled Sponsored.',
 })

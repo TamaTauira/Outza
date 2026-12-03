@@ -59,7 +59,7 @@ const TABS: { key: Tab; label: string; Icon: typeof Rocket }[] = [
   { key: 'promote', label: 'Promote an event', Icon: Rocket },
   { key: 'boosts', label: 'Short boosts', Icon: Megaphone },
   { key: 'events', label: 'My events', Icon: CalendarPlus },
-  { key: 'local', label: 'Local business ads', Icon: Store },
+  { key: 'local', label: 'Local recommendation', Icon: Store },
   { key: 'billing', label: 'Pro & billing', Icon: Receipt },
 ]
 
