@@ -21,7 +21,7 @@ export async function notifyPromotionPurchased(promotionId: string, orderId?: st
     banner: 'promotion',
     homeHref: home,
     reason: 'This note goes to the VibePeep owner when a promotion is purchased.',
-    rows: emailBodyCell(`<h2 class="tx" style="color:${EMAIL_C.ink};margin:0 0 12px;font-size:20px;line-height:1.25;">New promotion purchase${p.paymentMode === 'test' ? ' (test mode. No payment taken)' : ''}</h2>
+    rows: emailBodyCell(`<h2 class="tx" style="color:${EMAIL_C.ink};margin:0 0 12px;font-size:20px;line-height:1.25;">New promotion purchase${p.paymentMode === 'test' ? ' (no payment taken)' : ''}</h2>
     ${emailPanel(`<p class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};"><strong>Event:</strong> ${emailLink(`${home}/events/${p.event.id}`, p.event.title)} (${escapeHtml(p.event.city)})</p>
       <p class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};"><strong>Promoter:</strong> ${escapeHtml(p.promoter.orgName || p.promoter.name)} (${escapeHtml(p.promoter.email)})</p>
       <p class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};"><strong>Items:</strong> ${escapeHtml(items)}</p>
@@ -45,7 +45,7 @@ export async function notifyProPurchased(passId: string) {
     banner: 'pro',
     homeHref: home,
     reason: 'This note goes to the VibePeep owner when a membership is purchased.',
-    rows: emailBodyCell(`<h2 class="tx" style="color:${EMAIL_C.ink};margin:0 0 12px;font-size:20px;line-height:1.25;">New ${PRO_PLAN.name} membership${p.paymentMode === 'test' ? ' (test mode. No payment taken)' : ''}</h2>
+    rows: emailBodyCell(`<h2 class="tx" style="color:${EMAIL_C.ink};margin:0 0 12px;font-size:20px;line-height:1.25;">New ${PRO_PLAN.name} membership${p.paymentMode === 'test' ? ' (no payment taken)' : ''}</h2>
     ${emailPanel(`<p class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};"><strong>Promoter:</strong> ${escapeHtml(p.user.orgName || p.user.name)} (${escapeHtml(p.user.email)})</p>
       <p class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};"><strong>Amount:</strong> ${formatAud(p.amountCents)} AUD</p>
       <p class="tx" style="margin:0;color:${EMAIL_C.ink};"><strong>Pro until:</strong> ${p.endsAt?.toISOString().slice(0, 10) ?? 'not set'}</p>`)}`),

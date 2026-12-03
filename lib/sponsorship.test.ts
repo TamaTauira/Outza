@@ -118,7 +118,8 @@ test('serving stops at the end and at the impression cap', () => {
 
 test('a dashboard card refund refuses a live Stripe secret', () => {
   assert.equal(stripeRefundBlocked('sk_test_example'), null)
-  assert.match(stripeRefundBlocked('sk_live_example') ?? '', /test mode only/)
+  assert.match(stripeRefundBlocked('sk_live_example') ?? '', /not available yet/)
+  assert.doesNotMatch(stripeRefundBlocked('sk_live_example') ?? '', /test mode/i)
   assert.match(stripeRefundBlocked('') ?? '', /no card charge/)
   assert.match(stripeRefundBlocked(undefined) ?? '', /no card charge/)
 })

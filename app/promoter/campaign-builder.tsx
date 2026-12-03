@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { Check, Loader2, Lock, Sparkles } from 'lucide-react'
 import { campaignScheduleNote } from '@/lib/promoter-listing'
 import { ADDONS, DURATIONS, PRO_PLAN, TIERS, formatAud, quote, tierDef, type Addon, type Duration, type Tier } from '@/lib/tiers'
-import { PAYMENTS_COPY, campaignConfirmLabel } from '@/lib/payments-mode'
+import { PAYMENTS_COPY, PAYMENTS_LINE, campaignConfirmLabel } from '@/lib/payments-mode'
 import { cn } from '@/lib/utils'
 import { PlacementPreview } from './placement-preview'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
@@ -184,7 +184,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
           {review ? campaignConfirmLabel(formatAud(q.total), stripeEnabled) : 'Review campaign'}
         </button>
-        {!selected && <p id="campaign-activate-why" className="mt-2 text-xs text-muted-foreground">{events.length ? 'Pick an event above. The button stays off until one is selected.' : 'Add or claim an event first. Test mode can activate a campaign once a listing is on your dashboard, and it does not charge a card.'}</p>}
+        {!selected && <p id="campaign-activate-why" className="mt-2 text-xs text-muted-foreground">{events.length ? 'Pick an event above. The button stays off until one is selected.' : stripeEnabled ? 'Add or claim an event first. Once a listing is on your dashboard you can activate a campaign.' : `Add or claim an event first. ${PAYMENTS_LINE}`}</p>}
         {blocked && <p className="mt-2 text-xs text-muted-foreground">{blocked}</p>}
         {review && <button type="button" onClick={() => setReview(false)} className="mt-2 w-full text-xs text-muted-foreground underline">Back to the package</button>}
         {!pro && (
