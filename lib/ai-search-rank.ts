@@ -2,7 +2,7 @@ import { isPaidListing } from '@/lib/quality'
 import type { AiFilters } from '@/lib/ai-search-parse'
 import { areaGroupForPlace, CATEGORIES, matchesAreaGroup, type BoardAreaGroup } from '@/lib/categories'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
-import { foldSearchText, hasLgbtiText, isLgbtiTerm } from '@/lib/search-fold'
+import { foldSearchText, hasLgbtiText, isLgbtiTerm, NON_PLURAL_WORDS } from '@/lib/search-fold'
 
 export const ASK_LIMIT = 8
 
@@ -36,12 +36,37 @@ function fold(value: string | null | undefined): string {
   return foldSearchText(value)
 }
 
+/** Combined Music tags keyed by each single word a person types for them. */
+const COMBINED_GENRE_TAGS: Record<string, string[]> = (() => {
+  const out: Record<string, string[]> = {}
+  for (const tag of CATEGORIES.find((c) => c.name === 'Music')?.subTags ?? []) {
+    const parts = tag.toLowerCase().split(/[\s/&]+/).filter(Boolean)
+    if (parts.length < 2) continue
+    for (const part of parts) (out[part] ??= []).push(tag)
+  }
+  return out
+})()
+
 /** Singular/plural and the Market vs Markets tag the catalogue actually stores. */
 export function tagForms(word: string): string[] {
   const stem = word.toLowerCase()
   const forms = new Set<string>([stem, stem[0].toUpperCase() + stem.slice(1)])
-  if (stem.endsWith('s')) forms.add(stem.slice(0, -1))
-  else forms.add(`${stem}s`)
+  // A non-plural word ("blues") gains no de-pluralised form: that form is
+  // a different word ("blue"), and no tag is filed under it.
+  if (!NON_PLURAL_WORDS.has(stem)) {
+    if (stem.endsWith('s')) forms.add(stem.slice(0, -1))
+    else forms.add(`${stem}s`)
+  }
+  // The catalogue files some genres under combined tags ("Folk/Acoustic",
+  // "Electronic/EDM", "Hip Hop", "World Music"). A person types one side
+  // of the combination; the stored tag is the whole combination. Without
+  // the full tag among the forms, neither the SQL hasSome arm nor tagHit
+  // can ever reach a listing filed under it unless its prose happens to
+  // repeat the typed word. Music's tags only: descriptive two-word tags
+  // elsewhere ("Food Fair", "Wine Tasting") are not genres, and expanding
+  // them would make ordinary words like "food" and "wine" behave as
+  // catalogue topics, which the topic-word tests pin against.
+  for (const tag of COMBINED_GENRE_TAGS[stem] ?? []) forms.add(tag)
   if (stem === 'market' || stem === 'markets') {
     forms.add('Market')
     forms.add('Markets')
@@ -74,8 +99,10 @@ type Strength = 'title' | 'description' | 'place' | 'tag' | 'partial' | 'lgbti' 
 /** Whole words only, so "market" matches Markets but not Haymarket, and "gay" does not match Gaylard. */
 function hasWord(blob: string, word: string): boolean {
   const forms = new Set([word])
-  if (word.length > 3 && word.endsWith('s')) forms.add(word.slice(0, -1))
-  else forms.add(`${word}s`)
+  if (!NON_PLURAL_WORDS.has(word)) {
+    if (word.length > 3 && word.endsWith('s')) forms.add(word.slice(0, -1))
+    else forms.add(`${word}s`)
+  }
   return blob.split(' ').some((token) => forms.has(token))
 }
 
@@ -249,10 +276,21 @@ export function rankAskRows<T extends AskRow>(rows: T[], filters: Pick<AiFilters
   const tags = scored.filter((item) => item.strength === 'tag')
   const partials = scored.filter((item) => item.strength === 'partial')
   const flags = scored.filter((item) => item.strength === 'lgbti')
+  // Filed under the genre the person named (the parser's subTag) is the
+  // strongest fidelity signal a row can carry: the listing IS a jazz
+  // night, not a gig whose prose happens to mention jazz. A filed row
+  // that fully matches the person's words therefore joins the title
+  // branches instead of being tiered out by them, and the genre boost
+  // below lifts it over incidental prose mentions in the open branch.
+  // Partial matches are excluded — a filed row missing some of the
+  // person's words stays partial, behind every full match.
+  const filed = scored.filter((item) => !!filters.subTag && item.strength !== 'partial' && item.strength !== 'none'
+    && (item.row.subTags ?? []).some((tag) => tag.toLowerCase() === filters.subTag.toLowerCase()))
+  const withFiled = (list: typeof scored) => [...filed, ...list.filter((item) => !filed.includes(item))]
   let chosen = titles
   if (!keywords.length && !widen) chosen = scored
-  else if (titles.length && !widen) chosen = titles
-  else if (titles.length) chosen = [...titles, ...descriptions, ...flags]
+  else if (titles.length && !widen) chosen = withFiled(titles)
+  else if (titles.length) chosen = withFiled([...titles, ...descriptions, ...flags])
   // No title matched every word, so the full matches in the weaker tiers stand
   // first and partial matches (the relaxed pass's rows) fill in behind them.
   // A title-tier full match stays exact: "Queen Victoria Market" returns that
@@ -266,6 +304,14 @@ export function rankAskRows<T extends AskRow>(rows: T[], filters: Pick<AiFilters
       const synonym = widen && hasLgbtiText(title) ? 1 : 0
       const categoryBoost = filters.category && item.row.category === filters.category ? 1 : 0
       const subTagBoost = filters.subTag && (item.row.subTags ?? []).includes(filters.subTag) ? 1 : 0
+      // The genre boost proper: a filed row (see `filed` above) outranks
+      // an incidental prose mention of the same word — description tier
+      // (300) plus the tag evidence must not lose to a description that
+      // merely says the genre's name. It never lifts a partial match:
+      // partials are scored by matchedWordUnits alone, so a filed row
+      // missing some of the person's words cannot jump a full match.
+      const genreBoost = filters.subTag && item.strength !== 'partial' && item.strength !== 'none'
+        && (item.row.subTags ?? []).some((tag) => tag.toLowerCase() === filters.subTag.toLowerCase()) ? 150 : 0
       // Topic weighting lives in matchedWordUnits alone (a topic word's
       // tag hit already counts there, via wordInRow). A second flat
       // boost for the same tag evidence double-counted it: a row
@@ -277,7 +323,7 @@ export function rankAskRows<T extends AskRow>(rows: T[], filters: Pick<AiFilters
       // pool a market row's topic units (2) beat a generic word's (1).
       const partialHits = item.strength === 'partial' ? matchedWordUnits(item.row, required) * 30 : 0
       const pop = (item.row._count?.savedBy ?? 0) + (item.row._count?.attendees ?? 0) + Math.min(item.row.views ?? 0, 50) / 50
-      return { item, score: strengthScore[item.strength] * 100 + hits * 10 + synonym + categoryBoost + subTagBoost + partialHits + pop }
+      return { item, score: strengthScore[item.strength] * 100 + hits * 10 + synonym + categoryBoost + subTagBoost + genreBoost + partialHits + pop }
     })
     .sort((a, b) => b.score - a.score || dayKey(a.item.row.date).localeCompare(dayKey(b.item.row.date)) || (a.item.row.time ?? '').localeCompare(b.item.row.time ?? ''))
   return ranked.slice(0, limit).map((entry) => entry.item.row)

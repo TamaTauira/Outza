@@ -589,3 +589,34 @@ test('the keyword-free fallback needs a real filter, never a keyword count', () 
   const gibberish = interpretQuery('asdfgh', TODAY)
   assert.equal(keywordFreeFallbackAllowed(gibberish), false)
 })
+
+test('FB3: the audit query keeps its genre keyword, tag and evening intent', () => {
+  const f = interpretQuery('live jazz on Friday night', FRIDAY)
+  assert.deepEqual(f.keywords, ['jazz'])
+  assert.equal(f.category, 'Music')
+  assert.equal(f.subTag, 'Jazz')
+  assert.equal(f.timeOfDay, 'evening')
+  assert.equal(f.dateFrom, '2026-10-30')
+  assert.equal(f.dateTo, '2026-10-30')
+})
+
+test('FB3: blues is a genre, not the plural of blue', () => {
+  const f = interpretQuery('blues on Friday night', FRIDAY)
+  assert.deepEqual(f.keywords, ['blues'])
+  assert.equal(f.category, 'Music')
+})
+
+test('FB3: slashed genre tags are extracted from the side a person types', () => {
+  const electronic = interpretQuery('electronic music on Saturday night', FRIDAY)
+  assert.equal(electronic.category, 'Music')
+  assert.equal(electronic.subTag, 'Electronic/EDM')
+  assert.deepEqual(electronic.keywords, ['electronic'])
+
+  const folk = interpretQuery('folk gigs this weekend', FRIDAY)
+  assert.equal(folk.category, 'Music')
+  assert.equal(folk.subTag, 'Folk/Acoustic')
+
+  const acoustic = interpretQuery('acoustic music on Sunday', FRIDAY)
+  assert.equal(acoustic.category, 'Music')
+  assert.equal(acoustic.subTag, 'Folk/Acoustic')
+})

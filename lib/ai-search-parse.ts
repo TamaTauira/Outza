@@ -1,5 +1,6 @@
 import { CATEGORIES, areasForCity } from '@/lib/categories'
 import { boardCityForPlace, CITIES, CITY_NAMES, KNOWN_CITY_DEFS } from '@/lib/cities'
+import { NON_PLURAL_WORDS } from '@/lib/search-fold'
 
 function addDays(key: string, n: number): string {
   const d = new Date(`${key}T00:00:00Z`)
@@ -371,6 +372,7 @@ const IE_PLURALS: Record<string, string> = {
  * matches nothing at all, so -ies words outside the -y plurals keep their plural form.
  */
 function singularise(w: string): string {
+  if (NON_PLURAL_WORDS.has(w)) return w
   if (w.length <= 3 || !w.endsWith('s')) return w
   if (/(?:ss|us|is|as)$/.test(w)) return w
   if (w.endsWith('ies')) {
@@ -407,8 +409,17 @@ function categoryFromQuery(s: string): { category: string; subTag: string } {
       const t = tag.toLowerCase()
       if (/^markets?$/.test(t) || t === 'festival' || t === 'party' || t === 'cultural') continue
       if (hasTerm(s, t) && (!best || t.length > best.len)) best = { category: cat.name, tag, len: t.length }
+      // Slashed tags ("Electronic/EDM", "Folk/Acoustic") are never typed in
+      // full — a person asks for "electronic music" or "folk gigs" — so
+      // either side of the slash, typed on its own, names the same tag.
+      if (t.includes('/')) {
+        for (const part of t.split('/')) {
+          if (part.length >= 3 && hasTerm(s, part) && (!best || part.length > best.len)) best = { category: cat.name, tag, len: part.length }
+        }
+      }
     }
   }
+  if (/\bblues\b/.test(s)) return { category: 'Music', subTag: best?.tag && best.category === 'Music' ? best.tag : '' }
   if (/\b(gig|band|concert|live music)\b/.test(s)) return { category: 'Music', subTag: best?.tag && best.category === 'Music' ? best.tag : '' }
   return best ? { category: best.category, subTag: best.tag } : { category: '', subTag: '' }
 }

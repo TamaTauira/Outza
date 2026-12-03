@@ -74,6 +74,14 @@ export function isLgbtiTerm(word: string): boolean {
   return (LGBTI_TERMS as readonly string[]).includes(w)
 }
 
+/**
+ * Words that end in "s" but are not plurals — a genre name in its own right.
+ * De-pluralising them ("blues" → "blue") makes the matcher hunt a different
+ * word than the one the person typed, so the stemmer and the whole-word
+ * tests leave them whole.
+ */
+export const NON_PLURAL_WORDS = new Set(['blues'])
+
 /** Whole-word hit for a queer term, including "mardi gras" and "drag queen". */
 export function hasLgbtiText(folded: string): boolean {
   if (!folded) return false
