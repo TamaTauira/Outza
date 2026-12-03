@@ -14,6 +14,7 @@ import { notifyAddedToItinerary, notifyRemovedFromItinerary } from '@/lib/notify
 import type { PlanView, PlanViewStop } from '@/lib/plan-picks'
 import { listPriceLabel } from '@/lib/price'
 import { eventPath } from '@/lib/seo'
+import { displayTitle } from '@/lib/display-public'
 import { cn } from '@/lib/utils'
 
 function eventStops(plan: PlanView) {
@@ -202,7 +203,7 @@ function PlanStop({
         <p className="vp-eyebrow text-primary">{saved ? COPY.onItinerary : 'Stop'}</p>
         {saved ? <Check className="h-4 w-4 text-brand-pink" aria-hidden /> : null}
       </div>
-      <Link href={eventPath(event)} className="mt-1 block font-semibold leading-snug hover:underline">{event.title}</Link>
+      <Link href={eventPath(event)} className="mt-1 block font-semibold leading-snug hover:underline">{displayTitle(event.title)}</Link>
       <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground">
         <span>{whenLine(event.date, event.time, today)}</span>
         <span className="inline-flex min-w-0 items-center gap-1"><MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />{event.venueName}{event.suburb ? `, ${event.suburb}` : ''}</span>

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { readJson } from '@/lib/client-fetch'
 import { boardClockLine, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { eventPath } from '@/lib/seo'
+import { displayTitle } from '@/lib/display-public'
 import { EventImage } from '@/components/event-image'
 import { eventPictureFrom } from '@/lib/images/display-spec'
 import type { ClientImage } from '@/lib/images/spec'
@@ -183,7 +184,7 @@ export function HeroTonight({
             const time = boardClockLine(ev) || 'time TBA'
             return (
               <li key={ev.id}>
-                <Link href={eventPath(ev)} scroll={false} aria-label={`${ev.title}, ${time}`} className="-m-1.5 flex items-center gap-3 rounded-xl p-1.5 transition hover:bg-white/10">
+                <Link href={eventPath(ev)} scroll={false} aria-label={`${displayTitle(ev.title)}, ${time}`} className="-m-1.5 flex items-center gap-3 rounded-xl p-1.5 transition hover:bg-white/10">
                   <span className="relative block h-14 w-14 shrink-0 overflow-hidden rounded-lg">
                     <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes="112px" category={ev.category} subTags={ev.subTags} slot="card" />
                   </span>
@@ -192,7 +193,7 @@ export function HeroTonight({
                       time, so this text is hidden from assistive tech to
                       keep it from being announced twice (once trimmed). */}
                   <span className="min-w-0" aria-hidden="true">
-                    <MiniRowTitle title={ev.title} />
+                    <MiniRowTitle title={displayTitle(ev.title)} />
                     <span className="block truncate text-xs text-white/70">{time}</span>
                   </span>
                 </Link>

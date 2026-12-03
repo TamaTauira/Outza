@@ -21,6 +21,7 @@ import { descriptionParagraphs } from '@/lib/description-text'
 import { eventOutbound } from '@/lib/listing-link'
 import { eventDetailPrice } from '@/lib/event-facts'
 import { boardClockLine } from '@/lib/listing-window'
+import { displayTitle } from '@/lib/display-public'
 import { addressBesideVenue, mapsDirectionsUrl, placeLine } from '@/lib/place'
 import { formatDate } from '@/lib/format'
 import { useSaved, type SavedEvent } from '@/lib/saved'
@@ -252,7 +253,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                 sourceWidth={event.imageWidth}
                 sourceHeight={event.imageHeight}
                 kind="hero"
-                alt={event.title}
+                alt={displayTitle(event.title)}
                 sizes={eventImageSizes('sheet')}
                 category={event.communityKey || event.category}
                 subTags={event.subTags}
@@ -270,7 +271,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                   <span key={tag} className="rounded-md bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"><Tag className="mr-1 inline h-3 w-3" />{tag}</span>
                 ))}
               </div>
-              <Dialog.Title className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">{event.title}</Dialog.Title>
+              <Dialog.Title className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">{displayTitle(event.title)}</Dialog.Title>
               <p id="event-peek-summary" className="sr-only">{[dateLabel, clock, priced.label, where].filter(Boolean).join('. ')}</p>
               <EventDetails
                 date={dateLabel}

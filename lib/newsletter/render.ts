@@ -1,4 +1,5 @@
 import { siteUrl } from '@/lib/email'
+import { displayTitle } from '@/lib/display-public'
 import { displayClock, formatDate } from '@/lib/format'
 import { formatAddress, mapsDirectionsUrl } from '@/lib/place'
 import { priceSummary } from '@/lib/quality'
@@ -84,7 +85,7 @@ function card(r: RenderInput, s: Slot, placement: Placement, ctaLabel: string, v
     : ''
   return emailEventCard({
     href: go(r, placement, 'detail', s.ev.id),
-    title: s.ev.title,
+    title: displayTitle(s.ev.title),
     when: whenLine(s.ev),
     place: whereLine(s.ev),
     price: priced?.text,
@@ -165,7 +166,7 @@ export function renderText(r: RenderInput): string {
     const trust = trustLine(s.ev.source, s.ev.lastVerifiedAt ?? s.ev.updatedAt)
     const reminder = p === 'saved' ? (r.reminderOptIn ? 'You asked for a nudge. This one\'s coming up.' : 'Don\'t forget this one.') : ''
     const why = s.ev.whyLine ? `Why you're seeing this: ${s.ev.whyLine}` : ''
-    return [s.ev.title, why, s.ev.travel, reminder, `${s.ev.category} | ${whenLine(s.ev)}`, whereLine(s.ev), priceLine(s.ev), trust, statusNote(s.ev), s.blurb, go(r, p, 'detail', s.ev.id)].filter(Boolean).join('\n')
+    return [displayTitle(s.ev.title), why, s.ev.travel, reminder, `${s.ev.category} | ${whenLine(s.ev)}`, whereLine(s.ev), priceLine(s.ev), trust, statusNote(s.ev), s.blurb, go(r, p, 'detail', s.ev.id)].filter(Boolean).join('\n')
   }
   const chunk = (title: string, slots: Slot[], p: Placement) => slots.length ? `${title}\n\n${slots.map((s) => block(s, p)).join('\n\n')}` : ''
   const parts = [

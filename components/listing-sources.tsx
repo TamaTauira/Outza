@@ -1,5 +1,5 @@
 import type { ListingProvenance } from '@/lib/listing-provenance'
-import { formatUpdated } from '@/lib/listing-window'
+import { freshCheckedLabel } from '@/lib/listing-window'
 import { isGenericCouncilLanding, rewriteCouncilListingUrl } from '@/lib/listing-link'
 
 function sourceHrefFor(provenance: ListingProvenance): string | null {
@@ -8,7 +8,7 @@ function sourceHrefFor(provenance: ListingProvenance): string | null {
 }
 
 function detailLines(provenance: ListingProvenance | null): string[] {
-  const checked = provenance ? formatUpdated(provenance.lastChecked) : null
+  const checked = provenance ? freshCheckedLabel(provenance.lastChecked) : null
   return [
     provenance
       ? `From ${provenance.sourceLabel}${checked ? ` · Last checked ${checked}` : ''}. That's our last look, not a live ticket check.`
@@ -33,7 +33,7 @@ function detailLines(provenance: ListingProvenance | null): string[] {
  * instead of stacked under the title.
  */
 export function ListingSources({ provenance }: { provenance: ListingProvenance }) {
-  const checked = formatUpdated(provenance.lastChecked)
+  const checked = freshCheckedLabel(provenance.lastChecked)
   const sourceLink = sourceHrefFor(provenance)
   return (
     <p className="text-xs leading-relaxed text-muted-foreground">

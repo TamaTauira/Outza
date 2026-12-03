@@ -25,6 +25,7 @@ import { formatDate } from '@/lib/format'
 import { formatVenueLine } from '@/lib/place'
 import { notifyAddedToItinerary, notifyRemovedFromItinerary } from '@/lib/notify'
 import { boardClockLine } from '@/lib/listing-window'
+import { displayTitle } from '@/lib/display-public'
 import { isLocalSaveId, savedWhenParts, sortSavedSoonest } from '@/lib/saved-scope'
 import { displaySuburb, tidyVenueName } from '@/lib/cities'
 import { coordsFitCity } from '@/lib/travel'
@@ -315,7 +316,7 @@ function SavedCard(props: CardProps) {
       </Link>
       <div className="flex flex-1 flex-col gap-2 p-card">
         <div className="flex items-start justify-between gap-3">
-          <h3 className="font-display text-h3 leading-tight"><Link href={href} scroll={false} className="hover:text-primary">{ev.title}</Link></h3>
+          <h3 className="font-display text-h3 leading-tight"><Link href={href} scroll={false} className="hover:text-primary">{displayTitle(ev.title)}</Link></h3>
           <SaveButton saved={saved} onClick={onSave} label={saved ? `Remove ${ev.title} from saved` : `Save ${ev.title}`} />
         </div>
         <p className="text-sm text-muted-foreground">{when.label}</p>
@@ -346,7 +347,7 @@ function NextUpCard(props: CardProps) {
           <p className="vp-eyebrow text-primary">Next up</p>
           <SaveButton saved={saved} onClick={onSave} label={saved ? `Remove ${ev.title} from saved` : `Save ${ev.title}`} />
         </div>
-        <h3 className="font-display text-h2 leading-tight"><Link href={href} scroll={false} className="hover:text-primary">{ev.title}</Link></h3>
+        <h3 className="font-display text-h2 leading-tight"><Link href={href} scroll={false} className="hover:text-primary">{displayTitle(ev.title)}</Link></h3>
         <p className="text-body text-muted-foreground">{when.label}</p>
         <p className="text-body">{formatVenueLine({ venueName: venue, suburb, city: ev.city })}</p>
         <p className="font-mono text-sm">{[price.prefix, price.value].filter(Boolean).join(' ')} · {ev.category}</p>

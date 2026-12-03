@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { eventPath } from '@/lib/seo'
 import { categoryIcon, formatPrice } from '@/lib/board'
 import { CATEGORIES } from '@/lib/categories'
-import { parentCategory } from '@/lib/display-public'
+import { displayTitle, parentCategory } from '@/lib/display-public'
 import { boardClockLine } from '@/lib/listing-window'
 import { SAVE_PROOF_MIN } from '@/lib/format'
 import { EventImage, eventImageSizes } from '@/components/event-image'
@@ -112,7 +112,7 @@ export function RailCard({
             {showSaves && <span className="ml-auto shrink-0 text-xs font-medium text-muted-foreground">{ev.saveCount} saves</span>}
           </div>
         )}
-        <p className="line-clamp-2 text-sm font-semibold leading-snug">{ev.title}</p>
+        <p className="line-clamp-2 text-sm font-semibold leading-snug">{displayTitle(ev.title)}</p>
         {creative && <p className="truncate text-xs text-primary">{creative}</p>}
         <p className="text-xs text-muted-foreground">{time} · {place}</p>
       </div>

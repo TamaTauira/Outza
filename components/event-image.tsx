@@ -7,7 +7,7 @@ import { displayFileUrl, displayMasterUrl, type EventPicture } from '@/lib/image
 import { cn } from '@/lib/utils'
 import { bestSourceUrl, canOptimizeImage, displaySourceUrl, ticketmasterSrcSet } from '@/lib/images/source-url-client'
 import { placeholderPath, type PlaceholderSlot } from '@/lib/placeholders'
-import { bitmapIsLowQuality, declaredPhotoIsLowQuality, hasStoredPhotoSize, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
+import { bitmapIsLowQuality, declaredPhotoIsLowQuality, hasStoredPhotoSize, imageUrlHasFilenameText, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
 
 interface Props {
   image?: ClientImage | null
@@ -84,6 +84,9 @@ export function EventImage({
   sourceHeight,
 }: Props) {
   const stored = bestSourceUrl(rawSrc) ?? rawSrc ?? null
+  // Filename-as-artwork (C3): an image whose URL carries the baked-in
+  // filename pattern is never staged; the holding image renders instead.
+  const filenameArtwork = imageUrlHasFilenameText(rawSrc) || imageUrlHasFilenameText(pictureProp?.base)
   const displayWidth = kind === 'hero' ? 1200 : kind === 'featured' ? 800 : kind === 'square' ? 200 : 640
   const src = displaySourceUrl(stored, displayWidth) ?? stored
   const manifest = image?.variants ?? null
@@ -97,7 +100,7 @@ export function EventImage({
   const masterWidth = pictureProp?.widths?.length ? pictureProp.widths[pictureProp.widths.length - 1] : 0
   const slotFloor = kind === 'hero' ? 960 : kind === 'square' ? 320 : 640
   const derivativeSmall = masterWidth > 0 && masterWidth < slotFloor
-  const stage = (storedLow || urlLow)
+  const stage = (storedLow || urlLow || filenameArtwork)
     ? null
     : derivativeSmall && src
       ? { src, optimized: canOptimizeImage(src), srcSet: ticketmasterSrcSet(src) }

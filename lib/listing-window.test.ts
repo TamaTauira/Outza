@@ -6,6 +6,7 @@ import {
   boardClockLine,
   formatBoardRange,
   formatUpdated,
+  freshCheckedLabel,
   listingBucket,
   liveStatus,
   nearStartPlan,
@@ -368,4 +369,18 @@ test('the C8 floor demotes service listings in the now buckets, and the still bu
   // The floor is the primary key even where the start order reverses:
   // the genuine session leads the bucket, the AGM follows.
   assert.deepEqual(floored.still.map((row) => row.id), ['yoga', 'agm'])
+})
+
+test('the checked byline keeps its date only while the check is fresh (C3)', () => {
+  const now = new Date('2026-12-04T00:00:00.000Z')
+  // 25 Nov check seen on 4 Dec: nine days old, so the date is dropped.
+  assert.equal(freshCheckedLabel('2026-11-25T00:00:00.000Z', now), null)
+  // Same-day and 71h-old checks keep the formatted date.
+  assert.equal(freshCheckedLabel('2026-12-04T00:00:00.000Z', now), formatUpdated('2026-12-04T00:00:00.000Z', now))
+  assert.equal(freshCheckedLabel('2026-12-01T01:00:00.000Z', now), formatUpdated('2026-12-01T01:00:00.000Z', now))
+  // Exactly 72h is still fresh; 72h + 1s is not.
+  assert.equal(freshCheckedLabel('2026-12-01T00:00:00.000Z', now), formatUpdated('2026-12-01T00:00:00.000Z', now))
+  assert.equal(freshCheckedLabel('2026-11-30T23:59:59.000Z', now), null)
+  assert.equal(freshCheckedLabel(null, now), null)
+  assert.equal(freshCheckedLabel('not a date', now), null)
 })
