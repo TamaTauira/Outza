@@ -119,6 +119,24 @@ test('a genuine later-day 23:59 finish stays published in the itinerary, as on t
   assert.equal(publishedEndTime(item), '23:59')
 })
 
+test('a multi-day overnight or almost-day finish stays published, as on the event page (R2-F1)', () => {
+  // resolveSchedule applies its intoNextMorning / almostDay exceptions
+  // BEFORE the span>1 bogus rule, so a backwards clock over a multi-day
+  // span that lands in the next-morning window (start ≥10:00, end
+  // ≤08:00), or one minute before the start, is a genuine overnight
+  // finish — e.g. a multi-day festival whose last night runs past
+  // midnight. publishedEndTime must agree, not unpublish them.
+  const lateNight = { date: '2026-11-01', endDate: '2026-11-04', time: '22:00', endTime: '02:00' }
+  assert.equal(publishedEndTime(lateNight), '02:00')
+  assert.equal(itineraryFinish([lateNight]), '02:00')
+  const festival = { date: '2026-11-01', endDate: '2026-11-03', time: '10:00', endTime: '02:00' }
+  assert.equal(publishedEndTime(festival), '02:00')
+  assert.equal(itineraryFinish([festival]), '02:00')
+  const almostDay = { date: '2026-11-01', endDate: '2026-11-04', time: '15:00', endTime: '14:59' }
+  assert.equal(publishedEndTime(almostDay), '14:59')
+  assert.equal(itineraryFinish([almostDay]), '14:59')
+})
+
 test('publishedEndTime passes real ends through and rejects junk', () => {
   assert.equal(publishedEndTime({ time: '15:00', endTime: '17:30' }), '17:30')
   assert.equal(publishedEndTime({ time: '15:00', endTime: null }), null)

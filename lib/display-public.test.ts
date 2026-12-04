@@ -53,13 +53,17 @@ test('display titles collapse an internal " // " artefact and normalise brackete
 })
 
 test('display titles keep bracketed acronym brands verbatim, and still normalise longer tags (N2/F4)', () => {
-  // A single spaceless token of ≤4 characters is a brand/acronym tag:
+  // A single spaceless token of ≤4 letters/digits is a brand/acronym tag:
   // title-casing it mangles a real name, so it ships exactly as printed.
   assert.equal(displayTitle('[KEXP] Sessions Live'), '[KEXP] Sessions Live')
   assert.equal(displayTitle('[BBC] Proms in the Park'), '[BBC] Proms in the Park')
   assert.equal(displayTitle('[NASA] Space Talk Night'), '[NASA] Space Talk Night')
   assert.equal(displayTitle('[R&B] Slow Jams Night'), '[R&B] Slow Jams Night')
   assert.equal(displayTitle('[DJ] Snakehips Set'), '[DJ] Snakehips Set')
+  // The guard measures letter/digit count, not raw length: "AC/DC" is
+  // 4 letters whose slash makes 5 characters, and it must still
+  // survive verbatim rather than title-casing to "Ac/Dc" (R2-F2).
+  assert.equal(displayTitle('[AC/DC] Tribute Night'), '[AC/DC] Tribute Night')
   // Longer tags and spaced phrases are still source shout, normalised.
   assert.equal(displayTitle('[UNHINGED] Fridays @ Side Bar'), 'Unhinged Fridays @ Side Bar')
   assert.equal(displayTitle('[HIP HOP] Block Party'), 'Hip Hop Block Party')

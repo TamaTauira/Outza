@@ -463,7 +463,15 @@ export function publishedEndTime(item: Pick<ItineraryItem, 'time' | 'endTime'> &
   if (span > 0) {
     // A later-day finish: published, except a clock that runs backwards
     // over a multi-day span, which resolveSchedule calls bogus too.
-    if (start !== null && endMin <= start && span > 1) return null
+    // The exceptions evaluate in resolveSchedule's order — a backwards
+    // clock that lands in the next-morning window, or one minute before
+    // the start, is a genuine overnight finish even over a span > 1 day
+    // (R2-F1), so the span>1 bogus rule applies only after them.
+    if (start !== null && endMin <= start && span > 1) {
+      const intoNextMorning = start >= 10 * 60 && endMin <= 8 * 60
+      const almostDay = endMin === start - 1
+      if (!intoNextMorning && !almostDay) return null
+    }
     return end
   }
   if (endMin === 1439) return null
