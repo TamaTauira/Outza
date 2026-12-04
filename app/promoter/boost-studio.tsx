@@ -30,6 +30,7 @@ type CampaignRow = {
   ticketClicks: number
   repeatInterest: number
   amountCents: number
+  paymentMode: string
   spendCapCents: number
   headline: string
   blurb: string
@@ -294,9 +295,10 @@ export function BoostStudio({ events, pro, cardsLive }: { events: Ev[]; pro: boo
                   <div>
                     <p className="font-semibold">{row.eventTitle}</p>
                     <p className="text-xs text-muted-foreground">{row.inventoryName} · {row.city} · {row.category} · <span className="uppercase">{row.status}</span></p>
+                    {row.paymentMode === 'test' && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</p>}
                     <p className="text-xs text-muted-foreground">{row.headline}</p>
                   </div>
-                  <p className="text-sm font-semibold tabular-nums">{formatAud(row.amountCents)}</p>
+                  <p className="text-sm font-semibold tabular-nums">{formatAud(row.amountCents)}{row.paymentMode === 'test' && <span className="block text-xs font-normal text-muted-foreground">no charge</span>}</p>
                 </div>
                 <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
                   <div><dt className="text-xs text-muted-foreground">Impressions</dt><dd className="font-semibold tabular-nums">{row.impressions.toLocaleString('en-AU')} / {row.impressionCap.toLocaleString('en-AU')}</dd></div>

@@ -221,7 +221,7 @@ export function ReachDashboard({
 
       {payload.includeSpend && (
         <section className={card}>
-          <h2 className="font-semibold">Spotlight and other paid runs</h2>
+          <h2 className="font-semibold">Spotlight and other campaign runs</h2>
           <p className="mt-1 text-xs text-muted-foreground">{payload.campaignNote}</p>
           {payload.campaigns.length ? (
             <div className="mt-3 overflow-x-auto">
@@ -232,11 +232,11 @@ export function ReachDashboard({
                     const earned = returnEstimate(row.ticketClicks, priceOk ? dollars : null)
                     return (
                       <tr key={row.id} className="border-t border-border align-top">
-                        <td className="py-2 pr-3"><span className="font-medium">{row.name}</span><span className="block text-xs text-muted-foreground">{row.eventTitle}</span>{earned != null && <span className="mt-1 block text-xs">If every Get tickets click bought one ticket, that’s {formatAudCents(earned)}. A ceiling, not a receipt.</span>}</td>
+                        <td className="py-2 pr-3"><span className="font-medium">{row.name}</span><span className="block text-xs text-muted-foreground">{row.eventTitle}</span>{row.test && <span className="block text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</span>}{earned != null && <span className="mt-1 block text-xs">If every Get tickets click bought one ticket, that’s {formatAudCents(earned)}. A ceiling, not a receipt.</span>}</td>
                         <td className="py-2 text-right tabular-nums">{row.impressions.toLocaleString('en-AU')}</td>
                         <td className="py-2 text-right tabular-nums">{row.clicks.toLocaleString('en-AU')}</td>
                         <td className="py-2 text-right tabular-nums">{row.ctr == null ? '—' : `${row.ctr}%`}</td>
-                        <td className="py-2 text-right tabular-nums">{row.spendCents == null ? '—' : formatAudCents(row.spendCents)}</td>
+                        <td className="py-2 text-right tabular-nums">{row.test ? 'no charge' : row.spendCents == null ? '—' : formatAudCents(row.spendCents)}</td>
                         <td className="py-2 text-right tabular-nums">{row.cpcCents == null ? '—' : formatAudCents(row.cpcCents)}</td>
                       </tr>
                     )
