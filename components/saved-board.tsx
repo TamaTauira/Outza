@@ -205,8 +205,8 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
 
   return (
     <div className="mb-10">
-      <PageHero variant="saved">
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+      <PageHero variant="saved" slim={signedIn}>
+        <div className={`${signedIn ? 'mt-2' : 'mt-5'} flex flex-wrap items-center justify-between gap-3`}>
           {/* The standard rail edge treatment (audit v3 H6/H7): the rail
               snaps chip-by-chip so a chip never rests clipped mid-word,
               and its right edge fades at phone widths where it overflows

@@ -7,8 +7,12 @@ import { HeroCard, ITINERARY_HERO_SRC, SAVED_HERO_SRC, TOGETHER_HERO_SRC } from 
  * Local keep HeroCard because their heroes also carry search. The title
  * is solid ink, not brand gradient: the gradient is rationed to the
  * logo and the one primary CTA per screen (R-18).
+ *
+ * B27 (audit v3 H5, Option B — owner approved): callers pass `slim`
+ * when the visitor is signed in, and the hero keeps its artwork at
+ * ~150px instead of 288px. Signed-out rendering is untouched.
  */
-type PageHeroSpec = { title: string; lede: string; image: string; imageClassName?: string }
+type PageHeroSpec = { title: string; lede: string; image: string; imageClassName?: string; clampLedeWhenSlim: boolean }
 
 export type PageHeroVariant = 'itinerary' | 'saved' | 'together'
 
@@ -17,6 +21,9 @@ const PAGES: Record<PageHeroVariant, PageHeroSpec> = {
     title: 'Make a day of it.',
     lede: 'Line up the good stuff. The gig, the dinner, the drinks and everything in between.',
     image: ITINERARY_HERO_SRC,
+    // B27 (H5 Option B): the lede wraps whole inside the slim 150px —
+    // no clamp needed on this surface.
+    clampLedeWhenSlim: false,
   },
   saved: {
     title: 'The keepers.',
@@ -25,15 +32,22 @@ const PAGES: Record<PageHeroVariant, PageHeroSpec> = {
     // The keeper art is square: on wide, short heroes centre the crop on the
     // face instead of the frame's vertical middle, which slices the eyes.
     imageClassName: 'object-cover object-[50%_42%]',
+    // B27 (H5 Option B): the filter/view control row shares the slim
+    // 150px with the lede, so the lede takes the staged one-line clamp
+    // (the owner saw and approved the ellipsis at this height).
+    clampLedeWhenSlim: true,
   },
   together: {
     title: 'Plan it with your people.',
     lede: 'Shortlist a few events, send one link, and vote. Guests can join without making an account.',
     image: TOGETHER_HERO_SRC,
+    // B27 (H5 Option B): the lede wraps whole inside the slim 150px —
+    // no clamp needed on this surface.
+    clampLedeWhenSlim: false,
   },
 }
 
-export function PageHero({ variant, children }: { variant: PageHeroVariant; children?: ReactNode }) {
+export function PageHero({ variant, slim = false, children }: { variant: PageHeroVariant; slim?: boolean; children?: ReactNode }) {
   const current = PAGES[variant]
   return (
     <HeroCard
@@ -41,6 +55,8 @@ export function PageHero({ variant, children }: { variant: PageHeroVariant; chil
       imageClassName={current.imageClassName}
       title={<span>{current.title}</span>}
       lede={current.lede}
+      slim={slim}
+      slimClampLede={slim && current.clampLedeWhenSlim}
     >
       {children}
     </HeroCard>

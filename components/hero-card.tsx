@@ -43,6 +43,13 @@ export const TOGETHER_HERO_SRC = '/heroes/together-crew-1-hq.webp'
  * accent keeps its desktop footprint in a narrow gutter column of its
  * own (same size, same bottom-right placement it had inside the old
  * column), so Tummer's position on the card is unchanged.
+ *
+ * B27 (audit v3 H5, Option B — owner approved): the PageHero surfaces
+ * (Saved, Itinerary, Together) pass `slim` for signed-in members only —
+ * the artwork card keeps its structure but drops to the 150px floor
+ * (.vp-hero-card--slim) with tighter content padding and a tighter
+ * lede margin. With `slim` off (signed-out, and Local) every class
+ * string below is exactly the original one.
  */
 export function HeroCard({
   image,
@@ -52,6 +59,8 @@ export function HeroCard({
   priority = false,
   accent,
   density = 'default',
+  slim = false,
+  slimClampLede = false,
   imageClassName = 'object-cover object-right',
 }: {
   image: string
@@ -65,13 +74,19 @@ export function HeroCard({
    * the bottom of its gutter column on desktop. */
   accent?: { src: string; width: number; height: number }
   density?: 'default' | 'compact'
+  /** Signed-in half-height treatment (B27 / H5 Option B): 150px floor,
+   * tighter padding. Default-density structure is unchanged. */
+  slim?: boolean
+  /** With `slim`, clamp the lede to one line (Saved, whose control row
+   * shares the 150px); the other PageHero ledes fit whole at 150px. */
+  slimClampLede?: boolean
   /** Focal framing for the hero photo; defaults to the right-anchored crop. */
   imageClassName?: string
 }) {
   const compact = density === 'compact'
   const restructured = compact
   return (
-    <header className={`vp-hero-card relative overflow-hidden rounded-3xl bg-[#0c0f0e] text-white shadow-[var(--vp-shadow-lg)]${compact ? ' vp-hero-card--compact ring-1 ring-black/10 dark:ring-white/15' : ''}`}>
+    <header className={`vp-hero-card relative overflow-hidden rounded-3xl bg-[#0c0f0e] text-white shadow-[var(--vp-shadow-lg)]${compact ? ' vp-hero-card--compact ring-1 ring-black/10 dark:ring-white/15' : ''}${slim ? ' vp-hero-card--slim' : ''}`}>
       <Image
         src={image}
         alt=""
@@ -94,9 +109,9 @@ export function HeroCard({
               className="pointer-events-none absolute bottom-[20%] right-[20%] hidden h-[250px] w-auto lg:block"
             />
           ) : null}
-          <div className="relative px-5 py-6 sm:px-8 sm:py-8">
+          <div className={slim ? 'relative px-5 py-3 sm:px-8 sm:py-3' : 'relative px-5 py-6 sm:px-8 sm:py-8'}>
             <h1 className="vp-hero-title max-w-[18ch] font-display font-extrabold tracking-tight">{title}</h1>
-            {lede ? <div className="mt-3 max-w-xl text-sm leading-relaxed text-white/80 sm:text-lg">{lede}</div> : null}
+            {lede ? <div className={slim ? `mt-1.5 max-w-xl text-sm leading-relaxed text-white/80 sm:text-lg${slimClampLede ? ' line-clamp-1' : ''}` : 'mt-3 max-w-xl text-sm leading-relaxed text-white/80 sm:text-lg'}>{lede}</div> : null}
             {children}
             {accent ? (
               <div className="relative mt-1 h-[150px] lg:hidden" aria-hidden>
