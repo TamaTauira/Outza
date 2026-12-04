@@ -186,7 +186,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
         {existing && (
           <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-400" role="status">
             {existing.paymentMode === 'test'
-              ? `Already on ${productName(tier)} until ${fmt(existing.endsAt!)} — not public yet. It is in your dashboard, and goes public when you pay. Confirming again extends it from that date instead of overlapping it.`
+              ? `Already on ${productName(tier)} until ${fmt(existing.endsAt!)} — not public yet. It is in your dashboard, and goes public when you pay. Activating again would start a second ${productName(tier)} campaign for the same dates — it would not extend this one.`
               : `Already on ${productName(tier)} until ${fmt(existing.endsAt!)}. Confirming again extends it from that date instead of overlapping it.`}
           </p>
         )}
@@ -194,7 +194,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
         {placed && <p className="mt-3 text-sm" role="status">{stripeEnabled ? 'That campaign is live. Choose another package only if you mean to buy a second one.' : 'That campaign is in your dashboard — it goes public when you pay. Choose another package only if you mean to buy a second one.'}</p>}
         <button onClick={checkout} disabled={busy || !selected} aria-describedby={selected ? undefined : 'campaign-activate-why'} className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 whitespace-normal rounded-xl bg-primary px-3 py-2 text-center text-sm font-semibold text-on-primary disabled:bg-muted disabled:text-muted-foreground">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
-          {review ? campaignConfirmLabel(formatAud(q.total), stripeEnabled) : existing ? 'Review extension' : 'Review campaign'}
+          {review ? campaignConfirmLabel(formatAud(q.total), stripeEnabled) : existing && existing.paymentMode !== 'test' ? 'Review extension' : 'Review campaign'}
         </button>
         {!selected && <p id="campaign-activate-why" className="mt-2 text-xs text-muted-foreground">{events.length ? 'Pick an event above. The button stays off until one is selected.' : stripeEnabled ? 'Add or claim an event first. Once a listing is on your dashboard you can activate a campaign.' : `Add or claim an event first. ${PAYMENTS_LINE}`}</p>}
         {blocked && <p className="mt-2 text-xs text-muted-foreground">{blocked}</p>}

@@ -152,11 +152,24 @@ test('the H1 payment truth is wired into every persistent campaign presentation'
   // Events status cell + Overview next-events both qualify a test-mode
   // campaign with the (b) label from PR #641's copy family.
   assert.ok((client.match(/In your dashboard — not public yet/g) ?? []).length >= 2, 'Events cell and next-events both carry the not-public-yet label')
+  // The qualifier survives a coexisting paid tier (red Finding 3): both
+  // surfaces check every running campaign on the event for a held one,
+  // not only the campaign the badge happens to show.
+  assert.ok(client.includes('const anyHeld ='), 'the Events cell checks every running campaign for a held one, not just the badge tier')
+  assert.ok(client.includes('const heldTier ='), 'next-events checks every running tier campaign for a held one, not just the first found')
   const builder = read('../app/promoter/campaign-builder.tsx')
   assert.ok(builder.includes("p.tier === tier && p.status === 'ACTIVE'"), 'the builder looks up an active campaign of the chosen tier on the selected event')
   assert.ok(builder.includes('Already on'), 'the builder names the already-active campaign')
   assert.ok(builder.includes('not public yet'), 'the builder marks a held campaign as not public yet')
-  assert.ok(builder.includes("'Review extension'"), 'the builder offers extension instead of a silent duplicate')
+  // The already-active note is branch-true (red Finding 1): a paid prior
+  // really is extended — activatePromotion's stacking lookup finds paid
+  // actives — but that lookup excludes test mode, so for a held prior
+  // confirming again starts a second, overlapping campaign and the note
+  // must say so; "Review extension" is offered for paid priors only.
+  assert.ok(builder.includes('Activating again would start a second'), 'the held branch says confirming again starts a second campaign')
+  assert.ok(builder.includes('it would not extend this one'), 'the held branch denies the extension claim')
+  assert.ok(builder.includes('Confirming again extends it from that date instead of overlapping it'), 'the paid branch keeps the (true) extension claim')
+  assert.ok(builder.includes("existing.paymentMode !== 'test' ? 'Review extension' : 'Review campaign'"), 'only a paid prior is offered as an extension; a held prior gets the standard review wording')
   const boosts = read('../app/promoter/boost-studio.tsx')
   assert.ok(boosts.includes("row.paymentMode === 'test'"), 'boost rows check the payment mode')
   assert.ok(boosts.includes('In your dashboard — not public yet'), 'boost rows label held boosts as not public yet')
@@ -165,4 +178,7 @@ test('the H1 payment truth is wired into every persistent campaign presentation'
   const reach = read('../components/reach-dashboard.tsx')
   assert.ok(reach.includes('row.test'), 'the Results table reads the test flag')
   assert.ok(reach.includes('In your dashboard — not public yet'), 'the Results table labels held runs as not public yet')
+  // The section heading must be true for held rows too (red Finding 4).
+  assert.ok(reach.includes('Spotlight and other campaign runs'), 'the Results heading covers held and paid runs alike')
+  assert.ok(!reach.includes('Spotlight and other paid runs'), 'the Results heading no longer class-labels held rows as paid runs')
 })

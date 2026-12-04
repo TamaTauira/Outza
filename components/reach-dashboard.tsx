@@ -221,7 +221,7 @@ export function ReachDashboard({
 
       {payload.includeSpend && (
         <section className={card}>
-          <h2 className="font-semibold">Spotlight and other paid runs</h2>
+          <h2 className="font-semibold">Spotlight and other campaign runs</h2>
           <p className="mt-1 text-xs text-muted-foreground">{payload.campaignNote}</p>
           {payload.campaigns.length ? (
             <div className="mt-3 overflow-x-auto">

@@ -543,13 +543,16 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
                 <div className="divide-y divide-border">
                   {events.filter((e) => new Date(e.date).getTime() >= Date.now() - 86400000).slice(0, 4).map((e) => {
                     const live = e.promotions?.find((p) => isLive(p) && tierDef(p.tier))
+                    // A held tier campaign keeps its qualifier even when the
+                    // campaign shown beside it is a paid one.
+                    const heldTier = (e.promotions ?? []).some((p) => isLive(p) && tierDef(p.tier) && p.paymentMode === 'test')
                     return (
                       <div key={e.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
                         <span className="min-w-0 truncate">{e.hidden ? <span className="font-medium">{e.title}</span> : <Link href={`/events/${e.id}`} className="font-medium hover:text-primary">{e.title}</Link>} <span className="text-xs text-muted-foreground">· {fmt(e.date)}{e.hidden ? ' · Draft' : ''}</span></span>
                         {live ? (
                           <span className="flex shrink-0 items-center gap-2">
                             <TierBadge tier={live.tier} />
-                            {live.paymentMode === 'test' && <span className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</span>}
+                            {(live.paymentMode === 'test' || heldTier) && <span className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</span>}
                             <EndCampaignButton eventId={e.id} label={productName(live.tier)} test={live.paymentMode === 'test'} onEnded={onEnded} />
                           </span>
                         ) : <button onClick={() => onPromote(e.id)} className="shrink-0 text-xs font-semibold text-primary hover:underline">Promote</button>}
@@ -710,6 +713,10 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                 {visibleEvents.map((ev) => {
                   const liveTier = ev.promotions?.filter((p) => isLive(p) && tierDef(p.tier)).sort((a, b) => (tierDef(b.tier)!.priceCents - tierDef(a.tier)!.priceCents))[0]
                   const liveAddons = ev.promotions?.filter((p) => isLive(p) && !tierDef(p.tier)) ?? []
+                  // A held (test-mode) campaign on this event keeps its
+                  // not-public-yet qualifier even when a paid campaign is
+                  // the one the badge shows.
+                  const anyHeld = (ev.promotions ?? []).some((p) => isLive(p) && p.paymentMode === 'test')
                   const past = new Date(ev.date).getTime() < Date.now() - 86400000
                   return (
                     <Fragment key={ev.id}>
@@ -725,7 +732,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                           <div className="space-y-1">
                             <div className="flex flex-wrap gap-1"><TierBadge tier={liveTier.tier} />{liveAddons.map((a) => <span key={a.id} className="rounded px-1.5 py-0.5 text-xs font-bold bg-primary/15 text-primary">{productName(a.tier).toUpperCase()}</span>)}</div>
                             <p className="text-xs text-muted-foreground">until {fmt(liveTier.endsAt)}</p>
-                            {(liveTier.paymentMode === 'test' || liveAddons.some((a) => a.paymentMode === 'test')) && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</p>}
+                            {anyHeld && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</p>}
                           </div>
                         ) : <span className="text-xs text-muted-foreground">Not promoted</span>}
                       </td>
