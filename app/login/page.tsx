@@ -60,7 +60,7 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
           <Building2 className="mb-1.5 h-5 w-5 text-primary" />
           <div className="text-sm font-semibold">Source partner</div>
           <div className="text-xs text-muted-foreground">Read-only numbers for your listings</div>
-          <button type="button" className="mt-2 text-sm font-medium text-primary hover:underline" onClick={() => setShowPartner(false)}>Event-goer or promoter sign in</button>
+          <button type="button" className="vp-hit-link mt-[-6px] text-sm font-medium text-primary hover:underline" onClick={() => setShowPartner(false)}>Event-goer or promoter sign in</button>
         </div>
       )}
       {showPartner ? null : promoterEntry ? (
@@ -75,7 +75,7 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
       <div className="space-y-1.5">
         <Label htmlFor="password">Password</Label>
         <PasswordField id="password" name="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="h-11" />
-        <p className="text-right text-sm"><Link href="/forgot-password" className="inline-block py-1.5 leading-7 text-primary font-medium hover:underline">Forgot password</Link></p>
+        <p className="text-right text-sm"><Link href="/forgot-password" className="inline-block min-h-11 py-1.5 -mb-1 leading-7 text-primary font-medium hover:underline">Forgot password</Link></p>
       </div>
       {created && !error && <p className="text-sm text-foreground" role="status">You’re in. Sign in with the email and password you just picked, and peek at your inbox to verify the address.</p>}
       {params.get('reset') === '1' && !error && <p className="text-sm text-foreground" role="status">Password updated. Sign in with the new one.</p>}
@@ -99,14 +99,14 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
             ))}
           </div>
           <p className="mt-2 text-xs text-muted-foreground">Plus boosts and {PRO_PLAN.name} ({PRO_PLAN.discountPct}% off everything).</p>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <Link href="/promoters" className="text-primary font-medium hover:underline">See packages & pricing</Link>
-            <Link href={explicitNext ? `/signup?role=promoter&next=${encodeURIComponent(explicitNext)}` : '/signup?role=promoter'} className="text-primary font-medium hover:underline">Create a promoter account</Link>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-3.5 text-sm">
+            <Link href="/promoters" className="vp-hit-link text-primary font-medium hover:underline">See packages & pricing</Link>
+            <Link href={explicitNext ? `/signup?role=promoter&next=${encodeURIComponent(explicitNext)}` : '/signup?role=promoter'} className="vp-hit-link text-primary font-medium hover:underline">Create a promoter account</Link>
           </div>
         </div>
       ) : (
         <p className="text-sm text-muted-foreground text-center">
-          New here? <Link href={`/signup${next !== '/' ? `?next=${encodeURIComponent(next)}` : ''}`} className="text-primary font-medium hover:underline">Create an account</Link>
+          New here? <Link href={`/signup${next !== '/' ? `?next=${encodeURIComponent(next)}` : ''}`} className="vp-hit-link text-primary font-medium hover:underline">Create an account</Link>
         </p>
       )}
       {!showPartner && (

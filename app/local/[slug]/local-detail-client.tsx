@@ -61,7 +61,7 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
     <div className="min-h-screen bg-background">
       <Navbar savedCount={saved.length} />
       <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
-        <BackLink href="/local" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-6 transition-colors">
+        <BackLink href="/local" className="vp-hit-link items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-[10px] transition-colors">
           <ArrowLeft className="w-4 h-4" /> Back to VibePeep Local
         </BackLink>
 
@@ -144,7 +144,7 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
                 <h2 className="font-display font-semibold text-lg mb-3 flex items-center gap-2"><Building2 className="w-5 h-5 text-primary" />Organiser</h2>
                 <p className="font-medium">{l.organiserName}</p>
                 {l.websiteUrl
-                  ? <a href={l.websiteUrl} target="_blank" rel="noopener noreferrer nofollow" className="text-sm text-primary underline break-all">{l.websiteUrl.replace(/^https?:\/\//, '')}</a>
+                  ? <a href={l.websiteUrl} target="_blank" rel="noopener noreferrer nofollow" className="vp-hit-link text-sm text-primary underline break-all">{l.websiteUrl.replace(/^https?:\/\//, '')}</a>
                   : <p className="text-sm text-muted-foreground">The organiser hasn&apos;t listed a website.</p>}
               </div>
             </div>

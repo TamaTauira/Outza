@@ -128,15 +128,17 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
         </div>
       )}
       {role === 'CONSUMER' && (
-        <label className="flex items-start gap-3 text-sm cursor-pointer">
-          {/* Audit v3 H10: the hit area is 44×44px while the visual box
-              stays 16px — the 44px wrapper is offset by -14px margins so
-              the label's layout footprint is unchanged. */}
-          <span className="-m-3.5 grid h-11 w-11 shrink-0 place-items-center">
-            <input type="checkbox" checked={digestOptIn} onChange={(e) => setDigestOptIn(e.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />
-          </span>
-          <span>Email me the weekly digest — the weekend’s best gigs, markets and free things, every Thursday. Free.</span>
-        </label>
+        <div className="flex items-start gap-3 text-sm">
+          {/* Audit v3 H10 / v4 N5: the hit area is the box LABEL itself —
+              44×44px while the visual box stays 16px. The label is offset
+              by -14px margins so its layout footprint is unchanged, and
+              the text is a second label for the same input, so tapping
+              the words toggles the box exactly as before. */}
+          <label htmlFor="signup-digest" className="-m-3.5 grid h-11 w-11 shrink-0 cursor-pointer place-items-center">
+            <input id="signup-digest" type="checkbox" checked={digestOptIn} onChange={(e) => setDigestOptIn(e.target.checked)} className="h-4 w-4 accent-[hsl(var(--primary))]" />
+          </label>
+          <label htmlFor="signup-digest" className="cursor-pointer">Email me the weekly digest — the weekend’s best gigs, markets and free things, every Thursday. Free.</label>
+        </div>
       )}
       {notice && <p className="text-sm text-foreground" role="status">{notice}</p>}
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
@@ -145,16 +147,16 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
         {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Create Account
       </Button>
       <p className="text-xs text-muted-foreground text-center">
-        By creating an account you agree to our <Link href="/terms" className="underline hover:text-foreground">terms</Link>, <Link href="/disclaimer" className="underline hover:text-foreground">disclaimer</Link> and <Link href="/privacy" className="underline hover:text-foreground">privacy policy</Link>.
+        By creating an account you agree to our <Link href="/terms" className="vp-hit-link underline hover:text-foreground">terms</Link>, <Link href="/disclaimer" className="vp-hit-link underline hover:text-foreground">disclaimer</Link> and <Link href="/privacy" className="vp-hit-link underline hover:text-foreground">privacy policy</Link>.
       </p>
       <p className="text-sm text-muted-foreground text-center">
-        Already have an account? <Link href={signInHref} className="text-primary font-medium hover:underline">Sign in</Link>
+        Already have an account? <Link href={signInHref} className="vp-hit-link text-primary font-medium hover:underline">Sign in</Link>
       </p>
       <p className="text-sm text-muted-foreground text-center">
         {role === 'PROMOTER' ? (
-          <>Here for the gigs? <Link href={explicitNext ? `/signup?next=${encodeURIComponent(explicitNext)}` : '/signup'} className="text-primary font-medium hover:underline">Join as an event-goer</Link></>
+          <>Here for the gigs? <Link href={explicitNext ? `/signup?next=${encodeURIComponent(explicitNext)}` : '/signup'} className="vp-hit-link text-primary font-medium hover:underline">Join as an event-goer</Link></>
         ) : (
-          <>Run events? <Link href={explicitNext ? `/signup?role=promoter&next=${encodeURIComponent(explicitNext)}` : '/signup?role=promoter'} className="text-primary font-medium hover:underline">Create a promoter account</Link></>
+          <>Run events? <Link href={explicitNext ? `/signup?role=promoter&next=${encodeURIComponent(explicitNext)}` : '/signup?role=promoter'} className="vp-hit-link text-primary font-medium hover:underline">Create a promoter account</Link></>
         )}
       </p>
     </form>

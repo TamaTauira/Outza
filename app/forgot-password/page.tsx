@@ -44,7 +44,7 @@ export default function ForgotPasswordPage() {
         <Button type="submit" className="w-full h-11" disabled={loading}>
           {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Send reset link
         </Button>
-        <p className="text-sm text-center"><Link href="/login" className="text-primary font-medium hover:underline">Back to sign in</Link></p>
+        <p className="text-sm text-center"><Link href="/login" className="vp-hit-link text-primary font-medium hover:underline">Back to sign in</Link></p>
       </form>
     </AuthShell>
   )

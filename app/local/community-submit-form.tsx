@@ -207,7 +207,7 @@ export function CommunitySubmitForm({ category, preset, email, defaultCity }: { 
         <div className="flex flex-col gap-3">
           {done.path && <Link href={done.path} className="inline-flex h-12 items-center justify-center rounded-full bg-primary px-5 font-semibold text-primary-foreground">More info</Link>}
           {done.posterPath && <Link href={done.posterPath} className="inline-flex h-12 items-center justify-center rounded-full border border-border px-5 font-semibold">Printable poster</Link>}
-          {done.managePath && <Link href={done.managePath} className="text-sm font-semibold text-primary underline">Edit, postpone or cancel</Link>}
+          {done.managePath && <Link href={done.managePath} className="vp-hit-link text-sm font-semibold text-primary underline">Edit, postpone or cancel</Link>}
         </div>
       </div>
     )
@@ -379,7 +379,7 @@ export function CommunitySubmitForm({ category, preset, email, defaultCity }: { 
         <input tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute -left-[9999px] h-0 w-0 opacity-0" value={f.company} onChange={set('company')} name="company" />
         <label className="flex items-start gap-3 text-sm">
           <input type="checkbox" checked={f.isPublic} onChange={set('isPublic')} className="mt-1 h-4 w-4 accent-[#F05A9D]" />
-          <span id="field-isPublic">This is open to the public, the details are accurate, and I agree to the <Link href="/disclaimer" className="underline">disclaimer</Link>.</span>
+          <span id="field-isPublic">This is open to the public, the details are accurate, and I agree to the <Link href="/disclaimer" className="vp-hit-link underline">disclaimer</Link>.</span>
         </label>
         <FieldError id="err-isPublic" message={errors.isPublic} />
       </div>

@@ -26,7 +26,7 @@ export function SignupCollectionNotice({ showDigestSentence = false }: { showDig
     : `${SIGNUP_NOTICE_BEFORE_DIGEST} ${SIGNUP_NOTICE_AFTER_DIGEST}`
   return (
     <p className="text-xs leading-relaxed text-muted-foreground">
-      {notice} <Link href="/privacy" className="underline hover:text-foreground">Privacy Policy</Link>.
+      {notice} <Link href="/privacy" className="vp-hit-link underline hover:text-foreground">Privacy Policy</Link>.
     </p>
   )
 }

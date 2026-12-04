@@ -39,10 +39,10 @@ function VerifyInner() {
           <div className="mt-4 flex flex-col gap-3">
             {result.path && <Button asChild><Link href={result.path}>See the listing</Link></Button>}
             {result.posterPath && <Button asChild variant="outline"><Link href={result.posterPath}>Printable poster</Link></Button>}
-            {result.managePath && <Link href={result.managePath} className="font-semibold text-primary underline">Edit this listing</Link>}
+            {result.managePath && <Link href={result.managePath} className="vp-hit-link font-semibold text-primary underline">Edit this listing</Link>}
           </div>
         )}
-        <p className="mt-4 text-sm"><Link href="/local" className="font-semibold text-primary underline">Back to Local</Link></p>
+        <p className="mt-4 text-sm"><Link href="/local" className="vp-hit-link font-semibold text-primary underline">Back to Local</Link></p>
       </div>
     </main>
   )

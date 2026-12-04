@@ -1664,3 +1664,20 @@ input[type="search"]::-webkit-search-decoration {
   a { color: #9a3412 !important; text-decoration: underline; }
   .vp-wrap { max-width: none; }
 }
+/* Ruthless Audit v4 N5: hit-area expansion for the inline text-link layer.
+   The link's border box grows by 14px above and below (a 16–20px text line
+   becomes a 44–48px hit box) while the equal negative margins keep its
+   margin box — and therefore every surrounding line, row and card — at
+   exactly the height it had before. Visual size, colour and layout are
+   unchanged; only the tappable area grows. Where a covered link also
+   carries a Tailwind vertical-margin utility, the utility (utilities
+   layer) wins over this components-layer margin on that side, so the
+   call site's margin is reduced by 14px to compensate. */
+@layer components {
+  .vp-hit-link {
+    display: inline-flex;
+    align-items: center;
+    padding-block: 14px;
+    margin-block: -14px;
+  }
+}

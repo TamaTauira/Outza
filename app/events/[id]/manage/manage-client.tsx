@@ -91,7 +91,7 @@ export function ManageEvent({ eventId }: { eventId: string }) {
 
   return (
     <div className="space-y-4">
-      <Link href={`/events/${eventId}`} className="text-sm text-muted-foreground underline">Back to the listing</Link>
+      <Link href={`/events/${eventId}`} className="vp-hit-link text-sm text-muted-foreground underline">Back to the listing</Link>
       <h1 className="font-display text-h1">{data.event.title}</h1>
       {performance && (
         <section className="rounded-xl border border-border p-4 space-y-2">
@@ -153,7 +153,7 @@ export function ManageEvent({ eventId }: { eventId: string }) {
             <button type="button" onClick={save} className="h-11 px-4 rounded-md bg-primary text-primary-foreground text-sm font-semibold">Publish on VibePeep</button>
             <button type="button" onClick={() => setMode('history')} className="h-11 px-4 rounded-md border border-border text-sm">View Edit History</button>
           </div>
-          <Link href={`/promoter?tab=promote&event=${eventId}`} className="text-sm underline">Promote Event</Link>
+          <Link href={`/promoter?tab=promote&event=${eventId}`} className="vp-hit-link text-sm underline">Promote Event</Link>
         </section>
       )}
 

@@ -72,7 +72,7 @@ export default async function OrganiserPage({ params }: Props) {
           </div>
         </div>
         {user.bio && <p className="mt-4 text-sm leading-relaxed whitespace-pre-wrap">{user.bio}</p>}
-        {user.website && <a href={user.website} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-1 text-sm text-primary hover:underline">Website <ExternalLink className="w-3.5 h-3.5" /></a>}
+        {user.website && <a href={user.website} target="_blank" rel="noopener noreferrer" className="vp-hit-link mt-[-2px] items-center gap-1 text-sm text-primary hover:underline">Website <ExternalLink className="w-3.5 h-3.5" /></a>}
         <h2 className="mt-8 font-semibold">Upcoming events</h2>
         {!events.length ? <p className="mt-2 text-sm text-muted-foreground">Nothing upcoming on VibePeep right now.</p> : (
           <ul className="mt-3 grid gap-3 lg:grid-cols-2">

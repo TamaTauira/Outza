@@ -38,7 +38,7 @@ export function ListingSources({ provenance }: { provenance: ListingProvenance }
   return (
     <p className="text-xs leading-relaxed text-muted-foreground">
       Listing info from {sourceLink
-        ? <a href={sourceLink} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">{provenance.sourceLabel}</a>
+        ? <a href={sourceLink} target="_blank" rel="noopener noreferrer" className="vp-hit-link underline underline-offset-2 hover:text-foreground">{provenance.sourceLabel}</a>
         : provenance.sourceLabel}
       {checked ? `, checked ${checked}` : ''}
       {' '}— we don&apos;t sell tickets.

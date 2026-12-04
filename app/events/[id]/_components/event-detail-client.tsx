@@ -93,7 +93,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
         <div className="text-center py-8">
           <p className="text-4xl mb-4">😔</p>
           <h2 className="font-display text-2xl font-bold mb-2">This one’s done a runner</h2>
-          <BackToEventsLink className="text-primary underline">Back to events</BackToEventsLink>
+          <BackToEventsLink className="vp-hit-link text-primary underline">Back to events</BackToEventsLink>
         </div>
       </div>
     )
@@ -217,7 +217,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
         venue={nameLabel ? (
           <span className="inline-flex flex-wrap items-center gap-1">
             {event?.venueId ? (
-              <Link href={`/venues/${event.venueId}`} className="font-medium underline underline-offset-2">{nameLabel}</Link>
+              <Link href={`/venues/${event.venueId}`} className="vp-hit-link font-medium underline underline-offset-2">{nameLabel}</Link>
             ) : (
               <span className="font-medium">{nameLabel}</span>
             )}
@@ -252,7 +252,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
       {nav}
 
       <main className="vp-wrap vp-page-top px-4 pb-36 sm:px-6 lg:pb-5">
-        <BackToEventsLink className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-3 transition-colors">
+        <BackToEventsLink className="vp-hit-link items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mb-[-2px] transition-colors">
           <ArrowLeft className="w-4 h-4" /> Back to events
         </BackToEventsLink>
 
@@ -326,11 +326,11 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
               </Link>
             )}
             {event?.canManageListing && (
-              <Link href={`/events/${event.id}/manage`} className="inline-flex text-sm text-muted-foreground underline underline-offset-2">Manage this event</Link>
+              <Link href={`/events/${event.id}/manage`} className="vp-hit-link text-sm text-muted-foreground underline underline-offset-2">Manage this event</Link>
             )}
             {event?.promoter && (
               <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-1.5">
-                Presented by <Link href={`/organisers/${event.promoter.id}`} className="font-medium text-foreground underline underline-offset-2">{event.promoter.orgName || event.promoter.name || 'a local promoter'}</Link>
+                Presented by <Link href={`/organisers/${event.promoter.id}`} className="vp-hit-link font-medium text-foreground underline underline-offset-2">{event.promoter.orgName || event.promoter.name || 'a local promoter'}</Link>
                 {event.organiserClaimed && <ClaimedTick kind="organiser" />}
                 {!event.isMine && <FollowPromoterButton promoterId={event.promoter.id} initialFollowing={!!event.followingPromoter} signedIn={signedIn} />}
               </p>
