@@ -3,7 +3,7 @@ import crypto from 'crypto'
 import Stripe from 'stripe'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
-import { PRO_PLAN, isAddon, isDuration, isTier, quote, type Addon } from '@/lib/tiers'
+import { PRO_PLAN, isAddon, isDuration, isTier, productName, quote, type Addon } from '@/lib/tiers'
 import { activateOrder, activateProPass, isProActive } from '@/lib/promotions'
 import { notifyPromotionPurchased, notifyProPurchased } from '@/lib/promotion-email'
 import { unverifiedGate } from '@/lib/account-flow'
@@ -92,13 +92,45 @@ export async function POST(req: Request) {
   const q = quote(tier, days, addons, isProActive(user?.proUntil))
   const orderId = crypto.randomUUID()
   const paymentMode = secretKey ? 'stripe' : 'test'
+  // Duplicate block (test mode only): a product already held ACTIVE for
+  // this promoter + event sits in the dashboard until it is paid for, and
+  // a second activation of it would mint an overlapping duplicate — so
+  // refuse the whole order here and create nothing. Every quote line is
+  // checked, add-ons included. Paid checkout is untouched: a paid
+  // duplicate is an extension (activation stacks it).
+  if (paymentMode === 'test') {
+    for (const line of q.lines) {
+      const held = await prisma.promotion.findFirst({
+        where: { promoterId: me.id, eventId: event.id, tier: line.key, status: 'ACTIVE', paymentMode: 'test', endsAt: { gt: new Date() } },
+        select: { id: true },
+      })
+      if (held) {
+        return NextResponse.json({
+          error: isTier(line.key)
+            ? `That ${productName(line.key)} campaign is already in your dashboard for this event — it goes public when you pay. It has not been added again.`
+            : `The ${productName(line.key)} add-on is already in your dashboard for this event — it goes public when you pay. It has not been added again.`,
+        }, { status: 409 })
+      }
+    }
+  }
   await prisma.promotion.createMany({
     data: q.lines.map((l) => ({ eventId: event.id, promoterId: me.id, tier: l.key, days, orderId, amountCents: l.cents, currency: 'aud', paymentMode })),
   })
 
   // No Stripe keys yet: activate immediately in test mode (no money is taken)
   if (!secretKey) {
-    const changed = await activateOrder(orderId)
+    const { changed, duplicates } = await activateOrder(orderId)
+    if (duplicates.includes(tier)) {
+      // Race backstop: the tier line was duplicate-blocked inside
+      // activation (a concurrent first activation the pre-check could not
+      // see). Refuse the whole order — cancel its remaining rows, send no
+      // purchase email, and answer with the pre-check's truth.
+      await prisma.promotion.updateMany({ where: { orderId }, data: { status: 'CANCELLED' } })
+      return NextResponse.json({ error: `That ${productName(tier)} campaign is already in your dashboard for this event — it goes public when you pay. It has not been added again.` }, { status: 409 })
+    }
+    // A duplicate-blocked add-on line alone does not refuse the order: its
+    // row is already CANCELLED by activation and the add-on from the
+    // earlier order remains ACTIVE.
     if (changed.length) await notifyPromotionPurchased(changed[0], orderId)
     return NextResponse.json({ activated: true, testMode: true })
   }
