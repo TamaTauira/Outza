@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { PAYMENTS_COPY, PAYMENTS_LINE } from './payments-mode'
+import { DIGITAL_SERVICE_LINE, digitalServiceLine } from './digital-service'
 import { ADDONS, DURATIONS, formatAud } from './tiers'
 
 // Promoter Viability B1 (PT-4, PT-6, PT-7): the promoter surfaces told three
@@ -79,6 +80,14 @@ test('no promoter surface offers a plan trial while checkout is closed (PT-6)', 
     assert.ok(src.includes('PAYMENTS_COPY.plansNotOnSale'), `${rel} states the not-on-sale truth from PAYMENTS_COPY while checkout is closed`)
     assert.ok(src.includes('!cardsLive'), `${rel} gates the not-on-sale copy on the payments mode, so it follows the mode instead of rotting when checkout opens`)
   }
+  // The same surfaces render DIGITAL_SERVICE_LINE, whose trial claim lives
+  // behind the imported constant — page-source greps cannot see it (the B1
+  // landing stop). Assert on the constant's value for the closed mode: the
+  // line the surfaces actually render carries no trial claim at all.
+  assert.ok(!/trial/i.test(digitalServiceLine(false)), 'the digital-service line rendered while checkout is closed must not mention a trial — plans are not on sale and no plan can be confirmed')
+  for (const [rel, src] of surfaces) {
+    assert.ok(src.includes('DIGITAL_SERVICE_LINE'), `${rel} renders the shared digital-service line, so its value is part of this surface`)
+  }
 })
 
 test('/pricing discloses every add-on price from the billing config (PT-4)', () => {
@@ -113,4 +122,28 @@ test('/about no longer claims prices live only on the pricing page (PT-4)', () =
   const src = read('../app/about/page.tsx')
   assert.ok(!src.includes('prices live there only'), 'prices render on /promoters, in the builder, on the boosts tab and in billing too — exclusivity of location is false')
   assert.ok(src.includes('every price is listed there'), 'the pricing page carries every price — that is the truthful claim')
+})
+
+test('the digital-service line is truthful in both payments modes (PT-6 fix round)', () => {
+  // Closed mode: the line is the base disclosure only — no trial sentence,
+  // because monthly plans are not on sale and no plan can be confirmed.
+  const closed = digitalServiceLine(false)
+  assert.ok(closed.startsWith('These are digital services, delivered online. Nothing is shipped.'), 'the base disclosure is unchanged')
+  assert.ok(closed.includes('starts when payment is confirmed.'), 'the start-on-confirmation sentence for campaigns, boosts, Pro passes and local ads is unchanged')
+  assert.ok(!/trial/i.test(closed), 'closed mode carries no trial claim of any kind')
+  // Live mode: the trial sentence may stand only in its conditional form —
+  // the trial is one per account (trialAlreadyUsed) and its length is
+  // configurable (trialPeriodDays, 1–90 days), so no fixed length and no
+  // unconditional start may be claimed, in either mode.
+  const live = digitalServiceLine(true)
+  assert.ok(live.includes('If your account is eligible for a monthly plan trial'), 'the live trial sentence is eligibility-gated, not universal')
+  assert.ok(live.includes('its length is shown before you confirm'), 'the live sentence points at the length shown pre-confirm instead of naming a fixed length')
+  assert.ok(live.includes('the paid service starts when that trial ends, unless you cancel first'), 'the truthful tail of the original sentence is kept')
+  for (const [mode, line] of [['closed', closed], ['live', live], ['current', DIGITAL_SERVICE_LINE]] as const) {
+    assert.ok(!/30-day trial/i.test(line), `${mode}: no fixed 30-day trial may be claimed — the length is configurable`)
+    assert.ok(!/trial starts when you confirm/i.test(line), `${mode}: the pre-fix claim (a trial starts on confirm, for every account) must never render`)
+  }
+  // The exported constant is the mode-built line, so what the render sites
+  // (/pricing, and LocalAds on /local-ads) print is exactly a value above.
+  assert.ok(DIGITAL_SERVICE_LINE === closed || DIGITAL_SERVICE_LINE === live, 'DIGITAL_SERVICE_LINE is built by digitalServiceLine for the current mode')
 })
