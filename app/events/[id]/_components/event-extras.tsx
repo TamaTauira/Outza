@@ -103,7 +103,7 @@ export function EventExtras({ event }: { event: any }) {
           {(() => {
             const suburb = displaySuburb(event.suburb, event.venueAddress, event.city, event.venueName)
             const city = cityDef(event.city)
-            const km = precise ? cityCentreDistanceKm({ pin: { lat: event.latitude, lng: event.longitude }, centre: city, suburb, venueAddress: event.venueAddress, city: event.city }) : null
+            const km = precise ? cityCentreDistanceKm({ pin: { lat: event.latitude, lng: event.longitude }, centre: city, suburb, venueAddress: event.venueAddress, city: event.city, venueName: event.venueName }) : null
             const dist = km != null ? formatDistanceKm(km) : ''
             const line = [suburb || city.name, dist ? `${dist} from the ${city.name} city centre` : ''].filter(Boolean).join(' · ')
             return line ? <p className="text-sm text-muted-foreground mt-1.5">{line}</p> : null
