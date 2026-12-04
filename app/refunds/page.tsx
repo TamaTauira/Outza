@@ -66,7 +66,7 @@ const SECTIONS: { title: string; body: string[] }[] = [
     title: 'Promoter Pro',
     body: [
       'Pro is a 30-day pass. Ending it yourself stops the discount and the unlocked analytics. Days already used are not automatically refunded. The removal, cancellation and “not as described” rules above still apply, as does the Australian Consumer Law.',
-      'A second purchase inside a minute of the first is refused so a double click does not bill you twice.',
+      'A second purchase inside 90 seconds of the first is refused so a double click does not bill you twice.',
     ],
   },
   {
