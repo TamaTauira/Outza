@@ -10,6 +10,7 @@ import { PAYMENTS_COPY, PAYMENTS_LINE, cardPaymentsLive } from '@/lib/payments-m
 import { pageMeta } from '@/lib/page-meta'
 import { supplySnapshot } from '@/app/promoters/supply'
 import { audienceProofLine } from '@/lib/promoter-rules'
+import { sampleSponsoredBlockHtml } from '@/lib/newsletter/sponsored-preview'
 
 export const metadata: Metadata = pageMeta({
   title: 'Pricing',
@@ -150,6 +151,12 @@ export default async function PricingPage() {
               </ul>
             </article>
           ))}
+        </div>
+
+        <div className="mt-6 rounded-2xl border border-dashed border-border bg-card p-6 shadow-sm">
+          <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Sample — the Newsletter boost slot, as the digest email renders it</p>
+          <div className="mt-4 overflow-x-auto" dangerouslySetInnerHTML={{ __html: sampleSponsoredBlockHtml() }} />
+          <p className="mt-4 max-w-2xl text-sm text-muted-foreground">How the slot works: each issue carries up to two paid slots in its “From a promoter” section, in the middle or at the end of the email. Newsletter boosts are placed before Headliner events, and a boost that misses a full issue is first in line for the next one. The section goes to subscribers in your city whose digest includes events like yours. In the campaign builder, this preview is shown with your own event.</p>
         </div>
 
         <h3 className="mt-10 font-display text-xl font-bold">Passes — when it’s last minute</h3>

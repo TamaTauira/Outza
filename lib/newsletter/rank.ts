@@ -5,13 +5,14 @@ import { activePromoWhere } from '@/lib/promotions'
 import { popularity } from '@/lib/quality'
 import { weekendRange } from '@/lib/seo'
 import { buildProfile, inDigestScope, rankDigest, type TasteAnchor } from './taste'
+import { SPONSORED_SLOT_LIMIT } from './sponsored'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
 /** How far ahead a Newsletter-boosted event can be and still ride in every issue while its boost is active. */
 const BOOST_HORIZON_DAYS = 60
 const SAVED_HORIZON_DAYS = 21
-export const MAX_SPONSORED = 2
+export const MAX_SPONSORED = SPONSORED_SLOT_LIMIT
 
 export const nlEventSelect = {
   id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,

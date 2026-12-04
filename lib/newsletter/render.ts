@@ -5,6 +5,7 @@ import { formatAddress, mapsDirectionsUrl } from '@/lib/place'
 import { priceSummary } from '@/lib/quality'
 import { EMAIL_ADDRESS, EMAIL_C, EMAIL_FONT, EMAIL_OPT_OUT_LINE, emailBodyCell, emailButton, emailDateRange, emailDocument, emailEscape, emailEventCard, emailMetaLine, emailSectionHeading } from '@/lib/email-brand'
 import type { NlEvent } from './rank'
+import { SPONSORED_BADGE, SPONSORED_NOTE, SPONSORED_SECTION_HEADING, SPONSORED_TEXT_HEADING } from './sponsored'
 import { openPixelUrl, plainEmailUrl, trackUrl, unsubscribeUrl, type Placement, type Target, type UtmCtx } from './links'
 import { trustLine } from './taste'
 
@@ -116,11 +117,14 @@ function section(r: RenderInput, slots: Slot[], placement: Placement, title: str
   return `${emailSectionHeading(title, sub)}${slots.map((s) => card(r, s, placement, CTA_VARIANTS[r.cta].card, 'row')).join('')}`
 }
 
-function sponsoredBlock(r: RenderInput) {
+/** The paid section exactly as the email carries it. Exported so the
+ *  promoter surfaces can render a faithful preview of the slot they sell
+ *  (lib/newsletter/sponsored-preview.ts) instead of a look-alike mock. */
+export function sponsoredBlock(r: RenderInput) {
   if (!r.sponsored.length) return ''
-  const label = `<tr><td class="px" style="padding:0 20px 12px;"><span class="sponsor" style="display:inline-block;font-family:${EMAIL_FONT};font-size:12px;letter-spacing:1.4px;font-weight:800;color:#1A1408;background:#F3E6D4;border-radius:999px;padding:4px 10px;">SPONSORED</span>
-<span class="mu" style="font-family:${EMAIL_FONT};font-size:13px;color:${EMAIL_C.muted};padding-left:8px;">Paid placement from the organiser</span></td></tr>`
-  return `${emailSectionHeading('From a promoter')}${label}${r.sponsored.map((s) => card(r, s, 'sponsored', CTA_VARIANTS[r.cta].card, 'row')).join('')}`
+  const label = `<tr><td class="px" style="padding:0 20px 12px;"><span class="sponsor" style="display:inline-block;font-family:${EMAIL_FONT};font-size:12px;letter-spacing:1.4px;font-weight:800;color:#1A1408;background:#F3E6D4;border-radius:999px;padding:4px 10px;">${SPONSORED_BADGE}</span>
+<span class="mu" style="font-family:${EMAIL_FONT};font-size:13px;color:${EMAIL_C.muted};padding-left:8px;">${SPONSORED_NOTE}</span></td></tr>`
+  return `${emailSectionHeading(SPONSORED_SECTION_HEADING)}${label}${r.sponsored.map((s) => card(r, s, 'sponsored', CTA_VARIANTS[r.cta].card, 'row')).join('')}`
 }
 
 export function renderHtml(r: RenderInput): string {
@@ -177,11 +181,11 @@ export function renderText(r: RenderInput): string {
     r.hero && `YOUR TOP PICK\n\n${block(r.hero, 'hero')}`,
     chunk(r.nearTitle.toUpperCase(), r.weekend, 'weekend'),
     chunk((r.becauseTitle ?? 'BECAUSE YOU LIKED IT').toUpperCase(), r.because, 'because'),
-    r.sponsoredPos === 'mid' && r.sponsored.length && `FROM A PROMOTER - SPONSORED (paid placement)\n\n${r.sponsored.map((s) => block(s, 'sponsored')).join('\n\n')}`,
+    r.sponsoredPos === 'mid' && r.sponsored.length && `${SPONSORED_TEXT_HEADING}\n\n${r.sponsored.map((s) => block(s, 'sponsored')).join('\n\n')}`,
     chunk('DON\'T FORGET THESE', r.saved, 'saved'),
     chunk('FREE OR CHEAP', r.free, 'free'),
     chunk(`HOT PICKS IN ${r.city.toUpperCase()}`, r.popular, 'popular'),
-    r.sponsoredPos === 'end' && r.sponsored.length && `FROM A PROMOTER - SPONSORED (paid placement)\n\n${r.sponsored.map((s) => block(s, 'sponsored')).join('\n\n')}`,
+    r.sponsoredPos === 'end' && r.sponsored.length && `${SPONSORED_TEXT_HEADING}\n\n${r.sponsored.map((s) => block(s, 'sponsored')).join('\n\n')}`,
     `Still got room in your calendar? There's plenty more happening.\nExplore what's on in ${r.city}: ${go(r, 'explore', 'explore')}`,
     `See you out there.\nManage preferences: ${go(r, 'footer', 'prefs')}\nUnsubscribe: ${unsubscribeUrl(r.userId, r.ctx.sendId)}\nPrivacy: ${siteUrl()}/privacy\n${EMAIL_OPT_OUT_LINE}\n${EMAIL_ADDRESS}`,
   ]
