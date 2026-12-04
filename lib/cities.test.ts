@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boardCityForPlace, boardDisplayName, CITIES, CITY_LABELS, INGEST_CITIES, INGEST_ONLY_CITIES, boardCitiesFor } from './cities'
+import { boardCityForPlace, boardDisplayName, CITIES, CITY_LABELS, displaySuburb, INGEST_CITIES, INGEST_ONLY_CITIES, boardCitiesFor, suburbIsVenueName } from './cities'
 import { CITY_TRANSIT } from './city-transit'
 import { MARKETS } from './intel/markets'
 import { areaGroupFor, areaGroupForPlace, areaGroupLabels, areasForCity, filterAreasForCity, matchesAreaGroup } from './categories'
@@ -120,4 +120,30 @@ test('a folded-in place names its area group on the board it belongs to', () => 
   assert.equal(areaGroupForPlace('Melbourne', 'Newcastle'), undefined)
   assert.equal(areaGroupForPlace('Sydney', 'Hamilton'), undefined)
   assert.equal(areaGroupForPlace('Sydney', ''), undefined)
+})
+
+test('a venue name is never rendered as a suburb (v4 H3)', () => {
+  assert.equal(suburbIsVenueName('Zephyr', 'Zephyr'), true)
+  assert.equal(suburbIsVenueName('zephyr', 'Zephyr'), true)
+  assert.equal(suburbIsVenueName('The Rocks', 'Museum of Contemporary Art'), false)
+  assert.equal(suburbIsVenueName(null, 'Zephyr'), false)
+  assert.equal(suburbIsVenueName('Zephyr', null), false)
+  // The poisoned Zephyr record: stored suburb is the venue name, so the
+  // helper falls back to the suburb parsed from the address itself.
+  assert.equal(
+    displaySuburb('Zephyr', 'Zephyr, Sussex Street, Sydney NSW, Australia', 'Sydney', 'Zephyr'),
+    'Sydney',
+  )
+  // No parseable address suburb either: null, so callers fall back to the city.
+  assert.equal(displaySuburb('Zephyr', null, 'Sydney', 'Zephyr'), null)
+  assert.equal(displaySuburb('Zephyr', 'Zephyr', 'Sydney', 'Zephyr'), null)
+  // Control (Ai Weiwei / MCA): a real suburb beside a different venue name
+  // is untouched, with or without the venue name supplied.
+  assert.equal(
+    displaySuburb('The Rocks', '140 George Street, The Rocks NSW 2000', 'Sydney', 'Museum of Contemporary Art'),
+    'The Rocks',
+  )
+  assert.equal(displaySuburb('Coogee', '270/274 Coogee Bay Rd, Coogee NSW 2034, Australia', 'Sydney', 'Little Jack Horner'), 'Coogee')
+  // Without a venue name the helper behaves exactly as before.
+  assert.equal(displaySuburb('Zephyr', 'Zephyr, Sussex Street, Sydney NSW, Australia', 'Sydney'), 'Zephyr')
 })
