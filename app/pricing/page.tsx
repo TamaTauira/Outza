@@ -8,6 +8,8 @@ import { ADDONS, DURATIONS, LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/t
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
 import { PAYMENTS_LINE, cardPaymentsLive } from '@/lib/payments-mode'
 import { pageMeta } from '@/lib/page-meta'
+import { supplySnapshot } from '@/app/promoters/supply'
+import { audienceProofLine } from '@/lib/promoter-rules'
 
 export const metadata: Metadata = pageMeta({
   title: 'Pricing',
@@ -17,6 +19,7 @@ export const metadata: Metadata = pageMeta({
 
 export default async function PricingPage() {
   const cardsLive = cardPaymentsLive()
+  const audienceLine = audienceProofLine((await supplySnapshot())?.audience)
   const session = await auth()
   const role = (session?.user as { role?: string } | undefined)?.role
   const isPromoter = role === 'PROMOTER' || role === 'ADMIN'
@@ -74,6 +77,7 @@ export default async function PricingPage() {
           </div>
         </div>
         <p className="mt-5 max-w-2xl text-muted-foreground">All prices are AUD and include GST. Listing an event is free. Campaigns are a one-off payment for that event, at the same prices on the promoter page and in checkout. Monthly organiser plans are further down — a subscription, not a one-off campaign.</p>
+        {audienceLine && <p className="mt-3 max-w-2xl text-muted-foreground">{audienceLine}</p>}
 
         <h2 className="mt-10 font-display text-h2">Promote one event</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">One-off campaigns · one payment per event · every placement labelled Sponsored. Headliner sits at the top of your city’s Featured row, Spotlight sits above Boost, and Boost sits in your city’s Featured row.</p>

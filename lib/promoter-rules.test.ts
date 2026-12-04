@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { MOST_SAVED_MIN_SAVES, overviewStatsAllZero, visibleTopSaved } from './promoter-rules'
+import { MOST_SAVED_MIN_SAVES, audienceProofLine, overviewStatsAllZero, visibleTopSaved, weeklyTrendPct } from './promoter-rules'
 
 test('the Most saved callout renders only at 25 saves or more', () => {
   assert.equal(MOST_SAVED_MIN_SAVES, 25)
@@ -50,4 +50,40 @@ test('the rules are wired into the surfaces they govern', () => {
   assert.ok(!client.includes('PAYMENTS_COPY.testBanner'))
   assert.ok(!client.includes('Test mode: Boost, Spotlight, Headliner'))
   assert.ok(client.includes("tab === 'billing' && <p className=\"mt-5 text-sm text-muted-foreground\">{PAYMENTS_LINE}</p>"))
+})
+
+test('the audience trend needs a real base week', () => {
+  assert.equal(weeklyTrendPct(112, 100), 12)
+  assert.equal(weeklyTrendPct(88, 100), -12)
+  assert.equal(weeklyTrendPct(100, 100), 0)
+  // No base, no trend — never a made-up one.
+  assert.equal(weeklyTrendPct(50, 0), null)
+  assert.equal(weeklyTrendPct(50, -3), null)
+})
+
+test('the audience proof line is built only from recorded counts', () => {
+  assert.equal(audienceProofLine(null), null)
+  assert.equal(audienceProofLine(undefined), null)
+  assert.equal(
+    audienceProofLine({ browsers: 3231, saves: 412, browsersPrevWeek: 3000, savesPrevWeek: 368, savedEvents: 103 }),
+    '3,231 people browsing this week · 412 events saved this week · an average of 4 saves per saved event · saves up 12% on the week before',
+  )
+  // No saved events and no base week: the two raw counts stand alone.
+  assert.equal(
+    audienceProofLine({ browsers: 10, saves: 0, browsersPrevWeek: 0, savesPrevWeek: 0, savedEvents: 0 }),
+    '10 people browsing this week · 0 events saved this week',
+  )
+  // A flat week adds no trend clause.
+  assert.equal(
+    audienceProofLine({ browsers: 10, saves: 5, browsersPrevWeek: 9, savesPrevWeek: 5, savedEvents: 5 }),
+    '10 people browsing this week · 5 events saved this week · an average of 1 saves per saved event',
+  )
+})
+
+test('the audience line is wired into both sales surfaces from the one snapshot', () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+  assert.ok(read('../app/promoters/marketing.tsx').includes('audienceProofLine(supply?.audience)'))
+  assert.ok(read('../app/pricing/page.tsx').includes('audienceProofLine((await supplySnapshot())?.audience)'))
+  assert.ok(read('../app/promoters/supply.ts').includes('savesPrevWeek'))
+  assert.ok(read('../app/promoters/supply.ts').includes('savedEvents: savedGroups.length'))
 })

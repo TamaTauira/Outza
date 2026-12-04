@@ -107,3 +107,45 @@ test('the Pro card CTA for closed checkout is the approved label', () => {
     'promoter-client.tsx must not carry test-mode copy in any branch',
   )
 })
+
+// Ruthless Audit v4, findings H5 + N7 + N9: the dashboard contradicted
+// itself about the free tier (Events said views are on every listing while
+// Results locked them — the reach data layer gates views and ticket clicks
+// behind a promotion or Promoter Pro, so the gated wording is the truth),
+// step 02 promised campaigns "go live straight away" while checkout is
+// closed, and the shell labelled the Results tab "Analytics". The strings
+// below pin the one entitlement wording across every surface that states
+// it, so the surfaces cannot silently diverge again.
+test('the free-tier entitlement is stated the same way everywhere it appears', () => {
+  const client = read('../app/promoter/promoter-client.tsx')
+  const marketing = read('../app/promoters/marketing.tsx')
+  const preview = read('../app/promoters/dashboard-preview.tsx')
+  const reachLoad = read('../lib/organiser-reach-load.ts')
+  const gated = 'views and ticket clicks open with a promotion or Promoter Pro'
+  assert.ok(client.includes(`Saves and reactions are on every listing; ${gated}.`), 'Events tab states the gated entitlement')
+  assert.ok(marketing.includes(`Saves and reactions stay on the free account; ${gated}.`), 'Pro band states the gated entitlement')
+  assert.ok(preview.includes('See saves and reactions on a free account'), 'dashboard preview states the gated entitlement')
+  assert.ok(
+    reachLoad.includes('stay locked until that event is promoted or Promoter Pro is on'),
+    'the reach data layer lock note states the same entitlement',
+  )
+  for (const [rel, src] of [['promoter-client', client], ['marketing', marketing], ['dashboard-preview', preview]] as const) {
+    assert.ok(!src.includes('Views, saves and ticket clicks are on every listing'), `${rel} must not claim views are on every listing`)
+    assert.ok(!src.includes('Views, saves and ticket clicks stay on the free account'), `${rel} must not claim views stay on the free account`)
+    assert.ok(!src.includes('See views, saves and ticket clicks on a free account'), `${rel} must not promise views on a free account`)
+  }
+})
+
+test('the shell labels the insights tab Results, matching its page title', () => {
+  const shell = read('../components/promoter-shell.tsx')
+  assert.ok(!shell.includes("label: 'Analytics'"), 'no promoter nav item is labelled Analytics')
+  assert.ok((shell.match(/label: 'Results'/g) ?? []).length >= 2, 'desktop and mobile navs both say Results')
+  const panel = read('../app/promoter/insights-panel.tsx')
+  assert.ok(panel.includes('>Results</h2>'), 'the page the tab opens is titled Results')
+})
+
+test('closed-checkout step 02 says campaigns switch on when checkout opens', () => {
+  const marketing = read('../app/promoters/marketing.tsx')
+  assert.ok(marketing.includes('confirm it in the dashboard — campaigns switch on when checkout opens.'))
+  assert.ok(!marketing.includes('confirm it in the dashboard. It goes live straight away.'))
+})

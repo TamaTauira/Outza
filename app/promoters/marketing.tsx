@@ -6,7 +6,7 @@ import { LOCAL_AD, PRO_PLAN, formatAud } from '@/lib/tiers'
 import { PAYMENTS_LINE } from '@/lib/payments-mode'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
 import { CITIES } from '@/lib/cities'
-import { visibleTopSaved } from '@/lib/promoter-rules'
+import { audienceProofLine, visibleTopSaved } from '@/lib/promoter-rules'
 import { DashboardPreview, SampleWeeklyRecap } from './dashboard-preview'
 import { HeroStage } from './hero-stage'
 import { PlanInterest } from './plan-interest'
@@ -50,8 +50,9 @@ const PLANS = [
   ...ORGANISER_PLANS.map((plan) => ({ key: plan.id, name: plan.name, monthlyCents: plan.monthlyCents, features: [...plan.features] })),
 ]
 
-export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false, supply }: { primaryHref: string; primaryLabel: string; showSignIn: boolean; cardsLive?: boolean; supply?: { events: number; cities: number; sources: number; updated: string | null; audience?: { browsers: number; saves: number; topSaved: { title: string; venue: string; saves: number } | null } | null } | null }) {
+export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false, supply }: { primaryHref: string; primaryLabel: string; showSignIn: boolean; cardsLive?: boolean; supply?: { events: number; cities: number; sources: number; updated: string | null; audience?: { browsers: number; saves: number; browsersPrevWeek: number; savesPrevWeek: number; savedEvents: number; topSaved: { title: string; venue: string; saves: number } | null } | null } | null }) {
   const topSaved = visibleTopSaved(supply?.audience?.topSaved)
+  const audienceLine = audienceProofLine(supply?.audience)
   return (
     <section className="overflow-x-clip bg-[var(--vp-banner)] text-white">
       <div className={`${sectionPad} grid items-center gap-10 pb-8 sm:pb-12 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:pb-14`}>
@@ -94,11 +95,13 @@ export function Hero({ primaryHref, primaryLabel, showSignIn, cardsLive = false,
               {supply.events.toLocaleString('en-AU')} events listed · {CITIES.length} cities · updated daily
             </p>
           )}
-          {/* The browsing/saves proof line stays deleted until weekly saves
-              pass 1,000 (audit v3 H8); the browsers figure never returns. */}
-          {supply?.audience && supply.audience.saves > 1000 && (
+          {/* Audience proof (audit v4 H7): the product's own first-party
+              counts for the last 7 days, worded by audienceProofLine from
+              the supply snapshot. Renders nothing when the snapshot cannot
+              be read — never a placeholder figure. */}
+          {audienceLine && (
             <p className="mt-2 text-sm text-white/75">
-              {supply.audience.saves.toLocaleString('en-AU')} events saved this week
+              {audienceLine}
               {topSaved ? <> · Most saved: {topSaved.title} at {topSaved.venue} ({topSaved.saves.toLocaleString('en-AU')} saves)</> : null}
             </p>
           )}
@@ -137,7 +140,7 @@ export function PathCards() {
 
 export function HowItWorks({ cardsLive = false }: { cardsLive?: boolean }) {
   const steps = STEPS.map((step) => step.n === '02' && !cardsLive
-    ? { ...step, body: 'Pick Boost, Spotlight or Headliner, preview the sponsored card, and confirm it in the dashboard. It goes live straight away.' }
+    ? { ...step, body: 'Pick Boost, Spotlight or Headliner, preview the sponsored card, and confirm it in the dashboard — campaigns switch on when checkout opens.' }
     : step)
   return (
     <section id="how" className="scroll-mt-24 border-y border-border bg-card/50 py-10 sm:py-12">
@@ -279,7 +282,7 @@ export function ProBand({ href, label }: { href: string; label: string }) {
         <div className="min-w-0 rounded-3xl border border-white/10 bg-[var(--vp-banner)] p-6 shadow-vp-lg">
           <p className="font-display text-5xl font-bold tabular-nums" data-testid="pro-price">{formatAud(PRO_PLAN.priceCents)}</p>
           <p className="mt-1 text-white/75">for {PRO_PLAN.days} days · extend any time</p>
-          <p className="mt-4 text-sm text-white/80">A volume discount and the advanced tools, for people running more than one event. Views, saves and ticket clicks stay on the free account. The break-even figure is in the questions below.</p>
+          <p className="mt-4 text-sm text-white/80">A volume discount and the advanced tools, for people running more than one event. Saves and reactions stay on the free account; views and ticket clicks open with a promotion or Promoter Pro. The break-even figure is in the questions below.</p>
           <Link href={href} className={`${ctaClass} mt-6 w-full`}>{label}</Link>
         </div>
       </div>

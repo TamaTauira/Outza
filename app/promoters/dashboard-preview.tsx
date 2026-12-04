@@ -7,7 +7,7 @@ const PLACEMENTS = [
 ] as const
 
 const BENEFITS = [
-  'See views, saves and ticket clicks on a free account',
+  'See saves and reactions on a free account',
   'See where people found the listing',
   'A weekly recap when you ask for one',
   'CSV export of your events',
