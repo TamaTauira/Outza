@@ -448,7 +448,7 @@ function SavedCard(props: CardProps) {
   const { ev, today, weekend, saved, active, onSave } = props
   const price = formatPrice(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
   const when = whenLine(ev, today)
-  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city)
+  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city, ev.venueName)
   const venue = tidyVenueName(ev.venueName, ev.venueAddress, ev.city)
   const href = ev.href ?? eventPath(ev)
   return (
@@ -476,7 +476,7 @@ function NextUpCard(props: CardProps) {
   const { ev, today, saved, active, onSave } = props
   const price = formatPrice(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
   const when = whenLine(ev, today)
-  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city)
+  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city, ev.venueName)
   const venue = tidyVenueName(ev.venueName, ev.venueAddress, ev.city)
   const href = ev.href ?? eventPath(ev)
   return (
