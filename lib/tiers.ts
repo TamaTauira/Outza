@@ -72,6 +72,17 @@ export const TIER_RANK: Record<Tier, number> = { SILVER: 1, BRONZE: 2, GOLD: 3 }
 export const TIER_KEYS: Tier[] = ['SILVER', 'BRONZE', 'GOLD']
 export const tierDef = (t: string) => TIERS.find((x) => x.key === t)
 /**
+ * The campaign lengths a tier's price ladder names after its headline
+ * length: every length in DURATIONS except the headline, in DURATIONS
+ * order. Derived from this config, never listed per page — a tier's
+ * ladder then covers every price the config carries by construction.
+ * (Audit v6 N1: /pricing kept its own per-tier alt list with Headliner
+ * empty — its headline is the longest length, so a "longer lengths"
+ * list named none of its other prices and the $69 / 14 days the builder
+ * sells never reached the pricing page's summary rows.)
+ */
+export const tierAltDays = (t: TierDef): Duration[] => DURATIONS.map((d) => d.days).filter((d) => d !== t.headlineDays)
+/**
  * The map popup's tier chip for a promotion key: a known tier shows
  * its display name in its tier colour class; anything else — the
  * short boosts (EVENING / DAY_PASS), which have no tier definition,
