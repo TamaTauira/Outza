@@ -5,13 +5,13 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Check, Loader2, Lock, Sparkles } from 'lucide-react'
 import { campaignScheduleNote } from '@/lib/promoter-listing'
-import { ADDONS, DURATIONS, PRO_PLAN, TIERS, formatAud, quote, tierDef, type Addon, type Duration, type Tier } from '@/lib/tiers'
+import { ADDONS, DURATIONS, PRO_PLAN, TIERS, formatAud, productName, quote, tierDef, type Addon, type Duration, type Tier } from '@/lib/tiers'
 import { PAYMENTS_COPY, PAYMENTS_LINE, campaignConfirmLabel } from '@/lib/payments-mode'
 import { cn } from '@/lib/utils'
 import { PlacementPreview } from './placement-preview'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 
-type Ev = { id: string; title: string; date: string; city?: string; venueName: string; imageUrl?: string | null }
+type Ev = { id: string; title: string; date: string; city?: string; venueName: string; imageUrl?: string | null; promotions?: { tier: string; status: string; paymentMode: string; endsAt?: string | null }[] }
 
 const fmt = (d: string) => new Date(d).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
@@ -50,6 +50,11 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
   const toggleAddon = (a: Addon) => setAddons((cur) => (cur.includes(a) ? cur.filter((x) => x !== a) : [...cur, a]))
 
   const scheduleNote = selected && now ? campaignScheduleNote(selected.date, days, now) : null
+  // H1: an event that already carries an active campaign of the chosen tier
+  // is named as such — confirming again extends that campaign from its
+  // current end date (the activation path stacks), it never silently
+  // double-sells an overlapping duplicate.
+  const existing = selected?.promotions?.find((p) => p.tier === tier && p.status === 'ACTIVE' && !!p.endsAt && new Date(p.endsAt).getTime() > (now || Date.now()))
   const checkout = async () => {
     if (!selected) { toast.error('Choose an event to promote'); return }
     if (!review) { setReview(true); return }
@@ -178,11 +183,18 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
         </div>
         <p className="mt-3 text-xs text-muted-foreground">AUD, GST inclusive. One-off payment. Placements are labelled Sponsored. <Link href="/refunds" className="underline">Refunds</Link>, including under the Australian Consumer Law, are on the refunds page.</p>
         {scheduleNote && <p className="mt-3 text-xs text-muted-foreground" role="status">{scheduleNote}</p>}
+        {existing && (
+          <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-400" role="status">
+            {existing.paymentMode === 'test'
+              ? `Already on ${productName(tier)} until ${fmt(existing.endsAt!)} — not public yet. It is in your dashboard, and goes public when you pay. Confirming again extends it from that date instead of overlapping it.`
+              : `Already on ${productName(tier)} until ${fmt(existing.endsAt!)}. Confirming again extends it from that date instead of overlapping it.`}
+          </p>
+        )}
         <div className="mt-4"><PromoterTermsCheck id="campaign-promoter-terms" checked={agreePromoterTerms} onChange={setAgreePromoterTerms} /></div>
         {placed && <p className="mt-3 text-sm" role="status">{stripeEnabled ? 'That campaign is live. Choose another package only if you mean to buy a second one.' : 'That campaign is in your dashboard — it goes public when you pay. Choose another package only if you mean to buy a second one.'}</p>}
         <button onClick={checkout} disabled={busy || !selected} aria-describedby={selected ? undefined : 'campaign-activate-why'} className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 whitespace-normal rounded-xl bg-primary px-3 py-2 text-center text-sm font-semibold text-on-primary disabled:bg-muted disabled:text-muted-foreground">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
-          {review ? campaignConfirmLabel(formatAud(q.total), stripeEnabled) : 'Review campaign'}
+          {review ? campaignConfirmLabel(formatAud(q.total), stripeEnabled) : existing ? 'Review extension' : 'Review campaign'}
         </button>
         {!selected && <p id="campaign-activate-why" className="mt-2 text-xs text-muted-foreground">{events.length ? 'Pick an event above. The button stays off until one is selected.' : stripeEnabled ? 'Add or claim an event first. Once a listing is on your dashboard you can activate a campaign.' : `Add or claim an event first. ${PAYMENTS_LINE}`}</p>}
         {blocked && <p className="mt-2 text-xs text-muted-foreground">{blocked}</p>}

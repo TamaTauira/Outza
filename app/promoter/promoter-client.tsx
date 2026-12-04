@@ -11,7 +11,7 @@ import { applyListingField, listingPayloadPrice, parseTimeText } from '@/lib/pro
 import { PROMOTER_NAV_EVENT, promoterTabHref } from '@/lib/promoter-nav'
 import { PRO_PLAN, TIER_KEYS, formatAud, isDuration, productName, tierDef, type Duration } from '@/lib/tiers'
 import { PAYMENTS_COPY, PAYMENTS_LINE } from '@/lib/payments-mode'
-import { overviewStatsAllZero } from '@/lib/promoter-rules'
+import { overviewCampaignStats, overviewStatsAllZero } from '@/lib/promoter-rules'
 import { finishTimeError } from '@/lib/promoter-listing'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
@@ -166,14 +166,18 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
 
   const stats = useMemo(() => {
     const all = dashboardEvents.flatMap((e) => e.promotions ?? [])
+    // H1: the aggregates split by payment truth — a campaign confirmed
+    // while checkout was closed is held in the dashboard, not live, and
+    // its face value is not money invested (lib/promoter-rules).
+    const campaign = overviewCampaignStats(all, passes, ads, TIER_KEYS)
     return {
-      live: new Set(all.filter((p) => isLive(p) && TIER_KEYS.includes(p.tier as never)).map((p) => p.id)).size,
+      live: campaign.live,
+      held: campaign.held,
+      heldSpend: campaign.heldSpend,
       views: dashboardEvents.filter((e) => unlockedFor(e, account.pro)).reduce((s, e) => s + (e.views ?? 0), 0),
       clicks: dashboardEvents.filter((e) => unlockedFor(e, account.pro)).reduce((s, e) => s + (e.ticketClicks ?? 0), 0),
       fans: dashboardEvents.reduce((s, e) => s + (e._count?.savedBy ?? 0) + (e._count?.attendees ?? 0), 0),
-      spend: all.filter((p) => p.status === 'ACTIVE' || p.status === 'EXPIRED').reduce((s, p) => s + p.amountCents, 0)
-        + passes.filter((p) => p.status === 'ACTIVE' || p.status === 'CANCELLED').reduce((s, p) => s + p.amountCents, 0)
-        + ads.filter((a) => a.status === 'ACTIVE' || a.status === 'CANCELLED').reduce((s, a) => s + a.amountCents, 0),
+      spend: campaign.spend,
     }
   }, [dashboardEvents, passes, ads, account.pro])
 
@@ -445,7 +449,7 @@ function ListingHealth({ events, pro, onPromote, goEvents }: { events: MyEvent[]
 }
 
 function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive, goEvents, goCreate, goInsights, onAccount, onEnded }: {
-  stats: { live: number; views: number; clicks: number; fans: number; spend: number }; account: Account; events: MyEvent[]
+  stats: { live: number; held: number; heldSpend: number; views: number; clicks: number; fans: number; spend: number }; account: Account; events: MyEvent[]
   onPromote: (id?: string) => void; onPro: () => void; proBusy: boolean; cardsLive: boolean; goEvents: () => void; goCreate: () => void; goInsights: () => void; onAccount: (a: Partial<Account>) => void; onEnded: () => void
 }) {
   const referrals = events.filter((e) => unlockedFor(e, account.pro)).flatMap((e) => e.referrals ?? [])
@@ -481,11 +485,12 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
       )}
       {!allZero && (
       <div className="vp-card-grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
-        <Kpi Icon={Rocket} label="Live campaigns" value={String(stats.live)} window="Right now" definition="Campaigns still active, whose end time has not passed." />
+        <Kpi Icon={Rocket} label="Live campaigns" value={String(stats.live)} window="Right now" definition="Paid campaigns still active, whose end time has not passed." />
+        {stats.held > 0 && <Kpi Icon={Lock} label="In your dashboard" value={String(stats.held)} window="Not public yet" definition="Campaigns confirmed while checkout is closed. They go public when you pay — no card was charged." />}
         <Kpi Icon={Eye} label="Listing views" value={anyUnlocked ? stats.views.toLocaleString('en-AU') : 'Locked'} window="All time" definition={partialUnlock ? 'Event page visits stored on your unlocked listings only — locked listings are not counted.' : 'Event page visits stored on your events.'} />
         <Kpi Icon={MousePointerClick} label="Ticket clicks" value={anyUnlocked ? stats.clicks.toLocaleString('en-AU') : 'Locked'} window="All time" definition={partialUnlock ? 'Taps on the ticket link on your unlocked listings only — locked listings are not counted.' : stats.views ? `Taps on the ticket link. ${((stats.clicks / stats.views) * 100).toFixed(1)}% of listing views.` : 'Taps on the ticket link stored on your events.'} />
         <Kpi Icon={Users} label="Saves and going" value={stats.fans.toLocaleString('en-AU')} window="All time" definition="Saves plus people marked going, from the counts on your events." />
-        <Kpi Icon={Wallet} label="Total invested" value={formatAud(stats.spend)} window="All time" definition="Active and expired campaigns, plus active and cancelled passes and local ads. AUD." />
+        <Kpi Icon={Wallet} label="Total invested" value={formatAud(stats.spend)} window="All time" definition={stats.heldSpend > 0 ? `Money actually charged: active and expired campaigns, plus active and cancelled passes and local ads. AUD. A further ${formatAud(stats.heldSpend)} of campaigns sits in your dashboard — not charged.` : "Active and expired campaigns, plus active and cancelled passes and local ads. AUD."} />
       </div>
       )}
 
@@ -544,6 +549,7 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
                         {live ? (
                           <span className="flex shrink-0 items-center gap-2">
                             <TierBadge tier={live.tier} />
+                            {live.paymentMode === 'test' && <span className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</span>}
                             <EndCampaignButton eventId={e.id} label={productName(live.tier)} test={live.paymentMode === 'test'} onEnded={onEnded} />
                           </span>
                         ) : <button onClick={() => onPromote(e.id)} className="shrink-0 text-xs font-semibold text-primary hover:underline">Promote</button>}
@@ -719,6 +725,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                           <div className="space-y-1">
                             <div className="flex flex-wrap gap-1"><TierBadge tier={liveTier.tier} />{liveAddons.map((a) => <span key={a.id} className="rounded px-1.5 py-0.5 text-xs font-bold bg-primary/15 text-primary">{productName(a.tier).toUpperCase()}</span>)}</div>
                             <p className="text-xs text-muted-foreground">until {fmt(liveTier.endsAt)}</p>
+                            {(liveTier.paymentMode === 'test' || liveAddons.some((a) => a.paymentMode === 'test')) && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</p>}
                           </div>
                         ) : <span className="text-xs text-muted-foreground">Not promoted</span>}
                       </td>

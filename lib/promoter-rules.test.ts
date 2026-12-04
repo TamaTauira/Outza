@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { MOST_SAVED_MIN_SAVES, audienceProofLine, overviewStatsAllZero, visibleTopSaved, weeklyTrendPct } from './promoter-rules'
+import { MOST_SAVED_MIN_SAVES, audienceProofLine, campaignRunning, heldCampaign, liveCampaign, overviewCampaignStats, overviewStatsAllZero, visibleTopSaved, weeklyTrendPct } from './promoter-rules'
 
 test('the Most saved callout renders only at 25 saves or more', () => {
   assert.equal(MOST_SAVED_MIN_SAVES, 25)
@@ -17,9 +17,9 @@ test('the Most saved callout renders only at 25 saves or more', () => {
 })
 
 test('the Overview stats wall hides only while all five stats are zero', () => {
-  const zero = { live: 0, views: 0, clicks: 0, fans: 0, spend: 0 }
+  const zero = { live: 0, held: 0, views: 0, clicks: 0, fans: 0, spend: 0, heldSpend: 0 }
   assert.equal(overviewStatsAllZero(zero), true)
-  for (const key of ['live', 'views', 'clicks', 'fans', 'spend'] as const) {
+  for (const key of ['live', 'held', 'views', 'clicks', 'fans', 'spend', 'heldSpend'] as const) {
     assert.equal(overviewStatsAllZero({ ...zero, [key]: 1 }), false, `${key} alone brings the wall back`)
   }
 })
@@ -91,4 +91,78 @@ test('the audience line is wired into both sales surfaces from the one snapshot'
   assert.ok(read('../app/pricing/page.tsx').includes('audienceProofLine((await supplySnapshot())?.audience)'))
   assert.ok(read('../app/promoters/supply.ts').includes('savesPrevWeek'))
   assert.ok(read('../app/promoters/supply.ts').includes('savedEvents: savedGroups.length'))
+})
+
+// Ruthless Audit v6 H1: the Overview aggregates must not present a
+// test-mode (uncharged, unpublished) campaign as live or as money
+// invested. The split lives in overviewCampaignStats so the semantics are
+// pinned here, not just in the component's arithmetic.
+test('a running test-mode campaign is held, never live; a paid one is live', () => {
+  const now = new Date('2026-12-04T00:00:00Z')
+  const future = '2026-12-18T00:00:00Z'
+  const held = { status: 'ACTIVE', amountCents: 4900, paymentMode: 'test', endsAt: future }
+  const paid = { status: 'ACTIVE', amountCents: 4900, paymentMode: 'card', endsAt: future }
+  assert.equal(campaignRunning(held, now), true)
+  assert.equal(heldCampaign(held, now), true)
+  assert.equal(liveCampaign(held, now), false)
+  assert.equal(heldCampaign(paid, now), false)
+  assert.equal(liveCampaign(paid, now), true)
+  // An expired or non-active campaign is neither, whatever its mode.
+  assert.equal(heldCampaign({ ...held, endsAt: '2026-12-01T00:00:00Z' }, now), false)
+  assert.equal(liveCampaign({ ...paid, status: 'EXPIRED' }, now), false)
+})
+
+test('overview campaign stats count held campaigns separately and exclude uncharged value from spend', () => {
+  const now = new Date('2026-12-04T00:00:00Z')
+  const future = '2026-12-18T00:00:00Z'
+  const tiers = ['SILVER', 'BRONZE', 'GOLD']
+  const promos = [
+    { id: 'held-tier', tier: 'BRONZE', status: 'ACTIVE', amountCents: 4900, paymentMode: 'test', endsAt: future },
+    { id: 'live-tier', tier: 'BRONZE', status: 'ACTIVE', amountCents: 4900, paymentMode: 'card', endsAt: future },
+    { id: 'held-addon', tier: 'FRONTROW', status: 'ACTIVE', amountCents: 1900, paymentMode: 'test', endsAt: future },
+    { id: 'expired-paid', tier: 'SILVER', status: 'EXPIRED', amountCents: 1900, paymentMode: 'card', endsAt: '2026-11-01T00:00:00Z' },
+    { id: 'expired-test', tier: 'SILVER', status: 'EXPIRED', amountCents: 2900, paymentMode: 'test', endsAt: '2026-11-01T00:00:00Z' },
+  ]
+  const passes = [
+    { status: 'ACTIVE', amountCents: 3900, paymentMode: 'test', endsAt: future },
+    { status: 'CANCELLED', amountCents: 3900, paymentMode: 'card', endsAt: future },
+  ]
+  const ads = [{ status: 'ACTIVE', amountCents: 5900, paymentMode: 'card', endsAt: future }]
+  const stats = overviewCampaignStats(promos, passes, ads, tiers, now)
+  // Only the paid running tier campaign is live; the test-mode tier
+  // campaign is held (add-ons never counted as campaigns either way).
+  assert.equal(stats.live, 1)
+  assert.equal(stats.held, 1)
+  // Invested = charged only: live tier 4900 + expired paid 1900 +
+  // cancelled paid pass 3900 + paid ad 5900.
+  assert.equal(stats.spend, 4900 + 1900 + 3900 + 5900)
+  // The uncharged face value is reported separately, never as spend:
+  // held tier 4900 + held add-on 1900 + expired test 2900 + test pass 3900.
+  assert.equal(stats.heldSpend, 4900 + 1900 + 2900 + 3900)
+})
+
+test('the H1 payment truth is wired into every persistent campaign presentation', () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+  const client = read('../app/promoter/promoter-client.tsx')
+  // Overview aggregates come from the pinned helper, not inline arithmetic.
+  assert.ok(client.includes('overviewCampaignStats(all, passes, ads, TIER_KEYS)'), 'Overview stats derive from overviewCampaignStats')
+  assert.ok(client.includes('label="In your dashboard"'), 'Overview carries the held-campaigns KPI')
+  assert.ok(client.includes('window="Not public yet"'), 'the held KPI is labelled not public yet')
+  assert.ok(client.includes('definition="Paid campaigns still active'), 'Live campaigns counts paid campaigns only, and says so')
+  // Events status cell + Overview next-events both qualify a test-mode
+  // campaign with the (b) label from PR #641's copy family.
+  assert.ok((client.match(/In your dashboard — not public yet/g) ?? []).length >= 2, 'Events cell and next-events both carry the not-public-yet label')
+  const builder = read('../app/promoter/campaign-builder.tsx')
+  assert.ok(builder.includes("p.tier === tier && p.status === 'ACTIVE'"), 'the builder looks up an active campaign of the chosen tier on the selected event')
+  assert.ok(builder.includes('Already on'), 'the builder names the already-active campaign')
+  assert.ok(builder.includes('not public yet'), 'the builder marks a held campaign as not public yet')
+  assert.ok(builder.includes("'Review extension'"), 'the builder offers extension instead of a silent duplicate')
+  const boosts = read('../app/promoter/boost-studio.tsx')
+  assert.ok(boosts.includes("row.paymentMode === 'test'"), 'boost rows check the payment mode')
+  assert.ok(boosts.includes('In your dashboard — not public yet'), 'boost rows label held boosts as not public yet')
+  const reachLoad = read('../lib/organiser-reach-load.ts')
+  assert.ok(reachLoad.includes("spendCents: test ? null : row.amountCents"), 'Results rows carry no spend for a test-mode run')
+  const reach = read('../components/reach-dashboard.tsx')
+  assert.ok(reach.includes('row.test'), 'the Results table reads the test flag')
+  assert.ok(reach.includes('In your dashboard — not public yet'), 'the Results table labels held runs as not public yet')
 })

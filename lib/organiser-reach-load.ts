@@ -81,7 +81,7 @@ export type ReachPayload = {
   audience: { label: string; pct: number }[]
   styles: { label: string; pct: number }[]
   comparison: { id: string; title: string; seen: number | null; opened: number | null; ticket: number | null; info: number | null; saves: number; reactions: number }[]
-  campaigns: { id: string; name: string; eventTitle: string; impressions: number; clicks: number; ticketClicks: number; ctr: number | null; spendCents: number | null; cpcCents: number | null }[]
+  campaigns: { id: string; name: string; eventTitle: string; impressions: number; clicks: number; ticketClicks: number; ctr: number | null; spendCents: number | null; cpcCents: number | null; test: boolean }[]
   campaignNote: string | null
   radar: { title: string; when: string; where: string; category: string; attention: string; href: string }[]
   radarNote: string
@@ -473,12 +473,12 @@ async function loadCampaigns(promoterId: string, events: EventRow[], range: { fr
   const [campaigns, promotions] = await Promise.all([
     safe('campaigns', [], () => prisma.campaign.findMany({
       where: { promoterId, eventId: { in: ids }, status: { notIn: ['CANCELLED', 'PENDING'] } },
-      select: { id: true, eventId: true, amountCents: true, inventory: { select: { name: true } }, event: { select: { title: true } } },
+      select: { id: true, eventId: true, amountCents: true, paymentMode: true, inventory: { select: { name: true } }, event: { select: { title: true } } },
       take: 40,
     })),
     safe('packages', [], () => prisma.promotion.findMany({
       where: { promoterId, eventId: { in: ids }, status: { in: ['ACTIVE', 'EXPIRED'] } },
-      select: { id: true, eventId: true, tier: true, amountCents: true, startsAt: true, endsAt: true, createdAt: true, event: { select: { title: true } } },
+      select: { id: true, eventId: true, tier: true, amountCents: true, paymentMode: true, startsAt: true, endsAt: true, createdAt: true, event: { select: { title: true } } },
       take: 40,
     })),
   ])
@@ -514,6 +514,9 @@ async function loadCampaigns(promoterId: string, events: EventRow[], range: { fr
     const impressionsInRange = shown.get(row.id) ?? 0
     const ticketClicks = tickets.get(row.id) ?? 0
     const clickCount = ticketClicks + (detail.get(row.id) ?? 0)
+    // H1: a test-mode run was never charged — it carries no spend and no
+    // cost per click, and the row is flagged so the surface can label it.
+    const test = row.paymentMode === 'test'
     return {
       id: row.id,
       name: row.inventory.name,
@@ -522,8 +525,9 @@ async function loadCampaigns(promoterId: string, events: EventRow[], range: { fr
       clicks: clickCount,
       ticketClicks,
       ctr: clickRate(clickCount, impressionsInRange),
-      spendCents: row.amountCents,
-      cpcCents: costPerClick(row.amountCents, clickCount),
+      spendCents: test ? null : row.amountCents,
+      cpcCents: test ? null : costPerClick(row.amountCents, clickCount),
+      test,
     }
   })
   const packageRows = promotions.map((row) => {
@@ -535,6 +539,7 @@ async function loadCampaigns(promoterId: string, events: EventRow[], range: { fr
       .reduce((total, point) => total + point.count, 0)
     const impressionsInRange = spotlightSeen.filter((point) => point.subjectId === row.eventId && point.day >= startDay && point.day <= endDay)
       .reduce((total, point) => total + point.count, 0)
+    const test = row.paymentMode === 'test'
     return {
       id: row.id,
       name: productName(row.tier),
@@ -543,8 +548,9 @@ async function loadCampaigns(promoterId: string, events: EventRow[], range: { fr
       clicks: ticketClicks,
       ticketClicks,
       ctr: clickRate(ticketClicks, impressionsInRange),
-      spendCents: row.amountCents,
-      cpcCents: costPerClick(row.amountCents, ticketClicks),
+      spendCents: test ? null : row.amountCents,
+      cpcCents: test ? null : costPerClick(row.amountCents, ticketClicks),
+      test,
     }
   })
   return [...boostRows, ...packageRows]
