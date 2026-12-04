@@ -3,9 +3,11 @@ import { sponsoredBlock, type RenderInput, type Slot } from './render'
 
 /**
  * The Newsletter boost slot as the digest email itself renders it, for
- * the promoter surfaces that sell the add-on (/pricing; the builder
- * preview shows the buyer's own event from the same shared wording in
- * lib/newsletter/sponsored.ts).
+ * the promoter surfaces that sell the add-on (/pricing). The builder
+ * preview is a client component and cannot host this server-side
+ * renderer (its chain reads the email signing secret and Node mail
+ * modules), so it shows a simplified panel built from the same shared
+ * wording in lib/newsletter/sponsored.ts, labelled as such.
  *
  * The block is produced by the email's own sponsoredBlock renderer —
  * same section heading, same Sponsored labelling, same card — populated
