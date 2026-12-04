@@ -119,7 +119,7 @@ export default function AboutPage() {
 
               <Section id="for-promoters" title="For promoters">
                 <p>Promoters can create a listing, claim one we already have, and buy a Boost, Spotlight or Headliner campaign. Promoter Pro is a 30-day pass.</p>
-                <p>Details and prices are on the <TextLink href="/pricing">pricing page</TextLink> — prices live there only. Start on the <TextLink href="/promoters">promoters page</TextLink>, and the <TextLink href="/terms/promoters">Promoter terms</TextLink> set out the deal.</p>
+                <p>Details and prices are on the <TextLink href="/pricing">pricing page</TextLink> — every price is listed there. Start on the <TextLink href="/promoters">promoters page</TextLink>, and the <TextLink href="/terms/promoters">Promoter terms</TextLink> set out the deal.</p>
               </Section>
 
               <Section id="help-and-contact" title="Help & contact">
