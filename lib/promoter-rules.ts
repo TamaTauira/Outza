@@ -61,8 +61,10 @@ export type OverviewCampaignStats = { live: number; held: number; spend: number;
  * - spend is money actually charged (promotions ACTIVE/EXPIRED, passes
  *   ACTIVE/CANCELLED, local ads ACTIVE/CANCELLED — the standing buckets),
  *   test-mode rows excluded;
- * - heldSpend is the face value of those excluded test-mode rows, so the
- *   surface can name it as not charged rather than dropping it silently.
+ * - heldSpend is the face value of the held set itself — the very rows
+ *   the held count counts — so the surface can name what sits in the
+ *   dashboard as not charged, and the dollar line can never drift from
+ *   the count beside it (Ruthless Audit v8 H1).
  */
 export function overviewCampaignStats(
   promotions: TierCampaignRow[],
@@ -74,13 +76,18 @@ export function overviewCampaignStats(
   const tierPromos = promotions.filter((p) => tierKeys.includes(p.tier))
   const charged = (rows: CampaignRow[], statuses: string[]) =>
     rows.filter((p) => statuses.includes(p.status) && p.paymentMode !== 'test').reduce((s, p) => s + p.amountCents, 0)
-  const uncharged = (rows: CampaignRow[], statuses: string[]) =>
-    rows.filter((p) => statuses.includes(p.status) && p.paymentMode === 'test').reduce((s, p) => s + p.amountCents, 0)
+  // The held set, deduped by id exactly as the held count reads it. The
+  // held-dollar line is the sum of THIS set and nothing else (Ruthless
+  // Audit v8 H1): a cancelled local recommendation, an expired test
+  // campaign, a test pass or a held add-on is not a campaign sitting in
+  // the dashboard, and the previous sum of every uncharged billing row
+  // overstated the line by exactly such a row ($431 rendered, $372 held).
+  const heldRows = [...new Map(tierPromos.filter((p) => heldCampaign(p, now)).map((p) => [p.id, p] as const)).values()]
   return {
     live: new Set(tierPromos.filter((p) => liveCampaign(p, now)).map((p) => p.id)).size,
-    held: new Set(tierPromos.filter((p) => heldCampaign(p, now)).map((p) => p.id)).size,
+    held: heldRows.length,
     spend: charged(promotions, ['ACTIVE', 'EXPIRED']) + charged(passes, ['ACTIVE', 'CANCELLED']) + charged(ads, ['ACTIVE', 'CANCELLED']),
-    heldSpend: uncharged(promotions, ['ACTIVE', 'EXPIRED']) + uncharged(passes, ['ACTIVE', 'CANCELLED']) + uncharged(ads, ['ACTIVE', 'CANCELLED']),
+    heldSpend: heldRows.reduce((s, p) => s + p.amountCents, 0),
   }
 }
 
