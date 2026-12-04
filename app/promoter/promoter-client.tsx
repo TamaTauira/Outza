@@ -36,7 +36,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 type Promo = { id: string; tier: string; days?: number | null; orderId?: string | null; status: string; amountCents: number; paymentMode: string; endsAt?: string | null; createdAt: string }
 type MyEvent = {
-  id: string; title: string; date: string; endDate?: string | null; city?: string; venueName: string; suburb?: string | null; views?: number; ticketClicks?: number; reactionCount?: number; promotions?: Promo[]; _count?: { savedBy: number; attendees: number }
+  id: string; title: string; date: string; endDate?: string | null; city?: string; venueName: string; suburb?: string | null; views?: number | null; ticketClicks?: number | null; reactionCount?: number; promotions?: Promo[]; _count?: { savedBy: number; attendees: number }
   time?: string | null; endTime?: string | null; venueAddress?: string | null; price?: string | null; isFree?: boolean; isLGBTI?: boolean; category?: string; subTags?: string[]; ticketUrl?: string | null; imageUrl?: string | null; description?: string | null
   organiserName?: string | null; organiserUrl?: string | null; accessibilityInfo?: string | null; ageRestriction?: string | null; transportInfo?: string | null; capacity?: number | null; organiserEditedAt?: string | null; source?: string | null; status?: string | null; hidden?: boolean
   referrals?: { source: string; count: number }[]
@@ -168,14 +168,14 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
     const all = dashboardEvents.flatMap((e) => e.promotions ?? [])
     return {
       live: new Set(all.filter((p) => isLive(p) && TIER_KEYS.includes(p.tier as never)).map((p) => p.id)).size,
-      views: dashboardEvents.reduce((s, e) => s + (e.views ?? 0), 0),
-      clicks: dashboardEvents.reduce((s, e) => s + (e.ticketClicks ?? 0), 0),
+      views: dashboardEvents.filter((e) => unlockedFor(e, account.pro)).reduce((s, e) => s + (e.views ?? 0), 0),
+      clicks: dashboardEvents.filter((e) => unlockedFor(e, account.pro)).reduce((s, e) => s + (e.ticketClicks ?? 0), 0),
       fans: dashboardEvents.reduce((s, e) => s + (e._count?.savedBy ?? 0) + (e._count?.attendees ?? 0), 0),
       spend: all.filter((p) => p.status === 'ACTIVE' || p.status === 'EXPIRED').reduce((s, p) => s + p.amountCents, 0)
         + passes.filter((p) => p.status === 'ACTIVE' || p.status === 'CANCELLED').reduce((s, p) => s + p.amountCents, 0)
         + ads.filter((a) => a.status === 'ACTIVE' || a.status === 'CANCELLED').reduce((s, a) => s + a.amountCents, 0),
     }
-  }, [dashboardEvents, passes, ads])
+  }, [dashboardEvents, passes, ads, account.pro])
 
   const startPromote = (id?: string) => { if (id) setPromoteId(id); selectTab('promote'); window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const [proConfirm, setProConfirm] = useState<{ title: string; description: string; action: string } | null>(null)
@@ -394,16 +394,15 @@ function ReportsCard({ account, onAccount }: { account: Account; onAccount: (a: 
   )
 }
 
-function ListingHealth({ events, onPromote, goEvents }: { events: MyEvent[]; onPromote: (id?: string) => void; goEvents: () => void }) {
+function ListingHealth({ events, pro, onPromote, goEvents }: { events: MyEvent[]; pro: boolean; onPromote: (id?: string) => void; goEvents: () => void }) {
   const cutoff = Date.now() - 86400000
   const upcoming = events.filter((e) => new Date(e.date).getTime() >= cutoff)
   const past = events.length - upcoming.length
-  const byCity = new Map<string, { views: number; clicks: number; n: number }>()
+  const byCity = new Map<string, { views: number; clicks: number; n: number; unlocked: number }>()
   for (const e of events) {
     const city = e.city || 'Unspecified'
-    const row = byCity.get(city) ?? { views: 0, clicks: 0, n: 0 }
-    row.views += e.views ?? 0
-    row.clicks += e.ticketClicks ?? 0
+    const row = byCity.get(city) ?? { views: 0, clicks: 0, n: 0, unlocked: 0 }
+    if (unlockedFor(e, pro)) { row.views += e.views ?? 0; row.clicks += e.ticketClicks ?? 0; row.unlocked += 1 }
     row.n += 1
     byCity.set(city, row)
   }
@@ -424,7 +423,7 @@ function ListingHealth({ events, onPromote, goEvents }: { events: MyEvent[]; onP
           <thead><tr className="text-muted-foreground text-left"><th className="py-1 font-medium">City</th><th className="py-1 font-medium text-right">Listings</th><th className="py-1 font-medium text-right">Views</th><th className="py-1 font-medium text-right">Clicks</th></tr></thead>
           <tbody>
             {cities.map(([city, row]) => (
-              <tr key={city} className="border-t border-border"><td className="py-1.5">{city}</td><td className="py-1.5 text-right tabular-nums">{row.n}</td><td className="py-1.5 text-right tabular-nums">{row.views.toLocaleString('en-AU')}</td><td className="py-1.5 text-right tabular-nums">{row.clicks.toLocaleString('en-AU')}</td></tr>
+              <tr key={city} className="border-t border-border"><td className="py-1.5">{city}</td><td className="py-1.5 text-right tabular-nums">{row.n}</td><td className="py-1.5 text-right tabular-nums">{row.unlocked ? row.views.toLocaleString('en-AU') : 'Locked'}</td><td className="py-1.5 text-right tabular-nums">{row.unlocked ? row.clicks.toLocaleString('en-AU') : 'Locked'}</td></tr>
             ))}
           </tbody>
         </table>
@@ -451,6 +450,10 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
 }) {
   const referrals = events.filter((e) => unlockedFor(e, account.pro)).flatMap((e) => e.referrals ?? [])
   const anyUnlocked = events.some((e) => unlockedFor(e, account.pro))
+  // When only some listings are unlocked, the KPI sums below cover the
+  // unlocked listings only — their definitions say so, rather than
+  // presenting a partial total as the total.
+  const partialUnlock = anyUnlocked && !events.every((e) => unlockedFor(e, account.pro))
   const steps = [
     { Icon: CalendarPlus, title: 'Add your event', body: 'Claim a listing we already have, or create a new one in seconds.', action: goEvents, cta: 'Add an event' },
     { Icon: Megaphone, title: 'Choose a package', body: 'Boost, Spotlight or Headliner for 7, 14 or 30 days, plus optional add-ons.', action: () => onPromote(), cta: 'Build a campaign' },
@@ -479,8 +482,8 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
       {!allZero && (
       <div className="vp-card-grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
         <Kpi Icon={Rocket} label="Live campaigns" value={String(stats.live)} window="Right now" definition="Campaigns still active, whose end time has not passed." />
-        <Kpi Icon={Eye} label="Listing views" value={stats.views.toLocaleString('en-AU')} window="All time" definition="Event page visits stored on your events." />
-        <Kpi Icon={MousePointerClick} label="Ticket clicks" value={stats.clicks.toLocaleString('en-AU')} window="All time" definition={stats.views ? `Taps on the ticket link. ${((stats.clicks / stats.views) * 100).toFixed(1)}% of listing views.` : 'Taps on the ticket link stored on your events.'} />
+        <Kpi Icon={Eye} label="Listing views" value={anyUnlocked ? stats.views.toLocaleString('en-AU') : 'Locked'} window="All time" definition={partialUnlock ? 'Event page visits stored on your unlocked listings only — locked listings are not counted.' : 'Event page visits stored on your events.'} />
+        <Kpi Icon={MousePointerClick} label="Ticket clicks" value={anyUnlocked ? stats.clicks.toLocaleString('en-AU') : 'Locked'} window="All time" definition={partialUnlock ? 'Taps on the ticket link on your unlocked listings only — locked listings are not counted.' : stats.views ? `Taps on the ticket link. ${((stats.clicks / stats.views) * 100).toFixed(1)}% of listing views.` : 'Taps on the ticket link stored on your events.'} />
         <Kpi Icon={Users} label="Saves and going" value={stats.fans.toLocaleString('en-AU')} window="All time" definition="Saves plus people marked going, from the counts on your events." />
         <Kpi Icon={Wallet} label="Total invested" value={formatAud(stats.spend)} window="All time" definition="Active and expired campaigns, plus active and cancelled passes and local ads. AUD." />
       </div>
@@ -525,7 +528,7 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
         <div className="vp-stack">
           {events.length > 0 && (
             <div className="vp-card-grid items-stretch sm:grid-cols-2">
-              <ListingHealth events={events} onPromote={onPromote} goEvents={goEvents} />
+              <ListingHealth events={events} pro={account.pro} onPromote={onPromote} goEvents={goEvents} />
             </div>
           )}
           <section className={`${card} flex flex-col gap-4`}>
@@ -678,7 +681,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
       <section className={card}>
         <h2 className="font-semibold mb-1">My events</h2>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <p className="text-xs text-muted-foreground">{pro ? 'Pro analytics are on for all your events.' : 'Views, saves and ticket clicks are on every listing. The deeper reads open with a promotion or Promoter Pro.'}</p>
+          <p className="text-xs text-muted-foreground">{pro ? 'Pro analytics are on for all your events.' : 'Saves and reactions are on every listing; views and ticket clicks open with a promotion or Promoter Pro.'}</p>
           <a href="/api/promoter/events/export" className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"><Download className="w-3.5 h-3.5" />Download CSV</a>
         </div>
         {!!pendingClaims.length && (
@@ -720,10 +723,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                         ) : <span className="text-xs text-muted-foreground">Not promoted</span>}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">
-                        {(ev.views ?? 0).toLocaleString('en-AU')}
-                        {(ev.views ?? 0) > 0 && <span className="block text-xs text-muted-foreground">{((((ev._count?.savedBy ?? 0) + (ev._count?.attendees ?? 0) + (ev.reactionCount ?? 0) + (ev.ticketClicks ?? 0)) / (ev.views || 1)) * 100).toFixed(1)}% engagement</span>}
+                        {unlockedFor(ev, pro) ? <>{(ev.views ?? 0).toLocaleString('en-AU')}{(ev.views ?? 0) > 0 && <span className="block text-xs text-muted-foreground">{((((ev._count?.savedBy ?? 0) + (ev._count?.attendees ?? 0) + (ev.reactionCount ?? 0) + (ev.ticketClicks ?? 0)) / (ev.views || 1)) * 100).toFixed(1)}% engagement</span>}</> : 'Locked'}
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{(ev.ticketClicks ?? 0).toLocaleString('en-AU')}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{unlockedFor(ev, pro) ? (ev.ticketClicks ?? 0).toLocaleString('en-AU') : 'Locked'}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{ev._count?.savedBy ?? 0} / {ev._count?.attendees ?? 0}</td>
                       <td className="px-3 py-3 text-right tabular-nums">{ev.reactionCount ?? 0}</td>
                       <td className="px-5 py-3">

@@ -17,7 +17,7 @@ test('the promoter menu has no Create item', () => {
   const shell = readFileSync(new URL('../components/promoter-shell.tsx', import.meta.url), 'utf8')
   assert.equal(shell.includes('#create'), false)
   assert.equal(shell.includes("label: 'Create'"), false)
-  for (const label of ['Dashboard', 'My events', 'Promote an event', 'Short boosts', 'Intelligence', 'Local recommendation', 'Analytics', 'Billing']) {
+  for (const label of ['Dashboard', 'My events', 'Promote an event', 'Short boosts', 'Intelligence', 'Local recommendation', 'Results', 'Billing']) {
     assert.equal(shell.includes(`label: '${label}'`), true)
   }
 })

@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Loader2, Search } from 'lucide-react'
 import { LOCAL_AD, formatAud } from '@/lib/tiers'
-import { PAYMENTS_LINE } from '@/lib/payments-mode'
+import { PAYMENTS_COPY, PAYMENTS_LINE } from '@/lib/payments-mode'
 import { LIMITS, LOCAL_AD_KINDS, localAdSlotVisibility, normaliseAddress, normaliseBlurb, normaliseBusinessName, serialiseLocalAdUrl, type LocalAdKind } from '@/lib/local-ads-shared'
 import { cn } from '@/lib/utils'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
@@ -62,7 +62,7 @@ export function LocalAdBuyForm({ eventId, eventTitle, onDone }: { eventId: strin
       const d = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(d?.error ?? 'Checkout failed')
       if (d.url) { window.location.href = d.url; return }
-      toast.success(d.testMode ? 'Your recommendation is on — nothing was charged today.' : 'Your recommendation is live.')
+      toast.success(d.testMode ? PAYMENTS_COPY.localActivated : 'Your recommendation is live.')
       setForm({ kind: 'DINING', businessName: '', blurb: '', address: '', url: '' })
       setAgreePromoterTerms(false)
       onDone?.()

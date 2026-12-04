@@ -13,6 +13,11 @@ export type SupplySnapshot = {
   audience: {
     browsers: number
     saves: number
+    /** The 7 Sydney days before this week's window, for the trend. */
+    browsersPrevWeek: number
+    savesPrevWeek: number
+    /** Distinct events saved at least once in this week's window. */
+    savedEvents: number
     topSaved: { title: string; venue: string; saves: number } | null
   } | null
 }
@@ -48,13 +53,23 @@ export async function supplySnapshot(): Promise<SupplySnapshot | null> {
 async function audienceSnapshot(from: Date): Promise<SupplySnapshot['audience']> {
   try {
     // One window for both metrics: the last 7 Sydney days, today included.
-    // `from` is Sydney today at UTC midnight (the codebase's date convention),
-    // so the day strings and the saves window cover the same 7 calendar days.
+    // Honest edge: `from` is Sydney today at UTC midnight (the codebase's
+    // date convention), so the browsers day-strings cover 7 whole Sydney
+    // calendar days while the saves window opens at that UTC midnight —
+    // part-way through the earliest Sydney day — and misses that day's
+    // first hours of saves. Both weeks use the same convention, so the
+    // week-on-week trend is like-for-like; the counts are "this week"
+    // figures, not exact calendar-day sums.
     const days = Array.from({ length: 7 }, (_, i) => new Date(from.getTime() - i * 86400000).toISOString().slice(0, 10))
+    const prevDays = Array.from({ length: 7 }, (_, i) => new Date(from.getTime() - (7 + i) * 86400000).toISOString().slice(0, 10))
     const windowStart = new Date(from.getTime() - 6 * 86400000)
-    const [visitorRows, saves, topGroups] = await Promise.all([
+    const prevWindowStart = new Date(from.getTime() - 13 * 86400000)
+    const [visitorRows, prevVisitorRows, saves, savesPrevWeek, savedGroups, topGroups] = await Promise.all([
       prisma.audienceDay.groupBy({ by: ['visitorId'], where: { day: { in: days } } }),
+      prisma.audienceDay.groupBy({ by: ['visitorId'], where: { day: { in: prevDays } } }),
       prisma.savedEvent.count({ where: { createdAt: { gte: windowStart } } }),
+      prisma.savedEvent.count({ where: { createdAt: { gte: prevWindowStart, lt: windowStart } } }),
+      prisma.savedEvent.groupBy({ by: ['eventId'], where: { createdAt: { gte: windowStart } } }),
       prisma.savedEvent.groupBy({
         by: ['eventId'],
         where: { createdAt: { gte: windowStart } },
@@ -83,7 +98,7 @@ async function audienceSnapshot(from: Date): Promise<SupplySnapshot['audience']>
         break
       }
     }
-    return { browsers: visitorRows.length, saves, topSaved: visibleTopSaved(topSaved) }
+    return { browsers: visitorRows.length, saves, browsersPrevWeek: prevVisitorRows.length, savesPrevWeek, savedEvents: savedGroups.length, topSaved: visibleTopSaved(topSaved) }
   } catch (err) {
     console.error('promoter audience snapshot failed', err instanceof Error ? err.message : err)
     return null

@@ -16,7 +16,7 @@ export function FaqSection({ cardsLive = false }: { cardsLive?: boolean }) {
       q: 'When does my campaign start?',
       a: cardsLive
         ? 'Straight away, as soon as payment is confirmed. If you buy again for the same event, the new time is added on to the end.'
-        : 'From the dashboard, as soon as you confirm it. Buying again for the same event adds the new time on to the end.',
+        : 'In your dashboard, as soon as you confirm it — it stays off the public site until you pay. Buying again for the same event adds the new time on to the end.',
     },
     {
       q: 'Where does my event appear?',

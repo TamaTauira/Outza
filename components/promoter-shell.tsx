@@ -19,7 +19,7 @@ const PRIMARY = [
   { href: '/promoter?tab=boosts', label: 'Short boosts', icon: Megaphone, tab: 'boosts' },
   { href: '/promoter?tab=intel', label: 'Intelligence', icon: Brain, tab: 'intel' },
   { href: '/promoter?tab=local', label: 'Local recommendation', icon: Store, tab: 'local' },
-  { href: '/promoter?tab=insights', label: 'Analytics', icon: BarChart3, tab: 'insights' },
+  { href: '/promoter?tab=insights', label: 'Results', icon: BarChart3, tab: 'insights' },
   { href: '/promoter?tab=billing', label: 'Billing', icon: Receipt, tab: 'billing' },
 ] as const
 
@@ -33,7 +33,7 @@ const MOBILE = [
   { href: '/promoter?tab=overview', label: 'Dashboard', icon: LayoutDashboard, tab: 'overview' },
   { href: '/promoter?tab=events', label: 'Events', icon: CalendarDays, tab: 'events' },
   { href: '/promoter?tab=promote', label: 'Promote', icon: Rocket, tab: 'promote' },
-  { href: '/promoter?tab=insights', label: 'Analytics', icon: BarChart3, tab: 'insights' },
+  { href: '/promoter?tab=insights', label: 'Results', icon: BarChart3, tab: 'insights' },
 ] as const
 
 const MORE = [
