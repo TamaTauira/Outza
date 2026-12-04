@@ -4,7 +4,7 @@ import { Check } from 'lucide-react'
 import { auth } from '@/auth'
 import { PromoterSalesHeader } from '@/components/promoter-sales-header'
 import { BOOSTS, ORGANISER_PLANS } from '@/lib/sponsorship'
-import { ADDONS, DURATIONS, LOCAL_AD, PRO_PLAN, TIERS, formatAud } from '@/lib/tiers'
+import { ADDONS, DURATIONS, LOCAL_AD, PRO_PLAN, TIERS, formatAud, tierAltDays } from '@/lib/tiers'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
 import { PAYMENTS_LINE, cardPaymentsLive } from '@/lib/payments-mode'
 import { pageMeta } from '@/lib/page-meta'
@@ -38,9 +38,10 @@ export default async function PricingPage() {
   // gets and where it appears — never the mechanics behind the order.
   const ROW_OUTCOME: Record<string, string> = { GOLD: "Top of your city's Featured row", BRONZE: 'Featured row, above Boost', SILVER: 'Featured row in your city' }
   // Extra campaign lengths named in each first-viewport price row, after
-  // the headline length. Every price renders from TIERS (the billing
-  // config), never from a hard-coded figure.
-  const ROW_ALT_DAYS: Record<string, (7 | 14 | 30)[]> = { GOLD: [], BRONZE: [30], SILVER: [14, 30] }
+  // the headline length, come from tierAltDays in lib/tiers (the billing
+  // config): every length the config prices, so no tier's ladder can omit
+  // a price — a page-local list named none for Headliner (audit v6 N1).
+  // Every price renders from TIERS, never from a hard-coded figure.
   const orderedTiers = [...TIERS].sort((a, b) => ['GOLD', 'BRONZE', 'SILVER'].indexOf(a.key) - ['GOLD', 'BRONZE', 'SILVER'].indexOf(b.key))
 
   // One plan list for the monthly group: the standing Free tier first,
@@ -67,11 +68,14 @@ export default async function PricingPage() {
         <h1 className="font-display text-h1-marketing">What promotion costs</h1>
         {!cardsLive && <p className="mt-3 max-w-2xl text-sm font-medium">{PAYMENTS_LINE}</p>}
         <div className="mt-5 space-y-2">
-          {orderedTiers.map((t) => (
-            <div key={t.key} className="rounded-2xl border border-border bg-card px-4 py-3">
-              <p className="text-base leading-snug"><span className="font-display font-bold">{t.name}</span> — {formatAud(t.prices[t.headlineDays])} / {t.headlineDays} days{ROW_ALT_DAYS[t.key].length > 0 && <> (also {ROW_ALT_DAYS[t.key].map((d) => `${formatAud(t.prices[d])} / ${d} days`).join(', ')})</>} · {ROW_OUTCOME[t.key]}</p>
-            </div>
-          ))}
+          {orderedTiers.map((t) => {
+            const altDays = tierAltDays(t)
+            return (
+              <div key={t.key} className="rounded-2xl border border-border bg-card px-4 py-3">
+                <p className="text-base leading-snug"><span className="font-display font-bold">{t.name}</span> — {formatAud(t.prices[t.headlineDays])} / {t.headlineDays} days{altDays.length > 0 && <> (also {altDays.map((d) => `${formatAud(t.prices[d])} / ${d} days`).join(', ')})</>} · {ROW_OUTCOME[t.key]}</p>
+              </div>
+            )
+          })}
           <div className="rounded-2xl border border-border bg-card px-4 py-3">
             <p className="text-base leading-snug"><span className="font-display font-bold">{PRO_PLAN.name}</span> — {formatAud(PRO_PLAN.priceCents)} / {PRO_PLAN.days} days · {PRO_PLAN.discountPct}% off campaigns, add-ons and short boosts while it is active</p>
           </div>

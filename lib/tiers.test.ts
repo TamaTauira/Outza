@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { popupTierChip, productName, PRO_PLAN, TIERS } from './tiers'
+import { DURATIONS, formatAud, popupTierChip, productName, PRO_PLAN, TIERS, tierAltDays } from './tiers'
 
 // Promoter Pro is a one-off pass, not a subscription: Pro & billing in the
 // promoter dashboard is the canonical surface for its name and price, and
@@ -122,4 +122,30 @@ test('the map popup takes its chip from popupTierChip, with no raw-key fallback 
   assert.match(body, /popupTierChip\(tier\)/, 'popupHtml must resolve its chip through popupTierChip')
   assert.match(body, /const tierName = chip\?\.name \?\? ''/, 'the printed chip text must come from the resolved chip, not the key')
   assert.doesNotMatch(body, /: tier[),}]/, 'popupHtml must not fall back to printing the raw tier key')
+})
+
+test('every tier ladder names every price in the billing config (audit v6 N1)', () => {
+  // A tier's rendered ladder is its headline length plus tierAltDays.
+  // Together they must cover each length DURATIONS prices exactly once:
+  // a config price the ladder omits is a price /pricing hides — exactly
+  // how Headliner's $69 / 14 days went missing from the summary rows
+  // while the campaign builder sold it.
+  for (const t of TIERS) {
+    const ladder = [t.headlineDays, ...tierAltDays(t)]
+    assert.deepEqual([...ladder].sort((a, b) => a - b), DURATIONS.map((d) => d.days), `${t.name} ladder must name every configured length`)
+    for (const d of ladder) assert.ok(t.prices[d] > 0, `${t.name} ladder names ${d} days, which the config does not price`)
+  }
+})
+
+test('Headliner ladder discloses the 7- and 14-day prices the builder sells (audit v6 N1)', () => {
+  const headliner = TIERS.find((t) => t.name === 'Headliner')!
+  assert.deepEqual(tierAltDays(headliner), [7, 14])
+  assert.equal(formatAud(headliner.prices[7]), '$49')
+  assert.equal(formatAud(headliner.prices[14]), '$69')
+})
+
+test('/pricing summary rows take their ladder from tierAltDays, not a page-local list', () => {
+  const src = read('../app/pricing/page.tsx')
+  assert.ok(src.includes('tierAltDays(t)'), '/pricing must render its "(also …)" ladder from lib/tiers tierAltDays')
+  assert.ok(!src.includes('ROW_ALT_DAYS'), '/pricing must not keep a page-local ladder list — its empty Headliner entry hid the $69 tier (audit v6 N1)')
 })
