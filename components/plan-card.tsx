@@ -13,6 +13,7 @@ import { eventToItem, useItinerary } from '@/lib/itinerary'
 import { notifyAddedToItinerary, notifyRemovedFromItinerary } from '@/lib/notify'
 import type { PlanView, PlanViewStop } from '@/lib/plan-picks'
 import { listPriceLabel } from '@/lib/price'
+import { suburbIsVenueName } from '@/lib/cities'
 import { eventPath } from '@/lib/seo'
 import { displayTitle } from '@/lib/display-public'
 import { cn } from '@/lib/utils'
@@ -206,7 +207,7 @@ function PlanStop({
       <Link href={eventPath(event)} className="mt-1 block font-semibold leading-snug hover:underline">{displayTitle(event.title)}</Link>
       <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-foreground">
         <span>{whenLine(event.date, event.time, today)}</span>
-        <span className="inline-flex min-w-0 items-center gap-1"><MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />{event.venueName}{event.suburb ? `, ${event.suburb}` : ''}</span>
+        <span className="inline-flex min-w-0 items-center gap-1"><MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />{event.venueName}{event.suburb && !suburbIsVenueName(event.suburb, event.venueName) ? `, ${event.suburb}` : ''}</span>
       </p>
       <p className="mt-1 text-sm text-muted-foreground">{event.category} · {listPriceLabel(event.isFree, event.price ?? null, event.priceMin ?? null, event.priceMax ?? null).text}</p>
       <div className="mt-3 flex flex-wrap gap-2">
