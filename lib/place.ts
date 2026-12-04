@@ -1,4 +1,4 @@
-import { suburbFromAddress } from '@/lib/cities'
+import { knownSuburbCentroid, suburbFromAddress, suburbIsVenueName } from '@/lib/cities'
 
 /** One place formatter for cards, itinerary stops, maps, event pages and email. */
 
@@ -233,6 +233,7 @@ export function cityCentreDistanceKm(input: {
   suburb?: string | null
   venueAddress?: string | null
   city?: string | null
+  venueName?: string | null
 }): number | null {
   const pin = input.pin
   if (!pin || !Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)) return null
@@ -240,18 +241,38 @@ export function cityCentreDistanceKm(input: {
   const city = (input.city ?? '').trim().toLowerCase()
   const suburb = (input.suburb ?? '').trim()
   const locality = suburbFromAddress(input.venueAddress) ?? ''
-  // The address's own locality segment, state/postcode stripped: an
-  // address that names the city itself as its locality ("…, Sydney NSW")
-  // claims the centre even when no suburb survived display filtering.
-  const addressLocality = (input.venueAddress ?? '')
-    .split(',')
-    .map((segment) => segment.replace(/\b\d{4}\b/g, ' ').replace(/\b(?:NSW|VIC|QLD|SA|WA|TAS|ACT|NT|Australia)\b/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
+  const isCentrePlace = (name: string) => /^cbd$/i.test(name) || (!!city && name.toLowerCase() === city)
+  // The address-side claim rests on the address's parsed locality — the
+  // segment suburbFromAddress returns — never on any bare segment: a
+  // Parramatta feed address in the shape "…, Parramatta NSW 2150,
+  // Sydney, Australia" parses to Parramatta and claims nothing, so its
+  // true ~20 km distance still renders (v4 H3 fix round 2).
+  let addressClaims = isCentrePlace(locality)
+  if (!addressClaims && suburbIsVenueName(locality, input.venueName)) {
+    // The parsed locality was discarded as the venue's own name (the
+    // as-stored Zephyr record: "Zephyr, Sussex Street, Sydney NSW,
+    // Australia" parses to "Zephyr"). The address's remaining locality
+    // segment is the city itself, so the centre claim survives through
+    // the venueName-discarded path.
+    const segments = (input.venueAddress ?? '')
+      .split(',')
+      .map((segment) => segment.replace(/\b\d{4}\b/g, ' ').replace(/\b(?:NSW|VIC|QLD|SA|WA|TAS|ACT|NT|Australia)\b/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
+    addressClaims = segments.some((segment) => segment === 'cbd' || (!!city && segment === city))
+  }
+  // Inner suburbs are centre claims too: a stated place whose known
+  // centroid (lib/cities knownSuburbCentroid, the same known places
+  // lib/venue-place carries) sits within ~3 km of the city anchor
+  // cannot be tens of kilometres from the centre — a pin that says
+  // otherwise is the same bad geocode, whatever the suburb is called.
+  const nearCentre = (name: string) => {
+    const centroid = knownSuburbCentroid(input.city, name)
+    return !!centroid && distanceKm(centroid, input.centre) <= 3
+  }
   const claimsCentre =
-    /^cbd$/i.test(suburb) ||
-    /^cbd$/i.test(locality) ||
-    (!!city && suburb.toLowerCase() === city) ||
-    (!!city && locality.toLowerCase() === city) ||
-    addressLocality.some((segment) => segment === 'cbd' || (!!city && segment === city))
+    isCentrePlace(suburb) ||
+    addressClaims ||
+    nearCentre(suburb) ||
+    nearCentre(locality)
   if (claimsCentre && km > CENTRE_CLAIM_MAX_KM) return null
   return km
 }
