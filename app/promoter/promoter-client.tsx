@@ -713,7 +713,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                 {visibleEvents.map((ev) => {
                   const liveTier = ev.promotions?.filter((p) => isLive(p) && tierDef(p.tier)).sort((a, b) => (tierDef(b.tier)!.priceCents - tierDef(a.tier)!.priceCents))[0]
                   const liveAddons = ev.promotions?.filter((p) => isLive(p) && !tierDef(p.tier)) ?? []
-                  // A held (test-mode) campaign on this event keeps its
+                  // A held campaign on this event keeps its
                   // not-public-yet qualifier even when a paid campaign is
                   // the one the badge shows.
                   const anyHeld = (ev.promotions ?? []).some((p) => isLive(p) && p.paymentMode === 'test')
