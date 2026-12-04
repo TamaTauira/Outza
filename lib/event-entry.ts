@@ -22,7 +22,11 @@
  *   not welcome", "walk-ins not welcome") states the OPPOSITE of the
  *   walk-in claim and renders nothing. Where a claim's scope or
  *   polarity is ambiguous, this returns null: silence beats a wrong
- *   claim.
+ *   claim. Scope detection is SENTENCE-scoped by design: a scope
+ *   stated in a separate following sentence ("Bookings essential.
+ *   This applies to groups of 10 or more.") is outside the claim's
+ *   own sentence and is not chased — delta red round 2 noted this
+ *   and explicitly did not require it.
  * - "Free entry" comes ONLY from the structured `isFree` flag on the
  *   Event record — the same source-stated boolean the board's Free
  *   filter and the price line already trust (lib/event-facts).
@@ -51,22 +55,80 @@ const WALK_IN_WELCOME = /\bwalk[-\s]?ins?\b[^.!?]{0,24}\bwelcome\b/gi
 const WALK_IN_CLAIM =
   /\bno\s+bookings?\s+(?:required|needed|necessary)\b|\bbookings?\s+not\s+(?:required|needed|essential)\b|\bno\s+need\s+to\s+book\b/gi
 
-/** Scope words (fix round 2): a claim whose sentence carries ANY of
- * these is scoped to a subgroup of visitors, a class of entrant, or a
- * kind of gathering — never to the general visitor — so the
- * unqualified general claim would fabricate. This is a category
- * detector, NOT an adjective/noun enumeration: it fires on the scope
- * word itself in any form ("for school groups", "for a group",
- * "(groups only)", "for non-members", "for ticket holders only"),
- * however the sentence dresses it up. "for this performance" carries
- * no scope word — it scopes to the event itself — and still renders. */
+/** Scope words (fix round 2, retained as a backstop): a claim whose
+ * sentence carries ANY of these is scoped to a subgroup of visitors,
+ * a class of entrant, or a kind of gathering — never to the general
+ * visitor — so the unqualified general claim would fabricate. The
+ * round-3 structural rules below (generic "only", inverted "for …",
+ * broader conditionals) are the primary guard; this detector remains
+ * for scope forms that carry neither signal ("(groups only)" is
+ * caught by "only" too, ", groups only." likewise). */
 const SCOPE_WORD =
   /\bgroups?\b|\bnon[-\s]?members?\b|\bmembers?\b|\bticket[-\s]?holders?\b|\bpart(?:y|ies)\b|\bfunctions?\b|\bcorporate\b|\bprivate\b|\bguests?\b/i
 
-/** A conditional in the claim's sentence ("…if you are a group of
- * 10 or more", "…if booking for a large party") makes the claim hold
- * only under that condition — scoped, not general. */
-const CONDITIONAL_SCOPE = /\bif\b/i
+/** Conditional markers (fix round 3): a conditional anywhere in the
+ * claim's sentence ("…if you are a group of 10 or more", "…when
+ * booking for 10+ people", "…whenever 10 or more attend together",
+ * "…provided you are coming as a family", "…once the group reaches
+ * 10", "…, but only for those booking as a couple") makes the claim
+ * hold only under that condition — scoped, not general. This is a
+ * closed list of conditional CONSTRUCTIONS, not of scope nouns. */
+const CONDITIONAL_SCOPE = /\bif\b|\bwhen(?:ever)?\b|\bprovided\b|\bonce\b|\bbut\s+only\b/i
+
+/** Fix round 3 — the inverted "for …" rule. A claim continued by
+ * "for <noun phrase>" is a SCOPE (→ disqualified) UNLESS the phrase
+ * is event-scoped or universal. The allowlist is small and closed:
+ * performance forms scoping to the event itself (determiner or
+ * possessive + "performance": "for this performance", "for
+ * Saturday's performance", "for tonight's performance"), "for
+ * entry", "for admission", "for general admission", "for everyone",
+ * and "for all attendees/visitors/patrons". Any OTHER "for …"
+ * continuation — students, pensioners, families, locals, holders of
+ * a concession card, anyone under 18, the VIP dinner, … — is a
+ * subgroup scope until shown to be the event itself, which is
+ * exactly this file's "ambiguity → null" rule. */
+function isAllowlistedForPhrase(phrase: string): boolean {
+  const p = phrase.toLowerCase().replace(/\s+/g, ' ').trim()
+  if (p === 'entry' || p === 'admission' || p === 'general admission' || p === 'everyone') return true
+  if (/^all\s+(?:attendees|visitors|patrons)\b/.test(p)) return true
+  // Determiner ("this/that/the/a/an performance") or possessive
+  // ("Saturday's / tonight's performance") + "performance".
+  if (/^(?:this|that|the|a|an)\s+performance\b/.test(p)) return true
+  if (/^[\w'’-]+['’]s\s+performance\b/.test(p)) return true
+  return false
+}
+
+/** The noun phrase of the "for …" continuation IMMEDIATELY following
+ * a claim (after separators and an optional "in advance"), or null
+ * when the claim is not immediately continued by "for …". The phrase
+ * runs to the first clause delimiter, so in "No bookings required
+ * for general admission; bookings essential for the VIP dinner" the
+ * phrase belonging to the no-booking claim is "general admission" —
+ * the dinner's own "for …" belongs to the dinner's claim. */
+function immediateForPhrase(sentenceRemainderText: string): string | null {
+  let t = sentenceRemainderText.replace(/^[\s,;:—–\-()]+/, '')
+  t = t.replace(/^in\s+advance\b[\s,;:—–\-]*/i, '')
+  if (!/^for\b/i.test(t)) return null
+  const rest = t.replace(/^for\b/i, '').trimStart()
+  const phrase = rest.split(/[.;,;:!?()—–]/)[0].trim()
+  return phrase === '' ? null : phrase
+}
+
+/** True when a claim is immediately continued by a non-allowlisted
+ * "for …" scope. `allowSmallParties` is the ONE documented carve-out
+ * (delta red round-2 §4 ruling): on the walk-in side only, "Walk-ins
+ * welcome for small parties" is an affirmative welcome stating no
+ * exclusion, so that party-size form keeps rendering. It does NOT
+ * generalise — "for locals" still disqualifies, and "for small
+ * parties only" is disqualified by the generic "only" rule, which
+ * is checked before this one. There is no such carve-out on the
+ * booking side. */
+function forScopeDisqualified(sentenceRemainderText: string, allowSmallParties: boolean): boolean {
+  const phrase = immediateForPhrase(sentenceRemainderText)
+  if (phrase === null) return false
+  if (allowSmallParties && /^small\s+part(?:y|ies)$/i.test(phrase)) return false
+  return !isAllowlistedForPhrase(phrase)
+}
 
 /** The part of `text` from just after position `from` to the end of
  * that sentence. */
@@ -94,17 +156,22 @@ function walkInWelcomeNegated(text: string, match: RegExpMatchArray): boolean {
 }
 
 /** True when the text AFTER a walk-in match scopes it to less than
- * the general visitor (fix round 2): an "… only" restriction in the
+ * the general visitor: an "… only" restriction anywhere in the
  * remainder of the sentence ("welcome for members only", "welcome
  * for ticket holders only" — a non-member/non-holder is told the
- * exact opposite of their situation, the dangerous direction), or a
- * subgroup scope word / conditional in that remainder. Party wording
- * alone does NOT disqualify here: "walk-ins welcome for small
- * parties" states those visitors may walk in and carries no
- * exclusion, and that accepted form stays. */
-function walkInSuffixDisqualified(text: string, endIndex: number): boolean {
+ * exact opposite of their situation, the dangerous direction), a
+ * non-allowlisted "for …" continuation (fix round 3: "welcome for
+ * locals", "no bookings required for students"), a conditional
+ * marker ("welcome, provided you hold a ticket"), or a subgroup
+ * scope word in that remainder. The one exception is the §4-ruled
+ * "welcome for small parties" carve-out, which applies only to the
+ * affirmative-welcome pattern (`isWelcome`), never to the
+ * no-booking inference, and never when "only" is present (checked
+ * first). */
+function walkInSuffixDisqualified(text: string, endIndex: number, isWelcome: boolean): boolean {
   const sentence = sentenceRemainder(text, endIndex)
   if (/\bonly\b/i.test(sentence)) return true
+  if (forScopeDisqualified(sentence, isWelcome)) return true
   if (/\bgroups?\b|\bnon[-\s]?members?\b|\bmembers?\b|\bticket[-\s]?holders?\b|\bfunctions?\b|\bcorporate\b|\bprivate\b|\bguests?\b/i.test(sentence))
     return true
   if (CONDITIONAL_SCOPE.test(sentence)) return true
@@ -115,12 +182,14 @@ function hasWalkInClaim(text: string): boolean {
   for (const match of text.matchAll(WALK_IN_WELCOME)) {
     if (walkInWelcomeNegated(text, match)) continue
     if (typeof match.index !== 'number') continue
-    if (walkInSuffixDisqualified(text, match.index + match[0].length)) continue
+    if (headDisqualified(text, match.index)) continue
+    if (walkInSuffixDisqualified(text, match.index + match[0].length, true)) continue
     return true
   }
   for (const match of text.matchAll(WALK_IN_CLAIM)) {
     if (typeof match.index !== 'number') continue
-    if (walkInSuffixDisqualified(text, match.index + match[0].length)) continue
+    if (headDisqualified(text, match.index)) continue
+    if (walkInSuffixDisqualified(text, match.index + match[0].length, false)) continue
     return true
   }
   return false
@@ -148,14 +217,23 @@ function claimSuffixDisqualified(text: string, endIndex: number): boolean {
   const rest = text.slice(endIndex)
   const end = rest.search(/[.!?]/)
   const sentence = end === -1 ? rest : rest.slice(0, end)
-  // General scope detector (fix round 2): ANY group/member/holder/
-  // party/function/corporate/private/guest scope word, or any
-  // conditional, ANYWHERE in the remainder of the claim's sentence
-  // disqualifies — not just the forms a list happens to start with.
-  // This catches "for school/community/senior groups", "for a/your
-  // group", "(groups only)", ", groups only.", "(for groups)",
-  // "if you are a group of 10 or more" and "for non-members" alike.
-  if (SCOPE_WORD.test(sentence) || CONDITIONAL_SCOPE.test(sentence)) return true
+  // Fix round 3 structural signals — no scope-noun vocabulary:
+  // (1) a generic "only" ANYWHERE in the remainder of the claim's
+  // sentence disqualifies ("(students only)", "— concession holders
+  // only" — round 2 only caught this via the listed noun "groups");
+  // (2) a non-allowlisted "for …" continuation disqualifies (the
+  // inverted rule: an unrecognised "for …" is a scope until shown
+  // to be the event itself — "for students", "for families", "for
+  // holders of a concession card", "for anyone under 18", …);
+  // (3) any conditional marker (if / when / whenever / provided /
+  // once / "but only") in the remainder disqualifies.
+  if (/\bonly\b/i.test(sentence)) return true
+  if (forScopeDisqualified(sentence, false)) return true
+  if (CONDITIONAL_SCOPE.test(sentence)) return true
+  // Backstop (fix round 2): ANY group/member/holder/party/function/
+  // corporate/private/guest scope word ANYWHERE in the remainder
+  // also disqualifies ("for school groups", "(for groups)", …).
+  if (SCOPE_WORD.test(sentence)) return true
   // Scoped to one named component of the event, not the event itself.
   if (
     /^[\s,;:—–-]*?(?:in\s+advance\s+)?for\s+(?:the\s+|a\s+|an\s+|our\s+)?(?:[\w'&-]+\s+){0,3}?(?:dinner|lunch|brunch|breakfast|tour|component|session|class|workshop|masterclass|tasting|lecture|seminar)\b/i.test(
@@ -176,19 +254,45 @@ function claimSuffixDisqualified(text: string, endIndex: number): boolean {
 }
 
 /** The part of the claim's own sentence that precedes the match:
- * a scope word there ("For school groups, bookings essential…")
- * scopes the claim just as surely as one after it. */
+ * a scope there ("For students, bookings essential…", "Students:
+ * bookings essential…") scopes the claim just as surely as one
+ * after it. */
 function sentenceHead(text: string, index: number): string {
   const before = text.slice(0, index)
   const start = Math.max(before.lastIndexOf('.'), before.lastIndexOf('!'), before.lastIndexOf('?')) + 1
   return before.slice(start)
 }
 
+/** True when the head of the claim's own sentence scopes the claim
+ * (fix round 3, structural — no noun list):
+ * - a fronted "for …" phrase whose phrase is not allowlisted
+ *   ("For students, bookings essential…");
+ * - a colon-terminated topic label ("Students: bookings
+ *   essential…") — a label sets the claim's scope; the discourse
+ *   labels "please note" / "note" state no scope and are exempt;
+ * - an "only" or a conditional marker in the head;
+ * - (backstop) a round-2 scope word in the head ("For school
+ *   groups, bookings essential…"). */
+function headDisqualified(text: string, index: number): boolean {
+  const head = sentenceHead(text, index)
+  if (SCOPE_WORD.test(head)) return true
+  if (/\bonly\b/i.test(head)) return true
+  if (CONDITIONAL_SCOPE.test(head)) return true
+  const forMatch = head.match(/\bfor\s+([^,;:]+)/i)
+  if (forMatch && !isAllowlistedForPhrase(forMatch[1])) return true
+  const trimmed = head.trimEnd()
+  if (trimmed.endsWith(':')) {
+    const label = trimmed.slice(0, -1).trim().toLowerCase()
+    if (label !== 'please note' && label !== 'note') return true
+  }
+  return false
+}
+
 function hasBookingClaim(text: string): boolean {
   for (const match of text.matchAll(BOOKING_CLAIM)) {
     if (typeof match.index !== 'number') continue
     if (claimPrefixDisqualified(text, match.index)) continue
-    if (SCOPE_WORD.test(sentenceHead(text, match.index))) continue
+    if (headDisqualified(text, match.index)) continue
     if (claimSuffixDisqualified(text, match.index + match[0].length)) continue
     return true
   }

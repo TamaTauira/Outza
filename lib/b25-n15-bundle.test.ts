@@ -93,6 +93,64 @@ test('N15d: the entry line renders only from source data that states the claim',
   // restriction after "welcome" must render nothing.
   assert.equal(eventEntryLine({ description: 'Walk-ins welcome for members only.' }), null, 'a members-only walk-in restriction renders nothing')
   assert.equal(eventEntryLine({ description: 'Walk-ins welcome for ticket holders only.' }), null, 'a ticket-holders-only walk-in restriction renders nothing')
+  // Fix round 3 (delta red round 2): the guard must be STRUCTURAL,
+  // not a noun list — (i) a generic "only" anywhere in the claim
+  // sentence's remainder disqualifies on the booking side too.
+  assert.equal(eventEntryLine({ description: 'Bookings essential (students only).' }), null, 'a students-only booking restriction renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential — concession holders only.' }), null, 'a concession-holders-only booking restriction renders nothing')
+  // (ii) An unrecognised "for <noun phrase>" continuation is a scope
+  // until shown to be the event itself — every noun variant delta
+  // red cited renders nothing.
+  assert.equal(eventEntryLine({ description: 'Bookings essential for students.' }), null, 'a students-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for pensioners.' }), null, 'a pensioners-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for families.' }), null, 'a families-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for children.' }), null, 'a children-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for schools.' }), null, 'a schools-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for locals.' }), null, 'a locals-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for residents.' }), null, 'a residents-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for couples.' }), null, 'a couples-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for teams.' }), null, 'a teams-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for clubs.' }), null, 'a clubs-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for classes.' }), null, 'a classes-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for wheelchair users.' }), null, 'a wheelchair-users-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for patrons with a disability.' }), null, 'a disability-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for concession-card holders.' }), null, 'a concession-card-holders-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for holders of a concession card.' }), null, 'a holders-of-a-concession-card-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for anyone under 18.' }), null, 'an anyone-under-18-scoped booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for under-18s.' }), null, 'an under-18s-scoped booking claim renders nothing')
+  // (ii, head forms) A scope at the head of the claim's own sentence
+  // disqualifies just as surely as one after it.
+  assert.equal(eventEntryLine({ description: 'For students, bookings essential.' }), null, 'a fronted for-students scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Students: bookings essential.' }), null, 'a colon-label students scope renders nothing')
+  // (iii) Conditional markers beyond "if" — when / whenever /
+  // provided / once / "but only" — disqualify on both sides.
+  assert.equal(eventEntryLine({ description: 'Bookings essential when booking for 10+ people.' }), null, 'a when-conditional booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential whenever 10 or more attend together.' }), null, 'a whenever-conditional booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential provided you are coming as a family.' }), null, 'a provided-conditional booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential once the group reaches 10.' }), null, 'a once-conditional booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential, but only for those booking as a couple.' }), null, 'a but-only booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome, provided you hold a ticket.' }), null, 'a provided-conditional walk-in claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome once you hold a ticket.' }), null, 'a once-conditional walk-in claim renders nothing')
+  // (iv) Scoped walk-in / no-booking claims with unlisted nouns —
+  // the dangerous direction — render nothing.
+  assert.equal(eventEntryLine({ description: 'No bookings required for students.' }), null, 'a students-scoped no-booking statement does NOT become the general walk-in claim')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for locals.' }), null, 'a locals-scoped walk-in claim renders nothing')
+  // The §4 carve-out boundary: the affirmative small-parties welcome
+  // keeps rendering, but adding the exclusion flips it to nothing,
+  // and the booking side has no such carve-out.
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for small parties.' }), 'Walk-ins welcome', 'the ruled-acceptable small-parties welcome still renders')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for small parties only.' }), null, 'small parties ONLY states an exclusion — renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for small parties.' }), null, 'no small-parties carve-out on the booking side')
+  // Positive pins for the closed allowlist: event-scoped and
+  // universal "for …" continuations still render.
+  assert.equal(eventEntryLine({ description: 'Bookings essential for entry.' }), 'Bookings essential', '"for entry" scopes to the event itself and renders')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for admission.' }), 'Bookings essential', '"for admission" scopes to the event itself and renders')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for everyone.' }), 'Bookings essential', '"for everyone" is universal and renders')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for all attendees.' }), 'Bookings essential', '"for all attendees" is universal and renders')
+  assert.equal(eventEntryLine({ description: "Bookings essential for Saturday's performance." }), 'Bookings essential', 'a possessive performance form scopes to the event itself and renders')
+  assert.equal(eventEntryLine({ description: "Bookings essential for tonight's performance." }), 'Bookings essential', 'the tonight performance form scopes to the event itself and renders')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for everyone.' }), 'Walk-ins welcome', 'a universal walk-in continuation renders')
+  assert.equal(eventEntryLine({ description: 'No bookings required for general admission.' }), 'Walk-ins welcome', 'the allowlisted general-admission no-booking form renders the walk-in line')
   // The page wires it into the details card's structured facts only.
   assert.ok(detail.includes('eventEntryLine({ isFree: event?.isFree, description: event?.description })'))
   assert.match(detail, /entryLine \? <EventDetailRow icon=\{entryIcon\}>\{entryLine\}<\/EventDetailRow> : null/)
