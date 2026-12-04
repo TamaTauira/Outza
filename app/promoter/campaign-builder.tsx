@@ -186,7 +186,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
         {existing && (
           <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-400" role="status">
             {existing.paymentMode === 'test'
-              ? `Already on ${productName(tier)} until ${fmt(existing.endsAt!)} — not public yet. It is in your dashboard, and goes public when you pay. Activating again would start a second ${productName(tier)} campaign for the same dates — it would not extend this one.`
+              ? `Already on ${productName(tier)} until ${fmt(existing.endsAt!)} — not public yet. It is in your dashboard, and goes public when you pay. Activating again would start a second ${productName(tier)} campaign now, overlapping this one — it would not extend it.`
               : `Already on ${productName(tier)} until ${fmt(existing.endsAt!)}. Confirming again extends it from that date instead of overlapping it.`}
           </p>
         )}

@@ -167,7 +167,10 @@ test('the H1 payment truth is wired into every persistent campaign presentation'
   // confirming again starts a second, overlapping campaign and the note
   // must say so; "Review extension" is offered for paid priors only.
   assert.ok(builder.includes('Activating again would start a second'), 'the held branch says confirming again starts a second campaign')
-  assert.ok(builder.includes('it would not extend this one'), 'the held branch denies the extension claim')
+  assert.ok(builder.includes('campaign now, overlapping this one'), 'the held branch says the second campaign starts now and overlaps the held one (R2-1: not necessarily the same dates)')
+  assert.ok(builder.includes('it would not extend it'), 'the held branch denies the extension claim')
+  assert.ok(!builder.includes('campaign for the same dates'), 'the held branch no longer claims the second campaign runs for the same dates (R2-1)')
+  assert.ok(!builder.includes('it would not extend this one'), 'the held branch no longer uses the pre-R2-1 extension-denial wording')
   assert.ok(builder.includes('Confirming again extends it from that date instead of overlapping it'), 'the paid branch keeps the (true) extension claim')
   assert.ok(builder.includes("existing.paymentMode !== 'test' ? 'Review extension' : 'Review campaign'"), 'only a paid prior is offered as an extension; a held prior gets the standard review wording')
   const boosts = read('../app/promoter/boost-studio.tsx')
