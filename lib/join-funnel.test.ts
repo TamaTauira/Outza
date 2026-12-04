@@ -35,7 +35,11 @@ test('join asks for the minimum up front; the profile fields wait for the post-j
   )
   const gate = read('../components/profile-gate.tsx')
   assert.ok(gate.includes('Skip for now'), 'the post-join step must be skippable')
-  assert.ok(gate.includes('vp-profile-step-skips:'), 'skips must be bounded, so the year is still collected')
+  // Ruthless Audit v4, C2(a) supersedes the bounded-skip design: a
+  // skip is recorded on the account and the step never returns (the
+  // bounded, session-only skip was the recurrence defect). The year
+  // stays collectable — and editable — in the account's About you.
+  assert.ok(gate.includes('/api/me/profile-gate'), 'a skip must persist on the account, not per session')
   assert.ok(gate.includes('Make it yours'), 'the post-join step leads with the payoff, not a block')
 })
 
