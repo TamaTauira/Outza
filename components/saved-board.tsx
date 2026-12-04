@@ -221,9 +221,9 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             second line and nothing overlaps. The rail takes the
             flexible width and keeps the standard rail edge treatment
             (audit v3 H6/H7): it snaps chip-by-chip so a chip never
-            rests clipped mid-word, and its right edge fades at phone
-            widths where it overflows (the fade lifts at sm, where
-            the rail fits its row). The chips themselves are the
+            rests clipped mid-word, and its right edge fades where it
+            overflows (the fade lifts at lg, where the rail fits its
+            row beside the toggle). The chips themselves are the
             standard Chip — flat-orange selected, the one treatment.
             The toggle sits beside the rail at its own natural
             width: at phone widths it takes the shared control's
@@ -233,7 +233,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             driving the same state, each hidden at the other's
             widths. */}
         <div className={`${signedIn ? 'mt-2' : 'mt-5'} flex items-center gap-3`}>
-          <div className="flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] sm:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
+          <div className="flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] lg:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
             {tabs.map((item) => (
               <Chip key={item.key} onDark pressed={tab === item.key} onClick={() => setTab(item.key)} className="snap-start">
                 {item.label}{saved.length > 0 && item.count != null ? ` (${item.count})` : ''}
