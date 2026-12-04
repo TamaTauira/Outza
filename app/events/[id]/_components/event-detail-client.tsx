@@ -30,7 +30,7 @@ import { cityDef, displaySuburb } from '@/lib/cities'
 import { cityPath, isPastEvent } from '@/lib/seo'
 import { eventDetailPrice } from '@/lib/event-facts'
 import { eventEntryLine } from '@/lib/event-entry'
-import { boardClockLine } from '@/lib/listing-window'
+import { boardClockLine, hasPublishedEndTime } from '@/lib/listing-window'
 import { displayTitle } from '@/lib/display-public'
 import { formatDate } from '@/lib/format'
 import { mapsDirectionsUrl, normalisedAddressLine, placeLine, venueNameLine } from '@/lib/place'
@@ -135,6 +135,18 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
     startsAt: event.startsAt,
     endsAt: event.endsAt,
   })
+  // N12: a start-only clock means the source published no end time —
+  // name the gap beside the start instead of leaving it silent.
+  const endNotListed = !!clock && /^\d{1,2}:\d{2}[ap]m$/.test(clock) && !hasPublishedEndTime({
+    date: event.date,
+    endDate: event.endDate,
+    time: event.time,
+    endTime: event.endTime,
+    city: event.city,
+    allDay: event.allDay,
+    startsAt: event.startsAt,
+    endsAt: event.endsAt,
+  })
   const catDef = CATEGORIES.find((c) => c.name === event?.category)
   const schedule = event.quality?.schedule
   const scheduleNote = schedule && !REDUNDANT_SCHEDULE.has(schedule.label) && schedule.label !== 'Start time not listed' ? schedule : null
@@ -175,7 +187,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
     allDay: event.allDay,
     city: event.city,
   })
-  const sourceLink = (className: string, hideIcon = false) => outbound && (
+  const sourceLink = (className: string, hideIcon = false, label?: string) => outbound && (
     <a
       href={outbound.href}
       onClick={() => {
@@ -187,7 +199,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
       rel="noopener noreferrer"
       className={className}
     >
-      <span className="min-w-0 truncate">{outbound.label}</span>{!hideIcon && <> <ExternalLink className="h-4 w-4 shrink-0" /></>}
+      <span className="min-w-0 truncate">{label ?? outbound.label}</span>{!hideIcon && <> <ExternalLink className="h-4 w-4 shrink-0" /></>}
     </a>
   )
   const ticketClass = 'flex h-12 items-center justify-center gap-2 rounded-full bg-primary px-4 text-base font-semibold text-primary-foreground transition-opacity hover:opacity-90'
@@ -198,6 +210,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
         date={formattedDate}
         dateNote={scheduleNote ? `${scheduleNote.label}. ${scheduleNote.detail}` : null}
         time={clock}
+        timeNote={endNotListed ? 'End time not listed' : null}
         timeZoneLabel={clock ? city.name : null}
         price={price}
         priceNote={priceNotes.length ? (<>{priceNotes.map((note) => (<span key={note} className="block">{note}</span>))}</>) : null}
@@ -363,16 +376,20 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
       </main>
 
       {!ended && (
-        <div className="vp-ticket-bar fixed inset-x-0 z-30 border-t border-border bg-background/95 px-2 py-2 backdrop-blur lg:hidden">
+        <div className="vp-ticket-bar fixed inset-x-0 z-30 border-t border-border bg-background px-2 py-2 lg:hidden">
           {/* H4 (Ruthless Audit v3): exactly three LABELLED actions —
-              [Save] [Add to Itinerary] [Tickets at organiser] — raised
-              clear of the nav (bottom-nav.css), with the Ask orb
-              suppressed on event pages. The price no longer sits in the
-              bar; it stays in the details card. */}
+              [Save] [Add to Itinerary] [exit] — raised clear of the nav
+              (bottom-nav.css), with the Ask orb suppressed on event
+              pages. The price no longer sits in the bar; it stays in the
+              details card. N1/N6 (v4): the exit label is the SHORT form
+              of the shared per-slot label (lib/listing-link barLabel —
+              "Tickets \u2197" with a ticket link, "Organiser site \u2197"
+              without), so it never truncates at 390px, and the bar is
+              fully opaque so page text cannot bleed through. */}
           <div className="mx-auto flex max-w-lg items-center gap-1">
             <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="bar" />
             <ItineraryButton event={event} bar />
-            {outbound ? sourceLink('flex h-11 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-primary px-2 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90', true) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
+            {outbound ? sourceLink('flex h-11 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-full bg-primary px-2 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90', true, `${outbound.barLabel} \u2197`) : <p className="shrink-0 text-sm text-muted-foreground">No ticket link yet</p>}
           </div>
         </div>
       )}

@@ -45,3 +45,16 @@ test('display titles strip artefacts a removed source tag was hiding, and keep #
   assert.equal(displayTitle('#1 Hits of the 90s'), '#1 Hits of the 90s')
   assert.equal(displayTitle('*NSYNC Tribute Night'), '*NSYNC Tribute Night')
 })
+
+test('display titles collapse an internal " // " artefact and normalise bracketed all-caps openers (N2)', () => {
+  assert.equal(displayTitle('[UNHINGED] Fridays @ Side Bar // Free Entry Anytime'), 'Unhinged Fridays @ Side Bar \u2014 Free Entry Anytime')
+  assert.equal(displayTitle('Live // Loud: Friday Sessions'), 'Live \u2014 Loud: Friday Sessions')
+  assert.equal(displayTitle('[HIP HOP] Block Party'), 'Hip Hop Block Party')
+})
+
+test('display titles keep legitimate slashes and brackets (N2 guard)', () => {
+  assert.equal(displayTitle('AC//DC Tribute Night'), 'AC//DC Tribute Night')
+  assert.equal(displayTitle('[Live] Jazz at the Basement'), '[Live] Jazz at the Basement')
+  assert.equal(displayTitle('[18+] Late Night Comedy'), '[18+] Late Night Comedy')
+  assert.equal(displayTitle('Gin / Tonic Pairing Night'), 'Gin / Tonic Pairing Night')
+})

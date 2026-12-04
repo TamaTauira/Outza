@@ -413,21 +413,44 @@ const OPEN_WINDOW_MIN = 180
 /** A drop-in window still works if this much of it is free around the other stop. */
 const MIN_VISIT_MIN = 60
 
-/** End minute of a stop; an end time earlier than the start means it runs past midnight. */
-const endMin = (s: number, end: string | null) => {
+/**
+ * The end time a surface may print for a stop, or null when the source
+ * published none (H6). A missing end is unpublished, and a 23:59 end is
+ * the end-of-day sentinel platforms stamp on listings that state no
+ * finish — formatBoardRange in lib/listing-window already refuses to
+ * print it as a finish, and the calendar export (lib/ics) already drops
+ * it. Neither may drive a printed duration or a plan finish.
+ */
+export function publishedEndTime(item: Pick<ItineraryItem, 'time' | 'endTime'>): string | null {
+  const end = item.endTime?.trim() ? item.endTime.trim() : null
+  if (!end || end === '23:59') return null
+  const mins = toMin(end)
+  if (mins === null || !Number.isFinite(mins)) return null
+  return end
+}
+
+/** End minute of a stop FOR CLASH DETECTION ONLY; an end time earlier than the start means it runs past midnight.
+ *  A stop with no end is assumed to occupy two hours so overlapping stops still warn — that
+ *  estimate is internal arithmetic for the clash warning and is never printed as a duration or finish. */
+const clashEndMin = (s: number, end: string | null) => {
   const e = toMin(end)
   if (e === null) return s + 120
   return e <= s ? e + 1440 : e
 }
 
-/** Latest effective finish across stops as "HH:MM" (past-midnight ends wrap to clock time), or null when no stop is timed.
- *  A stop with a start but no end counts as running two hours (see endMin); a stop with only an end counts at that end. */
+/** Latest PUBLISHED finish across stops as "HH:MM" (past-midnight ends wrap to clock time), or null when
+ *  no stop has a published end. Stops whose end was never published (missing, or the 23:59 sentinel)
+ *  are excluded — a finish is never synthesised for them (H6). A stop with only an end counts at that end. */
 export function itineraryFinish(items: Array<Pick<ItineraryItem, 'time' | 'endTime'>>): string | null {
   let latest: number | null = null
   for (const item of items) {
+    const published = publishedEndTime(item)
+    if (published === null) continue
     const start = toMin(item.time)
-    const end = start !== null ? endMin(start, item.endTime) : toMin(item.endTime)
-    if (end !== null && Number.isFinite(end) && (latest === null || end > latest)) latest = end
+    const e = toMin(published)
+    if (e === null || !Number.isFinite(e)) continue
+    const end = start !== null && e <= start ? e + 1440 : e
+    if (latest === null || end > latest) latest = end
   }
   if (latest === null) return null
   const wrapped = latest % 1440
@@ -439,7 +462,7 @@ export function itineraryFinish(items: Array<Pick<ItineraryItem, 'time' | 'endTi
 function pairClashes(a: ItineraryItem, b: ItineraryItem): boolean {
   const as = toMin(a.time), bs = toMin(b.time)
   if (a.date !== b.date || as === null || bs === null) return false
-  const ae = endMin(as, a.endTime), be = endMin(bs, b.endTime)
+  const ae = clashEndMin(as, a.endTime), be = clashEndMin(bs, b.endTime)
   if (!(as < be && bs < ae)) return false
   // Free time left in a window once the other stop is taken out of it (the longest gap before or after).
   const freeIn = (s: number, e: number, os: number, oe: number) => Math.max(Math.max(0, Math.min(e, os) - s), Math.max(0, e - Math.max(s, oe)))
