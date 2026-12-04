@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { Navbar, viewForPath } from '@/components/navbar';
@@ -14,7 +13,6 @@ import { addDays, categoryIcon, listSpan, sydneyNow, type SydneyNow, type TimeWi
 import { mapWindowScope } from '@/lib/count-truth';
 import { useSaved } from '@/lib/saved';
 import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin, X } from 'lucide-react';
-import { Chip } from '@/components/ui/chip';
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar';
 import { clearRecentAsks, writeSharedSearch } from '@/lib/shared-search';
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell';
@@ -517,10 +515,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const picked = knownCategories(Array.isArray(filters.categories) ? filters.categories : filters.category ? [filters.category] : []);
   const selectedTags = selectedSubTags(filters);
 
-  const rememberView = (next: 'list') => {
-    setResultsViewState(next);
-    try { sessionStorage.setItem('vp-results-view', next); } catch {}
-  };
   const rememberLineup = (next: 'list' | 'board' | 'map') => {
     setResultsViewState(next);
     try { sessionStorage.setItem('vp-results-view', next); } catch {}
@@ -705,23 +699,15 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               <CityPicker value={cityResolved ? (city || DEFAULT_CITY) : ''} onChange={setCity} onDark />
               <AiSearchBar city={cityResolved ? city : ''} cityPending={!cityResolved} resolveCity={resolveSearchCity} today={today} onShowAll={applyAiSearch} placeholder="Try ‘jazz Friday’" queryRequest={askRequest} chips={false} hideFilters goToPage sharedSearch />
             </div>
-            <div className="vp-chip-row relative mt-3 flex flex-nowrap items-center gap-1.5 sm:gap-2">
-              {[
-                { label: 'Free', run: () => { update({ isFree: true }); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
-                { label: 'Live music', run: () => { setFilters((f) => withCategories(f, ['Music'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
-                { label: 'Date night', run: () => { setFilters((f) => withCategories(f, ['Food & Drink', 'Music', 'Arts & Culture', 'Nightlife'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
-                { label: 'Family', run: () => { setFilters((f) => withCategories(f, ['Family'])); rememberView('list'); requestAnimationFrame(() => boardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); } },
-              ].map((chip) => (
-                <Chip key={chip.label} onDark onClick={chip.run} className="h-9 min-h-9 shrink px-2.5 text-xs sm:h-10 sm:min-h-10 sm:px-3.5 sm:text-sm">{chip.label}</Chip>
-              ))}
-            </div>
-            {authStatus === 'unauthenticated' && (
-              <div className="relative mt-3">
-                <Link href="/signup" className="inline-flex h-12 w-full items-center justify-center rounded-full bg-primary px-6 text-base font-semibold text-on-primary shadow-sm transition hover:brightness-105 sm:w-auto">
-                  {COPY.heroJoinCta}
-                </Link>
-              </div>
-            )}
+            {/* B26 (audit v3 H1, Option A — owner approved 2026-12-04):
+                the hero's vibe chips row (Free · Live music · Date
+                night · Family) and the signed-out "Save your first
+                event — free" pill are removed. The chips duplicated
+                the Browse categories; the pill duplicated the header's
+                "Join free". The hero's one primary action is now the
+                Ask/search submit. This hero is Home-only JSX (HeroCard
+                itself just renders children), so no other surface —
+                Local included — is touched. */}
           </HeroCard>
           </div>
         ) : null}
