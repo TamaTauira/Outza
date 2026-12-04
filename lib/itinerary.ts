@@ -13,6 +13,8 @@ export interface ItineraryItem {
   kind: 'event' | 'custom'
   title: string
   date: string // YYYY-MM-DD
+  /** Last day of a multi-day / overnight run (YYYY-MM-DD), when the source gives one. Lets a genuine later-day 23:59 finish be told apart from the same-day end-of-day sentinel (F3). */
+  endDate?: string | null
   time: string | null
   endTime: string | null
   venueName: string | null
@@ -413,19 +415,63 @@ const OPEN_WINDOW_MIN = 180
 /** A drop-in window still works if this much of it is free around the other stop. */
 const MIN_VISIT_MIN = 60
 
+/** Minutes of a clock string, parsed the way minutesOf in lib/listing-window
+ *  parses it: a "HH:MM" prefix, hour at most 23, minute at most 59 — so
+ *  "24:00" is not a clock, and "23:59:00" reads as minute 1439. */
+const clockMin = (t: string | null | undefined): number | null => {
+  const m = t?.trim().match(/^(\d{1,2}):(\d{2})/)
+  if (!m) return null
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h > 23 || min > 59) return null
+  return h * 60 + min
+}
+
+/** Whole days from the stop's date to its end date, or 0 when there is no later end date. */
+const endSpanDays = (item: Pick<ItineraryItem, 'date' | 'endDate'>): number => {
+  const from = item.date?.slice(0, 10) ?? ''
+  const to = item.endDate?.slice(0, 10) ?? ''
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to <= from) return 0
+  const span = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)
+  return Number.isFinite(span) && span > 0 ? span : 0
+}
+
 /**
  * The end time a surface may print for a stop, or null when the source
- * published none (H6). A missing end is unpublished, and a 23:59 end is
+ * published none (H6). This helper and resolveSchedule /
+ * hasPublishedEndTime in lib/listing-window must agree on every shape:
+ * a missing or malformed end is unpublished; a same-day 23:59 end is
  * the end-of-day sentinel platforms stamp on listings that state no
- * finish — formatBoardRange in lib/listing-window already refuses to
- * print it as a finish, and the calendar export (lib/ics) already drops
- * it. Neither may drive a printed duration or a plan finish.
+ * finish (tested by minute — 1439 — so "23:59:00" is the sentinel too,
+ * and "24:00" is not a clock at all); and an end that is not after its
+ * start is a bogus end, unpublished — unless it is a genuine overnight
+ * finish in the window resolveSchedule accepts (an evening start
+ * running to 08:00 or earlier, or an end exactly one minute before the
+ * start). A later end date changes the reading exactly as it does
+ * there: a 23:59 finish on a later day is a real closing time and
+ * stays published (F3), while a backwards clock over a span of more
+ * than one day is bogus. Neither an unpublished end may drive a
+ * printed duration or a plan finish.
  */
-export function publishedEndTime(item: Pick<ItineraryItem, 'time' | 'endTime'>): string | null {
+export function publishedEndTime(item: Pick<ItineraryItem, 'time' | 'endTime'> & Partial<Pick<ItineraryItem, 'date' | 'endDate'>>): string | null {
   const end = item.endTime?.trim() ? item.endTime.trim() : null
-  if (!end || end === '23:59') return null
-  const mins = toMin(end)
-  if (mins === null || !Number.isFinite(mins)) return null
+  if (!end) return null
+  const endMin = clockMin(end)
+  if (endMin === null) return null
+  const start = clockMin(item.time)
+  const span = endSpanDays(item)
+  if (span > 0) {
+    // A later-day finish: published, except a clock that runs backwards
+    // over a multi-day span, which resolveSchedule calls bogus too.
+    if (start !== null && endMin <= start && span > 1) return null
+    return end
+  }
+  if (endMin === 1439) return null
+  if (start !== null && endMin <= start) {
+    const intoNextMorning = start >= 10 * 60 && endMin <= 8 * 60
+    const almostDay = endMin === start - 1
+    if (!intoNextMorning && !almostDay) return null
+  }
   return end
 }
 
@@ -441,15 +487,16 @@ const clashEndMin = (s: number, end: string | null) => {
 /** Latest PUBLISHED finish across stops as "HH:MM" (past-midnight ends wrap to clock time), or null when
  *  no stop has a published end. Stops whose end was never published (missing, or the 23:59 sentinel)
  *  are excluded — a finish is never synthesised for them (H6). A stop with only an end counts at that end. */
-export function itineraryFinish(items: Array<Pick<ItineraryItem, 'time' | 'endTime'>>): string | null {
+export function itineraryFinish(items: Array<Pick<ItineraryItem, 'time' | 'endTime'> & Partial<Pick<ItineraryItem, 'date' | 'endDate'>>>): string | null {
   let latest: number | null = null
   for (const item of items) {
     const published = publishedEndTime(item)
     if (published === null) continue
-    const start = toMin(item.time)
-    const e = toMin(published)
-    if (e === null || !Number.isFinite(e)) continue
-    const end = start !== null && e <= start ? e + 1440 : e
+    const start = clockMin(item.time)
+    const e = clockMin(published)
+    if (e === null) continue
+    const span = endSpanDays(item)
+    const end = span > 0 ? e + span * 1440 : start !== null && e <= start ? e + 1440 : e
     if (latest === null || end > latest) latest = end
   }
   if (latest === null) return null
@@ -533,11 +580,12 @@ export function useItinerary() {
 }
 
 /** Builds an itinerary entry from an event as returned by the APIs. */
-export function eventToItem(ev: { id: string; title: string; date: string; time?: string | null; endTime?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; href?: string | null; latitude?: number | null; longitude?: number | null; lat?: number | null; lng?: number | null; imageUrl?: string | null }): Omit<ItineraryItem, 'addedAt'> {
+export function eventToItem(ev: { id: string; title: string; date: string; endDate?: string | Date | null; time?: string | null; endTime?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; href?: string | null; latitude?: number | null; longitude?: number | null; lat?: number | null; lng?: number | null; imageUrl?: string | null }): Omit<ItineraryItem, 'addedAt'> {
   const lat = ev.lat ?? ev.latitude ?? null, lng = ev.lng ?? ev.longitude ?? null
   const place = [ev.venueName, ev.venueAddress, ev.suburb].filter(Boolean).join(', ') || null
+  const endDate = ev.endDate ? String(ev.endDate).slice(0, 10) : null
   return {
-    id: ev.id, kind: 'event', title: ev.title, date: String(ev.date).slice(0, 10), time: ev.time ?? null, endTime: ev.endTime ?? null,
+    id: ev.id, kind: 'event', title: ev.title, date: String(ev.date).slice(0, 10), ...(endDate ? { endDate } : {}), time: ev.time ?? null, endTime: ev.endTime ?? null,
     venueName: ev.venueName ?? null, suburb: ev.suburb ?? null, note: null, ...(ev.href ? { href: ev.href } : {}),
     place, city: ev.city ?? null, ...(lat != null && lng != null ? { lat, lng } : {}),
     ...(ev.imageUrl ? { imageUrl: ev.imageUrl } : {}),

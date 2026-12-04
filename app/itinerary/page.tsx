@@ -121,7 +121,7 @@ function TravelLeg({ from, to, locating }: { from: ItineraryItem; to: ItineraryI
   )
 }
 
-type Hit = { id: string; title: string; date: string; time?: string | null; endTime?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; latitude?: number | null; longitude?: number | null; imageUrl?: string | null }
+type Hit = { id: string; title: string; date: string; endDate?: string | null; time?: string | null; endTime?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; latitude?: number | null; longitude?: number | null; imageUrl?: string | null }
 
 export default function ItineraryPage() {
   const { saved } = useSaved()

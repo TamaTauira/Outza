@@ -23,6 +23,15 @@ test('cleaning drops malformed stops and caps the list', () => {
   assert.deepEqual(cleanItineraryItems({ items: [] }), [])
 })
 
+test('cleaning carries a stop end date through the sync round-trip (F3)', () => {
+  // publishedEndTime in lib/itinerary tells a genuine later-day 23:59
+  // finish from the same-day sentinel by the end date — the account
+  // sync must not strip it, or a synced stop would lose its finish.
+  const cleaned = cleanItineraryItems([stop('a', { endDate: '2026-12-07', endTime: '23:59' })])
+  assert.equal(cleaned[0].endDate, '2026-12-07')
+  assert.equal(cleanItineraryItems([stop('a')])[0].endDate, null)
+})
+
 test('merge is a union: a stop on either side survives', () => {
   const local = [stop('a'), stop('b')]
   const remote = [stop('b'), stop('c')]
@@ -69,7 +78,7 @@ test('same-list comparison catches an edit to any single field', () => {
   const base = stop('a', { okWith: ['x'], lat: -33.8, lng: 151.2, order: 1, href: '/events/a', place: '1 Main St', city: 'sydney', stopCategory: 'Food', adId: 'ad1' })
   const mutations: Partial<ItineraryItemLike>[] = [
     { kind: 'custom' }, { title: 'Other' }, { date: '2026-12-06' }, { time: '20:00' }, { endTime: '22:00' },
-    { venueName: 'Elsewhere' }, { suburb: 'Surry Hills' }, { note: 'note' }, { addedAt: 101 },
+    { venueName: 'Elsewhere' }, { suburb: 'Surry Hills' }, { note: 'note' }, { addedAt: 101 }, { endDate: '2026-12-07' },
     { href: '/events/b' }, { place: '2 Main St' }, { city: 'melbourne' }, { lat: -33.9 }, { lng: 151.3 },
     { geoFailed: true }, { okWith: ['y'] }, { okWith: [] }, { adId: 'ad2' }, { stopCategory: 'Drink' },
     { imageUrl: 'https://img.example/x.jpg' }, { order: 2 },

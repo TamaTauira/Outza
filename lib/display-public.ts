@@ -28,6 +28,12 @@ export function displayTitle(raw: string | null | undefined): string {
   // ("[Live] Jazz Night") and letter-free tags ("[18+] Late Show") are
   // real title text and survive untouched.
   title = title.replace(/^\[([^\[\]]+)\]\s+/u, (whole, inner: string) => {
+    // Acronym guard (F4): a single spaceless token of ≤4 characters is a
+    // brand or acronym tag — "[KEXP]", "[BBC]", "[R&B]", "[DJ]" — and
+    // title-casing it ("Kexp", "Bbc", "R&b", "Dj") mangles a real name.
+    // Leave it exactly as the source printed it. Longer tags and spaced
+    // phrases ("[UNHINGED]", "[HIP HOP]", "[SOLD OUT]") still normalise.
+    if (!/\s/.test(inner) && inner.length <= 4) return whole
     const letters = inner.replace(/[^\p{L}]/gu, '')
     if (letters.length < 2 || letters !== letters.toUpperCase()) return whole
     const word = inner.toLowerCase().replace(/(^|[\s(/\-\u2013\u2014])([\p{L}])/gu, (_m, lead, ch) => `${lead}${ch.toUpperCase()}`)

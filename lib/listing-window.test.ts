@@ -394,6 +394,10 @@ test('hasPublishedEndTime names the gap the event page must label (N12)', () => 
   // An overnight finish and a multi-day run's last-day 23:59 are published.
   assert.equal(hasPublishedEndTime({ ...base, time: '22:00', endTime: '01:00' }), true)
   assert.equal(hasPublishedEndTime({ ...base, time: '15:00', endTime: '23:59', endDate: '2026-11-02T00:00:00.000Z' }), true)
+  // An overnight next-day 23:59 is published too — and the itinerary
+  // agrees: lib/itinerary-finish.test.ts pins the same shapes published
+  // there now that itinerary items carry endDate (F3).
+  assert.equal(hasPublishedEndTime({ ...base, time: '22:00', endTime: '23:59', endDate: '2026-10-31T00:00:00.000Z' }), true)
   // No start, no end question.
   assert.equal(hasPublishedEndTime({ ...base, time: null, endTime: null }), false)
 })
