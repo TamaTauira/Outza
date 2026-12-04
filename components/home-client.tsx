@@ -736,18 +736,25 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
         {view === 'board' && cityResolved && userId && (
           <PersonalHome city={city} today={today} userId={userId} onShown={setPersonalIds} onRail={setPersonalRail} hideFallback={saved.length === 0} />
         )}
-        {/* The organic rails lead the board, then the digest block
-            (audit v2 C6 — Option 2, as approved): a cold visitor meets
-            real events in the first viewport, not paid placements and
-            a newsletter form. The hero is unchanged, and the rails
-            still honour the Spotlight exclusions — they are applied
-            from state at render, so the order of these blocks does
-            not change which cards are claimed where. P6 extends the
-            same reorder to members: for a signed-in member the
-            Spotlight sits below the board (its mount after the
-            BrowsePanel below), so no paid placement stands above any
-            organic content on their home; signed out it keeps this
-            position, above the digest block, exactly as C6 left it. */}
+        {/* Spotlight stands directly after the hero for a signed-out
+            visitor and directly after the personal layer for a member
+            (owner ruling, 2026-12-04): Spotlight is a paid promoter
+            placement — the Featured row, rung 2 of 3 — and its
+            visibility is the product being sold, so it never sits
+            below the board. This reverses the audit v2 C6 reorder
+            (organic rails first for guests) and P6's below-the-board
+            member placement. The component, its props and its
+            claiming are exactly as before — the two mounts keep
+            their audience gates, so each audience still renders
+            exactly one Spotlight — and the rails and the board
+            honour its exclusions from state at render, so the
+            earlier position does not change which cards are claimed
+            where. */}
+        {view === 'board' && cityResolved && !userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
+        {view === 'board' && cityResolved && userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
+        {/* The organic rails (Tonight, then This Weekend) follow the
+            Spotlight and lead into the board, then the digest block.
+            The hero is unchanged. */}
         {view === 'board' && cityResolved && (
           <HomeRails
             city={city}
@@ -757,7 +764,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             excludeIds={[...personalIds, ...spotlightIds]}
           />
         )}
-        {view === 'board' && cityResolved && !userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
         {view === 'board' && cityResolved && <DigestCapture city={city} className="mb-8" />}
         {view === 'saved' && <SavedBoard today={today} nowMinutes={now?.minutes ?? 0} onBrowse={() => goView('board')} />}
         {/* The restore row (audit v3 H14): a signed-out return visit
@@ -1018,10 +1024,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
           </>
           }
         </BrowsePanel>}
-        {/* P6: the signed-in member's Spotlight, below the board —
-            no paid placement above any organic content on their home.
-            Same component, same claiming, later position. */}
-        {view === 'board' && cityResolved && userId && <FeaturedTurnstile city={city} excludeIds={personalIds} onShown={setSpotlightIds} />}
         </div>
       </main>
 
