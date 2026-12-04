@@ -217,4 +217,10 @@ test('the duplicate-activation block is wired into checkout and activation', () 
   assert.ok(promotions.includes("data: { status: 'CANCELLED' }"), 'a duplicate-blocked promotion is cancelled')
   assert.ok(promotions.includes('duplicate: true'), 'activation reports the duplicate block on its result')
   assert.ok(promotions.includes('duplicates.push(r.tier)'), 'activateOrder collects the duplicate-blocked product keys for its callers')
+  const email = read('./promotion-email.ts')
+  // A raced add-on-only duplicate leaves the tier standing and the add-on
+  // row CANCELLED; the owner purchase email merges the order's lines, so
+  // it must exclude CANCELLED rows from both its items list and its total
+  // (red F1) — the email only ever describes promotions that stand.
+  assert.ok(email.includes("status: { not: 'CANCELLED' }"), 'the owner purchase email excludes cancelled promotions from its lines and total')
 })

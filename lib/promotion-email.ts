@@ -9,7 +9,7 @@ export async function notifyPromotionPurchased(promotionId: string, orderId?: st
     include: { event: { select: { id: true, title: true, city: true } }, promoter: { select: { name: true, email: true, orgName: true } } },
   })
   if (!p) return
-  const lines = orderId ? await prisma.promotion.findMany({ where: { orderId }, select: { tier: true, amountCents: true } }) : [{ tier: p.tier, amountCents: p.amountCents }]
+  const lines = orderId ? await prisma.promotion.findMany({ where: { orderId, status: { not: 'CANCELLED' } }, select: { tier: true, amountCents: true } }) : [{ tier: p.tier, amountCents: p.amountCents }]
   const total = lines.reduce((s, l) => s + l.amountCents, 0)
   const items = lines.map((l) => `${productName(l.tier)} (${formatAud(l.amountCents)})`).join(', ')
   const home = siteUrl()
