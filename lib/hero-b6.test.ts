@@ -7,6 +7,8 @@ import test from 'node:test'
 // no instruction manual, chips on a strict single row, one hero join CTA.
 // B13 (audit v3 H11) supersedes the B6/P10 mini-list pick: the desktop
 // second column is deleted and the H1/search column takes the full width.
+// B26 (audit v3 H1, Option A — owner approved 2026-12-04) supersedes the
+// B6 chips-row and hero-join-CTA pins: both are removed from the hero.
 
 const home = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
 const heroCard = readFileSync(new URL('../components/hero-card.tsx', import.meta.url), 'utf8')
@@ -23,17 +25,21 @@ test('the instruction paragraph under the hero search is gone', () => {
   assert.doesNotMatch(home, /plan my Saturday/)
 })
 
-test('the hero carries one join CTA for signed-out visitors, at the real join route', () => {
-  assert.match(home, /authStatus === 'unauthenticated'/)
-  assert.match(home, /COPY\.heroJoinCta/)
-  // The join route is /signup (the B2 header pill's target); /join is a 404.
-  assert.match(home, /href="\/signup"/)
+test('the hero carries no join pill (B26/H1 Option A removed it)', () => {
+  // B26 (audit v3 H1, Option A — owner approved 2026-12-04) supersedes
+  // the B6 pin: the signed-out "Save your first event — free" pill is
+  // deleted from the hero — it duplicated the header's "Join free",
+  // which stays in the site header (not this file). The hero must not
+  // carry its own join CTA again.
+  assert.doesNotMatch(home, /COPY\.heroJoinCta/)
+  assert.doesNotMatch(home, /href="\/signup"/)
   assert.doesNotMatch(home, /href="\/join"/)
 })
 
-test('hero chips sit on one strict row at phone widths (no orphan wrap)', () => {
-  assert.match(home, /vp-chip-row relative mt-3 flex flex-nowrap/)
-  assert.doesNotMatch(home, /vp-chip-row relative mt-3 flex flex-wrap/)
+test('the hero vibe chips row is gone (B26/H1 Option A)', () => {
+  // B26 supersedes the B6 single-row pin: the chips row itself is
+  // removed from the hero (it duplicated the Browse categories).
+  assert.doesNotMatch(home, /vp-chip-row/)
 })
 
 test('the hero is compact and single-column, headline on the N1 type token', () => {
