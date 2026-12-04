@@ -37,6 +37,7 @@ export function EventDetails({
   date,
   dateNote,
   time,
+  timeNote,
   timeZoneLabel,
   price,
   priceNote,
@@ -51,6 +52,8 @@ export function EventDetails({
   date: ReactNode
   dateNote?: ReactNode
   time?: string | null
+  /** Gap note beside a listed clock, e.g. "End time not listed" (N12). */
+  timeNote?: string | null
   /** City name, rendered as “Sydney time” beside a listed clock. */
   timeZoneLabel?: string | null
   price: string
@@ -80,6 +83,7 @@ export function EventDetails({
           <>
             <span>{time}</span>
             {zone ? <span className="text-muted-foreground"> · {zone} time</span> : null}
+            {timeNote ? <span className="text-muted-foreground"> · {timeNote}</span> : null}
           </>
         ) : (
           <span className="text-muted-foreground">{COPY.timeNotListed}</span>

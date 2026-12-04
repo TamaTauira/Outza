@@ -14,12 +14,15 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8'
 test('outbound labels say where the click goes — never that VibePeep sells tickets', () => {
   const ticket = eventOutbound({ title: 'Show', source: 'ticketmaster', ticketUrl: 'https://www.ticketmaster.com.au/event/abc' })
   assert.equal(ticket?.label, 'Tickets at organiser')
+  // N6 (Ruthless Audit v4) supersedes the field-based names pinned here
+  // before: without a ticket link the exit is "Organiser site" no matter
+  // which field supplied the URL — one label per surface slot.
   const organiser = eventOutbound({ title: 'House show', source: 'promoter', organiserUrl: 'https://house.example/gig' })
-  assert.equal(organiser?.label, 'More info at organiser')
+  assert.equal(organiser?.label, 'Organiser site')
   const source = eventOutbound({ title: 'Market', source: 'curated', sourceUrl: 'https://qvm.com.au/' })
-  assert.equal(source?.label, 'More info at source')
+  assert.equal(source?.label, 'Organiser site')
   const search = eventOutbound({ title: 'Jazz night', source: 'moshtix' })
-  assert.equal(search?.label, 'More info at source')
+  assert.equal(search?.label, 'Organiser site')
 })
 
 test('no surface source still says "Get tickets"', () => {

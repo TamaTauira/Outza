@@ -270,6 +270,22 @@ export function formatBoardRange(ev: SlotInput): BoardRange {
   return { hm: start.hm, ampm: start.ampm, endLine: `– ${clock}`, endNote: finish.endNote, label: `${startLabel} – ${finish.endLabel}` }
 }
 
+/**
+ * Whether the source published an end time a surface may print (N12).
+ * False for exactly the cases formatBoardRange renders as a start alone:
+ * no end, a bogus end, and the same-day 23:59 end-of-day sentinel.
+ * Overnight and multi-day finishes are published and stay true.
+ */
+export function hasPublishedEndTime(ev: SlotInput): boolean {
+  const key = dateKeyOf(ev.date) || '1970-01-01'
+  const sched = resolveSchedule(ev, key)
+  if (sched.start == null || sched.dropIn) return false
+  if (sched.end == null || sched.bogusEnd) return false
+  if ((sched.end % 1440) === 1439 && !sched.multiDay && !sched.overnight) return false
+  if ((sched.end % 1440) <= sched.start && !sched.endKey) return false
+  return true
+}
+
 /** The board clock as one line, in the listing's own timezone. Null when no start was listed. */
 export function boardClockLine(ev: SlotInput): string | null {
   const label = formatBoardRange(ev).label

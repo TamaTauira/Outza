@@ -16,7 +16,7 @@ import { ViewToggle } from '@/components/view-toggle'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { useItinerary, useItineraryLabel, useItineraryStorage, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, itineraryFinish, eventToItem, type ItineraryItem } from '@/lib/itinerary'
+import { useItinerary, useItineraryLabel, useItineraryStorage, ITINERARY_NAME_LIMIT, sortItinerary, clashMap, itineraryFinish, publishedEndTime, eventToItem, type ItineraryItem } from '@/lib/itinerary'
 import { PlanningExplainer } from '@/components/planning-explainer'
 import { ExampleCard, ExampleCardLatch } from '@/components/example-card'
 import { boardClockLine } from '@/lib/listing-window'
@@ -107,7 +107,7 @@ function TravelLeg({ from, to, locating }: { from: ItineraryItem; to: ItineraryI
   }
   const leg = planned.leg
   const a = { lat: from.lat!, lng: from.lng! }, b = { lat: to.lat!, lng: to.lng! }
-  const leave = toMin(from.endTime), arrive = toMin(to.time)
+  const leave = toMin(publishedEndTime(from)), arrive = toMin(to.time)
   const gap = leave !== null && arrive !== null ? arrive - leave : null
   const tight = gap !== null && gap >= 0 && gap < leg.recommendedMin
   return (
@@ -121,7 +121,7 @@ function TravelLeg({ from, to, locating }: { from: ItineraryItem; to: ItineraryI
   )
 }
 
-type Hit = { id: string; title: string; date: string; time?: string | null; endTime?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; latitude?: number | null; longitude?: number | null; imageUrl?: string | null }
+type Hit = { id: string; title: string; date: string; endDate?: string | null; time?: string | null; endTime?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; latitude?: number | null; longitude?: number | null; imageUrl?: string | null }
 
 export default function ItineraryPage() {
   const { saved } = useSaved()
@@ -204,6 +204,12 @@ export default function ItineraryPage() {
   const title = label || derivedTitle(arranged)
   const start = sortItinerary(items).find((item) => item.time)?.time ?? null
   const finish = itineraryFinish(items)
+  // H6: when the plan's last timed stop has no published end, the plan's
+  // finish is unknown — say so from that stop's start instead of printing
+  // a synthesised "Finishes …" time.
+  const timedStops = sortItinerary(items).filter((item) => item.time)
+  const lastTimed = timedStops[timedStops.length - 1] ?? null
+  const finishUnknown = lastTimed && !publishedEndTime(lastTimed) ? lastTimed : null
   const cities = [...new Set(arranged.map((item) => item.city).filter(Boolean))]
   const unpinned = arranged.filter((item) => !believable(item)).length
   const showList = wide || mobileView === 'list'
@@ -404,7 +410,7 @@ export default function ItineraryPage() {
                     {days.length === 1 ? dayLabel(days[0]) : `${days.length} days`}
                     {' · '}{arranged.length} {arranged.length === 1 ? 'stop' : 'stops'}
                     {clock(start) ? ` · Starts ${clock(start)}` : ''}
-                    {finish && formatTime(finish) ? ` · Finishes ${formatTime(finish)}` : ''}
+                    {finishUnknown ? ` · From ${formatTime(finishUnknown.time)} \u2014 last stop's end not listed` : finish && formatTime(finish) ? ` · Finishes ${formatTime(finish)}` : ''}
                     {cities.length === 1 ? ` · ${cities[0]}` : ''}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -437,7 +443,7 @@ export default function ItineraryPage() {
                       <h3 className="mb-3 font-display text-lg font-semibold">{dayLabel(d)}</h3>
                       <ol className="relative ml-4 space-y-4 border-l-2 border-primary/30">
                         {arranged.filter((i) => i.date === d).map((i, idx, dayItems) => {
-                          const duration = durationLabel(i.time, i.endTime)
+                          const duration = durationLabel(i.time, publishedEndTime(i))
                           return (
                             <li key={i.id} id={`stop-${i.id}`} className="ml-6">
                               {idx > 0 && <TravelLeg from={dayItems[idx - 1]} to={i} locating={locating} />}
@@ -453,7 +459,7 @@ export default function ItineraryPage() {
                                   <>
                                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                       <button type="button" onClick={() => setActiveId(i.id)} className="min-w-0 text-left">
-                                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><Clock className="h-3.5 w-3.5 shrink-0" />{boardClockLine(i) ?? (i.time ? displayClock(i.time, i.endTime) : 'Time not set')}{duration ? ` · ${duration}` : ''}</p>
+                                        <p className="flex items-center gap-1.5 text-sm text-muted-foreground"><Clock className="h-3.5 w-3.5 shrink-0" />{boardClockLine(i) ?? (i.time ? displayClock(i.time, i.endTime) : 'Time not set')}{duration ? ` · ${duration}` : ''}{!duration && i.kind === 'event' && i.time && !publishedEndTime(i) ? ' · end time not listed' : ''}</p>
                                         {i.kind === 'event' ? <Link href={i.href ?? eventPath(i)} className="font-semibold hover:text-primary">{i.title}</Link> : <p className="font-semibold">{i.title}</p>}
                                         {formatVenueLine(i) && <p className="flex items-start gap-1.5 text-sm text-muted-foreground"><MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" />{formatVenueLine(i)}</p>}
                                         {/\d/.test(i.place ?? '') && <p className="text-sm text-muted-foreground">{formatAddress({ venueName: i.venueName, venueAddress: i.place, suburb: i.suburb, city: i.city })}</p>}
