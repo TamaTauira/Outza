@@ -5,6 +5,10 @@ import {
   CROWD_FLOOR,
   CROWD_TARGET,
   buildFeaturedRail,
+  isAllDayCard,
+  isEveningDaypart,
+  isTimedTonightCard,
+  leadWithTimedTonight,
   orderPaidPlacements,
   type CrowdCard,
   type FeaturedRailInput,
@@ -469,4 +473,87 @@ test('a cancelled duplicate does not participate in the rail price', () => {
   assert.equal(items[0].price, '$40')
   assert.equal(items[0].priceMin, 40)
   assert.equal(items[0].priceMax, 40)
+})
+
+test('the evening daypart starts at 17:00, the codebase tonight boundary (H8a)', () => {
+  assert.equal(isEveningDaypart(16 * 60 + 59), false)
+  assert.equal(isEveningDaypart(17 * 60), true)
+  assert.equal(isEveningDaypart(23 * 60), true)
+  assert.equal(isEveningDaypart(10 * 60), false)
+})
+
+test('all-day and timed-tonight classification reads the listing fields (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null })
+  const dropIn = card({ id: 'drop-in', time: null, endTime: null })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00' })
+  const matinee = card({ id: 'matinee', time: '14:00', endTime: '16:00' })
+  const tomorrowGig = card({ id: 'tomorrow-gig', date: '2026-11-01T00:00:00.000Z', time: '19:30', endTime: '22:00' })
+  assert.equal(isAllDayCard(expo), true)
+  assert.equal(isAllDayCard(dropIn), true)
+  assert.equal(isAllDayCard(gig), false)
+  assert.equal(isTimedTonightCard(gig, day), true)
+  assert.equal(isTimedTonightCard(expo, day), false)
+  assert.equal(isTimedTonightCard(matinee, day), false)
+  assert.equal(isTimedTonightCard(tomorrowGig, day), false)
+})
+
+test('in the evening daypart the Spotlight rail leads with timed tonight, all-day last (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00' })
+  const tomorrow = card({ id: 'tomorrow', date: '2026-11-01T00:00:00.000Z', time: '19:30', endTime: '22:00' })
+  const ordered = leadWithTimedTonight([expo, tomorrow, gig], { day, nowMinutes: 18 * 60 })
+  assert.deepEqual(ids(ordered), ['gig', 'tomorrow', 'expo'])
+})
+
+test('outside the evening daypart the Spotlight order is unchanged (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00' })
+  const input = [expo, gig]
+  assert.deepEqual(ids(leadWithTimedTonight(input, { day, nowMinutes: 10 * 60 })), ['expo', 'gig'])
+  assert.deepEqual(ids(leadWithTimedTonight(input, { day, nowMinutes: 16 * 60 + 59 })), ['expo', 'gig'])
+})
+
+test('the built rail applies the evening lead rule end to end (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null, saves: 900 })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00', saves: 1 })
+  const evening = rail({ today: [expo, gig], nowMinutes: 18 * 60 })
+  assert.deepEqual(ids(evening), ['gig', 'expo'], 'the timed tonight gig leads the all-day exhibition in the evening')
+  const morning = rail({ today: [expo, gig], nowMinutes: 10 * 60 })
+  assert.deepEqual(ids(morning), ['expo', 'gig'], 'in the morning the crowd order stands — the exhibition keeps its lead')
+})
+
+test('an allDay listing with a stored evening start is all-day, never timed tonight (H8a, red fix round)', () => {
+  const flagged = card({ id: 'flagged', allDay: true, time: '19:00', endTime: '22:00' })
+  assert.equal(isAllDayCard(flagged), true)
+  assert.equal(isTimedTonightCard(flagged, day), false, 'the allDay flag wins over the stored clock, matching the "All day" label formatBoardRange renders for the same listing')
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00' })
+  const ordered = leadWithTimedTonight([flagged, gig], { day, nowMinutes: 18 * 60 })
+  assert.deepEqual(ids(ordered), ['gig', 'flagged'], 'the flagged listing lands in the all-day group of the evening partition, not the timed-tonight lead')
+})
+
+test('the evening partition reorders the organic fill only — paid placements keep their mixed positions (H8a, red fix round)', () => {
+  // Paid cards in the package order the featured route hands over:
+  // front-row first, then tier rank (GOLD above SILVER). Both
+  // exhibitions are all-day; the SILVER card is timed tonight — the
+  // shape the original whole-rail partition demoted paid cards with.
+  const frontrowExpo = paid({ id: 'frontrow-expo', tier: 'SILVER', frontRow: true, allDay: true, time: null, endTime: null })
+  const goldExpo = paid({ id: 'gold-expo', tier: 'GOLD', allDay: true, time: null, endTime: null })
+  const silverGig = paid({ id: 'silver-gig', tier: 'SILVER', time: '20:30', endTime: '23:00' })
+  const organics = [
+    card({ id: 'org-expo', allDay: true, time: null, endTime: null, saves: 900 }),
+    card({ id: 'org-expo2', allDay: true, time: null, endTime: null, saves: 800 }),
+    card({ id: 'org-expo3', allDay: true, time: null, endTime: null, saves: 700 }),
+    card({ id: 'org-gig', time: '19:30', endTime: '22:00', saves: 1 }),
+    card({ id: 'org-gig2', time: '20:00', endTime: '22:30', saves: 2 }),
+    card({ id: 'org-gig3', time: '21:00', endTime: '23:00', saves: 3 }),
+    card({ id: 'org-matinee', time: '14:00', endTime: '16:00', saves: 4 }),
+  ]
+  const sponsored = [frontrowExpo, goldExpo, silverGig]
+  const evening = rail({ today: organics, sponsored, nowMinutes: 17 * 60 })
+  assert.deepEqual(ids(evening), ['org-gig', 'org-gig2', 'frontrow-expo', 'org-gig3', 'org-expo', 'gold-expo', 'org-expo2', 'org-expo3', 'silver-gig'])
+  const sponsoredIdx = evening.map((row, i) => (row.sponsored ? `${row.id}@${i}` : null)).filter(Boolean)
+  assert.deepEqual(sponsoredIdx, ['frontrow-expo@2', 'gold-expo@5', 'silver-gig@8'], 'sponsored cards keep the positions and relative order the pre-H8 mix gave them: front-row holds the first sponsored slot and the GOLD all-day card stays ahead of the SILVER timed card')
+  assert.deepEqual(ids(evening.filter((row) => !row.sponsored)), ['org-gig', 'org-gig2', 'org-gig3', 'org-expo', 'org-expo2', 'org-expo3'], 'the organic fill is partitioned among the remaining slots: timed tonight leads it, all-day follows')
+  const morning = rail({ today: organics, sponsored, nowMinutes: 10 * 60 })
+  assert.deepEqual(ids(morning), ['org-expo', 'org-expo2', 'frontrow-expo', 'org-expo3', 'org-matinee', 'gold-expo', 'org-gig3', 'org-gig2', 'silver-gig', 'org-gig'], 'outside the evening daypart the built rail is byte-identical to the pre-H8 order')
 })

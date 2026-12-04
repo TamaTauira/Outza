@@ -139,6 +139,107 @@ export function leadWithStatedEnd(items: RailEvent[]): RailEvent[] {
   return out
 }
 
+export type HomeRailKey = 'tonight' | 'weekend' | 'coast'
+
+/**
+ * The home scroll order below the Spotlight (audit v4 H8b): Tonight in
+ * the city, then This weekend, then the region board's fold-in rail.
+ * The coast rail exists only where regionRailLabel names one — from
+ * the codebase's own city/coast model that is Sydney alone (its picker
+ * label is 'Sydney & the NSW Coast'; every other catalogue label is a
+ * plain city name, and areaGroupsFor gives every other board no
+ * fold-in groups). So the move is Sydney-scoped by construction: for
+ * every other city the order is exactly the two rails there have
+ * always been, and a Sydney user's tonight scan is no longer
+ * interrupted before the weekend rail. Spotlight's own position —
+ * directly after the hero/personal layer, before HomeRails entirely —
+ * is pinned separately by lib/hero-order.test.ts and is untouched.
+ */
+export function homeRailOrder(city: string): HomeRailKey[] {
+  return regionRailLabel(city) ? ['tonight', 'weekend', 'coast'] : ['tonight', 'weekend']
+}
+
+/** Lead slots of the Tonight rail: its first two cards (audit v4 H8c). */
+export const TONIGHT_LEAD_SLOTS = 2
+/** Below this many priced candidates a percentile is not meaningful, so the outlier rule makes no exclusions. */
+export const PRICE_OUTLIER_MIN_CANDIDATES = 20
+
+/**
+ * The comparable price of one rail candidate: the numeric columns win
+ * (lib/price's rule — priceMax is the top of the stated range), a free
+ * listing is 0, and a price string with no columns is read for its
+ * largest stated amount. Null when the listing states no price.
+ */
+export function railPriceAmount(ev: Pick<RailEvent, 'isFree' | 'price' | 'priceMin' | 'priceMax'>): number | null {
+  const columns = [ev.priceMax, ev.priceMin].filter((n): n is number => n != null && Number.isFinite(n))
+  if (columns.length) return Math.max(...columns)
+  if (ev.isFree) return 0
+  if (ev.price) {
+    const amounts = [...ev.price.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => Number(m[0].replace(/,/g, ''))).filter(Number.isFinite)
+    if (amounts.length) return Math.max(...amounts)
+  }
+  return null
+}
+
+/**
+ * The 99th percentile of the Tonight candidate pool's prices, by
+ * linear interpolation between the closest ranks (the standard
+ * percentile method). Returns null — no exclusions — when fewer than
+ * PRICE_OUTLIER_MIN_CANDIDATES priced candidates exist, so a thin
+ * night can never exclude arbitrarily. No dollar cap is hardcoded:
+ * the threshold is whatever this city and day's own pool says. When
+ * the pool's maximum repeats, the threshold is capped at the next
+ * distinct price below it, so a duplicated extreme top cannot slip
+ * past the interpolation (a flat pool is unaffected: no outliers).
+ */
+export function priceOutlierThreshold(prices: number[]): number | null {
+  const sorted = prices.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b)
+  if (sorted.length < PRICE_OUTLIER_MIN_CANDIDATES) return null
+  const rank = 0.99 * (sorted.length - 1)
+  const lo = Math.floor(rank)
+  const hi = Math.ceil(rank)
+  let threshold = sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo)
+  // A duplicated maximum defeats the interpolation on its own: with
+  // two equal extreme tops the interpolated rank lands on the shared
+  // maximum itself, so neither card sits above the threshold and both
+  // keep the lead slots. Cap the threshold at the next distinct price
+  // below a repeated maximum, so every copy of the extreme top reads
+  // as an outlier. A flat pool has no lower distinct price, so its
+  // threshold stays at the shared price and nothing is an outlier.
+  const max = sorted[sorted.length - 1]
+  if (sorted[sorted.length - 2] === max) {
+    let nextDistinct: number | null = null
+    for (let i = sorted.length - 2; i >= 0; i--) {
+      if (sorted[i] < max) { nextDistinct = sorted[i]; break }
+    }
+    if (nextDistinct != null) threshold = Math.min(threshold, nextDistinct)
+  }
+  return threshold
+}
+
+/** A candidate is an extreme-price outlier when its price sits above the pool's 99th percentile. */
+export function isPriceOutlier(ev: Pick<RailEvent, 'isFree' | 'price' | 'priceMin' | 'priceMax'>, threshold: number | null): boolean {
+  if (threshold == null) return false
+  const amount = railPriceAmount(ev)
+  return amount != null && amount > threshold
+}
+
+/**
+ * Audit v4 H8(c): extreme-price outliers never occupy the Tonight
+ * rail's lead slots. The lead slots are refilled with the first
+ * non-outlier cards in rail order; every demoted card keeps its place
+ * in the rail immediately after them, in its original relative order —
+ * nothing is removed from the rail, and the board below (a separate
+ * surface this function never touches) keeps the listing regardless.
+ */
+export function excludeOutliersFromLead(items: RailEvent[], threshold: number | null, leadSlots = TONIGHT_LEAD_SLOTS): RailEvent[] {
+  if (threshold == null || items.length <= leadSlots) return items
+  if (!items.slice(0, leadSlots).some((ev) => isPriceOutlier(ev, threshold))) return items
+  const lead = items.filter((ev) => !isPriceOutlier(ev, threshold)).slice(0, leadSlots)
+  const leadIds = new Set(lead.map((ev) => ev.id))
+  return [...lead, ...items.filter((ev) => !leadIds.has(ev.id))]
+}
+
 export function HomeRails({
   city,
   today,
@@ -251,23 +352,36 @@ export function HomeRails({
   // each class — no new compound sort.
   const weekendOrganic = rows.filter((e) => inWeekend(e, weekend.from, weekend.to)).sort((a, b) => serviceRank(a.title) - serviceRank(b.title))
   const weekendSponsored = featured.filter((e) => e.sponsored && inWeekend(e, weekend.from, weekend.to))
-  const tonight = leadWithStatedEnd(railWithExclusions(metroTonightSponsored, metroTonightOrganic, excluded))
+  // H8(c): the outlier threshold comes from the metro Tonight rail's
+  // own candidate pool for this city and day (sponsored + organic,
+  // before the five-card mix), and outliers are demoted out of the
+  // rail's lead slots only — they stay in the rail and in the board.
+  const candidatePrices = [...metroTonightSponsored, ...metroTonightOrganic]
+    .map((e) => railPriceAmount(e))
+    .filter((n): n is number => n != null)
+  const outlierThreshold = priceOutlierThreshold(candidatePrices)
+  const tonight = excludeOutliersFromLead(
+    leadWithStatedEnd(railWithExclusions(metroTonightSponsored, metroTonightOrganic, excluded)),
+    outlierThreshold,
+  )
   const coastLabel = regionRailLabel(city)
-  const coastTonight = leadWithStatedEnd(railWithExclusions(coastTonightSponsored, coastTonightOrganic, excluded))
-  // Rails claim in page order (R-57): the weekend rail never repeats a
-  // card the tonight rail has already shown — an event on tonight (when
-  // today is a weekend day) used to appear in both rails at once. The
-  // same min-four fallback applies, so a thin weekend still gets a rail.
+  // Rails claim in page order (R-57) — and the page order is now
+  // tonight, weekend, coast (H8b): the weekend rail never repeats a
+  // card the tonight rail has already shown, and the coast rail,
+  // claiming last, never repeats a card either rail above it showed.
+  // The same min-four fallback applies at each step, so a thin rail
+  // still gets its cards.
   const weekendExcluded = new Set([...excluded, ...tonight.map((e) => e.id)])
-  // H13: the coast rail claims in page order too — its cards never repeat below either.
-  for (const e of coastTonight) weekendExcluded.add(e.id)
   const weekendRows = railWithExclusions(weekendSponsored, weekendOrganic, weekendExcluded)
+  const coastExcluded = new Set([...weekendExcluded, ...weekendRows.map((e) => e.id)])
+  const coastTonight = leadWithStatedEnd(railWithExclusions(coastTonightSponsored, coastTonightOrganic, coastExcluded))
   const place = city || 'Australia'
-  const rails = [
-    { key: 'tonight' as const, seeAll: 'tonight' as const, label: `Tonight in ${place}`, items: tonight, empty: 'Nothing still on from 5pm.' },
-    ...(coastLabel ? [{ key: 'coast' as const, seeAll: 'tonight' as const, label: coastLabel, items: coastTonight, empty: 'Nothing still on from 5pm.' }] : []),
-    { key: 'weekend' as const, seeAll: 'weekend' as const, label: 'This weekend', items: weekendRows, empty: 'Nothing on the books for Saturday and Sunday yet.' },
-  ]
+  const railDefs: Record<HomeRailKey, { key: HomeRailKey; seeAll: 'tonight' | 'weekend'; label: string; items: RailEvent[]; empty: string }> = {
+    tonight: { key: 'tonight', seeAll: 'tonight', label: `Tonight in ${place}`, items: tonight, empty: 'Nothing still on from 5pm.' },
+    weekend: { key: 'weekend', seeAll: 'weekend', label: 'This weekend', items: weekendRows, empty: 'Nothing on the books for Saturday and Sunday yet.' },
+    coast: { key: 'coast', seeAll: 'tonight', label: coastLabel ?? '', items: coastTonight, empty: 'Nothing still on from 5pm.' },
+  }
+  const rails = homeRailOrder(city).map((key) => railDefs[key])
   const shown = rails.flatMap((r) => r.items.map((ev) => ev.id))
 
   return (

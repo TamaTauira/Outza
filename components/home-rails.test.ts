@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { hasStatedEnd, isFoldInEvent, leadWithStatedEnd, mixRail, railWithExclusions, regionRailLabel } from './home-rails'
+import { excludeOutliersFromLead, hasStatedEnd, homeRailOrder, isFoldInEvent, leadWithStatedEnd, mixRail, priceOutlierThreshold, railPriceAmount, railWithExclusions, regionRailLabel } from './home-rails'
 
 const row = (id: string, sponsored = false) => ({
   id, title: id, date: '2026-11-12', time: '19:00', venueName: 'Hall', category: 'Music', isFree: false, price: null, sponsored,
@@ -63,4 +63,68 @@ test('an event with no end time never leads a Tonight rail (H13)', () => {
   // A stated-end lead stands, and an all-open-ended rail keeps its order.
   assert.deepEqual(leadWithStatedEnd([timed('timed-a', '21:00'), timed('open-ended', null)]).map((ev) => ev.id), ['timed-a', 'open-ended'])
   assert.deepEqual(leadWithStatedEnd([timed('a', null), timed('b', null)]).map((ev) => ev.id), ['a', 'b'])
+})
+
+test('the coast rail sits below This weekend for a Sydney board, and only there (H8b)', () => {
+  assert.deepEqual(homeRailOrder('Sydney'), ['tonight', 'weekend', 'coast'])
+  assert.deepEqual(homeRailOrder('Melbourne'), ['tonight', 'weekend'])
+  assert.deepEqual(homeRailOrder('Brisbane'), ['tonight', 'weekend'])
+  assert.deepEqual(homeRailOrder(''), ['tonight', 'weekend'])
+})
+
+test('the outlier threshold is the candidate pool 99th percentile, with a minimum pool (H8c)', () => {
+  // 19 priced candidates: too small to judge, no threshold, no exclusions.
+  assert.equal(priceOutlierThreshold(Array.from({ length: 19 }, (_, i) => 10 + i)), null)
+  assert.equal(priceOutlierThreshold([]), null)
+  // A flat pool has no outlier: the threshold is the shared price itself.
+  assert.equal(priceOutlierThreshold(Array.from({ length: 40 }, () => 50)), 50)
+  // The audit's shape: 39 ordinary prices up to $100 and one $880 top.
+  const pool = [...Array.from({ length: 39 }, (_, i) => 10 + Math.round((i * 90) / 38)), 880]
+  const threshold = priceOutlierThreshold(pool)
+  assert.ok(threshold != null && threshold > 100 && threshold < 880, `threshold ${threshold} sits between the ordinary pool and the outlier`)
+})
+
+test('a price reads from the numeric columns first, then the string, free is zero (H8c)', () => {
+  const base = { isFree: false, price: null as string | null, priceMin: null as number | null, priceMax: null as number | null }
+  assert.equal(railPriceAmount({ ...base, priceMin: 75, priceMax: 240 }), 240)
+  assert.equal(railPriceAmount({ ...base, price: '$75 – $240' }), 240)
+  assert.equal(railPriceAmount({ ...base, isFree: true }), 0)
+  assert.equal(railPriceAmount(base), null)
+})
+
+test('an extreme-price outlier leaves the Tonight lead slots but stays in the rail (H8c)', () => {
+  const priced = (id: string, amount: number) => ({ ...row(id), priceMin: amount, priceMax: amount })
+  const items = [priced('yacht', 880), priced('a', 20), priced('b', 30), priced('c', 40), priced('d', 50)]
+  const out = excludeOutliersFromLead(items, 500)
+  assert.deepEqual(out.map((ev) => ev.id), ['a', 'b', 'yacht', 'c', 'd'])
+  assert.ok(out.some((ev) => ev.id === 'yacht'), 'the outlier remains in the rail, demoted from the lead slots only')
+  // With no threshold (small pool) or no outlier in the lead, the order stands.
+  assert.deepEqual(excludeOutliersFromLead(items, null).map((ev) => ev.id), ['yacht', 'a', 'b', 'c', 'd'])
+  const noLeadOutlier = [priced('a', 20), priced('b', 30), priced('yacht', 880), priced('c', 40)]
+  assert.deepEqual(excludeOutliersFromLead(noLeadOutlier, 500).map((ev) => ev.id), ['a', 'b', 'yacht', 'c'])
+})
+
+test('the outlier threshold exists at exactly 20 priced candidates (H8c, red fix round)', () => {
+  // 19 degrades to null (pinned above); 20 is the smallest pool that
+  // produces a threshold — the interpolated p99 of $10..$29.
+  const threshold = priceOutlierThreshold(Array.from({ length: 20 }, (_, i) => 10 + i))
+  assert.ok(threshold != null && threshold > 28 && threshold < 29, `threshold ${threshold} is the interpolated p99 of a 20-price pool`)
+})
+
+test('a duplicated extreme top cannot keep the Tonight lead slots, and a flat pool excludes nothing (H8c, red fix round)', () => {
+  const priced = (id: string, amount: number) => ({ ...row(id), priceMin: amount, priceMax: amount })
+  // 38 ordinary prices up to $100 and TWO $880 tops: plain p99
+  // interpolation lands on 880 itself, so neither copy reads as an
+  // outlier. The threshold is capped at the next distinct price.
+  const dupPool = [...Array.from({ length: 38 }, (_, i) => 10 + Math.round((i * 90) / 37)), 880, 880]
+  const threshold = priceOutlierThreshold(dupPool)
+  assert.equal(threshold, 100, 'the threshold is capped at the next distinct price below the repeated $880 maximum')
+  const items = [priced('yacht1', 880), priced('yacht2', 880), priced('a', 20), priced('b', 30), priced('c', 40)]
+  const out = excludeOutliersFromLead(items, threshold)
+  assert.deepEqual(out.map((ev) => ev.id), ['a', 'b', 'yacht1', 'yacht2', 'c'], 'both $880 cards leave the lead slots and stay in the rail, in their original relative order')
+  // A flat pool has no lower distinct price: the threshold stays at
+  // the shared price, nothing is above it, and the order stands.
+  const flatThreshold = priceOutlierThreshold(Array.from({ length: 40 }, () => 50))
+  const flat = [priced('a', 50), priced('b', 50), priced('c', 50), priced('d', 50)]
+  assert.deepEqual(excludeOutliersFromLead(flat, flatThreshold).map((ev) => ev.id), ['a', 'b', 'c', 'd'])
 })
