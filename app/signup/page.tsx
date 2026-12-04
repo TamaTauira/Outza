@@ -98,7 +98,7 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
           ? <GoogleButton redirectTo={destination} intent="PROMOTER" label="Sign up with Google" />
           : <p className="text-xs text-muted-foreground">Tick the Promoter Terms above before signing up with Google.</p>
       ) : <GoogleButton redirectTo={destination} label="Sign up with Google" digestOptIn={digestOptIn} />}
-      <SignupCollectionNotice />
+      <SignupCollectionNotice showDigestSentence={role === 'CONSUMER'} />
       <div className="space-y-1.5">
         <Label htmlFor="name">Your name</Label>
         <Input id="name" name="name" required value={name} onChange={(e) => setName(e.target.value)} className="h-11" />
@@ -140,7 +140,7 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
       )}
       {notice && <p className="text-sm text-foreground" role="status">{notice}</p>}
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      <SignupCollectionNotice />
+      <SignupCollectionNotice showDigestSentence={role === 'CONSUMER'} />
       <Button type="submit" className="w-full h-11" disabled={loading}>
         {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Create Account
       </Button>

@@ -52,7 +52,7 @@ test('N3: the join variant is the compact cut on the same subscribe path', () =>
 test('the APP 5 collection notice travels with the capture in both variants', () => {
   const block = read('../components/digest-capture.tsx')
   assert.ok(block.includes('DIGEST_COLLECTION_NOTICE'), 'the capture defines the collection notice')
-  assert.ok(block.includes('nothing is stored and you are not subscribed until you tap it'), 'the notice states the double opt-in fact')
+  assert.ok(block.includes('Submitting just sends you a confirmation email — you’re not subscribed until you tap the link in it'), 'the notice states the double opt-in fact')
   assert.ok(block.includes('Unsubscribe anytime'), 'the notice states unsubscribe')
   assert.equal(
     block.split('<DigestCollectionNotice />').length - 1,

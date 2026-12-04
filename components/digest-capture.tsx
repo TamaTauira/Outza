@@ -22,11 +22,11 @@ export const DIGEST_CAPTURE_JOIN_BUTTON = 'Join free'
 
 // APP 5 collection notice (footer slim-down, 2026-12-04): travels with the
 // form in both variants. Grounded in the digest subscribe route + lib/digest-capture:
-// the endpoint stores nothing — it emails a signed confirmation link via the
-// site's email service (lib/email), and nobody is subscribed until that link
-// is tapped. Digest emails carry an unsubscribe (lib/newsletter).
+// submitting emails a signed confirmation link via the site's email
+// service (lib/email), and nobody is subscribed until that link is
+// tapped. Digest emails carry an unsubscribe (lib/newsletter).
 export const DIGEST_COLLECTION_NOTICE =
-  'VibePeep collects your email address to send you the weekly digest. We email you a confirmation link first — nothing is stored and you are not subscribed until you tap it — and our email service sends that message. Unsubscribe anytime; every digest carries an unsubscribe link. You can ask us to access or correct your details, or make a complaint, as set out in our'
+  'VibePeep collects your email address to send you the weekly digest. Submitting just sends you a confirmation email — you’re not subscribed until you tap the link in it — and our email service sends that message. Unsubscribe anytime; every digest carries an unsubscribe link. You can ask us to access or correct your details, or make a complaint, as set out in our'
 
 export function DigestCollectionNotice() {
   return (
