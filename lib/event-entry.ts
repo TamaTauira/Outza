@@ -66,18 +66,26 @@ const WALK_IN_CLAIM =
 const SCOPE_WORD =
   /\bgroups?\b|\bnon[-\s]?members?\b|\bmembers?\b|\bticket[-\s]?holders?\b|\bpart(?:y|ies)\b|\bfunctions?\b|\bcorporate\b|\bprivate\b|\bguests?\b/i
 
-/** Conditional markers (fix round 3): a conditional anywhere in the
- * claim's sentence ("…if you are a group of 10 or more", "…when
- * booking for 10+ people", "…whenever 10 or more attend together",
- * "…provided you are coming as a family", "…once the group reaches
- * 10", "…, but only for those booking as a couple") makes the claim
- * hold only under that condition — scoped, not general. This is a
- * closed list of conditional CONSTRUCTIONS, not of scope nouns. */
-const CONDITIONAL_SCOPE = /\bif\b|\bwhen(?:ever)?\b|\bprovided\b|\bonce\b|\bbut\s+only\b/i
+/** Conditional markers (fix round 3; completed in fix round 4): a
+ * conditional anywhere in the claim's sentence ("…if you are a
+ * group of 10 or more", "…when booking for 10+ people", "…whenever
+ * 10 or more attend together", "…provided you are coming as a
+ * family", "…once the group reaches 10", "…, but only for those
+ * booking as a couple", "…unless you hold a season pass", "…unless
+ * it is a sell-out night", the inverted "…should you wish to
+ * guarantee a seat", "…in case the venue reaches capacity") makes
+ * the claim hold only under that condition — scoped, not general.
+ * This is a closed list of conditional CONSTRUCTIONS, not of scope
+ * nouns. */
+const CONDITIONAL_SCOPE =
+  /\bif\b|\bwhen(?:ever)?\b|\bprovided\b|\bonce\b|\bbut\s+only\b|\bunless\b|\bshould\b|\bin\s+case\b/i
 
-/** Fix round 3 — the inverted "for …" rule. A claim continued by
- * "for <noun phrase>" is a SCOPE (→ disqualified) UNLESS the phrase
- * is event-scoped or universal. The allowlist is small and closed:
+/** Fix round 3 — the inverted "for …" rule (completed in fix
+ * round 4). A claim whose sentence remainder contains a
+ * "for <noun phrase>" — the FIRST such occurrence, wherever it
+ * sits in the remainder — is a SCOPE (→ disqualified) UNLESS the
+ * phrase, taken as a WHOLE, is event-scoped or universal. The
+ * allowlist is small and closed:
  * performance forms scoping to the event itself (determiner or
  * possessive + "performance": "for this performance", "for
  * Saturday's performance", "for tonight's performance"), "for
@@ -90,41 +98,52 @@ const CONDITIONAL_SCOPE = /\bif\b|\bwhen(?:ever)?\b|\bprovided\b|\bonce\b|\bbut\
 function isAllowlistedForPhrase(phrase: string): boolean {
   const p = phrase.toLowerCase().replace(/\s+/g, ' ').trim()
   if (p === 'entry' || p === 'admission' || p === 'general admission' || p === 'everyone') return true
-  if (/^all\s+(?:attendees|visitors|patrons)\b/.test(p)) return true
+  // Fix round 4: EVERY allowlist form is anchored to the WHOLE
+  // phrase ($, not a prefix) — "all attendees under 18", "all
+  // patrons with a disability" and "the performance …" with any
+  // trailing restriction are scopes, not universals. ("everyone"
+  // was already exact-matched; now every entry behaves that way.)
+  if (/^all\s+(?:attendees|visitors|patrons)$/.test(p)) return true
   // Determiner ("this/that/the/a/an performance") or possessive
-  // ("Saturday's / tonight's performance") + "performance".
-  if (/^(?:this|that|the|a|an)\s+performance\b/.test(p)) return true
-  if (/^[\w'’-]+['’]s\s+performance\b/.test(p)) return true
+  // ("Saturday's / tonight's performance") + "performance" — the
+  // whole phrase, nothing after "performance".
+  if (/^(?:this|that|the|a|an)\s+performance$/.test(p)) return true
+  if (/^[\w'’-]+['’]s\s+performance$/.test(p)) return true
   return false
 }
 
-/** The noun phrase of the "for …" continuation IMMEDIATELY following
- * a claim (after separators and an optional "in advance"), or null
- * when the claim is not immediately continued by "for …". The phrase
- * runs to the first clause delimiter, so in "No bookings required
- * for general admission; bookings essential for the VIP dinner" the
- * phrase belonging to the no-booking claim is "general admission" —
- * the dinner's own "for …" belongs to the dinner's claim. */
-function immediateForPhrase(sentenceRemainderText: string): string | null {
-  let t = sentenceRemainderText.replace(/^[\s,;:—–\-()]+/, '')
-  t = t.replace(/^in\s+advance\b[\s,;:—–\-]*/i, '')
-  if (!/^for\b/i.test(t)) return null
-  const rest = t.replace(/^for\b/i, '').trimStart()
+/** The noun phrase of the FIRST "for …" occurrence anywhere in a
+ * claim's sentence remainder (fix round 4 — the round-3 version
+ * required "for" to immediately follow the claim, so one ordinary
+ * intervening word — "online", "especially", "particularly",
+ * "through the venue", "here", "on the day" — defeated the rule
+ * entirely), or null when the remainder contains no "for …". The
+ * phrase runs to the first clause delimiter, so in "No bookings
+ * required for general admission; bookings essential for the VIP
+ * dinner" the FIRST "for …" belonging to the no-booking claim is
+ * "general admission" (allowlisted) — the dinner's "for …" is not
+ * the first occurrence and belongs to the dinner's own claim, which
+ * is disqualified when that claim is itself evaluated. */
+function firstForPhrase(sentenceRemainderText: string): string | null {
+  const forMatch = sentenceRemainderText.match(/\bfor\b/i)
+  if (!forMatch || typeof forMatch.index !== 'number') return null
+  const rest = sentenceRemainderText.slice(forMatch.index + forMatch[0].length).trimStart()
   const phrase = rest.split(/[.;,;:!?()—–]/)[0].trim()
   return phrase === '' ? null : phrase
 }
 
-/** True when a claim is immediately continued by a non-allowlisted
- * "for …" scope. `allowSmallParties` is the ONE documented carve-out
- * (delta red round-2 §4 ruling): on the walk-in side only, "Walk-ins
- * welcome for small parties" is an affirmative welcome stating no
- * exclusion, so that party-size form keeps rendering. It does NOT
- * generalise — "for locals" still disqualifies, and "for small
- * parties only" is disqualified by the generic "only" rule, which
- * is checked before this one. There is no such carve-out on the
- * booking side. */
+/** True when a claim's sentence remainder contains a "for …" scope
+ * (its FIRST "for …" occurrence, wherever it sits in the remainder)
+ * whose phrase is not allowlisted. `allowSmallParties` is the ONE
+ * documented carve-out (delta red round-2 §4 ruling): on the
+ * walk-in side only, "Walk-ins welcome for small parties" is an
+ * affirmative welcome stating no exclusion, so that party-size
+ * form keeps rendering. It does NOT generalise — "for locals" still
+ * disqualifies, and "for small parties only" is disqualified by the
+ * generic "only" rule, which is checked before this one. There is
+ * no such carve-out on the booking side. */
 function forScopeDisqualified(sentenceRemainderText: string, allowSmallParties: boolean): boolean {
-  const phrase = immediateForPhrase(sentenceRemainderText)
+  const phrase = firstForPhrase(sentenceRemainderText)
   if (phrase === null) return false
   if (allowSmallParties && /^small\s+part(?:y|ies)$/i.test(phrase)) return false
   return !isAllowlistedForPhrase(phrase)

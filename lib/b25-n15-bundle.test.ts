@@ -151,6 +151,34 @@ test('N15d: the entry line renders only from source data that states the claim',
   assert.equal(eventEntryLine({ description: "Bookings essential for tonight's performance." }), 'Bookings essential', 'the tonight performance form scopes to the event itself and renders')
   assert.equal(eventEntryLine({ description: 'Walk-ins welcome for everyone.' }), 'Walk-ins welcome', 'a universal walk-in continuation renders')
   assert.equal(eventEntryLine({ description: 'No bookings required for general admission.' }), 'Walk-ins welcome', 'the allowlisted general-admission no-booking form renders the walk-in line')
+  // Fix round 4 (delta red round 3, §3(i)): the allowlist must match
+  // the WHOLE extracted phrase — a universal phrase carrying a
+  // trailing restriction is a scope, not a universal.
+  assert.equal(eventEntryLine({ description: 'Bookings essential for all attendees under 18.' }), null, 'an all-attendees phrase with an under-18 trailing restriction renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for all patrons with a disability.' }), null, 'an all-patrons phrase with a disability trailing restriction renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for all visitors aged 65 and over.' }), null, 'an all-visitors phrase with an aged-65-and-over trailing restriction renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for all patrons under 18.' }), null, 'a walk-in all-patrons phrase with an under-18 trailing restriction renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for all visitors with mobility needs.' }), null, 'a walk-in all-visitors phrase with a mobility-needs trailing restriction renders nothing')
+  assert.equal(eventEntryLine({ description: 'No bookings required for all attendees with a concession card.' }), null, 'a no-booking all-attendees phrase with a concession-card trailing restriction does NOT become the general walk-in claim')
+  assert.equal(eventEntryLine({ description: "Bookings essential for Saturday's performance for students." }), null, 'a performance phrase with trailing restriction text renders nothing — the performance forms are whole-phrase too')
+  assert.equal(eventEntryLine({ description: 'Bookings essential for the performance.' }), 'Bookings essential', 'the whole-phrase determiner performance form still renders')
+  // Fix round 4 (delta red round 3, §3(ii)): the inverted "for …"
+  // rule evaluates the FIRST "for <phrase>" anywhere in the claim
+  // sentence's remainder — one intervening word no longer defeats it.
+  assert.equal(eventEntryLine({ description: 'Bookings essential online for students.' }), null, 'an online-intervening students scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential especially for students.' }), null, 'an especially-intervening students scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential, especially for students.' }), null, 'the comma especially-intervening students scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential particularly for families.' }), null, 'a particularly-intervening families scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential through the venue for locals.' }), null, 'a through-the-venue-intervening locals scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome here for locals.' }), null, 'a here-intervening locals walk-in scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome on the day for locals.' }), null, 'an on-the-day-intervening locals walk-in scope renders nothing')
+  assert.equal(eventEntryLine({ description: 'No bookings required online for students.' }), null, 'an online-intervening students no-booking scope does NOT become the general walk-in claim')
+  // Fix round 4 (delta red round 3, §3(iii)): the conditional set is
+  // completed — unless / inverted should / in case — on both sides.
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome unless it is a sell-out night.' }), null, 'an unless-conditional walk-in claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential unless you hold a season pass.' }), null, 'an unless-conditional booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential should you wish to guarantee a seat.' }), null, 'an inverted should-conditional booking claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Bookings essential in case the venue reaches capacity.' }), null, 'an in-case-conditional booking claim renders nothing')
   // The page wires it into the details card's structured facts only.
   assert.ok(detail.includes('eventEntryLine({ isFree: event?.isFree, description: event?.description })'))
   assert.match(detail, /entryLine \? <EventDetailRow icon=\{entryIcon\}>\{entryLine\}<\/EventDetailRow> : null/)
