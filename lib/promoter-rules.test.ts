@@ -223,4 +223,13 @@ test('the duplicate-activation block is wired into checkout and activation', () 
   // it must exclude CANCELLED rows from both its items list and its total
   // (red F1) — the email only ever describes promotions that stand.
   assert.ok(email.includes("status: { not: 'CANCELLED' }"), 'the owner purchase email excludes cancelled promotions from its lines and total')
+  // The same raced order also reaches the promoter's billing history and
+  // tax invoice (red F5): both merges must exclude a CANCELLED line from
+  // the description/items and the amount/total when the order has standing
+  // lines, while a fully-cancelled order keeps its Cancelled presentation.
+  const client = read('../app/promoter/promoter-client.tsx')
+  assert.ok(client.includes("p.status !== 'PENDING' && p.status !== 'CANCELLED'"), 'billing history counts an order as standing only from its non-cancelled lines')
+  assert.ok(client.includes("p.status === 'CANCELLED' && standing.has(key)"), 'billing history excludes cancelled lines from an order with standing lines')
+  const invoice = read('../app/promoter/invoice/[id]/page.tsx')
+  assert.ok(invoice.includes("promos.some((p) => p.status !== 'CANCELLED') ? promos.filter((p) => p.status !== 'CANCELLED') : promos"), 'the tax invoice excludes cancelled lines when the order has standing lines, keeping a fully-cancelled order intact')
 })
