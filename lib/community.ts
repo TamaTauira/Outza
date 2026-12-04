@@ -231,14 +231,20 @@ export async function loadManagedListing(token: string) {
   return ev
 }
 
+type ManageableListing = NonNullable<Awaited<ReturnType<typeof loadManagedListing>>>
+
 export async function updateManagedListing(token: string, body: Record<string, unknown>) {
   const current = await loadManagedListing(token)
   if (!current) return { ok: false as const, status: 404, error: 'That manage link doesn’t match a listing.' }
+  return applyManageAction(current, body)
+}
+
+async function applyManageAction(current: ManageableListing, body: Record<string, unknown>, actorId?: string | null) {
   const action = typeof body.action === 'string' ? body.action : ''
   if (action === 'postpone' || action === 'cancel' || action === 'schedule') {
     const status = action === 'postpone' ? 'POSTPONED' : action === 'cancel' ? 'CANCELLED' : 'SCHEDULED'
     await prisma.event.update({ where: { id: current.id }, data: { status, statusSource: 'community', organiserEditedAt: new Date() } })
-    await audit(current.id, action.toUpperCase(), status)
+    await audit(current.id, action.toUpperCase(), status, actorId)
     const { notifyEventStatusChange } = await import('@/lib/listing-change-mail')
     await notifyEventStatusChange(current.id, current.status, status, { date: current.date, time: current.time }).catch((err) => console.error('[email] listing change', err instanceof Error ? err.message : err))
     return { ok: true as const, status: 200 }
@@ -250,7 +256,7 @@ export async function updateManagedListing(token: string, body: Record<string, u
       where: { id: current.id },
       data: { date: new Date(`${date}T00:00:00.000Z`), status: 'RESCHEDULED', statusSource: 'community', organiserEditedAt: new Date() },
     })
-    await audit(current.id, 'RESCHEDULE', date)
+    await audit(current.id, 'RESCHEDULE', date, actorId)
     const { notifyEventStatusChange } = await import('@/lib/listing-change-mail')
     await notifyEventStatusChange(current.id, current.status, 'RESCHEDULED', { date: current.date, time: current.time }).catch((err) => console.error('[email] listing change', err instanceof Error ? err.message : err))
     return { ok: true as const, status: 200 }
@@ -273,8 +279,24 @@ export async function updateManagedListing(token: string, body: Record<string, u
         isFree: current.isFree,
       },
     })
-    await audit(current.id, 'TEMPLATE', current.communityKey)
+    await audit(current.id, 'TEMPLATE', current.communityKey, actorId)
     return { ok: true as const, status: 200 }
+  }
+  if (action === 'remove') {
+    // The poster's own removal, on the admin convention (moderationResult
+    // 'remove'): approvalState REMOVED plus the deletedAt soft-delete every
+    // public query filters on. The row and its audit trail stay; the listing
+    // leaves the board, the section pages and its public page at once, and
+    // the manage link stops working because loadManagedListing rejects
+    // deleted rows. Cancel is the reversible-looking alternative and stays
+    // a status change only — removal is the one that takes it off the board.
+    const next = moderationResult('remove')
+    await prisma.event.update({
+      where: { id: current.id },
+      data: { approvalState: next.approvalState, deletedAt: new Date(), organiserEditedAt: new Date() },
+    })
+    await audit(current.id, next.audit, 'removed by the poster', actorId)
+    return { ok: true as const, status: 200, removed: true }
   }
   const parsed = parseCommunity({
     ...body,
@@ -318,9 +340,37 @@ export async function updateManagedListing(token: string, body: Record<string, u
       ...(higher && current.approvalState === 'APPROVED' ? { approvalState: 'PENDING' } : {}),
     },
   })
-  await audit(current.id, 'EDIT', parsed.flags.join(',') || null)
-  if (higher && current.approvalState === 'APPROVED') await audit(current.id, 'HOLD', 'edit raised a review flag')
+  await audit(current.id, 'EDIT', parsed.flags.join(',') || null, actorId)
+  if (higher && current.approvalState === 'APPROVED') await audit(current.id, 'HOLD', 'edit raised a review flag', actorId)
   return { ok: true as const, status: 200, review: higher }
+}
+
+/**
+ * The signed-in owner's route into the same manage machinery — the in-product
+ * counterpart to the emailed manage link. Ownership is recognised exactly the
+ * way the rest of the product recognises it: the listing is attached to the
+ * account (promoterId), or the account email matches the listing's contact
+ * email AND that email was confirmed for the listing — the same bar claim
+ * sets. Anything else (another person's listing, an unconfirmed email-only
+ * listing, a removed one) reads as not found, so existence is never leaked.
+ */
+export async function loadOwnedListing(user: { id: string; email: string }, eventId: string) {
+  const ev = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: { ...MANAGE_SELECT, promoterId: true, emailVerifiedAt: true },
+  })
+  if (!ev?.communityKey || ev.deletedAt) return null
+  const email = (user.email ?? '').trim().toLowerCase()
+  const attached = ev.promoterId === user.id
+  const confirmedEmail = !!email && !!ev.emailVerifiedAt && (ev.contactEmail ?? '').toLowerCase() === email
+  if (!attached && !confirmedEmail) return null
+  return ev
+}
+
+export async function updateOwnedListing(user: { id: string; email: string }, eventId: string, body: Record<string, unknown>) {
+  const current = await loadOwnedListing(user, eventId)
+  if (!current) return { ok: false as const, status: 404, error: 'Listing not found.' }
+  return applyManageAction(current, body, user.id)
 }
 
 export async function claimCommunityEvent(eventId: string, user: { id: string; email: string }) {

@@ -21,7 +21,7 @@ import { holdScrollRestore } from '@/lib/scroll-memory'
 
 type Item = LocalItem
 type Mine = { id: string; title: string; suburb: string; status: string; expiresAt: string; reviewNote: string | null; startDate: string; startTime: string; endTime: string; schedule: string }
-type MineCommunity = { id: string; title: string; suburb: string | null; city: string; communityKey: string | null; approvalState: string | null; status: string; href: string }
+type MineCommunity = { id: string; title: string; suburb: string | null; city: string; communityKey: string | null; approvalState: string | null; status: string; href: string; manageable: boolean }
 
 const TAB_KEYS = ['browse', 'submit', 'mine', 'how'] as const
 
@@ -300,6 +300,12 @@ export function LocalClient() {
     if (res.ok) { toast.success('Listing removed'); loadMine() } else toast.error('Could not remove it')
   }
 
+  const removeCommunity = async (id: string) => {
+    if (!confirm('Take this listing down? It comes off the board straight away, and you can’t bring it back from here.')) return
+    const res = await fetch('/api/community/manage/session', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: id, action: 'remove' }) })
+    if (res.ok) { toast.success('Listing removed'); loadMine() } else toast.error('Could not remove it')
+  }
+
   const save = (ev: Item) => toggle({
     id: localFeedSaveId(ev),
     title: ev.title,
@@ -502,7 +508,17 @@ export function LocalClient() {
                     <span className={cn('mt-2 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold', l.approvalState === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900')}>
                       {l.approvalState === 'APPROVED' ? 'Live' : 'Being checked'}
                     </span>
-                    <p className="mt-2 text-xs text-muted-foreground">Edits, postponements and the poster use the link we emailed you.</p>
+                    {l.manageable ? (
+                      <>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <Link href={`/local/manage/session/${l.id}`} className="inline-flex h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Edit listing</Link>
+                          <button type="button" onClick={() => removeCommunity(l.id)} className="inline-flex h-11 items-center rounded-full border border-border px-4 text-sm font-semibold">Remove</button>
+                        </div>
+                        <p className="mt-2 text-xs text-muted-foreground">The manage link we emailed you works too.</p>
+                      </>
+                    ) : (
+                      <p className="mt-2 text-xs text-muted-foreground">Confirm it from the email we sent you first — then you can edit or remove it here.</p>
+                    )}
                   </div>
                 ))}
                 {mine.map((l) => (
