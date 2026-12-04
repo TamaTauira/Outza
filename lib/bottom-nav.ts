@@ -134,13 +134,21 @@ export function roamBottomChrome(opts: {
  * C1 (Ruthless Audit v3, owner-approved 2026-12-04): the bottom nav's
  * label geometry, as pure numbers so the fit is testable without a DOM.
  * The CSS in components/bottom-nav.css implements exactly these values:
- * the Ask orb is 52px across, centred in a fixed 54px Ask column
- * (x-centre ±27px, so the orb's bounding box never leaves its column),
- * and Itinerary holds a fixed 64px column while the other five tabs
- * share what remains. At 390px and 375px that leaves the orb and the
- * Itinerary label with zero horizontal overlap.
+ * the Ask orb is centred in a fixed 54px Ask column (x-centre ±27px, so
+ * the orb's bounding box never leaves its column), and Itinerary holds
+ * a fixed 64px column while the other five tabs share what remains.
+ *
+ * V4 C1 (Ruthless Audit v4, regression of v3 C1): the 52px orb's element
+ * box technically cleared the label, but with only 1px of slack inside
+ * its column and ~11px to the label glyphs — and the orb's glow shadow
+ * paints beyond the element box (getBoundingClientRect excludes
+ * box-shadow), so the painted orb reached the "I" of "Itinerary" and
+ * the defect read as unfixed in every screenshot. The orb is now 44px,
+ * and the contract below is stated on the PAINTED box, not just the
+ * element box: painted overlap must be 0 and element clearance to the
+ * label glyphs must be at least 14px at 390px and 375px.
  */
-export const ASK_ORB_PX = 52
+export const ASK_ORB_PX = 44
 export const ASK_COLUMN_PX = 54
 export const ITINERARY_COLUMN_PX = 64
 export const NAV_TAB_COUNT = 7
@@ -179,4 +187,47 @@ export function askOrbItineraryOverlapPx(viewportWidth: number): number {
   const orb = { left: orbLeft, right: orbLeft + ASK_ORB_PX }
   const itinerary = { left: askLeft + ASK_COLUMN_PX, right: askLeft + ASK_COLUMN_PX + ITINERARY_COLUMN_PX }
   return horizontalOverlapPx(orb, itinerary)
+}
+
+/**
+ * V4 C1: the painted extent of the orb. The P1 glow shadow
+ * (`0 2px 6px rgba(240, 90, 157, 0.35)`) paints beyond the element box;
+ * the painted reach is conservatively 2x the 6px blur radius. The
+ * Itinerary label's glyph box is its rendered width (45px, measured on
+ * the live nav at 390px and 375px in both themes — the rendered
+ * assertion in e2e/bottom-nav.spec.ts measures the real boxes) centred
+ * in its 64px column.
+ */
+export const ASK_GLOW_BLUR_PX = 6
+export const ASK_GLOW_REACH_PX = 2 * ASK_GLOW_BLUR_PX
+export const ITINERARY_LABEL_PX = 45
+export const MIN_ORB_LABEL_CLEARANCE_PX = 14
+
+/** The orb's painted box (element box expanded by the glow's reach). */
+export function askOrbPaintedBox(viewportWidth: number): { left: number; right: number } {
+  const widths = navColumnWidths(viewportWidth)
+  const askLeft = widths[0] + widths[1] + widths[2]
+  const orbLeft = askLeft + (ASK_COLUMN_PX - ASK_ORB_PX) / 2
+  return { left: orbLeft - ASK_GLOW_REACH_PX, right: orbLeft + ASK_ORB_PX + ASK_GLOW_REACH_PX }
+}
+
+/** The Itinerary label's glyph box, centred in its column. */
+export function itineraryLabelBox(viewportWidth: number): { left: number; right: number } {
+  const widths = navColumnWidths(viewportWidth)
+  const columnLeft = widths[0] + widths[1] + widths[2] + ASK_COLUMN_PX
+  const left = columnLeft + (ITINERARY_COLUMN_PX - ITINERARY_LABEL_PX) / 2
+  return { left, right: left + ITINERARY_LABEL_PX }
+}
+
+/** Horizontal overlap in px between the orb's PAINTED box and the label's glyph box. */
+export function askOrbPaintedItineraryOverlapPx(viewportWidth: number): number {
+  return horizontalOverlapPx(askOrbPaintedBox(viewportWidth), itineraryLabelBox(viewportWidth))
+}
+
+/** Horizontal clearance in px between the orb's element box and the label's glyph box. */
+export function askOrbItineraryClearancePx(viewportWidth: number): number {
+  const widths = navColumnWidths(viewportWidth)
+  const askLeft = widths[0] + widths[1] + widths[2]
+  const orbRight = askLeft + (ASK_COLUMN_PX - ASK_ORB_PX) / 2 + ASK_ORB_PX
+  return itineraryLabelBox(viewportWidth).left - orbRight
 }
