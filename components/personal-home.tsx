@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { RailCard, type RailCardEvent } from '@/components/rail-card'
 import { eventPath } from '@/lib/seo'
+import { suburbIsVenueName } from '@/lib/cities'
 
 type SavedPick = { id: string; title: string; time: string | null; venueName: string; suburb: string | null; when: string }
 
@@ -185,7 +186,7 @@ export function PersonalHome({
   const savedLine = firstPick
     ? (() => {
         const time = fmtTime(firstPick.time)
-        const place = firstPick.suburb || firstPick.venueName
+        const place = firstPick.suburb && !suburbIsVenueName(firstPick.suburb, firstPick.venueName) ? firstPick.suburb : firstPick.venueName
         const dayWord = firstPick.when.charAt(0).toUpperCase() + firstPick.when.slice(1)
         return (
           <li key={`saved-${firstPick.id}`}>
