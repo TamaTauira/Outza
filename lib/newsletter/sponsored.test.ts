@@ -33,7 +33,19 @@ test('the Headliner perk names digest eligibility as eligibility, after boosts',
   assert.ok(perk, 'Headliner must keep a digest perk')
   assert.match(perk, /Eligible for a Sponsored slot/)
   assert.match(perk, /after Newsletter boosts/)
+  assert.match(perk, /inside the issue’s window/, 'the GOLD perk must disclose the issue-window rule')
   assert.notEqual(perk, 'Newsletter eligibility in subscriber emails')
+})
+
+test('the shared sponsored constants carry the exact wording the email has always used', () => {
+  // Literal value pins: these are the strings the pre-refactor render.ts
+  // hardcoded. Asserting the literals (not the constants against
+  // themselves) means changing a constant's value fails this suite even
+  // if every surface reads the constant.
+  assert.equal(SPONSORED_BADGE, 'SPONSORED')
+  assert.equal(SPONSORED_NOTE, 'Paid placement from the organiser')
+  assert.equal(SPONSORED_TEXT_HEADING, 'FROM A PROMOTER - SPONSORED (paid placement)')
+  assert.equal(SPONSORED_SECTION_HEADING, 'From a promoter')
 })
 
 test('the email renderer takes its sponsored wording from the shared constants', () => {
@@ -61,6 +73,8 @@ test('the /pricing sample is rendered by the real sponsored block', () => {
   assert.ok(!html.includes('/events/'), 'the sample must never link to a fabricated event page')
   const pricing = read('../../app/pricing/page.tsx')
   assert.ok(pricing.includes('sampleSponsoredBlockHtml'), '/pricing must render the sample from the real renderer')
+  assert.ok(pricing.includes('no slot is guaranteed'), '/pricing must not promise a missed boost the next slot')
+  assert.doesNotMatch(pricing, /first in line|events like yours/)
 })
 
 test('the builder preview shows the digest placement when the boost or Headliner is chosen', () => {
@@ -70,4 +84,11 @@ test('the builder preview shows the digest placement when the boost or Headliner
   assert.ok(src.includes("tier === 'GOLD'"), 'the digest panel must show for Headliner')
   assert.ok(src.includes('SPONSORED_SECTION_HEADING'))
   assert.ok(src.includes('SPONSORED_SLOT_LIMIT'))
+  // The builder panel is a simplified preview built from the shared
+  // wording, not the email renderer itself — its caption must say
+  // exactly that and never claim the event is shown "as it appears".
+  assert.ok(src.includes('a simplified preview of your event'), 'the builder caption must label the panel a simplified preview')
+  assert.ok(src.includes('same heading and Sponsored labelling as the digest'), 'the builder caption must claim only the shared heading and labelling')
+  assert.doesNotMatch(src, /as it appears|first in line|events like yours/)
+  assert.ok(src.includes('no slot is guaranteed'), 'the builder panel must not promise a missed boost the next slot')
 })
