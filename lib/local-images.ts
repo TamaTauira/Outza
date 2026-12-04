@@ -51,8 +51,13 @@ export async function imageFromListingPage(pageUrl: string): Promise<string | nu
   return null
 }
 
-/** Organiser upload wins. Otherwise the picture from the original listing. */
-export function listingPicture(imagePath: string | null | undefined, sourceImageUrl: string | null | undefined, toPublic: (path: string) => string): string | null {
+/** Organiser upload wins. Otherwise the picture from the original listing.
+ * A locked listing never shows the source picture: it is pinned to its
+ * category holding image, the picture every surface renders for a null
+ * source. The upload is the lister's own act and still wins — the lock
+ * governs only the source picture, the field the import refreshes. */
+export function listingPicture(imagePath: string | null | undefined, sourceImageUrl: string | null | undefined, toPublic: (path: string) => string, imageLocked?: boolean | null): string | null {
   if (imagePath) return toPublic(imagePath)
+  if (imageLocked) return null
   return usableSourceImage(sourceImageUrl)
 }

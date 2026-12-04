@@ -158,7 +158,7 @@ export async function GET(req: Request) {
   try {
   const rows = await prisma.localListing.findMany({
     where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
-    select: { ...PUBLIC, imagePath: true, sourceImageUrl: true, imageAsset: { select: imageAssetSelect } }, take: 600,
+    select: { ...PUBLIC, imagePath: true, sourceImageUrl: true, imageLocked: true, imageAsset: { select: imageAssetSelect } }, take: 600,
   })
   const seen = new Set<string>()
   const localItems: Listed[] = rows.flatMap((l) => occurrences(l, from, to).map((date) => ({ l, date })))
@@ -188,7 +188,7 @@ export async function GET(req: Request) {
         description: l.description,
         address: l.address,
         postcode: l.postcode,
-        imageUrl: feedPhoto([assetUrl(l.imageAsset), listingPicture(l.imagePath, l.sourceImageUrl, publicUrl)]),
+        imageUrl: feedPhoto([assetUrl(l.imageAsset), listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked)]),
       }
     })
   const events = await prisma.event.findMany({

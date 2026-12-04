@@ -719,6 +719,7 @@ model LocalListing {
   sourceImageUrl  String?   // picture from the original public listing, when the organiser didn't upload one
   imageAssetId    String?   // processed variants of imagePath via the shared image pipeline
   imageAsset      ImageAsset? @relation(fields: [imageAssetId], references: [id], onDelete: SetNull)
+  imageLocked     Boolean   @default(false) // pinned to the category holding image; the local import must not restore the source picture
   reactions       LocalReaction[]
   reports         LocalListingReport[]
   expiresAt       DateTime

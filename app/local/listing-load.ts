@@ -16,13 +16,13 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
   if (!id) return null
   const l = await prisma.localListing.findFirst({
     where: { id, status: 'APPROVED', expiresAt: { gte: new Date() } },
-    select: { id: true, title: true, category: true, description: true, address: true, suburb: true, postcode: true, city: true, lat: true, lng: true, addressVerified: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true, priceNote: true, organiserName: true, websiteUrl: true, sourceName: true, imagePath: true, sourceImageUrl: true, imageAsset: { select: imageAssetSelect }, createdAt: true },
+    select: { id: true, title: true, category: true, description: true, address: true, suburb: true, postcode: true, city: true, lat: true, lng: true, addressVerified: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true, priceNote: true, organiserName: true, websiteUrl: true, sourceName: true, imagePath: true, sourceImageUrl: true, imageLocked: true, imageAsset: { select: imageAssetSelect }, createdAt: true },
   })
   if (!l) return null
   const today = todayIn(cityDef(l.city).tz)
   const upcoming = occurrences(l, today, addDaysStr(today, MAX_AHEAD_DAYS))
   if (!upcoming.length) return null
-  const { createdAt, imagePath, sourceImageUrl, imageAsset, ...rest } = l
+  const { createdAt, imagePath, sourceImageUrl, imageLocked, imageAsset, ...rest } = l
   // The listing's Local section, computed exactly as the feed computes it
   // (app/api/local/route.ts), so the peek and the detail page label and
   // picture the listing with the same section the board card carries —
@@ -74,7 +74,7 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
     schedule = series.schedule
     recurring = series.recurring
   }
-  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring }
+  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl, imageLocked), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring }
 })
 
 /** Old links to a repeat copy of a listing go to the one we keep. */
