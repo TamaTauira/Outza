@@ -6,6 +6,7 @@ import { isPastEvent } from '@/lib/seo'
 import { GUEST_ITINERARY_KEY, ITINERARY_KEY_PREFIX, LEGACY_ITINERARY_KEY, guestItineraryLands, itineraryStorageKey } from '@/lib/itinerary-scope'
 import { cleanItineraryItems, cleanTombstones, isTombstoned, mergeItineraryItems, mergeTombstones, sameItineraryItems, sameTombstones } from '@/lib/itinerary-sync'
 import { readJson } from '@/lib/client-fetch'
+import { suburbIsVenueName } from '@/lib/cities'
 
 /** One stop in the visitor's itinerary: an VibePeep event or their own custom stop (dinner, meet-up…). */
 export interface ItineraryItem {
@@ -512,7 +513,7 @@ export function useItinerary() {
 /** Builds an itinerary entry from an event as returned by the APIs. */
 export function eventToItem(ev: { id: string; title: string; date: string; time?: string | null; endTime?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; city?: string | null; href?: string | null; latitude?: number | null; longitude?: number | null; lat?: number | null; lng?: number | null; imageUrl?: string | null }): Omit<ItineraryItem, 'addedAt'> {
   const lat = ev.lat ?? ev.latitude ?? null, lng = ev.lng ?? ev.longitude ?? null
-  const place = [ev.venueName, ev.venueAddress, ev.suburb].filter(Boolean).join(', ') || null
+  const place = [ev.venueName, ev.venueAddress, ev.suburb && !suburbIsVenueName(ev.suburb, ev.venueName) ? ev.suburb : null].filter(Boolean).join(', ') || null
   return {
     id: ev.id, kind: 'event', title: ev.title, date: String(ev.date).slice(0, 10), time: ev.time ?? null, endTime: ev.endTime ?? null,
     venueName: ev.venueName ?? null, suburb: ev.suburb ?? null, note: null, ...(ev.href ? { href: ev.href } : {}),
