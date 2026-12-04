@@ -1,10 +1,10 @@
 /**
  * One payments state.
- * Stripe is deferred: no secret key means checkout is closed. One-off campaigns
- * and local recommendations save to the dashboard without a charge and stay off
- * the public site until paid. Promoter Pro is not a dashboard save — it does not
- * start until checkout opens. Monthly plans and short boosts need a card, so
- * they stay quote-only until a key exists.
+ * Stripe is deferred: no secret key means checkout is closed. One-off campaigns, Promoter Pro
+ * and local recommendations activate without a charge and are stored as unpaid invoices —
+ * campaigns and recommendations stay off the public site until paid, while Promoter Pro
+ * turns on straight away (it is an account perk, with no public-site dimension).
+ * Monthly plans and short boosts need a card, so they stay quote-only until a key exists.
  */
 export type PaymentsMode = 'live' | 'test'
 
@@ -31,7 +31,7 @@ export const PAYMENTS_LINE = "Checkout isn't open yet — we're finishing our pa
 export const PAYMENTS_COPY = {
   testBanner:
     PAYMENTS_LINE +
-    ' Boost, Spotlight and Headliner campaigns and local recommendations still save to your dashboard straight away — campaigns and recommendations stay off the public site until you pay. Promoter Pro does not start until checkout opens. Monthly plans and short boosts need card payments, which are not switched on yet.',
+    ' Boost, Spotlight and Headliner campaigns and local recommendations still save to your dashboard straight away and stay off the public site until you pay. Promoter Pro turns on straight away, with no charge. Monthly plans and short boosts need card payments, which are not switched on yet.',
   plansNotOnSale: 'Monthly organiser plans are not on sale. Card payments are not switched on, so a plan can’t be started here. Request a quote. Nothing is charged.',
   plansOffTitle: 'Monthly plans need card payments',
   plansOffBody: 'Card payments are not switched on, so a plan can’t be started here. Request a quote. Nothing is charged.',
