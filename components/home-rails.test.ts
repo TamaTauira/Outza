@@ -103,3 +103,28 @@ test('an extreme-price outlier leaves the Tonight lead slots but stays in the ra
   const noLeadOutlier = [priced('a', 20), priced('b', 30), priced('yacht', 880), priced('c', 40)]
   assert.deepEqual(excludeOutliersFromLead(noLeadOutlier, 500).map((ev) => ev.id), ['a', 'b', 'yacht', 'c'])
 })
+
+test('the outlier threshold exists at exactly 20 priced candidates (H8c, red fix round)', () => {
+  // 19 degrades to null (pinned above); 20 is the smallest pool that
+  // produces a threshold — the interpolated p99 of $10..$29.
+  const threshold = priceOutlierThreshold(Array.from({ length: 20 }, (_, i) => 10 + i))
+  assert.ok(threshold != null && threshold > 28 && threshold < 29, `threshold ${threshold} is the interpolated p99 of a 20-price pool`)
+})
+
+test('a duplicated extreme top cannot keep the Tonight lead slots, and a flat pool excludes nothing (H8c, red fix round)', () => {
+  const priced = (id: string, amount: number) => ({ ...row(id), priceMin: amount, priceMax: amount })
+  // 38 ordinary prices up to $100 and TWO $880 tops: plain p99
+  // interpolation lands on 880 itself, so neither copy reads as an
+  // outlier. The threshold is capped at the next distinct price.
+  const dupPool = [...Array.from({ length: 38 }, (_, i) => 10 + Math.round((i * 90) / 37)), 880, 880]
+  const threshold = priceOutlierThreshold(dupPool)
+  assert.equal(threshold, 100, 'the threshold is capped at the next distinct price below the repeated $880 maximum')
+  const items = [priced('yacht1', 880), priced('yacht2', 880), priced('a', 20), priced('b', 30), priced('c', 40)]
+  const out = excludeOutliersFromLead(items, threshold)
+  assert.deepEqual(out.map((ev) => ev.id), ['a', 'b', 'yacht1', 'yacht2', 'c'], 'both $880 cards leave the lead slots and stay in the rail, in their original relative order')
+  // A flat pool has no lower distinct price: the threshold stays at
+  // the shared price, nothing is above it, and the order stands.
+  const flatThreshold = priceOutlierThreshold(Array.from({ length: 40 }, () => 50))
+  const flat = [priced('a', 50), priced('b', 50), priced('c', 50), priced('d', 50)]
+  assert.deepEqual(excludeOutliersFromLead(flat, flatThreshold).map((ev) => ev.id), ['a', 'b', 'c', 'd'])
+})

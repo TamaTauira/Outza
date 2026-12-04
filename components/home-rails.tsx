@@ -187,7 +187,10 @@ export function railPriceAmount(ev: Pick<RailEvent, 'isFree' | 'price' | 'priceM
  * percentile method). Returns null — no exclusions — when fewer than
  * PRICE_OUTLIER_MIN_CANDIDATES priced candidates exist, so a thin
  * night can never exclude arbitrarily. No dollar cap is hardcoded:
- * the threshold is whatever this city and day's own pool says.
+ * the threshold is whatever this city and day's own pool says. When
+ * the pool's maximum repeats, the threshold is capped at the next
+ * distinct price below it, so a duplicated extreme top cannot slip
+ * past the interpolation (a flat pool is unaffected: no outliers).
  */
 export function priceOutlierThreshold(prices: number[]): number | null {
   const sorted = prices.filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b)
@@ -195,7 +198,23 @@ export function priceOutlierThreshold(prices: number[]): number | null {
   const rank = 0.99 * (sorted.length - 1)
   const lo = Math.floor(rank)
   const hi = Math.ceil(rank)
-  return sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo)
+  let threshold = sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo)
+  // A duplicated maximum defeats the interpolation on its own: with
+  // two equal extreme tops the interpolated rank lands on the shared
+  // maximum itself, so neither card sits above the threshold and both
+  // keep the lead slots. Cap the threshold at the next distinct price
+  // below a repeated maximum, so every copy of the extreme top reads
+  // as an outlier. A flat pool has no lower distinct price, so its
+  // threshold stays at the shared price and nothing is an outlier.
+  const max = sorted[sorted.length - 1]
+  if (sorted[sorted.length - 2] === max) {
+    let nextDistinct: number | null = null
+    for (let i = sorted.length - 2; i >= 0; i--) {
+      if (sorted[i] < max) { nextDistinct = sorted[i]; break }
+    }
+    if (nextDistinct != null) threshold = Math.min(threshold, nextDistinct)
+  }
+  return threshold
 }
 
 /** A candidate is an extreme-price outlier when its price sits above the pool's 99th percentile. */

@@ -38,6 +38,8 @@ export type CrowdCard = SlotInput & {
   imageUrl?: string | null
   imageAsset?: { status?: string | null } | null
   sponsored?: boolean
+  /** Front-row add-on: the route sorts these paid cards first, ahead of tier rank. */
+  frontRow?: boolean
   tier?: string
   isFree?: boolean | null
   price?: string | null
@@ -431,6 +433,12 @@ export function isAllDayCard(ev: SlotInput): boolean {
  * the same start rule listing-window's tonight window applies.
  */
 export function isTimedTonightCard(ev: SlotInput, day: string): boolean {
+  // The listing's own all-day flag wins, exactly as it does for
+  // isAllDayCard and for the card's rendered label (formatBoardRange
+  // reads an allDay listing as "All day" whatever clock is stored):
+  // an allDay listing with a stored evening start is an all-day item,
+  // never a timed tonight one (audit v4 H8a, red fix round).
+  if (ev.allDay === true) return false
   const startKey = dateKeyOf(ev.date)
   if (!startKey || startKey > day) return false
   const endKey = dateKeyOf(ev.endDate) || startKey
@@ -442,12 +450,17 @@ export function isTimedTonightCard(ev: SlotInput, day: string): boolean {
 /**
  * Audit v4 H8(a): during the evening daypart the Spotlight rail leads
  * with timed tonight events, not all-day exhibitions. A stable
- * three-group partition of the finished rail — timed tonight items
- * first, then every other timed item, then all-day items — with each
- * group keeping the order the rail already gave it (paid placements
- * included: the partition is over the whole rail, so a paid all-day
- * card no longer leads an evening rail either). Outside the evening
- * daypart the rail is returned untouched.
+ * three-group partition — timed tonight items first, then every other
+ * timed item, then all-day items — with each group keeping the order
+ * it already had. Outside the evening daypart the list is returned
+ * untouched.
+ *
+ * The partition is applied to the ORGANIC fill only, before the
+ * sponsored mix (see buildFeaturedRail): paid placements carry
+ * position promises (front-row first position, tier rank in the
+ * Featured band), so sponsored cards keep exactly the positions and
+ * relative order the pre-H8 mixing gave them, and the organic cards
+ * are partitioned among the remaining slots.
  */
 export function leadWithTimedTonight<T extends SlotInput>(items: T[], opts: { day: string; nowMinutes: number }): T[] {
   if (!isEveningDaypart(opts.nowMinutes) || items.length < 2) return items
@@ -488,8 +501,13 @@ export function buildFeaturedRail<T extends CrowdCard>(input: FeaturedRailInput<
     imaged: imageFill,
     sponsored: paid,
   }, new Set(paid.map((row) => row.id)), organicTarget)
-  const mixed = mixSponsored(organicPicked, orderPaidPlacements(paid, input))
-  // H8(a): in the evening daypart, timed tonight items lead the rail
-  // and all-day items follow them; at every other time this is a no-op.
-  return leadWithTimedTonight(mixed, { day, nowMinutes })
+  // H8(a): in the evening daypart the organic fill leads with timed
+  // tonight items and all-day items follow them; at every other time
+  // this is a no-op. The partition runs on the organic picks BEFORE
+  // the sponsored mix, so paid placements keep the positions and
+  // relative order mixSponsored/orderPaidPlacements give them — the
+  // evening rule reorders the organic fill only, never what a
+  // promoter bought (red fix round on H8a).
+  const organicOrdered = leadWithTimedTonight(organicPicked, { day, nowMinutes })
+  return mixSponsored(organicOrdered, orderPaidPlacements(paid, input))
 }
