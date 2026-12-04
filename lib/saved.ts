@@ -49,6 +49,12 @@ export interface SavedEvent {
   confidenceLevel?: 'high' | 'medium' | 'low'
   /** Detail link for non-board items (e.g. VibePeep Local listings); defaults to the event page. */
   href?: string
+  /** Audit v5 H1: set on the tombstone the saved API returns when the
+   * listing is no longer public — the record carries only the title
+   * and timing, and the Saved page renders a "no longer listed" row
+   * for it in its grouping. Other surfaces never render these: the
+   * filtered `saved` list excludes them. */
+  unlisted?: boolean
   /** Local section key, set on Local board records so the map popup's picture resolves from the section's holding scene. */
   section?: string | null
   imageUrl?: string | null
@@ -130,6 +136,7 @@ function snapshotOf(ev: SavedEvent): SavedEvent {
     ...(ev.lastVerifiedAt ? { lastVerifiedAt: ev.lastVerifiedAt } : {}),
     ...(ev.organiserUrl ? { organiserUrl: ev.organiserUrl } : {}),
     ...(ev.seriesKey ? { seriesKey: ev.seriesKey } : {}),
+    ...(ev.unlisted ? { unlisted: true } : {}),
   }
 }
 
@@ -411,7 +418,7 @@ export function useSaved() {
     setSavedAccountLinked(!!userId, userId)
     if (!userId) {
       purgeLegacy()
-      const syncGuest = () => { const all = readGuest(); setAllSaved(all); setSaved(all.filter((s) => !isPastEvent(s))) }
+      const syncGuest = () => { const all = readGuest(); setAllSaved(all); setSaved(all.filter((s) => !isPastEvent(s) && !s.unlisted)) }
       syncGuest()
       setSyncedFor(null)
       window.addEventListener(EVT, syncGuest)
@@ -421,7 +428,7 @@ export function useSaved() {
         window.removeEventListener('storage', syncGuest)
       }
     }
-    const sync = () => { const all = readFor(userId); setAllSaved(all); setSaved(all.filter((s) => !isPastEvent(s))) }
+    const sync = () => { const all = readFor(userId); setAllSaved(all); setSaved(all.filter((s) => !isPastEvent(s) && !s.unlisted)) }
     sync()
     setSyncedFor(userId)
     window.addEventListener(EVT, sync)

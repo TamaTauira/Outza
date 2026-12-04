@@ -16,7 +16,7 @@ test('H6: Saved partitions past from upcoming and counts only the upcoming as Co
   assert.match(board, /partitionSaved\(sorted, now\)/, 'the board partitions its saves by end time')
   assert.match(board, /label: 'Coming up', count: upcoming\.length/, 'the Coming up count is the upcoming count, never the total')
   assert.match(board, /label: 'All saved', count: saved\.length/, 'All saved keeps the honest total')
-  assert.match(board, /nextUpSave\(upcoming, now\)/, 'NEXT UP is picked from the upcoming saves only')
+  assert.match(board, /nextUpSave\(upcoming\.filter\(\(ev\) => !ev\.unlisted\), now\)/, 'NEXT UP is picked from the upcoming saves only (tombstones excluded, audit v5 H1)')
 })
 
 test('H6: past saves render in a section that starts collapsed', () => {
@@ -82,6 +82,35 @@ test('V4 N4: the Saved hero subhead fits its slim one line whole', () => {
 })
 
 test('V4 N11: the one-row chip rail fade is widened so a clipped chip reads as scrollable', () => {
-  assert.match(board, /black_calc\(100%-3\.5rem\)/, 'the rail fade spans 3.5rem at the window edge')
+  assert.match(board, /mask-image:linear-gradient\(to_right/, 'the rail fade is a mask gradient at the window edge')
   assert.match(board, /lg:\[mask-image:none\]/, 'the fade still lifts where rail and toggle fit side by side')
+})
+
+// Audit v5 H1 / N6 — a save whose listing is no longer public renders
+// as a tombstone in its grouping instead of vanishing, and the chip
+// rail's fade completes in clear space before the view toggle.
+
+test('V5 H1: the saved API returns a tombstone for a listing that is no longer public', () => {
+  const route = read('../app/api/me/saved/route.ts')
+  assert.match(route, /tombstoneOf/, 'the route builds a tombstone for a hidden listing')
+  assert.match(route, /isHiddenFromPublic\(r\.event\)\) return \[tombstoneOf\(r\.event\)\]/, 'a hidden listing leaves a tombstone in its save\u2019s place')
+  assert.match(route, /unlisted: true/, 'the tombstone is flagged unlisted for the client')
+})
+
+test('V5 H1: the board renders tombstones in list and board views, never as NEXT UP', () => {
+  assert.match(board, /<TombstoneRow/, 'list rows render the tombstone row')
+  assert.match(board, /<TombstoneCard/, 'board cards render the tombstone card')
+  assert.ok(board.includes('This event is no longer listed'), 'the tombstone says plainly that the event is no longer listed')
+  assert.match(board, /nextUpSave\(upcoming\.filter\(\(ev\) => !ev\.unlisted\), now\)/, 'a tombstone is never the NEXT UP hero')
+})
+
+test('V5 H1: tombstones stay out of the filtered saved list other surfaces read', () => {
+  const hook = read('../lib/saved.ts')
+  assert.match(hook, /unlisted\?: boolean/, 'the SavedEvent type carries the tombstone flag')
+  assert.match(hook, /!isPastEvent\(s\) && !s\.unlisted/, 'the filtered list excludes tombstones in both sync paths')
+})
+
+test('V5 N6: the chip fade completes in clear space before the view toggle', () => {
+  assert.match(board, /black_calc\(100%-4rem\),transparent_calc\(100%-1\.5rem\)/, 'the fade runs from 4rem out and completes 1.5rem before the rail edge')
+  assert.ok(!board.includes('black_calc(100%-3.5rem),transparent)'), 'the old fade-to-the-edge mask is gone')
 })

@@ -8,14 +8,71 @@ import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 export const dynamic = 'force-dynamic'
 
+/**
+ * Audit v5 H1: a save whose listing is no longer public (hidden, or in
+ * review / hidden moderation) still belongs to the member. The list
+ * returns a tombstone for it — only the fields the tombstone row
+ * renders (the title, and the timing the Saved partition judges by) —
+ * so the save is counted and visible in its correct grouping instead
+ * of silently vanishing between the account and the page. The pulled
+ * listing's details (description, venue, links, image) are NOT
+ * republished here.
+ */
+function tombstoneOf(event: {
+  id: string
+  title: string
+  date: Date
+  endDate: Date | null
+  time: string | null
+  endTime: string | null
+}) {
+  return {
+    id: event.id,
+    title: event.title,
+    description: null,
+    date: event.date,
+    endDate: event.endDate,
+    time: event.time,
+    endTime: event.endTime,
+    venueName: '',
+    venueAddress: null,
+    suburb: null,
+    city: null,
+    category: '',
+    subTags: [] as string[],
+    isLGBTI: false,
+    isFree: false,
+    price: null,
+    priceMin: null,
+    priceMax: null,
+    imageUrl: null,
+    latitude: null,
+    longitude: null,
+    ticketUrl: null,
+    organiserUrl: null,
+    source: null,
+    status: null,
+    statusSource: null,
+    lastVerifiedAt: null,
+    duplicateOfId: null,
+    seriesKey: null,
+    communityKey: null,
+    locationVisibility: null,
+    childrenInImage: false,
+    imageKidSafe: false,
+    unlisted: true,
+  }
+}
+
 async function list(userId: string) {
   const rows = await prisma.savedEvent.findMany({
     // Every save the account holds, past ones included (audit v4 H1):
     // the Saved page partitions them itself into Coming up and the
     // collapsed Past saves grouping. Filtering past saves out here —
     // and in the client hook — left that grouping permanently empty
-    // and let the board's counts disagree with the list. Hidden
-    // listings are still never shown.
+    // and let the board's counts disagree with the list. A listing
+    // that is no longer public is never shown in full — it leaves a
+    // tombstone in its save's place (audit v5 H1, tombstoneOf below).
     where: { userId },
     orderBy: { createdAt: 'asc' },
     select: {
@@ -31,7 +88,6 @@ async function list(userId: string) {
       },
     },
   })
-  const upcoming = rows.filter((r) => r.event && !isHiddenFromPublic(r.event)).map((r) => r.event)
   // Per-event reminder state rides along (B10 / R-47): the account's
   // day-before nudge switch, plus the events this person has muted
   // individually (WatchNotice kind REMINDER-OFF — the marker pattern
@@ -42,13 +98,19 @@ async function list(userId: string) {
   ])
   return NextResponse.json({
     reminders: { globalOn: !!prefs?.reminderOptIn, off: muted.map((row) => row.eventId) },
-    events: upcoming.map((event) => {
+    events: rows.flatMap((r) => {
+      if (!r.event) return []
+      // Audit v5 H1: a listing that is no longer public leaves a
+      // tombstone in its save's place (see tombstoneOf) instead of
+      // dropping the save from the list altogether.
+      if (isHiddenFromPublic(r.event)) return [tombstoneOf(r.event)]
+      const event = r.event
       const opened = omitCommunitySecrets(redactCommunityPublic({
         ...event,
         description: event.description?.slice(0, 400) ?? null,
         lastVerifiedAt: event.lastVerifiedAt?.toISOString() ?? null,
       }))
-      return opened
+      return [opened]
     }),
   })
 }
