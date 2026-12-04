@@ -6,7 +6,7 @@ import { PromoterSalesHeader } from '@/components/promoter-sales-header'
 import { BOOSTS, ORGANISER_PLANS } from '@/lib/sponsorship'
 import { ADDONS, DURATIONS, LOCAL_AD, PRO_PLAN, TIERS, formatAud, tierAltDays } from '@/lib/tiers'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
-import { PAYMENTS_LINE, cardPaymentsLive } from '@/lib/payments-mode'
+import { PAYMENTS_COPY, PAYMENTS_LINE, cardPaymentsLive } from '@/lib/payments-mode'
 import { pageMeta } from '@/lib/page-meta'
 import { supplySnapshot } from '@/app/promoters/supply'
 import { audienceProofLine } from '@/lib/promoter-rules'
@@ -138,6 +138,20 @@ export default async function PricingPage() {
           </table>
         </div>
 
+        <h3 className="mt-10 font-display text-xl font-bold">Add-ons for a campaign</h3>
+        <p className="mt-3 max-w-2xl text-muted-foreground">Optional extras bought alongside a Boost, Spotlight or Headliner campaign. An add-on runs for the same length as the campaign it is added to, at the price for that length.</p>
+        <div className="mt-6 grid gap-5 md:grid-cols-2">
+          {ADDONS.map((addon) => (
+            <article key={addon.key} className="rounded-2xl border border-border bg-card p-6 shadow-sm">
+              <h3 className="font-display text-xl font-bold">{addon.name}</h3>
+              <p className="mt-2 text-sm text-muted-foreground">{addon.desc}</p>
+              <ul className="mt-4 space-y-1 text-sm">
+                {DURATIONS.map((d) => <li key={d.days} className="flex justify-between gap-3"><span className="text-muted-foreground">{d.label}</span><span className="font-medium tabular-nums">{formatAud(addon.prices[d.days])}</span></li>)}
+              </ul>
+            </article>
+          ))}
+        </div>
+
         <h3 className="mt-10 font-display text-xl font-bold">Passes — when it’s last minute</h3>
         <p className="mt-3 max-w-2xl text-muted-foreground">One-off · your event as a Sponsored card in Coming up next in its city. They do not replace the Featured row.</p>
         <div className="mt-6 grid gap-5 md:grid-cols-2">
@@ -169,9 +183,7 @@ export default async function PricingPage() {
 
         <h2 className="mt-12 font-display text-h2">Monthly organiser plans</h2>
         <p className="mt-3 max-w-2xl text-muted-foreground">For organisers with something on all the time. These are the same plans, at the same prices, as Pro &amp; billing in the promoter dashboard. They are separate from {PRO_PLAN.name} above: that is a one-off {PRO_PLAN.days} days pass, not a subscription.</p>
-        {cardsLive
-          ? <p className="mt-3 max-w-2xl font-semibold">Every plan starts with 30 days free.</p>
-          : <p className="mt-3 max-w-2xl text-muted-foreground">Every plan starts with a 30-day free trial — the paid service begins when the trial ends.</p>}
+        {!cardsLive && <p className="mt-3 max-w-2xl text-muted-foreground">{PAYMENTS_COPY.plansNotOnSale}</p>}
         <div className="mt-6 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
           {PLANS.map((plan) => (
             <div key={plan.id} className="flex flex-col rounded-2xl border border-border bg-card p-6 shadow-sm">
@@ -180,7 +192,7 @@ export default async function PricingPage() {
               <p className="mt-4 text-4xl font-bold">{formatAud(plan.monthlyCents)}{plan.monthlyCents > 0 && <span className="text-sm font-normal text-muted-foreground"> / month</span>}</p>
               {plan.monthlyCents === 0
                 ? <p className="mt-1 text-sm text-muted-foreground">No monthly fee</p>
-                : cardsLive && <p className="mt-1 text-sm font-medium text-muted-foreground">First 30 days free</p>}
+                : !cardsLive && <p className="mt-1 text-sm text-muted-foreground">Not on sale yet</p>}
               <ul className="mt-5 flex-1 space-y-2">{plan.features.map((f) => <li key={f} className="flex gap-2 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />{f}</li>)}</ul>
             </div>
           ))}
