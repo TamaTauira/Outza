@@ -53,6 +53,6 @@ test('login is one door: no persona radio, role resolved after sign-in', () => {
 
 test('the verify-email banner waits for a first save and can be dismissed', () => {
   const tsx = read('../components/verify-email-banner.tsx')
-  assert.ok(tsx.includes('saved.length === 0'), 'the consumer banner must not appear before the first save')
+  assert.ok(tsx.includes('allSaved.length === 0'), 'the consumer banner must not appear before the first save — and the gate reads the full save list (allSaved), so it does not disappear when that save’s event passes (v9 N1)')
   assert.ok(tsx.includes('vp-verify-banner-dismissed:'), 'the consumer banner must carry a persistent dismiss')
 })

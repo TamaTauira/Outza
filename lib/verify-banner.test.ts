@@ -49,7 +49,7 @@ test('the consumer banner never renders over the Ask overlay', () => {
   const banner = read('../components/verify-email-banner.tsx')
   assert.ok(banner.includes("classList.contains('vp-ask-open')"), 'the banner must track the Ask open signal on <html>')
   assert.ok(banner.includes('MutationObserver'), 'the banner must observe the Ask signal, not just read it once')
-  assert.ok(banner.includes('saved.length === 0 || askOpen'), 'Ask-open must suppress only the consumer banner')
+  assert.ok(banner.includes('allSaved.length === 0 || askOpen'), 'Ask-open must suppress only the consumer banner')
 })
 
 test('H4 placement: the account is the banner’s only surface (supersedes P6)', () => {
@@ -63,4 +63,23 @@ test('H4 placement: the account is the banner’s only surface (supersedes P6)',
   const route = read('../app/api/me/verify-banner/route.ts')
   assert.ok(route.includes('reminderDue'), 'the route still reports the escalation fact alongside the dismissal (server fact retained)')
   assert.ok(route.includes('savedEventTomorrow(me.id)'), 'the fact is computed for the session account only')
+})
+
+test('N1: the save gate reads the account’s full save list, never the upcoming-only list', () => {
+  const banner = read('../components/verify-email-banner.tsx')
+  // The gate must rest on stable account facts: unverified, undismissed,
+  // and the account holds at least one save. The upcoming-only `saved`
+  // list is transient — lib/saved filters it with isPastEvent, so a save
+  // drops out the moment its event ends and a banner gated on it silently
+  // expires while the account is still unverified and undismissed (v9 N1:
+  // a fresh account's only save ended 23:59 on its day; the banner was
+  // gone from 23:59 that evening, session still verified:false,
+  // emailBannerDismissed:false).
+  assert.ok(banner.includes('const { allSaved } = useSaved()'), 'the banner must read the full save list from useSaved')
+  assert.ok(banner.includes('allSaved.length === 0'), 'the save gate must test the full save list')
+  assert.ok(!banner.includes('saved.length === 0'), 'the banner must never gate on the upcoming-only list length')
+  assert.ok(!banner.includes('const { saved } = useSaved()'), 'the banner must not consume the upcoming-only list at all')
+  const saved = read('../lib/saved.ts')
+  assert.ok(saved.includes('setAllSaved(all)'), 'useSaved must keep exposing the unfiltered save list as allSaved')
+  assert.ok(saved.includes('setSaved(all.filter((s) => !isPastEvent(s) && !s.unlisted))'), 'the upcoming-only filter stays on `saved` alone — other surfaces keep their semantics; only the banner stops reading it')
 })
