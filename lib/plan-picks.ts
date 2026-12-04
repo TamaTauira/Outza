@@ -32,13 +32,15 @@ function norm(value: string): string {
 
 /**
  * Words that may surround a plan's own name without changing what was
- * asked ("plan my Saturday", "date night in the city"). Anything else
+ * asked ("plan my Saturday", "date night in the city", "date night
+ * on Saturday", "free afternoon today", "Saturday date night for
+ * two"). Anything else
  * in the sentence — a category, a place, a price, "cheap", "near" —
  * is a constraint the canned plan cannot honour, and its presence
  * must keep the query on the search path where constraints are
  * parsed and filtered (audit v4 C3).
  */
-const PLAN_FILLER = new Set(['plan', 'my', 'a', 'an', 'the', 'in', 'city', 'please', 'for', 'me', 'this'])
+const PLAN_FILLER = new Set(['plan', 'my', 'a', 'an', 'the', 'in', 'city', 'please', 'for', 'me', 'this', 'on', 'today', 'two'])
 
 /** Extra words a pick's own offer already states, so a query repeating them is still the pick's own ask. */
 const PICK_WORDS: Record<string, string[]> = {
@@ -47,9 +49,13 @@ const PICK_WORDS: Record<string, string[]> = {
 
 /**
  * Matches a typed plan to one quick pick. A pick may only claim a
- * plan-shaped ask: every word of the query must be covered by the
- * pick's own names/aliases, the filler set, or words the pick itself
- * states — and at least two words must actually match the name.
+ * plan-shaped ask: one of the pick's own names/aliases must be
+ * present in the query IN FULL (every word of the name), and every
+ * other word of the query must be covered by that name, the filler
+ * set, or words the pick itself states. A partial name is not a
+ * plan: "Saturday night" shares two words with "Saturday date
+ * night" but states no date-night intent — it is a daypart phrase,
+ * and it stays on the search path (audit v4 C3, red round 1).
  * Short, unrelated, or constraint-carrying text stays unmatched.
  */
 export function matchPlanPick(text: string): PlanPick | null {
@@ -57,13 +63,14 @@ export function matchPlanPick(text: string): PlanPick | null {
   if (q.length < 3) return null
   const qWords = q.split(' ').filter(Boolean)
   if (qWords.length < 2) return null
+  const qWordSet = new Set(qWords)
   for (const pick of PLAN_PICKS) {
     const names = [pick.label, pick.fill, pick.slug.replace(/-/g, ' '), ...(ALIASES[pick.slug] ?? [])].map(norm).filter(Boolean)
     const extras = new Set([...PLAN_FILLER, ...(PICK_WORDS[pick.slug] ?? [])])
     for (const name of names) {
       const nameWords = new Set(name.split(' ').filter(Boolean))
-      const matched = qWords.filter((w) => nameWords.has(w)).length
-      if (matched < 2) continue
+      if (nameWords.size < 2) continue
+      if (![...nameWords].every((w) => qWordSet.has(w))) continue
       if (qWords.every((w) => nameWords.has(w) || extras.has(w))) return pick
     }
   }

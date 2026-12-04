@@ -54,6 +54,12 @@ function rowInSuburb(row: ConstraintRow, suburb: string): boolean {
   const want = suburb.trim().toLowerCase()
   if (!want) return false
   if ((row.suburb ?? '').trim().toLowerCase() === want) return true
+  // The venue-name fallback is only for rows whose suburb is unknown.
+  // A row that DOES carry a suburb is where its suburb says it is:
+  // a CBD venue named "Newtown Social Club" is not in Newtown, and
+  // letting the name satisfy the ask silenced a real suburb miss
+  // (audit v4 C3, red round 1).
+  if ((row.suburb ?? '').trim()) return false
   return (row.venueName ?? '').toLowerCase().includes(want)
 }
 
@@ -113,18 +119,40 @@ export function constraintMissLine(
   const misses = constraintMisses(f, shown)
   if (!misses.length) return null
 
-  const ask: string[] = []
-  if (f.category) ask.push(categoryPhrase(f.category))
-  else if (misses.includes('daypart')) ask.push('an evening listing')
-  if (f.suburb) ask.push(`in ${f.suburb}`)
-  if (when) ask.push(when)
-  const askText = ask.length ? `No ${ask.join(' ')}` : 'No exact match for that ask'
+  // The denial is built ONLY from the missed dimensions (audit v4
+  // C3, red round 1): the first version denied every stated
+  // constraint, so a budget-only miss read "No live music in
+  // Newtown on Saturday night" over a row that was live music, in
+  // Newtown, at 19:00. The stated suburb and the `when` phrase still
+  // appear — as the scope of the denial ("Nothing under $30 in
+  // Newtown…"), never as extra things being denied.
+  const cap = f.isFree ? 0 : f.maxPrice
+  let askText: string
+  if (misses.includes('category') && f.category) askText = `No ${categoryPhrase(f.category)}`
+  else if (misses.includes('budget')) askText = cap === 0 ? 'Nothing free' : `Nothing under $${cap}`
+  else if (misses.includes('daypart')) askText = 'No evening listings'
+  else askText = 'No listings'
+  if (f.suburb) askText += ` in ${f.suburb}`
+  if (when) askText += ` ${when}`
 
   const facts: string[] = []
   const first = shown[0]
   if (misses.includes('category') && first?.category) facts.push(`${categoryPhrase(first.category)} listings`)
-  if (misses.includes('suburb') && first?.suburb) facts.push(`in ${first.suburb}`)
-  if (misses.includes('daypart') && first && startMinutes(first.time) !== null) facts.push(`from ${timeLabel(first.time)}`)
+  // The suburb fact comes from the first shown row that HAS a suburb,
+  // not from shown[0] alone — a null suburb on the first row used to
+  // drop the fact even when a later row carried one.
+  const suburbRow = shown.find((r) => (r.suburb ?? '').trim())
+  if (misses.includes('suburb') && suburbRow?.suburb) facts.push(`in ${suburbRow.suburb}`)
+  // A "from" time claim is the EARLIEST shown start, not the first
+  // row's: rows at 16:00 and 09:00 both miss evening, and the line
+  // must not say "from 4:00pm" over a 9:00am row.
+  const starts = shown.map((r) => startMinutes(r.time)).filter((m): m is number => m !== null)
+  if (misses.includes('daypart') && starts.length) {
+    const earliest = Math.min(...starts)
+    const hh = String(Math.floor(earliest / 60)).padStart(2, '0')
+    const mm = String(earliest % 60).padStart(2, '0')
+    facts.push(`from ${timeLabel(`${hh}:${mm}`)}`)
+  }
   const prices = shown.map(rowLowestPrice).filter((p): p is number => p !== null)
   if (misses.includes('budget') && prices.length) {
     const min = Math.min(...prices)
