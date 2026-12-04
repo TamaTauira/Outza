@@ -56,7 +56,10 @@ export const OUTING_TEMPLATES: OutingTemplate[] = [
     blurb: 'Two evening listings on a Saturday, with a dinner idea and a way to get between them. Dinner is a map search, not a booking.',
     weekday: 6,
     categories: ['Music', 'Arts & Culture', 'Food & Drink', 'Nightlife'],
-    fromMin: 16 * 60,
+    // The blurb calls these "evening listings", so the window opens at
+    // 5pm — the site's evening boundary (audit v4 C3: a 4:00pm stop was
+    // rendered under this blurb and described as an evening listing).
+    fromMin: 17 * 60,
     stops: 2,
   },
   {

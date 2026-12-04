@@ -498,6 +498,12 @@ export function fallbackParse(q: string, today: string) {
   if (/\b(lgbt\w*|queers?|gays?|prides?|lesbians?)\b/.test(s)) out.lgbtiq = true
   const money = s.match(/(?:under|below|less than)\s*\$?(\d+)/)
   if (money) out.maxPrice = Number(money[1])
+  // "cheap" is a budget too (audit v4 C3): it used to be parsed by
+  // nobody, so the constraint vanished silently. It takes the site's
+  // own low budget tier — the hints' budget vocabulary is free | 30 |
+  // 75 — and the sheet's understood-chips show it as "Under $30", so
+  // the interpretation is visible rather than silent.
+  if (out.maxPrice == null && /\bcheap\b/.test(s)) out.maxPrice = 30
   const dateNight = /\bdate night\b/.test(s)
   if (dateNight) {
     out.timeOfDay = 'evening'

@@ -9,7 +9,8 @@ import { COPY } from '@/lib/copy'
 import { matchPlanPick, PLAN_PICKS, type PlanPick, type PlanView } from '@/lib/plan-picks'
 import { chipQuery, EMPTY_HINTS, hintsToQuery, isNaturalAsk, pickedHints, type SearchHints } from '@/lib/search-hints'
 import { isLgbtiTerm } from '@/lib/search-fold'
-import { fidelityCategoryShown, fidelityLine } from '@/lib/ask-fidelity'
+import { fidelityCategoryShown, fidelityLine, fidelityWhen } from '@/lib/ask-fidelity'
+import { constraintMissLine } from '@/lib/ask-constraints'
 import { ASK_EXAMPLE_PROMPTS, readRecentAsks, readSharedSearch, recordRecentAsk, SHARED_SEARCH_EVENT, writeSharedSearch } from '@/lib/shared-search'
 import { useSaved } from '@/lib/saved'
 import { BoardRow, getStatus, type BoardEvent } from '@/components/board-row'
@@ -361,6 +362,25 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
       if (text && isNaturalAsk(text)) {
         event.preventDefault()
         window.dispatchEvent(new CustomEvent('vp-open-ask', { detail: { q: text, hints } }))
+        // Audit v4 C3: that dispatch is fire-and-forget, and the
+        // preventDefault above has already suppressed the form's
+        // native /search navigation — if the sheet's listener is not
+        // live yet (cold-load mount race), the question used to
+        // vanish silently: no sheet, no results, no error. Arm the
+        // R-50 handover as a fallback: if the sheet has not opened
+        // within a beat, route through /ask?q=, which hands the same
+        // question over in sessionStorage and opens the sheet on
+        // Explore. If the sheet did open, clear the flag so a later
+        // remount cannot resurrect a question already answered.
+        try { window.sessionStorage.setItem('vp-ask-open', JSON.stringify({ q: text, t: Date.now() })) } catch { /* private mode: the route below still carries the question */ }
+        window.setTimeout(() => {
+          const opened = document.documentElement.classList.contains('vp-ask-open') || !!document.getElementById('vp-ask-sheet')
+          if (opened) {
+            try { window.sessionStorage.removeItem('vp-ask-open') } catch { /* storage unavailable */ }
+            return
+          }
+          router.push(`/ask?q=${encodeURIComponent(text)}`)
+        }, 700)
         return
       }
       event.preventDefault()
@@ -540,9 +560,20 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
               </span>
             ))}
           </div>
-          {data.keywordMiss ? (
-            <p className="mt-2 text-sm text-muted-foreground">{fidelityLine({ keyword: data.keywordMiss, cityLabel: boardDisplayName((data.filters.nearMe && data.searchCity) || data.filters.city || city), category: fidelityCategoryShown(data.filters.category || '', data.results.map((r) => r.category)), dateFrom: data.filters.dateFrom, dateTo: data.filters.dateTo, timeOfDay: data.filters.timeOfDay, soon: data.filters.soon, today })}</p>
-          ) : data.relaxed && <p className="mt-2 text-sm text-muted-foreground">Couldn’t nail every word, but these tick most of your boxes.</p>}
+          {(() => {
+            // Audit v4 C3: constraint-check the answer before it
+            // renders. If a stated category, suburb, daypart or
+            // budget constraint is satisfied by no shown row, the
+            // fidelity line names the miss from the shown rows' own
+            // facts — it replaces the generic relaxed note, which
+            // could sit over an answer that missed everything.
+            const missLine = data.results.length
+              ? constraintMissLine(data.filters, data.results, fidelityWhen(data.filters, today))
+              : null
+            if (missLine) return <p className="mt-2 text-sm text-muted-foreground">{missLine}</p>
+            if (data.keywordMiss) return <p className="mt-2 text-sm text-muted-foreground">{fidelityLine({ keyword: data.keywordMiss, cityLabel: boardDisplayName((data.filters.nearMe && data.searchCity) || data.filters.city || city), category: fidelityCategoryShown(data.filters.category || '', data.results.map((r) => r.category)), dateFrom: data.filters.dateFrom, dateTo: data.filters.dateTo, timeOfDay: data.filters.timeOfDay, soon: data.filters.soon, today })}</p>
+            return data.relaxed ? <p className="mt-2 text-sm text-muted-foreground">Couldn’t nail every word, but these tick most of your boxes.</p> : null
+          })()}
           {data.uncoveredPlace && (
             <p className="mt-2 text-sm text-foreground">{data.uncoveredPlace}’s not on our map yet — VibePeep covers nine Australian cities for now.{(data.filters.city || city) ? ` Here’s what’s on in ${data.filters.city || city} instead.` : ''}</p>
           )}
