@@ -10,7 +10,7 @@ import { matchPlanPick, PLAN_PICKS, type PlanPick, type PlanView } from '@/lib/p
 import { chipQuery, EMPTY_HINTS, hintsToQuery, isNaturalAsk, pickedHints, type SearchHints } from '@/lib/search-hints'
 import { isLgbtiTerm } from '@/lib/search-fold'
 import { fidelityCategoryShown, fidelityLine, fidelityWhen } from '@/lib/ask-fidelity'
-import { constraintMissLine } from '@/lib/ask-constraints'
+import { constraintHitLine, constraintMissLine } from '@/lib/ask-constraints'
 import { ASK_EXAMPLE_PROMPTS, readRecentAsks, readSharedSearch, recordRecentAsk, SHARED_SEARCH_EVENT, writeSharedSearch } from '@/lib/shared-search'
 import { useSaved } from '@/lib/saved'
 import { BoardRow, getStatus, type BoardEvent } from '@/components/board-row'
@@ -572,6 +572,17 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
               : null
             if (missLine) return <p className="mt-2 text-sm text-muted-foreground">{missLine}</p>
             if (data.keywordMiss) return <p className="mt-2 text-sm text-muted-foreground">{fidelityLine({ keyword: data.keywordMiss, cityLabel: boardDisplayName((data.filters.nearMe && data.searchCity) || data.filters.city || city), category: fidelityCategoryShown(data.filters.category || '', data.results.map((r) => r.category)), dateFrom: data.filters.dateFrom, dateTo: data.filters.dateTo, timeOfDay: data.filters.timeOfDay, soon: data.filters.soon, today })}</p>
+            // Audit v5 N5: the all-hit state. When every parsed
+            // constraint is satisfied by the shown rows, the line
+            // says so and names them from the parse — the generic
+            // hedge below survives only for answers that miss
+            // something the constraint check doesn't dimension
+            // (a relaxed fallback with nothing stated, say), never
+            // over a perfect answer.
+            const hitLine = data.results.length
+              ? constraintHitLine(data.filters, data.results, fidelityWhen(data.filters, today))
+              : null
+            if (hitLine) return <p className="mt-2 text-sm text-muted-foreground">{hitLine}</p>
             return data.relaxed ? <p className="mt-2 text-sm text-muted-foreground">Couldn’t nail every word, but these tick most of your boxes.</p> : null
           })()}
           {data.uncoveredPlace && (
@@ -600,6 +611,7 @@ export function AiSearchBar({ city, today, onShowAll, onResult, placeholder, que
                   status={getStatus(ev, ev.date.slice(0, 10), today, nowMinutes)}
                   saved={isSaved(ev.id, ev.seriesKey)}
                   onToggleSave={toggle}
+                  twoLineTitle
                 />
               ))}
             </div>

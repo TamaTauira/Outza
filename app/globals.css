@@ -530,6 +530,26 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     min-height: 0;
   }
+  /* Ask result rows (audit v5 N5): the title takes the board cards'
+     two-line treatment — the line-clamp-2 utility rides on the title
+     element itself (the board card pattern; the clamp never lives in
+     this stylesheet) and the row grows by one line to hold it: the
+     title spans the first two tracks, venue and meta drop one track,
+     the finish clock follows the meta line, and the axis and the
+     actions stack span all four tracks. The board's and Local's own
+     list rows are untouched — the settled 92px one-line row stands. */
+  .vp-mrow.is-ask {
+    --vp-list-row-h: 118px;
+    grid-template-rows: var(--vp-list-line) var(--vp-list-line) var(--vp-list-line) var(--vp-list-line);
+  }
+  .vp-mrow.is-ask .vp-mrow-axis { grid-row: 1 / span 4; }
+  .vp-mrow.is-ask .vp-mrow-line1 { grid-row: 1 / span 2; }
+  .vp-mrow.is-ask .vp-mrow-title { white-space: normal; }
+  .vp-mrow.is-ask .vp-mrow-venue { grid-row: 3; }
+  .vp-mrow.is-ask .vp-mrow-meta { grid-row: 4; }
+  .vp-mrow.is-ask .vp-mrow-end { grid-row: 4; }
+  .vp-mrow.is-ask .vp-mrow-actions { grid-row: 1 / span 4; }
+
   /* The Plan-picker lift rules that used to sit here are retired with
      the row's Plan button (R-28): the picker now opens from the peek,
      which is not clipped by any row or list shell. */

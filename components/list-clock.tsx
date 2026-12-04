@@ -7,16 +7,34 @@ import type { BoardRange } from '@/lib/listing-window'
  * desktop stack's aria-label were the browse stack's second, spaced
  * formatter; the house format is lib/format's formatTime, one unit).
  */
+/**
+ * One clock as ONE unit — "6:30am", never "6:30 am" — for either part
+ * of a BoardRange. This is the single composition every layer of the
+ * clock uses: the spoken range label below and the clock element's own
+ * accessible name in ListClock (audit v5 N4: the visible cells split
+ * hm and ampm into separate grid cells, so a layer that read the cells
+ * instead of a name heard "6:30 am" — the divergence is eliminated
+ * here, at the source, not patched at any render site). endLine keeps
+ * its internal space ("– 7:00 am") because the row clocks split it
+ * back into hm + ampm; this helper re-joins those same parts.
+ */
+export function listClockUnit(when: BoardRange, part: 'start' | 'end'): string {
+  if (part === 'start') {
+    if (when.hm === 'All day' || when.hm === '--:--') return when.label
+    const start = `${when.hm}${when.ampm}`
+    return start.trim()
+  }
+  const rawEnd = when.endLine?.replace(/^–\s*/, '').trim() ?? ''
+  if (!rawEnd) return ''
+  const space = rawEnd.lastIndexOf(' ')
+  return space > 0 ? `${rawEnd.slice(0, space)}${rawEnd.slice(space + 1)}` : rawEnd
+}
+
 export function listClockLabel(when: BoardRange): string {
   if (when.hm === 'All day' || when.hm === '--:--') return when.label
-  const start = `${when.hm}${when.ampm}`.trim()
-  const rawEnd = when.endLine?.replace(/^–\s*/, '').trim() ?? ''
-  if (!rawEnd) return start
-  // endLine keeps its internal space ("– 7:00 am") because the row
-  // clocks split it back into hm + ampm; the spoken label re-joins
-  // those same parts into the one-unit house format.
-  const space = rawEnd.lastIndexOf(' ')
-  const end = space > 0 ? `${rawEnd.slice(0, space)}${rawEnd.slice(space + 1)}` : rawEnd
+  const start = listClockUnit(when, 'start')
+  const end = listClockUnit(when, 'end')
+  if (!end) return start
   const note = when.endNote === '+1' ? ', next day' : ''
   return `${start} to ${end}${note}`
 }
@@ -51,10 +69,16 @@ export function ListClock({ when, part, supNote, floatNote }: { when: BoardRange
     const ampm = space > 0 ? raw.slice(space + 1) : ''
     const sup = supNote === true && when.endNote === '+1'
     const flt = floatNote === true && when.endNote === '+1'
+    // The clock's accessible name is the one-unit helper string, and
+    // the split visual cells are hidden from the accessibility tree:
+    // read as cells, "6:30" + "am" in separate grid columns presents
+    // as "6:30 am" (audit v5 N4). The name carries the next-day note
+    // the spoken label carries, so a +1 finish is announced whole.
+    const name = `${listClockUnit(when, 'end')}${when.endNote === '+1' ? ', next day' : ''}`
     return (
-      <span className="vp-clock vp-clock-end" data-part="end">
-        <span className="vp-clock-hm">{hm}</span>
-        <span className={`vp-clock-ap${sup ? ' is-note' : ''}${flt ? ' has-plus' : ''}`}>
+      <span className="vp-clock vp-clock-end" data-part="end" role="img" aria-label={name}>
+        <span className="vp-clock-hm" aria-hidden>{hm}</span>
+        <span className={`vp-clock-ap${sup ? ' is-note' : ''}${flt ? ' has-plus' : ''}`} aria-hidden>
           {ampm}
           {sup ? <sup className="vp-clock-note">+1</sup> : null}
           {flt ? <span className="vp-clock-plus" aria-hidden>+1</span> : null}
@@ -66,9 +90,9 @@ export function ListClock({ when, part, supNote, floatNote }: { when: BoardRange
     return <span className="vp-clock vp-clock-start is-plain" data-part="start">{when.hm}</span>
   }
   return (
-    <span className="vp-clock vp-clock-start" data-part="start">
-      <span className="vp-clock-hm">{when.hm}</span>
-      <span className="vp-clock-ap">{when.ampm}</span>
+    <span className="vp-clock vp-clock-start" data-part="start" role="img" aria-label={listClockUnit(when, 'start')}>
+      <span className="vp-clock-hm" aria-hidden>{when.hm}</span>
+      <span className="vp-clock-ap" aria-hidden>{when.ampm}</span>
     </span>
   )
 }
