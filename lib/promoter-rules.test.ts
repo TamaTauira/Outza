@@ -136,9 +136,54 @@ test('overview campaign stats count held campaigns separately and exclude unchar
   // Invested = charged only: live tier 4900 + expired paid 1900 +
   // cancelled paid pass 3900 + paid ad 5900.
   assert.equal(stats.spend, 4900 + 1900 + 3900 + 5900)
-  // The uncharged face value is reported separately, never as spend:
-  // held tier 4900 + held add-on 1900 + expired test 2900 + test pass 3900.
-  assert.equal(stats.heldSpend, 4900 + 1900 + 2900 + 3900)
+  // The uncharged face value is reported separately, never as spend —
+  // and it is the held set's own sum only (Ruthless Audit v8 H1): the
+  // held add-on, the expired test campaign and the test pass are not
+  // campaigns sitting in the dashboard, so none of them is in the line.
+  assert.equal(stats.heldSpend, 4900)
+})
+
+test('held dollars equal the held-set sum, to the cent (Ruthless Audit v8 H1)', () => {
+  const now = new Date('2026-12-04T00:00:00Z')
+  const future = '2026-12-18T00:00:00Z'
+  const tiers = ['SILVER', 'BRONZE', 'GOLD']
+  // The audit's fixture shape: 7x Spotlight $49 + 1x Boost $29, all
+  // ACTIVE test-mode, plus the account's other billing rows.
+  const promos = [
+    ...Array.from({ length: 7 }, (_, i) => ({ id: `spot-${i}`, tier: 'BRONZE', status: 'ACTIVE', amountCents: 4900, paymentMode: 'test', endsAt: future })),
+    { id: 'boost-1', tier: 'SILVER', status: 'ACTIVE', amountCents: 2900, paymentMode: 'test', endsAt: future },
+    // Attack rows: none of these is a campaign sitting in the dashboard.
+    { id: 'cancelled-tier', tier: 'BRONZE', status: 'CANCELLED', amountCents: 4900, paymentMode: 'test', endsAt: future },
+    { id: 'expired-tier', tier: 'GOLD', status: 'EXPIRED', amountCents: 9900, paymentMode: 'test', endsAt: '2026-11-01T00:00:00Z' },
+    { id: 'pending-tier', tier: 'BRONZE', status: 'PENDING', amountCents: 4900, paymentMode: 'test', endsAt: future },
+    { id: 'held-addon', tier: 'FRONTROW', status: 'ACTIVE', amountCents: 1900, paymentMode: 'test', endsAt: future },
+    // A duplicate payload row for a held campaign changes neither the
+    // count nor the dollars: both read the same deduped set.
+    { id: 'spot-0', tier: 'BRONZE', status: 'ACTIVE', amountCents: 4900, paymentMode: 'test', endsAt: future },
+  ]
+  const passes = [{ status: 'ACTIVE', amountCents: 2900, paymentMode: 'test', endsAt: future }]
+  const ads = [
+    // The H1 item itself: a CANCELLED test local recommendation.
+    { status: 'CANCELLED', amountCents: 5900, paymentMode: 'test', endsAt: future },
+    // Even a live held recommendation is not a campaign.
+    { status: 'ACTIVE', amountCents: 5900, paymentMode: 'test', endsAt: future },
+  ]
+  const stats = overviewCampaignStats(promos, passes, ads, tiers, now)
+  assert.equal(stats.held, 8)
+  assert.equal(stats.heldSpend, 7 * 4900 + 2900)
+  assert.equal(stats.live, 0)
+  assert.equal(stats.spend, 0)
+  // Zero-held state: no held rows, no held dollars (the KPI line falls
+  // back to its no-further-amount wording off this zero).
+  const paidOnly = overviewCampaignStats(
+    [{ id: 'live-1', tier: 'BRONZE', status: 'ACTIVE', amountCents: 4900, paymentMode: 'card', endsAt: future }],
+    [],
+    [],
+    tiers,
+    now,
+  )
+  assert.equal(paidOnly.held, 0)
+  assert.equal(paidOnly.heldSpend, 0)
 })
 
 test('the H1 payment truth is wired into every persistent campaign presentation', () => {
