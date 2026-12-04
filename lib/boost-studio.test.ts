@@ -73,3 +73,17 @@ test('the payments-off qualifier appears in exactly the two empty states', () =>
     'PAYMENTS_COPY.boostsOffBody must be appended, gated on paymentsOn === false, in the two empty states and nowhere else',
   )
 })
+
+// PT-9 (promoter viability): the boost card's lead word. It used to read
+// "Guaranteed." directly against Promoter Terms cl.3 (no guarantee of
+// rank, position, views or sale). The lead is now the qualified
+// "Included." and the BOOSTS copy it prefixes states the served-card
+// promise with its explicit not-rank/views/sales qualifier (pinned in
+// lib/sponsorship.test.ts).
+test('the boost card lead is the qualified "Included." — never an unqualified "Guaranteed." (PT-9)', () => {
+  assert.ok(!tsx.includes('Guaranteed'), 'boost-studio.tsx must not render an unqualified "Guaranteed." lead against Terms cl.3')
+  assert.ok(
+    tsx.includes('<span className="font-semibold text-foreground">Included. </span>{row.guaranteed}'),
+    'the served-card copy is led by "Included."',
+  )
+})
