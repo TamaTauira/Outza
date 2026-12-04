@@ -44,21 +44,17 @@ test('consumer account page opens', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Your account' })).toBeVisible()
 })
 
-test('profile gate never ambushes Plan or Save on an event (C6)', async ({ page }) => {
+test('profile gate never intercepts home, and a skip persists (C2, audit v4)', async ({ page }) => {
   await signIn(page, 'consumer-1')
   await page.goto('/')
-  // The post-join profile step may only present at a natural break —
-  // this home load is one. If it is waiting on this account, skip it
-  // and prove the skip holds for the rest of the session: it must not
-  // re-fire on the taps below. (A truly fresh account cannot be
-  // minted from the QA file, so the gate may not be waiting at all;
-  // the assertions that follow hold either way.)
+  // The post-join step must never render as a dialog or intercept on
+  // the home landing — its one permitted appearance is inline on the
+  // account page. (A truly fresh account cannot be minted from the QA
+  // file; the fresh-account journey is covered by the mobile-check
+  // rig step v4-b02-c2-gate. The assertions here hold either way.)
   const gate = page.getByRole('dialog', { name: 'Make it yours' })
-  const gateShown = await gate.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)
-  if (gateShown) {
-    await page.getByRole('button', { name: 'Skip for now' }).click()
-    await expect(gate).toHaveCount(0)
-  }
+  await expect(gate).toHaveCount(0)
+  await expect(page.locator('section[aria-label="Make it yours"]')).toHaveCount(0)
   // Open an event. The peek — not the profile card — is what opens,
   // and tapping Plan opens the plan panel, not the gate.
   await page.locator('a[href^="/events/"]').first().click()
@@ -77,5 +73,18 @@ test('profile gate never ambushes Plan or Save on an event (C6)', async ({ page 
   }
   await page.goto('/saved')
   await expect(page.getByText(title ?? '').first()).toBeVisible()
+  await expect(gate).toHaveCount(0)
+  // On the account page the step may appear inline. If it is waiting
+  // on this account, skip it there and prove the skip persists
+  // across a true reload — the v3 session-only skip did not.
+  await page.goto('/account')
+  const card = page.locator('section[aria-label="Make it yours"]')
+  if (await card.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)) {
+    await card.getByRole('button', { name: 'Skip for now' }).click()
+    await expect(card).toHaveCount(0)
+    await page.reload()
+    await expect(page.locator('section[aria-label="Make it yours"]')).toHaveCount(0)
+  }
+  await page.goto('/')
   await expect(gate).toHaveCount(0)
 })
