@@ -5,11 +5,14 @@ import { FOOTER_SOCIAL, SITE_SAME_AS, SITE_SOCIAL } from './site-social'
 import { footerPaths, sitemapPaths } from './site-links'
 
 // Footer slim-down pins (owner approval 2026-12-04, superseding the B13/N3
-// footer structure and the 2026-12-03 full-set socials direction FOR THE
-// FOOTER ONLY):
+// footer structure; the socials set was settled by the owner's approval
+// amendment the same day — all seven channels are shown, superseding both
+// the 2026-12-03 full-set direction's replacement and the three-channel
+// subset briefly approved earlier on 2026-12-04):
 // - the footer is one acknowledgement line plus one row: © line, Privacy,
-//   Terms, Contact, About, For promoters, Weekly digest, and the three
-//   active social channels (Instagram, TikTok, Threads);
+//   Terms, Contact, About, For promoters, Weekly digest, and all seven
+//   social channels (Instagram, TikTok, Threads, YouTube, X, Facebook,
+//   LinkedIn);
 // - SITE_SOCIAL and SITE_SAME_AS stay the full seven — the schema graph is
 //   untouched, and the About hub's "Follow us" shows the full set;
 // - the sitemap path set is independent of the rendered footer and loses
@@ -25,10 +28,10 @@ import { footerPaths, sitemapPaths } from './site-links'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
-test('the footer shows the three active profiles, in site order', () => {
+test('the footer shows all seven profiles, in site order', () => {
   assert.deepEqual(
     FOOTER_SOCIAL.map((item) => item.id),
-    ['instagram', 'tiktok', 'threads'],
+    ['instagram', 'tiktok', 'threads', 'youtube', 'x', 'facebook', 'linkedin'],
   )
   assert.deepEqual(
     FOOTER_SOCIAL.map((item) => item.href),
@@ -36,9 +39,13 @@ test('the footer shows the three active profiles, in site order', () => {
       'https://www.instagram.com/vibe.peep',
       'https://www.tiktok.com/@vibe.peep',
       'https://www.threads.com/@vibe.peep',
+      'https://www.youtube.com/@vibepeep',
+      'https://x.com/vibepeepau',
+      'https://www.facebook.com/profile.php?id=61596638167228',
+      'https://www.linkedin.com/company/vibepeep',
     ],
   )
-  assert.notDeepEqual(FOOTER_SOCIAL, SITE_SOCIAL)
+  assert.deepEqual(FOOTER_SOCIAL, SITE_SOCIAL)
 })
 
 test('the full profile list still backs sameAs', () => {

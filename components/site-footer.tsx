@@ -17,7 +17,8 @@ const FOOTER_LINKS = [
 
 /**
  * The slim footer (owner-approved 2026-12-04): one acknowledgement line and
- * one row — © line, the utility links and the three active social channels.
+ * one row — © line, the utility links and all seven social channels (the
+ * owner's approval amendment: every social link is shown).
  * Everything that used to live here (columns, cities, the digest form, the
  * full acknowledgement card, the disclaimer and the legal list) now lives
  * on the About hub (/about) or in the main navigation.

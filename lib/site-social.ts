@@ -12,16 +12,16 @@ export const SITE_SOCIAL = [
 export type SocialId = (typeof SITE_SOCIAL)[number]['id']
 
 /**
- * The footer shows the three active channels only — Instagram, TikTok and
- * Threads, in site order (owner direction 2026-12-04, the footer slim-down
- * approval, superseding the 2026-12-03 full-set direction FOR THE FOOTER
- * ONLY). The full SITE_SOCIAL set still appears on the About hub's
- * "Follow us" section, and SITE_SAME_AS below still derives from the full
- * list, so the schema graph is untouched by the footer subset.
+ * The footer shows ALL seven channels, in site order — the full SITE_SOCIAL
+ * set (owner direction 2026-12-04: "ensure all socials links are shown",
+ * given at the footer slim-down approval; it supersedes the three-active-
+ * channels subset approved earlier the same day, which had itself
+ * superseded the 2026-12-03 full-set direction). The About hub's
+ * "Follow us" section shows the same full set, and SITE_SAME_AS below
+ * derives from it too, so the footer, the hub and the schema graph can
+ * never drift apart.
  */
-export const FOOTER_SOCIAL = SITE_SOCIAL.filter(
-  (item) => item.id === 'instagram' || item.id === 'tiktok' || item.id === 'threads',
-)
+export const FOOTER_SOCIAL = SITE_SOCIAL
 
 /** schema.org Organization sameAs — every public profile, in list order. */
 export const SITE_SAME_AS: readonly string[] = SITE_SOCIAL.map((item) => item.href)
