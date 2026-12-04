@@ -278,3 +278,48 @@ test('the duplicate-activation block is wired into checkout and activation', () 
   const invoice = read('../app/promoter/invoice/[id]/page.tsx')
   assert.ok(invoice.includes("promos.some((p) => p.status !== 'CANCELLED') ? promos.filter((p) => p.status !== 'CANCELLED') : promos"), 'the tax invoice excludes cancelled lines when the order has standing lines, keeping a fully-cancelled order intact')
 })
+
+// Ruthless Audit v9 H1: on the fresh-activation path the duplicate
+// block's refusal arrived wearing the recency guard's "just purchased"
+// message — the recency guard ran first, and a fresh campaign's repeat
+// attempts land inside its 90-second window. Whenever an ACTIVE held
+// campaign exists for the promoter + event + product, the block's
+// truthful tier message must be the refusal, inside the window and
+// beyond it; the recency guard keeps the genuine same-checkout
+// double-submit (PENDING rows from a checkout still in flight, where
+// no ACTIVE campaign exists yet).
+test('the duplicate block outranks the recency guard whenever a held campaign exists (Ruthless Audit v9 H1)', () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+  const route = read('../app/api/promotions/checkout/route.ts')
+  const blockAt = route.indexOf('Duplicate block (test mode only)')
+  const tierMessageAt = route.indexOf('campaign is already in your dashboard for this event')
+  const recencyAt = route.indexOf('That campaign was just purchased. Refresh before buying it again.')
+  assert.ok(blockAt >= 0, 'the duplicate block is present in the checkout route')
+  assert.ok(tierMessageAt >= 0, 'the truthful tier refusal is present in the checkout route')
+  assert.ok(recencyAt >= 0, 'the recency guard refusal is still present')
+  // Inside the window: a fresh held campaign matches both guards, so
+  // the block must be evaluated first — its message is the one a repeat
+  // attempt inside 90 seconds of activation returns.
+  assert.ok(blockAt < recencyAt, 'the duplicate block runs before the recency guard')
+  assert.ok(tierMessageAt < recencyAt, 'the first tier refusal in the route precedes the recency refusal, so it is the one returned for a held campaign')
+  // Beyond the window: the block's own lookup carries no recency
+  // condition, so the same truthful refusal fires at any attempt age.
+  const heldAt = route.indexOf('const held = await prisma.promotion.findFirst', blockAt)
+  assert.ok(heldAt >= 0, 'the block lookup is present')
+  const heldLookup = route.slice(heldAt, route.indexOf('select: { id: true }', heldAt))
+  assert.ok(heldLookup.includes("status: 'ACTIVE', paymentMode: 'test', endsAt: { gt: new Date() }"), 'the block matches an ACTIVE held test campaign with time left')
+  assert.ok(!heldLookup.includes('createdAt'), 'the block lookup is not time-boxed — it refuses a held duplicate at any age')
+  assert.ok(!heldLookup.includes("'PENDING'"), 'the block does not swallow PENDING rows from a checkout still in flight')
+  // The genuine double-submit still belongs to the recency guard: its
+  // query, 90-second window and message are unchanged, and it still
+  // runs before any row is created.
+  const recencyQuery = "promoterId: me.id, eventId: event.id, tier, createdAt: { gt: new Date(Date.now() - 90_000) }, status: { in: ['PENDING', 'ACTIVE'] }"
+  assert.ok(route.includes(recencyQuery), 'the recency guard still covers PENDING and ACTIVE rows created inside 90 seconds')
+  assert.ok(route.indexOf(recencyQuery) > blockAt, 'the recency guard runs after the duplicate block')
+  assert.ok(route.indexOf(recencyQuery) < route.indexOf('await prisma.promotion.createMany'), 'the recency guard still runs before any row is created')
+  // The public window truth agrees with the code: /refunds states the
+  // same 90 seconds both guards implement.
+  const refunds = read('../app/refunds/page.tsx')
+  assert.ok(refunds.includes('A second purchase inside 90 seconds of the first is refused'), 'the refunds page states the implemented 90-second window')
+  assert.ok(!refunds.includes('inside a minute'), 'the refunds page no longer understates the window as a minute')
+})

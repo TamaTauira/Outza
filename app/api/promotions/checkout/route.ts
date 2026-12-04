@@ -84,11 +84,6 @@ export async function POST(req: Request) {
   }
 
   const user = await prisma.user.findUnique({ where: { id: me.id }, select: { proUntil: true } })
-  const recentOrder = await prisma.promotion.findFirst({
-    where: { promoterId: me.id, eventId: event.id, tier, createdAt: { gt: new Date(Date.now() - 90_000) }, status: { in: ['PENDING', 'ACTIVE'] } },
-    select: { id: true },
-  })
-  if (recentOrder) return NextResponse.json({ error: 'That campaign was just purchased. Refresh before buying it again.' }, { status: 409 })
   const q = quote(tier, days, addons, isProActive(user?.proUntil))
   const orderId = crypto.randomUUID()
   const paymentMode = secretKey ? 'stripe' : 'test'
@@ -98,6 +93,14 @@ export async function POST(req: Request) {
   // refuse the whole order here and create nothing. Every quote line is
   // checked, add-ons included. Paid checkout is untouched: a paid
   // duplicate is an extension (activation stacks it).
+  // This check runs BEFORE the recency guard below on purpose (Ruthless
+  // Audit v9 H1): a repeat attempt inside the recency window against a
+  // campaign that is already held must be refused with this block's
+  // truthful message, not the recency guard's "just purchased" line —
+  // nothing was purchased, and refreshing cannot change the answer. The
+  // recency guard still fires for a genuine same-checkout double-submit:
+  // its rows are PENDING (a checkout still in flight) or just-paid, never
+  // an ACTIVE held test campaign, so they fall through this check to it.
   if (paymentMode === 'test') {
     for (const line of q.lines) {
       const held = await prisma.promotion.findFirst({
@@ -113,6 +116,16 @@ export async function POST(req: Request) {
       }
     }
   }
+  // Recency guard (90 seconds): refuses a genuine same-checkout
+  // double-submit — a PENDING row from a checkout still in flight, or a
+  // row just paid for. An ACTIVE held test campaign never reaches here:
+  // the duplicate block above has already refused it with the truthful
+  // message, at any attempt age.
+  const recentOrder = await prisma.promotion.findFirst({
+    where: { promoterId: me.id, eventId: event.id, tier, createdAt: { gt: new Date(Date.now() - 90_000) }, status: { in: ['PENDING', 'ACTIVE'] } },
+    select: { id: true },
+  })
+  if (recentOrder) return NextResponse.json({ error: 'That campaign was just purchased. Refresh before buying it again.' }, { status: 409 })
   await prisma.promotion.createMany({
     data: q.lines.map((l) => ({ eventId: event.id, promoterId: me.id, tier: l.key, days, orderId, amountCents: l.cents, currency: 'aud', paymentMode })),
   })
