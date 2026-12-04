@@ -54,12 +54,12 @@ export function weeklyTrendPct(current: number, previous: number): number | null
 export function audienceProofLine(audience: AudienceWeek | null | undefined): string | null {
   if (!audience) return null
   const parts = [
-    `${audience.browsers.toLocaleString('en-AU')} people browsing this week`,
-    `${audience.saves.toLocaleString('en-AU')} events saved this week`,
+    `${audience.browsers.toLocaleString('en-AU')} ${audience.browsers === 1 ? 'person' : 'people'} browsing this week`,
+    `${audience.saves.toLocaleString('en-AU')} ${audience.saves === 1 ? 'event' : 'events'} saved this week`,
   ]
   if (audience.savedEvents > 0) {
     const avg = Math.round((audience.saves / audience.savedEvents) * 10) / 10
-    parts.push(`an average of ${avg.toLocaleString('en-AU')} saves per saved event`)
+    parts.push(`an average of ${avg.toLocaleString('en-AU')} ${avg === 1 ? 'save' : 'saves'} per saved event`)
   }
   const trend = weeklyTrendPct(audience.saves, audience.savesPrevWeek)
   if (trend !== null && trend !== 0) {

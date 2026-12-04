@@ -36,7 +36,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 type Promo = { id: string; tier: string; days?: number | null; orderId?: string | null; status: string; amountCents: number; paymentMode: string; endsAt?: string | null; createdAt: string }
 type MyEvent = {
-  id: string; title: string; date: string; endDate?: string | null; city?: string; venueName: string; suburb?: string | null; views?: number; ticketClicks?: number; reactionCount?: number; promotions?: Promo[]; _count?: { savedBy: number; attendees: number }
+  id: string; title: string; date: string; endDate?: string | null; city?: string; venueName: string; suburb?: string | null; views?: number | null; ticketClicks?: number | null; reactionCount?: number; promotions?: Promo[]; _count?: { savedBy: number; attendees: number }
   time?: string | null; endTime?: string | null; venueAddress?: string | null; price?: string | null; isFree?: boolean; isLGBTI?: boolean; category?: string; subTags?: string[]; ticketUrl?: string | null; imageUrl?: string | null; description?: string | null
   organiserName?: string | null; organiserUrl?: string | null; accessibilityInfo?: string | null; ageRestriction?: string | null; transportInfo?: string | null; capacity?: number | null; organiserEditedAt?: string | null; source?: string | null; status?: string | null; hidden?: boolean
   referrals?: { source: string; count: number }[]
@@ -450,6 +450,10 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
 }) {
   const referrals = events.filter((e) => unlockedFor(e, account.pro)).flatMap((e) => e.referrals ?? [])
   const anyUnlocked = events.some((e) => unlockedFor(e, account.pro))
+  // When only some listings are unlocked, the KPI sums below cover the
+  // unlocked listings only — their definitions say so, rather than
+  // presenting a partial total as the total.
+  const partialUnlock = anyUnlocked && !events.every((e) => unlockedFor(e, account.pro))
   const steps = [
     { Icon: CalendarPlus, title: 'Add your event', body: 'Claim a listing we already have, or create a new one in seconds.', action: goEvents, cta: 'Add an event' },
     { Icon: Megaphone, title: 'Choose a package', body: 'Boost, Spotlight or Headliner for 7, 14 or 30 days, plus optional add-ons.', action: () => onPromote(), cta: 'Build a campaign' },
@@ -478,8 +482,8 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
       {!allZero && (
       <div className="vp-card-grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
         <Kpi Icon={Rocket} label="Live campaigns" value={String(stats.live)} window="Right now" definition="Campaigns still active, whose end time has not passed." />
-        <Kpi Icon={Eye} label="Listing views" value={anyUnlocked ? stats.views.toLocaleString('en-AU') : 'Locked'} window="All time" definition="Event page visits stored on your events." />
-        <Kpi Icon={MousePointerClick} label="Ticket clicks" value={anyUnlocked ? stats.clicks.toLocaleString('en-AU') : 'Locked'} window="All time" definition={stats.views ? `Taps on the ticket link. ${((stats.clicks / stats.views) * 100).toFixed(1)}% of listing views.` : 'Taps on the ticket link stored on your events.'} />
+        <Kpi Icon={Eye} label="Listing views" value={anyUnlocked ? stats.views.toLocaleString('en-AU') : 'Locked'} window="All time" definition={partialUnlock ? 'Event page visits stored on your unlocked listings only — locked listings are not counted.' : 'Event page visits stored on your events.'} />
+        <Kpi Icon={MousePointerClick} label="Ticket clicks" value={anyUnlocked ? stats.clicks.toLocaleString('en-AU') : 'Locked'} window="All time" definition={partialUnlock ? 'Taps on the ticket link on your unlocked listings only — locked listings are not counted.' : stats.views ? `Taps on the ticket link. ${((stats.clicks / stats.views) * 100).toFixed(1)}% of listing views.` : 'Taps on the ticket link stored on your events.'} />
         <Kpi Icon={Users} label="Saves and going" value={stats.fans.toLocaleString('en-AU')} window="All time" definition="Saves plus people marked going, from the counts on your events." />
         <Kpi Icon={Wallet} label="Total invested" value={formatAud(stats.spend)} window="All time" definition="Active and expired campaigns, plus active and cancelled passes and local ads. AUD." />
       </div>

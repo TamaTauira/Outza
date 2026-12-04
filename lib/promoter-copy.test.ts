@@ -149,3 +149,76 @@ test('closed-checkout step 02 says campaigns switch on when checkout opens', () 
   assert.ok(marketing.includes('confirm it in the dashboard — campaigns switch on when checkout opens.'))
   assert.ok(!marketing.includes('confirm it in the dashboard. It goes live straight away.'))
 })
+
+// Fix round 2 (red review of PR #641): the first pin was string-exact on a
+// few surfaces only — a new-phrasing free-views claim, a claim moved to
+// /pricing, the FAQ or email copy, or a revert of the dashboard's display
+// gating all survived it. The pins below widen the net: the entitlement is
+// checked as a claim pattern (not just three exact sentences) across every
+// surface that states it, the display gating itself is pinned, and the
+// three campaign-activation claims (step 02, the FAQ, the payments-mode
+// copy) are pinned as one set behind the one payments flag, so no surface
+// can be reworded on its own without this suite going red.
+test('no surface states or implies views are free, in any phrasing', () => {
+  const surfaces: Array<[string, string]> = [
+    ['promoter-client', read('../app/promoter/promoter-client.tsx')],
+    ['marketing', read('../app/promoters/marketing.tsx')],
+    ['dashboard-preview', read('../app/promoters/dashboard-preview.tsx')],
+    ['faq-section', read('../app/promoters/faq-section.tsx')],
+    ['pricing page', read('../app/pricing/page.tsx')],
+    ['promotion-email', read('../lib/promotion-email.ts')],
+  ]
+  const freeViewsClaim = [
+    /views[^.;\n]{0,80}free account/i,
+    /free account[^.;\n]{0,80}views/i,
+    /views[^.;\n]{0,40}(are|stay|is) on every listing/i,
+    /see views[^.;\n]{0,40}free/i,
+  ]
+  for (const [rel, src] of surfaces) {
+    for (const pattern of freeViewsClaim) {
+      assert.ok(!pattern.test(src), `${rel} must not claim views are free (${pattern})`)
+    }
+  }
+})
+
+test('the dashboard display gating for views and ticket clicks is present', () => {
+  const client = read('../app/promoter/promoter-client.tsx')
+  // Reverting the display gate while keeping the one pinned copy line must
+  // fail here: the Events cells and the KPI sums are gated on unlockedFor.
+  assert.ok(client.includes('unlockedFor(ev, pro) ?'), 'Events table cells are gated on unlockedFor')
+  assert.ok(client.includes("value={anyUnlocked ? stats.views.toLocaleString('en-AU') : 'Locked'}"), 'Overview views KPI reads Locked when nothing is unlocked')
+  assert.ok(client.includes('partialUnlock'), 'partial KPI sums are labelled as unlocked-only in their definitions')
+})
+
+test('the FAQ campaign-start answer sits behind the same cardsLive gate as step 02', () => {
+  const faq = read('../app/promoters/faq-section.tsx')
+  assert.ok(faq.includes('cardsLive'), 'the FAQ takes the cardsLive flag')
+  assert.ok(faq.includes('Straight away, as soon as payment is confirmed.'), 'live FAQ answer: starts on payment confirmation')
+  assert.ok(faq.includes('From the dashboard, as soon as you confirm it.'), 'closed FAQ answer is the gated branch, not an unconditional claim')
+  const page = read('../app/promoters/page.tsx')
+  assert.ok(page.includes('<FaqSection cardsLive={cardsLive} />'), '/promoters passes the same flag to the FAQ as to HowItWorks')
+  assert.ok(page.includes('<HowItWorks cardsLive={cardsLive} />'), '/promoters passes the same flag to step 02')
+})
+
+test('the activation claims are pinned as one set behind the one payments flag', () => {
+  // The three places that say when a campaign starts — step 02, the FAQ
+  // and PAYMENTS_COPY — are pinned together with the flag logic that gates
+  // them. Any one of them changing without the others (and without this
+  // pin being deliberately updated) fails the suite. The claims all agree
+  // on the parts the code makes unambiguous: while checkout is closed
+  // nothing is charged (the settled line leads the banner and every
+  // activation confirmation ends "no card was charged"), and the live
+  // branches of step 02 and the FAQ both key the start to payment
+  // confirmation.
+  const marketing = read('../app/promoters/marketing.tsx')
+  const faq = read('../app/promoters/faq-section.tsx')
+  assert.ok(marketing.includes("step.n === '02' && !cardsLive"), 'step 02 closed wording is flag-gated')
+  assert.ok(faq.includes('cardsLive\n        ?') || faq.includes('cardsLive ?'), 'FAQ campaign-start answer is flag-gated')
+  assert.ok(PAYMENTS_COPY.testBanner.startsWith(PAYMENTS_LINE), 'the banner leads with the settled payments line')
+  for (const s of [PAYMENTS_COPY.campaignActivated, PAYMENTS_COPY.proActivated, PAYMENTS_COPY.localActivated]) {
+    assert.ok(s.endsWith('no card was charged.'), `activation confirmation states the no-charge truth: ${s}`)
+  }
+  assert.ok(PAYMENTS_COPY.testBanner.includes('still activate straight away'), 'banner activation claim is pinned verbatim as part of the set')
+  assert.ok(marketing.includes('It starts as soon as payment is confirmed.'), 'live step 02 keys the start to payment confirmation')
+  assert.ok(faq.includes('as soon as payment is confirmed'), 'live FAQ keys the start to payment confirmation — the live branches agree')
+})

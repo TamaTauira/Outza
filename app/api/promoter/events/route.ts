@@ -9,6 +9,7 @@ import { listingHiddenOnCreate, parsePromoterListing } from '@/lib/promoter-list
 import { resolveListingPlace } from '@/lib/venue-place'
 import { unverifiedGate } from '@/lib/account-flow'
 import { listingWriteNeedsVerification } from '@/lib/account-trust'
+import { gatePromoterEventCounters } from '@/lib/promoter-events-payload'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,6 +63,25 @@ export async function GET() {
     prisma.venueClaimRequest.count({ where: { claimantUserId: me.id, status: { in: ['PENDING', 'DISPUTE'] } } })
       .catch((err) => { console.error('pending venue claims failed', (err as Error)?.message); return 0 }),
   ])
+  // H5 (audit v4, fix round 2): the payload itself is gated, not just the
+  // dashboard's display. Views/ticket clicks leave the server only for
+  // events unlocked under the reach loader's rule (lib/promoter-events-
+  // payload.ts): Promoter Pro on (or an admin), or a Campaign in
+  // ACTIVE/EXPIRED/PAUSED, or a Promotion in ACTIVE/EXPIRED on the event.
+  // The campaign lookup is guarded the way the reach loader guards it —
+  // if the Campaign table cannot be read, promotions and Pro still gate
+  // correctly and the dashboard still loads.
+  const campaignRows = await prisma.campaign.findMany({
+    where: { promoterId: me.id, status: { in: ['ACTIVE', 'EXPIRED', 'PAUSED'] } },
+    select: { eventId: true },
+  }).catch((err) => {
+    console.error('promoter campaign unlock lookup failed', (err as Error)?.message)
+    return [] as { eventId: string }[]
+  })
+  const gatedEvents = gatePromoterEventCounters(events, {
+    pro: me.role === 'ADMIN' || (!!user?.proUntil && user.proUntil > new Date()),
+    campaignEventIds: new Set(campaignRows.map((row) => row.eventId)),
+  })
   const ids = events.map((event) => event.id)
   const reactionCounts = new Map<string, number>()
   if (ids.length) {
@@ -78,7 +98,7 @@ export async function GET() {
     }
   }
   return NextResponse.json({
-    events: events.map((event) => ({ ...event, reactionCount: reactionCounts.get(event.id) ?? 0 })),
+    events: gatedEvents.map((event) => ({ ...event, reactionCount: reactionCounts.get(event.id) ?? 0 })),
     claims,
     pendingEventClaims,
     pendingVenueClaims,

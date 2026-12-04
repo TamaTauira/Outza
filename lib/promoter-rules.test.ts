@@ -76,7 +76,12 @@ test('the audience proof line is built only from recorded counts', () => {
   // A flat week adds no trend clause.
   assert.equal(
     audienceProofLine({ browsers: 10, saves: 5, browsersPrevWeek: 9, savesPrevWeek: 5, savedEvents: 5 }),
-    '10 people browsing this week · 5 events saved this week · an average of 1 saves per saved event',
+    '10 people browsing this week · 5 events saved this week · an average of 1 save per saved event',
+  )
+  // Singular counts read singular, in every clause.
+  assert.equal(
+    audienceProofLine({ browsers: 1, saves: 1, browsersPrevWeek: 0, savesPrevWeek: 0, savedEvents: 1 }),
+    '1 person browsing this week · 1 event saved this week · an average of 1 save per saved event',
   )
 })
 
