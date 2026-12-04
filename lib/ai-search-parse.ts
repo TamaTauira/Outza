@@ -498,6 +498,12 @@ export function fallbackParse(q: string, today: string) {
   if (/\b(lgbt\w*|queers?|gays?|prides?|lesbians?)\b/.test(s)) out.lgbtiq = true
   const money = s.match(/(?:under|below|less than)\s*\$?(\d+)/)
   if (money) out.maxPrice = Number(money[1])
+  // "cheap" is a budget too (audit v4 C3): it used to be parsed by
+  // nobody, so the constraint vanished silently. It takes the site's
+  // own low budget tier — the hints' budget vocabulary is free | 30 |
+  // 75 — and the sheet's understood-chips show it as "Under $30", so
+  // the interpretation is visible rather than silent.
+  if (out.maxPrice == null && /\bcheap\b/.test(s)) out.maxPrice = 30
   const dateNight = /\bdate night\b/.test(s)
   if (dateNight) {
     out.timeOfDay = 'evening'
@@ -663,6 +669,12 @@ export function interpretQuery(q: string, today: string, aiRaw?: any): AiFilters
   const fb = fallbackParse(q, today)
   const ai = aiRaw && typeof aiRaw === 'object' ? aiRaw : null
   const aiNamesYear = !!ai && (queryNamesYear(q, ai.dateFrom) || queryNamesYear(q, ai.dateTo))
+  // Every merge branch below applies the same maxPrice rule as the
+  // explicit-dates branch: the model's own cap wins, but a schema
+  // "maxPrice": null from the model must not erase the fallback's
+  // cap — that is how "cheap" (fb maxPrice 30) was silently dropped
+  // on the AI path for every query without an explicit date
+  // (audit v4 C3, red round 1).
   let merged: any
   if (fb.explicitDates) {
     merged = {
@@ -680,11 +692,11 @@ export function interpretQuery(q: string, today: string, aiRaw?: any): AiFilters
       dateTo: fb.dateTo,
     }
   } else if (ai && fb.dateFrom && !/\bnext\b/i.test(q)) {
-    merged = { ...ai, ...(!ai.category && fb.category ? { category: fb.category } : {}), dateFrom: fb.dateFrom, dateTo: fb.dateTo, timeOfDay: fb.timeOfDay ?? ai.timeOfDay, city: fb.city || ai.city }
+    merged = { ...ai, ...(!ai.category && fb.category ? { category: fb.category } : {}), dateFrom: fb.dateFrom, dateTo: fb.dateTo, timeOfDay: fb.timeOfDay ?? ai.timeOfDay, city: fb.city || ai.city, maxPrice: ai?.maxPrice ?? fb.maxPrice ?? null }
   } else if (ai && aiNamesYear) {
-    merged = { ...ai, city: fb.city || ai.city, category: ai.category || fb.category }
+    merged = { ...ai, city: fb.city || ai.city, category: ai.category || fb.category, maxPrice: ai?.maxPrice ?? fb.maxPrice ?? null }
   } else {
-    merged = ai ? { ...fb, ...ai, city: fb.city || ai.city, category: ai.category || fb.category, timeOfDay: fb.timeOfDay || ai.timeOfDay } : fb
+    merged = ai ? { ...fb, ...ai, city: fb.city || ai.city, category: ai.category || fb.category, timeOfDay: fb.timeOfDay || ai.timeOfDay, maxPrice: ai?.maxPrice ?? fb.maxPrice ?? null } : fb
   }
   if (/\b(live music|gigs?|concerts?)\b/i.test(q)) merged = { ...merged, category: 'Music' }
   // A model-supplied range that has already ended is a past ask too (the
