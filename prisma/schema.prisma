@@ -256,6 +256,9 @@ model User {
   /// When the person dismissed the confirm-email banner (FB2 / H6). NULL = not dismissed.
   /// Dismissal is honoured on every device; verification itself still gates publishing server-side.
   emailBannerDismissedAt DateTime?
+  /// When the person skipped the post-join profile step ("Make it yours") for good (Ruthless Audit v4, C2). NULL = not skipped.
+  /// A skip is honoured on every device and session; completing the step (a birth year) also ends it, as the need derives from birthYear.
+  profileGateDismissedAt DateTime?
   image               String?
   password            String?
   role                String    @default("CONSUMER") // CONSUMER | PROMOTER | ADMIN | PARTNER

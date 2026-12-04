@@ -1,100 +1,84 @@
 /**
- * Presentation and dismissal rules for the post-join profile gate
- * (components/profile-gate.tsx) — Ruthless Audit v3, finding C6.
+ * Presentation and dismissal rules for the post-join profile step
+ * ("Make it yours": home city, birth year, postcode) — Ruthless
+ * Audit v4, finding C2 (regression of v3 C6).
  *
- * The gate used to present the moment its /api/me check resolved, on
- * whatever page the member happened to be using: a fresh member who
- * tapped Plan on an event page got the full-screen profile card
- * instead, the modal layer paused everything beneath it, and the taps
- * the member made (Plan, Save, the city picker) never reached their
- * targets — the save they had tapped earlier never landed either.
- * These rules are the fix, kept pure so they are testable without a
- * browser:
+ * v3 narrowed the gate's old mid-task ambush to a modal on the first
+ * home stay of the session, but three defects survived in that
+ * design, all proven by v4 with a fresh production account:
  *
- * - The gate may only present at a natural break: the home page load.
- *   Never on an event page, never on top of a task in progress.
- * - It may not present while another dialog layer (the event peek, a
- *   sheet) is open — presenting then would pause that layer and eat
- *   its taps the same way.
- * - "Skip for now" dismisses the gate for the rest of the session.
- *   The dismissal is latched in memory as well as in sessionStorage,
- *   so it survives a remount of the gate component and a storage
- *   write that fails (private mode, storage blocked): a skip must
- *   never silently un-happen inside the session it was given in.
- * - The home break is the FIRST home stay of the session only: the
- *   first period spent on the home route after the session begins
- *   (which covers the post-join landing). Once the member leaves
- *   home, no later return may present the gate this session — a
- *   return home is itself the end of a task elsewhere (e.g. saving
- *   on an event page), so presenting there would ambush the member
- *   on the home surface exactly as the original defect did on the
- *   event page. Within that first stay the other rules still apply,
- *   so a presentation deferred by an open layer may still land later
- *   in the same stay.
+ * 1. The post-sign-up landing IS the first home stay, so the card
+ *    still ambushed the home landing as a full-screen intercept.
+ * 2. While the modal was up, Radix set pointer-events: none on
+ *    <body> and enabled only the gate's layer, so taps on a home
+ *    card's Save bookmark never reached their target.
+ * 3. "Skip for now" wrote only sessionStorage + an in-memory latch —
+ *    nothing on the account — so the card returned on the next
+ *    session, tab or browser.
+ *
+ * The v4 rules, kept pure so they are testable without a browser:
+ *
+ * - The step is needed only for a consumer with no birth year on
+ *   their account. Completing it (saving a birth year) ends the need
+ *   permanently, because the need is derived from the account.
+ * - A skip is recorded ON THE ACCOUNT (User.profileGateDismissedAt,
+ *   written via POST /api/me/profile-gate). Once the server says the
+ *   step was dismissed — or it was completed — it never shows again
+ *   for that account, on any device or browser.
+ * - The step has exactly one permitted appearance: an INLINE card at
+ *   the top of the account page. It is never a dialog, never an
+ *   overlay, never mounted on home or any other surface, so there is
+ *   no layer that can pause a page or eat a tap — the swallowed-tap
+ *   state is impossible by construction, not just avoided.
+ * - Until the additive account column is live, the dismiss route
+ *   answers persisted:false; the card then falls back to a
+ *   device-local flag (the verify-email banner's pattern) so a skip
+ *   still holds on the device that made it. The server flag wins the
+ *   merge whenever it exists.
  */
+
+export interface ProfileGateUser {
+  role?: string | null
+  birthYear?: number | null
+}
+
+/** The step is needed only while the account has no birth year. */
+export function profileGateNeeded(user: ProfileGateUser | null | undefined): boolean {
+  return !!user && user.role === 'CONSUMER' && user.birthYear == null
+}
+
+export interface ProfileGateVisibility {
+  needed: boolean
+  /** The account says the step was skipped (profileGateDismissedAt). */
+  serverDismissed: boolean
+  /** This device recorded a skip the server could not persist yet. */
+  localDismissed: boolean
+}
+
+/**
+ * The inline account-page card shows only while the step is needed
+ * and has never been skipped. Either dismissal record hides it; the
+ * server record is the durable one and is honoured on every device.
+ */
+export function shouldShowProfileGate(input: ProfileGateVisibility): boolean {
+  if (!input.needed) return false
+  if (input.serverDismissed) return false
+  if (input.localDismissed) return false
+  return true
+}
 
 export interface GateStorage {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
 }
 
-export const gateSkipKey = (uid: string) => `vp-profile-step-skip:${uid}`
+/** Device-local fallback record, used only until the account column is live. */
+export const gateLocalDismissKey = (uid: string) => `vp-profile-step-skip:${uid}`
 
-const dismissedThisSession = new Set<string>()
-
-export function markGateDismissed(uid: string, storage?: GateStorage | null): void {
-  dismissedThisSession.add(uid)
-  try { storage?.setItem(gateSkipKey(uid), '1') } catch {}
+export function markGateLocallyDismissed(uid: string, storage?: GateStorage | null): void {
+  try { storage?.setItem(gateLocalDismissKey(uid), '1') } catch {}
 }
 
-export function isGateDismissed(uid: string, storage?: GateStorage | null): boolean {
-  if (dismissedThisSession.has(uid)) return true
-  try { return storage?.getItem(gateSkipKey(uid)) === '1' } catch { return false }
-}
-
-/** The one natural break the gate may use: the home page load. */
-export function isGateBreakPath(pathname: string | null | undefined): boolean {
-  return pathname === '/'
-}
-
-/**
- * First-home-stay tracking. Module scope, like the dismissal latch
- * above, so it survives the gate component's remounts across soft
- * navigations: the stay is a property of the session, not of one
- * mount. States: the session has not reached home yet ('before'),
- * the member is in their first period on the home route ('active'),
- * or that period has ended ('ended') — after which no return home
- * this session can ever present the gate. An unknown route (null /
- * undefined pathname) changes nothing.
- */
-type HomeStay = 'before' | 'active' | 'ended'
-
-let homeStay: HomeStay = 'before'
-
-export function noteRoute(pathname: string | null | undefined): void {
-  if (isGateBreakPath(pathname)) {
-    if (homeStay === 'before') homeStay = 'active'
-  } else if (pathname != null) {
-    if (homeStay === 'active') homeStay = 'ended'
-  }
-}
-
-export function firstHomeStayActive(): boolean {
-  return homeStay === 'active'
-}
-
-export interface GatePresentation {
-  needed: boolean
-  dismissed: boolean
-  pathname: string | null | undefined
-  firstStay: boolean
-  otherLayerOpen: boolean
-}
-
-export function shouldPresentGate(input: GatePresentation): boolean {
-  if (!input.needed || input.dismissed) return false
-  if (!isGateBreakPath(input.pathname)) return false
-  if (!input.firstStay) return false
-  if (input.otherLayerOpen) return false
-  return true
+export function isGateLocallyDismissed(uid: string, storage?: GateStorage | null): boolean {
+  try { return storage?.getItem(gateLocalDismissKey(uid)) === '1' } catch { return false }
 }

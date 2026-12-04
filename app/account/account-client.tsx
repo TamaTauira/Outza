@@ -7,6 +7,7 @@ import { ArrowLeft, ChevronDown, Loader2 } from 'lucide-react'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { ProfileFields } from '@/components/profile-fields'
+import { ProfileGate } from '@/components/profile-gate'
 import { aboutYouStatus, profileDigits, visibleAboutErrors } from '@/lib/profile-shared'
 import { VibeCard } from './vibe-card'
 import { AccountCardHeader, SettingsSection } from '@/components/settings-section'
@@ -278,6 +279,7 @@ export function AccountClient() {
         <PageHeading>{promoter ? 'Promoter settings' : 'Your account'} {saving && <Loader2 className="inline h-5 w-5 animate-spin text-primary" />}</PageHeading>
         <p className="text-sm text-muted-foreground mt-1 break-all">{me.email}</p>
       </div>
+      {!promoter && <div className="mt-[var(--vp-card-gap)]"><ProfileGate user={me} onSaved={() => { void load() }} /></div>}
       {newMember ? (
         <div className="vp-card-grid mt-[var(--vp-card-gap)] min-w-0 items-start lg:grid-cols-2">
           <AccountGroup title="Your details" lede="About you, your interests, who you follow and your friends." open={openGroups.details} onToggle={() => toggleGroup('details')}>
