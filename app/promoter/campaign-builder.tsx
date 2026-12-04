@@ -162,7 +162,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
       <aside className="h-fit rounded-xl border border-border bg-background p-5 shadow-sm lg:sticky lg:top-6">
         <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">Order summary</p>
         <p className="mt-2 truncate font-semibold" title={selected?.title}>{selected?.title ?? 'No event selected'}</p>
-        <p className="text-xs text-muted-foreground">{days}-day campaign · starts immediately</p>
+        <p className="text-xs text-muted-foreground">{days}-day campaign · {stripeEnabled ? 'starts immediately' : 'starts in your dashboard, public when you pay'}</p>
         <div className="my-4 space-y-2 text-sm">
           {q.lines.map((l) => (
             <div key={l.key} className="flex justify-between gap-2">
@@ -179,7 +179,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
         <p className="mt-3 text-xs text-muted-foreground">AUD, GST inclusive. One-off payment. Placements are labelled Sponsored. <Link href="/refunds" className="underline">Refunds</Link>, including under the Australian Consumer Law, are on the refunds page.</p>
         {scheduleNote && <p className="mt-3 text-xs text-muted-foreground" role="status">{scheduleNote}</p>}
         <div className="mt-4"><PromoterTermsCheck id="campaign-promoter-terms" checked={agreePromoterTerms} onChange={setAgreePromoterTerms} /></div>
-        {placed && <p className="mt-3 text-sm" role="status">That campaign is live. Choose another package only if you mean to buy a second one.</p>}
+        {placed && <p className="mt-3 text-sm" role="status">{stripeEnabled ? 'That campaign is live. Choose another package only if you mean to buy a second one.' : 'That campaign is in your dashboard — it goes public when you pay. Choose another package only if you mean to buy a second one.'}</p>}
         <button onClick={checkout} disabled={busy || !selected} aria-describedby={selected ? undefined : 'campaign-activate-why'} className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 whitespace-normal rounded-xl bg-primary px-3 py-2 text-center text-sm font-semibold text-on-primary disabled:bg-muted disabled:text-muted-foreground">
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
           {review ? campaignConfirmLabel(formatAud(q.total), stripeEnabled) : 'Review campaign'}

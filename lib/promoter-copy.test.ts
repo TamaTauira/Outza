@@ -231,3 +231,24 @@ test('the activation claims are pinned as one set behind the one payments flag',
   assert.ok(marketing.includes('It starts as soon as payment is confirmed.'), 'live step 02 keys the start to payment confirmation')
   assert.ok(faq.includes('as soon as payment is confirmed'), 'live FAQ keys the start to payment confirmation — the live branches agree')
 })
+
+// Delta red (RED3) on the N7 resolution: the pinned PAYMENTS_COPY strings
+// are not the only confirmations a promoter sees. The Local recommendation
+// buy form hardcoded its own success toast (which never consumed the
+// pinned localActivated at all), the campaign builder declared a freshly
+// confirmed test-mode campaign "live" on the same screen as the corrected
+// toast, and the recommendations table labelled unpaid ACTIVE ads
+// "Live until …". The (b) truth — dashboard-only until paid — is pinned
+// at those render sites too, so the class cannot regress outside
+// PAYMENTS_COPY.
+test('the confirm flows render the pinned dashboard-only-until-paid truth', () => {
+  const buyForm = read('../components/local-ad-buy-form.tsx')
+  assert.ok(buyForm.includes('PAYMENTS_COPY.localActivated'), 'the local-ad buy form confirms with the pinned localActivated copy')
+  assert.ok(!buyForm.includes('recommendation is on'), 'the buy form must not announce an unpaid recommendation as on')
+  const builder = read('../app/promoter/campaign-builder.tsx')
+  assert.ok(builder.includes("stripeEnabled ? 'That campaign is live."), 'the placed-campaign message is gated on payments being live')
+  assert.ok(builder.includes('That campaign is in your dashboard — it goes public when you pay.'), 'the closed-checkout placed message states the (b) truth')
+  const tab = read('../app/promoter/local-ads-tab.tsx')
+  assert.ok(tab.includes("a.paymentMode !== 'test'"), 'the recommendations table excludes unpaid ads from Live')
+  assert.ok(tab.includes('In your dashboard — not public yet'), 'the recommendations table marks unpaid ads as not public yet')
+})

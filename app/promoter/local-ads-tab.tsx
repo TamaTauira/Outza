@@ -65,15 +65,17 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
                 </thead>
                 <tbody>
                   {ads.map((a) => {
-                    const live = a.status === 'ACTIVE' && !!a.endsAt && new Date(a.endsAt) > new Date()
+                    const running = a.status === 'ACTIVE' && !!a.endsAt && new Date(a.endsAt) > new Date()
+                    const live = running && a.paymentMode !== 'test'
+                    const held = running && a.paymentMode === 'test'
                     return (
                       <tr key={a.id} className="border-b border-border/60 last:border-0">
                         <td className="px-5 py-3"><p className="font-medium">{a.businessName}</p><p className="text-xs text-muted-foreground">{kindLabel(a.kind)}</p></td>
                         <td className="px-3 py-3"><Link href={`/events/${a.event.id}`} className="hover:text-primary underline-offset-2 hover:underline">{a.event.title}</Link><p className="text-xs text-muted-foreground">{fmt(a.event.date)} · {a.event.venueName}</p></td>
-                        <td className="px-3 py-3">{live ? <span className="text-emerald-700 dark:text-emerald-400 font-medium">Live until {fmt(a.endsAt)}</span> : a.status === 'PENDING' ? <span className="text-amber-700 dark:text-amber-400">Awaiting payment</span> : <span className="text-muted-foreground">Ended</span>}</td>
+                        <td className="px-3 py-3">{live ? <span className="text-emerald-700 dark:text-emerald-400 font-medium">Live until {fmt(a.endsAt)}</span> : held ? <span className="text-amber-700 dark:text-amber-400">In your dashboard — not public yet</span> : a.status === 'PENDING' ? <span className="text-amber-700 dark:text-amber-400">Awaiting payment</span> : <span className="text-muted-foreground">Ended</span>}</td>
                         <td className="px-3 py-3 text-right tabular-nums">{a.views.toLocaleString('en-AU')}</td>
                         <td className="px-3 py-3 text-right tabular-nums">{a.clicks.toLocaleString('en-AU')}</td>
-                        <td className="px-5 py-3 text-right tabular-nums">{formatAud(a.amountCents)}{a.paymentMode === 'test' && <span className="block text-xs text-muted-foreground">no charge</span>}{live && <button type="button" onClick={() => setCancelAd(a)} className="block ml-auto mt-1 text-xs text-muted-foreground underline">Cancel</button>}</td>
+                        <td className="px-5 py-3 text-right tabular-nums">{formatAud(a.amountCents)}{a.paymentMode === 'test' && <span className="block text-xs text-muted-foreground">no charge</span>}{(live || held) && <button type="button" onClick={() => setCancelAd(a)} className="block ml-auto mt-1 text-xs text-muted-foreground underline">Cancel</button>}</td>
                       </tr>
                     )
                   })}
