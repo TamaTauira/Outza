@@ -1,4 +1,4 @@
-/** Public profiles. The Organization sameAs graph uses this full list, in this order; the footer shows the same full list (FOOTER_SOCIAL, below). */
+/** Public profiles. The Organization sameAs graph uses this full list, in this order. */
 export const SITE_SOCIAL = [
   { id: 'instagram', label: 'Instagram', href: 'https://www.instagram.com/vibe.peep' },
   { id: 'tiktok', label: 'TikTok', href: 'https://www.tiktok.com/@vibe.peep' },
@@ -12,10 +12,14 @@ export const SITE_SOCIAL = [
 export type SocialId = (typeof SITE_SOCIAL)[number]['id']
 
 /**
- * The footer shows every public profile, in site order — the full
- * SITE_SOCIAL list (owner direction 2026-12-03, reversing the B13
- * three-channel subset). The same list backs the Organization sameAs
- * graph, so the footer and the graph can never drift apart.
+ * The footer shows ALL seven channels, in site order — the full SITE_SOCIAL
+ * set (owner direction 2026-12-04: "ensure all socials links are shown",
+ * given at the footer slim-down approval; it supersedes the three-active-
+ * channels subset approved earlier the same day, which had itself
+ * superseded the 2026-12-03 full-set direction). The About hub's
+ * "Follow us" section shows the same full set, and SITE_SAME_AS below
+ * derives from it too, so the footer, the hub and the schema graph can
+ * never drift apart.
  */
 export const FOOTER_SOCIAL = SITE_SOCIAL
 

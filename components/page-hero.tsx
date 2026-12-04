@@ -27,14 +27,16 @@ const PAGES: Record<PageHeroVariant, PageHeroSpec> = {
   },
   saved: {
     title: 'The keepers.',
-    lede: 'Your little collection of good times. All the things you’ve spotted, loved and don’t want to forget.',
+    lede: 'Your little collection of good times.',
     image: SAVED_HERO_SRC,
     // The keeper art is square: on wide, short heroes centre the crop on the
     // face instead of the frame's vertical middle, which slices the eyes.
     imageClassName: 'object-cover object-[50%_42%]',
     // B27 (H5 Option B): the filter/view control row shares the slim
-    // 150px with the lede, so the lede takes the staged one-line clamp
-    // (the owner saw and approved the ellipsis at this height).
+    // 150px with the lede, so the lede takes the staged one-line clamp.
+    // Audit v4 N4: the copy itself is now short enough to fit that one
+    // line whole at 390px — no mid-sentence ellipsis. Height and
+    // structure are the owner-settled ones and do not change.
     clampLedeWhenSlim: true,
   },
   together: {

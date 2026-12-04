@@ -44,6 +44,15 @@ export type OutingTemplate = {
   toMin?: number
   /** Untimed listings are kept. Timed ones outside the window are dropped. */
   allowUntimed?: boolean
+  /**
+   * The blurb itself asserts this template's window ("evening
+   * listings", "in the afternoon"), so the relaxed fallback in
+   * buildOuting may loosen the hop distance but must never widen
+   * the window or admit untimed stops the template excludes —
+   * otherwise the plan renders a stop its own blurb contradicts
+   * (audit v4 C3, red round 1).
+   */
+  blurbLocksWindow?: boolean
   stops: number
 }
 
@@ -56,7 +65,11 @@ export const OUTING_TEMPLATES: OutingTemplate[] = [
     blurb: 'Two evening listings on a Saturday, with a dinner idea and a way to get between them. Dinner is a map search, not a booking.',
     weekday: 6,
     categories: ['Music', 'Arts & Culture', 'Food & Drink', 'Nightlife'],
-    fromMin: 16 * 60,
+    // The blurb calls these "evening listings", so the window opens at
+    // 5pm — the site's evening boundary (audit v4 C3: a 4:00pm stop was
+    // rendered under this blurb and described as an evening listing).
+    fromMin: 17 * 60,
+    blurbLocksWindow: true,
     stops: 2,
   },
   {
@@ -81,6 +94,7 @@ export const OUTING_TEMPLATES: OutingTemplate[] = [
     fromMin: 12 * 60,
     toMin: 18 * 60,
     allowUntimed: true,
+    blurbLocksWindow: true,
     stops: 3,
   },
 ]
@@ -264,11 +278,17 @@ export function buildOuting(template: OutingTemplate, events: OutingEvent[], cit
   let picked = strict.picked
   let date = strict.date
   if (picked.length < template.stops) {
-    const relaxedWindow: TimeWindow = {
-      fromMin: template.fromMin != null ? Math.max(0, template.fromMin - 180) : undefined,
-      toMin: template.toMin != null ? Math.min(24 * 60, template.toMin + 180) : undefined,
-      allowUntimed: true,
-    }
+    // A blurb-locked template keeps its own window under relaxation:
+    // only the hop-distance cap (below) loosens. Widening the window
+    // here is what let a 4:00pm stop ship as an "evening listing"
+    // whenever strict stock was thin.
+    const relaxedWindow: TimeWindow = template.blurbLocksWindow
+      ? { fromMin: template.fromMin, toMin: template.toMin, allowUntimed: template.allowUntimed }
+      : {
+          fromMin: template.fromMin != null ? Math.max(0, template.fromMin - 180) : undefined,
+          toMin: template.toMin != null ? Math.min(24 * 60, template.toMin + 180) : undefined,
+          allowUntimed: true,
+        }
     const relaxed = bestDay(poolFor(template, events, city, relaxedWindow), template.stops, null)
     if (relaxed.picked.length > picked.length) {
       picked = relaxed.picked

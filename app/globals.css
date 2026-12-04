@@ -598,6 +598,18 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   /* The list row's time column is 74px wide (the approved grid), narrower
      than the board cards' 4.75rem clock. */
   .vp-mrow .vp-clock { width: 74px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
+  /* Board cards wear the same tight unit (audit v4 H2): the board
+     clock's fixed 1.4rem meridiem column and 0.2rem gap printed
+     "6:30 am" with dead air inside the unit, while every other
+     surface prints "6:30am". The meridiem column is content-sized
+     with no gap, so the unit hugs and ends flush right on the card's
+     4.75rem clock edge, exactly as the list rows do. The next-day
+     superscript (.vp-clock-note) is positioned from the am/pm span's
+     box, which is now the meridiem's own width — the note still
+     hangs off the am/pm, and the card's -5px pull-back below keeps
+     it inside the card edge. */
+  .vp-board-card .vp-clock { grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
+  .vp-board-card .vp-clock-ap { width: auto; }
   /* The list row's next-day marker (v15 P1, owner decision, 2026-11-30):
      a tiny grey "+1" floated above the end time's am/pm, centred on it,
      so the end unit itself stays one tight string — the marker takes no
@@ -714,12 +726,16 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     box-sizing: border-box;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 44px;
-    grid-template-rows: 20px 20px 44px;
+    /* The title track is two lines tall (audit v4 N10, below), so the
+       body is 134px: 40 + 20 + 44 of tracks, two 6px row gaps and
+       18px of padding. Every board card — Discover and Local share
+       this card — keeps the one uniform height. */
+    grid-template-rows: 40px 20px 44px;
     column-gap: 8px;
     row-gap: 6px;
-    height: 114px;
-    min-height: 114px;
-    max-height: 114px;
+    height: 134px;
+    min-height: 134px;
+    max-height: 134px;
     padding: 10px 12px 8px;
     overflow: hidden;
   }
@@ -732,14 +748,26 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
     min-width: 0;
     height: 20px;
   }
-  .vp-board-title,
+  /* The title line takes the full two-line track, its clock sitting
+     on the first line. */
+  .vp-board-body > .vp-board-line:first-child { height: 40px; align-items: start; }
   .vp-board-venue {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* Two-line titles (audit v4 N10): the board title wraps to two
+     lines instead of cutting mid-word on one ("Free Monthly Comm…").
+     The clamp itself is the shared card's own treatment — the
+     Tailwind line-clamp-2 utility the rail card wears (audit v2
+     P10 / R-19), applied on the title element in
+     listing-board-card.tsx — so this rule carries only the type,
+     and globals.css keeps its ban on a hand-rolled two-line clamp
+     (the retired list-row title rule, pinned in list-row.test.ts). */
   .vp-board-title {
+    min-width: 0;
+    overflow: hidden;
     font-size: 15px;
     font-weight: 600;
     line-height: 20px;
@@ -765,7 +793,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
   /* The card's actions column: the Save / Itinerary pair stacked
      bare at the body's right edge (owner, 2026-12-03 — the same
      stack the list rows wear; the pair sat side by side in the foot
-     until now). The column spans all three body lines: 96px of
+     until now). The column spans all three body lines: 116px of
      tracks and gaps against the stack's 88px (two true 44px
      targets), centred, so the card's height and the foot's own
      line are untouched — the chip and price keep the foot, the
@@ -836,7 +864,7 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
       height: 100%;
       aspect-ratio: auto;
     }
-    .vp-board-body { flex: 1; align-content: center; }
+    .vp-board-body { flex: 1; align-content: center; height: auto; min-height: 0; max-height: none; }
     .vp-guide-rows { display: block; }
     .vp-guide-cards { display: none; }
   }
@@ -1391,133 +1419,22 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
   background: #48484A;
 }
 
-.vp-foot-grid {
-  display: grid;
-  gap: 0;
-}
-.vp-foot-brand { margin-bottom: 0.5rem; }
-.vp-foot-static { display: none; }
-.vp-foot-acc {
-  border-top: 1px solid hsl(var(--border));
-}
-.vp-foot-acc summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 2.75rem;
-  cursor: pointer;
-  list-style: none;
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: hsl(var(--muted-foreground));
-}
-.vp-foot-acc summary::-webkit-details-marker { display: none; }
-.vp-foot-acc summary::after {
-  content: "";
-  width: 0.45rem;
-  height: 0.45rem;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(45deg);
-  margin-right: 0.35rem;
-}
-.vp-foot-acc[open] summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
-.vp-foot-panel { padding-bottom: 0.75rem; }
-.vp-foot-list,
-.vp-foot-cities { margin: 0; padding: 0; list-style: none; }
 .vp-foot-link {
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
-  /* Audit v3 H10: link lists get 6px of vertical padding and a 28px
-     line-height so footer city/legal links are comfortably tappable. */
   padding: 6px 0;
   line-height: 1.75rem;
   font-size: 0.9375rem;
   color: hsl(var(--foreground));
 }
 .vp-foot-link:hover { color: hsl(var(--primary)); }
-.vp-foot-cities { display: flex; flex-wrap: wrap; column-gap: 1rem; }
 
-/* Open link groups (R-44): visible at every width, no accordion. On
-   phones they take the accordion's hairline rhythm; on desktop the grid
-   gap spaces them and the border goes away. */
-.vp-foot-static.vp-foot-static--always { display: block; }
-.vp-foot-slot--open {
-  border-top: 1px solid hsl(var(--border));
-  padding: 0.9rem 0 0.5rem;
-}
-.vp-foot-static--always .vp-foot-label {
-  margin: 0 0 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: hsl(var(--muted-foreground));
-}
-
-/* N3 (Ruthless Audit v3): the legal links close the footer under the
-   join block, in two columns. Rows keep the B12 .vp-foot-link treatment
-   (6px padding, 28px line-height, 44px min-height) at every width — the
-   desktop .vp-foot-list shrink does not reach this list. */
-.vp-foot-legal { margin-top: 2rem; }
-.vp-foot-legal .vp-foot-label {
-  margin: 0 0 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: hsl(var(--muted-foreground));
-}
-.vp-foot-legal-list {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  column-gap: 1.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* The footer signs off on the tagline, under the small print (R-44). */
-.vp-foot-signoff {
-  margin: 1.5rem 0 0;
-  padding-top: 1rem;
-  border-top: 1px solid hsl(var(--border));
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: hsl(var(--foreground));
-}
-
-@media (min-width: 1024px) {
-  .vp-foot-slot--open { border-top: 0; padding: 0; }
-  .vp-foot-static--always .vp-foot-label { margin-bottom: 0.75rem; }
-  .vp-foot-grid {
-    grid-template-columns: minmax(22.5rem, 1.35fr) minmax(0, 0.8fr) minmax(13rem, 1.45fr) minmax(0, 0.8fr);
-    gap: 2rem;
-    align-items: start;
-  }
-  .vp-foot-brand { margin-bottom: 0; }
-  /* A closed <details> stays closed in Chromium even if the panel is display:block. Desktop gets a plain list. */
-  .vp-foot-acc { display: none; }
-  .vp-foot-static { display: block; }
-  .vp-foot-label {
-    margin: 0 0 0.75rem;
-    font-size: 0.75rem;
-    font-weight: 650;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
-  }
-  .vp-foot-list .vp-foot-link { min-height: 2rem; font-size: 0.875rem; }
-  .vp-foot-cities {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    column-gap: 1.5rem;
-  }
-  .vp-foot-cities .vp-foot-link { min-height: 2rem; font-size: 0.875rem; }
-}
+/* Aboriginal flag colours for the About hub's Acknowledgement of Country
+   card — kept in CSS so app/about/page.tsx carries no raw hex (check-design). */
+.vp-flag-black { fill: #000; }
+.vp-flag-red { fill: #cc0000; }
+.vp-flag-yellow { fill: #ffcd00; }
 
 @media (max-width: 1023px) {
   body:has(.vp-promoter-tabbar) { padding-bottom: 4.5rem; }

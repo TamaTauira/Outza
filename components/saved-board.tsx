@@ -28,7 +28,7 @@ import { formatVenueLine } from '@/lib/place'
 import { notifyAddedToItinerary, notifyRemovedFromItinerary } from '@/lib/notify'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayTitle } from '@/lib/display-public'
-import { isLocalSaveId, nextUpSave, partitionSaved, savedWhenParts, sortSavedSoonest } from '@/lib/saved-scope'
+import { isLocalSaveId, isSavedEvent, nextUpSave, partitionSaved, savedWhenParts, sortSavedSoonest } from '@/lib/saved-scope'
 import { displaySuburb, tidyVenueName } from '@/lib/cities'
 import { coordsFitCity } from '@/lib/travel'
 import { eventPath } from '@/lib/seo'
@@ -63,7 +63,14 @@ function weekendKeys(today: string) {
 }
 
 export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | null; nowMinutes: number; onBrowse: () => void }) {
-  const { saved, isSaved, toggle, signedIn, reminderOn, toggleReminder, loaded: savedLoaded } = useSaved()
+  const { allSaved, toggle, signedIn, reminderOn, toggleReminder, loaded: savedLoaded } = useSaved()
+  // Audit v4 H1: the board reads the account's full save list (past
+  // saves included) and partitions it below — useSaved's `saved` list
+  // keeps its finished-event filter for every other surface. isSaved
+  // is judged against this same full list, so a past save's row still
+  // reads as saved in its Past saves grouping.
+  const saved = allSaved
+  const isSaved = (id: string, seriesKey?: string | null) => isSavedEvent(saved, id, seriesKey)
   const itinerary = useItinerary()
   const [tab, setTab] = useState<Tab>('all')
   // The default view is the compact list (audit v3 H6): the shared 92px
@@ -223,7 +230,14 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             (audit v3 H6/H7): it snaps chip-by-chip so a chip never
             rests clipped mid-word, and its right edge fades where it
             overflows (the fade lifts at lg, where the rail fits its
-            row beside the toggle). The chips themselves are the
+            row beside the toggle). Audit v4 N11: in this one-row
+            composition the phone rail window is ~206px — even a
+            shortened "Upcoming (N)" label cannot fit whole beside
+            "All saved (N)" and the gap (118 + 8 + ~115px > 206px),
+            so the fade is the fix that works at every count width;
+            it is widened to 3.5rem so a chip entering the fade reads
+            unmistakably as scrollable overflow, not as a chip covered
+            by the toggle. The row's structure is unchanged. The chips themselves are the
             standard Chip — flat-orange selected, the one treatment.
             The toggle sits beside the rail at its own natural
             width: at phone widths it takes the shared control's
@@ -233,7 +247,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             driving the same state, each hidden at the other's
             widths. */}
         <div className={`${signedIn ? 'mt-2' : 'mt-5'} flex items-center gap-3`}>
-          <div className="flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] lg:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
+          <div className="flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-3.5rem),transparent)] lg:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
             {tabs.map((item) => (
               <Chip key={item.key} onDark pressed={tab === item.key} onClick={() => setTab(item.key)} className="snap-start">
                 {item.label}{saved.length > 0 && item.count != null ? ` (${item.count})` : ''}

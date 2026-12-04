@@ -90,7 +90,7 @@ export function ListingBoardCard({
       </span>
       <div className="vp-board-body">
         <div className="vp-board-line">
-          <Link href={href} scroll={false} className="vp-board-title after:absolute after:inset-0 after:z-0 after:content-[''] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary">{title}</Link>
+          <Link href={href} scroll={false} className="vp-board-title line-clamp-2 after:absolute after:inset-0 after:z-0 after:content-[''] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary">{title}</Link>
           <span className="vp-board-slot"><ListClock when={when} part="start" /></span>
         </div>
         <div className="vp-board-line">

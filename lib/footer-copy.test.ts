@@ -8,9 +8,10 @@ import test from 'node:test'
 // removed (2026-11-29) — the line, its LISTING_SOURCES_LINE constant and
 // the footer paragraph that rendered it are all gone. The neighbouring
 // disclaimer — "VibePeep is an independent listings guide — information
-// only, no warranties." — stays. These pins hold both halves of that:
-// the sources line must not come back, and the disclaimer must not be
-// lost with it.
+// only, no warranties." — stayed in the footer until the 2026-12-04 footer
+// slim-down, when it moved to the About hub's Legal section with the rest
+// of the long tail. These pins hold all of that: the sources line must not
+// come back anywhere, and the disclaimer must not be lost in the move.
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -32,7 +33,7 @@ test('the footer does not render the listing-sources line', () => {
   )
 })
 
-test('the independent-guide disclaimer stays in the footer', () => {
+test('the independent-guide disclaimer lives on the About hub, verbatim', () => {
   const links = read('./site-links.ts')
   assert.ok(
     links.includes(
@@ -41,5 +42,18 @@ test('the independent-guide disclaimer stays in the footer', () => {
     'site-links.ts must keep SITE_DISCLAIMER with its exact wording',
   )
   const footer = read('../components/site-footer.tsx')
-  assert.ok(footer.includes('{SITE_DISCLAIMER}'), 'site-footer.tsx must still render SITE_DISCLAIMER')
+  assert.ok(!footer.includes('SITE_DISCLAIMER'), 'the slim footer no longer renders SITE_DISCLAIMER (2026-12-04)')
+  const about = read('../app/about/page.tsx')
+  assert.ok(about.includes('{SITE_DISCLAIMER}'), 'the About hub Legal section must render SITE_DISCLAIMER')
+})
+
+test('the full acknowledgement text lives on the About hub, verbatim', () => {
+  const about = read('../app/about/page.tsx')
+  assert.ok(about.includes('id="acknowledgement-of-country"'), 'the About acknowledgement section carries the footer link anchor')
+  assert.ok(about.includes('{ACKNOWLEDGEMENT_OF_COUNTRY}'), 'the About hub renders the full acknowledgement text')
+  const cities = read('./cities.ts')
+  assert.ok(
+    cities.includes('Always was, always will be Aboriginal land.'),
+    'lib/cities.ts keeps the full acknowledgement wording untouched',
+  )
 })

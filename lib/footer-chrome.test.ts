@@ -2,17 +2,21 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { FOOTER_SOCIAL, SITE_SAME_AS, SITE_SOCIAL } from './site-social'
+import { footerPaths, sitemapPaths } from './site-links'
 
-// B13 (R-44, R-12, R-66) pins, with the socials pin updated by the
-// 2026-12-03 owner direction that reversed the B13 subset:
-// - the footer shows every public profile — the full SITE_SOCIAL list,
-//   in site order — and the same list backs the Organization sameAs graph;
-// - the Explore/Company footer groups stand open at every width and
-//   only Cities keeps its default-closed phone accordion (PR #523);
-//   Legal stood open in the grid until N3 (Ruthless Audit v3) moved it
-//   below the end-of-page join block as a two-column list — still fully
-//   visible, never behind an accordion;
-// - the footer ends on the tagline sign-off, under the disclaimer;
+// Footer slim-down pins (owner approval 2026-12-04, superseding the B13/N3
+// footer structure; the socials set was settled by the owner's approval
+// amendment the same day — all seven channels are shown, superseding both
+// the 2026-12-03 full-set direction's replacement and the three-channel
+// subset briefly approved earlier on 2026-12-04):
+// - the footer is one acknowledgement line plus one row: © line, Privacy,
+//   Terms, Contact, About, For promoters, Weekly digest, and all seven
+//   social channels (Instagram, TikTok, Threads, YouTube, X, Facebook,
+//   LinkedIn);
+// - SITE_SOCIAL and SITE_SAME_AS stay the full seven — the schema graph is
+//   untouched, and the About hub's "Follow us" shows the full set;
+// - the sitemap path set is independent of the rendered footer and loses
+//   no URL (sitemapPaths() === the old footerPaths() set);
 // - bottom-nav labels can never paint outside their cells (the overflow
 //   exception that let a letter slide under the Ask orb is gone) and the
 //   labels fit by geometry: the R-12 stepped tracking was replaced by
@@ -55,30 +59,37 @@ test('the footer renders FOOTER_SOCIAL, not the raw list', () => {
   assert.ok(!footer.includes('SITE_SOCIAL.map'), 'site-footer.tsx must not render the full SITE_SOCIAL list')
 })
 
-test('link groups stand open; only Cities keeps the accordion', () => {
+test('the slim footer carries the one-line acknowledgement and the single row', () => {
   const footer = read('../components/site-footer.tsx')
-  assert.ok(footer.includes('title="Cities" links={FOOTER_CITY_LINKS} cities accordion'), 'Cities keeps its accordion')
-  assert.ok(!/<details[^>]*\bopen\b/.test(footer), 'no footer accordion may start open (Cities stays default-closed)')
-  assert.ok(footer.includes('title="Explore" links={EXPLORE_LINKS} />'), 'Explore stands open')
-  assert.ok(footer.includes('title="Company" links={COMPANY_LINKS}'), 'Company stands open')
-  // N3: Legal left the grid for the two-column block under the join block.
-  assert.ok(footer.includes('className="vp-foot-legal"'), 'Legal closes the footer as its own open block (N3)')
-  assert.ok(footer.includes('LEGAL_LINKS.map'), 'the legal block renders every legal link (N3)')
   assert.ok(
-    footer.indexOf('vp-foot-legal') > footer.indexOf('variant="join"'),
-    'the legal block sits below the join block (N3)',
+    footer.includes('VibePeep acknowledges the Traditional Owners of Country throughout Australia and pays respect to Elders past and present.'),
+    'the one-line acknowledgement is in the footer',
   )
+  assert.ok(footer.includes('/about#acknowledgement-of-country'), 'the acknowledgement links to the About hub section')
+  assert.ok(footer.includes('© {year} VibePeep'), 'the © line names VibePeep')
+  for (const href of ['/privacy', '/terms', '/contact', '/about', '/promoters', '/about#weekly-digest']) {
+    assert.ok(footer.includes(`href: '${href}'`), `the footer row links ${href}`)
+  }
+  for (const gone of ['DigestCapture', 'FOOTER_CITY_LINKS', 'EXPLORE_LINKS', 'COMPANY_LINKS', 'LEGAL_LINKS', 'SITE_DISCLAIMER', 'BRAND_TAGLINE', 'SuggestionLink', 'vp-foot-grid', 'vp-foot-signoff']) {
+    assert.ok(!footer.includes(gone), `the slim footer must not carry ${gone}`)
+  }
   const globals = read('../app/globals.css')
-  assert.ok(globals.includes('.vp-foot-static.vp-foot-static--always { display: block; }'), 'open groups display at every width')
-  assert.ok(globals.includes('.vp-foot-legal-list'), 'the legal list is a two-column grid (N3)')
+  assert.ok(globals.includes('.vp-foot-link {'), 'the slim footer link treatment stays in globals')
+  assert.ok(!globals.includes('.vp-foot-grid'), 'the dead footer grid CSS is removed')
+  assert.ok(!globals.includes('.vp-foot-legal-list'), 'the dead legal-list CSS is removed')
 })
 
-test('the footer ends on the tagline sign-off, after the disclaimer', () => {
-  const footer = read('../components/site-footer.tsx')
-  const disclaimerAt = footer.indexOf('{SITE_DISCLAIMER}')
-  const signoffAt = footer.indexOf('vp-foot-signoff')
-  assert.ok(disclaimerAt >= 0 && signoffAt > disclaimerAt, 'the sign-off follows the disclaimer')
-  assert.ok(footer.includes('VibePeep — {BRAND_TAGLINE}'), 'the sign-off carries the brand tagline')
+test('the sitemap path set survives the slim footer unchanged', () => {
+  assert.deepEqual(sitemapPaths(), footerPaths())
+  assert.deepEqual(
+    [...sitemapPaths()].sort(),
+    [
+      '/about', '/accessibility', '/adelaide/events', '/attributions', '/brisbane/events', '/canberra/events',
+      '/contact', '/darwin/events', '/disclaimer', '/faq', '/gold-coast/events', '/hobart/events',
+      '/how-listings-work', '/legal/archive', '/local', '/melbourne/events', '/perth/events', '/pricing',
+      '/privacy', '/promoters', '/refunds', '/sydney/events', '/terms', '/terms/promoters', '/together',
+    ].sort(),
+  )
 })
 
 test('nav labels cannot paint outside their cells, and the C1 geometry holds the fit', () => {
@@ -89,15 +100,10 @@ test('nav labels cannot paint outside their cells, and the C1 geometry holds the
     const window = lines.slice(i, i + 6).join('\n')
     assert.ok(!window.includes('overflow: visible'), `bottom-nav.css:${i + 1} tab-label rule must not allow visible overflow`)
   })
-  // The base rule is the containment the whole fix leans on: hidden
-  // overflow + ellipsis, so a too-wide label can never reach the Ask face.
   const base = css.match(/\.vp-tab-label \{([^}]*)\}/)
   assert.ok(base, 'base .vp-tab-label rule exists')
   assert.ok(base[1].includes('overflow: hidden'), 'base label rule hides overflow')
   assert.ok(base[1].includes('text-overflow: ellipsis'), 'base label rule ellipsises')
-  // C1 supersedes the R-12 stepped tracking: labels are 11px at
-  // letter-spacing 0 in the base rule, and no container tracking steps
-  // may come back — the fit is held by the column geometry instead.
   assert.ok(base[1].includes('font-size: 11px'), 'base label rule sets 11px labels (C1)')
   assert.ok(base[1].includes('letter-spacing: 0'), 'base label rule sets letter-spacing 0 (C1)')
   const steps = [...css.matchAll(/@container \(max-width: ([\d.]+)rem\) \{\s*\.vp-tab-label \{\s*letter-spacing: (-[\d.]+em)/g)].map(

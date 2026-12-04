@@ -885,8 +885,11 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
           <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-free" />
           <span><span className="font-semibold text-foreground">{firstLoad || countGated ? '…' : listedCount}</span> {listedCount === 1 ? 'event' : 'events'} in {placeName}{boardWindowSuffix(effectiveWindow)}</span>
         </span>
-        {span?.spanning && !loading && !staleCity && !staleQuery && <span>· {dayLabel(span.from, today)} – {dayLabel(span.to, today)}</span>}
-        {!loading && !staleCity && !staleQuery && !countGated && untimedShown.length > 0 && <span>· {untimedShown.length} all-day</span>}
+        {/* The separator spans carry their leading space in the text
+            itself (audit v4 N8): as bare flex items their text joined
+            the count phrase as "from now· 1 all-day". */}
+        {span?.spanning && !loading && !staleCity && !staleQuery && <span>{' · '}{dayLabel(span.from, today)} – {dayLabel(span.to, today)}</span>}
+        {!loading && !staleCity && !staleQuery && !countGated && untimedShown.length > 0 && <span>{' · '}{untimedShown.length} all-day</span>}
         {isToday && !staleCity && !staleQuery && endedTotal > 0 && effectiveWindow !== 'now' && effectiveWindow !== 'hour' && (
           <label className="ml-2 inline-flex items-center gap-1.5 cursor-pointer select-none">
             <input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} className="w-4 h-4 accent-[hsl(var(--primary))]" />

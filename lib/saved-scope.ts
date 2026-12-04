@@ -151,26 +151,44 @@ export type SavedTiming = {
 }
 
 /**
- * Past vs upcoming for the Saved page (audit v3 H6): a save is PAST once
- * its END time has passed, judged by the site's one finished-event rule
- * (isPastEvent in lib/seo) — the same rule that keeps finished events off
- * the board. That rule carries the edge cases deliberately:
- * - a multi-day save whose run is still going is NOT past: its endDate
- *   keeps it upcoming until the run's last day, and on that day its own
- *   clock finish governs;
- * - a save with no end time invents no finish: it stays upcoming for the
- *   whole of its (last) day — the multi-day end-time guard's convention,
- *   never a guessed closing time;
- * - an after-midnight finish (end earlier than start) rolls to the next
- *   morning, so a late night out is not "past" at midnight.
- * The partition is display-only: nothing stored changes, and a past save
- * is still the user's save — it is shown under "Past saves", excluded
- * from the "Coming up" count and never badged NEXT UP.
+ * Past vs upcoming for the Saved page (audit v3 H6, corrected by audit
+ * v4 H1): a save is PAST once the end of the session the user saved has
+ * passed. What counts as the end, deliberately:
+ * - With a clock end time, the end is that time on the save's own date
+ *   (an after-midnight finish rolls to the next morning, as elsewhere).
+ *   The listing's endDate does NOT extend a timed session: endDate is
+ *   the last date of the listing's run or series (Bauble Workshop's
+ *   record spans Thu 3 & Thu 10 Dec, 12:00-13:00 each day), and v3's
+ *   partition delegated to isPastEvent — the board's finished rule,
+ *   which keeps a listing alive until its endDate — so the Thu 3 Dec
+ *   session stayed "upcoming" until Thu 10 Dec and was counted in
+ *   Coming up. That is the v4 H1 root cause: the partition was built,
+ *   but it judged a different end than the save's own session end.
+ * - With no end time, no finish is invented (the settled multi-day
+ *   end-time guard convention): the save stays upcoming for the whole
+ *   of its last day — its endDate's day when the listing spans days,
+ *   else its own day — exactly as isPastEvent judges it.
+ * - A stored endsAt instant in the past is past, as in isPastEvent.
+ * The partition is display-only: nothing stored changes, and a past
+ * save is still the user's save — it is shown under "Past saves",
+ * excluded from the "Coming up" count and never badged NEXT UP.
  */
+export function isPastSave(ev: SavedTiming, now = new Date()): boolean {
+  const end = clockMinutesOf(ev.endTime)
+  const start = clockMinutesOf(ev.time)
+  // A real clock finish (00:00-00:00 is the all-day placeholder, not a
+  // finish) is judged on the save's own date: the endDate span is the
+  // listing's run, not this session's length.
+  if (end != null && !(end === 0 && (start == null || start === 0))) {
+    return isPastEvent({ ...ev, endDate: null }, now)
+  }
+  return isPastEvent(ev, now)
+}
+
 export function partitionSaved<T extends SavedTiming>(list: T[], now = new Date()): { upcoming: T[]; past: T[] } {
   const upcoming: T[] = []
   const past: T[] = []
-  for (const ev of list) (isPastEvent(ev, now) ? past : upcoming).push(ev)
+  for (const ev of list) (isPastSave(ev, now) ? past : upcoming).push(ev)
   return { upcoming, past }
 }
 
