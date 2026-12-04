@@ -111,8 +111,10 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
   // stored does not change.
   const { upcoming, past } = useMemo(() => partitionSaved(sorted, now), [sorted, now])
   // NEXT UP is the earliest upcoming save whose start is still ahead;
-  // a save that is on now is upcoming, but it is not next up.
-  const nextUp = useMemo(() => nextUpSave(upcoming, now), [upcoming, now])
+  // a save that is on now is upcoming, but it is not next up. A
+  // tombstone (audit v5 H1 — the listing is no longer public) is never
+  // NEXT UP: it renders as its minimal row in its grouping instead.
+  const nextUp = useMemo(() => nextUpSave(upcoming.filter((ev) => !ev.unlisted), now), [upcoming, now])
   const weekendEvents = useMemo(() => upcoming.filter((ev) => weekend.includes(ev.date.slice(0, 10))), [upcoming, weekend])
   const visible = useMemo(() => (tab === 'weekend' ? weekendEvents : tab === 'past' ? past : upcoming), [tab, weekendEvents, upcoming, past])
   const pins = useMemo(() => visible.filter(located), [visible])
@@ -237,7 +239,17 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             so the fade is the fix that works at every count width;
             it is widened to 3.5rem so a chip entering the fade reads
             unmistakably as scrollable overflow, not as a chip covered
-            by the toggle. The row's structure is unchanged. The chips themselves are the
+            by the toggle. Audit v5 N6: the fade completed AT the rail's
+            right edge, 12px from the toggle's left edge, so the clipped
+            chip still read as fading UNDER the toggle. The mask now
+            completes 1.5rem before the rail's edge (fade from 4rem to
+            1.5rem out), so the fade finishes in clear hero space —
+            36px clear of the toggle at both phone widths — and the
+            first chip (125px, ending 66–72px from the rail's edge)
+            stays fully opaque. Label shortening was re-measured and
+            is still impossible: "All saved (20)" 125px + 8px gap +
+            "Upcoming (10)" 131px = 264px against a 206px window at
+            390px (191px at 375px). The row's structure is unchanged. The chips themselves are the
             standard Chip — flat-orange selected, the one treatment.
             The toggle sits beside the rail at its own natural
             width: at phone widths it takes the shared control's
@@ -247,7 +259,7 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
             driving the same state, each hidden at the other's
             widths. */}
         <div className={`${signedIn ? 'mt-2' : 'mt-5'} flex items-center gap-3`}>
-          <div className="flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-3.5rem),transparent)] lg:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
+          <div className="flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-4rem),transparent_calc(100%-1.5rem))] lg:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
             {tabs.map((item) => (
               <Chip key={item.key} onDark pressed={tab === item.key} onClick={() => setTab(item.key)} className="snap-start">
                 {item.label}{saved.length > 0 && item.count != null ? ` (${item.count})` : ''}
@@ -394,7 +406,11 @@ function SavedRows({ events, today, nowMinutes, isSaved, onToggleSave, activeId 
             <div className="overflow-hidden rounded-card border border-border bg-card">
               {group.rows.map((ev) => (
                 <div key={ev.id} id={`saved-${ev.id}`}>
-                  <BoardRow ev={ev} status={getStatus(ev, group.key, today, nowMinutes)} saved={isSaved(ev.id, ev.seriesKey)} onToggleSave={onToggleSave} active={activeId === ev.id} />
+                  {ev.unlisted ? (
+                    <TombstoneRow ev={ev} onRemove={() => onToggleSave(ev)} />
+                  ) : (
+                    <BoardRow ev={ev} status={getStatus(ev, group.key, today, nowMinutes)} saved={isSaved(ev.id, ev.seriesKey)} onToggleSave={onToggleSave} active={activeId === ev.id} />
+                  )}
                 </div>
               ))}
             </div>
@@ -459,6 +475,10 @@ function CardActions({ ev, inPlan, onPlan, onMap, onSave, reminder }: CardProps)
 }
 
 function SavedCard(props: CardProps) {
+  // Audit v5 H1: a tombstone (the listing is no longer public) renders
+  // as its minimal card — never the full card, whose venue, price and
+  // ticket link the API no longer sends for it.
+  if (props.ev.unlisted) return <TombstoneCard {...props} />
   const { ev, today, weekend, saved, active, onSave } = props
   const price = formatPrice(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
   const when = whenLine(ev, today)
@@ -509,6 +529,44 @@ function NextUpCard(props: CardProps) {
         <p className="text-body">{formatVenueLine({ venueName: venue, suburb, city: ev.city })}</p>
         <p className="font-mono text-sm">{[price.prefix, price.value].filter(Boolean).join(' ')} · {ev.category}</p>
         <CardActions {...props} />
+      </div>
+    </article>
+  )
+}
+
+/**
+ * Audit v5 H1 — the tombstone: a save whose listing is no longer
+ * public. The API returns only the title and the timing for these
+ * (app/api/me/saved tombstoneOf), so the row renders exactly that —
+ * title + date + the plain fact — in the save's own grouping, with the
+ * one action that still makes sense (taking the save back out). A
+ * save can never again be counted by a chip and rendered nowhere.
+ */
+function TombstoneRow({ ev, onRemove }: { ev: SavedEvent; onRemove: () => void }) {
+  return (
+    <div className="flex min-h-[92px] items-center gap-3 px-4 py-3">
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-display text-h3 leading-tight">{displayTitle(ev.title)}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{formatDate(ev.date, 'card')} · This event is no longer listed</p>
+      </div>
+      <Button type="button" size="md" variant="outline" onClick={onRemove}>Remove</Button>
+    </div>
+  )
+}
+
+/** The Board-mode form of the tombstone: the minimal card. */
+function TombstoneCard(props: CardProps) {
+  const { ev, today, onSave } = props
+  const when = whenLine(ev, today)
+  return (
+    <article id={`saved-${ev.id}`} className="flex h-full flex-col overflow-hidden rounded-card border border-border bg-card">
+      <div className="flex flex-1 flex-col gap-2 p-card">
+        <h3 className="font-display text-h3 leading-tight">{displayTitle(ev.title)}</h3>
+        <p className="text-sm text-muted-foreground">{when.label}</p>
+        <p className="text-sm text-muted-foreground">This event is no longer listed.</p>
+        <div className="mt-auto flex flex-wrap gap-2 pt-2">
+          <Button type="button" size="md" variant="outline" onClick={onSave}>Remove</Button>
+        </div>
       </div>
     </article>
   )
