@@ -172,3 +172,23 @@ test('margin, MRR and 90-day repeat ignore unpaid and cancelling rows', () => {
   assert.equal(repeat.repeat, 1)
   assert.equal(repeat.rate, 0.5)
 })
+
+// PT-9 (promoter viability): the boosts tab used to lead this copy with an
+// unqualified "Guaranteed." while Promoter Terms cl.3 says paying for a
+// placement does not guarantee a rank, a position on the page, a number of
+// views, or a sale. The Terms are the legal record, so the product copy
+// moved: the promise is the Sponsored card being SERVED in the band for
+// the chosen window, stated in the Terms' own terms, with the settled
+// facts (the window, the impression cap, the sponsored minority) intact.
+test('boost copy promises the card being served — explicitly not rank, views or sales (PT-9)', () => {
+  for (const b of Object.values(BOOSTS)) {
+    assert.ok(b.guaranteed.includes('A Sponsored card in your city’s Coming up next band'), `${b.id} keeps the served-card promise`)
+    assert.ok(b.guaranteed.includes('impression cap'), `${b.id} keeps the impression cap`)
+    assert.ok(b.guaranteed.includes('Sponsored cards stay a minority whenever other events match'), `${b.id} keeps the sponsored-minority fact`)
+    assert.ok(
+      b.guaranteed.includes('Being served in the band is the promise — not a rank, a number of views, or a sale.'),
+      `${b.id} carries the Terms-aligned qualifier`,
+    )
+    assert.ok(!/guarantee/i.test(b.guaranteed), `${b.id} must not use the word the Terms reserve for what is NOT promised`)
+  }
+})
