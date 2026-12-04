@@ -58,3 +58,30 @@ test('H7: there is one segmented control and ViewToggle renders through it', () 
   assert.ok(!toggle.includes('bg-primary'), 'ViewToggle carries no treatment of its own any more')
   assert.ok(!toggle.includes('bg-white'), 'no white track exists in the view toggle')
 })
+
+// Audit v4 H1 / N4 / N11 — the Saved corrections, pinned at the source:
+// the board reads the full save list (past saves reach the partition),
+// the server list no longer strips past saves before they can reach
+// it, the hero subhead fits its one line whole, and the chip rail's
+// fade is wide enough to read as scrollable overflow in the one row.
+
+test('V4 H1: the board partitions the full save list, and the saved API returns past saves', () => {
+  assert.match(board, /const saved = allSaved/, 'the board partitions every save the account holds, past included')
+  assert.match(board, /isSavedEvent\(saved, id, seriesKey\)/, 'a past save still reads as saved in its grouping')
+  const route = read('../app/api/me/saved/route.ts')
+  assert.ok(!route.includes('isPastEvent'), 'the saved API no longer filters past saves out of the list')
+  assert.match(route, /where: \{ userId \}/, 'the saved API returns every save the account holds')
+  const hook = read('../lib/saved.ts')
+  assert.match(hook, /allSaved/, 'the hook exposes the unfiltered list alongside the filtered one')
+})
+
+test('V4 N4: the Saved hero subhead fits its slim one line whole', () => {
+  const hero = read('../components/page-hero.tsx')
+  assert.match(hero, /lede: 'Your little collection of good times\.',/, 'the subhead is the short line that fits 390px')
+  assert.ok(!hero.includes('All the things you'), 'the truncating second sentence is gone')
+})
+
+test('V4 N11: the one-row chip rail fade is widened so a clipped chip reads as scrollable', () => {
+  assert.match(board, /black_calc\(100%-3\.5rem\)/, 'the rail fade spans 3.5rem at the window edge')
+  assert.match(board, /lg:\[mask-image:none\]/, 'the fade still lifts where rail and toggle fit side by side')
+})

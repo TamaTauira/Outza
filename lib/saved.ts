@@ -314,6 +314,13 @@ export function useSaved() {
   const { data, status } = useSession()
   const userId = status === 'authenticated' ? (data?.user?.id ?? null) : null
   const [saved, setSaved] = useState<SavedEvent[]>([])
+  // Every save the account holds, past ones included (audit v4 H1):
+  // `saved` above keeps its long-standing finished-event filter for the
+  // many surfaces that read it (badges, personal rails, isSaved), while
+  // the Saved page — the one surface that must show past saves, in
+  // their own grouping — reads this unfiltered list and partitions it
+  // itself (partitionSaved in lib/saved-scope).
+  const [allSaved, setAllSaved] = useState<SavedEvent[]>([])
   // `loaded` is false until the first sync below has landed FOR THE
   // CURRENT userId: `saved` starts as an empty array, so consumers
   // that must not act on a phantom empty state (e.g. the seen-once
@@ -404,7 +411,7 @@ export function useSaved() {
     setSavedAccountLinked(!!userId, userId)
     if (!userId) {
       purgeLegacy()
-      const syncGuest = () => setSaved(readGuest().filter((s) => !isPastEvent(s)))
+      const syncGuest = () => { const all = readGuest(); setAllSaved(all); setSaved(all.filter((s) => !isPastEvent(s))) }
       syncGuest()
       setSyncedFor(null)
       window.addEventListener(EVT, syncGuest)
@@ -414,7 +421,7 @@ export function useSaved() {
         window.removeEventListener('storage', syncGuest)
       }
     }
-    const sync = () => setSaved(readFor(userId).filter((s) => !isPastEvent(s)))
+    const sync = () => { const all = readFor(userId); setAllSaved(all); setSaved(all.filter((s) => !isPastEvent(s))) }
     sync()
     setSyncedFor(userId)
     window.addEventListener(EVT, sync)
@@ -495,5 +502,5 @@ export function useSaved() {
     })()
   }, [userId, status])
 
-  return { saved, isSaved, toggle, signedIn: !!userId, reminderOn, toggleReminder, loaded }
+  return { saved, allSaved, isSaved, toggle, signedIn: !!userId, reminderOn, toggleReminder, loaded }
 }

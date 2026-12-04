@@ -3,20 +3,20 @@ import { cookies } from 'next/headers'
 import { prisma } from '@/lib/db'
 import { recordLandingFromCookieJar } from '@/lib/landing-stats'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { sydneyToday } from '@/lib/event-store'
-import { isPastEvent } from '@/lib/seo'
 import { isHiddenFromPublic, omitCommunitySecrets, redactCommunityPublic } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 export const dynamic = 'force-dynamic'
 
-/** DB pre-filter one day wide (cities west of Sydney can still be on yesterday); the exact per-city check is isPastEvent. */
-const yesterday = () => new Date(sydneyToday().getTime() - 86400000)
-
 async function list(userId: string) {
   const rows = await prisma.savedEvent.findMany({
-    // Past events stay saved in the account but are never shown
-    where: { userId, event: { OR: [{ date: { gte: yesterday() } }, { endDate: { gte: yesterday() } }] } },
+    // Every save the account holds, past ones included (audit v4 H1):
+    // the Saved page partitions them itself into Coming up and the
+    // collapsed Past saves grouping. Filtering past saves out here —
+    // and in the client hook — left that grouping permanently empty
+    // and let the board's counts disagree with the list. Hidden
+    // listings are still never shown.
+    where: { userId },
     orderBy: { createdAt: 'asc' },
     select: {
       event: {
@@ -31,7 +31,7 @@ async function list(userId: string) {
       },
     },
   })
-  const upcoming = rows.filter((r) => r.event && !isPastEvent(r.event) && !isHiddenFromPublic(r.event)).map((r) => r.event)
+  const upcoming = rows.filter((r) => r.event && !isHiddenFromPublic(r.event)).map((r) => r.event)
   // Per-event reminder state rides along (B10 / R-47): the account's
   // day-before nudge switch, plus the events this person has muted
   // individually (WatchNotice kind REMINDER-OFF — the marker pattern
