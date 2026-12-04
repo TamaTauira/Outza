@@ -8,38 +8,57 @@ import { ADDONS, DURATIONS, formatAud } from './tiers'
 // Promoter Viability B1 (PT-4, PT-6, PT-7): the promoter surfaces told three
 // different stories about money. /pricing sold a 30-day free trial for
 // monthly plans the Promoter Terms and /refunds say are not on sale; the
-// Help banner said Promoter Pro saves to the dashboard straight away while
-// its own control says checkout opens soon; and /pricing claimed every
-// price lives there while neither add-on's price appeared on it. The pins
-// below hold the one truth: while checkout is closed, monthly plans are
-// not on sale (quote path only, no trial on offer), campaigns and local
-// recommendations save to the dashboard, Pro does not start, and every
-// add-on price in the billing config is disclosed on /pricing, rendered
-// from the config.
+// Pro card CTA said "checkout opens soon" while the test-mode checkout
+// route in fact activates Promoter Pro straight away, with no charge; and
+// /pricing claimed every price lives there while neither add-on's price
+// appeared on it. The pins below hold the one truth: while checkout is
+// closed, monthly plans are not on sale (quote path only, no trial on
+// offer), campaigns and local recommendations save to the dashboard and
+// stay off the public site until paid, Promoter Pro turns on straight
+// away with no charge, and every add-on price in the billing config is
+// disclosed on /pricing, rendered from the config.
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
-test('the Help banner states the one truth about what saves and what waits (PT-7)', () => {
+test('the Help banner states the one truth about what saves, what waits and what turns on (PT-7)', () => {
   assert.ok(PAYMENTS_COPY.testBanner.startsWith(PAYMENTS_LINE), 'the banner still leads with the settled payments line, verbatim')
   assert.ok(
     PAYMENTS_COPY.testBanner.includes('campaigns and local recommendations still save to your dashboard straight away'),
     'campaigns and local recommendations are the things that save to the dashboard straight away',
   )
-  assert.ok(PAYMENTS_COPY.testBanner.includes('stay off the public site until you pay'), 'banner states the dashboard-only-until-paid truth')
+  assert.ok(PAYMENTS_COPY.testBanner.includes('stay off the public site until you pay'), 'banner states the dashboard-only-until-paid truth for campaigns and recommendations')
   assert.ok(
-    PAYMENTS_COPY.testBanner.includes('Promoter Pro does not start until checkout opens'),
-    'Pro is stated as not starting while checkout is closed — its control says "checkout opens soon", it does not activate from the Help page\'s say-so',
+    PAYMENTS_COPY.testBanner.includes('Promoter Pro turns on straight away, with no charge'),
+    'Pro is stated as turning on straight away with no charge — the test-mode checkout route creates a ProPass and calls activateProPass, and the Pro card then shows it active',
+  )
+  assert.ok(
+    PAYMENTS_COPY.testBanner.indexOf('stay off the public site until you pay') < PAYMENTS_COPY.testBanner.indexOf('Promoter Pro turns on'),
+    'the off-the-public-site clause belongs to campaigns and recommendations, stated before and separately from Pro — Pro is an account perk with no public-site dimension',
+  )
+  assert.ok(
+    !PAYMENTS_COPY.testBanner.includes('Promoter Pro does not start'),
+    'the banner must not claim Pro waits for checkout — that contradicts the proven activation flow',
   )
   assert.ok(
     !PAYMENTS_COPY.testBanner.includes('Promoter Pro and local recommendations still save'),
-    'the banner must not list Promoter Pro among the dashboard saves',
+    'the banner must not list Promoter Pro among the dashboard saves — Pro turns on, it does not merely save',
   )
 })
 
-test('the payments-mode header no longer claims Pro activates without a charge (PT-7)', () => {
+test('the payments-mode header states the designed truth about unpaid activation (PT-7)', () => {
   const src = read('./payments-mode.ts')
-  assert.ok(!src.includes('activate without a charge'), 'the header comment must not assert unpaid activation for the closed-checkout family')
-  assert.ok(!src.includes('Promoter Pro\n * and local recommendations'), 'the header must not group Pro with the dashboard saves')
+  const header = src.slice(0, src.indexOf('export type'))
+  assert.ok(header.includes('activate without a charge'), 'the header comment states the design: campaigns, Promoter Pro and local recommendations activate without a charge in test mode')
+  assert.ok(header.includes('stored as unpaid invoices'), 'the header states the unpaid-invoice design')
+  assert.ok(header.includes('stay off the public site until paid'), 'the header keeps the precision that campaigns and recommendations stay off the public site until paid')
+  assert.ok(!header.includes('does not start until checkout opens'), 'the header must not claim Pro waits for checkout — the route activates it')
+})
+
+test('the Pro card CTA states the activation truth while checkout is closed (PT-7)', () => {
+  const client = read('../app/promoter/promoter-client.tsx')
+  assert.ok(client.includes("'Go Pro (no charge)'"), 'the closed-checkout CTA tells the activation truth, in the family of campaignConfirmLabel\'s "Activate … (no charge)"')
+  assert.ok(!client.includes('checkout opens soon'), 'no promoter surface may claim Pro waits for checkout to open')
+  assert.equal(PAYMENTS_COPY.proActivated, 'Promoter Pro is on — no card was charged.', 'the success toast is true of the test-mode flow and stays unchanged')
 })
 
 test('the not-on-sale copy matches the Terms position and the billing quote path (PT-6)', () => {
