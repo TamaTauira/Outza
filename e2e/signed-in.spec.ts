@@ -75,13 +75,33 @@ test('profile gate never intercepts home, and a skip persists (C2, audit v4)', a
   await expect(page.getByText(title ?? '').first()).toBeVisible()
   await expect(gate).toHaveCount(0)
   // On the account page the step may appear inline. If it is waiting
-  // on this account, skip it there and prove the skip persists
-  // across a true reload — the v3 session-only skip did not.
+  // on this account, skip it there and prove the skip persists ON THE
+  // ACCOUNT — the v3 session-only skip did not. A same-context reload
+  // alone cannot prove that: the component writes its device-local
+  // fallback (localStorage vp-profile-step-skip:<uid>) before the
+  // POST, so the reload would pass even if the server write failed.
+  // So: read the server record back directly, then remove the local
+  // fallback before reloading — only the account record can keep the
+  // card away. (RED attack 6c, audit v4 B02 test-fix.)
   await page.goto('/account')
   const card = page.locator('section[aria-label="Make it yours"]')
   if (await card.waitFor({ state: 'visible', timeout: 4000 }).then(() => true).catch(() => false)) {
     await card.getByRole('button', { name: 'Skip for now' }).click()
     await expect(card).toHaveCount(0)
+    const dismissal = await page.evaluate(async () => {
+      const r = await fetch('/api/me/profile-gate')
+      const body = await r.json().catch(() => null) as { dismissed?: boolean } | null
+      return { status: r.status, dismissed: body?.dismissed ?? null }
+    })
+    expect(dismissal.status).toBe(200)
+    expect(dismissal.dismissed).toBe(true)
+    await page.evaluate(() => {
+      for (const store of [localStorage, sessionStorage]) {
+        for (const k of Object.keys(store)) {
+          if (k.includes('profile-step-skip') || k.includes('profile-gate')) store.removeItem(k)
+        }
+      }
+    })
     await page.reload()
     await expect(page.locator('section[aria-label="Make it yours"]')).toHaveCount(0)
   }
