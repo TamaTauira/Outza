@@ -111,6 +111,9 @@ const COVERED: Array<[string, string[]]> = [
     'vp-hit-link font-semibold text-primary underline">Edit this listing',
     'vp-hit-link font-semibold text-primary underline">Back to Local',
   ]],
+  ['../app/local/manage/[token]/page.tsx', [
+    'vp-hit-link text-muted-foreground">Local',
+  ]],
   ['../app/events/[id]/manage/manage-client.tsx', [
     'vp-hit-link text-sm text-muted-foreground underline">Back to the listing',
     'vp-hit-link text-sm underline">Promote Event',
