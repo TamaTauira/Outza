@@ -164,3 +164,37 @@ test('city-centre distance gate: a centre claim caps a contradictory pin (v4 H3)
   // No pin, no line.
   assert.equal(cityCentreDistanceKm({ pin: null, centre: sydneyCentre, suburb: 'CBD', city: 'Sydney' }), null)
 })
+
+test('a venue name that is the street address keeps the street in the details line (N3, Ruthless Audit v5)', () => {
+  // The Curtains Jazz Festival shape: the record's venueName IS the street
+  // address and the address opens with that same street segment. The
+  // details line must keep the street — before the fix the name-prefix
+  // strip consumed it and the card rendered suburb-only.
+  const line = normalisedAddressLine({ venueName: '10 Phillip St', venueAddress: '10 Phillip St, Sydney NSW 2000, Australia', suburb: 'CBD', city: 'Sydney', state: 'NSW' })
+  assert.equal(line, '10 Phillip St, CBD NSW 2000')
+  // The address-like name line is still suppressed above its own address
+  // (H4(c) / BJWC behaviour preserved) — the street prints once, as the
+  // address, not twice.
+  assert.equal(venueNameLine('10 Phillip St', line), '')
+  // Street held only as the venue-name prefix of the address, no postcode
+  // in the source: the street still survives.
+  assert.equal(
+    normalisedAddressLine({ venueName: '174 King St', venueAddress: '174 King St, Newtown NSW 2042', suburb: 'Newtown', city: 'Sydney', state: 'NSW' }),
+    '174 King St, Newtown NSW 2042',
+  )
+})
+
+test('full record renders venue name above street + suburb line; thin record fallback unchanged (N3)', () => {
+  // VERÃO / Zephyr control (v4 B7 settled shape): genuine venue name,
+  // full street address — name line and address line both render.
+  const line = normalisedAddressLine({ venueName: 'Zephyr', venueAddress: '161 Sussex Street, Sydney NSW 2000', suburb: 'CBD', city: 'Sydney', state: 'NSW' })
+  assert.equal(line, '161 Sussex Street, CBD NSW 2000')
+  assert.equal(venueNameLine('Zephyr', line), 'Zephyr')
+  // Genuinely thin records hold no street anywhere: the suburb-only /
+  // empty fallback is byte-identical to before — nothing is fabricated.
+  assert.equal(normalisedAddressLine({ venueName: 'Community Hall', venueAddress: '', suburb: 'Newtown', city: 'Sydney', state: 'NSW' }), '')
+  assert.equal(
+    normalisedAddressLine({ venueName: 'Community Hall', venueAddress: 'Newtown NSW 2042', suburb: 'Newtown', city: 'Sydney', state: 'NSW' }),
+    'Newtown NSW 2042',
+  )
+})

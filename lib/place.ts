@@ -133,7 +133,16 @@ const AU_STATES = ['NSW', 'VIC', 'QLD', 'SA', 'WA', 'TAS', 'NT', 'ACT'] as const
 export function normalisedAddressLine(parts: PlaceParts & { state?: string | null }): string {
   const suburb = collapseRepeatedWords(parts.suburb ?? '')
   const city = tidy(parts.city)
-  const raw = addressBesideVenue(parts.venueAddress, parts.venueName)
+  // N3 (Ruthless Audit v5): when the "venue name" is itself a street
+  // address ("10 Phillip St"), it is not a name prefix to strip from the
+  // address — it IS the street segment. Stripping it consumed the only
+  // street segment in the address, and venueNameLine then suppressed the
+  // name line as a duplicate of the (now suburb-only) address line, so
+  // the details card fell back to suburb-only ("CBD NSW 2000") while the
+  // record held the full street address all along. A street-like name is
+  // therefore never stripped here; venueNameLine still suppresses the
+  // duplicate name line above the surviving address line (H4(c) intact).
+  const raw = addressBesideVenue(parts.venueAddress, looksLikeStreetAddress(parts.venueName) ? null : parts.venueName)
   if (!raw) return ''
   // The postcode is anchored to its real position — directly after the
   // state, or trailing at the very end of the address (red Attack 4). A
