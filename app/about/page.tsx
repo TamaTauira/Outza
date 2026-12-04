@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { Page } from '@/components/layout/page'
 import { PageHeader } from '@/components/layout/page-header'
 import { PageShell } from '@/components/page-shell'
-import { DigestCapture, DIGEST_CAPTURE_HEADING, DIGEST_CAPTURE_LEDE } from '@/components/digest-capture'
+import { DigestCapture } from '@/components/digest-capture'
 import { SocialIcon } from '@/components/site-social-icons'
 import { SuggestionLink } from '@/components/suggestion-button'
 import { Surface } from '@/components/ui/surface'
@@ -102,8 +102,8 @@ export default function AboutPage() {
                 <DigestCapture />
                 <div className="rounded-3xl border border-dashed border-border bg-muted/40 px-5 py-5">
                   <p className="vp-eyebrow text-muted-foreground">Sample — illustrative only</p>
-                  <p className="mt-2 font-display text-h3 text-foreground">{DIGEST_CAPTURE_HEADING('Sydney')}</p>
-                  <p className="mt-2">{DIGEST_CAPTURE_LEDE}</p>
+                  <p className="mt-2 font-display text-h3 text-foreground">Sydney’s weekend, every Thursday. Free.</p>
+                  <p className="mt-2">One short email with the best of the weekend — gigs, markets and free things. No spam, unsubscribe anytime.</p>
                   <ul className="mt-3 list-disc space-y-1 pl-5">
                     <li>The weekend’s best gigs</li>
                     <li>Markets and free things</li>
