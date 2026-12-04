@@ -601,19 +601,22 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       contactEmail: '', websiteUrl: sanitizeDbUrl(r.ticketUrl || r.organiserUrl, 500),
       sourceName: LOCAL_IMPORT_SOURCES[r.source], sourceKey: d.sourceKey,
       expiresAt: new Date(`${addDaysStr(lastDate(d), 1)}T14:00:00Z`),
-      ...(picture ? { sourceImageUrl: picture } : {}),
     }
     try {
-      const existing = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { sourceKey: d.sourceKey }, select: { id: true, status: true } }))
+      const existing = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { sourceKey: d.sourceKey }, select: { id: true, status: true, imageLocked: true } }))
         ?? await adoptable(data.title, data.suburb, data.city, data.startTime, d)
         ?? (d.convertFromId ? await convertibleListing(d.convertFromId, data.startTime) : null)
+      // A locked listing is pinned to its holding image: the import leaves
+      // its stored source picture out of the write (the renderer ignores it
+      // while locked), so a refresh can never restore the photo it replaced.
+      const writeData = picture && !existing?.imageLocked ? { ...data, sourceImageUrl: picture } : data
       let targetId: string | null = null
       if (existing) {
         // Moderation decisions (rejected/removed/back in review) always stick.
-        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data }))
+        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data: writeData }))
         targetId = existing.id
       } else {
-        const created = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...data, status: 'APPROVED', flags: ['IMPORTED'] }, select: { id: true } }))
+        const created = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...writeData, status: 'APPROVED', flags: ['IMPORTED'] }, select: { id: true } }))
         targetId = created.id
       }
       // The series' other one-off copies link to the series listing
@@ -922,14 +925,14 @@ const sharesDate = (a: RecurringShape, b: RecurringShape, city: string) => {
  * to a fresh create and the dedupe tail sorts the copies out.
  */
 async function convertibleListing(id: string, startTime: string) {
-  return withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { id, duplicateOfId: null, status: 'APPROVED', recurrence: 'NONE', flags: { has: 'IMPORTED' }, startTime }, select: { id: true, status: true } }))
+  return withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findFirst({ where: { id, duplicateOfId: null, status: 'APPROVED', recurrence: 'NONE', flags: { has: 'IMPORTED' }, startTime }, select: { id: true, status: true, imageLocked: true } }))
 }
 
 /** An earlier import of the same event (old per-row key) is reused instead of creating another copy. */
 async function adoptable(title: string, suburb: string, city: string, startTime: string, d: Draft) {
   const rows = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.findMany({
     where: { title, city, startTime, recurrence: d.recurrence, duplicateOfId: null, flags: { has: 'IMPORTED' } },
-    select: { id: true, status: true, title: true, suburb: true, city: true, startDate: true, endDate: true, recurrence: true, recurUntil: true },
+    select: { id: true, status: true, imageLocked: true, title: true, suburb: true, city: true, startDate: true, endDate: true, recurrence: true, recurUntil: true },
     orderBy: { updatedAt: 'desc' }, take: 20,
   }))
   const k = localDupKey({ title, suburb, city })
