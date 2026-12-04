@@ -140,7 +140,7 @@ export function PathCards() {
 
 export function HowItWorks({ cardsLive = false }: { cardsLive?: boolean }) {
   const steps = STEPS.map((step) => step.n === '02' && !cardsLive
-    ? { ...step, body: 'Pick Boost, Spotlight or Headliner, preview the sponsored card, and confirm it in the dashboard — campaigns switch on when checkout opens.' }
+    ? { ...step, body: 'Pick Boost, Spotlight or Headliner, preview the sponsored card, and confirm it in the dashboard — campaigns wait there, off the public site, until you pay.' }
     : step)
   return (
     <section id="how" className="scroll-mt-24 border-y border-border bg-card/50 py-10 sm:py-12">

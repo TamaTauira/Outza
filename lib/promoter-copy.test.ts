@@ -144,10 +144,11 @@ test('the shell labels the insights tab Results, matching its page title', () =>
   assert.ok(panel.includes('>Results</h2>'), 'the page the tab opens is titled Results')
 })
 
-test('closed-checkout step 02 says campaigns switch on when checkout opens', () => {
+test('closed-checkout step 02 says campaigns wait in the dashboard, off the public site, until paid', () => {
   const marketing = read('../app/promoters/marketing.tsx')
-  assert.ok(marketing.includes('confirm it in the dashboard — campaigns switch on when checkout opens.'))
+  assert.ok(marketing.includes('confirm it in the dashboard — campaigns wait there, off the public site, until you pay.'))
   assert.ok(!marketing.includes('confirm it in the dashboard. It goes live straight away.'))
+  assert.ok(!marketing.includes('campaigns switch on when checkout opens'), 'nothing converts at checkout-open — the pre-decision wording must not return')
 })
 
 // Fix round 2 (red review of PR #641): the first pin was string-exact on a
@@ -194,7 +195,7 @@ test('the FAQ campaign-start answer sits behind the same cardsLive gate as step 
   const faq = read('../app/promoters/faq-section.tsx')
   assert.ok(faq.includes('cardsLive'), 'the FAQ takes the cardsLive flag')
   assert.ok(faq.includes('Straight away, as soon as payment is confirmed.'), 'live FAQ answer: starts on payment confirmation')
-  assert.ok(faq.includes('From the dashboard, as soon as you confirm it.'), 'closed FAQ answer is the gated branch, not an unconditional claim')
+  assert.ok(faq.includes('In your dashboard, as soon as you confirm it — it stays off the public site until you pay.'), 'closed FAQ answer is the gated branch, not an unconditional claim')
   const page = read('../app/promoters/page.tsx')
   assert.ok(page.includes('<FaqSection cardsLive={cardsLive} />'), '/promoters passes the same flag to the FAQ as to HowItWorks')
   assert.ok(page.includes('<HowItWorks cardsLive={cardsLive} />'), '/promoters passes the same flag to step 02')
@@ -204,12 +205,15 @@ test('the activation claims are pinned as one set behind the one payments flag',
   // The three places that say when a campaign starts — step 02, the FAQ
   // and PAYMENTS_COPY — are pinned together with the flag logic that gates
   // them. Any one of them changing without the others (and without this
-  // pin being deliberately updated) fails the suite. The claims all agree
-  // on the parts the code makes unambiguous: while checkout is closed
-  // nothing is charged (the settled line leads the banner and every
-  // activation confirmation ends "no card was charged"), and the live
-  // branches of step 02 and the FAQ both key the start to payment
-  // confirmation.
+  // pin being deliberately updated) fails the suite. The claims all state
+  // the owner-decided truth (N7, 2026-12-04, dashboard-only until paid):
+  // while checkout is closed, a confirmed campaign or recommendation
+  // saves to the promoter's dashboard straight away and stays off the
+  // public site until it is paid for — nothing is charged (the settled
+  // line leads the banner and every activation confirmation ends
+  // "no card was charged"), nothing converts automatically when checkout
+  // opens, and the live branches of step 02 and the FAQ both key the
+  // public start to payment confirmation.
   const marketing = read('../app/promoters/marketing.tsx')
   const faq = read('../app/promoters/faq-section.tsx')
   assert.ok(marketing.includes("step.n === '02' && !cardsLive"), 'step 02 closed wording is flag-gated')
@@ -218,7 +222,12 @@ test('the activation claims are pinned as one set behind the one payments flag',
   for (const s of [PAYMENTS_COPY.campaignActivated, PAYMENTS_COPY.proActivated, PAYMENTS_COPY.localActivated]) {
     assert.ok(s.endsWith('no card was charged.'), `activation confirmation states the no-charge truth: ${s}`)
   }
-  assert.ok(PAYMENTS_COPY.testBanner.includes('still activate straight away'), 'banner activation claim is pinned verbatim as part of the set')
+  assert.ok(PAYMENTS_COPY.testBanner.includes('still save to your dashboard straight away'), 'banner save claim is pinned verbatim as part of the set')
+  assert.ok(PAYMENTS_COPY.testBanner.includes('stay off the public site until you pay'), 'banner states the dashboard-only-until-paid truth')
+  assert.ok(!PAYMENTS_COPY.testBanner.includes('activate straight away'), 'the banner must not claim straight-away activation — placements stay off the public site until paid')
+  for (const s of [PAYMENTS_COPY.campaignActivated, PAYMENTS_COPY.localActivated]) {
+    assert.ok(s.includes('in your dashboard') && s.includes('goes public when you pay'), `placement confirmation states the dashboard-only-until-paid truth: ${s}`)
+  }
   assert.ok(marketing.includes('It starts as soon as payment is confirmed.'), 'live step 02 keys the start to payment confirmation')
   assert.ok(faq.includes('as soon as payment is confirmed'), 'live FAQ keys the start to payment confirmation — the live branches agree')
 })

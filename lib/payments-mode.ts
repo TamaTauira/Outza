@@ -29,14 +29,14 @@ export const PAYMENTS_LINE = "Checkout isn't open yet — we're finishing our pa
 export const PAYMENTS_COPY = {
   testBanner:
     PAYMENTS_LINE +
-    ' Boost, Spotlight, Headliner, Promoter Pro and local recommendations still activate straight away. They show in your dashboard. Monthly plans and short boosts need card payments, which are not switched on yet.',
+    ' Boost, Spotlight, Headliner, Promoter Pro and local recommendations still save to your dashboard straight away — campaigns and recommendations stay off the public site until you pay. Monthly plans and short boosts need card payments, which are not switched on yet.',
   plansOffTitle: 'Monthly plans need card payments',
   plansOffBody: 'Card payments are not switched on, so a plan can’t be started here. Request a quote. Nothing is charged.',
   boostsOffTitle: 'Short boosts need card payments',
   boostsOffBody: 'Card payments are not switched on. A quote does not charge a card and does not put the boost live.',
-  campaignActivated: 'Campaign is on — no card was charged.',
+  campaignActivated: 'Campaign is in your dashboard — it goes public when you pay, and no card was charged.',
   proActivated: 'Promoter Pro is on — no card was charged.',
-  localActivated: 'Your recommendation is on — no card was charged.',
+  localActivated: 'Your recommendation is in your dashboard — it goes public when you pay, and no card was charged.',
 } as const
 
 export function campaignConfirmLabel(total: string, live: boolean): string {
