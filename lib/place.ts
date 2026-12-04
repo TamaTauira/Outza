@@ -240,11 +240,18 @@ export function cityCentreDistanceKm(input: {
   const city = (input.city ?? '').trim().toLowerCase()
   const suburb = (input.suburb ?? '').trim()
   const locality = suburbFromAddress(input.venueAddress) ?? ''
+  // The address's own locality segment, state/postcode stripped: an
+  // address that names the city itself as its locality ("…, Sydney NSW")
+  // claims the centre even when no suburb survived display filtering.
+  const addressLocality = (input.venueAddress ?? '')
+    .split(',')
+    .map((segment) => segment.replace(/\b\d{4}\b/g, ' ').replace(/\b(?:NSW|VIC|QLD|SA|WA|TAS|ACT|NT|Australia)\b/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
   const claimsCentre =
     /^cbd$/i.test(suburb) ||
     /^cbd$/i.test(locality) ||
     (!!city && suburb.toLowerCase() === city) ||
-    (!!city && locality.toLowerCase() === city)
+    (!!city && locality.toLowerCase() === city) ||
+    addressLocality.some((segment) => segment === 'cbd' || (!!city && segment === city))
   if (claimsCentre && km > CENTRE_CLAIM_MAX_KM) return null
   return km
 }
