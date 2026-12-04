@@ -17,7 +17,7 @@ export const LEGAL_DOCS: Record<LegalDocId, LegalDoc> = {
   privacy: { id: 'privacy', title: 'Privacy policy', version: '2026-11-18', updated: '18 November 2026', path: '/privacy' },
   disclaimer: { id: 'disclaimer', title: 'Disclaimer', version: '2026-11-18', updated: '18 November 2026', path: '/disclaimer' },
   promoter: { id: 'promoter', title: 'Promoter & Advertising Terms', version: PROMOTER_TERMS_VERSION, updated: '20 November 2026', path: '/terms/promoters' },
-  refunds: { id: 'refunds', title: 'Refunds', version: '2026-11-18', updated: '18 November 2026', path: '/refunds' },
+  refunds: { id: 'refunds', title: 'Refunds', version: '2026-12-05', updated: '5 December 2026', path: '/refunds' },
 }
 
 /** Text that was on the site before this version. Stable archive URLs. */
