@@ -56,3 +56,19 @@ test('no hero copy changed (H5 hard constraint)', () => {
   assert.match(pageHero, /Plan it with your people\./)
   assert.match(pageHero, /Shortlist a few events, send one link, and vote\. Guests can join without making an account\./)
 })
+
+// B27 restructure (owner decision 2026-12-04): Saved's hero controls
+// sit in ONE true row at the slim height — the earlier build wrapped
+// the toggle under the chip rail (205px), and the proposal staging
+// only reached 150px by overlapping them. The rail flexes and keeps
+// its snap/fade scroll; the toggle renders twice from the one shared
+// component — icon-only at phone widths, labelled from sm up — so
+// no control is ever overlapped, wrapped or clipped by the other.
+test('Saved hero controls share one row: flexing rail, responsive shared toggle', () => {
+  const saved = read('../components/saved-board.tsx')
+  assert.match(saved, /flex items-center gap-3/, 'the control row is a single non-wrapping row')
+  assert.ok(!saved.includes('flex-wrap items-center justify-between'), 'the wrapping two-line row is gone')
+  assert.match(saved, /min-w-0 flex-1 snap-x/, 'the chip rail takes the flexible width and keeps its snap scroll')
+  assert.match(saved, /iconOnly className="sm:hidden"/, 'phone mount: the shared toggle in its icon-only form')
+  assert.match(saved, /className="hidden sm:inline-flex"/, 'sm-up mount: the full labelled toggle')
+})

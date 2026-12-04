@@ -44,6 +44,15 @@ const QUIET_FILTERS: FilterState = { category: '', categories: [], subTags: [], 
 type Tab = 'all' | 'upcoming' | 'weekend' | 'past'
 type ResultsView = 'list' | 'board' | 'map'
 
+// The Saved hero's view options, shared by the toggle's two mounts
+// (phone icon-only form and the labelled form from sm up — see the
+// control row in the signed-in render below).
+const VIEW_OPTIONS: { key: ResultsView; text: string; Icon: typeof LayoutList }[] = [
+  { key: 'list', text: 'List', Icon: LayoutList },
+  { key: 'board', text: 'Board', Icon: LayoutGrid },
+  { key: 'map', text: 'Map', Icon: MapIcon },
+]
+
 const located = (ev: SavedEvent) => ev.latitude != null && ev.longitude != null && coordsFitCity(ev.latitude, ev.longitude, ev.city)
 
 function weekendKeys(today: string) {
@@ -206,21 +215,33 @@ export function SavedBoard({ today, nowMinutes, onBrowse }: { today: string | nu
   return (
     <div className="mb-10">
       <PageHero variant="saved" slim={signedIn}>
-        <div className={`${signedIn ? 'mt-2' : 'mt-5'} flex flex-wrap items-center justify-between gap-3`}>
-          {/* The standard rail edge treatment (audit v3 H6/H7): the rail
-              snaps chip-by-chip so a chip never rests clipped mid-word,
-              and its right edge fades at phone widths where it overflows
-              (the fade lifts at sm, where the rail fits its row). The
-              chips themselves are the standard Chip — flat-orange
-              selected, the one treatment. */}
-          <div className="flex snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] sm:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
+        {/* One true row (owner decision 2026-12-04 — the B27
+            restructure): the chip rail and the view toggle share a
+            single row inside the slim hero; nothing wraps onto a
+            second line and nothing overlaps. The rail takes the
+            flexible width and keeps the standard rail edge treatment
+            (audit v3 H6/H7): it snaps chip-by-chip so a chip never
+            rests clipped mid-word, and its right edge fades at phone
+            widths where it overflows (the fade lifts at sm, where
+            the rail fits its row). The chips themselves are the
+            standard Chip — flat-orange selected, the one treatment.
+            The toggle sits beside the rail at its own natural
+            width: at phone widths it takes the shared control's
+            icon-only form (the browse row's phone form; the labels
+            ride on aria), and from sm up the full labelled form
+            renders. Both mounts are the one shared ViewToggle
+            driving the same state, each hidden at the other's
+            widths. */}
+        <div className={`${signedIn ? 'mt-2' : 'mt-5'} flex items-center gap-3`}>
+          <div className="flex min-w-0 flex-1 snap-x gap-2 overflow-x-auto [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] sm:[mask-image:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Saved">
             {tabs.map((item) => (
               <Chip key={item.key} onDark pressed={tab === item.key} onClick={() => setTab(item.key)} className="snap-start">
                 {item.label}{saved.length > 0 && item.count != null ? ` (${item.count})` : ''}
               </Chip>
             ))}
           </div>
-          <ViewToggle value={resultsView} onChange={chooseView} label="List, board or map" options={[{ key: 'list', text: 'List', Icon: LayoutList }, { key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'map', text: 'Map', Icon: MapIcon }]} />
+          <ViewToggle value={resultsView} onChange={chooseView} label="List, board or map" iconOnly className="sm:hidden" options={VIEW_OPTIONS} />
+          <ViewToggle value={resultsView} onChange={chooseView} label="List, board or map" className="hidden sm:inline-flex" options={VIEW_OPTIONS} />
         </div>
       </PageHero>
 
