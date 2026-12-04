@@ -34,6 +34,7 @@ import { HeroCard, cityHeroSrc } from '@/components/hero-card';
 import { FeaturedTurnstile } from '@/components/featured-turnstile';
 import { DigestCapture } from '@/components/digest-capture';
 import { COPY } from '@/lib/copy';
+import { formatTime } from '@/lib/format';
 import { displayTitle } from '@/lib/display-public';
 import { isHistoryNav, onSoftNavigate, useBackState } from '@/lib/scroll-memory';
 import { parseBoardUrlParams, shouldIngestOnNav } from '@/lib/board-url';
@@ -611,7 +612,12 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
       setFilters((f) => (f.datePreset === 'weekend' ? { ...f, datePreset: '' } : f));
     }
   }, [cityResolved, filters.datePreset, filters.dateFrom, filters.dateTo, weekendFrom, weekendTo]);
-  const freshLine = `${lastRefresh ? `Updated ${new Date(lastRefresh).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${cityResolved ? boardDisplayName(city || DEFAULT_CITY) : ''}`;
+  // The "Updated" clock goes through the shared house formatter
+  // (lib/format's formatTime, one unit "2:25pm") — the toLocaleString
+  // form printed "2:25 pm", the spaced-meridiem drift of audit v4 H2,
+  // fixed here in parity with Local's freshLine.
+  const refreshDate = lastRefresh ? new Date(lastRefresh) : null;
+  const freshLine = `${refreshDate ? `Updated ${refreshDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}, ${formatTime(`${String(refreshDate.getHours()).padStart(2, '0')}:${String(refreshDate.getMinutes()).padStart(2, '0')}`)} · ` : ''}${cityResolved ? boardDisplayName(city || DEFAULT_CITY) : ''}`;
   const shortDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   // The embedded menu's When value, in the drawer's terms: the time-of-day
   // window counts only for today, and the landing window ('now') is the
@@ -625,14 +631,17 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     menuWhen === 'evening' ||
     menuWhen === 'all'
   );
-  const activeFilterCount = [
-    picked.length ? 'types' : '',
-    selectedTags.length ? 'styles' : '',
-    filters.suburb,
-    filters.isFree,
-    filters.isLGBTI,
-    whenActive ? 'when' : '',
-  ].filter(Boolean).length;
+  // The Filters badge counts SELECTIONS, not facet groups (audit v4
+  // N3): every picked category and every picked style/tag counts, plus
+  // one each for the area, the two toggles and When activity (the When
+  // facet holds a single value at a time, so it contributes at most 1).
+  const activeFilterCount =
+    picked.length +
+    selectedTags.length +
+    (filters.suburb ? 1 : 0) +
+    (filters.isFree ? 1 : 0) +
+    (filters.isLGBTI ? 1 : 0) +
+    (whenActive ? 1 : 0);
   // The resting state the panel footer's Reset returns to (audit v3
   // H2): no filter facets, today as the board day, and the landing
   // time window ('now', unpinned). Reset renders only outside it.

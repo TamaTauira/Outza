@@ -38,12 +38,17 @@ const STATUS_CLASS: Record<Status['tone'], string> = {
 export const BOARD_COLS = 'xl:grid-cols-[5.25rem_minmax(0,1fr)_minmax(0,220px)_8.5rem_9.5rem_6.5rem_2.75rem]'
 
 function timeLabel(when: BoardRange, end: string): string {
+  // One unit, always — "6:30am", never "6:30 am" (audit v4 H2: this
+  // aria-label re-joined the shared BoardRange parts with a space,
+  // a second formatter beside lib/format's formatTime).
   if (!end) {
     if (when.hm === 'All day' || when.hm === '--:--') return when.label
-    return `Starts ${when.hm}${when.ampm ? ` ${when.ampm}` : ''}`
+    return `Starts ${when.hm}${when.ampm}`
   }
+  const space = end.lastIndexOf(' ')
+  const endUnit = space > 0 ? `${end.slice(0, space)}${end.slice(space + 1)}` : end
   const next = when.endNote === '+1' ? ' the next day' : ''
-  return `Starts ${when.hm} ${when.ampm}, ends ${end}${next}`
+  return `Starts ${when.hm}${when.ampm}, ends ${endUnit}${next}`
 }
 
 /** Hour in a fixed right-aligned cell so 9:00 and 10:30 share one colon. */
