@@ -3,9 +3,13 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   ASK_COLUMN_PX,
+  ASK_GLOW_REACH_PX,
   ASK_ORB_PX,
   ITINERARY_COLUMN_PX,
+  MIN_ORB_LABEL_CLEARANCE_PX,
+  askOrbItineraryClearancePx,
   askOrbItineraryOverlapPx,
+  askOrbPaintedItineraryOverlapPx,
   boxOverlapPx,
   horizontalOverlapPx,
   navColumnWidths,
@@ -40,27 +44,28 @@ function ruleBody(selector: string): string {
   return css.slice(open + 1, close)
 }
 
-test('the Ask orb is 52px and its raise is lowered (C1a)', () => {
+test('the Ask orb is 44px and its raise is lowered (C1a, V4 C1)', () => {
   const face = ruleBody('.vp-ask-face {')
-  assert.ok(face.includes('width: 3.25rem'), 'the Ask face must be 3.25rem (52px) wide')
-  assert.ok(face.includes('height: 3.25rem'), 'the Ask face must be 3.25rem (52px) tall')
-  assert.ok(face.includes('bottom: 1.125rem'), 'the Ask face raise must be lowered to 1.125rem')
+  assert.ok(face.includes('width: 2.75rem'), 'the Ask face must be 2.75rem (44px) wide')
+  assert.ok(face.includes('height: 2.75rem'), 'the Ask face must be 2.75rem (44px) tall')
+  assert.ok(face.includes('bottom: 1.625rem'), 'the Ask face bottom must be 1.625rem so its top and 14px protrusion are unchanged')
   assert.ok(
     face.includes('box-shadow: 0 2px 6px rgba(240, 90, 157, 0.35)'),
     'the P1-tightened orb glow shadow must not regress',
   )
   assert.ok(css.includes('--vp-ask-raise: 1.375rem'), 'the nav raise token must be lowered to 1.375rem')
   assert.ok(!css.includes('--vp-ask-raise: 1.65rem'), 'the old 1.65rem raise must not come back')
-  assert.ok(!css.includes('width: 2.4rem'), 'the orb must not shrink below 52px at narrow widths — 52px is the size')
-  assert.ok(!css.includes('width: 2.15rem'), 'the orb must not shrink below 52px at narrow widths — 52px is the size')
+  assert.ok(!css.includes('width: 2.4rem'), 'the orb must not shrink below 44px at narrow widths — 44px is the size')
+  assert.ok(!css.includes('width: 2.15rem'), 'the orb must not shrink below 44px at narrow widths — 44px is the size')
+  assert.ok(!css.includes('width: 3.25rem'), 'the 52px face must not come back — its painted glow reached the Itinerary label (V4 C1)')
 })
 
 test('the Ask column is fixed at 54px so the orb stays inside it (C1a)', () => {
   const ask = ruleBody('.vp-ask {')
   assert.ok(ask.includes('flex: 0 0 3.375rem'), 'the Ask column must be fixed at 3.375rem (54px, x-centre ±27px)')
-  assert.equal(ASK_ORB_PX, 52)
+  assert.equal(ASK_ORB_PX, 44)
   assert.equal(ASK_COLUMN_PX, 54)
-  assert.ok(ASK_ORB_PX <= ASK_COLUMN_PX, 'the orb must fit inside its column')
+  assert.ok(ASK_ORB_PX <= ASK_COLUMN_PX - 10, 'the orb must keep at least 5px of slack per side inside its column (V4 C1)')
 })
 
 test('nav labels are 11px at letter-spacing 0 and Itinerary holds 64px (C1b)', () => {
@@ -77,6 +82,25 @@ test('the Saved badge stays inside the Saved column (C1c)', () => {
   const badge = ruleBody('.vp-bottom-count {')
   assert.ok(badge.includes('right: 0.1rem'), "the badge's right edge must sit inside the Saved icon box")
   assert.ok(!badge.includes('right: -'), "the badge must not spill past the icon box towards the Menu tab again")
+})
+
+test('orb PAINTED box and Itinerary label overlap is 0px, with >=14px element clearance, at 390px and 375px (V4 C1)', () => {
+  // The v3 version of this contract measured only the element box,
+  // which excludes the glow shadow's paint — the painted orb reached
+  // the label and the finding regressed. These assertions are on the
+  // painted box and on real clearance, and they fail on the 52px orb.
+  assert.equal(ASK_GLOW_REACH_PX, 12, 'the painted reach is 2x the 6px glow blur')
+  for (const width of [390, 375]) {
+    assert.equal(
+      askOrbPaintedItineraryOverlapPx(width),
+      0,
+      `orb painted-box / label overlap must be 0px at ${width}px`,
+    )
+    assert.ok(
+      askOrbItineraryClearancePx(width) >= MIN_ORB_LABEL_CLEARANCE_PX,
+      `orb/label element clearance must be >=${MIN_ORB_LABEL_CLEARANCE_PX}px at ${width}px (got ${askOrbItineraryClearancePx(width)})`,
+    )
+  }
 })
 
 test('orb and Itinerary label overlap is 0px at 390px and 375px (C1)', () => {

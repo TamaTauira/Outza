@@ -18,7 +18,7 @@ import { FOOTER_SOCIAL, SITE_SAME_AS, SITE_SOCIAL } from './site-social'
 //   labels fit by geometry: the R-12 stepped tracking was replaced by
 //   C1 (Ruthless Audit v3, owner-approved 2026-12-04) — 11px labels at
 //   letter-spacing 0, a fixed 64px Itinerary column and a fixed 54px
-//   Ask column holding the 52px orb (see lib/bottom-nav-geometry.test.ts);
+//   Ask column holding the 44px orb (see lib/bottom-nav-geometry.test.ts);
 // - the mascot's reaction glyphs are CSS content, not DOM text, so they
 //   stay out of the page's text layer.
 

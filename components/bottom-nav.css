@@ -302,8 +302,10 @@
   position: relative;
   display: flex;
   /* C1: the Ask column is fixed at 54px (x-centre ±27px) at phone widths
-     so the 52px orb below always stays inside its own column, whatever
-     the viewport does to the flexible tabs either side. */
+     so the orb below always stays inside its own column, whatever
+     the viewport does to the flexible tabs either side. V4 C1: the orb
+     is 44px (x-centre ±22px), leaving 5px of slack per side inside the
+     column and >=14px of clearance to the Itinerary label. */
   flex: 0 0 3.375rem;
   flex-direction: column;
   align-items: center;
@@ -326,13 +328,18 @@
   position: absolute;
   left: 50%;
   /* C1: lowered from bottom: 1.35rem with the reduced --vp-ask-raise.
-     The face is 52px (3.25rem) — x-centre ±26px inside the ±27px Ask
-     column — and its top now protrudes only 14px above the bar, inside
-     the 22px raise. The P1 glow shadow below is unchanged. */
-  bottom: 1.125rem;
+     V4 C1 (regression fix): the face is 44px (2.75rem) — x-centre ±22px
+     inside the ±27px Ask column — because the 52px face's element box
+     sat 1px from the column edge and its glow shadow painted to within
+     ~1px of the Itinerary label, which read as the orb eating the "I".
+     bottom rises to 1.625rem so the face's top — and its 14px
+     protrusion above the bar, inside the 22px raise — is unchanged,
+     while its bottom edge clears the label band entirely. The P1 glow
+     shadow below is unchanged. */
+  bottom: 1.625rem;
   display: grid;
-  width: 3.25rem;
-  height: 3.25rem;
+  width: 2.75rem;
+  height: 2.75rem;
   place-items: center;
   border-radius: 999px;
   background-image: linear-gradient(105deg, #ff7a35 0%, #f05a9d 100%);
@@ -521,7 +528,7 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
    the seven shipped tabs stay, and the labels now fit by geometry, not
    by negative tracking: labels are 11px at letter-spacing 0, Itinerary
    holds a fixed 64px column, Ask holds a fixed 54px column, and the
-   Ask face stays 52px at every phone width, so its bounding box never
+   Ask face stays 44px at every phone width (V4 C1), so its bounding box never
    crosses into the Itinerary column (orb/label overlap = 0px at 390px
    and 375px — asserted in e2e/bottom-nav.spec.ts and
    lib/bottom-nav-geometry.test.ts). Below the asserted widths, or
