@@ -2,6 +2,8 @@
 
 import { Eye, MapPin } from 'lucide-react'
 import { ADDONS, TIERS, type Addon, type Tier } from '@/lib/tiers'
+import { CATEGORIES } from '@/lib/categories'
+import { categoryPinHtml } from '@/lib/map-style'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 
 type Ev = { title: string; date: string; city?: string; venueName: string; imageUrl?: string | null; category?: string | null; subTags?: string[] | null }
@@ -13,6 +15,15 @@ export function PlacementPreview({ event, tier, addons }: { event?: Ev; tier: Ti
   const t = TIERS.find((x) => x.key === tier)!
   if (!event) return null
   const extras = ADDONS.filter((a) => addons.includes(a.key))
+  // The pin pair is rendered by the same helper the board map uses
+  // (lib/map-style categoryPinHtml, fed the tier colour from lib/tiers
+  // exactly as components/map-view's markerIcon feeds it), so what the
+  // buyer inspects here is the treatment the map actually draws: every
+  // pin is the same size, and a promoted pin adds a ring in the tier
+  // colour — Headliner additionally carries the gold halo.
+  const pinColor = CATEGORIES.find((c) => c.name === event.category)?.color ?? '#FF7A35'
+  const plainPin = categoryPinHtml(event.category, pinColor)
+  const tierPin = categoryPinHtml(event.category, pinColor, { color: t.color, halo: tier === 'GOLD' })
   return (
     <div className="rounded-xl border border-border bg-background p-5">
       <div className="flex items-center gap-2 mb-3"><Eye className="w-4 h-4 text-primary" /><h3 className="font-semibold text-sm">Placement preview</h3></div>
@@ -35,6 +46,20 @@ export function PlacementPreview({ event, tier, addons }: { event?: Ev; tier: Ti
             {t.perks.map((p) => <li key={p} className="flex gap-2 text-xs text-muted-foreground"><span className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />{p}</li>)}
             {extras.map((a) => <li key={a.key} className="flex gap-2 text-xs text-muted-foreground"><span className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 bg-primary" /><span><strong className="text-foreground">{a.name}:</strong> {a.desc}</span></li>)}
           </ul>
+          <div className="mt-4">
+            <p className="font-medium">On your city&apos;s map</p>
+            <div className="mt-2 flex items-start gap-6">
+              <div className="flex flex-col items-center gap-1.5">
+                <span dangerouslySetInnerHTML={{ __html: plainPin }} />
+                <span className="text-xs text-muted-foreground">Standard pin</span>
+              </div>
+              <div className="flex flex-col items-center gap-1.5">
+                <span dangerouslySetInnerHTML={{ __html: tierPin }} />
+                <span className="text-xs text-muted-foreground">Your {t.name} pin</span>
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">Every pin is the same size. A promoted pin adds a ring in your package colour{tier === 'GOLD' ? ', and Headliner adds the gold halo around it' : ''}.</p>
+          </div>
           <p className="mt-3 text-xs text-muted-foreground">Illustrative preview. Placements are labelled sponsored, and their position depends on available inventory. We don&apos;t guarantee a number of impressions or clicks.</p>
         </div>
       </div>
