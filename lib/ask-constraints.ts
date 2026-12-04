@@ -90,6 +90,66 @@ function categoryPhrase(category: string): string {
   return category.toLowerCase()
 }
 
+const COUNT_WORDS = ['', 'one', 'two', 'three', 'four']
+
+/** Does any shown row start inside the stated daypart? Evening is the
+ * miss-check's own boundary; morning and afternoon get their plain
+ * meanings so the all-hit line below never claims a daypart no shown
+ * row starts in. */
+function daypartSatisfied(f: ConstraintFilters, shown: ConstraintRow[]): boolean {
+  if (f.timeOfDay === 'any') return true
+  return shown.some((r) => {
+    const mins = startMinutes(r.time)
+    if (mins === null) return false
+    if (f.timeOfDay === 'evening') return mins >= EVENING_START_MIN
+    if (f.timeOfDay === 'morning') return mins < 12 * 60
+    return mins >= 12 * 60 && mins < EVENING_START_MIN
+  })
+}
+
+/**
+ * The fidelity line for an answer that satisfies EVERY stated
+ * constraint (audit v5 N5 — the all-hit state B3's miss line never
+ * had): the sheet said "Couldn't nail every word" over answers that
+ * missed nothing, so the line now says so truthfully and enumerates
+ * what was satisfied, built from the parse itself — the category in
+ * its spoken phrase, the suburb as asked, the daypart in the caller's
+ * own `when` wording for the parsed span, and the budget as its cap.
+ * The count is the number of phrases, never hard-coded.
+ *
+ * Returns null when nothing was stated, when the shown set is empty,
+ * or when any stated constraint is unsatisfied — a miss is the miss
+ * line's job (constraintMissLine), and this line must never claim a
+ * box the rows don't tick. The daypart verification is deliberately
+ * stricter than the miss check's: a morning ask answered only with
+ * evening rows earns neither line rather than a false "all ticked".
+ */
+export function constraintHitLine(
+  f: ConstraintFilters,
+  shown: ConstraintRow[],
+  when: string,
+): string | null {
+  if (!shown.length) return null
+  if (constraintMisses(f, shown).length) return null
+  if (!daypartSatisfied(f, shown)) return null
+
+  const phrases: string[] = []
+  if (f.category) phrases.push(categoryPhrase(f.category))
+  if (f.suburb) phrases.push(f.suburb)
+  if (f.timeOfDay !== 'any') {
+    // The caller's phrase for the parsed span ("on Saturday night",
+    // "tonight", "tomorrow morning") names the daypart as asked; the
+    // enumeration drops the leading "on" so it reads as a box ticked.
+    const daypart = when.replace(/^on /, '').trim()
+    phrases.push(daypart || f.timeOfDay)
+  }
+  const cap = f.isFree ? 0 : f.maxPrice
+  if (cap != null) phrases.push(cap === 0 ? 'free' : `under $${cap}`)
+  if (!phrases.length) return null
+  if (phrases.length === 1) return `One box ticked: ${phrases[0]}.`
+  return `All ${COUNT_WORDS[phrases.length] ?? phrases.length} boxes ticked: ${phrases.join(', ')}.`
+}
+
 function timeLabel(time?: string | null): string {
   const mins = startMinutes(time)
   if (mins === null) return ''

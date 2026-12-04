@@ -84,9 +84,9 @@ function TimeStack({ when }: { when: BoardRange }) {
         <span className="vp-time-axis-tick is-start" />
         {hasEnd && <span className="vp-time-axis-tick is-end" />}
       </span>
-      <span className="vp-time-start"><ClockFace hm={when.hm} ampm={when.ampm} /></span>
+      <span className="vp-time-start" aria-hidden><ClockFace hm={when.hm} ampm={when.ampm} /></span>
       {hasEnd ? (
-        <span className="vp-time-end">
+        <span className="vp-time-end" aria-hidden>
           <ClockFace hm={endHm} ampm={endAmpm} floatNote={when.endNote === '+1'} />
         </span>
       ) : null}
@@ -102,10 +102,15 @@ interface BoardRowProps {
   showDate?: string
   trackSearch?: boolean
   active?: boolean
+  /** Ask result rows only (audit v5 N5): the title takes the board
+   * cards' two-line clamp instead of the list row's one-line ellipsis,
+   * so a long title wraps the way it does on the board. The board's own
+   * rows keep the settled one-line 92px treatment. */
+  twoLineTitle?: boolean
 }
 
 /** Portrait list row. Fixed height, one line each for the title, the venue and the chip. */
-export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, active, className }: BoardRowProps & { className?: string }) {
+export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, active, className, twoLineTitle }: BoardRowProps & { className?: string }) {
   const shownTitle = displayTitle(ev.title)
   const catName = parentCategory(ev.category) || ev.category
   const cat = CATEGORIES.find((c) => c.name === catName)
@@ -134,7 +139,7 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
       data-vp-row="list"
       data-event-id={ev.id}
       data-has-end={hasEnd ? 'true' : 'false'}
-      className={cn('vp-mrow', !hasEnd && 'is-one', done && 'is-done', active && 'is-active', className)}
+      className={cn('vp-mrow', !hasEnd && 'is-one', done && 'is-done', active && 'is-active', twoLineTitle && 'is-ask', className)}
     >
       <span className="sr-only">{listClockLabel(when)}</span>
       <span className="vp-mrow-axis" aria-hidden>
@@ -151,7 +156,7 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
         </span>
       ) : null}
       <span className="vp-mrow-line1">
-        <Link href={href} scroll={false} onClick={noteSearch} className="vp-mrow-title after:absolute after:inset-0 after:z-0 after:content-[''] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary">
+        <Link href={href} scroll={false} onClick={noteSearch} className={cn('vp-mrow-title after:absolute after:inset-0 after:z-0 after:content-[\'\'] focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary', twoLineTitle && 'line-clamp-2')}>
           {shownTitle}
         </Link>
         {place ? <span className="vp-mrow-venue-inline">{place}</span> : null}
@@ -184,7 +189,7 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
   )
 }
 
-export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active }: BoardRowProps) {
+export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active, twoLineTitle }: BoardRowProps) {
   const shownTitle = displayTitle(ev.title)
   const catName = parentCategory(ev.category) || ev.category
   const cat = CATEGORIES.find((c) => c.name === catName)
@@ -211,7 +216,7 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
   }
   return (
     <>
-    <MobileEventRow ev={ev} status={status} saved={saved} onToggleSave={onToggleSave} trackSearch={trackSearch} active={active} className="xl:hidden" />
+    <MobileEventRow ev={ev} status={status} saved={saved} onToggleSave={onToggleSave} trackSearch={trackSearch} active={active} twoLineTitle={twoLineTitle} className="xl:hidden" />
     <div
       onClick={openRow}
       className={cn(
@@ -232,7 +237,7 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
         <span className="hidden sm:flex shrink-0 w-7 h-7 rounded-md items-center justify-center" style={{ backgroundColor: `${color}26`, color }}>
           <Icon className="w-3.5 h-3.5" />
         </span>
-        <Link href={href} scroll={false} onClick={noteSearch} className="min-w-0 flex-1 truncate font-semibold text-base leading-tight hover:text-primary transition-colors after:absolute after:inset-0 after:z-0 after:content-[''] after:rounded-sm focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary" title={shownTitle}>
+        <Link href={href} scroll={false} onClick={noteSearch} className={cn('min-w-0 flex-1 font-semibold text-base leading-tight hover:text-primary transition-colors after:absolute after:inset-0 after:z-0 after:content-[\'\'] after:rounded-sm focus:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary', twoLineTitle ? 'line-clamp-2' : 'truncate')} title={shownTitle}>
           {shownTitle}
         </Link>
         {(ev.promoTier || ev.sponsored) && <span className="relative shrink-0 px-1.5 py-0.5 rounded text-caption font-bold tracking-wide text-black" style={{ backgroundColor: ev.promoTier === 'GOLD' ? '#F5B700' : ev.promoTier === 'BRONZE' ? '#CD7F32' : '#C0C7D1' }} title={ev.promoTier ? `${tierDef(ev.promoTier)?.name ?? 'Promoted'} placement` : 'Sponsored placement'}>SPONSORED</span>}
