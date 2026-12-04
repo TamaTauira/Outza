@@ -91,7 +91,7 @@ function downloadIcs(list: ItineraryItem[], name: string) {
 
 /** Travel estimate between two consecutive stops on the same day. */
 function TravelLeg({ from, to, locating }: { from: ItineraryItem; to: ItineraryItem; locating: boolean }) {
-  const box = 'ml-8 flex flex-wrap items-center gap-x-4 gap-y-1 py-2 text-xs text-muted-foreground'
+  const box = 'ml-8 flex flex-wrap items-center gap-x-4 gap-y-3.5 py-2 text-xs text-muted-foreground'
   const planned = planLeg(from, to)
   if (planned.kind === 'same') return <div className={box}><MapPin className="h-3.5 w-3.5" />Same location</div>
   if (planned.kind === 'different-city') {
@@ -115,7 +115,7 @@ function TravelLeg({ from, to, locating }: { from: ItineraryItem; to: ItineraryI
       <span className="font-medium text-foreground">{fmtKm(leg.km)}</span>
       <span className="inline-flex items-center gap-1"><Footprints className="h-3.5 w-3.5" />≈ {fmtMin(leg.walkMin)} walk</span>
       <span className="inline-flex items-center gap-1"><Car className="h-3.5 w-3.5" />≈ {fmtMin(leg.driveMin)} drive</span>
-      <a href={directionsUrl(a, b, leg.mode === 'walking' ? 'walking' : 'transit')} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline"><Navigation className="h-3.5 w-3.5" />Directions</a>
+      <a href={directionsUrl(a, b, leg.mode === 'walking' ? 'walking' : 'transit')} target="_blank" rel="noopener noreferrer" className="vp-hit-link items-center gap-1 text-primary hover:underline"><Navigation className="h-3.5 w-3.5" />Directions</a>
       {tight && <span className="inline-flex basis-full items-center gap-1 text-amber-700 dark:text-amber-400"><AlertTriangle className="h-3.5 w-3.5" />Tight: {gap} min between stops, travel takes about {fmtMin(leg.recommendedMin)}</span>}
     </div>
   )

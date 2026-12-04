@@ -99,7 +99,7 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
             ))}
           </div>
           <p className="mt-2 text-xs text-muted-foreground">Plus boosts and {PRO_PLAN.name} ({PRO_PLAN.discountPct}% off everything).</p>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-3.5 text-sm">
             <Link href="/promoters" className="vp-hit-link text-primary font-medium hover:underline">See packages & pricing</Link>
             <Link href={explicitNext ? `/signup?role=promoter&next=${encodeURIComponent(explicitNext)}` : '/signup?role=promoter'} className="vp-hit-link text-primary font-medium hover:underline">Create a promoter account</Link>
           </div>

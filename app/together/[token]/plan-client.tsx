@@ -167,7 +167,7 @@ export function PlanClient({ token }: { token: string }) {
     return (
       <main className="vp-wrap vp-page-top px-4 pb-12 text-center sm:px-6 vp-orb-safe">
         <h1 className="font-display text-h1">That plan has wandered off</h1>
-        <Link href="/together" className="mt-4 inline-block text-primary underline">Start another</Link>
+        <Link href="/together" className="vp-hit-link mt-[2px] text-primary underline">Start another</Link>
       </main>
     )
   }
@@ -259,10 +259,10 @@ export function PlanClient({ token }: { token: string }) {
                 )}
               </div>
               {leg && (
-                <div className="ml-4 my-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <div className="ml-4 my-2 flex flex-wrap items-center gap-x-3 gap-y-3.5 text-xs text-muted-foreground">
                   {leg.kind === 'same' ? <MapPin className="w-3.5 h-3.5" /> : <Car className="w-3.5 h-3.5" />}
                   <span>{leg.text}</span>
-                  <a href={leg.href} target="_blank" rel="noopener noreferrer" className="text-primary underline">Directions</a>
+                  <a href={leg.href} target="_blank" rel="noopener noreferrer" className="vp-hit-link text-primary underline">Directions</a>
                 </div>
               )}
             </li>

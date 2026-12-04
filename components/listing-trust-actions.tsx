@@ -56,7 +56,7 @@ export function ListingTrustActions({ event }: { event: { id: string; title: str
 
   return (
     <div className="mt-6 text-sm">
-     <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+     <div className="flex flex-wrap items-center gap-x-5 gap-y-3.5">
       <a href="#report" aria-expanded={open === 'report'} onClick={(e) => { e.preventDefault(); toggle('report') }} className="vp-hit-link items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
         <Flag className="w-3 h-3" />{open === 'report' ? 'Close' : 'Report incorrect details'}
       </a>

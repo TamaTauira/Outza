@@ -13,7 +13,7 @@ export function PromoterTermsCheck({ id, checked, onChange }: { id: string; chec
         <input id={id} name={id} type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       </label>
       <label htmlFor={id} className="cursor-pointer">
-        I agree to the <Link href="/terms/promoters" className="underline underline-offset-2" target="_blank">Promoter Terms</Link> (version {PROMOTER_TERMS_VERSION}).
+        I agree to the <Link href="/terms/promoters" className="vp-hit-link underline underline-offset-2" target="_blank">Promoter Terms</Link> (version {PROMOTER_TERMS_VERSION}).
       </label>
     </div>
   )

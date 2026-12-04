@@ -125,7 +125,7 @@ export function EventExtras({ event }: { event: any }) {
       )}
 
       {showOrganiser && (
-        <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-3.5">
           <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
           {organiserName && <span className="text-foreground">Organised by {organiserName}</span>}
           {organiserUrl && (
