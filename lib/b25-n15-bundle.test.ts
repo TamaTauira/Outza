@@ -179,6 +179,41 @@ test('N15d: the entry line renders only from source data that states the claim',
   assert.equal(eventEntryLine({ description: 'Bookings essential unless you hold a season pass.' }), null, 'an unless-conditional booking claim renders nothing')
   assert.equal(eventEntryLine({ description: 'Bookings essential should you wish to guarantee a seat.' }), null, 'an inverted should-conditional booking claim renders nothing')
   assert.equal(eventEntryLine({ description: 'Bookings essential in case the venue reaches capacity.' }), null, 'an in-case-conditional booking claim renders nothing')
+  // Fix round 5 (delta red round 4, §3): the scope can sit in the
+  // SUBJECT of a "must book" claim — a position none of the earlier
+  // guards inspected. The rule is inverted, not a noun list: an
+  // explicit clause subject that is not in the small universal set
+  // (everyone / everybody / all attendees|visitors|patrons|guests /
+  // the bare generic plurals / you / no explicit subject) is a
+  // subgroup scope and renders nothing.
+  assert.equal(eventEntryLine({ description: 'Students must book in advance.' }), null, 'a students-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Students must book tickets in advance.' }), null, 'a students-subject must-book-tickets claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Families must book a table.' }), null, 'a families-subject must-book-a-table claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Pensioners must book in advance.' }), null, 'a pensioners-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Locals must book in advance.' }), null, 'a locals-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Children must book in advance.' }), null, 'a children-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Residents must book in advance.' }), null, 'a residents-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Couples must book in advance.' }), null, 'a couples-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Teams must book in advance.' }), null, 'a teams-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Concession holders must book in advance.' }), null, 'a concession-holders-subject must-book claim renders nothing')
+  assert.equal(eventEntryLine({ description: 'Under-18s must book in advance.' }), null, 'an under-18s-subject must-book claim renders nothing')
+  // The worst form: the scoped subject claim must NOT override an
+  // explicit general walk-in statement via precedence — the mirror
+  // image of the preserved VIP-dinner contrast.
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome for general admission, students must book in advance.' }), 'Walk-ins welcome', 'the general walk-in statement stands; the students-only booking duty does not become the general claim')
+  assert.equal(eventEntryLine({ description: 'Walk-ins welcome, students must book in advance.' }), 'Walk-ins welcome', 'the bare walk-in statement stands over the students-only booking duty')
+  assert.equal(eventEntryLine({ description: 'No bookings required, students must book in advance.' }), 'Walk-ins welcome', 'the general no-booking statement stands over the students-only booking duty')
+  // Positive pins: universal/generic subjects keep rendering.
+  assert.equal(eventEntryLine({ description: 'Everyone must book in advance.' }), 'Bookings essential', 'a universal everyone subject still renders')
+  assert.equal(eventEntryLine({ description: 'Everybody must book in advance.' }), 'Bookings essential', 'a universal everybody subject still renders')
+  assert.equal(eventEntryLine({ description: 'Attendees must book in advance.' }), 'Bookings essential', 'a generic attendees subject still renders')
+  assert.equal(eventEntryLine({ description: 'Attendees must book tickets in advance.' }), 'Bookings essential', 'a generic attendees subject with the tickets object still renders')
+  assert.equal(eventEntryLine({ description: 'Visitors must book in advance.' }), 'Bookings essential', 'a generic visitors subject still renders')
+  assert.equal(eventEntryLine({ description: 'Patrons must book in advance.' }), 'Bookings essential', 'a generic patrons subject still renders')
+  assert.equal(eventEntryLine({ description: 'All attendees must book in advance.' }), 'Bookings essential', 'an all-attendees subject still renders')
+  assert.equal(eventEntryLine({ description: 'All visitors must book in advance.' }), 'Bookings essential', 'an all-visitors subject still renders')
+  assert.equal(eventEntryLine({ description: 'All patrons must book in advance.' }), 'Bookings essential', 'an all-patrons subject still renders')
+  assert.equal(eventEntryLine({ description: 'You must book in advance.' }), 'Bookings essential', 'a you subject still renders')
   // The page wires it into the details card's structured facts only.
   assert.ok(detail.includes('eventEntryLine({ isFree: event?.isFree, description: event?.description })'))
   assert.match(detail, /entryLine \? <EventDetailRow icon=\{entryIcon\}>\{entryLine\}<\/EventDetailRow> : null/)

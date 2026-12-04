@@ -15,7 +15,9 @@
  *   sits before the claim ("group bookings required") or after it
  *   ("bookings essential for groups of 10 or more", "bookings
  *   essential for the VIP dinner", a claim scoped to one component
- *   of an otherwise walk-in event). A negated booking claim
+ *   of an otherwise walk-in event). A booking claim can also carry
+ *   its scope in its clause subject ("students must book in
+ *   advance") — a non-universal subject disqualifies it too. A negated booking claim
  *   ("no bookings required", "bookings not required", "no need to
  *   book") is the source stating the walk-in claim, so it maps to
  *   "Walk-ins welcome". A negated walk-in statement ("walk-ins are
@@ -307,11 +309,82 @@ function headDisqualified(text: string, index: number): boolean {
   return false
 }
 
+/** Fix round 5 — subject-position scope on "must …" claims (the
+ * inverted logic applied to clause subjects). The guards above
+ * inspect a claim's suffix, its sentence head and its "for …"
+ * continuations, but a "must book / must be booked" claim can carry
+ * its scope in the clause SUBJECT: "Students must book in
+ * advance", "Families must book a table". The subject noun phrase
+ * is the words before the claim verb within its own clause (the
+ * text since the last clause boundary — sentence end, comma,
+ * semicolon, colon, dash or open bracket). The rule is inverted,
+ * NOT another noun list: an explicit subject disqualifies the
+ * claim UNLESS it is in the small closed universal set below —
+ * everyone / everybody, the bare generic visitor plurals
+ * (attendees / visitors / patrons / guests) with or without
+ * "all", and "you". NO explicit subject at all keeps rendering:
+ * imperative and passive forms state the general rule ("Bookings
+ * essential", "Tickets must be booked in advance" — there
+ * "tickets" is the object being booked, not a visitor class, so
+ * it is in the set as the passive subject of "must be booked").
+ * Any other concrete subject — students, pensioners, locals,
+ * concession holders, under-18s, or a noun nobody has thought of
+ * yet — is a subgroup scope until shown to be the general
+ * visitor, which is this file's "ambiguity → null" rule. (The
+ * round-2 SCOPE_WORD head backstop above still independently
+ * suppresses a bare "Guests …" head; that pre-existing
+ * safe-direction behaviour is unchanged.) */
+const UNIVERSAL_SUBJECT = new Set([
+  'you',
+  'everyone',
+  'everybody',
+  'attendees',
+  'visitors',
+  'patrons',
+  'guests',
+  'all attendees',
+  'all visitors',
+  'all patrons',
+  'all guests',
+  'ticket',
+  'tickets',
+])
+
+/** True when a "must book / must be booked" match's clause subject
+ * is an explicit NON-universal subject. Only the "must …" verb
+ * forms have a visitor-class subject to inspect; the other claim
+ * forms' subjects are the booking nouns themselves ("bookings
+ * essential", "pre-booking required"), so they are untouched. */
+function mustClaimSubjectDisqualified(text: string, match: RegExpMatchArray): boolean {
+  if (!/\bmust\b/i.test(match[0])) return false
+  if (typeof match.index !== 'number') return false
+  const before = text.slice(0, match.index)
+  const boundary = Math.max(
+    before.lastIndexOf('.'),
+    before.lastIndexOf('!'),
+    before.lastIndexOf('?'),
+    before.lastIndexOf(';'),
+    before.lastIndexOf(','),
+    before.lastIndexOf(':'),
+    before.lastIndexOf('('),
+    before.lastIndexOf('—'),
+    before.lastIndexOf('–'),
+  )
+  const subject = before
+    .slice(boundary + 1)
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (subject === '') return false
+  return !UNIVERSAL_SUBJECT.has(subject)
+}
+
 function hasBookingClaim(text: string): boolean {
   for (const match of text.matchAll(BOOKING_CLAIM)) {
     if (typeof match.index !== 'number') continue
     if (claimPrefixDisqualified(text, match.index)) continue
     if (headDisqualified(text, match.index)) continue
+    if (mustClaimSubjectDisqualified(text, match)) continue
     if (claimSuffixDisqualified(text, match.index + match[0].length)) continue
     return true
   }
