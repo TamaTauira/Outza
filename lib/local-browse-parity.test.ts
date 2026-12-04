@@ -190,9 +190,11 @@ test('v4 N8: the count-line separator spans carry their leading space in the tex
 })
 
 test('v4 N10: board cards clamp titles to two lines at the one uniform card height', () => {
-  assert.match(globals, /\.vp-board-title \{[^}]*-webkit-line-clamp: 2;/, 'the board title uses the two-line clamp')
+  const boardCard = readFileSync(new URL('../components/listing-board-card.tsx', import.meta.url), 'utf8')
+  assert.match(boardCard, /className="vp-board-title line-clamp-2 /, 'the board title wears the shared card line-clamp-2 utility (the rail card P10/R-19 treatment)')
   assert.match(globals, /grid-template-rows: 40px 20px 44px;/, 'the board body title track is two lines tall')
-  assert.match(globals, /\.vp-board-title \{[^}]*display: -webkit-box;/, 'the board title clamp uses the box clamp, not one-line nowrap')
+  assert.match(globals, /\.vp-board-body\s*\{[^}]*max-height:\s*134px/, 'the board body keeps one uniform height at 134px')
+  assert.ok(!globals.includes('-webkit-line-clamp: 2'), 'globals keeps its ban on a hand-rolled two-line clamp (the retired list-row rule) — the clamp lives on the element')
 })
 
 test('v4 N10: the board photo gate rejects the known stock sources, so cards fall back to holding art', () => {
