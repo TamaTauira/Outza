@@ -339,7 +339,7 @@ export default function ItineraryPage() {
     <div className="min-h-screen bg-background">
       <Navbar savedCount={saved.length} />
       <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
-        <PageHero variant="itinerary" />
+        <PageHero variant="itinerary" slim={status === 'authenticated'} />
 
         {arranged.length === 0 && <PlanningExplainer surface="itinerary" ready={itineraryLoaded} />}
         <ExampleCardLatch surface="itinerary" hasRealItem={arranged.length > 0} />

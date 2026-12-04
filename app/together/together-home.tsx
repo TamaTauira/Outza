@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import { Loader2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { CITIES } from '@/lib/cities'
@@ -18,6 +19,7 @@ type PlanRow = { token: string; name: string; city: string | null; planDate: str
 
 export function TogetherHome() {
   const router = useRouter()
+  const { status } = useSession()
   const [plans, setPlans] = useState<PlanRow[] | null>(null)
   const [name, setName] = useState('')
   const [city, setCity] = useState('Sydney')
@@ -82,7 +84,7 @@ export function TogetherHome() {
 
   return (
     <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 vp-orb-safe">
-      <PageHero variant="together" />
+      <PageHero variant="together" slim={status === 'authenticated'} />
       <ExampleCardLatch surface="together" hasRealItem={plans !== null && plans.length > 0} />
 
       <div className="mt-6 grid min-w-0 items-start gap-6 lg:grid-cols-2">
