@@ -32,12 +32,12 @@ export const TIERS: TierDef[] = [
   },
   {
     key: 'BRONZE', name: 'Spotlight', priceCents: 4900, days: 14, headlineDays: 14, color: '#CD7F32', tagline: 'Homepage placement, pinned to your city',
-    perks: ['Everything in Boost', 'Homepage placement, ranked above Boost', 'A larger pin on your city’s map', 'See every ticket link that gets opened'],
+    perks: ['Everything in Boost', 'Homepage placement, ranked above Boost', 'A bronze-ringed pin on your city’s map', 'See every ticket link that gets opened'],
     prices: { 7: 2900, 14: 4900, 30: 7900 },
   },
   {
     key: 'GOLD', name: 'Headliner', priceCents: 9900, days: 30, headlineDays: 30, color: '#F5B700', tagline: 'Top of your city’s Featured band',
-    perks: ['Everything in Spotlight', 'Highest rank in the Featured band for your event’s city', 'Premium pin on your city’s map', 'Newsletter eligibility in subscriber emails'],
+    perks: ['Everything in Spotlight', 'Highest rank in the Featured band for your event’s city', 'A gold-ringed pin with a halo on your city’s map', 'Newsletter eligibility in subscriber emails'],
     prices: { 7: 4900, 14: 6900, 30: 9900 },
   },
 ]

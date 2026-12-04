@@ -42,6 +42,10 @@ export const EVENT_PIN_ANCHOR: [number, number] = [18, 44]
  * (the .se-marker-tile rules in globals.css). The pin is centred on the
  * event's true position, so the anchor is the tile's centre. */
 export const CATEGORY_PIN_SIZE = 30
+
+/** The pin colour for an event whose category has no colour of its own:
+ * the brand orange every map surface falls back to. */
+export const PIN_FALLBACK_COLOR = '#FF7A35'
 export const CATEGORY_PIN_ANCHOR: [number, number] = [15, 15]
 
 /** The Headliner halo: the tier gold at 28% as a ring around the tile,
@@ -98,7 +102,7 @@ export const UNCATEGORISED_PIN_GLYPH = '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.06
  * carries the gold halo over the tile's base shadow.
  */
 export function categoryPinHtml(category: string | null | undefined, color: string, tier?: { color: string; halo?: boolean }): string {
-  const safeColor = /^#[0-9a-fA-F]{6}$/.test(color.trim()) ? color.trim() : '#FF7A35'
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(color.trim()) ? color.trim() : PIN_FALLBACK_COLOR
   const glyph = category ? CATEGORY_PIN_GLYPHS[category] : undefined
   const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19" aria-hidden="true">${glyph ?? UNCATEGORISED_PIN_GLYPH}</svg>`
   const rawRing = tier && typeof tier.color === 'string' ? tier.color.trim() : ''

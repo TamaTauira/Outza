@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { DURATIONS, formatAud, popupTierChip, productName, PRO_PLAN, TIERS, tierAltDays } from './tiers'
+import { categoryPinHtml, CATEGORY_PIN_SIZE } from './map-style'
 
 // Promoter Pro is a one-off pass, not a subscription: Pro & billing in the
 // promoter dashboard is the canonical surface for its name and price, and
@@ -148,4 +149,48 @@ test('/pricing summary rows take their ladder from tierAltDays, not a page-local
   const src = read('../app/pricing/page.tsx')
   assert.ok(src.includes('tierAltDays(t)'), '/pricing must render its "(also …)" ladder from lib/tiers tierAltDays')
   assert.ok(!src.includes('ROW_ALT_DAYS'), '/pricing must not keep a page-local ladder list — its empty Headliner entry hid the $69 tier (audit v6 N1)')
+})
+
+// PT-8 (promoter viability): the map-pin perks. Code truth, established
+// before wording: components/map-view's markerIcon draws EVERY pin as
+// the same 30px category tile (lib/map-style CATEGORY_PIN_SIZE) — no pin
+// is ever larger. A promoted pin is that same tile with a 3px ring in
+// its tier colour from this file's tier definitions, and Headliner
+// additionally carries the gold halo (categoryPinHtml). So Spotlight's
+// old "A larger pin" was false as to size and Headliner's "Premium pin"
+// named a treatment nobody could inspect; the perks now name the ring
+// (and halo) the map actually renders, and the builder's placement
+// preview shows the buyer that treatment (pinned below).
+test('map-pin perks describe the pin the map actually renders (PT-8)', () => {
+  const spotlight = TIERS.find((t) => t.key === 'BRONZE')!
+  const headliner = TIERS.find((t) => t.key === 'GOLD')!
+  assert.ok(spotlight.perks.includes('A bronze-ringed pin on your city’s map'), 'Spotlight sells the bronze ring the map draws, not a larger pin')
+  assert.ok(headliner.perks.includes('A gold-ringed pin with a halo on your city’s map'), 'Headliner sells the gold ring + halo the map draws')
+  for (const t of TIERS) {
+    for (const p of t.perks) {
+      assert.ok(!/larger pin/i.test(p), `${t.name} must not claim a larger pin — every pin renders at CATEGORY_PIN_SIZE`)
+      assert.ok(!/premium pin/i.test(p), `${t.name} must not claim an undefined "premium pin"`)
+    }
+  }
+})
+
+test('the rendered pin treatment matches the perk wording: same size, tier ring, Headliner halo only (PT-8)', () => {
+  for (const t of TIERS) {
+    const html = categoryPinHtml('Music', '#C2410C', { color: t.color, halo: t.key === 'GOLD' })
+    assert.ok(html.includes(`border-color:${t.color}`), `${t.name} pin carries its tier-colour ring`)
+    assert.ok(html.includes(`width:${CATEGORY_PIN_SIZE}px`), `${t.name} pin keeps the standard pin size`)
+    assert.equal(html.includes('box-shadow'), t.key === 'GOLD', `${t.name}: only Headliner carries the halo shadow`)
+  }
+  const plain = categoryPinHtml('Music', '#C2410C')
+  assert.ok(plain.includes(`width:${CATEGORY_PIN_SIZE}px`), 'the standard pin is the same size as every promoted pin')
+})
+
+test('the builder placement preview shows the buyer the pin treatment for the selected tier (PT-8)', () => {
+  const src = read('../app/promoter/placement-preview.tsx')
+  assert.ok(
+    src.includes("categoryPinHtml(event.category, pinColor, { color: t.color, halo: tier === 'GOLD' })"),
+    'the preview must render the promoted pin with the same helper, tier colour and halo rule as components/map-view',
+  )
+  assert.ok(src.includes('Standard pin') && src.includes('Your {t.name} pin'), 'the preview labels the standard and promoted pins side by side')
+  assert.ok(src.includes('Every pin is the same size.'), 'the preview states the size truth the old "larger pin" perk contradicted')
 })
