@@ -170,6 +170,7 @@ function markerIcon(L: any, e: { category?: string | null }, color: string, tier
 }
 
 const LOC_KEY = 'outza-location-v1' // 'granted' | 'declined' (consent only, coordinates are never stored)
+const CLUSTER_HINT_KEY = 'vp-map-cluster-hint-seen' // '1' once the one-time cluster hint has been shown (audit v3 N15a)
 type LocState = LocateState
 
 export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, boardWindow = null, hideEnded = true, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
@@ -227,6 +228,23 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const searchFitRef = useRef<SearchFitArm | null>(null)
   const prevSearchQueryRef = useRef(searchQuery)
   const [loc, setLoc] = useState<LocState>('idle')
+  // The one-time cluster hint (audit v3 N15a): cluster blobs are bare
+  // numbers, so the first time this device sees the map a chip says
+  // what tapping one does. It follows the codebase's one-time-hint
+  // persistence pattern (components/verify-email-banner): a
+  // localStorage 'vp-…' key holding '1', read in an effect behind
+  // try/catch. The key is written the moment the chip shows, so it is
+  // shown exactly once per device — dismissing it, or simply having
+  // seen it, retires it for good.
+  const [clusterHint, setClusterHint] = useState(false)
+  useEffect(() => {
+    if (!ready) return
+    let seen = false
+    try { seen = localStorage.getItem(CLUSTER_HINT_KEY) === '1' } catch { seen = false }
+    if (seen) return
+    try { localStorage.setItem(CLUSTER_HINT_KEY, '1') } catch {}
+    setClusterHint(true)
+  }, [ready])
   // The visitor's own position. Session-only state: coordinates are
   // never persisted or sent anywhere (see lib/map-near-me).
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null)
@@ -808,6 +826,14 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
       <p className="vp-map-count absolute left-4 top-4 z-20 inline-flex items-center rounded-full bg-white/90 px-4 py-2 text-sm text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/80 dark:text-white">
         {loading && events.length === 0 ? <span>Loading map…</span> : scopeCertified ? <><span className="font-bold text-primary">{chipCounts.pinned}</span>&nbsp;of {chipCounts.total} on the map · {chipCounts.unpinned} without a location{offline ? ' \u00b7 last loaded' : ''}</> : <><span className="font-bold text-primary">{heldCounts.pinned}</span>&nbsp;{countNoun} on map{offline ? ' \u00b7 last loaded' : ''}</>}
       </p>
+      {ready && clusterHint && (
+        <div className="absolute bottom-4 left-4 z-20 inline-flex items-center gap-1 rounded-full bg-white/90 py-2 pl-4 pr-2 text-sm text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/80 dark:text-white" role="status">
+          <span>Tap a number to zoom into that area</span>
+          <button type="button" onClick={() => setClusterHint(false)} aria-label="Dismiss" className="inline-flex h-7 w-7 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10">
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {ready && (
         <div className="absolute bottom-4 right-4 z-20 flex flex-col gap-2" role="group" aria-label="Map zoom">
           <button type="button" onClick={() => zoomBy(1)} aria-label="Zoom in" className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-neutral-900 shadow-lg backdrop-blur-xl hover:bg-white dark:bg-neutral-900/80 dark:text-white dark:hover:bg-neutral-900">

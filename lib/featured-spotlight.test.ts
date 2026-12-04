@@ -125,7 +125,11 @@ test('coming up next: click-to-scroll chevrons only — no autoplay, no promoter
   assert.match(featured, /function HouseCard/)
   assert.match(featured, />HOUSE AD<\/span>/)
   assert.match(featured, /More on in \{place\}/)
-  assert.match(featured, /href="#line-up"/)
+  // Audit v3 N15c supersedes the line-up link pin: the house card's
+  // only effect was scrolling to the board, so it no longer looks like
+  // a control — it is a plain signpost and nothing links to #line-up.
+  assert.ok(!featured.includes('href="#line-up"'), 'the house card must not be a scroll-only link that looks like a card')
+  assert.match(featured, /Keep scrolling/)
   assert.ok(!featured.includes('This spot could be yours'), 'the house card must not sell the slot')
   assert.ok(!featured.includes('formatAud'), 'the house card carries no package prices')
   // Both card wrappers carry the desktop calc width (parity is pinned
