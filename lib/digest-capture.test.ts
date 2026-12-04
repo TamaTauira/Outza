@@ -27,17 +27,18 @@ test('a tampered or expired confirmation link does not verify', () => {
   assert.equal(verifyDigestConfirm({}, now), null, 'missing fields fail closed')
 })
 
-test('the capture block sits on Home, Local, the footer and the 404', () => {
+test('the capture block sits on Home, Local, the About hub and the 404', () => {
   assert.ok(read('../components/home-client.tsx').includes('<DigestCapture city={city}'), 'home carries the capture after the Spotlight rail')
   assert.ok(read('../app/local/local-client.tsx').includes('<DigestCapture city={city}'), 'Local carries the capture in its browse flow')
-  assert.ok(read('../components/site-footer.tsx').includes('<DigestCapture'), 'the footer carries the capture')
+  assert.ok(read('../app/about/page.tsx').includes('<DigestCapture'), 'the About hub carries the capture in its Weekly digest section (footer slim-down, 2026-12-04)')
+  assert.ok(!read('../components/site-footer.tsx').includes('<DigestCapture'), 'the slim footer no longer carries the capture (2026-12-04)')
   assert.ok(read('../app/not-found.tsx').includes('<DigestCapture'), 'the 404 carries the capture')
   const block = read('../components/digest-capture.tsx')
   assert.ok(block.includes('every Thursday. Free.'), 'the capture sells the Thursday digest')
   assert.ok(block.includes("status !== 'unauthenticated'"), 'the capture is for signed-out visitors; members use account settings')
 })
 
-test('N3: the footer join block is the compact variant on the same subscribe path', () => {
+test('N3: the join variant is the compact cut on the same subscribe path', () => {
   const block = read('../components/digest-capture.tsx')
   assert.ok(block.includes('weekend, every Thursday.`'), 'the join line is the audit line, city-aware, without the card’s “Free.”')
   assert.ok(block.includes("DIGEST_CAPTURE_JOIN_BUTTON = 'Join free'"), 'the join button reads Join free')
@@ -46,12 +47,17 @@ test('N3: the footer join block is the compact variant on the same subscribe pat
     1,
     'one subscribe call site: the join variant reuses the capture’s submit path, no second endpoint',
   )
-  const footer = read('../components/site-footer.tsx')
-  assert.ok(footer.includes('<DigestCapture variant="join"'), 'the footer renders the join variant')
+})
+
+test('the APP 5 collection notice travels with the capture in both variants', () => {
+  const block = read('../components/digest-capture.tsx')
+  assert.ok(block.includes('DIGEST_COLLECTION_NOTICE'), 'the capture defines the collection notice')
+  assert.ok(block.includes('nothing is stored and you are not subscribed until you tap it'), 'the notice states the double opt-in fact')
+  assert.ok(block.includes('Unsubscribe anytime'), 'the notice states unsubscribe')
   assert.equal(
-    footer.split('<DigestCapture').length - 1,
-    1,
-    'one signup form in the footer, not two',
+    block.split('<DigestCollectionNotice />').length - 1,
+    2,
+    'the notice renders under the form in both the card and join variants',
   )
 })
 

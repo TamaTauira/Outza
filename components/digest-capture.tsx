@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import Link from 'next/link'
 import { readCity } from '@/lib/city-pref'
 import { CITY_NAMES, DEFAULT_CITY } from '@/lib/cities'
 
@@ -18,6 +19,22 @@ export const DIGEST_CAPTURE_SENT = 'Check your inbox — tap the link in the ema
 // same double opt-in; only the presentation differs.
 export const DIGEST_CAPTURE_JOIN_HEADING = (city: string) => `${city}’s weekend, every Thursday.`
 export const DIGEST_CAPTURE_JOIN_BUTTON = 'Join free'
+
+// APP 5 collection notice (footer slim-down, 2026-12-04): travels with the
+// form in both variants. Grounded in app/api/digest/subscribe + lib/digest-capture:
+// the endpoint stores nothing — it emails a signed confirmation link via the
+// site's email service (lib/email), and nobody is subscribed until that link
+// is tapped. Digest emails carry an unsubscribe (lib/newsletter).
+export const DIGEST_COLLECTION_NOTICE =
+  'VibePeep collects your email address to send you the weekly digest. We email you a confirmation link first — nothing is stored and you are not subscribed until you tap it — and our email service sends that message. Unsubscribe anytime; every digest carries an unsubscribe link. You can ask us to access or correct your details, or make a complaint, as set out in our'
+
+export function DigestCollectionNotice() {
+  return (
+    <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+      {DIGEST_COLLECTION_NOTICE} <Link href="/privacy" className="underline hover:text-foreground">Privacy Policy</Link>.
+    </p>
+  )
+}
 
 /**
  * The site's email capture (B3, R-02): one field, one button, for
@@ -91,6 +108,7 @@ export function DigestCapture({ city: cityProp, className, variant = 'card' }: {
           </form>
         )}
         {state === 'error' && error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
+        <DigestCollectionNotice />
       </section>
     )
   }
@@ -120,6 +138,7 @@ export function DigestCapture({ city: cityProp, className, variant = 'card' }: {
         </form>
       )}
       {state === 'error' && error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
+      <DigestCollectionNotice />
     </section>
   )
 }
