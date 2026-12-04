@@ -96,7 +96,7 @@ export function PlanCard({
       title: stop.event.title,
       date: stop.event.date,
       time: stop.event.time,
-      venueName: [stop.event.venueName, stop.event.suburb].filter(Boolean).join(', '),
+      venueName: [stop.event.venueName, stop.event.suburb && !suburbIsVenueName(stop.event.suburb, stop.event.venueName) ? stop.event.suburb : null].filter(Boolean).join(', '),
       city: plan.city,
       url: new URL(eventPath(stop.event), window.location.origin).toString(),
     })), { calendarName: plan.title })
