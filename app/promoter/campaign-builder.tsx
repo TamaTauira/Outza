@@ -51,9 +51,10 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
 
   const scheduleNote = selected && now ? campaignScheduleNote(selected.date, days, now) : null
   // H1: an event that already carries an active campaign of the chosen tier
-  // is named as such — confirming again extends that campaign from its
-  // current end date (the activation path stacks), it never silently
-  // double-sells an overlapping duplicate.
+  // is named as such. A paid campaign is extended from its current end
+  // date when it is confirmed again (the activation path stacks). A
+  // campaign still waiting in the dashboard — not paid, not public —
+  // cannot be duplicated: checkout refuses a second one while it waits.
   const existing = selected?.promotions?.find((p) => p.tier === tier && p.status === 'ACTIVE' && !!p.endsAt && new Date(p.endsAt).getTime() > (now || Date.now()))
   const checkout = async () => {
     if (!selected) { toast.error('Choose an event to promote'); return }
@@ -186,7 +187,7 @@ export function CampaignBuilder({ events, pro, stripeEnabled, eventId, initialTi
         {existing && (
           <p className="mt-3 text-xs font-medium text-amber-700 dark:text-amber-400" role="status">
             {existing.paymentMode === 'test'
-              ? `Already on ${productName(tier)} until ${fmt(existing.endsAt!)} — not public yet. It is in your dashboard, and goes public when you pay. Activating again would start a second ${productName(tier)} campaign now, overlapping this one — it would not extend it.`
+              ? `Already on ${productName(tier)} until ${fmt(existing.endsAt!)} — not public yet. It is in your dashboard, and goes public when you pay. Activating again won't add a second ${productName(tier)} campaign — this one is already waiting in your dashboard, and a second one can't be added while it is.`
               : `Already on ${productName(tier)} until ${fmt(existing.endsAt!)}. Confirming again extends it from that date instead of overlapping it.`}
           </p>
         )}

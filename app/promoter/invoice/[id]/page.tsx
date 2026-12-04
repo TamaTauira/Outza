@@ -40,7 +40,11 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
     if (owner !== me.id && !isAdmin) notFound()
     const u = await prisma.user.findUnique({ where: { id: owner }, select: { name: true, orgName: true, email: true } })
     buyer.name = u?.orgName || u?.name || ''; buyer.email = u?.email ?? ''
-    lines = promos.map((p) => {
+    // An order with standing lines excludes its CANCELLED lines from the
+    // invoice lines, the total and the GST figure derived from it; a
+    // fully-cancelled order keeps every line, exactly as before.
+    const billed = promos.some((p) => p.status !== 'CANCELLED') ? promos.filter((p) => p.status !== 'CANCELLED') : promos
+    lines = billed.map((p) => {
       const discount = proDiscountLine(p.tier, p.days, p.amountCents)
       return {
         label: `${productName(p.tier)}${p.days ? ` (${p.days} days)` : ''}`,

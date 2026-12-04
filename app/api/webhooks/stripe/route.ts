@@ -28,7 +28,7 @@ export async function POST(req: Request) {
     const { orderId, promotionId, proPassId, localAdId } = session?.metadata ?? {}
     if (event.type === 'checkout.session.completed' && session.payment_status === 'paid' && session.metadata?.kind !== 'venue') {
       if (orderId) {
-        const changed = await activateOrder(orderId)
+        const { changed } = await activateOrder(orderId)
         if (changed.length) await notifyPromotionPurchased(changed[0], orderId)
       } else if (promotionId) {
         // Legacy single-line checkouts

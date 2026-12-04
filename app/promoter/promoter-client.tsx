@@ -891,9 +891,17 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
 function Billing({ events, passes, ads, account, onPro, proBusy, cardsLive, onEnded }: { events: MyEvent[]; passes: Pass[]; ads: AdSpend[]; account: Account; onPro: () => void; proBusy: boolean; cardsLive: boolean; onEnded: () => void }) {
   const rows = useMemo(() => {
     const orders = new Map<string, { id: string; eventId: string | null; date: string; title: string; items: string[]; cents: number; status: string; test: boolean; endsAt?: string | null; kind: 'campaign' | 'pass' | 'ad' }>()
+    // An order with standing lines excludes its CANCELLED lines from the
+    // description and the amount; a fully-cancelled order has no standing
+    // line, so its lines still merge exactly as before.
+    const standing = new Set<string>()
+    for (const e of events) for (const p of e.promotions ?? []) {
+      if (p.status !== 'PENDING' && p.status !== 'CANCELLED') standing.add(p.orderId ?? p.id)
+    }
     for (const e of events) for (const p of e.promotions ?? []) {
       if (p.status === 'PENDING') continue
       const key = p.orderId ?? p.id
+      if (p.status === 'CANCELLED' && standing.has(key)) continue
       const o = orders.get(key) ?? { id: key, eventId: e.id, date: p.createdAt, title: e.title, items: [], cents: 0, status: p.status, test: p.paymentMode === 'test', endsAt: p.endsAt, kind: 'campaign' as const }
       o.items.push(`${productName(p.tier)}${p.days ? ` · ${p.days}d` : ''}`); o.cents += p.amountCents
       if (tierDef(p.tier)) { o.status = p.status; o.endsAt = p.endsAt }

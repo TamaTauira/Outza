@@ -161,16 +161,21 @@ test('the H1 payment truth is wired into every persistent campaign presentation'
   assert.ok(builder.includes("p.tier === tier && p.status === 'ACTIVE'"), 'the builder looks up an active campaign of the chosen tier on the selected event')
   assert.ok(builder.includes('Already on'), 'the builder names the already-active campaign')
   assert.ok(builder.includes('not public yet'), 'the builder marks a held campaign as not public yet')
-  // The already-active note is branch-true (red Finding 1): a paid prior
-  // really is extended — activatePromotion's stacking lookup finds paid
-  // actives — but that lookup excludes test mode, so for a held prior
-  // confirming again starts a second, overlapping campaign and the note
-  // must say so; "Review extension" is offered for paid priors only.
-  assert.ok(builder.includes('Activating again would start a second'), 'the held branch says confirming again starts a second campaign')
-  assert.ok(builder.includes('campaign now, overlapping this one'), 'the held branch says the second campaign starts now and overlaps the held one (R2-1: not necessarily the same dates)')
-  assert.ok(builder.includes('it would not extend it'), 'the held branch denies the extension claim')
-  assert.ok(!builder.includes('campaign for the same dates'), 'the held branch no longer claims the second campaign runs for the same dates (R2-1)')
-  assert.ok(!builder.includes('it would not extend this one'), 'the held branch no longer uses the pre-R2-1 extension-denial wording')
+  // The already-active note is branch-true: a paid prior really is
+  // extended — activatePromotion's stacking lookup finds paid actives —
+  // but a held prior can no longer be duplicated at all: the checkout
+  // route refuses a second activation of a product already held for the
+  // event, and activation itself cancels a raced duplicate (the wiring
+  // pins below). The note must state that refusal; "Review extension" is
+  // offered for paid priors only.
+  assert.ok(builder.includes("Activating again won't add a second"), 'the held branch says activating again adds no second campaign')
+  assert.ok(builder.includes('this one is already waiting in your dashboard'), 'the held branch says the held campaign is already waiting in the dashboard')
+  assert.ok(builder.includes("a second one can't be added while it is"), 'the held branch states the duplicate block')
+  assert.ok(!builder.includes('Activating again would start a second'), 'the held branch no longer claims a second campaign starts — duplicates are refused')
+  assert.ok(!builder.includes('campaign now, overlapping this one'), 'the held branch no longer describes an overlapping duplicate')
+  assert.ok(!builder.includes('it would not extend it'), 'the held branch no longer uses the old extension-denial wording')
+  assert.ok(!builder.includes('campaign for the same dates'), 'the held branch does not claim a second campaign runs for the same dates')
+  assert.ok(!builder.includes('it would not extend this one'), 'the held branch does not use the pre-R2-1 extension-denial wording')
   assert.ok(builder.includes('Confirming again extends it from that date instead of overlapping it'), 'the paid branch keeps the (true) extension claim')
   assert.ok(builder.includes("existing.paymentMode !== 'test' ? 'Review extension' : 'Review campaign'"), 'only a paid prior is offered as an extension; a held prior gets the standard review wording')
   const boosts = read('../app/promoter/boost-studio.tsx')
@@ -184,4 +189,47 @@ test('the H1 payment truth is wired into every persistent campaign presentation'
   // The section heading must be true for held rows too (red Finding 4).
   assert.ok(reach.includes('Spotlight and other campaign runs'), 'the Results heading covers held and paid runs alike')
   assert.ok(!reach.includes('Spotlight and other paid runs'), 'the Results heading no longer class-labels held rows as paid runs')
+})
+
+// Duplicate-activation block: a second activation of a product already
+// held (test mode, ACTIVE, time left) for the same promoter + event must
+// never mint an overlapping duplicate. The route refuses up front; the
+// activation path serialises per event + product and cancels a raced
+// duplicate. Paid duplicates keep their extension semantics.
+test('the duplicate-activation block is wired into checkout and activation', () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+  const route = read('../app/api/promotions/checkout/route.ts')
+  // The route pre-check is gated on test mode and runs per quote line key
+  // (add-ons included), refusing before any row is created.
+  assert.ok(route.includes("paymentMode === 'test'"), 'the checkout route gates the duplicate pre-check on test mode')
+  assert.ok(route.includes('tier: line.key'), 'the pre-check runs per quote line key')
+  assert.ok(route.includes("status: 'ACTIVE', paymentMode: 'test'"), 'the pre-check looks up ACTIVE test-mode promotions per line key')
+  assert.ok(route.includes('campaign is already in your dashboard for this event'), 'the tier refusal states the held truth')
+  assert.ok(route.includes('add-on is already in your dashboard for this event'), 'the add-on refusal states the held truth')
+  assert.ok(route.includes('It has not been added again.'), 'the refusal states nothing was added again')
+  assert.ok(route.includes('duplicates.includes(tier)'), 'the route maps a raced duplicate-blocked tier line to the same refusal')
+  const promotions = read('./promotions.ts')
+  // Activation serialises per event + product on a Postgres advisory lock…
+  assert.ok(promotions.includes('pg_advisory_xact_lock'), 'activation takes the advisory lock inside the transaction')
+  assert.ok(promotions.includes('hashtext('), 'the lock key is hashed from the event + product key')
+  // …and a test-mode duplicate inside the lock is cancelled, not activated.
+  assert.ok(promotions.includes("promo.paymentMode === 'test'"), 'activation dedupes test-mode promotions inside the lock')
+  assert.ok(promotions.includes("data: { status: 'CANCELLED' }"), 'a duplicate-blocked promotion is cancelled')
+  assert.ok(promotions.includes('duplicate: true'), 'activation reports the duplicate block on its result')
+  assert.ok(promotions.includes('duplicates.push(r.tier)'), 'activateOrder collects the duplicate-blocked product keys for its callers')
+  const email = read('./promotion-email.ts')
+  // A raced add-on-only duplicate leaves the tier standing and the add-on
+  // row CANCELLED; the owner purchase email merges the order's lines, so
+  // it must exclude CANCELLED rows from both its items list and its total
+  // (red F1) — the email only ever describes promotions that stand.
+  assert.ok(email.includes("status: { not: 'CANCELLED' }"), 'the owner purchase email excludes cancelled promotions from its lines and total')
+  // The same raced order also reaches the promoter's billing history and
+  // tax invoice (red F5): both merges must exclude a CANCELLED line from
+  // the description/items and the amount/total when the order has standing
+  // lines, while a fully-cancelled order keeps its Cancelled presentation.
+  const client = read('../app/promoter/promoter-client.tsx')
+  assert.ok(client.includes("p.status !== 'PENDING' && p.status !== 'CANCELLED'"), 'billing history counts an order as standing only from its non-cancelled lines')
+  assert.ok(client.includes("p.status === 'CANCELLED' && standing.has(key)"), 'billing history excludes cancelled lines from an order with standing lines')
+  const invoice = read('../app/promoter/invoice/[id]/page.tsx')
+  assert.ok(invoice.includes("promos.some((p) => p.status !== 'CANCELLED') ? promos.filter((p) => p.status !== 'CANCELLED') : promos"), 'the tax invoice excludes cancelled lines when the order has standing lines, keeping a fully-cancelled order intact')
 })
