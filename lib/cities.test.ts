@@ -128,11 +128,13 @@ test('a venue name is never rendered as a suburb (v4 H3)', () => {
   assert.equal(suburbIsVenueName('The Rocks', 'Museum of Contemporary Art'), false)
   assert.equal(suburbIsVenueName(null, 'Zephyr'), false)
   assert.equal(suburbIsVenueName('Zephyr', null), false)
-  // The poisoned Zephyr record: stored suburb is the venue name, so the
-  // helper falls back to the suburb parsed from the address itself.
+  // The poisoned Zephyr record: stored suburb is the venue name, and the
+  // only "suburb" its address parses to is that same venue name — so the
+  // helper returns null and surfaces fall back to the city, never to the
+  // venue name.
   assert.equal(
     displaySuburb('Zephyr', 'Zephyr, Sussex Street, Sydney NSW, Australia', 'Sydney', 'Zephyr'),
-    'Sydney',
+    null,
   )
   // No parseable address suburb either: null, so callers fall back to the city.
   assert.equal(displaySuburb('Zephyr', null, 'Sydney', 'Zephyr'), null)
