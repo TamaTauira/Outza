@@ -1,8 +1,13 @@
 /**
  * Outbound listing links. Client-safe.
  * Ticket URL, then the source listing, then the organiser, then a search on that source's site.
- * Labels say where the click goes, never that VibePeep sells anything:
- * a ticket link is "Tickets at organiser"; other links name their destination.
+ * Labels say where the click goes, never that VibePeep sells anything.
+ * ONE label per surface slot (N6): the full label is "Tickets at organiser"
+ * when a ticket link exists and "Organiser site" when it doesn't — the
+ * rule depends only on the ticket link, never on which field supplied the
+ * URL, so the same exit carries one name on every surface. The sticky
+ * bar's short form (barLabel) is the same rule shortened for a 390px
+ * bar: "Tickets" / "Organiser site".
  */
 import { SOURCES } from '@/lib/quality'
 import { eventPath } from '@/lib/seo'
@@ -196,7 +201,9 @@ export function sourceSearchUrl(source?: string | null, title?: string | null): 
 export type OutboundKind = 'ticket' | 'source' | 'organiser' | 'search'
 export interface OutboundLink {
   href: string
-  label: 'Tickets at organiser' | 'More info at organiser' | 'More info at source' | 'More info'
+  label: 'Tickets at organiser' | 'Organiser site' | 'More info'
+  /** Short form of the same per-slot label, for the event page's sticky bar (N1/N6). */
+  barLabel: 'Tickets' | 'Organiser site' | 'More info'
   kind: OutboundKind
 }
 
@@ -220,17 +227,17 @@ export function eventOutbound(ev: {
         : null
   if (chosen && isGenericCouncilLanding(chosen.href)) chosen = null
   if (!chosen) {
-    if (ev.source === 'community' && ev.id) return { href: eventPath({ id: ev.id, title: ev.title }), label: 'More info', kind: 'source' }
+    if (ev.source === 'community' && ev.id) return { href: eventPath({ id: ev.id, title: ev.title }), label: 'More info', barLabel: 'More info', kind: 'source' }
     const href = sourceSearchUrl(ev.source, ev.title)
     // A web search is not a ticket page. Callers hide the button instead of sending people to Google.
     if (/google\.com\/search/i.test(href)) return null
-    return { href, label: 'More info at source', kind: 'search' }
+    return { href, label: 'Organiser site', barLabel: 'Organiser site', kind: 'search' }
   }
   const href = stripTrackingParams(chosen.href) ?? chosen.href
   if (isTicketLink(chosen.href, ev.source, chosen.field)) {
-    return { href, label: 'Tickets at organiser', kind: 'ticket' }
+    return { href, label: 'Tickets at organiser', barLabel: 'Tickets', kind: 'ticket' }
   }
-  return { href, label: chosen.kind === 'organiser' ? 'More info at organiser' : 'More info at source', kind: chosen.kind }
+  return { href, label: 'Organiser site', barLabel: 'Organiser site', kind: chosen.kind }
 }
 
 /** Normalise URLs before they are stored. A non-ticket URL is kept as the source page, not as a ticket link. */

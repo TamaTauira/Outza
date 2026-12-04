@@ -30,19 +30,23 @@ test('tickets at organiser is the plain ticketing url, with affiliate parameters
 test('ticket link wins, then source, organiser, then a search on the source site', () => {
   const tickets = eventOutbound({ title: 'Late show', source: 'ticketmaster', ticketUrl: 'https://www.ticketmaster.com.au/event/abc', sourceUrl: 'https://example.com/listing', organiserUrl: 'https://venue.example' })
   assert.equal(tickets.label, 'Tickets at organiser')
+  assert.equal(tickets.barLabel, 'Tickets')
   assert.equal(tickets.kind, 'ticket')
   assert.match(tickets.href, /ticketmaster\.com\.au/)
 
   const source = eventOutbound({ title: 'Farmers market', source: 'curated', ticketUrl: null, sourceUrl: 'https://qvm.com.au/', organiserUrl: 'https://other.example' })
-  assert.equal(source.label, 'More info at source')
+  assert.equal(source.label, 'Organiser site')
   assert.equal(source.href, 'https://qvm.com.au/')
 
   const org = eventOutbound({ title: 'House show', source: 'promoter', organiserUrl: 'https://house.example/gig' })
-  assert.equal(org.label, 'More info at organiser')
+  assert.equal(org.label, 'Organiser site')
   assert.equal(org.kind, 'organiser')
 
+  assert.equal(source.barLabel, 'Organiser site')
+  assert.equal(org.barLabel, 'Organiser site')
+
   const search = eventOutbound({ title: 'Jazz night', source: 'moshtix' })
-  assert.equal(search.label, 'More info at source')
+  assert.equal(search.label, 'Organiser site')
   assert.equal(search.kind, 'search')
   assert.equal(search.href, sourceSearchUrl('moshtix', 'Jazz night'))
   assert.match(search.href, /moshtix\.com\.au/)
@@ -55,12 +59,12 @@ test('a missing link is not a Google search', () => {
   assert.equal(eventOutbound({ title: 'Harbour Sunset Concert' }), null)
   const real = eventOutbound({ title: 'Harbour Sunset Concert', source: 'curated', sourceUrl: 'https://venue.example/gig' })
   assert.equal(real?.href, 'https://venue.example/gig')
-  assert.equal(real?.label, 'More info at source')
+  assert.equal(real?.label, 'Organiser site')
 })
 
-test('an info-page URL stored in ticketUrl is More info, and junk URLs are dropped', () => {
+test('an info-page URL stored in ticketUrl is Organiser site, and junk URLs are dropped', () => {
   const info = eventOutbound({ title: 'Markets', source: 'cityofsydney', ticketUrl: 'https://whatson.cityofsydney.nsw.gov.au/events/rocks-market' })
-  assert.equal(info.label, 'More info at source')
+  assert.equal(info.label, 'Organiser site')
   assert.match(info.href, /cityofsydney/)
   assert.equal(usableUrl('https://whatson.cityofsydney.nsw.gov.au/events/undefined'), null)
   assert.equal(usableUrl('not a url'), null)
@@ -73,7 +77,7 @@ test('Brisbane council links open the event, not the generic what\'s on page', (
   assert.equal(isGenericCouncilLanding('https://www.brisbane.qld.gov.au/events-arts-and-culture/what-s-on-in-brisbane'), true)
   const info = eventOutbound({ title: 'parkrun', source: 'brisbanecouncil', sourceUrl: stored })
   assert.equal(info.href, page)
-  assert.equal(info.label, 'More info at source')
+  assert.equal(info.label, 'Organiser site')
   const generic = eventOutbound({ title: 'parkrun', source: 'brisbanecouncil', sourceUrl: 'https://www.brisbane.qld.gov.au/events-arts-and-culture/what-s-on-in-brisbane' })
   assert.match(generic.href, /event-search\?q=/)
   assert.match(generic.href, /parkrun/)
@@ -101,4 +105,20 @@ test('stored links keep a ticket URL and always keep a source URL when any link 
     normalizeListingUrls({ source: 'promoter', organiserUrl: 'https://band.example' }),
     { ticketUrl: null, sourceUrl: 'https://band.example/', organiserUrl: 'https://band.example/' },
   )
+})
+
+test('one label per slot: the exit name depends only on the ticket link, never the supplying field (N6)', () => {
+  // Same destination class reached via sourceUrl, organiserUrl or the
+  // source search: one name everywhere. The BJWC case — a sticky saying
+  // one thing while its own related cards said another — cannot recur.
+  const viaSource = eventOutbound({ title: 'Gig', source: 'curated', sourceUrl: 'https://venue.example/gig' })
+  const viaOrganiser = eventOutbound({ title: 'Gig', source: 'promoter', organiserUrl: 'https://venue.example/gig' })
+  const viaSearch = eventOutbound({ title: 'Gig', source: 'moshtix' })
+  for (const link of [viaSource, viaOrganiser, viaSearch]) {
+    assert.equal(link?.label, 'Organiser site')
+    assert.equal(link?.barLabel, 'Organiser site')
+  }
+  const ticketed = eventOutbound({ title: 'Gig', source: 'ticketmaster', ticketUrl: 'https://www.ticketmaster.com.au/event/abc' })
+  assert.equal(ticketed?.label, 'Tickets at organiser')
+  assert.equal(ticketed?.barLabel, 'Tickets')
 })

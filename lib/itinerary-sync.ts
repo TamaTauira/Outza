@@ -17,6 +17,7 @@ export interface ItineraryItemLike {
   kind: 'event' | 'custom'
   title: string
   date: string
+  endDate?: string | null
   time: string | null
   endTime: string | null
   venueName: string | null
@@ -59,6 +60,7 @@ export function cleanItineraryItem(raw: unknown): ItineraryItemLike | null {
     kind: e.kind === 'custom' ? 'custom' : 'event',
     title,
     date,
+    endDate: str(e.endDate, 10),
     time: str(e.time, 40),
     endTime: str(e.endTime, 40),
     venueName: str(e.venueName, 200),
@@ -175,6 +177,7 @@ export function sameItineraryItems(a: ItineraryItemLike[], b: ItineraryItemLike[
     return item.kind === other.kind
       && item.title === other.title
       && item.date === other.date
+      && (item.endDate ?? null) === (other.endDate ?? null)
       && item.time === other.time
       && item.endTime === other.endTime
       && item.venueName === other.venueName

@@ -18,6 +18,31 @@ export function displayTitle(raw: string | null | undefined): string {
   // to see the title the tag was hiding.
   title = title.replace(/\[model (?:pending|unconfirmed)\]/gi, ' ').replace(/\s+/g, ' ').trim()
   title = title.replace(LEADING_ARTEFACTS, '').trim()
+  // Internal separator artefacts (N2): a feed's spaced " // " segment
+  // break is a dash, not slashes. Only the spaced form is touched —
+  // "AC//DC" and any other unspaced "//" is real title text and survives.
+  title = title.replace(/\s+\/\/+\s+/g, ' \u2014 ')
+  // Bracketed all-caps openers (N2): "[UNHINGED] Fridays" is a source tag
+  // shouting at the front of a real title. Normalise it — brackets off,
+  // shout down — instead of shipping the raw tag. Mixed-case brackets
+  // ("[Live] Jazz Night") and letter-free tags ("[18+] Late Show") are
+  // real title text and survive untouched.
+  title = title.replace(/^\[([^\[\]]+)\]\s+/u, (whole, inner: string) => {
+    // Acronym guard (F4): a single spaceless token of ≤4 letters/digits
+    // is a brand or acronym tag — "[KEXP]", "[BBC]", "[R&B]", "[DJ]",
+    // "[AC/DC]" — and title-casing it ("Kexp", "Bbc", "R&b", "Dj",
+    // "Ac/Dc") mangles a real name. The guard measures the letter/digit
+    // count, not the raw character length, so punctuation inside the
+    // token (the slash in "AC/DC") does not push it past the limit
+    // (R2-F2). Leave it exactly as the source printed it. Longer tags
+    // and spaced phrases ("[UNHINGED]", "[HIP HOP]", "[SOLD OUT]")
+    // still normalise.
+    if (!/\s/.test(inner) && inner.replace(/[^A-Za-z0-9]/g, '').length <= 4) return whole
+    const letters = inner.replace(/[^\p{L}]/gu, '')
+    if (letters.length < 2 || letters !== letters.toUpperCase()) return whole
+    const word = inner.toLowerCase().replace(/(^|[\s(/\-\u2013\u2014])([\p{L}])/gu, (_m, lead, ch) => `${lead}${ch.toUpperCase()}`)
+    return `${word} `
+  })
   title = title.replace(/\s*\|\s*[^|]+$/u, '').trim()
   title = title.replace(/\s*[|–—-]\s*(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{1,2}\s+[A-Za-z]{3,9}(?:\s+\d{4})?)\s*$/u, '').trim()
   const letters = title.replace(/[^\p{L}]/gu, '')

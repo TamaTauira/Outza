@@ -45,3 +45,34 @@ test('display titles strip artefacts a removed source tag was hiding, and keep #
   assert.equal(displayTitle('#1 Hits of the 90s'), '#1 Hits of the 90s')
   assert.equal(displayTitle('*NSYNC Tribute Night'), '*NSYNC Tribute Night')
 })
+
+test('display titles collapse an internal " // " artefact and normalise bracketed all-caps openers (N2)', () => {
+  assert.equal(displayTitle('[UNHINGED] Fridays @ Side Bar // Free Entry Anytime'), 'Unhinged Fridays @ Side Bar \u2014 Free Entry Anytime')
+  assert.equal(displayTitle('Live // Loud: Friday Sessions'), 'Live \u2014 Loud: Friday Sessions')
+  assert.equal(displayTitle('[HIP HOP] Block Party'), 'Hip Hop Block Party')
+})
+
+test('display titles keep bracketed acronym brands verbatim, and still normalise longer tags (N2/F4)', () => {
+  // A single spaceless token of ≤4 letters/digits is a brand/acronym tag:
+  // title-casing it mangles a real name, so it ships exactly as printed.
+  assert.equal(displayTitle('[KEXP] Sessions Live'), '[KEXP] Sessions Live')
+  assert.equal(displayTitle('[BBC] Proms in the Park'), '[BBC] Proms in the Park')
+  assert.equal(displayTitle('[NASA] Space Talk Night'), '[NASA] Space Talk Night')
+  assert.equal(displayTitle('[R&B] Slow Jams Night'), '[R&B] Slow Jams Night')
+  assert.equal(displayTitle('[DJ] Snakehips Set'), '[DJ] Snakehips Set')
+  // The guard measures letter/digit count, not raw length: "AC/DC" is
+  // 4 letters whose slash makes 5 characters, and it must still
+  // survive verbatim rather than title-casing to "Ac/Dc" (R2-F2).
+  assert.equal(displayTitle('[AC/DC] Tribute Night'), '[AC/DC] Tribute Night')
+  // Longer tags and spaced phrases are still source shout, normalised.
+  assert.equal(displayTitle('[UNHINGED] Fridays @ Side Bar'), 'Unhinged Fridays @ Side Bar')
+  assert.equal(displayTitle('[HIP HOP] Block Party'), 'Hip Hop Block Party')
+  assert.equal(displayTitle('[SOLD OUT] Encore Screening'), 'Sold Out Encore Screening')
+})
+
+test('display titles keep legitimate slashes and brackets (N2 guard)', () => {
+  assert.equal(displayTitle('AC//DC Tribute Night'), 'AC//DC Tribute Night')
+  assert.equal(displayTitle('[Live] Jazz at the Basement'), '[Live] Jazz at the Basement')
+  assert.equal(displayTitle('[18+] Late Night Comedy'), '[18+] Late Night Comedy')
+  assert.equal(displayTitle('Gin / Tonic Pairing Night'), 'Gin / Tonic Pairing Night')
+})

@@ -6,6 +6,7 @@ import {
   boardClockLine,
   formatBoardRange,
   formatUpdated,
+  hasPublishedEndTime,
   freshCheckedLabel,
   listingBucket,
   liveStatus,
@@ -383,4 +384,20 @@ test('the checked byline keeps its date only while the check is fresh (C3)', () 
   assert.equal(freshCheckedLabel('2026-11-30T23:59:59.000Z', now), null)
   assert.equal(freshCheckedLabel(null, now), null)
   assert.equal(freshCheckedLabel('not a date', now), null)
+})
+
+test('hasPublishedEndTime names the gap the event page must label (N12)', () => {
+  // VERÃO: a 3:00pm start whose only stored end is the 23:59 sentinel.
+  assert.equal(hasPublishedEndTime({ ...base, time: '15:00', endTime: '23:59' }), false)
+  assert.equal(hasPublishedEndTime({ ...base, time: '15:00', endTime: null }), false)
+  assert.equal(hasPublishedEndTime({ ...base, time: '15:00', endTime: '17:00' }), true)
+  // An overnight finish and a multi-day run's last-day 23:59 are published.
+  assert.equal(hasPublishedEndTime({ ...base, time: '22:00', endTime: '01:00' }), true)
+  assert.equal(hasPublishedEndTime({ ...base, time: '15:00', endTime: '23:59', endDate: '2026-11-02T00:00:00.000Z' }), true)
+  // An overnight next-day 23:59 is published too — and the itinerary
+  // agrees: lib/itinerary-finish.test.ts pins the same shapes published
+  // there now that itinerary items carry endDate (F3).
+  assert.equal(hasPublishedEndTime({ ...base, time: '22:00', endTime: '23:59', endDate: '2026-10-31T00:00:00.000Z' }), true)
+  // No start, no end question.
+  assert.equal(hasPublishedEndTime({ ...base, time: null, endTime: null }), false)
 })
