@@ -32,5 +32,11 @@ test('pricing copy says the service is digital and when it starts', () => {
   assert.match(DIGITAL_SERVICE_LINE, /digital services, delivered online/)
   assert.match(DIGITAL_SERVICE_LINE, /Nothing is shipped/)
   assert.match(DIGITAL_SERVICE_LINE, /payment is confirmed/)
-  assert.match(DIGITAL_SERVICE_LINE, /30-day trial starts when you confirm it/)
+  // Promoter Viability B1 fix round: the line must not claim a 30-day trial
+  // starts on confirm — while card payments are off no plan can be
+  // confirmed at all, and even when they are live the trial is one per
+  // account with a configurable length. The per-mode values are pinned in
+  // lib/payments-mode.test.ts.
+  assert.doesNotMatch(DIGITAL_SERVICE_LINE, /30-day trial starts when you confirm it/)
+  assert.doesNotMatch(DIGITAL_SERVICE_LINE, /trial starts when you confirm/)
 })

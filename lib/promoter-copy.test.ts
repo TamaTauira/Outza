@@ -99,8 +99,12 @@ test('closed-checkout copy strings carry no banned wording', () => {
 test('the Pro card CTA for closed checkout is the approved label', () => {
   const client = read('../app/promoter/promoter-client.tsx')
   assert.ok(
-    client.includes("'Go Pro — checkout opens soon'"),
-    'promoter-client.tsx must carry the exact closed-checkout CTA',
+    client.includes("'Go Pro (no charge)'"),
+    'promoter-client.tsx must carry the exact closed-checkout CTA — Pro turns on straight away in test mode, with no charge (proven by the checkout route calling activateProPass), so the label states that truth',
+  )
+  assert.ok(
+    !client.includes('checkout opens soon'),
+    'promoter-client.tsx must not claim Pro waits for checkout — the test-mode checkout route activates it',
   )
   assert.ok(
     !/test[\s-]?mode/i.test(client),

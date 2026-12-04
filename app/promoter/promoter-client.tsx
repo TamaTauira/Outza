@@ -270,7 +270,7 @@ function Kpi({ Icon, label, value, window, definition }: { Icon: typeof Eye; lab
 
 function ProCard({ account, onPro, proBusy, cardsLive, className }: { account: Account; onPro: () => void; proBusy: boolean; cardsLive: boolean; className?: string }) {
   const [terms, setTerms] = useState(false)
-  const action = account.pro ? 'Extend 30 days' : cardsLive ? 'Go Pro' : 'Go Pro — checkout opens soon'
+  const action = account.pro ? 'Extend 30 days' : cardsLive ? 'Go Pro' : 'Go Pro (no charge)'
   const why = !terms
     ? !cardsLive && !account.pro
       ? `Tick the Promoter Terms to turn on Go Pro. ${PAYMENTS_LINE}`

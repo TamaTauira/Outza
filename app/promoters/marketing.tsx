@@ -3,7 +3,7 @@ import { BadgeCheck, BarChart3, Building2, CalendarPlus, Car, Compass, LineChart
 import { BackToEventsLink } from '@/components/back-to-events-link'
 import { ORGANISER_PLANS } from '@/lib/sponsorship'
 import { LOCAL_AD, PRO_PLAN, formatAud } from '@/lib/tiers'
-import { PAYMENTS_LINE } from '@/lib/payments-mode'
+import { PAYMENTS_COPY, PAYMENTS_LINE } from '@/lib/payments-mode'
 import { DIGITAL_SERVICE_LINE } from '@/lib/digital-service'
 import { CITIES } from '@/lib/cities'
 import { audienceProofLine, visibleTopSaved } from '@/lib/promoter-rules'
@@ -170,9 +170,7 @@ export function BusinessPlans({ primaryHref, isPromoter, signedIn, cardsLive = f
         <p className="text-xs font-semibold text-[var(--vp-brand-orange-ink)]">Monthly · separate from one-off packages</p>
         <h2 className="mt-2 font-display text-h2">For crews who always have something on.</h2>
         <p className="mt-2 max-w-2xl text-muted-foreground">For venues, organisers and businesses that have things happening regularly.</p>
-        {cardsLive
-          ? <p className="mt-2 max-w-2xl font-semibold">Every paid plan starts with 30 days free.</p>
-          : <p className="mt-2 max-w-2xl text-muted-foreground">Every paid plan starts with a 30-day free trial — the paid service begins when the trial ends.</p>}
+        {!cardsLive && <p className="mt-2 max-w-2xl text-muted-foreground">{PAYMENTS_COPY.plansNotOnSale}</p>}
         <div className="mt-8 grid items-stretch gap-[var(--vp-card-gap)] sm:grid-cols-2 xl:grid-cols-4">
           {PLANS.map((plan) => (
             <article key={plan.key} data-testid={`plan-${plan.key}`} className="flex min-w-0 flex-col rounded-3xl border border-border bg-card p-5 shadow-sm">
@@ -181,7 +179,7 @@ export function BusinessPlans({ primaryHref, isPromoter, signedIn, cardsLive = f
                 {formatAud(plan.monthlyCents)}
                 <span className="text-sm font-normal text-muted-foreground">{plan.monthlyCents ? ' / month' : ''}</span>
               </p>
-              <p className="mt-1 text-xs font-medium text-muted-foreground">{plan.monthlyCents ? (cardsLive ? 'Monthly subscription · first 30 days free' : 'Monthly subscription') : 'No monthly fee'}</p>
+              <p className="mt-1 text-xs font-medium text-muted-foreground">{plan.monthlyCents ? 'Monthly subscription' : 'No monthly fee'}</p>
               <ul className="mt-4 flex-1 space-y-2 text-sm text-muted-foreground">
                 {plan.features.map((point) => <li key={point}>{point}</li>)}
               </ul>
