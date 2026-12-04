@@ -127,6 +127,13 @@ test('city-centre distance gate: a centre claim caps a contradictory pin (v4 H3)
     cityCentreDistanceKm({ pin: zephyrPin, centre: sydneyCentre, suburb: 'CBD', venueAddress: '161 Sussex Street, Sydney NSW 2000', city: 'Sydney' }),
     null,
   )
+  // The record exactly as stored today: no usable suburb (it was the venue
+  // name), but the address itself names Sydney as its locality — the claim
+  // still holds and the 38 km pin is still suppressed.
+  assert.equal(
+    cityCentreDistanceKm({ pin: zephyrPin, centre: sydneyCentre, suburb: null, venueAddress: 'Zephyr, Sussex Street, Sydney NSW, Australia', city: 'Sydney' }),
+    null,
+  )
   // The same far pin with no centre claim keeps its truthful distance.
   const wilton = cityCentreDistanceKm({ pin: zephyrPin, centre: sydneyCentre, suburb: 'Wilton', venueAddress: '15 Church St, Wilton NSW 2571', city: 'Sydney' })
   assert.ok(wilton != null && wilton > 37 && wilton < 39, `expected ~38 km, got ${wilton}`)
