@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressBesideVenue, collapseRepeatedWords, distanceKm, formatAddress, formatDistanceKm, formatVenueLine, looksLikeStreetAddress, normalisedAddressLine, placeLine, venueNameLine } from './place'
+import { addressBesideVenue, cityCentreDistanceKm, collapseRepeatedWords, distanceKm, formatAddress, formatDistanceKm, formatVenueLine, looksLikeStreetAddress, normalisedAddressLine, placeLine, venueNameLine } from './place'
 
 test('venue and suburb are not repeated', () => {
   assert.equal(formatVenueLine({ venueName: 'The Rocks', suburb: 'The Rocks', city: 'Sydney' }), 'The Rocks')
@@ -112,4 +112,30 @@ test('a venue name that is a street address does not print above its own address
   assert.equal(venueNameLine('3/323 Darling St', ''), '3/323 Darling St')
   assert.equal(venueNameLine('', address), '')
   assert.equal(venueNameLine(null, address), '')
+})
+
+test('city-centre distance gate: a centre claim caps a contradictory pin (v4 H3)', () => {
+  const sydneyCentre = { lat: -33.8688, lng: 151.2093 }
+  // The poisoned Zephyr pin: ~38 km WSW of the centre, while the listing's
+  // own address locality is the city itself. No distance may render.
+  const zephyrPin = { lat: -33.9221625, lng: 150.8018332 }
+  assert.equal(
+    cityCentreDistanceKm({ pin: zephyrPin, centre: sydneyCentre, suburb: 'Sydney', venueAddress: 'Zephyr, Sussex Street, Sydney NSW, Australia', city: 'Sydney' }),
+    null,
+  )
+  assert.equal(
+    cityCentreDistanceKm({ pin: zephyrPin, centre: sydneyCentre, suburb: 'CBD', venueAddress: '161 Sussex Street, Sydney NSW 2000', city: 'Sydney' }),
+    null,
+  )
+  // The same far pin with no centre claim keeps its truthful distance.
+  const wilton = cityCentreDistanceKm({ pin: zephyrPin, centre: sydneyCentre, suburb: 'Wilton', venueAddress: '15 Church St, Wilton NSW 2571', city: 'Sydney' })
+  assert.ok(wilton != null && wilton > 37 && wilton < 39, `expected ~38 km, got ${wilton}`)
+  // Control (Ai Weiwei / MCA, The Rocks): ~1.0 km, unchanged.
+  const mca = cityCentreDistanceKm({ pin: { lat: -33.860064, lng: 151.208954 }, centre: sydneyCentre, suburb: 'The Rocks', venueAddress: '140 George Street, The Rocks NSW 2000', city: 'Sydney' })
+  assert.ok(mca != null && mca > 0.9 && mca < 1.1, `expected ~1.0 km, got ${mca}`)
+  // A correct CBD pin under a centre claim renders its sub-1 km distance.
+  const cbd = cityCentreDistanceKm({ pin: { lat: -33.8667, lng: 151.203 }, centre: sydneyCentre, suburb: 'CBD', venueAddress: '161 Sussex Street, Sydney NSW 2000', city: 'Sydney' })
+  assert.ok(cbd != null && cbd < 1, `expected <1 km, got ${cbd}`)
+  // No pin, no line.
+  assert.equal(cityCentreDistanceKm({ pin: null, centre: sydneyCentre, suburb: 'CBD', city: 'Sydney' }), null)
 })
