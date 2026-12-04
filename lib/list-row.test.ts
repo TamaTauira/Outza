@@ -34,9 +34,15 @@ test('the mobile list row is one fixed height and each line is clamped', () => {
   // would slip past the pins above, so the clamp itself is banned in
   // the stylesheet — the deleted rule was its only occurrence.
   assert.ok(!css.includes('-webkit-line-clamp: 2'), 'globals.css must not clamp a title to two lines under any selector')
-  assert.match(css, /\.vp-board-title,\s*\.vp-board-venue\s*\{[^}]*white-space:\s*nowrap/)
-  assert.match(css, /\.vp-board-title,\s*\.vp-board-venue\s*\{[^}]*text-overflow:\s*ellipsis/)
-  assert.match(css, /\.vp-board-body\s*\{[^}]*max-height:\s*114px/)
+  // Audit v4 N10 (2026-12-04) supersedes the board card half of the
+  // two pins below: board card titles now wrap to two lines (the rail
+  // card's line-clamp-2 utility, on the element — the globals ban on
+  // a hand-rolled clamp above still holds), in a 40px title track in
+  // a 134px body. The venue line keeps the one-line treatment, and
+  // every list-row pin in this test is unchanged.
+  assert.match(css, /\.vp-board-venue\s*\{[^}]*white-space:\s*nowrap/)
+  assert.match(css, /\.vp-board-venue\s*\{[^}]*text-overflow:\s*ellipsis/)
+  assert.match(css, /\.vp-board-body\s*\{[^}]*max-height:\s*134px/)
   assert.match(css, /\.vp-clock\s*\{[^}]*font-variant-numeric:\s*tabular-nums/)
   assert.match(css, /\.vp-clock-hm\s*\{[^}]*text-align:\s*right/)
   assert.match(row, /data-vp-row="list"/)
@@ -125,7 +131,7 @@ test('a next-day finish on a mobile list row floats a tiny grey +1 above the am/
   // The spoken range still names the next day even though the visual
   // marker shrank to the tiny +1.
   assert.equal(overnight.endNote, '+1')
-  assert.equal(listClockLabel(overnight), '10:00 pm to 2:00 am, next day')
+  assert.equal(listClockLabel(overnight), '10:00pm to 2:00am, next day')
 })
 
 test('the mobile list row carries the M3 timetable axis inside the time column', () => {
@@ -346,7 +352,10 @@ test('the bare Save variant is icon-only: glyph alone, word kept as the accessib
 test('a finish is spoken with to, and the place line stays one field', () => {
   const when = formatBoardRange({ date: '2026-11-24', time: '10:00', endTime: '10:40' })
   const label = listClockLabel(when)
-  assert.equal(label, '10:00 am to 10:40 am')
+  // One unit per clock (audit v4 H2): the spoken label used to print
+  // "10:00 am to 10:40 am" — the spaced second formatter the audit
+  // found on Local's browse surfaces.
+  assert.equal(label, '10:00am to 10:40am')
   assert.equal(/until/i.test(label), false)
   assert.equal(listPlaceLine('The Hall · Newtown', null), 'The Hall · Newtown')
   assert.equal(listPlaceLine('The Hall · Newtown', '+1'), 'The Hall · Newtown')
@@ -356,7 +365,7 @@ test('a finish is spoken with to, and the place line stays one field', () => {
   // but the list row's spoken label must not name it.
   const multiDay = formatBoardRange({ date: '2026-12-03', time: '08:00', endDate: '2026-12-05', endTime: '17:00' })
   assert.equal(multiDay.endNote, '5 Dec')
-  assert.equal(listClockLabel(multiDay), '8:00 am to 5:00 pm')
+  assert.equal(listClockLabel(multiDay), '8:00am to 5:00pm')
 })
 
 /** Class names in a rendered element tree, without a DOM. */

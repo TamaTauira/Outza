@@ -145,3 +145,61 @@ test('an explicit range is never widened by search-parsed date bounds', () => {
   assert.match(route, /suburbByLower/)
   assert.match(route, /for \(const item of merged\)/)
 })
+
+// ---------------------------------------------------------------------------
+// Ruthless Audit v4, B05 (H2 + N3 + N8 + N10): the browse stack's text
+// layer carries ONE time format, the Filters badge counts selections,
+// the count line keeps its separator space, and board cards wear the
+// two-line title + holding-image fallback. These pins hold all four
+// on BOTH browse pages, per the Discover↔Local parity rule.
+
+const listClock = readFileSync(new URL('../components/list-clock.tsx', import.meta.url), 'utf8')
+const boardRow = readFileSync(new URL('../components/board-row.tsx', import.meta.url), 'utf8')
+const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+const globals = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8')
+const cardPhotoSrc = readFileSync(new URL('../lib/card-photo.ts', import.meta.url), 'utf8')
+
+test('v4 H2: the spoken/aria clock labels join hm and ampm as one unit, never spaced', () => {
+  assert.ok(!listClock.includes('${when.hm} ${when.ampm}'), 'listClockLabel must not re-join the clock parts with a space')
+  assert.match(listClock, /const start = `\$\{when\.hm\}\$\{when\.ampm\}`/, 'the spoken label composes the start as one unit')
+  assert.ok(!boardRow.includes('` ${when.ampm}`'), 'the desktop stack aria-label must not space the meridiem')
+  assert.ok(!boardRow.includes('${when.hm} ${when.ampm}'), 'the desktop stack aria-label must not re-join the clock parts with a space')
+  // The browse panels' "Updated" line goes through the shared house
+  // formatter on both pages, not a toLocaleString clock.
+  assert.ok(!browse.includes("hour: 'numeric', minute: '2-digit'"), 'Local freshLine must not format its clock with toLocaleString')
+  assert.ok(!home.includes("hour: 'numeric', minute: '2-digit'"), 'Discover freshLine must not format its clock with toLocaleString')
+  assert.match(browse, /fmtTime\(`\$\{String\(updatedDate\.getHours\(\)\)/, 'Local freshLine formats its clock via fmtTime (the shared helper)')
+  assert.match(home, /formatTime\(`\$\{String\(refreshDate\.getHours\(\)\)/, 'Discover freshLine formats its clock via formatTime (the shared helper)')
+})
+
+test('v4 H2: the board card clock hugs its meridiem like the list rows do', () => {
+  assert.match(globals, /\.vp-board-card \.vp-clock \{ grid-template-columns: minmax\(0, 1fr\) auto; column-gap: 0; \}/, 'the board clock meridiem column is content-sized with no gap')
+  assert.match(globals, /\.vp-board-card \.vp-clock-ap \{ width: auto; \}/, 'the board clock meridiem span is content-sized')
+})
+
+test('v4 N3: the Filters badge counts selections, not groups, on both pages', () => {
+  assert.match(browse, /const activeFilterCount = categories\.length \+/, 'Local badge starts from the number of picked types')
+  assert.match(home, /picked\.length \+\s+selectedTags\.length/, 'Discover badge counts picked categories plus picked styles')
+  assert.ok(!browse.includes("categories.length ? 'types' : ''"), 'the group-counting badge must not come back on Local')
+  assert.ok(!home.includes("picked.length ? 'types' : ''"), 'the group-counting badge must not come back on Discover')
+})
+
+test('v4 N8: the count-line separator spans carry their leading space in the text', () => {
+  assert.match(eventList, /\{' · '\}\{untimedShown\.length\} all-day/, 'the all-day extra reads " · N all-day" in the text layer')
+  assert.ok(!eventList.includes('<span>· {untimedShown.length} all-day</span>'), 'the spaceless separator span must not come back')
+})
+
+test('v4 N10: board cards clamp titles to two lines at the one uniform card height', () => {
+  const boardCard = readFileSync(new URL('../components/listing-board-card.tsx', import.meta.url), 'utf8')
+  assert.match(boardCard, /className="vp-board-title line-clamp-2 /, 'the board title wears the shared card line-clamp-2 utility (the rail card P10/R-19 treatment)')
+  assert.match(globals, /grid-template-rows: 40px 20px 44px;/, 'the board body title track is two lines tall')
+  assert.match(globals, /\.vp-board-body\s*\{[^}]*max-height:\s*134px/, 'the board body keeps one uniform height at 134px')
+  assert.ok(!globals.includes('-webkit-line-clamp: 2'), 'globals keeps its ban on a hand-rolled two-line clamp (the retired list-row rule) — the clamp lives on the element')
+})
+
+test('v4 N10: the board photo gate rejects the known stock sources, so cards fall back to holding art', () => {
+  for (const token of ['picsum', 'placehold', 'via', 'source', 'unsplash', 'placeholders']) {
+    assert.ok(cardPhotoSrc.toLowerCase().includes(token), `cardPhoto must reject the ${token} stock source`)
+  }
+  assert.match(cardPhotoSrc, /STOCK_SOURCE\.test\(url\)/, 'the stock-source test gates the card photo')
+})

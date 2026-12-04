@@ -200,14 +200,21 @@ export function LocalBrowse({
   const shortDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
   const whenLabel = rangeActive ? `${shortDay(dateFrom)} – ${shortDay(dateTo)}` : when === 'today' ? 'today' : when === 'tonight' ? 'tonight' : when === 'weekend' ? 'this weekend' : when === '7' ? 'this week' : when === '30' ? 'this month' : pickedDate ? new Date(`${when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : 'soon'
   const searching = appliedQuery.trim()
-  const freshLine = `${updatedAt ? `Updated ${new Date(updatedAt).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · ` : ''}${boardDisplayName(city)}`
+  // The "Updated" clock goes through the shared house formatter
+  // (fmtTime → lib/format's formatTime, one unit "2:25pm"); the
+  // toLocaleString form printed "2:25 pm" inside the browse panel —
+  // the same spaced-meridiem drift as audit v4 H2.
+  const updatedDate = updatedAt ? new Date(updatedAt) : null
+  const freshLine = `${updatedDate ? `Updated ${updatedDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}, ${fmtTime(`${String(updatedDate.getHours()).padStart(2, '0')}:${String(updatedDate.getMinutes()).padStart(2, '0')}`)} · ` : ''}${boardDisplayName(city)}`
   // Clearing Local's search clears the shared store too (H3): the
   // SearchEmpty path calls this directly, bypassing FilterBar's wrapper.
   const clearQuery = () => { writeSharedSearch(''); setQuery(''); applyQuery('') }
-  // The Filters badge counts facet groups the board's way: types, area,
-  // the two toggles, and any When activity beyond the resting weekend —
-  // a preset, a picked date, Day/Night, or an explicit range.
-  const activeFilterCount = [categories.length ? 'types' : '', suburb, isFree, isLGBTI, rangeActive || when !== 'weekend' ? 'when' : ''].filter(Boolean).length
+  // The Filters badge counts SELECTIONS, not facet groups (audit v4
+  // N3): every picked type counts, plus one each for the area, the two
+  // toggles, and any When activity beyond the resting weekend — a
+  // preset, a picked date, Day/Night, or an explicit range (the When
+  // facet holds a single value at a time, so it contributes at most 1).
+  const activeFilterCount = categories.length + (suburb ? 1 : 0) + (isFree ? 1 : 0) + (isLGBTI ? 1 : 0) + ((rangeActive || when !== 'weekend' ? 'when' : '') ? 1 : 0)
   // Local's resting state, which the panel footer's Reset returns to
   // (audit v3 H2): no type picks, no area, both toggles off, no
   // explicit range, and the resting weekend window. Reset renders

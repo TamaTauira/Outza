@@ -1,11 +1,22 @@
 import type { BoardRange } from '@/lib/listing-window'
 
-/** Spoken clock. Start and finish only, joined with “to”. */
+/**
+ * Spoken clock. Start and finish only, joined with “to”. Each clock is
+ * ONE unit — "6:30am", never "6:30 am" — composed exactly the way
+ * formatBoardRange builds its label (audit v4 H2: this label and the
+ * desktop stack's aria-label were the browse stack's second, spaced
+ * formatter; the house format is lib/format's formatTime, one unit).
+ */
 export function listClockLabel(when: BoardRange): string {
   if (when.hm === 'All day' || when.hm === '--:--') return when.label
-  const end = when.endLine?.replace(/^–\s*/, '').trim() ?? ''
-  const start = `${when.hm} ${when.ampm}`.trim()
-  if (!end) return start
+  const start = `${when.hm}${when.ampm}`.trim()
+  const rawEnd = when.endLine?.replace(/^–\s*/, '').trim() ?? ''
+  if (!rawEnd) return start
+  // endLine keeps its internal space ("– 7:00 am") because the row
+  // clocks split it back into hm + ampm; the spoken label re-joins
+  // those same parts into the one-unit house format.
+  const space = rawEnd.lastIndexOf(' ')
+  const end = space > 0 ? `${rawEnd.slice(0, space)}${rawEnd.slice(space + 1)}` : rawEnd
   const note = when.endNote === '+1' ? ', next day' : ''
   return `${start} to ${end}${note}`
 }
@@ -18,9 +29,9 @@ export function listPlaceLine(place: string, endNote?: string | null): string {
 
 /**
  * Start or finish, right-aligned on one edge.
- * On board cards the am/pm sits in a fixed column so 9:00 and 10:00 share
- * that edge; on list rows the meridiem hugs the minutes instead and the
- * whole unit shares the edge (see .vp-mrow .vp-clock in globals.css).
+ * The meridiem hugs the minutes so the whole unit shares the edge —
+ * on list rows and, since audit v4 H2, on board cards too (see
+ * .vp-mrow .vp-clock and .vp-board-card .vp-clock in globals.css).
  * Board cards opt in with supNote and keep the little superscript +1 after
  * the am/pm on a next-day finish (owner decision, 2026-11-29); list rows
  * opt in with floatNote and float a tiny grey "+1" above the am/pm
