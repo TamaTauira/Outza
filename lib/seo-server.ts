@@ -4,7 +4,7 @@ import { cache } from 'react'
 import { PUBLIC_EVENT_TAG } from '@/lib/http-cache'
 import type { Prisma } from '@prisma/client'
 import { isDbSaturation, withStatementTimeout } from '@/lib/db-guard'
-import { CITIES, boardCitiesFor, cityDef, type CityDef } from '@/lib/cities'
+import { CITIES, boardCitiesFor, cityDef, suburbIsVenueName, type CityDef } from '@/lib/cities'
 import { BOARD_SCAN_MAX_RAW, BOARD_SCAN_TAKE } from '@/lib/board-feed'
 import { imageAssetSelect, variantUrl, type VariantManifest } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
@@ -1366,7 +1366,7 @@ export function eventJsonLd(ev: JsonLdEvent, origin: string) {
           address: {
             '@type': 'PostalAddress',
             ...(ev.venueAddress ? { streetAddress: ev.venueAddress } : {}),
-            addressLocality: ev.suburb || city.name,
+            addressLocality: ev.suburb && !suburbIsVenueName(ev.suburb, ev.venueName) ? ev.suburb : city.name,
             addressRegion: city.state,
             addressCountry: 'AU',
           },
