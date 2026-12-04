@@ -25,7 +25,17 @@ const dismissKey = (userId: string) => `vp-verify-banner-dismissed:${userId}`
 /**
  * Shown to a signed-in person until their email is verified. Browsing stays open.
  * The consumer banner is not a minute-one nag: it waits until the person has
- * saved something (R-54), and one tap dismisses it for good: the dismissal is
+ * saved something (R-54) — and that gate reads the account's FULL save list
+ * (allSaved: every save the account holds, past events included), never the
+ * upcoming-only `saved` list. Audit v9 N1: the upcoming-only list drops a
+ * save the moment its event is past (isPastEvent in lib/seo, applied in
+ * lib/saved), so a banner gated on it silently expired as soon as a new
+ * member's only saved event ended — for a listing ending 23:59, at 23:59 on
+ * its day — while the account stayed unverified and the banner undismissed.
+ * Holding a save is a stable account fact; an event still being upcoming is
+ * not, so visibility now rests only on stable facts: signed in, unverified,
+ * undismissed, and the account holds at least one save.
+ * One tap dismisses it for good: the dismissal is
  * kept on this device and on the account (emailBannerDismissedAt, written via
  * /api/me/verify-banner), so it is honoured on every device and browser.
  * The consumer banner also stays out of the Ask overlay while Ask is open.
@@ -44,7 +54,7 @@ const dismissKey = (userId: string) => `vp-verify-banner-dismissed:${userId}`
 export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const pathname = usePathname() || ''
   const { data, status } = useSession()
-  const { saved } = useSaved()
+  const { allSaved } = useSaved()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [dismissed, setDismissed] = useState(false)
@@ -79,7 +89,7 @@ export function VerifyEmailBanner({ embed = false }: { embed?: boolean }) {
   const onPromoter = promoterSurface(pathname)
   if (onPromoter !== embed) return null
   if (status !== 'authenticated' || !data?.user?.id || data.user.verified) return null
-  if (!embed && (dismissed || saved.length === 0 || askOpen)) return null
+  if (!embed && (dismissed || allSaved.length === 0 || askOpen)) return null
   // Placement (v5 H4): off the account surface the consumer banner
   // stands down, however eligible the account otherwise is.
   if (!embed && !accountSurface(pathname)) return null
