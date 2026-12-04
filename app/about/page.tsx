@@ -40,10 +40,10 @@ const SECTIONS = [
   { id: 'follow-us', title: 'Follow us' },
 ] as const
 
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+function Section({ id, title, children }: { id: string; title?: string; children: ReactNode }) {
   return (
     <section id={id} className="scroll-mt-24">
-      <h2 className="font-display text-h3">{title}</h2>
+      {title ? <h2 className="font-display text-h3">{title}</h2> : null}
       <div className="mt-2 space-y-3 text-sm leading-relaxed text-muted-foreground">{children}</div>
     </section>
   )
@@ -70,7 +70,11 @@ export default function AboutPage() {
               lede="VibePeep is the friend who knows what’s on: an independent listings guide. The name on the board, in emails and on invoices is VibePeep."
             />
             <div className="mt-section space-y-8">
-              <Section id="about-vibepeep" title="About VibePeep">
+              {/* No section heading here: the PageHeader above already titles
+                  the page "About VibePeep", so this section leads with the
+                  tagline instead of repeating the title. The id keeps the
+                  #about-vibepeep anchor (and the On-this-page entry) working. */}
+              <Section id="about-vibepeep">
                 <p className="font-display text-h3 text-foreground">{BRAND_TAGLINE}</p>
                 <p>We pull together gigs, markets, shows and things to do across nine Australian cities, with the time the source published. Listings come from ticketing partners, public guides and organisers who publish their own events. See <TextLink href="/how-listings-work">how listings work</TextLink>.</p>
                 <p>VibePeep never sells tickets — we link to the official sellers. VibePeep does not sell tickets, run the events, or guarantee that a listing is still accurate. Confirm times, prices and access with the organiser before you go. Paid placements are labelled Sponsored.</p>
