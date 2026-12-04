@@ -823,7 +823,7 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
           <span className="hidden sm:inline">Near Me</span>
         </button>
       )}
-      <p className="vp-map-count absolute left-4 top-4 z-20 inline-flex items-center whitespace-nowrap rounded-full bg-white/90 px-3 py-2 text-[13px] leading-5 text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/80 dark:text-white">
+      <p className="vp-map-count absolute left-4 top-4 z-20 inline-flex items-center whitespace-nowrap rounded-full bg-white/90 px-3 py-2 text-xs text-neutral-900 shadow-lg backdrop-blur-xl dark:bg-neutral-900/80 dark:text-white">
         {loading && events.length === 0 ? <span>Loading map…</span> : scopeCertified ? <><span className="font-bold text-primary">{chipCounts.pinned}</span>&nbsp;of {chipCounts.total} on the map · {chipCounts.unpinned} without a location{offline ? ' \u00b7 last loaded' : ''}</> : <><span className="font-bold text-primary">{heldCounts.pinned}</span>&nbsp;{countNoun} on map{offline ? ' \u00b7 last loaded' : ''}</>}
       </p>
       {ready && clusterHint && (
