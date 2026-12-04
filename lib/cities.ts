@@ -168,18 +168,45 @@ export function suburbFromAddress(address: string | null | undefined): string | 
   return null
 }
 
+function placeKey(value: string | null | undefined): string {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/^the\s+/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/**
+ * True when a "suburb" value is really the venue's own name. A thin source
+ * record (venue name + street name, nothing else) can file the venue name
+ * as the suburb at ingest — suburbFromAddress returns a lone venue-name
+ * segment as if it were a locality — and no surface may render it as one
+ * (Ruthless Audit v4 H3: suburb "Zephyr" for the venue "Zephyr").
+ */
+export function suburbIsVenueName(suburb: string | null | undefined, venueName: string | null | undefined): boolean {
+  const s = placeKey(suburb)
+  const v = placeKey(venueName)
+  return !!s && !!v && s === v
+}
+
 /**
  * Suburb to show. Stored "CBD" / the city name is a bad default when the address names a real suburb
- * (Coogee, Bankstown, …).
+ * (Coogee, Bankstown, …). A stored suburb equal to the venue name is not a
+ * suburb at all: fall back to the suburb parsed from the structured
+ * address, or null (callers then fall back to the city — the Venue record
+ * carries no suburb field of its own).
  */
-export function displaySuburb(suburb: string | null | undefined, address: string | null | undefined, city?: string | null): string | null {
-  const parsed = suburbFromAddress(address)
+export function displaySuburb(suburb: string | null | undefined, address: string | null | undefined, city?: string | null, venueName?: string | null): string | null {
+  const parsedRaw = suburbFromAddress(address)
+  const parsed = parsedRaw && !suburbIsVenueName(parsedRaw, venueName) ? parsedRaw : null
   const storedRaw = suburb?.trim() || ''
   const stored = /austl\.?\s*cap\.?\s*terr|australian capital territory/i.test(storedRaw) ? 'Canberra' : storedRaw
   const generic = !stored || GENERIC_PLACE.test(stored) || (!!city && stored.toLowerCase() === city.trim().toLowerCase())
-  if (parsed && (generic || /^cbd$/i.test(stored))) return parsed
+  const venueNamed = suburbIsVenueName(stored, venueName)
+  if (parsed && (generic || /^cbd$/i.test(stored) || venueNamed)) return parsed
   // Stored "CBD" with a non-CBD address (Cronulla, Coogee, Bankstown, …) is a bad default.
   if (/^cbd$/i.test(stored) && !CBD_EVIDENCE.test(address ?? '')) return parsed
+  if (venueNamed) return parsed
   return stored || null
 }
 
