@@ -50,7 +50,7 @@ function ResetForm() {
       <Button type="submit" className="w-full h-11" disabled={loading || !token}>
         {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Save password
       </Button>
-      <p className="text-sm text-center"><Link href="/forgot-password" className="text-primary font-medium hover:underline">Ask for a new link</Link></p>
+      <p className="text-sm text-center"><Link href="/forgot-password" className="vp-hit-link text-primary font-medium hover:underline">Ask for a new link</Link></p>
     </form>
   )
 }

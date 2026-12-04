@@ -153,7 +153,7 @@ export default async function VenueProfilePage({ params }: { params: Promise<{ i
           ) : venue.managed ? (
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">Someone already manages this venue. You can ask for access or tell us the manager is wrong.</p>
-              <Link href={`/venues/${id}/claim?dispute=1`} className="text-sm underline">Request access or report a dispute</Link>
+              <Link href={`/venues/${id}/claim?dispute=1`} className="vp-hit-link text-sm underline">Request access or report a dispute</Link>
             </div>
           ) : (
             <div className="space-y-2">

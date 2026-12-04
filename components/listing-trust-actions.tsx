@@ -57,17 +57,17 @@ export function ListingTrustActions({ event }: { event: { id: string; title: str
   return (
     <div className="mt-6 text-sm">
      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-      <a href="#report" aria-expanded={open === 'report'} onClick={(e) => { e.preventDefault(); toggle('report') }} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+      <a href="#report" aria-expanded={open === 'report'} onClick={(e) => { e.preventDefault(); toggle('report') }} className="vp-hit-link items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
         <Flag className="w-3 h-3" />{open === 'report' ? 'Close' : 'Report incorrect details'}
       </a>
       {canClaim && (claimStatus === 'PENDING' ? (
         <span className="inline-flex items-center gap-1.5 text-muted-foreground"><Clock className="w-4 h-4" />Your claim is being reviewed</span>
       ) : claimStatus === 'APPROVED' ? (
-        <Link href="/promoter" className="inline-flex items-center gap-1.5 text-primary hover:underline"><BadgeCheck className="w-4 h-4" />You manage this listing</Link>
+        <Link href="/promoter" className="vp-hit-link items-center gap-1.5 text-primary hover:underline"><BadgeCheck className="w-4 h-4" />You manage this listing</Link>
       ) : session?.user ? (
-        <a href="#claim" aria-expanded={open === 'claim'} onClick={(e) => { e.preventDefault(); toggle('claim') }} className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground"><BadgeCheck className="w-4 h-4" />Manage this event</a>
+        <a href="#claim" aria-expanded={open === 'claim'} onClick={(e) => { e.preventDefault(); toggle('claim') }} className="vp-hit-link items-center gap-1.5 text-muted-foreground hover:text-foreground"><BadgeCheck className="w-4 h-4" />Manage this event</a>
       ) : (
-        <Link href={`/login?as=promoter&next=${encodeURIComponent(pathname || '/')}`} className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground">
+        <Link href={`/login?as=promoter&next=${encodeURIComponent(pathname || '/')}`} className="vp-hit-link items-center gap-1.5 text-muted-foreground hover:text-foreground">
           <BadgeCheck className="w-4 h-4" />Manage this event
         </Link>
       ))}

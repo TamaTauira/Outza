@@ -339,7 +339,7 @@ function PromoterProfile({ me, onSaved }: { me: Me; onSaved: (patch: Partial<Me>
         <input value={image} onChange={(e) => setImage(e.target.value)} placeholder="Logo image link (https://…)" aria-label="Logo" className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm" />
         <Button disabled={busy}>{busy ? 'Saving…' : 'Save profile'}</Button>
       </form>
-      {me.id && <p className="mt-3 text-xs text-muted-foreground">Public page: <Link href={`/organisers/${me.id}`} className="underline">your organiser page</Link> is linked from each event you present.</p>}
+      {me.id && <p className="mt-3 text-xs text-muted-foreground">Public page: <Link href={`/organisers/${me.id}`} className="vp-hit-link underline">your organiser page</Link> is linked from each event you present.</p>}
     </section>
   )
 }
@@ -372,7 +372,7 @@ function FollowsCard() {
 
   return (
     <section id="following" className={`${card} lg:col-span-2`}>
-      <AccountCardHeader title="Following" lede={<>Interests and venues you follow. Saved events stay on <Link href="/saved" className="text-primary underline">Saved</Link>.</>} />
+      <AccountCardHeader title="Following" lede={<>Interests and venues you follow. Saved events stay on <Link href="/saved" className="vp-hit-link text-primary underline">Saved</Link>.</>} />
       {loading ? <Loader2 className="h-5 w-5 animate-spin text-primary" /> : (
         <div className="grid gap-5 sm:grid-cols-2">
           <div>
@@ -443,7 +443,7 @@ function SecurityCard({ email }: { email: string }) {
           <button disabled={busy} className="h-control rounded-control border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60">Change password</button>
         </form>
       </SettingsSection>
-      <SettingsSection className="mt-6" title="Close account" lede={<>Type {email} to permanently delete this login. Closing the account does not by itself refund a purchase. Refund rights are on the <Link href="/refunds" className="underline">refunds page</Link>, including under the Australian Consumer Law.</>}>
+      <SettingsSection className="mt-6" title="Close account" lede={<>Type {email} to permanently delete this login. Closing the account does not by itself refund a purchase. Refund rights are on the <Link href="/refunds" className="vp-hit-link underline">refunds page</Link>, including under the Australian Consumer Law.</>}>
         <form onSubmit={close} className="flex flex-col gap-2 sm:flex-row">
           <Input value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={email} aria-label="Confirm email to close account" autoComplete="off" className="min-w-0 flex-1" />
           <button disabled={busy || confirm.trim().toLowerCase() !== email.toLowerCase()} className="h-control rounded-control border border-destructive px-4 text-sm font-semibold text-destructive disabled:opacity-40">Close account</button>

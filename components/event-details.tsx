@@ -22,7 +22,7 @@ function DirectionsLink({ href, label }: { href: string; label: string }) {
       target="_blank"
       rel="noopener noreferrer"
       aria-label={label}
-      className="ml-1.5 inline whitespace-nowrap font-semibold text-primary underline underline-offset-2"
+      className="vp-hit-link ml-1.5 whitespace-nowrap font-semibold text-primary underline underline-offset-2"
     >
       Directions
     </a>
