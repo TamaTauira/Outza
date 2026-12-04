@@ -41,7 +41,7 @@ export function LocalAdsTab({ cardsLive }: { cardsLive: boolean }) {
             <ol className="mt-3 text-sm space-y-1 list-decimal list-inside text-muted-foreground">
               <li>Search for the event your customers are heading to in <span className="font-medium text-foreground">Add a recommendation</span> below.</li>
               <li>Pick Dinner, Bar, Parking, Experience or Service and add your details.</li>
-              <li>{cardsLive ? `Pay ${formatAud(LOCAL_AD.priceCents)} — it goes live beneath that event straight away.` : `Activate it now. ${PAYMENTS_LINE}`}</li>
+              <li>{cardsLive ? `Pay ${formatAud(LOCAL_AD.priceCents)} — it goes live beneath that event straight away.` : `Save it to your dashboard now — it goes public when you pay. ${PAYMENTS_LINE}`}</li>
             </ol>
           </div>
         </div>
