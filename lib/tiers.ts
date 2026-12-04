@@ -37,7 +37,7 @@ export const TIERS: TierDef[] = [
   },
   {
     key: 'GOLD', name: 'Headliner', priceCents: 9900, days: 30, headlineDays: 30, color: '#F5B700', tagline: 'Top of your city’s Featured band',
-    perks: ['Everything in Spotlight', 'Highest rank in the Featured band for your event’s city', 'A gold-ringed pin with a halo on your city’s map', 'Eligible for a Sponsored slot in subscriber digest emails, after Newsletter boosts'],
+    perks: ['Everything in Spotlight', 'Highest rank in the Featured band for your event’s city', 'A gold-ringed pin with a halo on your city’s map', 'Eligible for a Sponsored slot in subscriber digest emails, after Newsletter boosts — only when the event date falls inside the issue’s window'],
     prices: { 7: 4900, 14: 6900, 30: 9900 },
   },
 ]
@@ -47,7 +47,7 @@ export interface AddonDef { key: Addon; name: string; desc: string; prices: Reco
 /** Optional extras bought alongside a package; they run for the same campaign length. */
 export const ADDONS: AddonDef[] = [
   { key: 'FRONTROW', name: 'Front-row placement', desc: 'First position in the Featured band, shown nationwide in every city.', prices: { 7: 2900, 14: 4900, 30: 7900 } },
-  { key: 'SPOTLIGHT', name: 'Newsletter boost', desc: 'One of up to two Sponsored slots in the “From a promoter” section of the subscriber digest for your city while your boost runs — placed ahead of Headliner events, clearly labelled Sponsored.', prices: { 7: 1900, 14: 2900, 30: 3900 } },
+  { key: 'SPOTLIGHT', name: 'Newsletter boost', desc: 'One of up to two Sponsored slots in the “From a promoter” section of a subscriber’s digest in your event’s city while your boost runs — placed ahead of Headliner events, clearly labelled Sponsored.', prices: { 7: 1900, 14: 2900, 30: 3900 } },
 ]
 
 export const PRO_PLAN = {
