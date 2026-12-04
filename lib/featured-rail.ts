@@ -400,6 +400,70 @@ function paidForPlace<T extends CrowdCard>(rows: T[], placeCity: string | undefi
   return rows.filter((row) => row.city === placeCity)
 }
 
+/**
+ * The evening daypart, on the codebase's own boundary: 17:00 or later
+ * in the city's local time. It is the same split lib/daypart phrases
+ * ("this afternoon" before 17:00, "tonight" from 17:00), the board's
+ * DAY_PARTS evening start, and listing-window's TONIGHT_START.
+ */
+export const EVENING_START_MINUTES = 17 * 60
+
+export function isEveningDaypart(nowMinutes: number): boolean {
+  return nowMinutes >= EVENING_START_MINUTES
+}
+
+/**
+ * An all-day item: the listing's own all-day flag, or a schedule the
+ * shared resolver reads as a drop-in (no clock, an open-all-day
+ * encoding, or a midnight placeholder) — exhibitions open all day are
+ * the audit's example (v4 H8a).
+ */
+export function isAllDayCard(ev: SlotInput): boolean {
+  if (ev.allDay === true) return true
+  const startKey = dateKeyOf(ev.date)
+  if (!startKey) return false
+  return resolveSchedule(ev, startKey).dropIn
+}
+
+/**
+ * A timed tonight item: the listing covers `day`, is not a drop-in,
+ * and has a real start clock at or after the 17:00 tonight boundary —
+ * the same start rule listing-window's tonight window applies.
+ */
+export function isTimedTonightCard(ev: SlotInput, day: string): boolean {
+  const startKey = dateKeyOf(ev.date)
+  if (!startKey || startKey > day) return false
+  const endKey = dateKeyOf(ev.endDate) || startKey
+  if (endKey < day) return false
+  const sched = resolveSchedule(ev, startKey)
+  return !sched.dropIn && sched.start != null && sched.start >= EVENING_START_MINUTES
+}
+
+/**
+ * Audit v4 H8(a): during the evening daypart the Spotlight rail leads
+ * with timed tonight events, not all-day exhibitions. A stable
+ * three-group partition of the finished rail — timed tonight items
+ * first, then every other timed item, then all-day items — with each
+ * group keeping the order the rail already gave it (paid placements
+ * included: the partition is over the whole rail, so a paid all-day
+ * card no longer leads an evening rail either). Outside the evening
+ * daypart the rail is returned untouched.
+ */
+export function leadWithTimedTonight<T extends SlotInput>(items: T[], opts: { day: string; nowMinutes: number }): T[] {
+  if (!isEveningDaypart(opts.nowMinutes) || items.length < 2) return items
+  const tonight: T[] = []
+  const timed: T[] = []
+  const allDay: T[] = []
+  for (const item of items) {
+    if (isTimedTonightCard(item, opts.day)) tonight.push(item)
+    else if (isAllDayCard(item)) allDay.push(item)
+    else timed.push(item)
+  }
+  if (!tonight.length || !allDay.length) return items
+  const out = [...tonight, ...timed, ...allDay]
+  return out.every((item, i) => item === items[i]) ? items : out
+}
+
 /** Organic tiers, then paid cards interleaved under the sponsored cap. */
 export function buildFeaturedRail<T extends CrowdCard>(input: FeaturedRailInput<T>): T[] {
   const { day, nowMinutes } = input
@@ -424,5 +488,8 @@ export function buildFeaturedRail<T extends CrowdCard>(input: FeaturedRailInput<
     imaged: imageFill,
     sponsored: paid,
   }, new Set(paid.map((row) => row.id)), organicTarget)
-  return mixSponsored(organicPicked, orderPaidPlacements(paid, input))
+  const mixed = mixSponsored(organicPicked, orderPaidPlacements(paid, input))
+  // H8(a): in the evening daypart, timed tonight items lead the rail
+  // and all-day items follow them; at every other time this is a no-op.
+  return leadWithTimedTonight(mixed, { day, nowMinutes })
 }

@@ -5,6 +5,10 @@ import {
   CROWD_FLOOR,
   CROWD_TARGET,
   buildFeaturedRail,
+  isAllDayCard,
+  isEveningDaypart,
+  isTimedTonightCard,
+  leadWithTimedTonight,
   orderPaidPlacements,
   type CrowdCard,
   type FeaturedRailInput,
@@ -469,4 +473,51 @@ test('a cancelled duplicate does not participate in the rail price', () => {
   assert.equal(items[0].price, '$40')
   assert.equal(items[0].priceMin, 40)
   assert.equal(items[0].priceMax, 40)
+})
+
+test('the evening daypart starts at 17:00, the codebase tonight boundary (H8a)', () => {
+  assert.equal(isEveningDaypart(16 * 60 + 59), false)
+  assert.equal(isEveningDaypart(17 * 60), true)
+  assert.equal(isEveningDaypart(23 * 60), true)
+  assert.equal(isEveningDaypart(10 * 60), false)
+})
+
+test('all-day and timed-tonight classification reads the listing fields (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null })
+  const dropIn = card({ id: 'drop-in', time: null, endTime: null })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00' })
+  const matinee = card({ id: 'matinee', time: '14:00', endTime: '16:00' })
+  const tomorrowGig = card({ id: 'tomorrow-gig', date: '2026-11-01T00:00:00.000Z', time: '19:30', endTime: '22:00' })
+  assert.equal(isAllDayCard(expo), true)
+  assert.equal(isAllDayCard(dropIn), true)
+  assert.equal(isAllDayCard(gig), false)
+  assert.equal(isTimedTonightCard(gig, day), true)
+  assert.equal(isTimedTonightCard(expo, day), false)
+  assert.equal(isTimedTonightCard(matinee, day), false)
+  assert.equal(isTimedTonightCard(tomorrowGig, day), false)
+})
+
+test('in the evening daypart the Spotlight rail leads with timed tonight, all-day last (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00' })
+  const tomorrow = card({ id: 'tomorrow', date: '2026-11-01T00:00:00.000Z', time: '19:30', endTime: '22:00' })
+  const ordered = leadWithTimedTonight([expo, tomorrow, gig], { day, nowMinutes: 18 * 60 })
+  assert.deepEqual(ids(ordered), ['gig', 'tomorrow', 'expo'])
+})
+
+test('outside the evening daypart the Spotlight order is unchanged (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00' })
+  const input = [expo, gig]
+  assert.deepEqual(ids(leadWithTimedTonight(input, { day, nowMinutes: 10 * 60 })), ['expo', 'gig'])
+  assert.deepEqual(ids(leadWithTimedTonight(input, { day, nowMinutes: 16 * 60 + 59 })), ['expo', 'gig'])
+})
+
+test('the built rail applies the evening lead rule end to end (H8a)', () => {
+  const expo = card({ id: 'expo', allDay: true, time: null, endTime: null, saves: 900 })
+  const gig = card({ id: 'gig', time: '19:30', endTime: '22:00', saves: 1 })
+  const evening = rail({ today: [expo, gig], nowMinutes: 18 * 60 })
+  assert.deepEqual(ids(evening), ['gig', 'expo'], 'the timed tonight gig leads the all-day exhibition in the evening')
+  const morning = rail({ today: [expo, gig], nowMinutes: 10 * 60 })
+  assert.deepEqual(ids(morning), ['expo', 'gig'], 'in the morning the crowd order stands — the exhibition keeps its lead')
 })
