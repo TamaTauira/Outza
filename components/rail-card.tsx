@@ -11,6 +11,7 @@ import { SAVE_PROOF_MIN } from '@/lib/format'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 import type { ClientImage } from '@/lib/images/spec'
 import { eventPictureFrom } from '@/lib/images/display-spec'
+import { displaySuburb } from '@/lib/cities'
 import { cn } from '@/lib/utils'
 
 export type RailCardEvent = {
@@ -22,6 +23,7 @@ export type RailCardEvent = {
   endDate?: string | null
   status?: string | null
   venueName: string
+  venueAddress?: string | null
   suburb?: string | null
   /** Real SavedEvent aggregate for this event (R-49). Rendered only at or above SAVE_PROOF_MIN. */
   saveCount?: number | null
@@ -83,7 +85,7 @@ export function RailCard({
   // Card location meta is the suburb only (R-19): the venue's street
   // address never prints on a card, and the venue name is the fallback
   // only when the listing carries no suburb.
-  const place = ev.suburb?.trim() || ev.venueName
+  const place = displaySuburb(ev.suburb, ev.venueAddress, ev.city, ev.venueName) || ev.venueName
   // Real save counts only, and only at or above the proof floor (R-49).
   const showSaves = typeof ev.saveCount === 'number' && ev.saveCount >= SAVE_PROOF_MIN
   // The event type lives in the body, never on the media: the same chip
