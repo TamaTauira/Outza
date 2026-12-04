@@ -8,6 +8,7 @@ import { BadgeCheck, BarChart3, Brain, CalendarPlus, Download, Eye, FileText, Li
 import { REFERRAL_LABELS, REFERRAL_SOURCES } from '@/lib/referral-labels'
 import { auToIso } from '@/lib/au-date'
 import { applyListingField, listingPayloadPrice, parseTimeText } from '@/lib/promoter-listing'
+import { displayClock } from '@/lib/format'
 import { PROMOTER_NAV_EVENT, promoterTabHref } from '@/lib/promoter-nav'
 import { PRO_PLAN, TIER_KEYS, formatAud, isDuration, productName, tierDef, type Duration } from '@/lib/tiers'
 import { PAYMENTS_COPY, PAYMENTS_LINE } from '@/lib/payments-mode'
@@ -37,7 +38,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 type Promo = { id: string; tier: string; days?: number | null; orderId?: string | null; status: string; amountCents: number; paymentMode: string; endsAt?: string | null; createdAt: string }
 type MyEvent = {
   id: string; title: string; date: string; endDate?: string | null; city?: string; venueName: string; suburb?: string | null; views?: number | null; ticketClicks?: number | null; reactionCount?: number; promotions?: Promo[]; _count?: { savedBy: number; attendees: number }
-  time?: string | null; endTime?: string | null; venueAddress?: string | null; price?: string | null; isFree?: boolean; isLGBTI?: boolean; category?: string; subTags?: string[]; ticketUrl?: string | null; imageUrl?: string | null; description?: string | null
+  time?: string | null; endTime?: string | null; allDay?: boolean | null; venueAddress?: string | null; price?: string | null; isFree?: boolean; isLGBTI?: boolean; category?: string; subTags?: string[]; ticketUrl?: string | null; imageUrl?: string | null; description?: string | null
   organiserName?: string | null; organiserUrl?: string | null; accessibilityInfo?: string | null; ageRestriction?: string | null; transportInfo?: string | null; capacity?: number | null; organiserEditedAt?: string | null; source?: string | null; status?: string | null; hidden?: boolean
   referrals?: { source: string; count: number }[]
 }
@@ -777,12 +778,16 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           <div className="mt-2">
             {(showAllClaims ? results : results.slice(0, 10)).map((r) => {
               const pending = claims.some((c) => c.event.id === r.id && c.status === 'PENDING')
+              // The stored start is a raw "17:00"; every other surface reads
+              // it through lib/format's shared clock ("5:00pm"), and a stored
+              // missing-clock placeholder reads there as it does for visitors.
+              const startLabel = r.time ? displayClock(r.time, r.endTime, r.allDay) : ''
               return (
                 <Fragment key={r.id}>
                   <div className="flex items-center justify-between gap-3 border-b border-border py-2 text-sm last:border-0">
                     <span className="min-w-0">
                       <span className="block truncate font-medium">{r.title}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{fmt(r.date)}{r.time ? ` · ${r.time}` : ''} · {r.venueName}{r.city ? `, ${r.city}` : ''}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{fmt(r.date)}{startLabel ? ` · ${startLabel}` : ''} · {r.venueName}{r.city ? `, ${r.city}` : ''}</span>
                     </span>
                     {owned.has(r.id) ? <span className="text-xs text-muted-foreground">Yours</span> : pending ? <span className="text-xs font-medium">Pending</span> : <button onClick={() => setClaimingId(claimingId === r.id ? null : r.id)} className="h-8 shrink-0 rounded-md border border-border px-3 text-xs hover:bg-muted">Claim</button>}
                   </div>
