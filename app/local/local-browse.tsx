@@ -210,6 +210,19 @@ export function LocalBrowse({
       setCalOpenMobile(false)
     }
   }, [panelOpen])
+  // If the viewport crosses the md breakpoint while a calendar is
+  // open, close both: the open calendar's mount is now CSS-hidden
+  // and its portal content would stay up, anchored to a
+  // display:none trigger.
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)')
+    const onCross = () => {
+      setCalOpen(false)
+      setCalOpenMobile(false)
+    }
+    mq.addEventListener('change', onCross)
+    return () => mq.removeEventListener('change', onCross)
+  }, [])
   const pickedDate = /^\d{4}-\d{2}-\d{2}$/.test(when)
   const rangeActive = !!(dateFrom && dateTo)
   const shortDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
