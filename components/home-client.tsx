@@ -133,6 +133,16 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   useEffect(() => {
     if (!panelOpen) { setCalOpen(false); setCalOpenMobile(false); }
   }, [panelOpen]);
+  // If the viewport crosses the md breakpoint while a calendar is
+  // open, close both: the open calendar's mount is now CSS-hidden
+  // and its portal content would stay up, anchored to a
+  // display:none trigger.
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onCross = () => { setCalOpen(false); setCalOpenMobile(false); };
+    mq.addEventListener('change', onCross);
+    return () => mq.removeEventListener('change', onCross);
+  }, []);
   const { saved } = useSaved();
   const { data: session, status: authStatus } = useSession();
   const userId = authStatus === 'authenticated' ? session?.user?.id ?? null : null;
