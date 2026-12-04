@@ -7,7 +7,7 @@ import { Accessibility, Baby, Bus, Building2, ExternalLink, Map as MapIcon } fro
 import { toast } from 'sonner'
 import { CITY_TRANSIT } from '@/lib/city-transit'
 import { descriptionFact } from '@/lib/description-text'
-import { distanceKm, formatDistanceKm, placeLine } from '@/lib/place'
+import { cityCentreDistanceKm, formatDistanceKm, placeLine } from '@/lib/place'
 import { cityDef, displaySuburb } from '@/lib/cities'
 import { cn } from '@/lib/utils'
 const VenueMap = dynamic(() => import('@/components/venue-map').then((mod) => mod.VenueMap), { ssr: false })
@@ -96,11 +96,14 @@ export function EventExtras({ event }: { event: any }) {
           {/* H4 (Ruthless Audit v3): below the map, suburb + distance only
               — the full address lives once, in the details card. Distance
               is from the city centre (the cityDef anchor), and only shows
-              when the venue has real coordinates. */}
+              when the venue has real coordinates. H3 (Ruthless Audit v4):
+              the distance goes through the shared sanity gate in
+              lib/place — a pin that contradicts the listing's own stated
+              centre place renders no distance at all. */}
           {(() => {
-            const suburb = displaySuburb(event.suburb, event.venueAddress, event.city)
+            const suburb = displaySuburb(event.suburb, event.venueAddress, event.city, event.venueName)
             const city = cityDef(event.city)
-            const km = precise ? distanceKm({ lat: event.latitude, lng: event.longitude }, { lat: city.lat, lng: city.lng }) : null
+            const km = precise ? cityCentreDistanceKm({ pin: { lat: event.latitude, lng: event.longitude }, centre: city, suburb, venueAddress: event.venueAddress, city: event.city, venueName: event.venueName }) : null
             const dist = km != null ? formatDistanceKm(km) : ''
             const line = [suburb || city.name, dist ? `${dist} from the ${city.name} city centre` : ''].filter(Boolean).join(' · ')
             return line ? <p className="text-sm text-muted-foreground mt-1.5">{line}</p> : null

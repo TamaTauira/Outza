@@ -8,13 +8,13 @@ test('R-19: the shared rail card clamps titles to two lines and prints suburb-on
   const card = read('../components/rail-card.tsx')
   assert.match(card, /line-clamp-2 text-sm font-semibold/, 'two-line title clamp on the shared card')
   assert.ok(!card.includes('<p className="truncate text-sm font-semibold">'), 'the one-line mid-word truncation is gone')
-  assert.match(card, /ev\.suburb\?\.trim\(\) \|\| ev\.venueName/, 'suburb first, venue name only as fallback')
+  assert.match(card, /displaySuburb\(ev\.suburb, ev\.venueAddress, ev\.city, ev\.venueName\) \|\| ev\.venueName/, 'guarded suburb first, venue name only as fallback (v4 H3 fix round 2)')
   assert.ok(!card.includes('{time} · {ev.venueName}'), 'the meta line no longer prints the venue by default')
 })
 
 test('R-19: board cards and guide cards print suburb-only location', () => {
   const list = read('../components/event-list.tsx')
-  assert.match(list, /displaySuburb\(ev\.suburb, ev\.venueAddress, ev\.city\) \|\| tidyVenueName\(ev\.venueName, ev\.venueAddress, ev\.city\)/)
+  assert.match(list, /displaySuburb\(ev\.suburb, ev\.venueAddress, ev\.city, ev\.venueName\) \|\| tidyVenueName\(ev\.venueName, ev\.venueAddress, ev\.city\)/)
   const card = read('../components/event-card.tsx')
   assert.ok(!card.includes('formatVenueLine'), 'the guide card no longer composes a venue line')
   assert.match(card, /suburb \|\| tidyVenueName\(event\.venueName, event\.venueAddress, event\.city\)/)

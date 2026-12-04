@@ -8,6 +8,7 @@ import { eventImageUrl, eventJsonLd, jsonLdString } from '@/lib/seo-server'
 import { siteUrl } from '@/lib/site-url'
 import { openGraphImage } from '@/lib/share-image'
 import { displayTitle } from '@/lib/display-public'
+import { suburbIsVenueName } from '@/lib/cities'
 import { LandingDetailBeacon } from '@/components/landing-beacon'
 import { EventDetailClient } from './_components/event-detail-client'
 import { classifyReferral } from '@/lib/referrals'
@@ -22,7 +23,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const ended = isPast(ev)
   const canonicalTarget = data.duplicateTarget
   const dateLabel = new Date(ev.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
-  const where = [ev.venueName, ev.suburb && ev.suburb !== ev.city ? ev.suburb : null, ev.city].filter(Boolean).join(', ')
+  const where = [ev.venueName, ev.suburb && ev.suburb !== ev.city && !suburbIsVenueName(ev.suburb, ev.venueName) ? ev.suburb : null, ev.city].filter(Boolean).join(', ')
   const status = ev.status === 'CANCELLED' ? 'Cancelled: ' : ev.status === 'POSTPONED' ? 'Postponed: ' : ''
   const clock = boardClockLine(ev)
   const name = displayTitle(ev.title)

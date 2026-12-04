@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { completeJson, gatewayModel, llmConfigured } from '@/lib/llm'
 import { priceSummary } from '@/lib/quality'
+import { suburbIsVenueName } from '@/lib/cities'
 import type { NlEvent } from './rank'
 export const SUBJECT_STYLES = ['playful', 'curious', 'event-led'] as const
 export type SubjectStyle = (typeof SUBJECT_STYLES)[number]
@@ -32,7 +33,7 @@ const hashFacts = (f: ReturnType<typeof facts>) => crypto.createHash('sha1').upd
 export function fallbackBlurb(e: NlEvent) {
   const first = (e.description ?? '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0] ?? ''
   if (first.length >= 30 && first.length <= 170 && !BANNED.test(first)) return first
-  return `${e.category} at ${e.venueName}${e.suburb ? `, ${e.suburb}` : ''}.`
+  return `${e.category} at ${e.venueName}${e.suburb && !suburbIsVenueName(e.suburb, e.venueName) ? `, ${e.suburb}` : ''}.`
 }
 
 /** Words that make a subject line feel like admin mail rather than an invitation. */

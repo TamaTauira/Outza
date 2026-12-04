@@ -100,7 +100,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
   }
 
   const city = cityDef(event.city)
-  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city)
+  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city, event.venueName)
   const where = placeLine({ ...event, suburb })
   const addressText = typeof event.venueAddress === 'string' ? event.venueAddress.trim() : ''
   const venueLabel = typeof event.venueName === 'string' ? event.venueName.trim() : ''

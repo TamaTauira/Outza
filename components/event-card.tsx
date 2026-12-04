@@ -63,7 +63,7 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
   const month = dateObj.toLocaleDateString('en-AU', { month: 'short', timeZone: 'UTC' })
   const catDef = CATEGORIES.find((c) => c.name === event.category)
   const price = formatPrice(event.isFree, event.price, event.priceMin, event.priceMax)
-  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city)
+  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city, event.venueName)
   const title = displayTitle(event.title)
   const { isSaved, toggle } = useSaved()
   const saved = isSaved(event.id, event.seriesKey)
@@ -197,7 +197,7 @@ export function EventCard({ event, index, listingQuery }: { event: EventData; in
 export function EventCardRow({ event, listingQuery }: { event: EventData; listingQuery?: string }) {
   const catDef = CATEGORIES.find((c) => c.name === event.category)
   const price = formatPrice(event.isFree, event.price, event.priceMin, event.priceMax)
-  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city)
+  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city, event.venueName)
   const clock = boardClockLine(event)
   const dateObj = new Date(event.date)
   const when = Number.isNaN(dateObj.getTime())

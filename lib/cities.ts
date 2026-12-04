@@ -168,18 +168,96 @@ export function suburbFromAddress(address: string | null | undefined): string | 
   return null
 }
 
+function placeKey(value: string | null | undefined): string {
+  return (value ?? '')
+    .toLowerCase()
+    .replace(/^the\s+/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/**
+ * True when a "suburb" value is really the venue's own name. A thin source
+ * record (venue name + street name, nothing else) can file the venue name
+ * as the suburb at ingest — suburbFromAddress returns a lone venue-name
+ * segment as if it were a locality — and no surface may render it as one
+ * (Ruthless Audit v4 H3: suburb "Zephyr" for the venue "Zephyr").
+ */
+export function suburbIsVenueName(suburb: string | null | undefined, venueName: string | null | undefined): boolean {
+  const s = placeKey(suburb)
+  const v = placeKey(venueName)
+  return !!s && !!v && s === v
+}
+
+/**
+ * Known suburb centroids for inner-city suburbs — the same known places
+ * whose centroids lib/venue-place.ts carries in its POSTCODE / SUBURB
+ * tables (plus the inner suburbs named in Ruthless Audit v4 H3: The
+ * Rocks, Chippendale, Ultimo, Pyrmont). This table lives here, not in
+ * lib/venue-place, because lib/place (its consumer, via the distance
+ * gate) is bundled into client components while lib/venue-place pulls
+ * in the server-only geocoder; lib/venue-place re-exports this lookup so
+ * both modules agree on the one set of known centroids. Only suburbs
+ * whose centroid sits within ~3 km of their city anchor are listed: a
+ * stated place here IS a city-centre claim for distance purposes.
+ */
+const SUBURB_CENTROIDS: Record<string, { lat: number; lng: number }> = {
+  'sydney|rocks': { lat: -33.86, lng: 151.209 },
+  'sydney|surry hills': { lat: -33.886, lng: 151.211 },
+  'sydney|darlinghurst': { lat: -33.878, lng: 151.219 },
+  'sydney|potts point': { lat: -33.873, lng: 151.221 },
+  'sydney|redfern': { lat: -33.893, lng: 151.204 },
+  'sydney|glebe': { lat: -33.879, lng: 151.185 },
+  'sydney|paddington': { lat: -33.884, lng: 151.226 },
+  'sydney|chippendale': { lat: -33.886, lng: 151.201 },
+  'sydney|ultimo': { lat: -33.879, lng: 151.196 },
+  'sydney|pyrmont': { lat: -33.87, lng: 151.196 },
+  'sydney|woolloomooloo': { lat: -33.874, lng: 151.221 },
+  'sydney|haymarket': { lat: -33.879, lng: 151.205 },
+  'melbourne|east melbourne': { lat: -37.816, lng: 144.986 },
+  'melbourne|southbank': { lat: -37.823, lng: 144.962 },
+  'melbourne|docklands': { lat: -37.815, lng: 144.946 },
+  'melbourne|carlton': { lat: -37.795, lng: 144.967 },
+  'melbourne|fitzroy': { lat: -37.799, lng: 144.978 },
+  'melbourne|collingwood': { lat: -37.802, lng: 144.988 },
+  'melbourne|south melbourne': { lat: -37.831, lng: 144.96 },
+  'brisbane|brisbane city': { lat: -27.4698, lng: 153.0251 },
+  'brisbane|fortitude valley': { lat: -27.457, lng: 153.035 },
+  'brisbane|south brisbane': { lat: -27.475, lng: 153.017 },
+  'brisbane|woolloongabba': { lat: -27.494, lng: 153.036 },
+  'brisbane|west end': { lat: -27.482, lng: 153.01 },
+  'perth|northbridge': { lat: -31.946, lng: 115.858 },
+  'adelaide|north adelaide': { lat: -34.908, lng: 138.595 },
+  'canberra|civic': { lat: -35.279, lng: 149.13 },
+  'darwin|darwin city': { lat: -12.4634, lng: 130.8456 },
+}
+
+/** The known centroid for a suburb, or null when the codebase has none. */
+export function knownSuburbCentroid(city: string | null | undefined, suburb: string | null | undefined): { lat: number; lng: number } | null {
+  const c = (city ?? '').trim().toLowerCase()
+  const k = placeKey(suburb)
+  if (!c || !k) return null
+  return SUBURB_CENTROIDS[`${c}|${k}`] ?? null
+}
+
 /**
  * Suburb to show. Stored "CBD" / the city name is a bad default when the address names a real suburb
- * (Coogee, Bankstown, …).
+ * (Coogee, Bankstown, …). A stored suburb equal to the venue name is not a
+ * suburb at all: fall back to the suburb parsed from the structured
+ * address, or null (callers then fall back to the city — the Venue record
+ * carries no suburb field of its own).
  */
-export function displaySuburb(suburb: string | null | undefined, address: string | null | undefined, city?: string | null): string | null {
-  const parsed = suburbFromAddress(address)
+export function displaySuburb(suburb: string | null | undefined, address: string | null | undefined, city?: string | null, venueName?: string | null): string | null {
+  const parsedRaw = suburbFromAddress(address)
+  const parsed = parsedRaw && !suburbIsVenueName(parsedRaw, venueName) ? parsedRaw : null
   const storedRaw = suburb?.trim() || ''
   const stored = /austl\.?\s*cap\.?\s*terr|australian capital territory/i.test(storedRaw) ? 'Canberra' : storedRaw
   const generic = !stored || GENERIC_PLACE.test(stored) || (!!city && stored.toLowerCase() === city.trim().toLowerCase())
-  if (parsed && (generic || /^cbd$/i.test(stored))) return parsed
+  const venueNamed = suburbIsVenueName(stored, venueName)
+  if (parsed && (generic || /^cbd$/i.test(stored) || venueNamed)) return parsed
   // Stored "CBD" with a non-CBD address (Cronulla, Coogee, Bankstown, …) is a bad default.
   if (/^cbd$/i.test(stored) && !CBD_EVIDENCE.test(address ?? '')) return parsed
+  if (venueNamed) return parsed
   return stored || null
 }
 

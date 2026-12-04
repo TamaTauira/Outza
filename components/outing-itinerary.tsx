@@ -4,6 +4,7 @@ import { dayLabel } from '@/lib/board'
 import { displayClock } from '@/lib/format'
 import type { PlanViewLeg, PlanViewStop } from '@/lib/plan-picks'
 import { listPriceLabel } from '@/lib/price'
+import { suburbIsVenueName } from '@/lib/cities'
 import { eventPath } from '@/lib/seo'
 import { displayTitle } from '@/lib/display-public'
 import { cn } from '@/lib/utils'
@@ -60,7 +61,7 @@ export function OutingItinerary({
                 <p className={cn('text-xs font-semibold uppercase tracking-wide', hero ? 'text-[#ffb4a6]' : 'text-primary')}>Stop</p>
                 <Link href={eventPath(stop.event)} className={cn('font-semibold hover:underline', hero ? 'mt-0.5 block leading-snug' : 'text-lg hover:text-primary')}>{displayTitle(stop.event.title)}</Link>
                 <p className={cn('mt-1 text-sm', hero ? 'text-white/70' : 'text-muted-foreground')}>
-                  {whenLine(stop.event.date, stop.event.time, today)} · {stop.event.venueName}{stop.event.suburb ? `, ${stop.event.suburb}` : ''}
+                  {whenLine(stop.event.date, stop.event.time, today)} · {stop.event.venueName}{stop.event.suburb && !suburbIsVenueName(stop.event.suburb, stop.event.venueName) ? `, ${stop.event.suburb}` : ''}
                 </p>
                 <p className={cn('mt-1 text-sm', hero ? 'text-white/80' : '')}>
                   {stop.event.category} · {planStopPrice(stop.event)}

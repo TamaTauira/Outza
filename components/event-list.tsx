@@ -800,7 +800,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
           // street address on a card — the venue lives on the event page.
           // The venue name is the fallback when a listing has no suburb.
           const place = listPlaceLine(
-            displaySuburb(ev.suburb, ev.venueAddress, ev.city) || tidyVenueName(ev.venueName, ev.venueAddress, ev.city),
+            displaySuburb(ev.suburb, ev.venueAddress, ev.city, ev.venueName) || tidyVenueName(ev.venueName, ev.venueAddress, ev.city),
             when.endNote,
           )
           const Icon = categoryIcon(catName)

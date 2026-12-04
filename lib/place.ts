@@ -1,3 +1,5 @@
+import { knownSuburbCentroid, suburbFromAddress, suburbIsVenueName } from '@/lib/cities'
+
 /** One place formatter for cards, itinerary stops, maps, event pages and email. */
 
 export type PlaceParts = {
@@ -205,4 +207,72 @@ export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
 export function formatDistanceKm(km: number): string {
   if (!Number.isFinite(km) || km < 0) return ''
   return km < 10 ? `${km.toFixed(1)} km` : `${Math.round(km)} km`
+}
+
+/**
+ * A listing whose own stated place is the city centre (suburb "CBD" or the
+ * city itself, or an address whose locality is the city / CBD) cannot be
+ * further than this from the centre anchor. A pin beyond it contradicts
+ * the listing's own geography — a bad geocode, not a real distance
+ * (Ruthless Audit v4 H3: a Sussex Street rooftop rendering "38 km from the
+ * Sydney city centre" off a pin 38 km WSW of the CBD).
+ */
+export const CENTRE_CLAIM_MAX_KM = 10
+
+/**
+ * The one decision behind the "distance from the city centre" line.
+ * Returns the haversine distance from the pin to the city centre anchor,
+ * or null when there is no pin — or when the pin contradicts the
+ * listing's own stated centre place, in which case the line must not
+ * render a distance at all. Listings that claim no centre place keep
+ * their true distance, however far out they are.
+ */
+export function cityCentreDistanceKm(input: {
+  pin?: { lat: number; lng: number } | null
+  centre: { lat: number; lng: number }
+  suburb?: string | null
+  venueAddress?: string | null
+  city?: string | null
+  venueName?: string | null
+}): number | null {
+  const pin = input.pin
+  if (!pin || !Number.isFinite(pin.lat) || !Number.isFinite(pin.lng)) return null
+  const km = distanceKm(pin, input.centre)
+  const city = (input.city ?? '').trim().toLowerCase()
+  const suburb = (input.suburb ?? '').trim()
+  const locality = suburbFromAddress(input.venueAddress) ?? ''
+  const isCentrePlace = (name: string) => /^cbd$/i.test(name) || (!!city && name.toLowerCase() === city)
+  // The address-side claim rests on the address's parsed locality — the
+  // segment suburbFromAddress returns — never on any bare segment: a
+  // Parramatta feed address in the shape "…, Parramatta NSW 2150,
+  // Sydney, Australia" parses to Parramatta and claims nothing, so its
+  // true ~20 km distance still renders (v4 H3 fix round 2).
+  let addressClaims = isCentrePlace(locality)
+  if (!addressClaims && suburbIsVenueName(locality, input.venueName)) {
+    // The parsed locality was discarded as the venue's own name (the
+    // as-stored Zephyr record: "Zephyr, Sussex Street, Sydney NSW,
+    // Australia" parses to "Zephyr"). The address's remaining locality
+    // segment is the city itself, so the centre claim survives through
+    // the venueName-discarded path.
+    const segments = (input.venueAddress ?? '')
+      .split(',')
+      .map((segment) => segment.replace(/\b\d{4}\b/g, ' ').replace(/\b(?:NSW|VIC|QLD|SA|WA|TAS|ACT|NT|Australia)\b/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase())
+    addressClaims = segments.some((segment) => segment === 'cbd' || (!!city && segment === city))
+  }
+  // Inner suburbs are centre claims too: a stated place whose known
+  // centroid (lib/cities knownSuburbCentroid, the same known places
+  // lib/venue-place carries) sits within ~3 km of the city anchor
+  // cannot be tens of kilometres from the centre — a pin that says
+  // otherwise is the same bad geocode, whatever the suburb is called.
+  const nearCentre = (name: string) => {
+    const centroid = knownSuburbCentroid(input.city, name)
+    return !!centroid && distanceKm(centroid, input.centre) <= 3
+  }
+  const claimsCentre =
+    isCentrePlace(suburb) ||
+    addressClaims ||
+    nearCentre(suburb) ||
+    nearCentre(locality)
+  if (claimsCentre && km > CENTRE_CLAIM_MAX_KM) return null
+  return km
 }

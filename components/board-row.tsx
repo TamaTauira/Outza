@@ -114,7 +114,7 @@ export function MobileEventRow({ ev, status, saved, onToggleSave, trackSearch, a
   const when = formatBoardRange(ev)
   const price = listPriceLabel(ev.isFree, ev.price, ev.priceMin, ev.priceMax)
   const done = status.tone === 'done'
-  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city)
+  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city, ev.venueName)
   const venue = tidyVenueName(ev.venueName, ev.venueAddress, ev.city)
   const place = [venue, suburb].filter(Boolean).join(' · ')
   const router = useRouter()
@@ -195,7 +195,7 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active 
   const checked = checkedAgo(latestIso(ev.lastVerifiedAt, ev.updatedAt))
   const done = status.tone === 'done'
   const type = ev.subTags?.[0] ?? catName
-  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city)
+  const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city, ev.venueName)
   const venue = tidyVenueName(ev.venueName, ev.venueAddress, ev.city)
   const reported = statusInfo(ev.status, ev.statusSource)
   const router = useRouter()

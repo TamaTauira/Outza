@@ -161,7 +161,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
   }, [])
 
   const city = cityDef(event.city)
-  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city)
+  const suburb = displaySuburb(event.suburb, event.venueAddress, event.city, event.venueName)
   const where = placeLine({ ...event, suburb })
   const addressText = (event.venueAddress ?? '').trim()
   const venueLabel = (event.venueName ?? '').trim()

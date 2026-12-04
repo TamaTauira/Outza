@@ -5,6 +5,11 @@
  */
 import { areasForCity, guessSuburb } from '@/lib/categories'
 import { CITIES, cityDef, isGenericSuburbName, requireEveryCity, suburbFromAddress } from '@/lib/cities'
+
+/** The known-centroid lookup lives in lib/cities (client-safe) and is
+ * re-exported here so the venue-place consumers share the one table
+ * that also backs the lib/place distance gate. */
+export { knownSuburbCentroid } from '@/lib/cities'
 import { locateAddress } from '@/lib/geocode'
 import { distanceKm } from '@/lib/travel'
 
