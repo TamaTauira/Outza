@@ -21,7 +21,7 @@ export const DIGEST_CAPTURE_JOIN_HEADING = (city: string) => `${city}’s weeken
 export const DIGEST_CAPTURE_JOIN_BUTTON = 'Join free'
 
 // APP 5 collection notice (footer slim-down, 2026-12-04): travels with the
-// form in both variants. Grounded in app/api/digest/subscribe + lib/digest-capture:
+// form in both variants. Grounded in the digest subscribe route + lib/digest-capture:
 // the endpoint stores nothing — it emails a signed confirmation link via the
 // site's email service (lib/email), and nobody is subscribed until that link
 // is tapped. Digest emails carry an unsubscribe (lib/newsletter).
