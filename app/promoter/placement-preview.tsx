@@ -3,7 +3,7 @@
 import { Eye, MapPin } from 'lucide-react'
 import { ADDONS, TIERS, type Addon, type Tier } from '@/lib/tiers'
 import { CATEGORIES } from '@/lib/categories'
-import { categoryPinHtml } from '@/lib/map-style'
+import { categoryPinHtml, PIN_FALLBACK_COLOR } from '@/lib/map-style'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 
 type Ev = { title: string; date: string; city?: string; venueName: string; imageUrl?: string | null; category?: string | null; subTags?: string[] | null }
@@ -21,7 +21,7 @@ export function PlacementPreview({ event, tier, addons }: { event?: Ev; tier: Ti
   // buyer inspects here is the treatment the map actually draws: every
   // pin is the same size, and a promoted pin adds a ring in the tier
   // colour — Headliner additionally carries the gold halo.
-  const pinColor = CATEGORIES.find((c) => c.name === event.category)?.color ?? '#FF7A35'
+  const pinColor = CATEGORIES.find((c) => c.name === event.category)?.color ?? PIN_FALLBACK_COLOR
   const plainPin = categoryPinHtml(event.category, pinColor)
   const tierPin = categoryPinHtml(event.category, pinColor, { color: t.color, halo: tier === 'GOLD' })
   return (
