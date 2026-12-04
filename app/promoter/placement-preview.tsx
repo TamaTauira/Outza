@@ -4,6 +4,7 @@ import { Eye, MapPin } from 'lucide-react'
 import { ADDONS, TIERS, type Addon, type Tier } from '@/lib/tiers'
 import { CATEGORIES } from '@/lib/categories'
 import { categoryPinHtml, PIN_FALLBACK_COLOR } from '@/lib/map-style'
+import { SPONSORED_BADGE, SPONSORED_NOTE, SPONSORED_SECTION_HEADING, SPONSORED_SLOT_LIMIT } from '@/lib/newsletter/sponsored'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 
 type Ev = { title: string; date: string; city?: string; venueName: string; imageUrl?: string | null; category?: string | null; subTags?: string[] | null }
@@ -60,6 +61,21 @@ export function PlacementPreview({ event, tier, addons }: { event?: Ev; tier: Ti
             </div>
             <p className="mt-2 text-xs text-muted-foreground">Every pin is the same size. A promoted pin adds a ring in your package colour{tier === 'GOLD' ? ', and Headliner adds the gold halo around it' : ''}.</p>
           </div>
+          {(addons.includes('SPOTLIGHT') || tier === 'GOLD') && (
+            <div className="mt-4">
+              <p className="font-medium">In the subscriber digest email</p>
+              <div className="mt-2 rounded-xl border border-border bg-card p-4">
+                <p className="text-sm font-semibold">{SPONSORED_SECTION_HEADING}</p>
+                <p className="mt-2 flex items-center gap-2">
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-bold">{SPONSORED_BADGE}</span>
+                  <span className="text-xs text-muted-foreground">{SPONSORED_NOTE}</span>
+                </p>
+                <p className="mt-3 text-sm font-semibold leading-snug">{event.title}</p>
+                <p className="text-xs text-muted-foreground">{fmt(event.date)} · {event.venueName}{event.city ? `, ${event.city}` : ''}</p>
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">Sample — a simplified preview of your event in the digest&apos;s paid section, using the same heading and Sponsored labelling as the digest&apos;s paid section; the email itself renders the event as a full card. The section runs in the middle or at the end of the email (it varies by issue), with up to {SPONSORED_SLOT_LIMIT} paid slots in each subscriber&apos;s digest: Newsletter boosts are placed before Headliner events. If your boost isn&apos;t shown in one issue, it ranks ahead of boosts that were shown last time in the next one — soonest event first — but no slot is guaranteed. Each subscriber&apos;s digest is built for them individually: your event can appear only for a subscriber in your event&apos;s city who saved your event, follows its venue or promoter, or chose its category.{tier === 'GOLD' && <> Headliner events are eligible only when the event date falls inside the issue&apos;s window.</>}</p>
+            </div>
+          )}
           <p className="mt-3 text-xs text-muted-foreground">Illustrative preview. Placements are labelled sponsored, and their position depends on available inventory. We don&apos;t guarantee a number of impressions or clicks.</p>
         </div>
       </div>
