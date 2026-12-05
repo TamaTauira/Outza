@@ -21,7 +21,7 @@ import { holdScrollRestore } from '@/lib/scroll-memory'
 
 type Item = LocalItem
 type Mine = { id: string; title: string; suburb: string; status: string; expiresAt: string; reviewNote: string | null; startDate: string; startTime: string; endTime: string; schedule: string }
-type MineCommunity = { id: string; title: string; suburb: string | null; city: string; communityKey: string | null; approvalState: string | null; status: string; href: string; manageable: boolean }
+type MineCommunity = { id: string; title: string; suburb: string | null; city: string; communityKey: string | null; approvalState: string | null; status: string; href: string; manageable: boolean; verified: boolean }
 
 const TAB_KEYS = ['browse', 'submit', 'mine', 'how'] as const
 
@@ -514,7 +514,7 @@ export function LocalClient() {
                           <Link href={`/local/manage/session/${l.id}`} className="inline-flex h-11 items-center rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground">Edit listing</Link>
                           <button type="button" onClick={() => removeCommunity(l.id)} className="inline-flex h-11 items-center rounded-full border border-border px-4 text-sm font-semibold">Remove</button>
                         </div>
-                        <p className="mt-2 text-xs text-muted-foreground">The manage link we emailed you works too.</p>
+                        <p className="mt-2 text-xs text-muted-foreground">{l.verified ? 'The manage link we emailed you works too.' : 'Confirm it from the email we sent you — you’ll get a manage link too.'}</p>
                       </>
                     ) : (
                       <p className="mt-2 text-xs text-muted-foreground">Confirm it from the email we sent you first — then you can edit or remove it here.</p>
