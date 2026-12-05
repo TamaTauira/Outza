@@ -133,8 +133,8 @@ export async function submitCommunity(body: Record<string, unknown>, req: Reques
 }
 
 export async function resendCommunityCode(eventId: string) {
-  const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, contactEmail: true, communityKey: true, submissionState: true } })
-  if (!ev?.communityKey || !ev.contactEmail) return { ok: false as const, status: 404, error: 'Listing not found.' }
+  const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, contactEmail: true, communityKey: true, submissionState: true, deletedAt: true } })
+  if (!ev?.communityKey || !ev.contactEmail || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
   if (ev.submissionState !== 'PENDING_EMAIL') return { ok: false as const, status: 400, error: 'This listing is already confirmed.' }
   const recent = await prisma.communityCode.count({ where: { eventId: ev.id, createdAt: { gte: new Date(Date.now() - 86_400_000) } } })
   if (recent >= 3) return { ok: false as const, status: 429, error: 'That’s enough codes for today. Check your inbox for the latest one.' }
@@ -144,7 +144,7 @@ export async function resendCommunityCode(eventId: string) {
 
 async function acceptVerification(eventId: string) {
   const ev = await prisma.event.findUnique({ where: { id: eventId } })
-  if (!ev?.communityKey || !ev.contactEmail) return { ok: false as const, status: 404, error: 'Listing not found.' }
+  if (!ev?.communityKey || !ev.contactEmail || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
   if (ev.submissionState === 'SUBMITTED') {
     return { ok: true as const, status: 200, already: true, approvalState: ev.approvalState, path: eventPath(ev), posterPath: `/local/poster/${ev.id}` }
   }
@@ -350,11 +350,15 @@ async function applyManageAction(current: ManageableListing, body: Record<string
  * counterpart to the emailed manage link. Ownership is recognised exactly the
  * way the rest of the product recognises it: the listing is attached to the
  * account (promoterId), or the account email matches the listing's contact
- * email AND that email was confirmed for the listing — the same bar claim
- * sets. Anything else (another person's listing, an unconfirmed email-only
- * listing, a removed one) reads as not found, so existence is never leaked.
+ * email AND both emails are proven — the listing's was confirmed for the
+ * listing, and the account's own email is verified (auth.ts puts that on the
+ * session). The account half matters: a credentials sign-in alone does not
+ * prove the mailbox, so without it anyone could register an account under a
+ * poster’s email and take over — or remove — an email-only poster’s listing.
+ * Anything else (another person's listing, an unconfirmed listing, a removed
+ * one) reads as not found, so existence is never leaked.
  */
-export async function loadOwnedListing(user: { id: string; email: string }, eventId: string) {
+export async function loadOwnedListing(user: { id: string; email: string; verified?: boolean }, eventId: string) {
   const ev = await prisma.event.findUnique({
     where: { id: eventId },
     select: { ...MANAGE_SELECT, promoterId: true, emailVerifiedAt: true },
@@ -362,22 +366,27 @@ export async function loadOwnedListing(user: { id: string; email: string }, even
   if (!ev?.communityKey || ev.deletedAt) return null
   const email = (user.email ?? '').trim().toLowerCase()
   const attached = ev.promoterId === user.id
-  const confirmedEmail = !!email && !!ev.emailVerifiedAt && (ev.contactEmail ?? '').toLowerCase() === email
+  const confirmedEmail = !!user.verified && !!email && !!ev.emailVerifiedAt && (ev.contactEmail ?? '').toLowerCase() === email
   if (!attached && !confirmedEmail) return null
   return ev
 }
 
-export async function updateOwnedListing(user: { id: string; email: string }, eventId: string, body: Record<string, unknown>) {
+export async function updateOwnedListing(user: { id: string; email: string; verified?: boolean }, eventId: string, body: Record<string, unknown>) {
   const current = await loadOwnedListing(user, eventId)
   if (!current) return { ok: false as const, status: 404, error: 'Listing not found.' }
   return applyManageAction(current, body, user.id)
 }
 
-export async function claimCommunityEvent(eventId: string, user: { id: string; email: string }) {
+export async function claimCommunityEvent(eventId: string, user: { id: string; email: string; verified?: boolean }) {
   const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, communityKey: true, contactEmail: true, emailVerifiedAt: true, promoterId: true, deletedAt: true } })
   if (!ev?.communityKey || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
   if (!ev.emailVerifiedAt) return { ok: false as const, status: 403, error: 'Verify the listing email before claiming it.' }
   if ((ev.contactEmail ?? '').toLowerCase() !== user.email.toLowerCase()) return { ok: false as const, status: 403, error: 'Sign in with the email that confirmed this listing.' }
+  // The email match alone is not proof: a credentials sign-in does not prove
+  // the mailbox is the account holder's, so the account email must itself be
+  // verified before the listing attaches (same bar as loadOwnedListing —
+  // attaching here would otherwise hand over the promoterId manage arm).
+  if (!user.verified) return { ok: false as const, status: 403, error: 'Verify your account email before claiming this listing.' }
   await prisma.event.update({ where: { id: ev.id }, data: { promoterId: user.id, organiserEditedAt: new Date() } })
   await audit(ev.id, 'CLAIM', null, user.id)
   return { ok: true as const, status: 200 }

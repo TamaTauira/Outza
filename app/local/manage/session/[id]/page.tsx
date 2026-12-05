@@ -18,8 +18,8 @@ export const metadata: Metadata = { title: 'Manage your listing', robots: { inde
 export default async function ManageOwnListingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const me = await getSessionUser().catch(() => null)
-  if (!me) redirect(`/login?next=${encodeURIComponent(`/local/manage/session/${id}`)}`)
-  const listing = await loadOwnedListing({ id: me.id, email: me.email }, id).catch(() => null)
+  if (!me?.email) redirect(`/login?next=${encodeURIComponent(`/local/manage/session/${id}`)}`)
+  const listing = await loadOwnedListing({ id: me.id, email: me.email, verified: me.verified }, id).catch(() => null)
   if (!listing) notFound()
   const plain = JSON.parse(JSON.stringify(listing))
   return (

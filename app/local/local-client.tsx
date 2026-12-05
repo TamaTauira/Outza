@@ -517,7 +517,7 @@ export function LocalClient() {
                         <p className="mt-2 text-xs text-muted-foreground">{l.verified ? 'The manage link we emailed you works too.' : 'Confirm it from the email we sent you — you’ll get a manage link too.'}</p>
                       </>
                     ) : (
-                      <p className="mt-2 text-xs text-muted-foreground">Confirm it from the email we sent you first — then you can edit or remove it here.</p>
+                      <p className="mt-2 text-xs text-muted-foreground">{l.verified ? 'Verify your account email — then you can edit or remove it here.' : 'Confirm it from the email we sent you first — then you can edit or remove it here.'}</p>
                     )}
                   </div>
                 ))}

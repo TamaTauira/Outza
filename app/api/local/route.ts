@@ -132,10 +132,11 @@ export async function GET(req: Request) {
         approvalState: ev.approvalState, status: ev.status, date: ev.date.toISOString(), href: eventPath(ev),
         // Whether Your listings may offer the in-product manage controls —
         // the same bar the session manage page enforces: the listing is
-        // attached to this account, or its contact email was confirmed.
-        // `verified` separately drives the row's manage-link line: the link
-        // is only minted (and emailed) once the email is confirmed.
-        manageable: ev.promoterId === me.id || !!ev.emailVerifiedAt,
+        // attached to this account, or its contact email was confirmed and
+        // this account's own email is verified. `verified` separately
+        // drives the row's manage-link line: the link is only minted (and
+        // emailed) once the listing's email is confirmed.
+        manageable: ev.promoterId === me.id || (!!ev.emailVerifiedAt && !!me.verified),
         verified: !!ev.emailVerifiedAt,
       })),
     })

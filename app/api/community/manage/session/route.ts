@@ -17,7 +17,7 @@ export async function PATCH(req: Request) {
     const body = await req.json().catch(() => ({}))
     const eventId = String(body?.eventId ?? '')
     if (!eventId) return NextResponse.json({ error: 'Missing listing.' }, { status: 400 })
-    const result = await updateOwnedListing({ id: me.id, email: me.email }, eventId, body)
+    const result = await updateOwnedListing({ id: me.id, email: me.email, verified: me.verified }, eventId, body)
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
     return NextResponse.json(result)
   } catch (err: unknown) {
