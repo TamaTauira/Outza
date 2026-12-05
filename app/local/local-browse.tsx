@@ -194,7 +194,35 @@ export function LocalBrowse({
     setModeState(next)
   }
   const [calOpen, setCalOpen] = useState(false)
+  // The panel below is mounted twice — a desktop mount and a phone
+  // mount, one of them CSS-hidden at any width — and Radix renders
+  // popover content through a portal, outside the hidden wrapper.
+  // The two mounts must therefore never share one open state: with a
+  // shared state both calendars open at once, the hidden mount's
+  // anchored to a display:none trigger. One open state per mount.
+  const [calOpenMobile, setCalOpenMobile] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
+  // Closing the panel dismisses any open calendar, so a stale open
+  // can never greet the next panel open.
+  useEffect(() => {
+    if (!panelOpen) {
+      setCalOpen(false)
+      setCalOpenMobile(false)
+    }
+  }, [panelOpen])
+  // If the viewport crosses the md breakpoint while a calendar is
+  // open, close both: the open calendar's mount is now CSS-hidden
+  // and its portal content would stay up, anchored to a
+  // display:none trigger.
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)')
+    const onCross = () => {
+      setCalOpen(false)
+      setCalOpenMobile(false)
+    }
+    mq.addEventListener('change', onCross)
+    return () => mq.removeEventListener('change', onCross)
+  }, [])
   const pickedDate = /^\d{4}-\d{2}-\d{2}$/.test(when)
   const rangeActive = !!(dateFrom && dateTo)
   const shortDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
@@ -557,7 +585,7 @@ export function LocalBrowse({
                   { key: 'weekend', label: 'Weekend', active: !rangeActive && when === 'weekend', onClick: () => { onRange('', ''); setWhen('weekend') } },
                 ]}
                 leadExtra={(
-              <Popover modal open={calOpen} onOpenChange={setCalOpen}>
+              <Popover modal open={calOpenMobile} onOpenChange={setCalOpenMobile}>
                 <PopoverTrigger asChild>
                   <button type="button" aria-pressed={pickedDate} className={panelChipClass(pickedDate)}>
                     <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
@@ -573,7 +601,7 @@ export function LocalBrowse({
                       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
                       onRange('', '')
                       setWhen(iso)
-                      setCalOpen(false)
+                      setCalOpenMobile(false)
                     }}
                     initialFocus
                   />

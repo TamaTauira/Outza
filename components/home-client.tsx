@@ -117,10 +117,32 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const [browseCount, setBrowseCount] = useState(0);
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
+  // The panel below is mounted twice — a desktop mount and a phone
+  // mount, one of them CSS-hidden at any width — and Radix renders
+  // popover content through a portal, outside the hidden wrapper.
+  // The two mounts must therefore never share one open state: with a
+  // shared state both calendars open at once, the hidden mount's
+  // anchored to a display:none trigger. One open state per mount.
+  const [calOpenMobile, setCalOpenMobile] = useState(false);
   const [calMonth, setCalMonth] = useState<Date | undefined>(undefined);
   // The embedded filter menu: one panel for desktop and phone alike,
   // opened from the rail's Filters segment.
   const [panelOpen, setPanelOpen] = useState(false);
+  // Closing the panel dismisses any open calendar, so a stale open
+  // can never greet the next panel open.
+  useEffect(() => {
+    if (!panelOpen) { setCalOpen(false); setCalOpenMobile(false); }
+  }, [panelOpen]);
+  // If the viewport crosses the md breakpoint while a calendar is
+  // open, close both: the open calendar's mount is now CSS-hidden
+  // and its portal content would stay up, anchored to a
+  // display:none trigger.
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onCross = () => { setCalOpen(false); setCalOpenMobile(false); };
+    mq.addEventListener('change', onCross);
+    return () => mq.removeEventListener('change', onCross);
+  }, []);
   const { saved } = useSaved();
   const { data: session, status: authStatus } = useSession();
   const userId = authStatus === 'authenticated' ? session?.user?.id ?? null : null;
@@ -966,8 +988,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                       { key: 'weekend', label: 'Weekend', active: planKey === 'weekend', onClick: () => applyPlan('weekend') },
                     ]}
                     leadExtra={(
-                  <Popover modal open={calOpen} onOpenChange={(open) => {
-                    setCalOpen(open);
+                  <Popover modal open={calOpenMobile} onOpenChange={(open) => {
+                    setCalOpenMobile(open);
                     if (open) {
                       const iso = filters.dateFrom || day;
                       if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
@@ -991,7 +1013,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                           setDay(iso);
                           pinWindow('all');
                           setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
-                          setCalOpen(false);
+                          setCalOpenMobile(false);
                         }}
                         initialFocus />
                     </PopoverContent>
