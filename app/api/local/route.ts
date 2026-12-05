@@ -117,7 +117,7 @@ export async function GET(req: Request) {
       where: { communityKey: { not: null }, deletedAt: null, OR: [{ promoterId: me.id }, { contactEmail: email }] },
       orderBy: { createdAt: 'desc' },
       take: 50,
-      select: { id: true, title: true, suburb: true, city: true, communityKey: true, approvalState: true, status: true, date: true, promoterId: true, emailVerifiedAt: true },
+      select: { id: true, title: true, suburb: true, city: true, communityKey: true, approvalState: true, status: true, date: true },
     }).catch(() => []) : []
     return NextResponse.json({
       listings: mine.map((l) => {
@@ -127,18 +127,7 @@ export async function GET(req: Request) {
         const dates = mine.filter((m) => localDupKey(m) === key).map((m) => m.startDate)
         return { ...l, schedule: seriesSchedule(l, dates).schedule }
       }),
-      community: community.map((ev) => ({
-        id: ev.id, title: ev.title, suburb: ev.suburb, city: ev.city, communityKey: ev.communityKey,
-        approvalState: ev.approvalState, status: ev.status, date: ev.date.toISOString(), href: eventPath(ev),
-        // Whether Your listings may offer the in-product manage controls —
-        // the same bar the session manage page enforces: the listing is
-        // attached to this account, or its contact email was confirmed and
-        // this account's own email is verified. `verified` separately
-        // drives the row's manage-link line: the link is only minted (and
-        // emailed) once the listing's email is confirmed.
-        manageable: ev.promoterId === me.id || (!!ev.emailVerifiedAt && !!me.verified),
-        verified: !!ev.emailVerifiedAt,
-      })),
+      community: community.map((ev) => ({ ...ev, date: ev.date.toISOString(), href: eventPath(ev) })),
     })
   }
   const city = u.searchParams.get('city') ?? ''

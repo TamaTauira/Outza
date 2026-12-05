@@ -133,8 +133,8 @@ export async function submitCommunity(body: Record<string, unknown>, req: Reques
 }
 
 export async function resendCommunityCode(eventId: string) {
-  const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, contactEmail: true, communityKey: true, submissionState: true, deletedAt: true } })
-  if (!ev?.communityKey || !ev.contactEmail || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
+  const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, contactEmail: true, communityKey: true, submissionState: true } })
+  if (!ev?.communityKey || !ev.contactEmail) return { ok: false as const, status: 404, error: 'Listing not found.' }
   if (ev.submissionState !== 'PENDING_EMAIL') return { ok: false as const, status: 400, error: 'This listing is already confirmed.' }
   const recent = await prisma.communityCode.count({ where: { eventId: ev.id, createdAt: { gte: new Date(Date.now() - 86_400_000) } } })
   if (recent >= 3) return { ok: false as const, status: 429, error: 'That’s enough codes for today. Check your inbox for the latest one.' }
@@ -144,7 +144,7 @@ export async function resendCommunityCode(eventId: string) {
 
 async function acceptVerification(eventId: string) {
   const ev = await prisma.event.findUnique({ where: { id: eventId } })
-  if (!ev?.communityKey || !ev.contactEmail || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
+  if (!ev?.communityKey || !ev.contactEmail) return { ok: false as const, status: 404, error: 'Listing not found.' }
   if (ev.submissionState === 'SUBMITTED') {
     return { ok: true as const, status: 200, already: true, approvalState: ev.approvalState, path: eventPath(ev), posterPath: `/local/poster/${ev.id}` }
   }
@@ -231,20 +231,14 @@ export async function loadManagedListing(token: string) {
   return ev
 }
 
-type ManageableListing = NonNullable<Awaited<ReturnType<typeof loadManagedListing>>>
-
 export async function updateManagedListing(token: string, body: Record<string, unknown>) {
   const current = await loadManagedListing(token)
   if (!current) return { ok: false as const, status: 404, error: 'That manage link doesn’t match a listing.' }
-  return applyManageAction(current, body)
-}
-
-async function applyManageAction(current: ManageableListing, body: Record<string, unknown>, actorId?: string | null) {
   const action = typeof body.action === 'string' ? body.action : ''
   if (action === 'postpone' || action === 'cancel' || action === 'schedule') {
     const status = action === 'postpone' ? 'POSTPONED' : action === 'cancel' ? 'CANCELLED' : 'SCHEDULED'
     await prisma.event.update({ where: { id: current.id }, data: { status, statusSource: 'community', organiserEditedAt: new Date() } })
-    await audit(current.id, action.toUpperCase(), status, actorId)
+    await audit(current.id, action.toUpperCase(), status)
     const { notifyEventStatusChange } = await import('@/lib/listing-change-mail')
     await notifyEventStatusChange(current.id, current.status, status, { date: current.date, time: current.time }).catch((err) => console.error('[email] listing change', err instanceof Error ? err.message : err))
     return { ok: true as const, status: 200 }
@@ -256,7 +250,7 @@ async function applyManageAction(current: ManageableListing, body: Record<string
       where: { id: current.id },
       data: { date: new Date(`${date}T00:00:00.000Z`), status: 'RESCHEDULED', statusSource: 'community', organiserEditedAt: new Date() },
     })
-    await audit(current.id, 'RESCHEDULE', date, actorId)
+    await audit(current.id, 'RESCHEDULE', date)
     const { notifyEventStatusChange } = await import('@/lib/listing-change-mail')
     await notifyEventStatusChange(current.id, current.status, 'RESCHEDULED', { date: current.date, time: current.time }).catch((err) => console.error('[email] listing change', err instanceof Error ? err.message : err))
     return { ok: true as const, status: 200 }
@@ -279,24 +273,8 @@ async function applyManageAction(current: ManageableListing, body: Record<string
         isFree: current.isFree,
       },
     })
-    await audit(current.id, 'TEMPLATE', current.communityKey, actorId)
+    await audit(current.id, 'TEMPLATE', current.communityKey)
     return { ok: true as const, status: 200 }
-  }
-  if (action === 'remove') {
-    // The poster's own removal, on the admin convention (moderationResult
-    // 'remove'): approvalState REMOVED plus the deletedAt soft-delete every
-    // public query filters on. The row and its audit trail stay; the listing
-    // leaves the board, the section pages and its public page at once, and
-    // the manage link stops working because loadManagedListing rejects
-    // deleted rows. Cancel is the reversible-looking alternative and stays
-    // a status change only — removal is the one that takes it off the board.
-    const next = moderationResult('remove')
-    await prisma.event.update({
-      where: { id: current.id },
-      data: { approvalState: next.approvalState, deletedAt: new Date(), organiserEditedAt: new Date() },
-    })
-    await audit(current.id, next.audit, 'removed by the poster', actorId)
-    return { ok: true as const, status: 200, removed: true }
   }
   const parsed = parseCommunity({
     ...body,
@@ -340,53 +318,16 @@ async function applyManageAction(current: ManageableListing, body: Record<string
       ...(higher && current.approvalState === 'APPROVED' ? { approvalState: 'PENDING' } : {}),
     },
   })
-  await audit(current.id, 'EDIT', parsed.flags.join(',') || null, actorId)
-  if (higher && current.approvalState === 'APPROVED') await audit(current.id, 'HOLD', 'edit raised a review flag', actorId)
+  await audit(current.id, 'EDIT', parsed.flags.join(',') || null)
+  if (higher && current.approvalState === 'APPROVED') await audit(current.id, 'HOLD', 'edit raised a review flag')
   return { ok: true as const, status: 200, review: higher }
 }
 
-/**
- * The signed-in owner's route into the same manage machinery — the in-product
- * counterpart to the emailed manage link. Ownership is recognised exactly the
- * way the rest of the product recognises it: the listing is attached to the
- * account (promoterId), or the account email matches the listing's contact
- * email AND both emails are proven — the listing's was confirmed for the
- * listing, and the account's own email is verified (auth.ts puts that on the
- * session). The account half matters: a credentials sign-in alone does not
- * prove the mailbox, so without it anyone could register an account under a
- * poster’s email and take over — or remove — an email-only poster’s listing.
- * Anything else (another person's listing, an unconfirmed listing, a removed
- * one) reads as not found, so existence is never leaked.
- */
-export async function loadOwnedListing(user: { id: string; email: string; verified?: boolean }, eventId: string) {
-  const ev = await prisma.event.findUnique({
-    where: { id: eventId },
-    select: { ...MANAGE_SELECT, promoterId: true, emailVerifiedAt: true },
-  })
-  if (!ev?.communityKey || ev.deletedAt) return null
-  const email = (user.email ?? '').trim().toLowerCase()
-  const attached = ev.promoterId === user.id
-  const confirmedEmail = !!user.verified && !!email && !!ev.emailVerifiedAt && (ev.contactEmail ?? '').toLowerCase() === email
-  if (!attached && !confirmedEmail) return null
-  return ev
-}
-
-export async function updateOwnedListing(user: { id: string; email: string; verified?: boolean }, eventId: string, body: Record<string, unknown>) {
-  const current = await loadOwnedListing(user, eventId)
-  if (!current) return { ok: false as const, status: 404, error: 'Listing not found.' }
-  return applyManageAction(current, body, user.id)
-}
-
-export async function claimCommunityEvent(eventId: string, user: { id: string; email: string; verified?: boolean }) {
+export async function claimCommunityEvent(eventId: string, user: { id: string; email: string }) {
   const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, communityKey: true, contactEmail: true, emailVerifiedAt: true, promoterId: true, deletedAt: true } })
   if (!ev?.communityKey || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
   if (!ev.emailVerifiedAt) return { ok: false as const, status: 403, error: 'Verify the listing email before claiming it.' }
   if ((ev.contactEmail ?? '').toLowerCase() !== user.email.toLowerCase()) return { ok: false as const, status: 403, error: 'Sign in with the email that confirmed this listing.' }
-  // The email match alone is not proof: a credentials sign-in does not prove
-  // the mailbox is the account holder's, so the account email must itself be
-  // verified before the listing attaches (same bar as loadOwnedListing —
-  // attaching here would otherwise hand over the promoterId manage arm).
-  if (!user.verified) return { ok: false as const, status: 403, error: 'Verify your account email before claiming this listing.' }
   await prisma.event.update({ where: { id: ev.id }, data: { promoterId: user.id, organiserEditedAt: new Date() } })
   await audit(ev.id, 'CLAIM', null, user.id)
   return { ok: true as const, status: 200 }

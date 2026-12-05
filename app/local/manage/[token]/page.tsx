@@ -19,7 +19,7 @@ export default async function ManageListingPage({ params }: { params: Promise<{ 
       <main className="vp-page-top mx-auto max-w-xl px-4 pb-6 sm:px-6">
         <p className="text-sm"><Link href="/local" className="vp-hit-link text-muted-foreground">Local</Link></p>
         <h1 className="mt-2 font-display text-3xl font-bold">Your listing, your call</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Postpone it, cancel it, fix the details — or remove it from VibePeep altogether. Removal keeps an audit trail, just like an admin removal.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Postpone it, cancel it, or fix the details. Taking it off the public page from here marks it cancelled. An admin removal keeps the audit trail.</p>
         <div className="mt-6">
           <CommunityManageForm token={token} listing={plain} />
         </div>
