@@ -9,9 +9,10 @@ import { eventPath } from '@/lib/seo'
 
 const field = 'mt-1 h-12 w-full rounded-lg border border-border bg-background px-3 text-base'
 
-export function CommunityManageForm({ token, listing }: { token: string; listing: Record<string, unknown> }) {
+export function CommunityManageForm({ token, sessionEventId, listing }: { token?: string; sessionEventId?: string; listing: Record<string, unknown> }) {
   const date = typeof listing.date === 'string' ? listing.date.slice(0, 10) : ''
   const [busy, setBusy] = useState(false)
+  const [confirmingRemove, setConfirmingRemove] = useState(false)
   const [f, setF] = useState({
     communityKey: String(listing.communityKey || 'garage-sales'),
     title: String(listing.title || ''),
@@ -40,13 +41,30 @@ export function CommunityManageForm({ token, listing }: { token: string; listing
     const value = e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value
     setF({ ...f, [key]: value })
   }
+  // One form, two doors in: the emailed manage link (token) or the signed-in
+  // owner's page (session). Both land on the same server actions.
+  const call = async (body: Record<string, unknown>) => {
+    const res = sessionEventId
+      ? await fetch('/api/community/manage/session', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: sessionEventId, ...body }) })
+      : await fetch('/api/community/manage', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, ...body }) })
+    const json = await res.json().catch(() => ({}))
+    return { res, json }
+  }
   const send = async (body: Record<string, unknown>) => {
     setBusy(true)
     try {
-      const res = await fetch('/api/community/manage', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, ...body }) })
-      const json = await res.json().catch(() => ({}))
+      const { res, json } = await call(body)
       if (!res.ok) { toast.error(json.error ?? 'Could not update the listing'); return }
       toast.success(json.review ? 'Saved. A person will check the change before it stays public.' : 'Saved')
+    } finally { setBusy(false) }
+  }
+  const remove = async () => {
+    setBusy(true)
+    try {
+      const { res, json } = await call({ action: 'remove' })
+      if (!res.ok) { toast.error(json.error ?? 'Could not remove the listing'); return }
+      toast.success('Listing removed')
+      window.location.href = sessionEventId ? '/local?tab=mine' : '/local'
     } finally { setBusy(false) }
   }
   const path = eventPath({ id: String(listing.id), title: String(listing.title || '') })
@@ -97,6 +115,18 @@ export function CommunityManageForm({ token, listing }: { token: string; listing
         <label className="block text-sm font-semibold">Website<input value={f.websiteUrl} onChange={set('websiteUrl')} className={field} /></label>
         <button type="submit" disabled={busy} className="h-12 rounded-full bg-primary px-6 font-semibold text-primary-foreground">Save changes</button>
       </form>
+      <div className="border-t border-border pt-5">
+        <h2 className="font-display text-lg font-bold">Take it down</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Remove this listing from VibePeep altogether. It comes off the board and the public page straight away, and you can’t undo it from here — post a fresh listing if you need it back.</p>
+        {confirmingRemove ? (
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <button type="button" disabled={busy} onClick={remove} className="h-12 rounded-full bg-destructive px-5 text-sm font-semibold text-destructive-foreground">Yes, remove it</button>
+            <button type="button" disabled={busy} onClick={() => setConfirmingRemove(false)} className="h-12 rounded-full border border-border px-5 text-sm font-semibold">Keep it</button>
+          </div>
+        ) : (
+          <button type="button" disabled={busy} onClick={() => setConfirmingRemove(true)} className="mt-3 h-12 rounded-full border border-border px-5 text-sm font-semibold">Remove listing</button>
+        )}
+      </div>
       <p className="text-sm text-muted-foreground">Signed in with the same email? You can also <button type="button" className="font-semibold text-primary underline" onClick={async () => {
         const res = await fetch('/api/community/claim', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: listing.id }) })
         const json = await res.json().catch(() => ({}))
