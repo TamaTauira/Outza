@@ -9,7 +9,8 @@ import { friendsGoing } from '@/lib/social'
 import { getSessionUser } from '@/lib/session'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
-import { idFromEventParam, isPastEvent } from '@/lib/seo'
+import { idFromEventParam } from '@/lib/seo'
+import { resolveEventEnded } from '@/lib/event-ended'
 import { priceSummary, scheduleCue, statusInfo, sourceLabel, publicRecurrenceLabel } from '@/lib/quality'
 import { relatedWindow, selectRelated, subTagVariants } from '@/lib/related-events'
 import { queueNearStartRecheck } from '@/lib/verification-pass'
@@ -29,6 +30,7 @@ import { resolveShowingPriceFields } from '@/lib/price'
 
 const RELATED_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
+  occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
   venueName: true, venueAddress: true, suburb: true, city: true, isOnline: true,
   category: true, subTags: true, isLGBTI: true, isFree: true,
   price: true, priceMin: true, priceMax: true, imageUrl: true, ...eventPictureSelect, ticketUrl: true, sourceUrl: true, organiserUrl: true, source: true,
@@ -70,7 +72,7 @@ const cachedResolve = unstable_cache(resolveEventId, ['event-resolve-v1'], { rev
 async function queryEventCore(id: string) {
   const event = await prisma.event.findUnique({
     where: { id },
-    include: { promoter: { select: { id: true, name: true, orgName: true, proUntil: true } }, _count: { select: { attendees: true } }, imageAsset: { select: imageAssetSelect }, venue: { select: { address: true } } },
+    include: { promoter: { select: { id: true, name: true, orgName: true, proUntil: true } }, _count: { select: { attendees: true } }, imageAsset: { select: imageAssetSelect }, venue: { select: { address: true } }, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
   })
   if (!event || event.deletedAt) return null
   const sessionKey = sessionDateKey(event.date)
@@ -154,7 +156,7 @@ async function queryEventCore(id: string) {
 
   const related = selectRelated(
     event,
-    relatedRows.filter((r) => !hiddenFromPublic(r) && !isPastEvent(r)),
+    relatedRows.filter((r) => !hiddenFromPublic(r) && !resolveEventEnded(r, r.occurrences)),
     6,
   ).map((row) => presentListing(redactCommunityPublic(row)))
 
@@ -207,7 +209,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v15'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v16'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 
