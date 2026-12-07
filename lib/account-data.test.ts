@@ -103,3 +103,17 @@ test('local listing scrub overwrites the required submitter columns', () => {
   assert.ok(LOCAL_LISTING_SCRUB.organiserName.length > 0)
   assert.ok(!LOCAL_LISTING_SCRUB.organiserName.includes('@'))
 })
+
+test('a listing contact email that differs from the account email still triggers take-down when embedded', () => {
+  // Needle set as built by the close route: account email, organiser name,
+  // and the listing's own contact email.
+  const needles = ['account@example.com', 'Test Person', 'stallholder@other.example']
+  assert.equal(
+    textEmbedsContact(['Garage sale', 'Questions? Email stallholder@other.example any time'], needles),
+    true,
+  )
+  assert.equal(
+    textEmbedsContact(['Garage sale', 'Lots of pre-loved gear, cash only on the day'], needles),
+    false,
+  )
+})

@@ -37,7 +37,7 @@ export async function POST(req: Request) {
         select: { id: true, title: true, description: true, contactEmail: true, organiserName: true },
       })
       for (const l of locals) {
-        const embeds = textEmbedsContact([l.title, l.description], [email, l.organiserName])
+        const embeds = textEmbedsContact([l.title, l.description], [email, l.organiserName, l.contactEmail])
         await tx.localListing.update({
           where: { id: l.id },
           data: {
@@ -57,7 +57,7 @@ export async function POST(req: Request) {
         select: { id: true, title: true, description: true, contactEmail: true, organiserName: true, communityKey: true, deletedAt: true },
       })
       for (const e of community) {
-        const embeds = textEmbedsContact([e.title, e.description], [email, e.organiserName])
+        const embeds = textEmbedsContact([e.title, e.description], [email, e.organiserName, e.contactEmail])
         const takeDown = embeds && e.communityKey != null && e.deletedAt == null
         await tx.event.update({
           where: { id: e.id },

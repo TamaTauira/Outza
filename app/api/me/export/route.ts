@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { buildConsumerExport } from '@/lib/account-data'
+import { buildConsumerExport, secretKeyPaths } from '@/lib/account-data'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,6 +58,13 @@ export async function GET() {
     venueFollows,
     promoterFollows,
   })
+
+  // Belt and braces: the builder picks fields explicitly, but if a secret
+  // field ever slips into the payload the export fails closed with no data.
+  if (secretKeyPaths(body).length > 0) {
+    console.error('[export] secret field guard tripped; export withheld')
+    return NextResponse.json({ error: 'Could not build your export' }, { status: 500 })
+  }
 
   return new NextResponse(JSON.stringify(body, null, 2), {
     headers: {
