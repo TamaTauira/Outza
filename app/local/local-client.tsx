@@ -170,13 +170,18 @@ export function LocalClient() {
   const [query, setQuery] = useState(params.get('q') ?? '')
   const [queryText, setQueryText] = useState(params.get('q') ?? '')
   // Whether the field's current text came from the person's own
-  // hands (typing, or an explicit submit) rather than from the URL.
-  // Adoption (below) keys on this: state initialised from the URL —
-  // the mount-time echo of a previous owner's ?q= — is never an
-  // adoption, however long it sits in the field.
+  // hands (typing, or an explicit submit) rather than from the URL —
+  // and under which owner those hands acted. Adoption (below) keys
+  // on both: state initialised from the URL — the mount-time echo of
+  // a previous owner's ?q= — is never an adoption, however long it
+  // sits in the field; and an edit made under one owner is never
+  // adopted under another, so an account change re-evaluating this
+  // page's own effects cannot re-tag the outgoing owner's search to
+  // the incoming one ahead of the guard.
   const searchEdited = useRef(false)
+  const searchEditedBy = useRef<string | null>(null)
   const guardMountPass = useRef(true)
-  const setQueryFromField = (value: string) => { searchEdited.current = true; setQuery(value) }
+  const setQueryFromField = (value: string) => { searchEdited.current = true; searchEditedBy.current = userId ?? ''; setQuery(value) }
   // Applying a text as the current search adopts it: if the
   // owner-change guard tombstoned that exact text earlier in this
   // tab, the person has now claimed it as their own, so the URL may
@@ -190,7 +195,7 @@ export function LocalClient() {
       if (seen[value] !== (userId ?? '')) { seen[value] = userId ?? ''; writeSeenSearch(seen) }
     }
   }
-  useEffect(() => { if (searchEdited.current) adoptSearchText(queryText) }, [queryText])
+  useEffect(() => { if (searchEdited.current && searchEditedBy.current === (userId ?? '')) adoptSearchText(queryText) }, [queryText, authStatus, userId])
   const [when, setWhenState] = useState(params.get('when') ?? 'weekend')
   const [data, setData] = useState<{ key: string; items: Item[]; counts: Record<string, number>; suburbs: string[] } | null>(null)
   // The Area facet's choices live outside the per-request view state:
@@ -232,7 +237,7 @@ export function LocalClient() {
     // The one exception: a text the current person has themselves
     // typed and let apply in this mount is theirs, however it was
     // recorded before — adopt it instead of refusing it.
-    const ownApplied = searchEdited.current && !!paramQ && queryText === paramQ
+    const ownApplied = searchEdited.current && searchEditedBy.current === currentOwner && !!paramQ && queryText === paramQ
     if (ownApplied) adoptSearchText(paramQ)
     const refused = !!paramQ && !ownApplied && (tagMismatch || readClearedSearch().includes(paramQ))
     // Record a text the first time this tab's Local URLs carry it,
@@ -349,6 +354,7 @@ export function LocalClient() {
     for (const text of [query, queryText, paramQ, readSharedSearch()]) if (!(isMountPass && text === paramQ) && disowned(text)) cleared.add(text)
     writeSearchSet(CLEARED_SEARCH_KEY, [...cleared])
     searchEdited.current = false
+    searchEditedBy.current = null
     if (!isMountPass) {
       setQuery('')
       setQueryText('')
@@ -561,6 +567,7 @@ export function LocalClient() {
             applyQuery={(value) => {
               const next = value.replace(/\s+/g, ' ').trim().slice(0, 200)
               searchEdited.current = true
+              searchEditedBy.current = userId ?? ''
               adoptSearchText(next)
               setQuery(next)
               setQueryText(next)
