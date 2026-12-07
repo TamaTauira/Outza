@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import {
   ANON_PARTITION,
   CACHEABLE_API_PATHS,
+  canCacheApiDataForPartition,
   EXCLUDED_NAVIGATION_PREFIXES,
   classifyPwaRequest,
   dataCacheName,
@@ -17,6 +18,8 @@ import {
   pagesCacheName,
   partitionForUserId,
   PWA_CACHE_VERSION,
+  SESSION_API_PATH,
+  sessionUserIdFromBody,
   STATIC_PATHS,
   staticCacheName,
 } from './pwa'
@@ -24,7 +27,7 @@ import {
 const ORIGIN = 'https://outza-outza.vercel.app'
 const at = (path: string) => `${ORIGIN}${path}`
 
-test('only the two allowlisted API GETs are classified as cacheable data', () => {
+test('only the three allowlisted API GETs are classified as cacheable data', () => {
   for (const path of CACHEABLE_API_PATHS) {
     assert.equal(
       classifyPwaRequest({ url: at(path), method: 'GET', origin: ORIGIN }),
@@ -141,10 +144,10 @@ test('partitions are deterministic per account and distinct between accounts', a
 
 test('cache names carry the version and the partition, and only pages/data are partitioned', () => {
   const partition = 'fcdec6df4d44dbc637c7c5b58efface52a7f8a88535423430255be0bb89bedd8'
-  assert.equal(staticCacheName(), 'vibepeep-pwa-v2-static')
-  assert.equal(metaCacheName(), 'vibepeep-pwa-v2-meta')
-  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v2-pages-${partition}`)
-  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v2-data-anon')
+  assert.equal(staticCacheName(), 'vibepeep-pwa-v3-static')
+  assert.equal(metaCacheName(), 'vibepeep-pwa-v3-meta')
+  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v3-pages-${partition}`)
+  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v3-data-anon')
   assert.equal(isPartitionedCacheName(pagesCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(dataCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(staticCacheName()), false)
@@ -242,4 +245,65 @@ test('allowlist attack variants are never cached; the query variant stays the sa
   // saved/itinerary reads carry, whose value is part of the cache key.
   assert.equal(classifyPwaRequest({ url: at('/api/me/saved?owner=user-123'), method: 'GET', origin: ORIGIN }), 'api-data')
   assert.equal(classifyPwaRequest({ url: at('/api/me/itinerary?owner=user-123'), method: 'GET', origin: ORIGIN }), 'api-data')
+})
+
+test('the session endpoint is allowlisted literally, and only as an exact GET', () => {
+  // The offline session bridge (pre-live audit, PR #663, probe 3): the
+  // account's own /api/auth/session answer is the third allowlisted
+  // path — written out literally here, not iterated, so removing it
+  // from the allowlist fails this test even if the iterated tests are
+  // updated to match a shorter list.
+  assert.equal(SESSION_API_PATH, '/api/auth/session')
+  assert.equal(CACHEABLE_API_PATHS.length, 3)
+  assert.equal(classifyPwaRequest({ url: at('/api/auth/session'), method: 'GET', origin: ORIGIN }), 'api-data')
+  // Non-GET session requests (sign-in/out POSTs live under /api/auth/)
+  // are never intercepted.
+  assert.equal(classifyPwaRequest({ url: at('/api/auth/session'), method: 'POST', origin: ORIGIN }), 'never')
+  // Attack variants of the session path are not the endpoint.
+  assert.equal(classifyPwaRequest({ url: at('/api/auth/session/'), method: 'GET', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api/auth/session/extra'), method: 'GET', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api/auth/Session'), method: 'GET', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api/auth%2Fsession'), method: 'GET', origin: ORIGIN }), 'never')
+  // The neighbouring auth endpoints stay network-only.
+  assert.equal(classifyPwaRequest({ url: at('/api/auth/csrf'), method: 'GET', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api/auth/providers'), method: 'GET', origin: ORIGIN }), 'never')
+})
+
+test('allowlisted API data — the session answer above all — is cacheable only under a real account partition', async () => {
+  // The worker's write rule, mirrored in canCacheApiDataForPartition
+  // and applied in networkFirstApiData (public/sw.js): a session (or
+  // saved/itinerary) response may be written ONLY while the recorded
+  // partition is a real account partition.
+  const accountPartition = await partitionForUserId('user-123')
+  assert.equal(canCacheApiDataForPartition(accountPartition), true)
+  // Never for `anon`: a signed-out session answer (`{}`) must never be
+  // cached — under `anon` there is no account data cache to hold it,
+  // and caching it would let a signed-out answer pose as an identity.
+  assert.equal(canCacheApiDataForPartition(ANON_PARTITION), false)
+  assert.equal(canCacheApiDataForPartition('anon'), false)
+  // Never when no partition is recorded (fail-closed), and never for a
+  // malformed partition such as a raw user id.
+  assert.equal(canCacheApiDataForPartition(null), false)
+  assert.equal(canCacheApiDataForPartition(undefined), false)
+  assert.equal(canCacheApiDataForPartition(''), false)
+  assert.equal(canCacheApiDataForPartition('user-123'), false)
+})
+
+test('the definitive-sign-out probe reads a user id only from a real session body', () => {
+  // ensurePwaPartition's probe: an answering session endpoint rules —
+  // a body naming a user posts that user's partition; anything else
+  // that answers is a definitive signed-out and posts `anon`. A thrown
+  // fetch (offline, no cached answer) posts nothing; that branch lives
+  // in the probe itself and cannot be exercised without a network.
+  assert.equal(sessionUserIdFromBody({ user: { id: 'user-123' } }), 'user-123')
+  assert.equal(sessionUserIdFromBody({ user: { id: 'user-123', email: 'a@example.com' }, expires: '2099-01-01' }), 'user-123')
+  // The signed-out session answer is an empty object.
+  assert.equal(sessionUserIdFromBody({}), null)
+  assert.equal(sessionUserIdFromBody(null), null)
+  assert.equal(sessionUserIdFromBody(undefined), null)
+  assert.equal(sessionUserIdFromBody('user-123'), null)
+  assert.equal(sessionUserIdFromBody({ user: null }), null)
+  assert.equal(sessionUserIdFromBody({ user: {} }), null)
+  assert.equal(sessionUserIdFromBody({ user: { id: '' } }), null)
+  assert.equal(sessionUserIdFromBody({ user: { id: 123 } }), null)
 })
