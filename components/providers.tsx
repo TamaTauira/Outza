@@ -23,15 +23,17 @@ function SavedSync() {
     bindItineraryUser(id)
     if (id && synced.current !== id) {
       synced.current = id
-      // Gate the first sync on the partition post (red review, PR #663):
+      // Gate the first sync on the partition post (red review, PR 663):
       // this component mounts before PwaSync, so without the gate the
-      // first GET /api/me/saved could run under the PREVIOUS account's
-      // recorded partition — its response cached under that partition,
-      // or, on a network failure, the previous account's cached response
-      // served and persisted into this account's store. ensurePwaPartition
-      // resolves even when no worker exists, so this never blocks the
-      // sync where there is no cache to race with. The `?owner=` read
-      // discriminator in lib/saved.ts is the second layer of the fix.
+      // first GET /api/me/saved could run before the new account's
+      // partition post is even dispatched. The gate only orders that
+      // dispatch before the sync; it does not guarantee the worker has
+      // applied the new partition yet. ensurePwaPartition resolves even
+      // when no worker exists, so this never blocks the sync where there
+      // is no cache to race with. The load-bearing protection is the
+      // `?owner=` read discriminator in lib/saved.ts, which makes a
+      // cross-account cached read impossible regardless of partition
+      // timing.
       void (async () => {
         await ensurePwaPartition(id)
         syncSavedWithAccount(id)
