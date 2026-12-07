@@ -52,6 +52,17 @@ function SavedSync() {
  * shared browser never serves one account's offline pages to the next.
  * The actual register + post lives in ensurePwaPartition (lib/pwa.ts),
  * the same single code path SavedSync gates its first sync on.
+ *
+ * Signed-out is handled inside ensurePwaPartition, not here: a session
+ * that merely RESOLVES as signed-out is not proof of sign-out (on a
+ * cold offline load the session fetch fails and the app resolves as
+ * signed-out — pre-live audit, PR #663, probe 3), so `anon` is posted
+ * only when the session endpoint itself definitively answers empty.
+ * That is why the posted marker below is only advanced for a real
+ * account id: for a signed-out resolution there is no partition this
+ * component can honestly mark as posted — the probe may have posted
+ * `anon`, another account's partition, or nothing at all — so the
+ * marker is cleared and the next session resolution probes again.
  */
 function PwaSync() {
   const { data, status } = useSession()
@@ -63,6 +74,11 @@ function PwaSync() {
     currentId.current = id
     let cancelled = false
     void (async () => {
+      if (id === null) {
+        await ensurePwaPartition(null)
+        if (!cancelled) posted.current = null
+        return
+      }
       const partition = await partitionForUserId(id)
       if (cancelled || posted.current === partition) return
       posted.current = partition
@@ -82,7 +98,10 @@ function PwaSync() {
       const id = currentId.current
       void (async () => {
         await ensurePwaPartition(id, { force: true })
-        posted.current = await partitionForUserId(id)
+        // Only a real account's partition can be marked as posted: for
+        // a signed-out resolution the probe inside ensurePwaPartition
+        // decides what (if anything) was posted — see PwaSync above.
+        posted.current = id === null ? null : await partitionForUserId(id)
       })()
     }
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange)
