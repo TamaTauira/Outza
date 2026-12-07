@@ -1,0 +1,313 @@
+/* VibePeep service worker (Phase 1, Batch 1) — hand-rolled on purpose.
+ *
+ * The caching rules here are security rules, not performance tuning:
+ *  - Only GET, only same-origin. Non-GET is never intercepted, so an
+ *    offline write can never be faked as a success by this worker — the
+ *    app's own pending queues stay the honest record of offline writes.
+ *  - Personal pages and data live in caches partitioned per account
+ *    (SHA-256 of the user id, or `anon`), derived and posted by the page
+ *    (lib/pwa.ts). On a partition change every other partition's caches
+ *    are deleted, and with no recorded partition the partitioned caches
+ *    are neither written nor read (fail-closed) — a shared browser must
+ *    never serve one account's Saved/Itinerary to the next account
+ *    (the cross-account leak class, E2E-38).
+ *  - Only two API responses may be cached at all: GET /api/me/saved and
+ *    GET /api/me/itinerary, HTTP 200 only, and only while a real account
+ *    partition is active. Everything else under /api/ is network only.
+ *  - Navigations to /admin, /promoter, /account, /login, /signup and
+ *    /api/* are network only, never cached.
+ *
+ * This file cannot import lib/pwa.ts, so it carries its own copy of the
+ * policy lists. lib/pwa.test.ts pins the lib copy; keep the two in sync.
+ * Bump VERSION on any change here: activate deletes other versions'
+ * caches, so no device can be trapped on a stale shell.
+ */
+'use strict';
+
+var VERSION = 'v1';
+var PREFIX = 'vibepeep-pwa';
+var STATIC_CACHE = PREFIX + '-' + VERSION + '-static';
+var META_CACHE = PREFIX + '-' + VERSION + '-meta';
+var PARTITION_KEY = '/__vibepeep/active-partition';
+var MAX_PAGES_PER_PARTITION = 30;
+var OFFLINE_URL = '/offline.html';
+
+var CACHEABLE_API_PATHS = ['/api/me/saved', '/api/me/itinerary'];
+var EXCLUDED_NAVIGATION_PREFIXES = [
+  '/admin',
+  '/promoter',
+  '/account',
+  '/login',
+  '/signup',
+  '/api',
+];
+var STATIC_PATHS = [
+  '/favicon.ico',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
+  '/vibepeep-icon.png',
+  '/vibepeep-icon.svg',
+  '/manifest.webmanifest',
+  '/offline.html',
+];
+
+function pagesCacheName(partition) {
+  return PREFIX + '-' + VERSION + '-pages-' + partition;
+}
+
+function dataCacheName(partition) {
+  return PREFIX + '-' + VERSION + '-data-' + partition;
+}
+
+function isValidPartition(partition) {
+  return (
+    typeof partition === 'string' &&
+    (partition === 'anon' || /^[a-f0-9]{64}$/.test(partition))
+  );
+}
+
+function isPartitionedCacheName(name) {
+  return (
+    name.indexOf(PREFIX + '-') === 0 &&
+    (name.indexOf('-pages-') !== -1 || name.indexOf('-data-') !== -1)
+  );
+}
+
+function partitionOfCacheName(name) {
+  var marker = name.indexOf('-pages-') !== -1 ? '-pages-' : '-data-';
+  return name.slice(name.indexOf(marker) + marker.length);
+}
+
+function isExcludedNavigationPath(pathname) {
+  return EXCLUDED_NAVIGATION_PREFIXES.some(function (prefix) {
+    return pathname === prefix || pathname.indexOf(prefix + '/') === 0;
+  });
+}
+
+function isStaticPath(pathname) {
+  return (
+    pathname.indexOf('/_next/static/') === 0 ||
+    pathname.indexOf('/brand/') === 0 ||
+    STATIC_PATHS.indexOf(pathname) !== -1
+  );
+}
+
+/* Mirrors classifyPwaRequest in lib/pwa.ts. */
+function classify(request, url) {
+  if (request.method !== 'GET') return 'never';
+  if (url.origin !== self.location.origin) return 'never';
+  var pathname = url.pathname;
+  if (isStaticPath(pathname)) return 'static';
+  if (pathname === '/api' || pathname.indexOf('/api/') === 0) {
+    return CACHEABLE_API_PATHS.indexOf(pathname) !== -1 ? 'api-data' : 'never';
+  }
+  if (request.mode === 'navigate') {
+    return isExcludedNavigationPath(pathname) ? 'never' : 'navigation';
+  }
+  return 'never';
+}
+
+/* Only a plain, complete HTTP 200 may be cached: never an error, an opaque
+ * response, a `Vary: *` response or a range/206 partial. */
+function isCacheable(request, response) {
+  if (!response || response.status !== 200) return false;
+  if (response.type === 'opaque' || response.type === 'opaqueredirect') {
+    return false;
+  }
+  if (request.headers.has('range') || response.headers.has('content-range')) {
+    return false;
+  }
+  var vary = response.headers.get('vary');
+  if (vary) {
+    var parts = vary.split(',').map(function (part) { return part.trim(); });
+    if (parts.indexOf('*') !== -1) return false;
+  }
+  return true;
+}
+
+async function getActivePartition() {
+  try {
+    var meta = await caches.open(META_CACHE);
+    var recorded = await meta.match(PARTITION_KEY);
+    if (!recorded) return null;
+    var partition = (await recorded.text()).trim();
+    return isValidPartition(partition) ? partition : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function deleteOtherPartitions(activePartition) {
+  var names = await caches.keys();
+  await Promise.all(
+    names
+      .filter(function (name) {
+        return (
+          isPartitionedCacheName(name) &&
+          partitionOfCacheName(name) !== activePartition
+        );
+      })
+      .map(function (name) { return caches.delete(name); }),
+  );
+}
+
+async function setActivePartition(partition) {
+  if (!isValidPartition(partition)) return;
+  var previous = await getActivePartition();
+  var meta = await caches.open(META_CACHE);
+  await meta.put(
+    PARTITION_KEY,
+    new Response(partition, {
+      headers: { 'Content-Type': 'text/plain' },
+    }),
+  );
+  // The moment the account on this device changes, the previous account's
+  // pages and data stop existing here — before the new account is served
+  // anything from a partitioned cache.
+  if (previous !== partition) await deleteOtherPartitions(partition);
+}
+
+async function purgeAccountCaches() {
+  var names = await caches.keys();
+  await Promise.all(
+    names
+      .filter(isPartitionedCacheName)
+      .map(function (name) { return caches.delete(name); }),
+  );
+  await caches.delete(META_CACHE);
+}
+
+async function trimPagesCache(cache) {
+  var keys = await cache.keys();
+  var excess = keys.length - MAX_PAGES_PER_PARTITION;
+  for (var i = 0; i < excess; i += 1) {
+    await cache.delete(keys[i]);
+  }
+}
+
+async function staleWhileRevalidate(request) {
+  var cache = await caches.open(STATIC_CACHE);
+  var cached = await cache.match(request);
+  var network = fetch(request)
+    .then(async function (response) {
+      if (isCacheable(request, response)) {
+        await cache.put(request, response.clone());
+      }
+      return response;
+    })
+    .catch(function () { return null; });
+  return cached || (await network) || Response.error();
+}
+
+async function networkFirstNavigation(request) {
+  var partition = await getActivePartition();
+  try {
+    var response = await fetch(request);
+    // Fail-closed: no recorded partition, no partitioned write — the page
+    // is served from the network and simply is not kept for offline.
+    if (partition && isCacheable(request, response)) {
+      var cache = await caches.open(pagesCacheName(partition));
+      await cache.put(request, response.clone());
+      await trimPagesCache(cache);
+    }
+    return response;
+  } catch (err) {
+    if (partition) {
+      var pages = await caches.open(pagesCacheName(partition));
+      var cachedPage = await pages.match(request);
+      if (cachedPage) return cachedPage;
+    }
+    var staticCache = await caches.open(STATIC_CACHE);
+    var offline = await staticCache.match(OFFLINE_URL);
+    if (offline) return offline;
+    throw err;
+  }
+}
+
+async function networkFirstApiData(request) {
+  var partition = await getActivePartition();
+  // Saved/Itinerary responses are personal: they are cached only while a
+  // real account partition is active — never for `anon`, never with no
+  // partition recorded.
+  var canCache = !!partition && partition !== 'anon';
+  try {
+    var response = await fetch(request);
+    if (canCache && isCacheable(request, response)) {
+      var cache = await caches.open(dataCacheName(partition));
+      await cache.put(request, response.clone());
+    }
+    return response;
+  } catch (err) {
+    if (canCache) {
+      var data = await caches.open(dataCacheName(partition));
+      var cachedData = await data.match(request);
+      if (cachedData) return cachedData;
+    }
+    throw err;
+  }
+}
+
+self.addEventListener('install', function (event) {
+  event.waitUntil(
+    (async function () {
+      // Pre-cache the offline fallback so the very first offline cold
+      // navigation has something honest to show.
+      try {
+        var cache = await caches.open(STATIC_CACHE);
+        await cache.add(OFFLINE_URL);
+      } catch (err) {
+        // Best-effort: a failed pre-cache must not block the update.
+      }
+      await self.skipWaiting();
+    })(),
+  );
+});
+
+self.addEventListener('activate', function (event) {
+  event.waitUntil(
+    (async function () {
+      var names = await caches.keys();
+      await Promise.all(
+        names
+          .filter(function (name) {
+            return (
+              name.indexOf(PREFIX + '-') === 0 &&
+              name.indexOf(PREFIX + '-' + VERSION + '-') !== 0
+            );
+          })
+          .map(function (name) { return caches.delete(name); }),
+      );
+      await self.clients.claim();
+    })(),
+  );
+});
+
+self.addEventListener('message', function (event) {
+  var data = event.data || {};
+  if (data.type === 'vibepeep:set-partition') {
+    event.waitUntil(setActivePartition(data.partition));
+  } else if (data.type === 'vibepeep:purge-account-caches') {
+    event.waitUntil(purgeAccountCaches());
+  }
+});
+
+self.addEventListener('fetch', function (event) {
+  var request = event.request;
+  if (request.method !== 'GET') return;
+  var url;
+  try {
+    url = new URL(request.url);
+  } catch (err) {
+    return;
+  }
+  var rule = classify(request, url);
+  if (rule === 'never') return;
+  if (rule === 'static') {
+    event.respondWith(staleWhileRevalidate(request));
+  } else if (rule === 'navigation') {
+    event.respondWith(networkFirstNavigation(request));
+  } else if (rule === 'api-data') {
+    event.respondWith(networkFirstApiData(request));
+  }
+});

@@ -1,0 +1,256 @@
+'use client'
+
+/**
+ * PWA client module (Phase 1, Batch 1): service-worker registration,
+ * per-account cache partitioning and the sign-out cache purge.
+ *
+ * Why partitioning exists: Saved and Itinerary are personal, and a shared
+ * browser must never serve one account's cached pages or data to the next
+ * account that signs in on it (the cross-account leak class, E2E-38). The
+ * service worker therefore keeps pages/data in caches named for a partition
+ * derived from the account id — SHA-256, never the raw id, so the id itself
+ * is not written into cache names on the device — and the worker deletes
+ * every other partition's caches the moment the active partition changes.
+ *
+ * The pure policy helpers below are the testable mirror of the rules in
+ * `public/sw.js`. A service worker cannot import this module, so the worker
+ * carries its own copy of the same lists; keep the two in sync — the tests
+ * in `lib/pwa.test.ts` pin this side, and the worker is reviewed against it.
+ */
+
+export const PWA_CACHE_PREFIX = 'vibepeep-pwa'
+/** Must match `VERSION` in public/sw.js. Bumped on any worker change. */
+export const PWA_CACHE_VERSION = 'v1'
+
+export const ANON_PARTITION = 'anon'
+
+export const PWA_SET_PARTITION_MESSAGE = 'vibepeep:set-partition'
+export const PWA_PURGE_MESSAGE = 'vibepeep:purge-account-caches'
+
+/** The only API responses the worker may ever cache (GET, HTTP 200 only). */
+export const CACHEABLE_API_PATHS: readonly string[] = [
+  '/api/me/saved',
+  '/api/me/itinerary',
+]
+
+/**
+ * Paths whose navigations are never cached and never served from cache:
+ * account, auth and staff surfaces must always come from the network, so a
+ * signed-out or different account can never be shown a cached copy.
+ */
+export const EXCLUDED_NAVIGATION_PREFIXES: readonly string[] = [
+  '/admin',
+  '/promoter',
+  '/account',
+  '/login',
+  '/signup',
+  '/api',
+]
+
+/** Brand icons and the manifest: content-stable, safe to share across accounts. */
+const STATIC_PATHS: ReadonlySet<string> = new Set([
+  '/favicon.ico',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
+  '/vibepeep-icon.png',
+  '/vibepeep-icon.svg',
+  '/manifest.webmanifest',
+  '/offline.html',
+])
+
+export type PwaRequestClass = 'static' | 'navigation' | 'api-data' | 'never'
+
+export function isValidPartition(partition: unknown): partition is string {
+  return (
+    typeof partition === 'string' &&
+    (partition === ANON_PARTITION || /^[a-f0-9]{64}$/.test(partition))
+  )
+}
+
+export function staticCacheName(version: string = PWA_CACHE_VERSION): string {
+  return `${PWA_CACHE_PREFIX}-${version}-static`
+}
+
+export function metaCacheName(version: string = PWA_CACHE_VERSION): string {
+  return `${PWA_CACHE_PREFIX}-${version}-meta`
+}
+
+export function pagesCacheName(
+  partition: string,
+  version: string = PWA_CACHE_VERSION,
+): string {
+  return `${PWA_CACHE_PREFIX}-${version}-pages-${partition}`
+}
+
+export function dataCacheName(
+  partition: string,
+  version: string = PWA_CACHE_VERSION,
+): string {
+  return `${PWA_CACHE_PREFIX}-${version}-data-${partition}`
+}
+
+/** True for the per-partition pages/data caches (never static or meta). */
+export function isPartitionedCacheName(name: string): boolean {
+  return (
+    name.startsWith(`${PWA_CACHE_PREFIX}-`) &&
+    (name.includes('-pages-') || name.includes('-data-'))
+  )
+}
+
+/** Segment-aware prefix match: '/admin' matches '/admin/x', not '/administer'. */
+export function isExcludedNavigationPath(pathname: string): boolean {
+  return EXCLUDED_NAVIGATION_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
+}
+
+export function isStaticPath(pathname: string): boolean {
+  return (
+    pathname.startsWith('/_next/static/') ||
+    pathname.startsWith('/brand/') ||
+    STATIC_PATHS.has(pathname)
+  )
+}
+
+/**
+ * Which cache rule applies to a request — the single classification the
+ * worker's fetch handler mirrors. Anything not positively classified is
+ * 'never': the worker does not intercept it at all.
+ */
+export function classifyPwaRequest(input: {
+  url: string
+  method?: string
+  mode?: string
+  origin?: string
+}): PwaRequestClass {
+  if ((input.method ?? 'GET').toUpperCase() !== 'GET') return 'never'
+  let url: URL
+  // The fallback origin is the production origin, so a cross-origin URL is
+  // recognised as such even when the caller does not pass an origin.
+  const base = input.origin ?? 'https://outza-outza.vercel.app'
+  try {
+    url = new URL(input.url, base)
+  } catch {
+    return 'never'
+  }
+  // Cross-origin requests are never intercepted.
+  if (url.origin !== new URL(base).origin) return 'never'
+  const { pathname } = url
+  if (isStaticPath(pathname)) return 'static'
+  if (pathname.startsWith('/api/') || pathname === '/api') {
+    return CACHEABLE_API_PATHS.includes(pathname) ? 'api-data' : 'never'
+  }
+  if (input.mode === 'navigate') {
+    return isExcludedNavigationPath(pathname) ? 'never' : 'navigation'
+  }
+  return 'never'
+}
+
+/**
+ * A response may be written to a cache only when it is a plain, complete,
+ * successful one: never an error, an opaque cross-origin response, a
+ * `Vary: *` response (uncacheable by definition) or a range/206 partial.
+ */
+export function isCacheableResponseLike(input: {
+  status: number
+  type?: string
+  vary?: string | null
+  hasContentRange?: boolean
+  hasRangeRequest?: boolean
+}): boolean {
+  if (input.status !== 200) return false
+  if (input.type === 'opaque' || input.type === 'opaqueredirect') return false
+  if (input.hasContentRange || input.hasRangeRequest) return false
+  if (input.vary && input.vary.split(',').map((part) => part.trim()).includes('*')) {
+    return false
+  }
+  return true
+}
+
+/**
+ * Derive the cache partition for an account: SHA-256 hex of the user id, or
+ * the shared `anon` partition when signed out. Deterministic per account and
+ * distinct between accounts, without exposing the raw id on the device.
+ */
+export async function partitionForUserId(
+  userId: string | null | undefined,
+): Promise<string> {
+  if (!userId) return ANON_PARTITION
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(userId),
+  )
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function serviceWorkerSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' && 'serviceWorker' in navigator
+  )
+}
+
+/**
+ * Register the worker once. `updateViaCache: 'none'` means the browser
+ * always revalidates /sw.js itself, so a new deploy's worker is never held
+ * back by an HTTP-cached old worker script.
+ */
+export async function registerPwaServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (!serviceWorkerSupported()) return null
+  try {
+    return await navigator.serviceWorker.register('/sw.js', {
+      updateViaCache: 'none',
+    })
+  } catch {
+    // Registration failing (old browser, private mode) must never break the
+    // page: the site simply runs without offline support, as it did before.
+    return null
+  }
+}
+
+function postToWorker(message: unknown): void {
+  if (!serviceWorkerSupported()) return
+  const controller = navigator.serviceWorker.controller
+  if (controller) {
+    controller.postMessage(message)
+    return
+  }
+  // No controller yet (first visit, worker still installing): the active
+  // worker from `ready` is the one that will control the next navigation,
+  // and it records the partition in its meta cache for then.
+  void navigator.serviceWorker.ready
+    .then((registration) => registration.active?.postMessage(message))
+    .catch(() => {})
+}
+
+/** Tell the worker which account partition is active on this device now. */
+export async function postActivePartition(partition: string): Promise<void> {
+  if (!isValidPartition(partition)) return
+  postToWorker({ type: PWA_SET_PARTITION_MESSAGE, partition })
+}
+
+/**
+ * Delete every partitioned (per-account) cache from the page side — this
+ * works even while the worker is asleep — and tell the worker to forget the
+ * recorded partition, so nothing personal survives a sign-out on a shared
+ * device. Best-effort by design: callers must not block on it.
+ */
+export async function purgeAccountCaches(): Promise<void> {
+  try {
+    if (typeof caches !== 'undefined') {
+      const names = await caches.keys()
+      await Promise.all(
+        names
+          .filter((name) => isPartitionedCacheName(name))
+          .map((name) => caches.delete(name)),
+      )
+    }
+  } catch {
+    // A failed enumeration/delete leaves caches for the worker's own purge
+    // message and the next partition change to clear; never throw into the
+    // sign-out path.
+  }
+  postToWorker({ type: PWA_PURGE_MESSAGE })
+}
