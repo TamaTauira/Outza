@@ -216,6 +216,15 @@ export function LocalClient() {
     return () => clearTimeout(t)
   }, [query])
 
+  // The URL writer (writeLocal) reads the current query out of
+  // queryState, but typing reaches only setQuery — without this sync
+  // the ref keeps the last URL-written q (usually ''), so the next
+  // filter write (a type chip, an area pick, a When pick, Reset)
+  // rebuilds the URL without the live search and the params effect
+  // then clears the field. The board keeps search independent of
+  // every filter pick; Local's picks must not clear it either.
+  useEffect(() => { queryState.current.q = query }, [query])
+
   const sentQuery = queryText.replace(/\s+/g, ' ').trim().slice(0, 200)
   const categoriesKey = categories.join(',')
   const requestKey = `${city}|${categoriesKey}|${when}|${suburb}|${isFree ? 1 : 0}|${isLGBTI ? 1 : 0}|${dateFrom}|${dateTo}|${sentQuery}`
