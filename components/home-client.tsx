@@ -831,23 +831,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               Everything on in {boardDisplayName(city || DEFAULT_CITY)} — the rails above are tonight’s highlights
             </p>
           )}
-          {/* Map selected: the map leads the panel, directly under the
-              header — the filter stack follows it instead of burying it
-              below the panel's first viewport (R-29). The map keeps its
-              own overlaid count and zoom controls, as shipped. */}
-          {view === 'board' && cityResolved && resultsView === 'map' && (
-            <div className="px-3 pb-4 pt-1 sm:px-4">
-              <MapView
-                filters={mapFilters}
-                searchQuery={searchQuery}
-                city={city}
-                boardWindow={boardWindow}
-                hideEnded={!showEnded}
-                focusId={focusId}
-                onSelect={setFocusId}
-              />
-            </div>
-          )}
           {view === 'board' &&
           <>
               <FilterBar
@@ -1026,6 +1009,27 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               ) : null}
             </>
           }
+
+          {/* Map selected: the map is the results area, below the
+              filter stack — the browse controls stay at the top of the
+              panel in all three views, exactly as Local's panel already
+              composes them (owner fix, 2026-12-07; this supersedes the
+              R-29 map-leads arrangement, which dropped the controls
+              below the map). The map keeps its own overlaid count and
+              zoom controls, as shipped. */}
+          {view === 'board' && cityResolved && resultsView === 'map' && (
+            <div className="px-3 pb-4 pt-1 sm:px-4">
+              <MapView
+                filters={mapFilters}
+                searchQuery={searchQuery}
+                city={city}
+                boardWindow={boardWindow}
+                hideEnded={!showEnded}
+                focusId={focusId}
+                onSelect={setFocusId}
+              />
+            </div>
+          )}
 
           {view === 'board' && cityResolved && resultsView !== 'map' &&
           <>
