@@ -56,7 +56,7 @@ function SavedSync() {
  * Signed-out is handled inside ensurePwaPartition, not here: a session
  * that merely RESOLVES as signed-out is not proof of sign-out (on a
  * cold offline load the session fetch fails and the app resolves as
- * signed-out — pre-live audit, PR #663, probe 3), so `anon` is posted
+ * signed-out — pre-live audit, PR 663, probe 3), so `anon` is posted
  * only when the session endpoint itself definitively answers empty.
  * That is why the posted marker below is only advanced for a real
  * account id: for a signed-out resolution there is no partition this
