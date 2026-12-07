@@ -1,0 +1,200 @@
+import { createHash } from 'node:crypto'
+import { prisma } from '@/lib/db'
+import { takeRateLimit } from '@/lib/upload-rate-limit'
+
+/**
+ * Rate limits for the two public report endpoints (POST /api/events/[id]/report
+ * and POST /api/local/[id]/report). Anyone may report, signed out included, and
+ * every accepted report lands in the admin trust queue a solo operator reads,
+ * so the endpoints need a bound that leaves genuine reporting untouched:
+ *
+ * - A genuine first-time reporter is never blocked: their identity has no
+ *   stored reports yet, and the IP ceilings sit at flood-level volume.
+ * - A genuine user reporting several different listings in one sitting stays
+ *   well under the identity allowance.
+ * - Sustained flooding is throttled per identity and per client IP.
+ *
+ * Two bounds, deliberately kept independent:
+ *
+ * 1. Identity (account, else provided email), counted from the report rows
+ *    the product already stores — EventReport and LocalListingReport combined,
+ *    so switching surfaces does not reset the allowance. Durable and exact;
+ *    no new storage. The decision itself is the pure function
+ *    identityReportLimitDecision below.
+ *
+ * 2. Client IP, counted with the codebase's established durable counter
+ *    (takeRateLimit in lib/upload-rate-limit.ts, a Postgres fixed-window
+ *    counter shared across serverless instances — no in-memory state, so no
+ *    cold-start amnesia). Anonymous reporters are stored with no identity at
+ *    all, so their rows cannot be counted per reporter; the IP in the
+ *    platform's forwarding headers is the only per-reporter signal available
+ *    for them. The IP is hashed before it becomes a counter key, so raw
+ *    addresses are never stored. If no forwarding header is present there is
+ *    nothing trustworthy to key on and the IP bound is skipped; if the
+ *    counter store errors, the IP bound fails open (and logs), mirroring
+ *    takeEventImageUpload — a broken counter must not take down reporting.
+ *
+ * The Local auto-hold (three distinct identified reporters, lib/local-report)
+ * is unaffected: each genuine reporter is judged on their own identity, whose
+ * first report always has a stored count of zero.
+ */
+
+export const REPORT_IDENTITY_LIMIT_PER_HOUR = 10
+export const REPORT_IDENTITY_LIMIT_PER_DAY = 30
+export const REPORT_IP_LIMIT_PER_HOUR = 60
+export const REPORT_IP_LIMIT_PER_DAY = 300
+export const REPORT_ANON_IP_LIMIT_PER_HOUR = 15
+export const REPORT_ANON_IP_LIMIT_PER_DAY = 60
+
+export const REPORT_WINDOW_HOUR_MS = 60 * 60 * 1000
+export const REPORT_WINDOW_DAY_MS = 24 * 60 * 60 * 1000
+
+export type ReportIdentity = { type: 'user'; value: string } | { type: 'email'; value: string }
+
+/** The reporter identity the identity bound judges: the account when signed
+ *  in, else the email the reporter provided, else null (anonymous). Emails
+ *  are normalised the way the routes store them (trimmed) and lowercased so
+ *  case variants of one address share one allowance. */
+export function reportIdentity(input: { userId?: string | null; email?: string | null }): ReportIdentity | null {
+  if (input.userId) return { type: 'user', value: input.userId }
+  const email = String(input.email ?? '').trim().toLowerCase()
+  if (email) return { type: 'email', value: email }
+  return null
+}
+
+/** Counter and log key for an identity. Namespaced so an account id and an
+ *  email can never collide, and so report keys can never collide with the
+ *  upload limiter's keys in the shared counter table. */
+export function reportIdentityKey(identity: ReportIdentity): string {
+  return identity.type === 'user' ? `report:user:${identity.value}` : `report:email:${identity.value}`
+}
+
+/** The client IP from the platform's forwarding headers: the first hop of
+ *  x-forwarded-for, else x-real-ip, else null when neither is usable. */
+export function clientIpFromHeaders(get: (name: string) => string | null): string | null {
+  const forwarded = get('x-forwarded-for')
+  const first = forwarded?.split(',')[0]?.trim()
+  if (first && first.length <= 64 && !/\s/.test(first)) return first
+  const real = get('x-real-ip')?.trim()
+  if (real && real.length <= 64 && !/\s/.test(real)) return real
+  return null
+}
+
+function hashIp(ip: string): string {
+  return createHash('sha256').update(ip).digest('hex').slice(0, 32)
+}
+
+/** Counter key for the IP bound that applies to every reporter. */
+export function reportIpKey(ip: string): string {
+  return `report:ip:${hashIp(ip)}`
+}
+
+/** Counter key for the tighter IP bound that applies to anonymous reporters
+ *  only. Distinct from reportIpKey, so the two allowances never share a count. */
+export function reportAnonIpKey(ip: string): string {
+  return `report:anon-ip:${hashIp(ip)}`
+}
+
+export type ReportLimitWindow = 'hour' | 'day'
+
+export type IdentityReportLimitDecision = {
+  allowed: boolean
+  retryAfterSec: number
+  limitedBy: ReportLimitWindow | null
+  hourCount: number
+  dayCount: number
+}
+
+/**
+ * Pure sliding-window decision over the created-at timestamps of one
+ * identity's stored reports. A report counts against the hour window while
+ * it is younger than an hour, and against the day window while it is younger
+ * than a day. The identity is allowed while both counts stay under their
+ * limits; when blocked, retryAfterSec is when the oldest report inside the
+ * tripped window ages out of it. Timestamps outside the day window are
+ * ignored, so an old flood never blocks a reporter forever.
+ */
+export function identityReportLimitDecision(
+  timestamps: Date[],
+  now: Date,
+  limits: { perHour: number; perDay: number } = { perHour: REPORT_IDENTITY_LIMIT_PER_HOUR, perDay: REPORT_IDENTITY_LIMIT_PER_DAY },
+): IdentityReportLimitDecision {
+  const nowMs = now.getTime()
+  const withinDay = timestamps.map((t) => t.getTime()).filter((ms) => nowMs - ms < REPORT_WINDOW_DAY_MS && ms <= nowMs).sort((a, b) => a - b)
+  const withinHour = withinDay.filter((ms) => nowMs - ms < REPORT_WINDOW_HOUR_MS)
+  const dayCount = withinDay.length
+  const hourCount = withinHour.length
+  if (hourCount >= limits.perHour) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((withinHour[0] + REPORT_WINDOW_HOUR_MS - nowMs) / 1000)), limitedBy: 'hour', hourCount, dayCount }
+  }
+  if (dayCount >= limits.perDay) {
+    return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((withinDay[0] + REPORT_WINDOW_DAY_MS - nowMs) / 1000)), limitedBy: 'day', hourCount, dayCount }
+  }
+  return { allowed: true, retryAfterSec: 0, limitedBy: null, hourCount, dayCount }
+}
+
+/** The stored-report timestamps for one identity over the last day, from both
+ *  report tables combined. Email matching is case-insensitive because the
+ *  routes store the address as typed. */
+export async function recentIdentityReportTimestamps(identity: ReportIdentity, now = new Date()): Promise<Date[]> {
+  const since = new Date(now.getTime() - REPORT_WINDOW_DAY_MS)
+  const who = identity.type === 'user' ? { userId: identity.value } : { email: { equals: identity.value, mode: 'insensitive' as const } }
+  const [events, local] = await Promise.all([
+    prisma.eventReport.findMany({ where: { ...who, createdAt: { gte: since } }, select: { createdAt: true } }),
+    prisma.localListingReport.findMany({ where: { ...who, createdAt: { gte: since } }, select: { createdAt: true } }),
+  ])
+  return [...events, ...local].map((r) => r.createdAt)
+}
+
+/** Truthful 429 copy, phrased from the window that tripped — never from the
+ *  retry-after length, which can be short late in a day window. */
+export function reportLimitMessage(limitedBy: ReportLimitWindow): string {
+  return limitedBy === 'day'
+    ? 'You’ve sent a lot of reports today. Please try again tomorrow.'
+    : 'You’ve sent a lot of reports in a short time. Please wait a while before sending another.'
+}
+
+export type ReportRateLimitVerdict =
+  | { allowed: true }
+  | { allowed: false; retryAfterSec: number; limitedBy: ReportLimitWindow; scope: 'identity' | 'ip' | 'anon-ip' }
+
+/**
+ * The full report limiter the two routes share, run after validation, target
+ * lookup and the existing dedupe (a duplicate creates nothing and must not
+ * consume allowance). Identity first (a read over stored rows), then the IP
+ * takes — the hour take is spent either way, the usual fixed-window behaviour
+ * the upload limiter documents. The IP bound fails open on counter errors;
+ * the identity read is an ordinary Prisma query whose errors surface through
+ * the routes' existing 500 handling.
+ */
+export async function checkReportRateLimit(input: {
+  userId?: string | null
+  email?: string | null
+  ip: string | null
+}): Promise<ReportRateLimitVerdict> {
+  const identity = reportIdentity(input)
+  if (identity) {
+    const decision = identityReportLimitDecision(await recentIdentityReportTimestamps(identity), new Date())
+    if (!decision.allowed && decision.limitedBy) {
+      return { allowed: false, retryAfterSec: decision.retryAfterSec, limitedBy: decision.limitedBy, scope: 'identity' }
+    }
+  }
+  if (input.ip) {
+    try {
+      const anonymous = !identity
+      if (anonymous) {
+        const anonHour = await takeRateLimit(`${reportAnonIpKey(input.ip)}:hour`, REPORT_ANON_IP_LIMIT_PER_HOUR, REPORT_WINDOW_HOUR_MS)
+        if (!anonHour.allowed) return { allowed: false, retryAfterSec: anonHour.retryAfterSec, limitedBy: 'hour', scope: 'anon-ip' }
+        const anonDay = await takeRateLimit(`${reportAnonIpKey(input.ip)}:day`, REPORT_ANON_IP_LIMIT_PER_DAY, REPORT_WINDOW_DAY_MS)
+        if (!anonDay.allowed) return { allowed: false, retryAfterSec: anonDay.retryAfterSec, limitedBy: 'day', scope: 'anon-ip' }
+      }
+      const hour = await takeRateLimit(`${reportIpKey(input.ip)}:hour`, REPORT_IP_LIMIT_PER_HOUR, REPORT_WINDOW_HOUR_MS)
+      if (!hour.allowed) return { allowed: false, retryAfterSec: hour.retryAfterSec, limitedBy: 'hour', scope: 'ip' }
+      const day = await takeRateLimit(`${reportIpKey(input.ip)}:day`, REPORT_IP_LIMIT_PER_DAY, REPORT_WINDOW_DAY_MS)
+      if (!day.allowed) return { allowed: false, retryAfterSec: day.retryAfterSec, limitedBy: 'day', scope: 'ip' }
+    } catch (err) {
+      console.error('[report-rate-limit] IP counter failed; allowing report', err instanceof Error ? err.message : err)
+    }
+  }
+  return { allowed: true }
+}

@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  clientIpFromHeaders,
+  identityReportLimitDecision,
+  reportAnonIpKey,
+  reportIdentity,
+  reportIdentityKey,
+  reportIpKey,
+  reportLimitMessage,
+  REPORT_IDENTITY_LIMIT_PER_DAY,
+  REPORT_IDENTITY_LIMIT_PER_HOUR,
+  REPORT_WINDOW_DAY_MS,
+  REPORT_WINDOW_HOUR_MS,
+} from './report-rate-limit'
+
+const NOW = new Date(Date.UTC(2026, 11, 7, 12, 0, 0))
+const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60 * 1000)
+
+test('a first-time reporter is always allowed', () => {
+  const d = identityReportLimitDecision([], NOW)
+  assert.equal(d.allowed, true)
+  assert.equal(d.retryAfterSec, 0)
+  assert.equal(d.hourCount, 0)
+  assert.equal(d.dayCount, 0)
+})
+
+test('a burst of reports on different listings is allowed up to the hour allowance', () => {
+  // One timestamp per report; the decision only sees stored-report times, so a
+  // burst across distinct targets is exactly this: counts under the limit.
+  const nine = Array.from({ length: REPORT_IDENTITY_LIMIT_PER_HOUR - 1 }, (_, i) => minutesAgo(i + 1))
+  assert.equal(identityReportLimitDecision(nine, NOW).allowed, true)
+  const atLimit = [...nine, minutesAgo(30)]
+  const d = identityReportLimitDecision(atLimit, NOW)
+  assert.equal(d.hourCount, REPORT_IDENTITY_LIMIT_PER_HOUR)
+  assert.equal(d.allowed, false)
+  assert.equal(d.limitedBy, 'hour')
+})
+
+test('a flood past the hour allowance is blocked, with retry-after at the oldest report ageing out', () => {
+  const flood = Array.from({ length: REPORT_IDENTITY_LIMIT_PER_HOUR + 25 }, (_, i) => minutesAgo(59 - i))
+  const d = identityReportLimitDecision(flood, NOW)
+  assert.equal(d.allowed, false)
+  assert.equal(d.limitedBy, 'hour')
+  // Oldest in-window report is 59 minutes old, so one minute remains.
+  assert.equal(d.retryAfterSec, 60)
+})
+
+test('the day allowance blocks a slower flood that never trips the hour window', () => {
+  // Thirty reports spread one every 45 minutes: never ten in any hour, but
+  // the thirtieth stored report fills the day allowance.
+  const spread = Array.from({ length: REPORT_IDENTITY_LIMIT_PER_DAY }, (_, i) => new Date(NOW.getTime() - i * 45 * 60 * 1000))
+  const d = identityReportLimitDecision(spread, NOW)
+  assert.equal(d.dayCount, REPORT_IDENTITY_LIMIT_PER_DAY)
+  assert.equal(d.allowed, false)
+  assert.equal(d.limitedBy, 'day')
+})
+
+test('the window recovers: reports older than the window stop counting', () => {
+  const old = Array.from({ length: REPORT_IDENTITY_LIMIT_PER_HOUR + 5 }, () => new Date(NOW.getTime() - REPORT_WINDOW_HOUR_MS - 1000))
+  const d = identityReportLimitDecision(old, NOW)
+  assert.equal(d.hourCount, 0)
+  assert.equal(d.allowed, true)
+  const ancient = Array.from({ length: REPORT_IDENTITY_LIMIT_PER_DAY + 5 }, () => new Date(NOW.getTime() - REPORT_WINDOW_DAY_MS - 1000))
+  const d2 = identityReportLimitDecision(ancient, NOW)
+  assert.equal(d2.dayCount, 0)
+  assert.equal(d2.allowed, true)
+})
+
+test('retry-after shrinks as the oldest in-window report approaches the window edge', () => {
+  const base = Array.from({ length: REPORT_IDENTITY_LIMIT_PER_HOUR - 1 }, (_, i) => minutesAgo(i + 2))
+  const early = identityReportLimitDecision([...base, minutesAgo(10)], NOW)
+  const later = identityReportLimitDecision([...base, minutesAgo(10)], new Date(NOW.getTime() + 5 * 60 * 1000))
+  assert.equal(early.allowed, false)
+  assert.equal(later.allowed, false)
+  assert.equal(early.retryAfterSec - later.retryAfterSec, 300)
+})
+
+test('identity keys are namespaced and independent per reporter', () => {
+  const user = reportIdentity({ userId: 'user-a', email: 'a@example.com' })
+  const emailOnly = reportIdentity({ userId: null, email: '  A@Example.com ' })
+  const otherEmail = reportIdentity({ email: 'b@example.com' })
+  assert.deepEqual(user, { type: 'user', value: 'user-a' })
+  assert.deepEqual(emailOnly, { type: 'email', value: 'a@example.com' })
+  assert.notEqual(reportIdentityKey(user!), reportIdentityKey(emailOnly!))
+  assert.notEqual(reportIdentityKey(emailOnly!), reportIdentityKey(otherEmail!))
+  // One identity's flood never judges another's: the decision is a pure
+  // function of the timestamps it is handed.
+  const flood = Array.from({ length: 100 }, () => minutesAgo(1))
+  assert.equal(identityReportLimitDecision(flood, NOW).allowed, false)
+  assert.equal(identityReportLimitDecision([], NOW).allowed, true)
+  assert.equal(reportIdentity({}), null)
+  assert.equal(reportIdentity({ email: '   ' }), null)
+})
+
+test('anonymous and general IP keys are independent, and never contain the raw address', () => {
+  const ip = '203.0.113.7'
+  assert.notEqual(reportIpKey(ip), reportAnonIpKey(ip))
+  assert.equal(reportIpKey(ip), reportIpKey(ip))
+  assert.notEqual(reportIpKey(ip), reportIpKey('203.0.113.8'))
+  assert.equal(reportIpKey(ip).includes(ip), false)
+  assert.equal(reportAnonIpKey(ip).includes(ip), false)
+})
+
+test('the client IP comes from the first forwarding hop, then x-real-ip, else null', () => {
+  const headers = (map: Record<string, string>) => (name: string) => map[name] ?? null
+  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' })), '203.0.113.7')
+  assert.equal(clientIpFromHeaders(headers({ 'x-real-ip': '198.51.100.2' })), '198.51.100.2')
+  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': '  ', 'x-real-ip': '198.51.100.2' })), '198.51.100.2')
+  assert.equal(clientIpFromHeaders(headers({})), null)
+})
+
+test('the limit messages are truthful per window', () => {
+  assert.match(reportLimitMessage('hour'), /short time/)
+  assert.match(reportLimitMessage('day'), /today/)
+})
