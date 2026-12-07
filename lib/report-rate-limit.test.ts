@@ -102,11 +102,19 @@ test('anonymous and general IP keys are independent, and never contain the raw a
   assert.equal(reportAnonIpKey(ip).includes(ip), false)
 })
 
-test('the client IP comes from the first forwarding hop, then x-real-ip, else null', () => {
+test('the client IP prefers the platform-set Vercel header over any forwarded-for value', () => {
   const headers = (map: Record<string, string>) => (name: string) => map[name] ?? null
-  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' })), '203.0.113.7')
+  // A forged x-forwarded-for is ignored when the platform header is present.
+  assert.equal(
+    clientIpFromHeaders(headers({ 'x-vercel-forwarded-for': '203.0.113.7', 'x-forwarded-for': '1.2.3.4', 'x-real-ip': '5.6.7.8' })),
+    '203.0.113.7',
+  )
+  // Without it, the first hop of x-forwarded-for wins over x-real-ip.
+  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1', 'x-real-ip': '198.51.100.2' })), '203.0.113.7')
   assert.equal(clientIpFromHeaders(headers({ 'x-real-ip': '198.51.100.2' })), '198.51.100.2')
-  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': '  ', 'x-real-ip': '198.51.100.2' })), '198.51.100.2')
+  // An unusable platform value falls through to the next header, and no
+  // usable header at all yields null.
+  assert.equal(clientIpFromHeaders(headers({ 'x-vercel-forwarded-for': '  ', 'x-forwarded-for': '  ', 'x-real-ip': '198.51.100.2' })), '198.51.100.2')
   assert.equal(clientIpFromHeaders(headers({})), null)
 })
 

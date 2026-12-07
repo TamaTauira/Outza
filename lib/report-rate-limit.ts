@@ -8,8 +8,12 @@ import { takeRateLimit } from '@/lib/upload-rate-limit'
  * every accepted report lands in the admin trust queue a solo operator reads,
  * so the endpoints need a bound that leaves genuine reporting untouched:
  *
- * - A genuine first-time reporter is never blocked: their identity has no
- *   stored reports yet, and the IP ceilings sit at flood-level volume.
+ * - The identity bound never blocks a first-time identified reporter
+ *   (their stored count is zero). The shared-IP bounds can block a first
+ *   report from an address that has already exhausted them (anonymous
+ *   15/hour, anyone 60/hour per IP) — the ceilings sit at flood-level
+ *   volume, so that only bites an address already flooding or shared
+ *   with one that is.
  * - A genuine user reporting several different listings in one sitting stays
  *   well under the identity allowance.
  * - Sustained flooding is throttled per identity and per client IP.
@@ -22,7 +26,11 @@ import { takeRateLimit } from '@/lib/upload-rate-limit'
  *    no new storage. The decision itself is the pure function
  *    identityReportLimitDecision below.
  *
- * 2. Client IP, counted with the codebase's established durable counter
+ * 2. Client IP, counted with the codebase's established durable counter.
+ *    Trust assumption: the IP comes from platform-set forwarding headers —
+ *    x-vercel-forwarded-for first, which Vercel's edge sets and a client
+ *    cannot spoof; the first hop of x-forwarded-for is only a fallback
+ *    (client-influenceable if a proxy is ever fronted), then x-real-ip.
  *    (takeRateLimit in lib/upload-rate-limit.ts, a Postgres fixed-window
  *    counter shared across serverless instances — no in-memory state, so no
  *    cold-start amnesia). Anonymous reporters are stored with no identity at
@@ -69,15 +77,17 @@ export function reportIdentityKey(identity: ReportIdentity): string {
   return identity.type === 'user' ? `report:user:${identity.value}` : `report:email:${identity.value}`
 }
 
-/** The client IP from the platform's forwarding headers: the first hop of
- *  x-forwarded-for, else x-real-ip, else null when neither is usable. */
+/** The client IP from the platform's forwarding headers, in trust order:
+ *  x-vercel-forwarded-for first (set by Vercel's edge; a client cannot
+ *  spoof it, so a forged x-forwarded-for is ignored on Vercel), then the
+ *  first hop of x-forwarded-for as a fallback, then x-real-ip. Null when
+ *  no header carries a usable value. */
 export function clientIpFromHeaders(get: (name: string) => string | null): string | null {
-  const forwarded = get('x-forwarded-for')
-  const first = forwarded?.split(',')[0]?.trim()
-  if (first && first.length <= 64 && !/\s/.test(first)) return first
-  const real = get('x-real-ip')?.trim()
-  if (real && real.length <= 64 && !/\s/.test(real)) return real
-  return null
+  const usable = (value: string | null | undefined): string | null => {
+    const first = value?.split(',')[0]?.trim()
+    return first && first.length <= 64 && !/\s/.test(first) ? first : null
+  }
+  return usable(get('x-vercel-forwarded-for')) ?? usable(get('x-forwarded-for')) ?? usable(get('x-real-ip'))
 }
 
 function hashIp(ip: string): string {
