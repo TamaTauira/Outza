@@ -6,6 +6,10 @@ import {
   ANON_PARTITION,
   CACHEABLE_API_PATHS,
   canCacheApiDataForPartition,
+  createPwaGenerationGuard,
+  runGuardedSessionProbe,
+  sessionProbeResult,
+  shouldCacheSessionResponse,
   EXCLUDED_NAVIGATION_PREFIXES,
   classifyPwaRequest,
   dataCacheName,
@@ -144,10 +148,10 @@ test('partitions are deterministic per account and distinct between accounts', a
 
 test('cache names carry the version and the partition, and only pages/data are partitioned', () => {
   const partition = 'fcdec6df4d44dbc637c7c5b58efface52a7f8a88535423430255be0bb89bedd8'
-  assert.equal(staticCacheName(), 'vibepeep-pwa-v3-static')
-  assert.equal(metaCacheName(), 'vibepeep-pwa-v3-meta')
-  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v3-pages-${partition}`)
-  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v3-data-anon')
+  assert.equal(staticCacheName(), 'vibepeep-pwa-v4-static')
+  assert.equal(metaCacheName(), 'vibepeep-pwa-v4-meta')
+  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v4-pages-${partition}`)
+  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v4-data-anon')
   assert.equal(isPartitionedCacheName(pagesCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(dataCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(staticCacheName()), false)
@@ -306,4 +310,136 @@ test('the definitive-sign-out probe reads a user id only from a real session bod
   assert.equal(sessionUserIdFromBody({ user: {} }), null)
   assert.equal(sessionUserIdFromBody({ user: { id: '' } }), null)
   assert.equal(sessionUserIdFromBody({ user: { id: 123 } }), null)
+})
+
+test('C1: a session response writes only when its body names the recorded account', async () => {
+  // Red re-review, PR 663, C1: the worker must never cache a session
+  // body that does not name the recorded account — a cached
+  // signed-out answer under an account partition re-creates the
+  // probe-3 wipe on the next cold offline load.
+  const partitionA = await partitionForUserId('user-a')
+  const partitionB = await partitionForUserId('user-b')
+  // The body names the recorded account: the write may proceed.
+  assert.equal(await shouldCacheSessionResponse({ user: { id: 'user-a' } }, partitionA), true)
+  // Signed-out / revoked bodies name no account: never write, never
+  // overwrite an existing entry.
+  assert.equal(await shouldCacheSessionResponse({}, partitionA), false)
+  assert.equal(await shouldCacheSessionResponse({ user: {} }, partitionA), false)
+  assert.equal(await shouldCacheSessionResponse({ user: { id: '' } }, partitionA), false)
+  assert.equal(await shouldCacheSessionResponse(null, partitionA), false)
+  assert.equal(await shouldCacheSessionResponse('garbage', partitionA), false)
+  assert.equal(await shouldCacheSessionResponse([], partitionA), false)
+  // A different account's body never writes under this partition.
+  assert.equal(await shouldCacheSessionResponse({ user: { id: 'user-b' } }, partitionA), false)
+  assert.equal(await shouldCacheSessionResponse({ user: { id: 'user-a' } }, partitionB), false)
+  // Never under anon or with no recorded partition.
+  assert.equal(await shouldCacheSessionResponse({ user: { id: 'user-a' } }, ANON_PARTITION), false)
+  assert.equal(await shouldCacheSessionResponse({ user: { id: 'user-a' } }, null), false)
+  assert.equal(await shouldCacheSessionResponse({ user: { id: 'user-a' } }, undefined), false)
+})
+
+test('C1: the worker session-write path keeps the body-match gate before its put', () => {
+  // Parity pin for public/sw.js (which cannot import lib/pwa.ts): the
+  // gate's structural markers must survive in the worker source, and
+  // the gate must be consulted inside networkFirstApiData BEFORE the
+  // session cache.put — losing the gate fails this test.
+  const swSource = readFileSync(
+    fileURLToPath(new URL('../public/sw.js', import.meta.url)),
+    'utf8',
+  )
+  assert.ok(swSource.includes('async function sessionBodyMatchesPartition'), 'worker body-match gate missing')
+  assert.ok(swSource.includes('function sessionUserIdFromBody'), 'worker session-body parser missing')
+  assert.ok(swSource.includes('crypto.subtle.digest'), 'worker partition derivation missing')
+  assert.ok(swSource.includes('derivedPartition === recordedPartition'), 'worker derived-partition comparison missing')
+  assert.ok(swSource.includes('response.clone().json()'), 'worker must parse a clone, not the live response')
+  const fnStart = swSource.indexOf('async function networkFirstApiData')
+  assert.ok(fnStart !== -1, 'networkFirstApiData not found in sw.js')
+  const fnSource = swSource.slice(fnStart)
+  const gateAt = fnSource.indexOf('sessionBodyMatchesPartition(')
+  // The definition-site call inside the helper itself is named
+  // differently; the call site in networkFirstApiData is the awaited
+  // assignment below.
+  const callAt = fnSource.indexOf('await sessionBodyMatchesPartition(')
+  assert.ok(callAt !== -1, 'networkFirstApiData does not consult the body-match gate')
+  const putAt = fnSource.indexOf('cache.put', callAt)
+  assert.ok(putAt !== -1 && callAt < putAt, 'the body-match gate must run before the session cache.put')
+  assert.ok(gateAt !== -1)
+  // The put-separation (minor, same round): the session/data put sits
+  // in its own try whose catch swallows, after the fetch try — pin
+  // the marker comment and the swallow so the structure cannot
+  // silently regress into the fetch try.
+  assert.ok(fnSource.includes('The put lives OUTSIDE the fetch try'), 'put-separation marker missing in networkFirstApiData')
+})
+
+test('C2: the probe is definitive only on a clean 200 object answer', () => {
+  // Red re-review, PR 663, C2: a 500/429/HTML error page from the
+  // session endpoint must post NOTHING, not anon — otherwise a
+  // transient endpoint failure wipes a signed-in user's caches.
+  assert.deepEqual(sessionProbeResult(200, { user: { id: 'user-123' } }), { definitive: true, userId: 'user-123' })
+  assert.deepEqual(sessionProbeResult(200, {}), { definitive: true, userId: null })
+  assert.deepEqual(sessionProbeResult(200, { user: { id: 'user-123', email: 'a@example.com' } }), { definitive: true, userId: 'user-123' })
+  // Non-200 statuses are never definitive, whatever the body says.
+  assert.deepEqual(sessionProbeResult(500, { user: { id: 'user-123' } }), { definitive: false })
+  assert.deepEqual(sessionProbeResult(500, {}), { definitive: false })
+  assert.deepEqual(sessionProbeResult(429, {}), { definitive: false })
+  assert.deepEqual(sessionProbeResult(404, {}), { definitive: false })
+  // A 200 whose body cannot be parsed (HTML error page, garbage) is
+  // not definitive.
+  assert.deepEqual(sessionProbeResult(200, null, true), { definitive: false })
+  assert.deepEqual(sessionProbeResult(200, '<html>error</html>', true), { definitive: false })
+  // A 200 with a parseable but non-object body is not definitive.
+  assert.deepEqual(sessionProbeResult(200, []), { definitive: false })
+  assert.deepEqual(sessionProbeResult(200, null), { definitive: false })
+  assert.deepEqual(sessionProbeResult(200, 'user-123'), { definitive: false })
+  assert.deepEqual(sessionProbeResult(200, 42), { definitive: false })
+})
+
+test('C3: a stale probe never posts after a newer invocation supersedes it', async () => {
+  // Red re-review, PR 663, C3, as a literal sequence: a signed-out
+  // probe starts (slow); the user signs in as B and B's invocation
+  // advances the guard; the stale probe then resolves as a definitive
+  // signed-out — it must post NOTHING.
+  const guard = createPwaGenerationGuard()
+  const posted: Array<string | null> = []
+  let resolveProbe: ((value: { definitive: true; userId: null }) => void) | null = null
+  const probePromise = runGuardedSessionProbe(
+    () => new Promise((resolve) => { resolveProbe = resolve }),
+    async (userId) => { posted.push(userId) },
+    guard,
+  )
+  // B signs in while the probe is in flight: a newer invocation.
+  guard.advance()
+  resolveProbe!({ definitive: true, userId: null })
+  assert.equal(await probePromise, 'superseded')
+  assert.deepEqual(posted, [])
+  // A current definitive probe still posts its result.
+  const guard2 = createPwaGenerationGuard()
+  const posted2: Array<string | null> = []
+  const outcome2 = await runGuardedSessionProbe(
+    async () => ({ definitive: true, userId: null }),
+    async (userId) => { posted2.push(userId) },
+    guard2,
+  )
+  assert.equal(outcome2, 'posted')
+  assert.deepEqual(posted2, [null])
+  // A current definitive probe naming an account posts that account.
+  const guard3 = createPwaGenerationGuard()
+  const posted3: Array<string | null> = []
+  const outcome3 = await runGuardedSessionProbe(
+    async () => ({ definitive: true, userId: 'user-b' }),
+    async (userId) => { posted3.push(userId) },
+    guard3,
+  )
+  assert.equal(outcome3, 'posted')
+  assert.deepEqual(posted3, ['user-b'])
+  // A non-definitive probe posts nothing (the C2/offline branch).
+  const guard4 = createPwaGenerationGuard()
+  const posted4: Array<string | null> = []
+  const outcome4 = await runGuardedSessionProbe(
+    async () => ({ definitive: false }),
+    async (userId) => { posted4.push(userId) },
+    guard4,
+  )
+  assert.equal(outcome4, 'not-definitive')
+  assert.deepEqual(posted4, [])
 })

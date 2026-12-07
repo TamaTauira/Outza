@@ -27,7 +27,13 @@
  *    and renders its on-device data. Online answers are always
  *    authoritative (NetworkFirst) and re-cache; a cached session is
  *    only ever read from the CURRENT recorded partition's data cache,
- *    so no session answer can cross accounts.
+ *    so no session answer can cross accounts. The write is body-gated
+ *    (red re-review, PR 663, C1): a session response is written only
+ *    when the account its body names derives to the recorded
+ *    partition — a cached signed-out answer under an account partition
+ *    re-creates the probe-3 wipe, because the next cold offline load
+ *    would serve it, confirm it, post `anon` and delete the account's
+ *    offline caches.
  *  - Navigations to /admin, /promoter, /account, /login, /signup and
  *    /api/* are network only, never cached.
  *
@@ -44,7 +50,7 @@
  */
 'use strict';
 
-var VERSION = 'v3';
+var VERSION = 'v4';
 var PREFIX = 'vibepeep-pwa';
 var STATIC_CACHE = PREFIX + '-' + VERSION + '-static';
 var META_CACHE = PREFIX + '-' + VERSION + '-meta';
@@ -90,6 +96,49 @@ function isValidPartition(partition) {
     typeof partition === 'string' &&
     (partition === 'anon' || /^[a-f0-9]{64}$/.test(partition))
   );
+}
+
+/* SHA-256 hex of a user id — the same derivation lib/pwa.ts performs
+ * in partitionForUserId, so a partition derived here is comparable to
+ * the recorded partition the page posted. */
+async function partitionForUserId(userId) {
+  var digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(userId),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map(function (byte) { return byte.toString(16).padStart(2, '0'); })
+    .join('');
+}
+
+/* The account id a session body names, or null when it names none.
+ * Mirrors sessionUserIdFromBody in lib/pwa.ts. */
+function sessionUserIdFromBody(body) {
+  if (!body || typeof body !== 'object') return null;
+  var user = body.user;
+  if (!user || typeof user !== 'object') return null;
+  return typeof user.id === 'string' && user.id.length > 0 ? user.id : null;
+}
+
+/* The C1 body-match gate (red re-review, PR 663): a session response
+ * may be written into the recorded partition's data cache ONLY when
+ * the account its body names derives to exactly that recorded
+ * partition. A body naming no account (a signed-out `{}`, a revoked
+ * session, an unparseable body) never writes and never overwrites an
+ * existing entry; a body naming a different account never writes
+ * either (the partition post will switch partitions and delete this
+ * cache shortly anyway). Mirrors shouldCacheSessionResponse in
+ * lib/pwa.ts; the parity test in lib/pwa.test.ts asserts this gate's
+ * structural markers survive in this file. WHY it matters: a cached
+ * signed-out answer under an account partition re-creates the probe-3
+ * wipe — the next cold offline load serves it, the page confirms it,
+ * posts `anon`, and the worker deletes the account's offline caches. */
+async function sessionBodyMatchesPartition(body, recordedPartition) {
+  var userId = sessionUserIdFromBody(body);
+  if (!userId) return false;
+  if (!recordedPartition || recordedPartition === 'anon') return false;
+  var derivedPartition = await partitionForUserId(userId);
+  return derivedPartition === recordedPartition;
 }
 
 function isPartitionedCacheName(name) {
@@ -264,7 +313,14 @@ async function staleWhileRevalidate(request, event) {
   var network = fetch(request)
     .then(async function (response) {
       if (isCacheable(request, response)) {
-        await cache.put(request, response.clone());
+        // The put is swallowed separately (red re-review, PR 663): a
+        // throwing put (Vary: *, quota) must not turn a successful
+        // fetch into a cache miss / error for the caller.
+        try {
+          await cache.put(request, response.clone());
+        } catch (putErr) {
+          // Best-effort: the live response is still returned below.
+        }
       }
       return response;
     })
@@ -287,22 +343,9 @@ async function networkFirstNavigation(request) {
   var record = await getMetaRecord();
   var partition = record ? record.partition : null;
   var epoch = record ? record.epoch : 0;
+  var response;
   try {
-    var response = await fetch(request);
-    // Fail-closed: no recorded partition, no partitioned write — the page
-    // is served from the network and simply is not kept for offline.
-    if (partition && isCacheable(request, response)) {
-      // Purge-epoch guard: if a purge or partition change landed while
-      // this fetch was in flight, skip the write rather than recreate
-      // a just-deleted cache under a dead partition.
-      var current = await getMetaRecord();
-      if (metaRecordStill(current, partition, epoch)) {
-        var cache = await caches.open(pagesCacheName(partition));
-        await cache.put(request, response.clone());
-        await trimPagesCache(cache);
-      }
-    }
-    return response;
+    response = await fetch(request);
   } catch (err) {
     if (partition) {
       var pages = await caches.open(pagesCacheName(partition));
@@ -314,6 +357,29 @@ async function networkFirstNavigation(request) {
     if (offline) return offline;
     throw err;
   }
+  // The fetch succeeded: the live response is returned whatever the
+  // cache write does. The put lives OUTSIDE the fetch try (red
+  // re-review, PR 663) so a throwing put (Vary: *, quota) can never
+  // fall into the catch above and serve a stale cached page instead
+  // of the live response just fetched.
+  // Fail-closed: no recorded partition, no partitioned write — the page
+  // is served from the network and simply is not kept for offline.
+  if (partition && isCacheable(request, response)) {
+    try {
+      // Purge-epoch guard: if a purge or partition change landed while
+      // this fetch was in flight, skip the write rather than recreate
+      // a just-deleted cache under a dead partition.
+      var current = await getMetaRecord();
+      if (metaRecordStill(current, partition, epoch)) {
+        var cache = await caches.open(pagesCacheName(partition));
+        await cache.put(request, response.clone());
+        await trimPagesCache(cache);
+      }
+    } catch (putErr) {
+      // Best-effort: a failed write never masks the live response.
+    }
+  }
+  return response;
 }
 
 async function networkFirstApiData(request) {
@@ -333,19 +399,19 @@ async function networkFirstApiData(request) {
   // delete it along with the account's saved/itinerary entries, so no
   // cached session can survive the sign-out that ends it. A session
   // response seen while `anon` or unpartitioned (a signed-out answer,
-  // `{}`) is never written anywhere.
+  // `{}`) is never written anywhere. On top of that, the session write
+  // is body-gated (sessionBodyMatchesPartition, C1 above): even under
+  // a real account partition, only a body naming THAT account writes.
+  var isSessionRequest = false;
   try {
-    var response = await fetch(request);
-    if (canCache && isCacheable(request, response)) {
-      // Purge-epoch guard, as in networkFirstNavigation: a purge or
-      // partition change during the fetch voids this write.
-      var current = await getMetaRecord();
-      if (metaRecordStill(current, partition, epoch)) {
-        var cache = await caches.open(dataCacheName(partition));
-        await cache.put(request, response.clone());
-      }
-    }
-    return response;
+    isSessionRequest =
+      new URL(request.url).pathname === '/api/auth/session';
+  } catch (err) {
+    isSessionRequest = false;
+  }
+  var response;
+  try {
+    response = await fetch(request);
   } catch (err) {
     if (canCache) {
       var data = await caches.open(dataCacheName(partition));
@@ -354,6 +420,48 @@ async function networkFirstApiData(request) {
     }
     throw err;
   }
+  // The fetch succeeded: the live response is returned whatever the
+  // cache write does. The put lives OUTSIDE the fetch try (red
+  // re-review, PR 663) so a throwing put (Vary: *, quota) can never
+  // fall into the catch above and serve a stale cached response
+  // instead of the live response just fetched.
+  if (canCache && isCacheable(request, response)) {
+    try {
+      var shouldWrite = true;
+      if (isSessionRequest) {
+        // C1 body-match gate: parse a CLONE (the live response body
+        // stays untouched for the page) and write only when the body
+        // names the recorded account. No write — and no overwrite of
+        // any existing entry — for a signed-out, revoked, unparseable
+        // or different-account body; the existing entry, if any, is
+        // left exactly as it was.
+        var sessionBody = null;
+        try {
+          sessionBody = await response.clone().json();
+        } catch (parseErr) {
+          sessionBody = null;
+        }
+        shouldWrite = await sessionBodyMatchesPartition(
+          sessionBody,
+          partition,
+        );
+      }
+      if (shouldWrite) {
+        // Purge-epoch guard, as in networkFirstNavigation: a purge or
+        // partition change during the fetch voids this write. The
+        // record is re-read AFTER the (async) body gate, so a change
+        // that landed while the body was being parsed also voids it.
+        var current = await getMetaRecord();
+        if (metaRecordStill(current, partition, epoch)) {
+          var cache = await caches.open(dataCacheName(partition));
+          await cache.put(request, response.clone());
+        }
+      }
+    } catch (putErr) {
+      // Best-effort: a failed write never masks the live response.
+    }
+  }
+  return response;
 }
 
 self.addEventListener('install', function (event) {

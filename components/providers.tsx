@@ -97,7 +97,17 @@ function PwaSync() {
       posted.current = null
       const id = currentId.current
       void (async () => {
+        // Route through the same guarded code path as every other
+        // posting (red re-review, PR 663, C3): ensurePwaPartition's
+        // null path probes under the generation guard, so a probe
+        // started from this stale capture can never land after a
+        // newer sign-in and overwrite its partition.
         await ensurePwaPartition(id, { force: true })
+        // The session may have changed while the (possibly probing)
+        // call was in flight: only record the marker if the account
+        // captured at the event is still the current one — otherwise
+        // the newer resolution's own effect owns the marker now.
+        if (currentId.current !== id) return
         // Only a real account's partition can be marked as posted: for
         // a signed-out resolution the probe inside ensurePwaPartition
         // decides what (if anything) was posted — see PwaSync above.

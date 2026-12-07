@@ -20,7 +20,7 @@
 
 export const PWA_CACHE_PREFIX = 'vibepeep-pwa'
 /** Must match `VERSION` in public/sw.js. Bumped on any worker change. */
-export const PWA_CACHE_VERSION = 'v3'
+export const PWA_CACHE_VERSION = 'v4'
 
 export const ANON_PARTITION = 'anon'
 
@@ -78,6 +78,115 @@ export function sessionUserIdFromBody(body: unknown): string | null {
   if (!user || typeof user !== 'object') return null
   const id = (user as { id?: unknown }).id
   return typeof id === 'string' && id.length > 0 ? id : null
+}
+
+/**
+ * Whether a `/api/auth/session` response body may be written into the
+ * recorded partition's data cache — the page-side mirror of the
+ * worker's C1 body-match gate (red re-review, PR 663). True ONLY when
+ * the body names an account whose derived partition EQUALS the
+ * recorded partition. A body naming no account (signed-out, revoked,
+ * unparseable), a body naming a different account, and any body seen
+ * under `anon` or no recorded partition all return false: no write,
+ * and no overwrite of any existing entry. WHY: a cached signed-out
+ * answer under an account partition re-creates the probe-3 wipe — the
+ * next cold offline load serves it, confirms it, posts `anon`, and
+ * the worker deletes the account's offline caches.
+ */
+export async function shouldCacheSessionResponse(
+  body: unknown,
+  recordedPartition: string | null | undefined,
+): Promise<boolean> {
+  if (!canCacheApiDataForPartition(recordedPartition)) return false
+  const userId = sessionUserIdFromBody(body)
+  if (!userId) return false
+  const derived = await partitionForUserId(userId)
+  return derived === recordedPartition
+}
+
+export type SessionProbeResult =
+  | { definitive: true; userId: string | null }
+  | { definitive: false }
+
+/**
+ * Classify a session-probe response — the C2 rule (red re-review,
+ * PR 663). The probe is definitive ONLY for HTTP 200 with a parseable
+ * JSON body that is an object: a user id means that account, no user
+ * id means signed-out. Any non-200 status (a 500/429/error page from
+ * an endpoint that has historically taken 10-20s and failed under DB
+ * load), an unparseable body, or a non-object body (array, null,
+ * string) is NOT definitive — the caller posts nothing, exactly as
+ * for a thrown fetch. Pure so the rule is pinned by literal tests.
+ */
+export function sessionProbeResult(
+  status: number,
+  body: unknown,
+  bodyParseFailed: boolean = false,
+): SessionProbeResult {
+  if (status !== 200) return { definitive: false }
+  if (bodyParseFailed) return { definitive: false }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { definitive: false }
+  }
+  return { definitive: true, userId: sessionUserIdFromBody(body) }
+}
+
+/**
+ * A monotonic generation guard for partition postings — the C3 rule
+ * (red re-review, PR 663). Every ensurePwaPartition invocation
+ * advances the generation; a slow probe captures its generation
+ * before probing and may post its result only while that generation
+ * is still current. A factory (not a singleton export) so the guard
+ * logic is unit-testable in isolation, in the injectable style of
+ * attemptSignOut in lib/sign-out.ts.
+ */
+export interface PwaGenerationGuard {
+  advance: () => number
+  isCurrent: (generation: number) => boolean
+  current: () => number
+}
+
+export function createPwaGenerationGuard(): PwaGenerationGuard {
+  let generation = 0
+  return {
+    advance: () => {
+      generation += 1
+      return generation
+    },
+    isCurrent: (candidate) => candidate === generation,
+    current: () => generation,
+  }
+}
+
+/** The module-level guard every partition posting is sequenced by. */
+export const pwaPartitionGuard = createPwaGenerationGuard()
+
+export type GuardedProbeOutcome = 'posted' | 'not-definitive' | 'superseded'
+
+/**
+ * Run a session probe under the generation guard and post its result
+ * only if it is definitive AND still current — the C3 sequencing at
+ * the heart of ensurePwaPartition's null path, injectable so the
+ * stale-probe race is unit-testable without a network or a worker.
+ * `post` receives the probe's user id (null means definitive
+ * signed-out, i.e. post `anon`).
+ */
+export async function runGuardedSessionProbe(
+  probe: () => Promise<SessionProbeResult>,
+  post: (userId: string | null) => Promise<void>,
+  guard: PwaGenerationGuard,
+): Promise<GuardedProbeOutcome> {
+  const captured = guard.advance()
+  const result = await probe()
+  if (!result.definitive) return 'not-definitive'
+  // A newer ensurePwaPartition invocation (e.g. a sign-in) superseded
+  // this probe while it was in flight: post NOTHING. Posting the
+  // stale result last would delete the newer account's caches and,
+  // because the newer caller already marked its partition posted,
+  // nothing would ever re-post.
+  if (!guard.isCurrent(captured)) return 'superseded'
+  await post(result.userId)
+  return 'posted'
 }
 
 /**
@@ -292,7 +401,7 @@ let partitionMemo: { userId: string | null; promise: Promise<void> } | null =
 /** The memoised register + post at the heart of ensurePwaPartition. */
 function postPartitionForUser(
   userId: string | null,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; generation?: number } = {},
 ): Promise<void> {
   if (!options.force && partitionMemo?.userId === userId) {
     return partitionMemo.promise
@@ -300,6 +409,16 @@ function postPartitionForUser(
   const promise = (async () => {
     try {
       await registerPwaServiceWorker()
+      // C3, second check at the moment of posting: if a newer
+      // invocation superseded this one while registration was in
+      // flight, this post is stale — skip it; the newer invocation
+      // posts its own partition.
+      if (
+        options.generation !== undefined &&
+        !pwaPartitionGuard.isCurrent(options.generation)
+      ) {
+        return
+      }
       const partition = await partitionForUserId(userId)
       await postActivePartition(partition)
     } catch {
@@ -313,28 +432,28 @@ function postPartitionForUser(
 
 /**
  * Ask the session endpoint directly who is signed in, for the
- * definitive-sign-out rule in ensurePwaPartition. Any HTTP response is
- * an answer and rules: a body naming a user is that account; an empty
- * session is a definitive signed-out. Only a THROWN fetch — the
- * endpoint unreachable, i.e. offline with no cached session answer for
- * the worker to serve — is not an answer at all. (Offline WITH a
- * cached session answer, this fetch is served that answer by the
- * worker, so it still rules: the last account on this device stays
- * the offline identity.)
+ * definitive-sign-out rule in ensurePwaPartition. Only a CLEAN answer
+ * rules (red re-review, PR 663, C2): HTTP 200 with a parseable JSON
+ * object body — a body naming a user is that account; an empty
+ * session is a definitive signed-out. A non-200 status, an
+ * unparseable or non-object body, and a THROWN fetch (the endpoint
+ * unreachable, i.e. offline with no cached session answer for the
+ * worker to serve) are all NOT definitive: nothing is posted.
+ * (Offline WITH a cached session answer, this fetch is served that
+ * answer by the worker, so it still rules: the last account on this
+ * device stays the offline identity.)
  */
-async function probeSessionUserId(): Promise<
-  { definitive: true; userId: string | null } | { definitive: false }
-> {
+async function probeSessionUserId(): Promise<SessionProbeResult> {
   try {
     const response = await fetch(SESSION_API_PATH)
     let body: unknown = null
+    let bodyParseFailed = false
     try {
       body = await response.json()
     } catch {
-      // An answer with no readable session body names no user.
-      body = null
+      bodyParseFailed = true
     }
-    return { definitive: true, userId: sessionUserIdFromBody(body) }
+    return sessionProbeResult(response.status, body, bodyParseFailed)
   } catch {
     return { definitive: false }
   }
@@ -369,6 +488,15 @@ async function probeSessionUserId(): Promise<
  * untouched, so the last account on this device remains the offline
  * identity.
  *
+ * Sequencing (red re-review, PR 663, C3): postings are ordered by
+ * the monotonic pwaPartitionGuard. A probe is slow (session fetches
+ * can take seconds); if the user signs in while a signed-out probe is
+ * in flight, the sign-in's invocation advances the generation, and
+ * the stale probe — even if it later resolves as a definitive
+ * signed-out — posts NOTHING instead of landing last, deleting the
+ * new account's caches and stranding the worker on `anon` while the
+ * app is signed in.
+ *
  * `force` bypasses the memo — used after a `controllerchange`, when a
  * mid-session worker update may have deleted the meta cache and the
  * partition must be posted again or offline caching silently pauses
@@ -378,13 +506,34 @@ export function ensurePwaPartition(
   userId: string | null,
   options: { force?: boolean } = {},
 ): Promise<void> {
-  if (userId !== null) return postPartitionForUser(userId, options)
+  if (userId !== null) {
+    // A definitive account resolution advances the generation FIRST,
+    // so any probe still in flight from an earlier signed-out
+    // resolution is superseded and will post nothing when it lands.
+    pwaPartitionGuard.advance()
+    // No generation is carried into the post itself: a duplicate call
+    // for the SAME account returns the memoised in-flight post, and
+    // that post must not be invalidated by the duplicate's advance —
+    // posting this account's partition is still the right outcome.
+    // The advance alone is what supersedes any in-flight probe.
+    return postPartitionForUser(userId, options)
+  }
   return (async () => {
     try {
-      const probe = await probeSessionUserId()
-      // Not definitive: post nothing, touch nothing.
-      if (!probe.definitive) return
-      await postPartitionForUser(probe.userId, options)
+      await runGuardedSessionProbe(
+        () => probeSessionUserId(),
+        (probedUserId) =>
+          postPartitionForUser(probedUserId, {
+            ...options,
+            // Carry the guard's CURRENT generation (the one
+            // runGuardedSessionProbe just validated) so the second,
+            // at-post-time check inside postPartitionForUser can
+            // still skip this post if a newer invocation lands while
+            // registration is in flight.
+            generation: pwaPartitionGuard.current(),
+          }),
+        pwaPartitionGuard,
+      )
     } catch {
       // Never reject (see postPartitionForUser): callers gate syncs on
       // this, and a partition failure must not block them.
