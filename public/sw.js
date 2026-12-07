@@ -11,9 +11,23 @@
  *    are neither written nor read (fail-closed) — a shared browser must
  *    never serve one account's Saved/Itinerary to the next account
  *    (the cross-account leak class, E2E-38).
- *  - Only two API responses may be cached at all: GET /api/me/saved and
- *    GET /api/me/itinerary, HTTP 200 only, and only while a real account
- *    partition is active. Everything else under /api/ is network only.
+ *  - Only three API responses may be cached at all: GET /api/me/saved,
+ *    GET /api/me/itinerary and GET /api/auth/session, HTTP 200 only, and
+ *    only while a real account partition is active. Everything else
+ *    under /api/ is network only.
+ *  - The session endpoint is the bridge that makes offline work at all
+ *    (pre-live audit, PR #663, probe 3): it was originally never cached,
+ *    so a cold OFFLINE document load resolved as signed-out, the page
+ *    posted the `anon` partition, and the partition change deleted the
+ *    signed-in account's pages+data caches — the first offline load
+ *    wiped the offline store and rendered the personal surfaces as
+ *    guest state. Now the account's own session answer is cached in
+ *    that account's data cache under the stricter rules in
+ *    networkFirstApiData, so offline the app resolves as that account
+ *    and renders its on-device data. Online answers are always
+ *    authoritative (NetworkFirst) and re-cache; a cached session is
+ *    only ever read from the CURRENT recorded partition's data cache,
+ *    so no session answer can cross accounts.
  *  - Navigations to /admin, /promoter, /account, /login, /signup and
  *    /api/* are network only, never cached.
  *
@@ -30,7 +44,7 @@
  */
 'use strict';
 
-var VERSION = 'v2';
+var VERSION = 'v3';
 var PREFIX = 'vibepeep-pwa';
 var STATIC_CACHE = PREFIX + '-' + VERSION + '-static';
 var META_CACHE = PREFIX + '-' + VERSION + '-meta';
@@ -38,7 +52,12 @@ var PARTITION_KEY = '/__vibepeep/active-partition';
 var MAX_PAGES_PER_PARTITION = 30;
 var OFFLINE_URL = '/offline.html';
 
-var CACHEABLE_API_PATHS = ['/api/me/saved', '/api/me/itinerary'];
+var CACHEABLE_API_PATHS = [
+  '/api/me/saved',
+  '/api/me/itinerary',
+  '/api/auth/session',
+];
+
 var EXCLUDED_NAVIGATION_PREFIXES = [
   '/admin',
   '/promoter',
@@ -305,6 +324,16 @@ async function networkFirstApiData(request) {
   // real account partition is active — never for `anon`, never with no
   // partition recorded.
   var canCache = !!partition && partition !== 'anon';
+  // The session answer is held to the same conditions, and they are
+  // stricter for it in effect: its cache key carries no `?owner=`
+  // discriminator, so the partition's data cache name is the ONLY
+  // isolation — the entry is written to, and read back from, the data
+  // cache of the partition recorded above and no other. It therefore
+  // dies with that cache: the sign-out purge and any partition change
+  // delete it along with the account's saved/itinerary entries, so no
+  // cached session can survive the sign-out that ends it. A session
+  // response seen while `anon` or unpartitioned (a signed-out answer,
+  // `{}`) is never written anywhere.
   try {
     var response = await fetch(request);
     if (canCache && isCacheable(request, response)) {
