@@ -12,7 +12,8 @@ import { placeholderAbsolute } from '@/lib/placeholders'
 import { presentListing } from '@/lib/categories'
 import { stripTrackingParams } from '@/lib/listing-link'
 import { evaluateSeasons, type SeasonDecision } from '@/lib/seasons'
-import { addDaysKey, addressInOtherState, cityToday, eventPath, isLandingSuburb, isPastEvent, isTonightSlot, namesAnotherTown, slugify, tzOffset, weekendRange, TOPICS, type GuideFact, type TopicDef, type TopicKey, type WhenKey } from '@/lib/seo'
+import { addDaysKey, addressInOtherState, cityToday, eventPath, isLandingSuburb, isTonightSlot, namesAnotherTown, slugify, tzOffset, weekendRange, TOPICS, type GuideFact, type TopicDef, type TopicKey, type WhenKey } from '@/lib/seo'
+import { resolveEventEnded, type EventOccurrenceLike } from '@/lib/event-ended'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
 import { HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND } from '@/lib/community-shared'
@@ -248,6 +249,8 @@ export type LandingShapeRow = {
   endTime?: string | null
   endsAt?: Date | string | null
   allDay?: boolean | null
+  startsAt?: Date | string | null
+  occurrences?: EventOccurrenceLike[] | null
   ticketUrl?: string | null
   source?: string | null
   description?: string | null
@@ -262,7 +265,7 @@ export type LandingShapeRow = {
  * a count can never be built on drops the list does not make.
  */
 export function shapeLandingRows<T extends LandingShapeRow>(rows: T[], city: CityDef): T[] {
-  return collapseShowings(rows.filter((e) => !addressInOtherState(e.venueAddress, city) && !namesAnotherTown(city.name, e) && !isPastEvent(e) && !hiddenFromPublic(e)))
+  return collapseShowings(rows.filter((e) => !addressInOtherState(e.venueAddress, city) && !namesAnotherTown(city.name, e) && !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e)))
 }
 
 /**
@@ -1410,8 +1413,9 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
     tx.event.findMany({
       where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(until) }, AND: [...PUBLIC_EVENT_AND] },
       select: {
-        id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, venueName: true, venueAddress: true, suburb: true,
+        id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, venueName: true, venueAddress: true, suburb: true,
         category: true, subTags: true, isFree: true, isLGBTI: true,
+        occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
       },
     }),
     tx.localListing.findMany({
@@ -1426,7 +1430,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
     // (shapeLandingRows): the guide model must not build a suburb guide
     // for a town the landing lists themselves refuse to show — a Hobart
     // guide linking Devonport or Invermay as Hobart suburbs was E2E-28.
-    if (addressInOtherState(raw.venueAddress, city) || namesAnotherTown(city.name, raw) || isPastEvent({ ...raw, city: city.name }) || hiddenFromPublic({ ...raw, city: city.name })) continue
+    if (addressInOtherState(raw.venueAddress, city) || namesAnotherTown(city.name, raw) || resolveEventEnded({ ...raw, city: city.name }, raw.occurrences) || hiddenFromPublic({ ...raw, city: city.name })) continue
     const shown = presentListing({ ...raw, city: city.name })
     const suburb = raw.suburb?.trim() || null
     titles.add(normTitle(shown.title))

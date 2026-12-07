@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/prisma'
 import { CITIES, cityDef } from '@/lib/cities'
 import { assessEditorial, EDITORIAL_GUIDES, editorialPath } from '@/lib/editorial'
-import { addDaysKey, cityPath, cityToday, eventPath, isPastEvent } from '@/lib/seo'
+import { addDaysKey, cityPath, cityToday, eventPath } from '@/lib/seo'
+import { resolveEventEnded } from '@/lib/event-ended'
 import { loadCityGuideModels } from '@/lib/seo-server'
 import { siteUrl } from '@/lib/site-url'
 import { addDaysStr, localPath, occurrences, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
@@ -129,12 +130,12 @@ export function eventsSitemapXml(page: number) {
     const origin = siteUrl()
     const events = await prisma.event.findMany({
       where: eventWhere(),
-      select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, city: true, updatedAt: true, lastVerifiedAt: true },
+      select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, city: true, updatedAt: true, lastVerifiedAt: true, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
       orderBy: { id: 'asc' },
       skip: (safe - 1) * PAGE,
       take: PAGE,
     }).catch(() => [])
-    const visible = events.filter((e) => !isPastEvent(e) && !hiddenFromPublic(e))
+    const visible = events.filter((e) => !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e))
     return urlset(visible.map((e) => ({ loc: `${origin}${eventPath(e)}`, lastmod: e.lastVerifiedAt ?? e.updatedAt })))
   })
 }

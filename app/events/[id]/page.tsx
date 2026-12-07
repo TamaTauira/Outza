@@ -3,7 +3,8 @@ import { headers } from 'next/headers'
 import { notFound, permanentRedirect } from 'next/navigation'
 import { getPublicEvent, personalizeEvent } from '@/lib/event-detail'
 import { boardClockLine } from '@/lib/listing-window'
-import { eventPath, isPastEvent as isPast } from '@/lib/seo'
+import { eventPath } from '@/lib/seo'
+import { resolveEventEnded } from '@/lib/event-ended'
 import { eventImageUrl, eventJsonLd, jsonLdString } from '@/lib/seo-server'
 import { siteUrl } from '@/lib/site-url'
 import { openGraphImage } from '@/lib/share-image'
@@ -20,7 +21,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const data = await getPublicEvent(param)
   const ev = data?.event
   if (!ev) return { title: 'Event not found', robots: { index: false }, openGraph: { title: 'Event not found · VibePeep' } }
-  const ended = isPast(ev)
+  const ended = resolveEventEnded(ev, ev.occurrences)
   const canonicalTarget = data.duplicateTarget
   const dateLabel = new Date(ev.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
   const where = [ev.venueName, ev.suburb && ev.suburb !== ev.city && !suburbIsVenueName(ev.suburb, ev.venueName) ? ev.suburb : null, ev.city].filter(Boolean).join(', ')
@@ -78,7 +79,7 @@ export default async function EventPage({ params, searchParams }: Props) {
 
   const origin = siteUrl()
   const ev = data.event
-  const ended = isPast(ev)
+  const ended = resolveEventEnded(ev, ev.occurrences)
   const ld = !ev.duplicateOfId && !ended ? eventJsonLd(ev, origin) : null
   const initial = JSON.parse(JSON.stringify(data))
 

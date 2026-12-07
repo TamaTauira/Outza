@@ -27,7 +27,8 @@ import { FollowPromoterButton } from '@/components/follow-promoter-button'
 import { FollowListing } from '@/components/follow-listing'
 import { AddToPlanButton } from '@/components/add-to-plan'
 import { cityDef, displaySuburb } from '@/lib/cities'
-import { cityPath, isPastEvent } from '@/lib/seo'
+import { cityPath } from '@/lib/seo'
+import { resolveEventEnded } from '@/lib/event-ended'
 import { eventDetailPrice } from '@/lib/event-facts'
 import { eventEntryLine } from '@/lib/event-entry'
 import { boardClockLine, hasPublishedEndTime } from '@/lib/listing-window'
@@ -178,15 +179,16 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
         event.quality?.price?.freeNote ?? null,
       ].filter((note): note is string => !!note)
     : []
-  const ended = isPastEvent({
+  const ended = resolveEventEnded({
     date: event.date,
+    startsAt: event.startsAt,
     endDate: event.endDate,
     time: event.time,
     endTime: event.endTime,
     endsAt: event.endsAt,
     allDay: event.allDay,
     city: event.city,
-  })
+  }, event.occurrences)
   const sourceLink = (className: string, hideIcon = false, label?: string) => outbound && (
     <a
       href={outbound.href}
