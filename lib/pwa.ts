@@ -20,7 +20,7 @@
 
 export const PWA_CACHE_PREFIX = 'vibepeep-pwa'
 /** Must match `VERSION` in public/sw.js. Bumped on any worker change. */
-export const PWA_CACHE_VERSION = 'v1'
+export const PWA_CACHE_VERSION = 'v2'
 
 export const ANON_PARTITION = 'anon'
 
@@ -48,7 +48,7 @@ export const EXCLUDED_NAVIGATION_PREFIXES: readonly string[] = [
 ]
 
 /** Brand icons and the manifest: content-stable, safe to share across accounts. */
-const STATIC_PATHS: ReadonlySet<string> = new Set([
+export const STATIC_PATHS: ReadonlySet<string> = new Set([
   '/favicon.ico',
   '/icon-192.png',
   '/icon-512.png',
@@ -88,6 +88,20 @@ export function dataCacheName(
   version: string = PWA_CACHE_VERSION,
 ): string {
   return `${PWA_CACHE_PREFIX}-${version}-data-${partition}`
+}
+
+/**
+ * True for the worker's meta cache of ANY version (the cache that records
+ * the active partition). The sign-out purge deletes these too — across
+ * versions, not just the current one — because a surviving meta record
+ * would let a worker keep treating a dead partition as active. Kept
+ * separate from isPartitionedCacheName so that helper's meaning (pages/
+ * data only) does not silently change for its other callers.
+ */
+export function isMetaCacheName(name: string): boolean {
+  return (
+    name.startsWith(`${PWA_CACHE_PREFIX}-`) && name.endsWith('-meta')
+  )
 }
 
 /** True for the per-partition pages/data caches (never static or meta). */
@@ -225,6 +239,51 @@ function postToWorker(message: unknown): void {
     .catch(() => {})
 }
 
+let partitionMemo: { userId: string | null; promise: Promise<void> } | null =
+  null
+
+/**
+ * Register the worker (if needed) and post the cache partition for
+ * `userId`, resolving in ALL cases — service worker unsupported or
+ * registration failing resolves too, because with no worker there is no
+ * cache and therefore nothing for a caller to wait on. Memoised per
+ * account id, so the session watchers share one post.
+ *
+ * Why callers gate on this (red review, PR #663): SavedSync fires the
+ * first account sync the moment the session resolves. If that sync ran
+ * before the new account's partition reached the worker, its response
+ * was written under the PREVIOUS account's partition — and a failed
+ * fetch could be answered from that partition's cache, persisting the
+ * previous account's saves into the new account's store. Awaiting this
+ * before the first sync closes that race; the `?owner=` discriminator
+ * on the saved read (lib/saved.ts) is the second, independent layer.
+ *
+ * `force` bypasses the memo — used after a `controllerchange`, when a
+ * mid-session worker update may have deleted the meta cache and the
+ * partition must be posted again or offline caching silently pauses
+ * for the rest of the session.
+ */
+export function ensurePwaPartition(
+  userId: string | null,
+  options: { force?: boolean } = {},
+): Promise<void> {
+  if (!options.force && partitionMemo?.userId === userId) {
+    return partitionMemo.promise
+  }
+  const promise = (async () => {
+    try {
+      await registerPwaServiceWorker()
+      const partition = await partitionForUserId(userId)
+      await postActivePartition(partition)
+    } catch {
+      // Never reject: a partition failure must not block account sync —
+      // with no working worker there is no cache risk to gate against.
+    }
+  })()
+  partitionMemo = { userId, promise }
+  return promise
+}
+
 /** Tell the worker which account partition is active on this device now. */
 export async function postActivePartition(partition: string): Promise<void> {
   if (!isValidPartition(partition)) return
@@ -232,10 +291,14 @@ export async function postActivePartition(partition: string): Promise<void> {
 }
 
 /**
- * Delete every partitioned (per-account) cache from the page side — this
- * works even while the worker is asleep — and tell the worker to forget the
- * recorded partition, so nothing personal survives a sign-out on a shared
- * device. Best-effort by design: callers must not block on it.
+ * Delete every partitioned (per-account) cache AND every meta cache
+ * (any version) from the page side — this works even while the worker is
+ * asleep — and tell the worker to forget the recorded partition, so
+ * nothing personal survives a sign-out on a shared device. The meta
+ * caches go too: a surviving meta record names the dead account's
+ * partition as active, which is exactly the stale-partition state the
+ * red review's first-sync race exploited. Best-effort by design:
+ * callers must not block on it.
  */
 export async function purgeAccountCaches(): Promise<void> {
   try {
@@ -243,7 +306,9 @@ export async function purgeAccountCaches(): Promise<void> {
       const names = await caches.keys()
       await Promise.all(
         names
-          .filter((name) => isPartitionedCacheName(name))
+          .filter(
+            (name) => isPartitionedCacheName(name) || isMetaCacheName(name),
+          )
           .map((name) => caches.delete(name)),
       )
     }

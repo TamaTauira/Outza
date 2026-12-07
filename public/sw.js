@@ -18,13 +18,19 @@
  *    /api/* are network only, never cached.
  *
  * This file cannot import lib/pwa.ts, so it carries its own copy of the
- * policy lists. lib/pwa.test.ts pins the lib copy; keep the two in sync.
+ * policy lists. Keep the two in sync: lib/pwa.test.ts reads this file
+ * from disk and asserts its VERSION, CACHEABLE_API_PATHS,
+ * EXCLUDED_NAVIGATION_PREFIXES and STATIC_PATHS equal the lib exports.
+ * For that parsing to stay robust, those declarations MUST remain
+ * simple literals — one single-quoted string for VERSION, arrays of
+ * single-quoted string literals for the lists. No expressions, no
+ * concatenation, no template strings in them.
  * Bump VERSION on any change here: activate deletes other versions'
  * caches, so no device can be trapped on a stale shell.
  */
 'use strict';
 
-var VERSION = 'v1';
+var VERSION = 'v2';
 var PREFIX = 'vibepeep-pwa';
 var STATIC_CACHE = PREFIX + '-' + VERSION + '-static';
 var META_CACHE = PREFIX + '-' + VERSION + '-meta';
@@ -126,16 +132,58 @@ function isCacheable(request, response) {
   return true;
 }
 
-async function getActivePartition() {
+/* The meta record is JSON: {partition, epoch}. The epoch is the purge
+ * guard (red review, PR #663): a purge increments it, and every cache
+ * write captures partition+epoch before its fetch and re-reads the
+ * record before cache.put — if either changed, the write is skipped.
+ * Without it, a request that was in flight across a sign-out purge
+ * could recreate the just-deleted data/pages cache and repopulate it
+ * with the previous account's response. */
+async function getMetaRecord() {
   try {
     var meta = await caches.open(META_CACHE);
     var recorded = await meta.match(PARTITION_KEY);
     if (!recorded) return null;
-    var partition = (await recorded.text()).trim();
-    return isValidPartition(partition) ? partition : null;
+    var text = (await recorded.text()).trim();
+    try {
+      var parsed = JSON.parse(text);
+      return {
+        partition: isValidPartition(parsed.partition)
+          ? parsed.partition
+          : null,
+        epoch: typeof parsed.epoch === 'number' ? parsed.epoch : 0,
+      };
+    } catch (err) {
+      // A bare partition string (pre-epoch record): read it as epoch 0.
+      return {
+        partition: isValidPartition(text) ? text : null,
+        epoch: 0,
+      };
+    }
   } catch (err) {
     return null;
   }
+}
+
+async function getActivePartition() {
+  var record = await getMetaRecord();
+  return record ? record.partition : null;
+}
+
+async function writeMetaRecord(record) {
+  var meta = await caches.open(META_CACHE);
+  await meta.put(
+    PARTITION_KEY,
+    new Response(JSON.stringify(record), {
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+/* True only when the record still says exactly what the caller captured
+ * before its fetch — same partition, same (un-purged) epoch. */
+function metaRecordStill(record, partition, epoch) {
+  return !!record && record.partition === partition && record.epoch === epoch;
 }
 
 async function deleteOtherPartitions(activePartition) {
@@ -154,28 +202,33 @@ async function deleteOtherPartitions(activePartition) {
 
 async function setActivePartition(partition) {
   if (!isValidPartition(partition)) return;
-  var previous = await getActivePartition();
-  var meta = await caches.open(META_CACHE);
-  await meta.put(
-    PARTITION_KEY,
-    new Response(partition, {
-      headers: { 'Content-Type': 'text/plain' },
-    }),
-  );
-  // The moment the account on this device changes, the previous account's
-  // pages and data stop existing here — before the new account is served
-  // anything from a partitioned cache.
+  var record = await getMetaRecord();
+  var previous = record ? record.partition : null;
+  var epoch = record ? record.epoch : 0;
+  // Delete the other partitions' caches BEFORE writing the new meta
+  // record: if the worker dies mid-switch, the record still names the
+  // old partition while its caches are already gone — fail-closed —
+  // rather than naming the new account while the old account's caches
+  // survive beside it.
   if (previous !== partition) await deleteOtherPartitions(partition);
+  await writeMetaRecord({ partition: partition, epoch: epoch });
 }
 
 async function purgeAccountCaches() {
+  var record = await getMetaRecord();
+  var epoch = (record ? record.epoch : 0) + 1;
   var names = await caches.keys();
   await Promise.all(
     names
       .filter(isPartitionedCacheName)
       .map(function (name) { return caches.delete(name); }),
   );
-  await caches.delete(META_CACHE);
+  // The meta cache itself is NOT deleted: the record must survive with
+  // its incremented epoch and no partition, so an in-flight request
+  // that captured the old partition+epoch can see the world changed
+  // and skip its cache.put instead of recreating a purged cache. With
+  // no partition recorded, partitioned reads/writes fail closed.
+  await writeMetaRecord({ partition: null, epoch: epoch });
 }
 
 async function trimPagesCache(cache) {
@@ -186,7 +239,7 @@ async function trimPagesCache(cache) {
   }
 }
 
-async function staleWhileRevalidate(request) {
+async function staleWhileRevalidate(request, event) {
   var cache = await caches.open(STATIC_CACHE);
   var cached = await cache.match(request);
   var network = fetch(request)
@@ -197,19 +250,38 @@ async function staleWhileRevalidate(request) {
       return response;
     })
     .catch(function () { return null; });
+  // When the cached copy is served, nothing else awaits the background
+  // revalidation — hand it to the fetch event's waitUntil so the worker
+  // is not terminated before the fresh copy lands in the cache.
+  if (event) event.waitUntil(network);
   return cached || (await network) || Response.error();
 }
 
+/* Document-content guard: cached documents are shells/public data only
+ * today — the Saved page renders no personal data server-side and the
+ * Itinerary page is client-rendered from its (partitioned) data — so a
+ * cached document cannot carry one account's personal content to
+ * another. That is a property of the pages, not of this worker: any
+ * non-excluded page that gains server-rendered personalisation must
+ * join EXCLUDED_NAVIGATION_PREFIXES above in the same change. */
 async function networkFirstNavigation(request) {
-  var partition = await getActivePartition();
+  var record = await getMetaRecord();
+  var partition = record ? record.partition : null;
+  var epoch = record ? record.epoch : 0;
   try {
     var response = await fetch(request);
     // Fail-closed: no recorded partition, no partitioned write — the page
     // is served from the network and simply is not kept for offline.
     if (partition && isCacheable(request, response)) {
-      var cache = await caches.open(pagesCacheName(partition));
-      await cache.put(request, response.clone());
-      await trimPagesCache(cache);
+      // Purge-epoch guard: if a purge or partition change landed while
+      // this fetch was in flight, skip the write rather than recreate
+      // a just-deleted cache under a dead partition.
+      var current = await getMetaRecord();
+      if (metaRecordStill(current, partition, epoch)) {
+        var cache = await caches.open(pagesCacheName(partition));
+        await cache.put(request, response.clone());
+        await trimPagesCache(cache);
+      }
     }
     return response;
   } catch (err) {
@@ -226,7 +298,9 @@ async function networkFirstNavigation(request) {
 }
 
 async function networkFirstApiData(request) {
-  var partition = await getActivePartition();
+  var record = await getMetaRecord();
+  var partition = record ? record.partition : null;
+  var epoch = record ? record.epoch : 0;
   // Saved/Itinerary responses are personal: they are cached only while a
   // real account partition is active — never for `anon`, never with no
   // partition recorded.
@@ -234,8 +308,13 @@ async function networkFirstApiData(request) {
   try {
     var response = await fetch(request);
     if (canCache && isCacheable(request, response)) {
-      var cache = await caches.open(dataCacheName(partition));
-      await cache.put(request, response.clone());
+      // Purge-epoch guard, as in networkFirstNavigation: a purge or
+      // partition change during the fetch voids this write.
+      var current = await getMetaRecord();
+      if (metaRecordStill(current, partition, epoch)) {
+        var cache = await caches.open(dataCacheName(partition));
+        await cache.put(request, response.clone());
+      }
     }
     return response;
   } catch (err) {
@@ -304,7 +383,7 @@ self.addEventListener('fetch', function (event) {
   var rule = classify(request, url);
   if (rule === 'never') return;
   if (rule === 'static') {
-    event.respondWith(staleWhileRevalidate(request));
+    event.respondWith(staleWhileRevalidate(request, event));
   } else if (rule === 'navigation') {
     event.respondWith(networkFirstNavigation(request));
   } else if (rule === 'api-data') {

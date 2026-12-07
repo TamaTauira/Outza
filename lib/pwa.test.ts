@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   ANON_PARTITION,
   CACHEABLE_API_PATHS,
@@ -8,11 +10,14 @@ import {
   dataCacheName,
   isCacheableResponseLike,
   isExcludedNavigationPath,
+  isMetaCacheName,
   isPartitionedCacheName,
   isValidPartition,
   metaCacheName,
   pagesCacheName,
   partitionForUserId,
+  PWA_CACHE_VERSION,
+  STATIC_PATHS,
   staticCacheName,
 } from './pwa'
 
@@ -136,15 +141,24 @@ test('partitions are deterministic per account and distinct between accounts', a
 
 test('cache names carry the version and the partition, and only pages/data are partitioned', () => {
   const partition = 'fcdec6df4d44dbc637c7c5b58efface52a7f8a88535423430255be0bb89bedd8'
-  assert.equal(staticCacheName(), 'vibepeep-pwa-v1-static')
-  assert.equal(metaCacheName(), 'vibepeep-pwa-v1-meta')
-  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v1-pages-${partition}`)
-  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v1-data-anon')
+  assert.equal(staticCacheName(), 'vibepeep-pwa-v2-static')
+  assert.equal(metaCacheName(), 'vibepeep-pwa-v2-meta')
+  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v2-pages-${partition}`)
+  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v2-data-anon')
   assert.equal(isPartitionedCacheName(pagesCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(dataCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(staticCacheName()), false)
   assert.equal(isPartitionedCacheName(metaCacheName()), false)
   assert.equal(isPartitionedCacheName('some-other-cache'), false)
+  // The meta predicate matches every version's meta cache (the purge
+  // must clear them all) and nothing else; the partitioned predicate
+  // still excludes meta, unchanged for its other callers.
+  assert.equal(isMetaCacheName(metaCacheName()), true)
+  assert.equal(isMetaCacheName('vibepeep-pwa-v1-meta'), true)
+  assert.equal(isMetaCacheName('vibepeep-pwa-v99-meta'), true)
+  assert.equal(isMetaCacheName(staticCacheName()), false)
+  assert.equal(isMetaCacheName(pagesCacheName(partition)), false)
+  assert.equal(isMetaCacheName('some-other-cache'), false)
   assert.equal(isValidPartition(partition), true)
   assert.equal(isValidPartition(ANON_PARTITION), true)
   assert.equal(isValidPartition('user-123'), false)
@@ -162,4 +176,70 @@ test('only plain complete 200 responses are cacheable', () => {
   assert.equal(isCacheableResponseLike({ status: 200, vary: 'Accept-Encoding' }), true)
   assert.equal(isCacheableResponseLike({ status: 200, hasContentRange: true }), false)
   assert.equal(isCacheableResponseLike({ status: 200, hasRangeRequest: true }), false)
+})
+
+test('sw.js policy declarations equal the lib/pwa.ts exports', () => {
+  // The worker cannot import lib/pwa.ts, so it carries literal copies of
+  // the policy lists. This test reads the real public/sw.js from disk —
+  // not a restatement of it — so the two copies cannot drift silently:
+  // a change to either side fails here until both agree. sw.js keeps
+  // these declarations as simple single-quoted literals precisely so
+  // this parsing stays robust (see the constraint note in sw.js).
+  const swSource = readFileSync(
+    fileURLToPath(new URL('../public/sw.js', import.meta.url)),
+    'utf8',
+  )
+  const literalArray = (name: string): string[] => {
+    const match = swSource.match(new RegExp(`var ${name} = \\[([^\\]]*)\\]`))
+    assert.ok(match, `${name} declaration not found in sw.js`)
+    return Array.from(match[1].matchAll(/'([^']*)'/g), (m) => m[1])
+  }
+  const version = swSource.match(/var VERSION = '([^']*)'/)
+  assert.ok(version, 'VERSION declaration not found in sw.js')
+  assert.equal(version[1], PWA_CACHE_VERSION)
+  assert.deepEqual(literalArray('CACHEABLE_API_PATHS'), [...CACHEABLE_API_PATHS])
+  assert.deepEqual(
+    literalArray('EXCLUDED_NAVIGATION_PREFIXES'),
+    [...EXCLUDED_NAVIGATION_PREFIXES],
+  )
+  assert.deepEqual(literalArray('STATIC_PATHS'), [...STATIC_PATHS])
+})
+
+test('every excluded prefix is literally never cached as a navigation', () => {
+  // Written out literally, prefix by prefix — NOT iterated over the
+  // exported constants — so deleting an entry from the exclusion list
+  // fails this test even if the iterated tests above are updated to
+  // match the shorter list.
+  assert.equal(classifyPwaRequest({ url: at('/admin'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/admin/panel'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/promoter'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/promoter/listings'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/account'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/account/settings'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/login'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/login/callback'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/signup'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/signup/confirm'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api/me'), method: 'GET', mode: 'navigate', origin: ORIGIN }), 'never')
+})
+
+test('allowlist attack variants are never cached; the query variant stays the same endpoint', () => {
+  // Trailing slash: a different pathname, not the allowlisted endpoint.
+  assert.equal(classifyPwaRequest({ url: at('/api/me/saved/'), method: 'GET', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api/me/itinerary/'), method: 'GET', origin: ORIGIN }), 'never')
+  // Extra path segment.
+  assert.equal(classifyPwaRequest({ url: at('/api/me/saved/extra'), method: 'GET', origin: ORIGIN }), 'never')
+  // Case variants: paths are case-sensitive, so these are not the
+  // allowlisted endpoints and must not be treated as them.
+  assert.equal(classifyPwaRequest({ url: at('/API/ME/SAVED'), method: 'GET', origin: ORIGIN }), 'never')
+  assert.equal(classifyPwaRequest({ url: at('/api/me/Saved'), method: 'GET', origin: ORIGIN }), 'never')
+  // Encoded variant: the pathname stays percent-encoded, so it does not
+  // equal the allowlisted path.
+  assert.equal(classifyPwaRequest({ url: at('/api/me%2Fsaved'), method: 'GET', origin: ORIGIN }), 'never')
+  // Query-string variant of an allowlisted path: still the same
+  // endpoint, still cacheable — this is the `?owner=` discriminator the
+  // saved/itinerary reads carry, whose value is part of the cache key.
+  assert.equal(classifyPwaRequest({ url: at('/api/me/saved?owner=user-123'), method: 'GET', origin: ORIGIN }), 'api-data')
+  assert.equal(classifyPwaRequest({ url: at('/api/me/itinerary?owner=user-123'), method: 'GET', origin: ORIGIN }), 'api-data')
 })
