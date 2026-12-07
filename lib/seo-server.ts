@@ -249,6 +249,7 @@ export type LandingShapeRow = {
   endTime?: string | null
   endsAt?: Date | string | null
   allDay?: boolean | null
+  startsAt?: Date | string | null
   occurrences?: EventOccurrenceLike[] | null
   ticketUrl?: string | null
   source?: string | null
@@ -1412,7 +1413,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
     tx.event.findMany({
       where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(until) }, AND: [...PUBLIC_EVENT_AND] },
       select: {
-        id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, venueName: true, venueAddress: true, suburb: true,
+        id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, venueName: true, venueAddress: true, suburb: true,
         category: true, subTags: true, isFree: true, isLGBTI: true,
         occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
       },

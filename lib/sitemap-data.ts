@@ -130,7 +130,7 @@ export function eventsSitemapXml(page: number) {
     const origin = siteUrl()
     const events = await prisma.event.findMany({
       where: eventWhere(),
-      select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, city: true, updatedAt: true, lastVerifiedAt: true, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
+      select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, city: true, updatedAt: true, lastVerifiedAt: true, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
       orderBy: { id: 'asc' },
       skip: (safe - 1) * PAGE,
       take: PAGE,

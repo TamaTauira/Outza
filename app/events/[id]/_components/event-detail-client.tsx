@@ -181,6 +181,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
     : []
   const ended = resolveEventEnded({
     date: event.date,
+    startsAt: event.startsAt,
     endDate: event.endDate,
     time: event.time,
     endTime: event.endTime,

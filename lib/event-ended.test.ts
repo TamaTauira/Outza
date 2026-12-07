@@ -62,11 +62,13 @@ test('an overnight occurrence with no recorded end resolves its finish through t
 })
 
 test('where the legacy fields disagree with the occurrences, the occurrence answer wins', () => {
-  // Legacy keeps this span live: it ends on its endDate at its endTime,
-  // and a recomputed future endsAt does not change that on the last day.
+  // Legacy keeps this span live: on the morning of its endDate the
+  // last day's own finish (16:00) is still ahead. The event carries
+  // no current startsAt/endsAt here, so the freshness guard has
+  // nothing to compare and the recorded occurrence end governs.
   const ev: EndedEventLike = {
     date: '2026-11-20T00:00:00.000Z', endDate: '2026-11-28T00:00:00.000Z',
-    time: '10:00', endTime: '16:00', endsAt: '2026-11-30T05:00:00.000Z', city: 'Sydney',
+    time: '10:00', endTime: '16:00', city: 'Sydney',
   }
   const occ: EventOccurrenceLike = {
     startsAt: '2026-11-20T00:00:00.000Z',
@@ -162,4 +164,99 @@ test('a recorded end earlier than the start is clamped to the start', () => {
     startsAt: '2026-11-20T08:00:00.000Z', endsAt: '2026-11-20T07:00:00.000Z', timezone: SYD, status: 'SCHEDULED',
   }
   assert.equal(occurrenceEndInstant(gig, occ), new Date('2026-11-20T08:00:00.000Z').getTime())
+})
+
+test('a stale row from before a reschedule to EARLIER is ignored: the legacy answer stands', () => {
+  // The pass normalised the Nov 27 showing; a source refresh then
+  // moved the event to Nov 20. The stored row still claims Nov 27.
+  const ev: EndedEventLike = {
+    ...gig,
+    startsAt: '2026-11-20T08:00:00.000Z',
+    endsAt: '2026-11-20T10:00:00.000Z',
+  }
+  const stale: EventOccurrenceLike = {
+    startsAt: '2026-11-27T08:00:00.000Z',
+    endsAt: '2026-11-27T10:00:00.000Z',
+    timezone: SYD, status: 'SCHEDULED',
+  }
+  const now = new Date('2026-11-21T00:00:00.000Z')
+  assert.equal(isPastEvent(ev, now), true)
+  assert.equal(resolveEventEnded(ev, [stale], now), true)
+})
+
+test('a stale row from before a reschedule to LATER is ignored: the event stays live', () => {
+  // The pass normalised the Nov 13 showing, which has since ended;
+  // the event's current schedule is the Nov 27 showing.
+  const ev: EndedEventLike = {
+    date: '2026-11-27T00:00:00.000Z', time: '19:00', endTime: '21:00', city: 'Sydney',
+    startsAt: '2026-11-27T08:00:00.000Z',
+    endsAt: '2026-11-27T10:00:00.000Z',
+  }
+  const stale: EventOccurrenceLike = {
+    startsAt: '2026-11-13T08:00:00.000Z',
+    endsAt: '2026-11-13T10:00:00.000Z',
+    timezone: SYD, status: 'SCHEDULED',
+  }
+  const now = new Date('2026-11-20T00:00:00.000Z')
+  assert.equal(isPastEvent(ev, now), false)
+  assert.equal(resolveEventEnded(ev, [stale], now), false)
+})
+
+test('an end-only correction (start unmoved, end moved past tolerance) makes the row stale', () => {
+  // Same start; the finish was extended from 21:00 to 23:00 after the
+  // row was written. The row's recorded end is two hours behind the
+  // event's current endsAt, so the row is ignored.
+  const ev: EndedEventLike = {
+    date: '2026-11-20T00:00:00.000Z', time: '19:00', endTime: '23:00', city: 'Sydney',
+    startsAt: '2026-11-20T08:00:00.000Z',
+    endsAt: '2026-11-20T12:00:00.000Z', // 23:00 AEDT
+  }
+  const stale: EventOccurrenceLike = {
+    startsAt: '2026-11-20T08:00:00.000Z',
+    endsAt: '2026-11-20T10:00:00.000Z', // the pre-correction 21:00 AEDT
+    timezone: SYD, status: 'SCHEDULED',
+  }
+  const now = new Date('2026-11-20T11:00:00.000Z') // 22:00 AEDT: past the row's end, before the corrected one
+  assert.equal(isPastEvent(ev, now), false)
+  assert.equal(resolveEventEnded(ev, [stale], now), false)
+  // Control: with no current endsAt to compare, the same row decides
+  // and says ended — the guard, not the row, changed the answer.
+  assert.equal(resolveEventEnded({ ...ev, endsAt: null }, [stale], now), true)
+})
+
+test('a fresh row within the tolerance still wins over the legacy answer', () => {
+  // 30s of start drift and 45s of end drift are inside the pass's own
+  // 60s staleness tolerance: the row is current and governs.
+  const ev: EndedEventLike = {
+    ...gig,
+    startsAt: '2026-11-20T08:00:00.000Z',
+    endsAt: '2026-11-20T10:00:00.000Z',
+  }
+  const fresh: EventOccurrenceLike = {
+    startsAt: '2026-11-20T08:00:30.000Z',
+    endsAt: '2026-11-20T10:00:45.000Z',
+    timezone: SYD, status: 'SCHEDULED',
+  }
+  const now = new Date('2026-11-20T10:00:20.000Z')
+  // Legacy reads the event's own endsAt, already past at this instant.
+  assert.equal(isPastEvent(ev, now), true)
+  assert.equal(resolveEventEnded(ev, [fresh], now), false)
+})
+
+test('in a mixed set only the fresh row decides; the stale row is not max-end preferred', () => {
+  const ev: EndedEventLike = {
+    ...gig,
+    startsAt: '2026-11-20T08:00:00.000Z',
+    endsAt: '2026-11-20T10:00:00.000Z',
+  }
+  const staleLater: EventOccurrenceLike = {
+    startsAt: '2026-11-27T08:00:00.000Z',
+    endsAt: '2026-11-27T10:00:00.000Z',
+    timezone: SYD, status: 'SCHEDULED',
+  }
+  const now = new Date('2026-11-21T00:00:00.000Z')
+  // The stale row ends a week later; unguarded max-end would keep the
+  // listing live until then. The fresh row ended on Nov 20.
+  assert.equal(resolveEventEnded(ev, [staleLater, gigOcc], now), true)
+  assert.equal(resolveEventEnded(ev, [gigOcc, staleLater], now), true)
 })

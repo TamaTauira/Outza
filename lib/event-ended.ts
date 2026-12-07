@@ -12,6 +12,20 @@
  * (isPastEvent in lib/seo) with identical behaviour, because this
  * module delegates to it unchanged.
  *
+ * An occurrence row is a frozen snapshot, not independent evidence:
+ * the pass writes the same computed instant to Event.endsAt at the
+ * same moment, and a later schedule change (a source refresh, an
+ * endDate/endTime-only correction) does not by itself rewrite the
+ * row — the pass's staleness gate can judge the event fresh and
+ * never revisit it, and a startsAt change can leave a second, stale
+ * row behind. So a row only governs while it still agrees with the
+ * event's CURRENT schedule fields (the freshness guard in
+ * resolveEventEnded): occurrence-authoritative means "normalised by
+ * the verification pass AND unchanged since", which is the only
+ * claim the snapshot can honestly support. Where the event carries
+ * neither a current startsAt nor a current endsAt, no guard can
+ * apply and the row is taken as written.
+ *
  * Pure and client-safe: the detail client computes the same answer
  * from the same payload the server used for the page title.
  */
@@ -33,6 +47,8 @@ export interface EventOccurrenceLike {
 /** The legacy field set isPastEvent reads, plus the event's own zone. */
 export interface EndedEventLike {
   date: Date | string
+  /** The event's current normalised start/end instants, when the caller's row shape carries them. The freshness guard compares occurrence rows against these. */
+  startsAt?: Date | string | null
   endDate?: Date | string | null
   time?: string | null
   endTime?: string | null
@@ -46,6 +62,37 @@ function instantMs(value: Date | string | null | undefined): number | null {
   if (value == null) return null
   const ms = new Date(value).getTime()
   return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * The verification pass's own staleness tolerance (lib/verification-pass):
+ * a stored startsAt more than a minute from the computed one marks the
+ * row stale there. The guard mirrors that tolerance for both instants.
+ */
+export const OCCURRENCE_FRESH_MS = 60_000
+
+/**
+ * True while an occurrence row still describes the event's current
+ * schedule. A check only applies when BOTH sides carry the instant:
+ * several reshaped call-site objects carry no startsAt (or no endsAt)
+ * today, and an absent field is not evidence of drift.
+ * (a) The row's startsAt vs the event's current startsAt — catches
+ *     reschedules, including the second stale row a startsAt change
+ *     can leave behind.
+ * (b) The row's recorded endsAt vs the event's current endsAt —
+ *     catches endDate/endTime-only corrections where the start
+ *     never moved.
+ */
+export function occurrenceIsCurrent(ev: EndedEventLike, occ: EventOccurrenceLike): boolean {
+  const evStart = instantMs(ev.startsAt)
+  if (evStart != null) {
+    const occStart = instantMs(occ.startsAt)
+    if (occStart != null && Math.abs(occStart - evStart) > OCCURRENCE_FRESH_MS) return false
+  }
+  const evEnd = instantMs(ev.endsAt)
+  const occEnd = instantMs(occ.endsAt)
+  if (evEnd != null && occEnd != null && Math.abs(occEnd - evEnd) > OCCURRENCE_FRESH_MS) return false
+  return true
 }
 
 function hhmmFromMinutes(mins: number): string {
@@ -92,10 +139,17 @@ export function occurrenceEndInstant(ev: EndedEventLike, occ: EventOccurrenceLik
  * True once the listing has finished. With usable occurrences, the
  * final occurrence's end governs and the legacy fields are not
  * consulted — where they disagree, the occurrence answer wins.
- * Cancelled occurrences are ignored while any other row stands; an
- * event whose rows are all cancelled keeps the legacy answer, so its
- * Cancelled presentation is unchanged. With no usable occurrences the
- * answer is isPastEvent's, exactly as before.
+ * A row is usable only while the freshness guard passes it
+ * (occurrenceIsCurrent): a row the event's current schedule has
+ * moved away from is treated exactly like an unusable row, and if
+ * no usable rows remain the legacy delegation applies unchanged.
+ * Cancelled rows are ignored while any other row stands: a row's
+ * status is a snapshot of the EVENT's status at the moment the pass
+ * wrote it, not a per-session cancellation, so a row written while
+ * the event stood cancelled never described a live schedule. An
+ * event whose rows are all cancelled snapshots keeps the legacy
+ * answer, so its Cancelled presentation is unchanged. With no
+ * usable occurrences the answer is isPastEvent's, exactly as before.
  */
 export function resolveEventEnded(
   ev: EndedEventLike,
@@ -104,7 +158,7 @@ export function resolveEventEnded(
 ): boolean {
   let finalEnd: number | null = null
   for (const occ of occurrences ?? []) {
-    if (!occ || occ.status === 'CANCELLED') continue
+    if (!occ || occ.status === 'CANCELLED' || !occurrenceIsCurrent(ev, occ)) continue
     const end = occurrenceEndInstant(ev, occ)
     if (end != null && (finalEnd == null || end > finalEnd)) finalEnd = end
   }

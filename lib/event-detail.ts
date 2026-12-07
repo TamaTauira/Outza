@@ -29,7 +29,7 @@ import { hiddenFromPublic, publicShowingSiblings, sessionDateKey, titleAgreesWit
 import { resolveShowingPriceFields } from '@/lib/price'
 
 const RELATED_SELECT = {
-  id: true, title: true, date: true, endDate: true, time: true, endTime: true,
+  id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true,
   occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
   venueName: true, venueAddress: true, suburb: true, city: true, isOnline: true,
   category: true, subTags: true, isLGBTI: true, isFree: true,
