@@ -56,10 +56,12 @@ export function isIosDevice(userAgent: string, maxTouchPoints: number): boolean 
  */
 export function isIosSafari(userAgent: string): boolean {
   if (!/safari/i.test(userAgent)) return false
-  if (/crios|fxios|edgios|opios|mercury|chrome\/|chromium/i.test(userAgent)) return false
-  // In-app web views (Instagram, Facebook) carry their own markers and
-  // have no Share -> Add to Home Screen route for this page.
-  if (/instagram|fban|fbav|fbios/i.test(userAgent)) return false
+  if (/crios|fxios|edgios|opios|mercury|duckduckgo|chrome\/|chromium/i.test(userAgent)) return false
+  // In-app web views (Instagram, Facebook, the Google app) carry their
+  // own markers and have no Share -> Add to Home Screen route for this
+  // page. The Google app's agent (GSA/<version>) still carries the
+  // Safari token, so it must be excluded explicitly.
+  if (/instagram|fban|fbav|fbios|gsa\//i.test(userAgent)) return false
   return true
 }
 
