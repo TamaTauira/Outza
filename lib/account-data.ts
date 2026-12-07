@@ -224,3 +224,28 @@ export function textEmbedsContact(
  * the account closes. contactEmail and organiserName are required columns,
  * so they are overwritten rather than nulled. */
 export const LOCAL_LISTING_SCRUB = { contactEmail: '', organiserName: 'Former organiser' } as const
+
+/**
+ * Conservative Australian mobile pattern: 04XX XXX XXX, with the common
+ * spacing, dash and +61 variants. Deliberately requires the full grouped
+ * digit run, so a date (04/12/2026), a price, a postcode or a short number
+ * fragment does not trip it. Bias: taking down the departing user's own
+ * listing over a possible phone number is the privacy-safe direction.
+ */
+const AU_MOBILE = /(?:\+61[\s-]?|\b0)4\d{2}[\s-]?\d{3}[\s-]?\d{3}\b/
+
+export function containsAuMobile(text: string | null | undefined): boolean {
+  return !!text && AU_MOBILE.test(text)
+}
+
+/**
+ * The closure take-down decision for one listing: its text embeds a contact
+ * needle (account email, account holder name, organiser name, or the
+ * listing's own contact email) or it contains an Australian mobile number.
+ */
+export function listingNeedsTakeDown(
+  texts: (string | null | undefined)[],
+  needles: (string | null | undefined)[],
+): boolean {
+  return textEmbedsContact(texts, needles) || texts.some((t) => containsAuMobile(t))
+}

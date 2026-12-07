@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { LOCAL_LISTING_SCRUB, textEmbedsContact } from '@/lib/account-data'
+import { LOCAL_LISTING_SCRUB, listingNeedsTakeDown } from '@/lib/account-data'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,16 +28,18 @@ export async function POST(req: Request) {
     await prisma.$transaction(async (tx) => {
       // Local listings have no User relation: without this pass they would
       // stay live with the lister's contact email, name and IP hash under a
-      // dangling userId. Scrub the submitter fields and detach ownership.
+      // dangling userId. Listings submitted signed-out carry no userId at
+      // all, so the pass also matches on the contact email (stored
+      // lowercased, matching the normalised account email above). Scrub the submitter fields and detach ownership.
       // A listing whose own text carries the contact details cannot be
       // scrubbed field by field, so it is taken down (status REMOVED, the
       // LocalListing remove convention) instead of staying public.
       const locals = await tx.localListing.findMany({
-        where: { userId: me.id },
+        where: { OR: [{ userId: me.id }, { contactEmail: email }] },
         select: { id: true, title: true, description: true, contactEmail: true, organiserName: true },
       })
       for (const l of locals) {
-        const embeds = textEmbedsContact([l.title, l.description], [email, l.organiserName, l.contactEmail])
+        const embeds = listingNeedsTakeDown([l.title, l.description], [email, me.name, l.organiserName, l.contactEmail])
         await tx.localListing.update({
           where: { id: l.id },
           data: {
@@ -57,7 +59,7 @@ export async function POST(req: Request) {
         select: { id: true, title: true, description: true, contactEmail: true, organiserName: true, communityKey: true, deletedAt: true },
       })
       for (const e of community) {
-        const embeds = textEmbedsContact([e.title, e.description], [email, e.organiserName, e.contactEmail])
+        const embeds = listingNeedsTakeDown([e.title, e.description], [email, me.name, e.organiserName, e.contactEmail])
         const takeDown = embeds && e.communityKey != null && e.deletedAt == null
         await tx.event.update({
           where: { id: e.id },
@@ -86,8 +88,8 @@ export async function POST(req: Request) {
       // Rows whose link SetNulls on delete but which keep the person's own
       // words or address: clear the personal fields, keep the row's purpose.
       await tx.suggestion.updateMany({ where: { userId: me.id }, data: { name: null, email: null } })
-      await tx.eventReport.updateMany({ where: { OR: [{ userId: me.id }, { email }] }, data: { email: null } })
-      await tx.localListingReport.updateMany({ where: { OR: [{ userId: me.id }, { email }] }, data: { email: null } })
+      await tx.eventReport.updateMany({ where: { OR: [{ userId: me.id }, { email: { equals: email, mode: 'insensitive' } }] }, data: { email: null } })
+      await tx.localListingReport.updateMany({ where: { OR: [{ userId: me.id }, { email: { equals: email, mode: 'insensitive' } }] }, data: { email: null } })
       await tx.mailDelivery.updateMany({ where: { userId: me.id }, data: { userId: null } })
       await tx.intelAuditLog.updateMany({ where: { userId: me.id }, data: { userId: null } })
 

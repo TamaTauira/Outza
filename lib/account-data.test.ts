@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LOCAL_LISTING_SCRUB, buildConsumerExport, secretKeyPaths, textEmbedsContact, type ExportInput } from './account-data'
+import { LOCAL_LISTING_SCRUB, buildConsumerExport, containsAuMobile, listingNeedsTakeDown, secretKeyPaths, textEmbedsContact, type ExportInput } from './account-data'
 
 const input: ExportInput = {
   exportedAt: new Date('2026-12-07T00:00:00.000Z'),
@@ -116,4 +116,37 @@ test('a listing contact email that differs from the account email still triggers
     textEmbedsContact(['Garage sale', 'Lots of pre-loved gear, cash only on the day'], needles),
     false,
   )
+})
+
+test('containsAuMobile matches Australian mobile forms and ignores dates, prices and postcodes', () => {
+  assert.equal(containsAuMobile('Call me on 0412 345 678'), true)
+  assert.equal(containsAuMobile('Text +61 412 345 678 please'), true)
+  assert.equal(containsAuMobile('+61412345678'), true)
+  assert.equal(containsAuMobile('0412345678'), true)
+  assert.equal(containsAuMobile('0412-345-678'), true)
+  assert.equal(containsAuMobile('Sale on 04/12/2026 from 8am'), false)
+  assert.equal(containsAuMobile('Everything $40, two for $70'), false)
+  assert.equal(containsAuMobile('Over 1,040.00 dollars raised'), false)
+  assert.equal(containsAuMobile('Postcode 2033, Sydney'), false)
+  assert.equal(containsAuMobile(null), false)
+})
+
+test('listingNeedsTakeDown trips on a phone number in the text even with no needle match', () => {
+  const needles = ['account@example.com', 'Alexandra Smith', 'Smith Family Stalls', 'stall@other.example']
+  assert.equal(listingNeedsTakeDown(['Garage sale', 'Ring 0412 345 678 on the day'], needles), true)
+  assert.equal(listingNeedsTakeDown(['Garage sale', 'Saturday 04/12/2026, everything $40'], needles), false)
+})
+
+test('listingNeedsTakeDown uses the account holder name when the organiser name is a business name', () => {
+  const needles = ['account@example.com', 'Alexandra Smith', 'Smith Family Stalls', 'stall@other.example']
+  assert.equal(listingNeedsTakeDown(['Market stall', 'Run by Alexandra Smith every Sunday'], needles), true)
+  assert.equal(listingNeedsTakeDown(['Market stall', 'Fresh produce and plants'], needles), false)
+})
+
+test('signed-out listing matched by contact email gets the same take-down treatment', () => {
+  // A signed-out submission has no userId; closure matches it on its contact
+  // email, which is therefore in the needle set for the treatment decision.
+  const needles = ['person@example.com', 'Test Person', 'Test Person', 'person@example.com']
+  assert.equal(listingNeedsTakeDown(['Garage sale', 'Email person@example.com to hold items'], needles), true)
+  assert.equal(listingNeedsTakeDown(['Garage sale', 'Lots of pre-loved gear, cash only'], needles), false)
 })

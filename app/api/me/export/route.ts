@@ -10,7 +10,7 @@ const EVENT_SELECT = {
   city: true, category: true, isFree: true, price: true, ticketUrl: true, sourceUrl: true,
 } as const
 
-/** Downloads everything the signed-in account holds about its owner, as JSON. Own data only. */
+/** Downloads the signed-in account's own data as JSON: profile, saves, attendances, collections, itinerary, own listings, Together plans and follows. */
 export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
@@ -32,7 +32,10 @@ export async function GET() {
       prisma.userItinerary.findUnique({ where: { userId: me.id } }),
       prisma.localListing.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' } }),
       prisma.event.findMany({
-        where: { promoterId: me.id, communityKey: { not: null } },
+        where: {
+          communityKey: { not: null },
+          OR: [{ promoterId: me.id }, { contactEmail: me.email.toLowerCase() }],
+        },
         orderBy: { createdAt: 'desc' },
       }),
       prisma.togetherPlan.findMany({
