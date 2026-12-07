@@ -264,7 +264,15 @@ export async function syncSavedWithAccount(userId?: string | null) {
   if (!id) return
   purgeLegacy()
   try {
-    const loaded = await readJson<{ events: SavedEvent[]; reminders?: ReminderState }>('/api/me/saved')
+    // The `?owner=` discriminator mirrors the itinerary read: it makes
+    // this request's service-worker cache key account-specific, so a
+    // cached response for one account can never be served to another
+    // regardless of partition timing (red review, PR #663 — the first
+    // sync otherwise raced the partition post and could persist the
+    // previous account's cached saves into this account's store). The
+    // route ignores the unknown query parameter; the session decides
+    // whose saves are returned.
+    const loaded = await readJson<{ events: SavedEvent[]; reminders?: ReminderState }>(`/api/me/saved?owner=${encodeURIComponent(id)}`)
     if (!loaded.ok) {
       if (loaded.reason === 'network') savedSyncMissed = true
       else if (loaded.reason !== 'abort') console.error('Saved sync failed:', loaded.status)

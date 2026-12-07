@@ -3,6 +3,7 @@
 import { signOut } from 'next-auth/react'
 import { toast } from 'sonner'
 import { flushItinerarySync } from '@/lib/itinerary'
+import { purgeAccountCaches } from '@/lib/pwa'
 
 /**
  * Sign out, and mean it. In next-auth 5.0.0-beta.32 the client signOut
@@ -70,6 +71,13 @@ export async function signOutAndRedirect(redirectTo: string): Promise<void> {
   // device (B10 / R-40). Best-effort — a failed flush never blocks
   // the sign-out itself.
   await flushItinerarySync().catch(() => {})
+  // Delete this account's offline caches while we still know whose they
+  // are, so the next person on this browser can never be served them.
+  // Best-effort, and deliberately not allowed to block sign-out: the
+  // trade-off is that a failed purge leaves caches the worker clears on
+  // its purge message or the next partition change, whereas a blocked
+  // sign-out would trap the user in the session they asked to end.
+  await purgeAccountCaches().catch(() => {})
   await attemptSignOut(
     (options) => signOut(options),
     redirectTo,
