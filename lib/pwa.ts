@@ -111,11 +111,13 @@ export type SessionProbeResult =
 /**
  * Classify a session-probe response — the C2 rule (red re-review,
  * PR 663). The probe is definitive ONLY for HTTP 200 with a parseable
- * JSON body that is an object: a user id means that account, no user
- * id means signed-out. Any non-200 status (a 500/429/error page from
+ * JSON body that is an object or the JSON literal null: a user id
+ * means that account, no user id means signed-out — and null IS the
+ * signed-out answer Auth.js v5 gives (see the round-5 note in the
+ * function body). Any non-200 status (a 500/429/error page from
  * an endpoint that has historically taken 10-20s and failed under DB
- * load), an unparseable body, or a non-object body (array, null,
- * string) is NOT definitive — the caller posts nothing, exactly as
+ * load), an unparseable body, or a non-object body (array, string,
+ * number) is NOT definitive — the caller posts nothing, exactly as
  * for a thrown fetch. Pure so the rule is pinned by literal tests.
  */
 export function sessionProbeResult(
@@ -125,6 +127,23 @@ export function sessionProbeResult(
 ): SessionProbeResult {
   if (status !== 200) return { definitive: false }
   if (bodyParseFailed) return { definitive: false }
+  // Round 5 (pre-live re-audit, PR 663, probe 1): a parseable JSON
+  // null body IS a definitive signed-out answer. Auth.js v5
+  // (next-auth 5.0.0-beta.32, the handlers exported from auth.ts)
+  // answers a signed-out session request with the JSON literal null,
+  // not the empty object NextAuth v4 returned — the original C2 rule
+  // classified that null as a non-object non-answer, so the probe
+  // never ruled for a genuinely signed-out user, the post callback
+  // in runGuardedSessionProbe never ran, and registration — which
+  // lives only inside that post path (postForUser) — was never
+  // reached: a fresh anonymous context never registered the worker
+  // at all, while signed-in resolutions (whose probe body is an
+  // object naming the user) registered fine. A parseable null can
+  // only be the endpoint's own signed-out answer: an unparseable
+  // body is caught by the bodyParseFailed check above, and a thrown
+  // fetch (offline, no cached answer) never reaches this function,
+  // so the probe-3 offline protection is unchanged.
+  if (body === null) return { definitive: true, userId: null }
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { definitive: false }
   }
@@ -543,8 +562,9 @@ export function createPwaPartitionEnsurer(
  * Ask the session endpoint directly who is signed in, for the
  * definitive-sign-out rule in ensurePwaPartition. Only a CLEAN answer
  * rules (red re-review, PR 663, C2): HTTP 200 with a parseable JSON
- * object body — a body naming a user is that account; an empty
- * session is a definitive signed-out. A non-200 status, an
+ * object body or the JSON literal null — a body naming a user is
+ * that account; an empty session (an empty object, or the null body
+ * Auth.js v5 actually answers with) is a definitive signed-out. A non-200 status, an
  * unparseable or non-object body, and a THROWN fetch (the endpoint
  * unreachable, i.e. offline with no cached session answer for the
  * worker to serve) are all NOT definitive: nothing is posted.

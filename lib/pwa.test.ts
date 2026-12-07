@@ -410,12 +410,18 @@ test('round 4: the worker serialises set-partition and purge through one chain',
   assert.ok(handlerSource.includes('return purgeAccountCaches()'), 'purge is not routed through the chain')
 })
 
-test('C2: the probe is definitive only on a clean 200 object answer', () => {
+test('C2: the probe is definitive only on a clean 200 object or null answer', () => {
   // Red re-review, PR 663, C2: a 500/429/HTML error page from the
   // session endpoint must post NOTHING, not anon — otherwise a
   // transient endpoint failure wipes a signed-in user's caches.
   assert.deepEqual(sessionProbeResult(200, { user: { id: 'user-123' } }), { definitive: true, userId: 'user-123' })
   assert.deepEqual(sessionProbeResult(200, {}), { definitive: true, userId: null })
+  // Round 5 (pre-live re-audit, PR 663, probe 1): the signed-out
+  // answer Auth.js v5 actually gives is the JSON literal null, and
+  // a PARSEABLE null is a definitive signed-out — the original C2
+  // pin below classified it as not definitive, which is exactly
+  // why a fresh anonymous context never registered the worker.
+  assert.deepEqual(sessionProbeResult(200, null), { definitive: true, userId: null })
   assert.deepEqual(sessionProbeResult(200, { user: { id: 'user-123', email: 'a@example.com' } }), { definitive: true, userId: 'user-123' })
   // Non-200 statuses are never definitive, whatever the body says.
   assert.deepEqual(sessionProbeResult(500, { user: { id: 'user-123' } }), { definitive: false })
@@ -426,9 +432,12 @@ test('C2: the probe is definitive only on a clean 200 object answer', () => {
   // not definitive.
   assert.deepEqual(sessionProbeResult(200, null, true), { definitive: false })
   assert.deepEqual(sessionProbeResult(200, '<html>error</html>', true), { definitive: false })
-  // A 200 with a parseable but non-object body is not definitive.
+  // A 200 with a parseable but non-object, non-null body is not
+  // definitive. (Null is the exception above: it is the endpoint's
+  // own signed-out answer, distinct from an unparseable body, which
+  // also lands in `body === null` in the probe but arrives with
+  // bodyParseFailed set and stays not definitive, as pinned above.)
   assert.deepEqual(sessionProbeResult(200, []), { definitive: false })
-  assert.deepEqual(sessionProbeResult(200, null), { definitive: false })
   assert.deepEqual(sessionProbeResult(200, 'user-123'), { definitive: false })
   assert.deepEqual(sessionProbeResult(200, 42), { definitive: false })
 })
@@ -601,4 +610,39 @@ test('C3 round 4: through the real ensure, a stale probe still posts nothing aft
   probeGate.resolve({ definitive: true, userId: null })
   await pendingProbe
   assert.deepEqual(harness.posted, ['part-user-c'])
+})
+
+test('round 5: a first signed-out resolution registers the worker and posts anon', async () => {
+  // Pre-live re-audit, PR 663, probe 1: in a fresh anonymous context
+  // the worker NEVER registered, because registration lives only
+  // inside postForUser and the null path reaches it only through a
+  // definitive probe — and the probe seam here is fed the REAL
+  // classifier applied to the answer the real endpoint gives a
+  // signed-out request: HTTP 200 with a JSON null body (Auth.js v5;
+  // NextAuth v4's empty object is pinned in the C2 test above too).
+  // On the pre-fix classifier that answer was not definitive, so
+  // this sequence recorded zero registrations and zero posts.
+  const harness = makePwaHarness({
+    probe: async () => sessionProbeResult(200, null),
+  })
+  await harness.ensurer.ensure(null)
+  assert.equal(harness.registerCalls(), 1)
+  assert.deepEqual(harness.posted, [ANON_PARTITION])
+  // Signed-out resolutions still re-probe (the round-2 rule this
+  // area previously broke the other way): a second signed-out
+  // resolution probes again rather than trusting a posted marker —
+  // the memoised post is shared, so no second registration or post
+  // lands, but the probe itself must run again.
+  let probes = 0
+  const reprobe = makePwaHarness({
+    probe: async (): Promise<SessionProbeResult> => {
+      probes += 1
+      return sessionProbeResult(200, {})
+    },
+  })
+  await reprobe.ensurer.ensure(null)
+  await reprobe.ensurer.ensure(null)
+  assert.equal(probes, 2)
+  assert.equal(reprobe.registerCalls(), 1)
+  assert.deepEqual(reprobe.posted, [ANON_PARTITION])
 })
