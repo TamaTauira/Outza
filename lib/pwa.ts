@@ -20,18 +20,65 @@
 
 export const PWA_CACHE_PREFIX = 'vibepeep-pwa'
 /** Must match `VERSION` in public/sw.js. Bumped on any worker change. */
-export const PWA_CACHE_VERSION = 'v2'
+export const PWA_CACHE_VERSION = 'v3'
 
 export const ANON_PARTITION = 'anon'
 
 export const PWA_SET_PARTITION_MESSAGE = 'vibepeep:set-partition'
 export const PWA_PURGE_MESSAGE = 'vibepeep:purge-account-caches'
 
-/** The only API responses the worker may ever cache (GET, HTTP 200 only). */
+/**
+ * The only API responses the worker may ever cache (GET, HTTP 200 only,
+ * real account partition only — see canCacheApiDataForPartition).
+ *
+ * `/api/auth/session` is on this list as the offline session bridge
+ * (pre-live audit, PR #663, probe 3): when it was never cached, a cold
+ * offline document load resolved as signed-out, the `anon` partition
+ * was posted, and the worker deleted the signed-in account's caches —
+ * the feature could not work. Cached inside the account's own data
+ * cache, the account's last session answer lets the app resolve as
+ * that account offline and render its on-device data; online answers
+ * are always authoritative (NetworkFirst) and re-cache, and the entry
+ * is purged with the rest of the partition's data cache on sign-out.
+ */
 export const CACHEABLE_API_PATHS: readonly string[] = [
   '/api/me/saved',
   '/api/me/itinerary',
+  '/api/auth/session',
 ]
+
+/** The session endpoint whose cached answer bridges offline loads. */
+export const SESSION_API_PATH = '/api/auth/session'
+
+/**
+ * Whether the worker may write an allowlisted API response at all:
+ * only while a real account partition is recorded — never for `anon`,
+ * never with no partition recorded (fail-closed), never for a malformed
+ * partition. The worker applies exactly this rule in
+ * networkFirstApiData (public/sw.js); this mirror exists so the rule is
+ * pinned by unit tests on this side too. For the session endpoint this
+ * is the load-bearing condition: a signed-out session answer (`{}`)
+ * seen under `anon` or no partition is never cached anywhere.
+ */
+export function canCacheApiDataForPartition(
+  partition: string | null | undefined,
+): boolean {
+  return isValidPartition(partition) && partition !== ANON_PARTITION
+}
+
+/**
+ * The account id a `/api/auth/session` response body names, or null
+ * when the body is an empty/signed-out session (or anything else that
+ * does not carry a user id). Pure so the definitive-sign-out probe in
+ * ensurePwaPartition is testable without a network.
+ */
+export function sessionUserIdFromBody(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return null
+  const user = (body as { user?: unknown }).user
+  if (!user || typeof user !== 'object') return null
+  const id = (user as { id?: unknown }).id
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
 
 /**
  * Paths whose navigations are never cached and never served from cache:
@@ -242,28 +289,8 @@ function postToWorker(message: unknown): void {
 let partitionMemo: { userId: string | null; promise: Promise<void> } | null =
   null
 
-/**
- * Register the worker (if needed) and post the cache partition for
- * `userId`, resolving in ALL cases — service worker unsupported or
- * registration failing resolves too, because with no worker there is no
- * cache and therefore nothing for a caller to wait on. Memoised per
- * account id, so the session watchers share one post.
- *
- * Why callers gate on this (red review, PR #663): SavedSync fires the
- * first account sync the moment the session resolves. If that sync ran
- * before the new account's partition reached the worker, its response
- * was written under the PREVIOUS account's partition — and a failed
- * fetch could be answered from that partition's cache, persisting the
- * previous account's saves into the new account's store. Awaiting this
- * before the first sync closes that race; the `?owner=` discriminator
- * on the saved read (lib/saved.ts) is the second, independent layer.
- *
- * `force` bypasses the memo — used after a `controllerchange`, when a
- * mid-session worker update may have deleted the meta cache and the
- * partition must be posted again or offline caching silently pauses
- * for the rest of the session.
- */
-export function ensurePwaPartition(
+/** The memoised register + post at the heart of ensurePwaPartition. */
+function postPartitionForUser(
   userId: string | null,
   options: { force?: boolean } = {},
 ): Promise<void> {
@@ -282,6 +309,87 @@ export function ensurePwaPartition(
   })()
   partitionMemo = { userId, promise }
   return promise
+}
+
+/**
+ * Ask the session endpoint directly who is signed in, for the
+ * definitive-sign-out rule in ensurePwaPartition. Any HTTP response is
+ * an answer and rules: a body naming a user is that account; an empty
+ * session is a definitive signed-out. Only a THROWN fetch — the
+ * endpoint unreachable, i.e. offline with no cached session answer for
+ * the worker to serve — is not an answer at all. (Offline WITH a
+ * cached session answer, this fetch is served that answer by the
+ * worker, so it still rules: the last account on this device stays
+ * the offline identity.)
+ */
+async function probeSessionUserId(): Promise<
+  { definitive: true; userId: string | null } | { definitive: false }
+> {
+  try {
+    const response = await fetch(SESSION_API_PATH)
+    let body: unknown = null
+    try {
+      body = await response.json()
+    } catch {
+      // An answer with no readable session body names no user.
+      body = null
+    }
+    return { definitive: true, userId: sessionUserIdFromBody(body) }
+  } catch {
+    return { definitive: false }
+  }
+}
+
+/**
+ * Register the worker (if needed) and post the cache partition for
+ * `userId`, resolving in ALL cases — service worker unsupported or
+ * registration failing resolves too, because with no worker there is no
+ * cache and therefore nothing for a caller to wait on. Memoised per
+ * account id, so the session watchers share one post.
+ *
+ * Why callers gate on this (red review, PR #663): SavedSync fires the
+ * first account sync the moment the session resolves. If that sync ran
+ * before the new account's partition reached the worker, its response
+ * was written under the PREVIOUS account's partition — and a failed
+ * fetch could be answered from that partition's cache, persisting the
+ * previous account's saves into the new account's store. Awaiting this
+ * before the first sync closes that race; the `?owner=` discriminator
+ * on the saved read (lib/saved.ts) is the second, independent layer.
+ *
+ * The `anon` partition is posted ONLY when signed-out is definitive
+ * (pre-live audit, PR #663, probe 3): a `useSession` resolution of
+ * "unauthenticated" is NOT proof of sign-out — on a cold offline load
+ * the session fetch simply fails and the app resolves as signed-out
+ * while the account's caches sit on the device, and posting `anon`
+ * then made the worker delete them. So a null `userId` is confirmed
+ * with a direct probe of the session endpoint first: if the probe
+ * answers, its answer rules (empty session ⇒ `anon`; a user ⇒ that
+ * user's partition); if the probe throws (endpoint unreachable —
+ * offline), NOTHING is posted and the recorded partition is left
+ * untouched, so the last account on this device remains the offline
+ * identity.
+ *
+ * `force` bypasses the memo — used after a `controllerchange`, when a
+ * mid-session worker update may have deleted the meta cache and the
+ * partition must be posted again or offline caching silently pauses
+ * for the rest of the session.
+ */
+export function ensurePwaPartition(
+  userId: string | null,
+  options: { force?: boolean } = {},
+): Promise<void> {
+  if (userId !== null) return postPartitionForUser(userId, options)
+  return (async () => {
+    try {
+      const probe = await probeSessionUserId()
+      // Not definitive: post nothing, touch nothing.
+      if (!probe.definitive) return
+      await postPartitionForUser(probe.userId, options)
+    } catch {
+      // Never reject (see postPartitionForUser): callers gate syncs on
+      // this, and a partition failure must not block them.
+    }
+  })()
 }
 
 /** Tell the worker which account partition is active on this device now. */
