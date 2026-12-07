@@ -32,20 +32,23 @@ const TAB_KEYS = ['browse', 'submit', 'mine', 'how'] as const
 // own first observation of a new owner — a shared marker would let
 // whichever surface fired first silently disarm the other's guard.
 const LOCAL_OWNER_KEY = 'outza-local:owner'
-// The owner Local's URL search state was written under. Local's
-// search lives in its URL, so a history entry written under the
-// previous owner can carry the text back in on a Back traversal; the
-// board never faces this (its search is not in its URL). The params
-// effect refuses a ?q= whose recorded owner is not the current one.
-const SEARCH_OWNER_KEY = 'outza-local:search-owner'
-// Every ?q= text seen in this tab's Local URLs, and the subset the
-// owner-change guard has cleared. On an owner change the whole seen
-// set is tombstoned, so no history entry from the previous owner's
-// session can re-apply its text; a text leaves the tombstone when
-// the current person actually applies it as their own search.
+// Every ?q= text seen in this tab's Local URLs, tagged with the
+// owner it was applied under, and the set of texts the owner-change
+// guard has cleared. Local's search lives in its URL, so a history
+// entry written under a previous owner can carry the text back in on
+// a Back traversal; the board never faces this (its search is not in
+// its URL). The params effect refuses a ?q= that is tombstoned, or
+// whose recorded owner is not the current one — text-scoped, so a
+// fresh inbound link (never recorded, or recorded under the current
+// owner) always applies. A text leaves the tombstone, and is
+// re-tagged to the current owner, when the current person actually
+// applies it as their own search.
 const SEEN_SEARCH_KEY = 'outza-local:seen-search'
 const CLEARED_SEARCH_KEY = 'outza-local:cleared-search'
-const SEARCH_SET_CAP = 50
+// Sized far beyond any plausible tab history (the refusal checks the
+// entry's exact string, so variants do not multiply entries); the
+// oldest texts age out first if the bound is ever reached.
+const SEARCH_SET_CAP = 200
 
 function readSearchSet(key: string): string[] {
   try {
@@ -60,6 +63,26 @@ function writeSearchSet(key: string, values: string[]) {
 
 function readClearedSearch(): string[] {
   return readSearchSet(CLEARED_SEARCH_KEY)
+}
+
+/** The ?q= texts this tab's Local URLs have carried, each tagged with the owner it was applied under. */
+function readSeenSearch(): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(SEEN_SEARCH_KEY) ?? '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, string> = {}
+    for (const [text, owner] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof owner === 'string') out[text] = owner
+    }
+    return out
+  } catch { return {} }
+}
+
+function writeSeenSearch(map: Record<string, string>) {
+  try {
+    const entries = Object.entries(map).slice(-SEARCH_SET_CAP)
+    sessionStorage.setItem(SEEN_SEARCH_KEY, JSON.stringify(Object.fromEntries(entries)))
+  } catch {}
 }
 
 /** The type pick as stored in the URL: one key, or several comma-joined for a multi-select. Unknown keys drop out. */
@@ -146,27 +169,28 @@ export function LocalClient() {
   const [dateTo, setDateToState] = useState(params.get('to') ?? '')
   const [query, setQuery] = useState(params.get('q') ?? '')
   const [queryText, setQueryText] = useState(params.get('q') ?? '')
+  // Whether the field's current text came from the person's own
+  // hands (typing, or an explicit submit) rather than from the URL.
+  // Adoption (below) keys on this: state initialised from the URL —
+  // the mount-time echo of a previous owner's ?q= — is never an
+  // adoption, however long it sits in the field.
+  const searchEdited = useRef(false)
+  const guardMountPass = useRef(true)
+  const setQueryFromField = (value: string) => { searchEdited.current = true; setQuery(value) }
   // Applying a text as the current search adopts it: if the
   // owner-change guard tombstoned that exact text earlier in this
   // tab, the person has now claimed it as their own, so the URL may
-  // carry it again. Adoption keys on the APPLIED text (the debounced
-  // queryText, or a submit), never on transient keystrokes — a
-  // half-typed prefix of someone else's text adopts nothing.
+  // carry it again — and the seen record re-tags it to them.
   const adoptSearchText = (value: string) => {
     if (!value) return
-    // Never adopt while the tab's URL search state stands under a
-    // different owner: the mount-time echo of a previous owner's
-    // ?q= (state initialises from the URL) is not the current person
-    // claiming the text.
-    try {
-      const searchOwner = sessionStorage.getItem(SEARCH_OWNER_KEY)
-      if (searchOwner !== null && searchOwner !== (userId ?? '')) return
-    } catch {}
     const cleared = readClearedSearch()
-    if (!cleared.includes(value)) return
-    writeSearchSet(CLEARED_SEARCH_KEY, cleared.filter((t) => t !== value))
+    if (cleared.includes(value)) writeSearchSet(CLEARED_SEARCH_KEY, cleared.filter((t) => t !== value))
+    if (authStatus !== 'loading') {
+      const seen = readSeenSearch()
+      if (seen[value] !== (userId ?? '')) { seen[value] = userId ?? ''; writeSeenSearch(seen) }
+    }
   }
-  useEffect(() => { adoptSearchText(queryText) }, [queryText])
+  useEffect(() => { if (searchEdited.current) adoptSearchText(queryText) }, [queryText])
   const [when, setWhenState] = useState(params.get('when') ?? 'weekend')
   const [data, setData] = useState<{ key: string; items: Item[]; counts: Record<string, number>; suburbs: string[] } | null>(null)
   // The Area facet's choices live outside the per-request view state:
@@ -194,33 +218,46 @@ export function LocalClient() {
   const paramTo = params.get('to') ?? ''
 
   useEffect(() => {
-    // Record every ?q= this tab's Local URLs carry: the seen set is
-    // what the owner-change guard tombstones, so no history entry
-    // from a previous owner's session can re-apply its text.
-    if (paramQ) {
-      const seen = readSearchSet(SEEN_SEARCH_KEY)
-      if (!seen.includes(paramQ)) writeSearchSet(SEEN_SEARCH_KEY, [...seen, paramQ])
-    }
+    const currentOwner = userId ?? ''
+    const seen = readSeenSearch()
+    const seenTag = paramQ ? seen[paramQ] : undefined
     // A ?q= is refused — applied as '' — when it is not the current
     // owner's to apply: the guard has cleared that exact text, or the
-    // tab's URL search state stands under a different owner. The
-    // refusal is computed BEFORE the intendedTab early-return below:
-    // a traversal landing during an in-flight writeLocal must not
-    // smuggle the text past it (the write's own replace re-runs this
-    // effect with the intended URL, where the strip then completes).
-    let searchOwner: string | null = null
-    try { searchOwner = sessionStorage.getItem(SEARCH_OWNER_KEY) } catch {}
-    const ownerMismatch = authStatus !== 'loading' && searchOwner !== null && searchOwner !== (userId ?? '')
-    const refused = !!paramQ && (ownerMismatch || readClearedSearch().includes(paramQ))
+    // text stands recorded under a different owner. Text-scoped both
+    // ways: a fresh inbound link, never recorded or recorded under
+    // the current owner, always applies. The tombstone leg is not
+    // gated on the session having loaded (fail closed); the tag leg
+    // is, because the current owner is not known until it has.
+    const tagMismatch = authStatus !== 'loading' && seenTag !== undefined && seenTag !== currentOwner
+    // The one exception: a text the current person has themselves
+    // typed and let apply in this mount is theirs, however it was
+    // recorded before — adopt it instead of refusing it.
+    const ownApplied = searchEdited.current && !!paramQ && queryText === paramQ
+    if (ownApplied) adoptSearchText(paramQ)
+    const refused = !!paramQ && !ownApplied && (tagMismatch || readClearedSearch().includes(paramQ))
+    // Record a text the first time this tab's Local URLs carry it,
+    // tagged with the owner it is applied under. An existing tag is
+    // never overwritten here — only adoption re-tags — so a previous
+    // owner's text keeps its owner's name however often it is landed
+    // on. Recording waits for the session: the tag must name the
+    // owner the text was actually applied under.
+    if (paramQ && authStatus !== 'loading' && seenTag === undefined) {
+      seen[paramQ] = currentOwner
+      writeSeenSearch(seen)
+    }
+    // The refusal is computed BEFORE the intendedTab early-return
+    // below: a traversal landing during an in-flight writeLocal must
+    // not smuggle the text past it (the write's own replace re-runs
+    // this effect with the intended URL, where the strip completes).
     const fromUrl = TAB_KEYS.find((key) => key === params.get('tab')) ?? 'browse'
     if (intendedTab.current && fromUrl !== intendedTab.current) {
       if (refused) {
         // Disown the search only; the in-flight write's replace
         // re-runs this effect to finish the strip. A field the
-        // person has already typed over is theirs — leave it.
-        if (query === paramQ) setQuery('')
+        // person has already typed over is theirs — leave it, and
+        // leave the ref the PR #668 sync effect maintains from it.
+        if (query === paramQ) { setQuery(''); queryState.current.q = '' }
         if (queryText === paramQ) setQueryText('')
-        queryState.current.q = ''
       }
       return
     }
@@ -240,11 +277,6 @@ export function LocalClient() {
     setQueryText(effectiveQ)
     setWhenState(paramWhen)
     queryState.current = { q: effectiveQ, category: parseCategories(paramCategory).join(','), when: paramWhen, suburb: paramSuburb, free: paramFree, lgbti: paramLGBTI, from: paramFrom, to: paramTo }
-    if (!refused && paramQ && authStatus !== 'loading') {
-      // The applied search is the current owner's: record it, so a
-      // later owner inherits a refusal, not a greeting.
-      try { sessionStorage.setItem(SEARCH_OWNER_KEY, userId ?? '') } catch {}
-    }
     if (refused) {
       const sp = new URLSearchParams(params.toString())
       sp.delete('q')
@@ -262,12 +294,16 @@ export function LocalClient() {
   // marker: the two surfaces clear different stores, so each must
   // fire on its own first observation of a new owner (a shared marker
   // would let whichever fired first disarm the other). Skip while the
-  // session loads. On an owner change — or when the tab's URL search
-  // state stands under a different owner — record the new owner and
-  // clear the field, the applied query and the shared store, plus
-  // Local's own door, the ?q= its URL carries (every other parameter
-  // is preserved), and tombstone every search text this tab's Local
-  // URLs have carried, so no history entry can resurrect one. A first
+  // session loads. On an owner change, record the new owner and clear
+  // the field, the applied query and the shared store, plus Local's
+  // own door, the ?q= its URL carries (every other parameter is
+  // preserved), and tombstone every search text recorded under a
+  // different owner, so no history entry can resurrect one. The
+  // guard's first pass in a mount is the landing itself — the params
+  // effect has already refused whatever in the landing URL was not
+  // the current owner's, so that pass claims the marker and
+  // tombstones without clearing the landing's own search; a change
+  // observed under a mounted page gets the full clear. A first
   // observation in a tab only records the owner: there is no previous
   // owner's Local state to clear, and an inbound ?q= link the person
   // opened is theirs to see (the board's ingest-after-guard outcome).
@@ -278,31 +314,36 @@ export function LocalClient() {
   useEffect(() => {
     if (authStatus === 'loading') return
     const owner = userId ?? ''
+    // The guard's first processed pass in a mount is the landing
+    // itself: every search state on screen arrived with this URL,
+    // and the params effect above has already refused whatever in
+    // it was not the current owner's. Clearing here as well would
+    // eat a fresh inbound link the person opened (the board's guard
+    // has the same net outcome — its ingestion runs after its
+    // guard). Later passes are a session change under a mounted
+    // page: the field then holds the previous owner's live text,
+    // and the full clear applies.
+    const isMountPass = guardMountPass.current
+    guardMountPass.current = false
     let previous: string | null = null
-    let searchOwner: string | null = null
-    try {
-      previous = sessionStorage.getItem(LOCAL_OWNER_KEY)
-      searchOwner = sessionStorage.getItem(SEARCH_OWNER_KEY)
-    } catch {}
-    const ownerChanged = previous !== null && previous !== owner
-    const searchDisowned = searchOwner !== null && searchOwner !== owner
-    if (!ownerChanged && !searchDisowned) {
-      if (previous === null) { try { sessionStorage.setItem(LOCAL_OWNER_KEY, owner) } catch {} }
-      return
-    }
-    try {
-      sessionStorage.setItem(LOCAL_OWNER_KEY, owner)
-      sessionStorage.setItem(SEARCH_OWNER_KEY, owner)
-    } catch {}
+    try { previous = sessionStorage.getItem(LOCAL_OWNER_KEY) } catch {}
+    if (previous === null) { try { sessionStorage.setItem(LOCAL_OWNER_KEY, owner) } catch {} return }
+    if (previous === owner) return
+    try { sessionStorage.setItem(LOCAL_OWNER_KEY, owner) } catch {}
+    const seenMap = readSeenSearch()
+    const disowned = (text: string) => !!text && seenMap[text] !== owner
     const cleared = new Set(readClearedSearch())
-    for (const text of readSearchSet(SEEN_SEARCH_KEY)) if (text) cleared.add(text)
-    for (const text of [query, queryText, paramQ, readSharedSearch()]) if (text) cleared.add(text)
+    for (const [text, tag] of Object.entries(seenMap)) if (tag !== owner && text) cleared.add(text)
+    for (const text of [query, queryText, paramQ, readSharedSearch()]) if (disowned(text)) cleared.add(text)
     writeSearchSet(CLEARED_SEARCH_KEY, [...cleared])
-    setQuery('')
-    setQueryText('')
+    searchEdited.current = false
+    if (!isMountPass) {
+      setQuery('')
+      setQueryText('')
+      if (queryState.current.q || paramQ) writeLocal({ q: '' })
+    }
     writeSharedSearch('')
     clearRecentAsks()
-    if (queryState.current.q || paramQ) writeLocal({ q: '' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authStatus, userId])
 
@@ -504,9 +545,10 @@ export function LocalClient() {
             city={city}
             setCity={setCity}
             query={query}
-            setQuery={setQuery}
+            setQuery={setQueryFromField}
             applyQuery={(value) => {
               const next = value.replace(/\s+/g, ' ').trim().slice(0, 200)
+              searchEdited.current = true
               adoptSearchText(next)
               setQuery(next)
               setQueryText(next)
