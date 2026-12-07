@@ -240,8 +240,9 @@ export function LocalClient() {
     // never overwritten here — only adoption re-tags — so a previous
     // owner's text keeps its owner's name however often it is landed
     // on. Recording waits for the session: the tag must name the
-    // owner the text was actually applied under.
-    if (paramQ && authStatus !== 'loading' && seenTag === undefined) {
+    // owner the text was actually applied under. A tombstoned text
+    // is not recorded: it stays refused on the tombstone leg alone.
+    if (paramQ && authStatus !== 'loading' && seenTag === undefined && !readClearedSearch().includes(paramQ)) {
       seen[paramQ] = currentOwner
       writeSeenSearch(seen)
     }
@@ -284,7 +285,13 @@ export function LocalClient() {
       window.history.replaceState(window.history.state, '', href)
       router.replace(href, { scroll: false })
     }
-  }, [paramQ, paramCategory, paramWhen, paramSuburb, paramFree, paramLGBTI, paramFrom, paramTo, params])
+    // authStatus/userId are deps on purpose: a landing first
+    // processed while the session is still loading (every cold load)
+    // must be re-evaluated against the resolved owner — the tag leg
+    // and the recording above are loading-gated, so without the
+    // re-run a disowned landing text would sit applied and
+    // unrecorded for the whole mount.
+  }, [paramQ, paramCategory, paramWhen, paramSuburb, paramFree, paramLGBTI, paramFrom, paramTo, params, authStatus, userId])
 
   // The board clears its search when the signed-in account changes
   // (E2E-30, home-client): one person's search text must never greet
@@ -334,7 +341,12 @@ export function LocalClient() {
     const disowned = (text: string) => !!text && seenMap[text] !== owner
     const cleared = new Set(readClearedSearch())
     for (const [text, tag] of Object.entries(seenMap)) if (tag !== owner && text) cleared.add(text)
-    for (const text of [query, queryText, paramQ, readSharedSearch()]) if (disowned(text)) cleared.add(text)
+    // The landing's own text is the params effect's business, not
+    // this merge's: on the mount pass it has just been recorded
+    // under the resolved owner (or refused and stripped by it), and
+    // an as-yet-unrecorded landing text must not be tombstoned here
+    // for the sole reason that its recording was loading-deferred.
+    for (const text of [query, queryText, paramQ, readSharedSearch()]) if (!(isMountPass && text === paramQ) && disowned(text)) cleared.add(text)
     writeSearchSet(CLEARED_SEARCH_KEY, [...cleared])
     searchEdited.current = false
     if (!isMountPass) {
