@@ -7,8 +7,10 @@ import {
   CACHEABLE_API_PATHS,
   canCacheApiDataForPartition,
   createPwaGenerationGuard,
+  createPwaPartitionEnsurer,
   runGuardedSessionProbe,
   sessionProbeResult,
+  type SessionProbeResult,
   shouldCacheSessionResponse,
   EXCLUDED_NAVIGATION_PREFIXES,
   classifyPwaRequest,
@@ -148,10 +150,10 @@ test('partitions are deterministic per account and distinct between accounts', a
 
 test('cache names carry the version and the partition, and only pages/data are partitioned', () => {
   const partition = 'fcdec6df4d44dbc637c7c5b58efface52a7f8a88535423430255be0bb89bedd8'
-  assert.equal(staticCacheName(), 'vibepeep-pwa-v4-static')
-  assert.equal(metaCacheName(), 'vibepeep-pwa-v4-meta')
-  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v4-pages-${partition}`)
-  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v4-data-anon')
+  assert.equal(staticCacheName(), 'vibepeep-pwa-v5-static')
+  assert.equal(metaCacheName(), 'vibepeep-pwa-v5-meta')
+  assert.equal(pagesCacheName(partition), `vibepeep-pwa-v5-pages-${partition}`)
+  assert.equal(dataCacheName(ANON_PARTITION), 'vibepeep-pwa-v5-data-anon')
   assert.equal(isPartitionedCacheName(pagesCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(dataCacheName(partition)), true)
   assert.equal(isPartitionedCacheName(staticCacheName()), false)
@@ -369,6 +371,43 @@ test('C1: the worker session-write path keeps the body-match gate before its put
   // the marker comment and the swallow so the structure cannot
   // silently regress into the fetch try.
   assert.ok(fnSource.includes('The put lives OUTSIDE the fetch try'), 'put-separation marker missing in networkFirstApiData')
+  // Round 4 parity markers (red re-review, PR 663):
+  // (i) The body-match gate is called with the CAPTURED partition —
+  // the partition read into `partition` BEFORE the fetch — not with
+  // a value re-read after the response arrives.
+  const captureAt = fnSource.indexOf('var partition = record ? record.partition : null')
+  const fetchAt = fnSource.indexOf('await fetch(request)')
+  assert.ok(captureAt !== -1 && fetchAt !== -1 && captureAt < fetchAt, 'networkFirstApiData must capture the partition before its fetch')
+  assert.ok(
+    /await sessionBodyMatchesPartition\(\s*sessionBody,\s*partition,?\s*\)/.test(fnSource),
+    'the body-match gate must be called with the captured (pre-fetch) partition',
+  )
+  // (ii) The post-gate meta re-read (getMetaRecord + metaRecordStill)
+  // occurs AFTER the gate await and BEFORE the session cache.put, so
+  // a purge or partition change that landed during the gate voids
+  // the write.
+  const rereadAt = fnSource.indexOf('await getMetaRecord()', callAt)
+  const stillAt = fnSource.indexOf('metaRecordStill(current, partition, epoch)', callAt)
+  assert.ok(rereadAt !== -1 && callAt < rereadAt && rereadAt < putAt, 'the meta record must be re-read after the gate await and before the session cache.put')
+  assert.ok(stillAt !== -1 && callAt < stillAt && stillAt < putAt, 'metaRecordStill must guard the session put after the gate')
+})
+
+test('round 4: the worker serialises set-partition and purge through one chain', () => {
+  // Parity pin for the round-4 serialisation (red re-review,
+  // PR 663): both message handlers that write the shared meta record
+  // must run through serialiseMetaWrite, so meta-record writes apply
+  // in message-arrival order.
+  const swSource = readFileSync(
+    fileURLToPath(new URL('../public/sw.js', import.meta.url)),
+    'utf8',
+  )
+  assert.ok(swSource.includes('function serialiseMetaWrite'), 'worker serialisation helper missing')
+  const handlerAt = swSource.indexOf("addEventListener('message'")
+  assert.ok(handlerAt !== -1, 'message handler not found in sw.js')
+  const handlerSource = swSource.slice(handlerAt)
+  assert.ok(handlerSource.includes('serialiseMetaWrite(function ()'), 'message handler does not serialise its meta writes')
+  assert.ok(handlerSource.includes('return setActivePartition(data.partition)'), 'set-partition is not routed through the chain')
+  assert.ok(handlerSource.includes('return purgeAccountCaches()'), 'purge is not routed through the chain')
 })
 
 test('C2: the probe is definitive only on a clean 200 object answer', () => {
@@ -442,4 +481,124 @@ test('C3: a stale probe never posts after a newer invocation supersedes it', asy
   )
   assert.equal(outcome4, 'not-definitive')
   assert.deepEqual(posted4, [])
+})
+
+// ---------------------------------------------------------------------------
+// C3 round 4 (red re-review, PR 663): the races above are re-run
+// through the REAL ensure logic. createPwaPartitionEnsurer is the
+// factory ensurePwaPartition itself delegates to; the fakes below
+// only replace its injectable seams (registration, probe, worker
+// post, partition derivation), with deferred promises standing in
+// for the registration await and the session probe — no bare
+// guard.advance() simulation. On the pre-fix code these sequences
+// posted the stale partition LAST; the stale post must now be
+// skipped.
+// ---------------------------------------------------------------------------
+
+function deferredValue<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+function makePwaHarness(
+  options: {
+    hangFirstRegister?: boolean
+    probe?: () => Promise<SessionProbeResult>
+  } = {},
+) {
+  const posted: string[] = []
+  const firstRegister = deferredValue<null>()
+  let registerCalls = 0
+  const ensurer = createPwaPartitionEnsurer({
+    register: () => {
+      registerCalls += 1
+      if (options.hangFirstRegister && registerCalls === 1) {
+        return firstRegister.promise
+      }
+      return Promise.resolve(null)
+    },
+    probe:
+      options.probe ??
+      (async (): Promise<SessionProbeResult> => ({ definitive: false })),
+    derivePartition: async (userId) =>
+      userId === null ? ANON_PARTITION : `part-${userId}`,
+    postPartition: async (partition) => {
+      posted.push(partition)
+    },
+  })
+  return {
+    ensurer,
+    posted,
+    registerCalls: () => registerCalls,
+    releaseFirstRegister: () => firstRegister.resolve(null),
+  }
+}
+
+test('C3 round 4: a direct post suspended at registration is skipped when a newer sign-in lands', async () => {
+  // The red-constructed interleaving, through the real ensure:
+  // 1. ensure('user-b') creates its memo entry and suspends at the
+  //    registration await.
+  // 2. ensure('user-c') lands, posts C's partition.
+  // 3. B's registration settles: B's post must be SKIPPED, leaving
+  //    C's posting as the worker's final state.
+  const harness = makePwaHarness({ hangFirstRegister: true })
+  const pendingB = harness.ensurer.ensure('user-b')
+  const pendingC = harness.ensurer.ensure('user-c')
+  await pendingC
+  assert.deepEqual(harness.posted, ['part-user-c'])
+  harness.releaseFirstRegister()
+  await pendingB
+  assert.deepEqual(harness.posted, ['part-user-c'])
+})
+
+test('C3 round 4: a direct post suspended at registration is skipped when a definitive signed-out probe lands', async () => {
+  // Same suspension, but the newer invocation is the null path: its
+  // probe answers definitively signed-out and posts `anon`. The
+  // stale direct post for B must not land after it.
+  const probeGate = deferredValue<SessionProbeResult>()
+  const harness = makePwaHarness({
+    hangFirstRegister: true,
+    probe: () => probeGate.promise,
+  })
+  const pendingB = harness.ensurer.ensure('user-b')
+  const pendingProbe = harness.ensurer.ensure(null)
+  probeGate.resolve({ definitive: true, userId: null })
+  await pendingProbe
+  assert.deepEqual(harness.posted, [ANON_PARTITION])
+  harness.releaseFirstRegister()
+  await pendingB
+  assert.deepEqual(harness.posted, [ANON_PARTITION])
+})
+
+test('C3 round 4: a duplicate same-account call joins the in-flight post and it lands exactly once', async () => {
+  // The memo case the entry-identity gate must NOT break: the second
+  // call advances the generation but returns the SAME memo entry, so
+  // the shared post survives and posts exactly once.
+  const harness = makePwaHarness({ hangFirstRegister: true })
+  const first = harness.ensurer.ensure('user-b')
+  const duplicate = harness.ensurer.ensure('user-b')
+  assert.equal(first, duplicate)
+  assert.equal(harness.registerCalls(), 1)
+  harness.releaseFirstRegister()
+  await first
+  await duplicate
+  assert.deepEqual(harness.posted, ['part-user-b'])
+})
+
+test('C3 round 4: through the real ensure, a stale probe still posts nothing after a sign-in', async () => {
+  // The original C3 sequence, now driven through the real null path
+  // (not runGuardedSessionProbe alone): the probe starts, a sign-in
+  // lands and posts, the probe resolves as a definitive signed-out —
+  // nothing more is posted.
+  const probeGate = deferredValue<SessionProbeResult>()
+  const harness = makePwaHarness({ probe: () => probeGate.promise })
+  const pendingProbe = harness.ensurer.ensure(null)
+  await harness.ensurer.ensure('user-c')
+  assert.deepEqual(harness.posted, ['part-user-c'])
+  probeGate.resolve({ definitive: true, userId: null })
+  await pendingProbe
+  assert.deepEqual(harness.posted, ['part-user-c'])
 })

@@ -20,7 +20,7 @@
 
 export const PWA_CACHE_PREFIX = 'vibepeep-pwa'
 /** Must match `VERSION` in public/sw.js. Bumped on any worker change. */
-export const PWA_CACHE_VERSION = 'v4'
+export const PWA_CACHE_VERSION = 'v5'
 
 export const ANON_PARTITION = 'anon'
 
@@ -395,39 +395,148 @@ function postToWorker(message: unknown): void {
     .catch(() => {})
 }
 
-let partitionMemo: { userId: string | null; promise: Promise<void> } | null =
-  null
+interface PartitionMemoEntry {
+  userId: string | null
+  promise: Promise<void>
+}
 
-/** The memoised register + post at the heart of ensurePwaPartition. */
-function postPartitionForUser(
-  userId: string | null,
-  options: { force?: boolean; generation?: number } = {},
-): Promise<void> {
-  if (!options.force && partitionMemo?.userId === userId) {
-    return partitionMemo.promise
-  }
-  const promise = (async () => {
-    try {
-      await registerPwaServiceWorker()
-      // C3, second check at the moment of posting: if a newer
-      // invocation superseded this one while registration was in
-      // flight, this post is stale — skip it; the newer invocation
-      // posts its own partition.
-      if (
-        options.generation !== undefined &&
-        !pwaPartitionGuard.isCurrent(options.generation)
-      ) {
-        return
-      }
-      const partition = await partitionForUserId(userId)
-      await postActivePartition(partition)
-    } catch {
-      // Never reject: a partition failure must not block account sync —
-      // with no working worker there is no cache risk to gate against.
+/**
+ * The injectable seams of the partition ensurer, in the style of
+ * attemptSignOut in lib/sign-out.ts: production wires the real
+ * registration, session probe and worker post; tests wire deferred
+ * fakes so the REAL ensure logic (not a simulation of it) can be
+ * driven through the C3 races without a browser or a network.
+ */
+export interface PwaPartitionDeps {
+  register: () => Promise<unknown>
+  probe: () => Promise<SessionProbeResult>
+  postPartition: (partition: string) => Promise<void>
+  derivePartition?: (userId: string | null) => Promise<string>
+}
+
+export interface PwaPartitionEnsurer {
+  ensure: (
+    userId: string | null,
+    options?: { force?: boolean },
+  ) => Promise<void>
+  postForUser: (
+    userId: string | null,
+    options?: { force?: boolean; generation?: number },
+  ) => Promise<void>
+}
+
+/**
+ * Build an ensurer with its own memo and generation guard. The
+ * memoised register + post at its heart is postForUser; ensure adds
+ * the definitive-sign-out probe rule on the null path.
+ *
+ * At-post-time validity (red re-review, PR 663, C3, round 4): a post
+ * lands only if it is still the CURRENT invocation's post when the
+ * registration await settles. The probe path proves that with the
+ * generation it carries (checked below, exactly as before). A direct
+ * post carries no generation — a duplicate call for the same account
+ * advances the guard yet must not invalidate the in-flight post it
+ * joins — so it proves currency by memo-entry identity instead:
+ * postForUser captures its memo ENTRY OBJECT, and at post time skips
+ * the post if the memo no longer points at that entry. A newer
+ * invocation for a different account (or a probe result) replaces
+ * the entry, so the stale post is skipped; a duplicate same-account
+ * call returns the SAME entry, so the shared post survives and lands
+ * exactly once.
+ */
+export function createPwaPartitionEnsurer(
+  deps: PwaPartitionDeps,
+  guard: PwaGenerationGuard = createPwaGenerationGuard(),
+): PwaPartitionEnsurer {
+  let partitionMemo: PartitionMemoEntry | null = null
+
+  function postForUser(
+    userId: string | null,
+    options: { force?: boolean; generation?: number } = {},
+  ): Promise<void> {
+    if (!options.force && partitionMemo?.userId === userId) {
+      return partitionMemo.promise
     }
-  })()
-  partitionMemo = { userId, promise }
-  return promise
+    const entry: PartitionMemoEntry = {
+      userId,
+      promise: Promise.resolve(),
+    }
+    const promise = (async () => {
+      try {
+        await deps.register()
+        // Probe path, unchanged: a carried generation that is no
+        // longer current means a newer invocation superseded this
+        // post while registration was in flight — skip it.
+        if (
+          options.generation !== undefined &&
+          !guard.isCurrent(options.generation)
+        ) {
+          return
+        }
+        // Direct path (and a second net for the probe path): if the
+        // memo no longer points at THIS entry, a newer invocation
+        // replaced it while registration was in flight and this post
+        // is stale — skip it; the newer invocation posts its own
+        // partition. A duplicate same-account call never replaces
+        // the entry, so it cannot trip this check.
+        if (partitionMemo !== entry) return
+        const partition = await (deps.derivePartition ?? partitionForUserId)(
+          userId,
+        )
+        // Derivation is itself an await: re-check before posting, so
+        // a newer invocation landing during it still wins.
+        if (partitionMemo !== entry) return
+        await deps.postPartition(partition)
+      } catch {
+        // Never reject: a partition failure must not block account
+        // sync — with no working worker there is no cache risk to
+        // gate against.
+      }
+    })()
+    entry.promise = promise
+    partitionMemo = entry
+    return promise
+  }
+
+  function ensure(
+    userId: string | null,
+    options: { force?: boolean } = {},
+  ): Promise<void> {
+    if (userId !== null) {
+      // A definitive account resolution advances the generation
+      // FIRST, so any probe still in flight from an earlier
+      // signed-out resolution is superseded and will post nothing
+      // when it lands. The post itself carries no generation: it is
+      // validated at post time by memo-entry identity (see
+      // createPwaPartitionEnsurer), which is what lets a duplicate
+      // same-account call join this post instead of invalidating it.
+      guard.advance()
+      return postForUser(userId, options)
+    }
+    return (async () => {
+      try {
+        await runGuardedSessionProbe(
+          deps.probe,
+          (probedUserId) =>
+            postForUser(probedUserId, {
+              ...options,
+              // Carry the guard's CURRENT generation (the one
+              // runGuardedSessionProbe just validated) so the
+              // at-post-time generation check inside postForUser can
+              // still skip this post if a newer invocation lands
+              // while registration is in flight.
+              generation: guard.current(),
+            }),
+          guard,
+        )
+      } catch {
+        // Never reject (see postForUser): callers gate syncs on
+        // this, and a partition failure must not block them.
+      }
+    })()
+  }
+
+  return { ensure, postForUser }
 }
 
 /**
@@ -488,57 +597,41 @@ async function probeSessionUserId(): Promise<SessionProbeResult> {
  * untouched, so the last account on this device remains the offline
  * identity.
  *
- * Sequencing (red re-review, PR 663, C3): postings are ordered by
- * the monotonic pwaPartitionGuard. A probe is slow (session fetches
- * can take seconds); if the user signs in while a signed-out probe is
- * in flight, the sign-in's invocation advances the generation, and
- * the stale probe — even if it later resolves as a definitive
- * signed-out — posts NOTHING instead of landing last, deleting the
- * new account's caches and stranding the worker on `anon` while the
- * app is signed in.
+ * Sequencing (red re-review, PR 663, C3, completed in round 4):
+ * the LAST invocation's posting is the one that lands, enforced at
+ * post time by one gate per path — not by posting order alone. On
+ * the probe path the gate is the monotonic pwaPartitionGuard: a probe
+ * is slow (session fetches can take seconds); if the user signs in
+ * while a signed-out probe is in flight, the sign-in's invocation
+ * advances the generation, and the stale probe — even if it later
+ * resolves as a definitive signed-out — posts NOTHING instead of
+ * landing last, deleting the new account's caches and stranding the
+ * worker on `anon` while the app is signed in. On the direct path
+ * the gate is memo-entry identity (see createPwaPartitionEnsurer):
+ * a direct post suspended at the registration await is skipped if a
+ * newer invocation has since replaced its memo entry, while a
+ * duplicate call for the same account shares the entry and so never
+ * invalidates the post it joined.
  *
  * `force` bypasses the memo — used after a `controllerchange`, when a
  * mid-session worker update may have deleted the meta cache and the
  * partition must be posted again or offline caching silently pauses
  * for the rest of the session.
  */
+const defaultPwaPartitionEnsurer = createPwaPartitionEnsurer(
+  {
+    register: () => registerPwaServiceWorker(),
+    probe: () => probeSessionUserId(),
+    postPartition: (partition) => postActivePartition(partition),
+  },
+  pwaPartitionGuard,
+)
+
 export function ensurePwaPartition(
   userId: string | null,
   options: { force?: boolean } = {},
 ): Promise<void> {
-  if (userId !== null) {
-    // A definitive account resolution advances the generation FIRST,
-    // so any probe still in flight from an earlier signed-out
-    // resolution is superseded and will post nothing when it lands.
-    pwaPartitionGuard.advance()
-    // No generation is carried into the post itself: a duplicate call
-    // for the SAME account returns the memoised in-flight post, and
-    // that post must not be invalidated by the duplicate's advance —
-    // posting this account's partition is still the right outcome.
-    // The advance alone is what supersedes any in-flight probe.
-    return postPartitionForUser(userId, options)
-  }
-  return (async () => {
-    try {
-      await runGuardedSessionProbe(
-        () => probeSessionUserId(),
-        (probedUserId) =>
-          postPartitionForUser(probedUserId, {
-            ...options,
-            // Carry the guard's CURRENT generation (the one
-            // runGuardedSessionProbe just validated) so the second,
-            // at-post-time check inside postPartitionForUser can
-            // still skip this post if a newer invocation lands while
-            // registration is in flight.
-            generation: pwaPartitionGuard.current(),
-          }),
-        pwaPartitionGuard,
-      )
-    } catch {
-      // Never reject (see postPartitionForUser): callers gate syncs on
-      // this, and a partition failure must not block them.
-    }
-  })()
+  return defaultPwaPartitionEnsurer.ensure(userId, options)
 }
 
 /** Tell the worker which account partition is active on this device now. */

@@ -50,7 +50,7 @@
  */
 'use strict';
 
-var VERSION = 'v4';
+var VERSION = 'v5';
 var PREFIX = 'vibepeep-pwa';
 var STATIC_CACHE = PREFIX + '-' + VERSION + '-static';
 var META_CACHE = PREFIX + '-' + VERSION + '-meta';
@@ -246,6 +246,26 @@ async function writeMetaRecord(record) {
       headers: { 'Content-Type': 'application/json' },
     }),
   );
+}
+
+/* Serialisation for meta-record writes (red re-review, PR 663,
+ * round 4): setActivePartition and purgeAccountCaches both read,
+ * await, then write the shared meta record, so two legitimately
+ * ordered messages could otherwise interleave at those awaits and
+ * apply out of order — the later message's record overwritten by
+ * the earlier one's late write. The message handler therefore runs
+ * both through this promise chain, so each handler runs to
+ * completion before the next starts and meta-record writes apply
+ * in message-arrival order. The chain itself never rejects, so one
+ * failed handler cannot wedge the writes behind it. */
+var metaWriteChain = Promise.resolve();
+function serialiseMetaWrite(task) {
+  var run = metaWriteChain.then(task, task);
+  metaWriteChain = run.then(
+    function () {},
+    function () {},
+  );
+  return run;
 }
 
 /* True only when the record still says exactly what the caller captured
@@ -502,9 +522,19 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('message', function (event) {
   var data = event.data || {};
   if (data.type === 'vibepeep:set-partition') {
-    event.waitUntil(setActivePartition(data.partition));
+    // Serialised (see serialiseMetaWrite): meta-record writes apply
+    // in message-arrival order, never interleaved.
+    event.waitUntil(
+      serialiseMetaWrite(function () {
+        return setActivePartition(data.partition);
+      }),
+    );
   } else if (data.type === 'vibepeep:purge-account-caches') {
-    event.waitUntil(purgeAccountCaches());
+    event.waitUntil(
+      serialiseMetaWrite(function () {
+        return purgeAccountCaches();
+      }),
+    );
   }
 });
 
