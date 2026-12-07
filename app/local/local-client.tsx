@@ -13,6 +13,7 @@ import { useSaved } from '@/lib/saved'
 import { CITY_NAMES, DEFAULT_CITY, cityDef } from '@/lib/cities'
 import { readCity, readUserCity, resolveBoardCity, writeCity, writeUserCity } from '@/lib/city-pref'
 import { LOCAL_SOURCES, fmtDay, fmtTime, localFeedSaveId, localPath } from '@/lib/local-shared'
+import { clearRecentAsks, readSharedSearch, writeSharedSearch } from '@/lib/shared-search'
 import { localTileFor } from '@/lib/local-tiles'
 import { sectionByKey } from '@/lib/community-shared'
 import { CommunitySubmitForm } from './community-submit-form'
@@ -24,6 +25,27 @@ type Mine = { id: string; title: string; suburb: string; status: string; expires
 type MineCommunity = { id: string; title: string; suburb: string | null; city: string; communityKey: string | null; approvalState: string | null; status: string; href: string; manageable: boolean; verified: boolean }
 
 const TAB_KEYS = ['browse', 'submit', 'mine', 'how'] as const
+
+// The account-owner marker the board's search guard keys on
+// (home-client, E2E-30): one sessionStorage key for the whole tab, so
+// whichever guarded surface observes a sign-in, sign-out or account
+// switch first records it, and the other does not clear twice.
+const FILTER_OWNER = 'outza-filter-owner'
+// Search texts the owner-change guard below has cleared in this tab.
+// Local's search lives in its URL, so a history entry written under
+// the previous owner can carry the text back in on a Back traversal;
+// the board never faces this (its search is not in its URL). The
+// params effect refuses to re-apply a tombstoned text, and typing the
+// text again adopts it — the tombstone only stops the URL re-applying
+// what the person has not re-typed.
+const CLEARED_SEARCH_KEY = 'outza-local:cleared-search'
+
+function readClearedSearch(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(CLEARED_SEARCH_KEY) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch { return [] }
+}
 
 /** The type pick as stored in the URL: one key, or several comma-joined for a multi-select. Unknown keys drop out. */
 function parseCategories(raw: string): string[] {
@@ -40,7 +62,8 @@ export function LocalClient() {
   const router = useRouter()
   const params = useSearchParams()
   const { saved, isSaved, toggle } = useSaved()
-  const { data: session } = useSession() || {}
+  const { data: session, status: authStatus } = useSession() || {}
+  const userId = authStatus === 'authenticated' ? (session?.user as { id?: string } | undefined)?.id ?? null : null
   const tabFromUrl = (TAB_KEYS.find((key) => key === params.get('tab')) ?? 'browse')
   const [tab, setTabState] = useState(tabFromUrl)
   const intendedTab = useRef<string | null>(null)
@@ -108,6 +131,16 @@ export function LocalClient() {
   const [dateTo, setDateToState] = useState(params.get('to') ?? '')
   const [query, setQuery] = useState(params.get('q') ?? '')
   const [queryText, setQueryText] = useState(params.get('q') ?? '')
+  // Typing (or submitting) a text adopts it: if the owner-change
+  // guard tombstoned that exact text earlier in this tab, the person
+  // has now claimed it as their own, so the URL may carry it again.
+  const adoptSearchText = (value: string) => {
+    if (!value) return
+    const cleared = readClearedSearch()
+    if (!cleared.includes(value)) return
+    try { sessionStorage.setItem(CLEARED_SEARCH_KEY, JSON.stringify(cleared.filter((t) => t !== value))) } catch {}
+  }
+  const setQueryTyped = (value: string) => { adoptSearchText(value); setQuery(value) }
   const [when, setWhenState] = useState(params.get('when') ?? 'weekend')
   const [data, setData] = useState<{ key: string; items: Item[]; counts: Record<string, number>; suburbs: string[] } | null>(null)
   // The Area facet's choices live outside the per-request view state:
@@ -145,11 +178,54 @@ export function LocalClient() {
     setIsLGBTIState(paramLGBTI)
     setDateFromState(paramFrom)
     setDateToState(paramTo)
-    setQuery(paramQ)
-    setQueryText(paramQ)
+    // A tombstoned text (cleared by the owner-change guard below) is
+    // not re-applied from the URL: a Back traversal can land on a
+    // history entry written under the previous account, and that
+    // account's search must not come back with it. The entry's own
+    // URL is cleaned in place, keeping every other parameter.
+    const effectiveQ = paramQ && readClearedSearch().includes(paramQ) ? '' : paramQ
+    setQuery(effectiveQ)
+    setQueryText(effectiveQ)
     setWhenState(paramWhen)
-    queryState.current = { q: paramQ, category: parseCategories(paramCategory).join(','), when: paramWhen, suburb: paramSuburb, free: paramFree, lgbti: paramLGBTI, from: paramFrom, to: paramTo }
+    queryState.current = { q: effectiveQ, category: parseCategories(paramCategory).join(','), when: paramWhen, suburb: paramSuburb, free: paramFree, lgbti: paramLGBTI, from: paramFrom, to: paramTo }
+    if (effectiveQ !== paramQ) {
+      const sp = new URLSearchParams(params.toString())
+      sp.delete('q')
+      const href = sp.toString() ? `/local?${sp}` : '/local'
+      window.history.replaceState(window.history.state, '', href)
+      router.replace(href, { scroll: false })
+    }
   }, [paramQ, paramCategory, paramWhen, paramSuburb, paramFree, paramLGBTI, paramFrom, paramTo, params])
+
+  // The board clears its search when the signed-in account changes
+  // (E2E-30, home-client): one person's search text must never greet
+  // the next account in the same tab. Local's search is the same text
+  // through the same doors — the shared FilterBar, the shared store —
+  // so the same guard belongs here, keyed on the same owner marker:
+  // skip while the session loads; on an owner mismatch, record the
+  // new owner and clear the field, the applied query and the shared
+  // store, plus Local's own door, the ?q= its URL carries (every other
+  // parameter is preserved). Local's filters are URL state — shareable
+  // links by design — not the device memory the board's filter clear
+  // belongs to, so they are not the guard's business. Same-account
+  // activity never re-fires it: the owner has not changed.
+  useEffect(() => {
+    if (authStatus === 'loading') return
+    const owner = userId ?? ''
+    let previous = ''
+    try { previous = sessionStorage.getItem(FILTER_OWNER) ?? '' } catch {}
+    if (previous === owner) return
+    try { sessionStorage.setItem(FILTER_OWNER, owner) } catch {}
+    const cleared = new Set(readClearedSearch())
+    for (const text of [query, queryText, paramQ, readSharedSearch()]) if (text) cleared.add(text)
+    try { sessionStorage.setItem(CLEARED_SEARCH_KEY, JSON.stringify([...cleared].slice(-10))) } catch {}
+    setQuery('')
+    setQueryText('')
+    writeSharedSearch('')
+    clearRecentAsks()
+    if (queryState.current.q || paramQ) writeLocal({ q: '' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authStatus, userId])
 
   useEffect(() => {
     const tick = () => setNow(nowIn(cityDef(city).tz))
@@ -349,9 +425,10 @@ export function LocalClient() {
             city={city}
             setCity={setCity}
             query={query}
-            setQuery={setQuery}
+            setQuery={setQueryTyped}
             applyQuery={(value) => {
               const next = value.replace(/\s+/g, ' ').trim().slice(0, 200)
+              adoptSearchText(next)
               setQuery(next)
               setQueryText(next)
               pendingScroll.current = true
