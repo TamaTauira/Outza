@@ -5,6 +5,7 @@ import { REPORT_REASONS, reportReasonLabel } from '@/lib/trust-shared'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { noteCommunityReport } from '@/lib/community'
 import { bumpCounter } from '@/lib/data-health'
+import { checkReportRateLimit, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,6 +30,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (who) {
       const dupe = await prisma.eventReport.findFirst({ where: { eventId: ev.id, reason, status: 'OPEN', ...who }, select: { id: true } })
       if (dupe) return NextResponse.json({ ok: true, duplicate: true })
+    }
+    // Rate limit (lib/report-rate-limit): identified reporters are counted from
+    // their stored reports, anonymous reporters by client IP. A duplicate above
+    // creates nothing, so it never consumes allowance.
+    const limit = await checkReportRateLimit({ userId: me?.id ?? null, email: email || null, ip: clientIpFromHeaders((n) => req.headers.get(n)) })
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: reportLimitMessage(limit.limitedBy), retryAfterSec: limit.retryAfterSec },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
+      )
     }
     const report = await prisma.eventReport.create({ data: { eventId: ev.id, userId: me?.id ?? null, reason, details, email: email || me?.email || null } })
     await noteCommunityReport(ev.id).catch((err) => console.error('community report note failed', err?.message))

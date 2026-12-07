@@ -5,6 +5,7 @@ import { reportReasonLabel } from '@/lib/trust-shared'
 import { localListingHold, localReportSummary, parseLocalReportInput } from '@/lib/local-report'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { bumpCounter } from '@/lib/data-health'
+import { checkReportRateLimit, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,6 +36,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         const dupe = await tx.localListingReport.findFirst({ where: { listingId: listing.id, reason, status: 'OPEN', ...who }, select: { id: true } })
         if (dupe) return { status: 'duplicate' as const, title: listing.title }
       }
+      // Rate limit (lib/report-rate-limit): identified reporters are counted
+      // from their stored reports across both report tables, anonymous
+      // reporters by client IP. A duplicate above creates nothing, so it
+      // never consumes allowance.
+      const limit = await checkReportRateLimit({ userId: me?.id ?? null, email: email || null, ip: clientIpFromHeaders((n) => req.headers.get(n)) })
+      if (!limit.allowed) return { status: 'limited' as const, retryAfterSec: limit.retryAfterSec, limitedBy: limit.limitedBy }
       const report = await tx.localListingReport.create({ data: { listingId: listing.id, userId: me?.id ?? null, reason, details, email: email || me?.email || null } })
 
       // Keep the admin Local queue fed (count + note, newest kept) and hold the listing
@@ -54,6 +61,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     if (outcome.status === 404) return NextResponse.json({ error: 'We couldn’t find that listing.' }, { status: 404 })
     if (outcome.status === 'duplicate') return NextResponse.json({ ok: true, duplicate: true })
+    if (outcome.status === 'limited') {
+      return NextResponse.json(
+        { error: reportLimitMessage(outcome.limitedBy), retryAfterSec: outcome.retryAfterSec },
+        { status: 429, headers: { 'Retry-After': String(outcome.retryAfterSec) } },
+      )
+    }
 
     await bumpCounter('invalid_reports').catch((e) => console.error('report counter failed', e?.message))
     await queueTrustItem({
