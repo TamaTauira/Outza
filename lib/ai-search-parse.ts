@@ -38,6 +38,8 @@ export interface AiFilters {
   uncoveredPlace?: string
   /** True when the query asked for a past period. The span is the coming weekend, answered under a note saying so. */
   pastIntent?: boolean
+  /** True when the query itself named its dates (an explicit range, a named month, "this week", a weekday…), as opposed to the parser's default window. Recorded by the parser so a consumer can tell an explicit range that happens to equal the default window from no dates mentioned at all. Absent/false when not explicit. */
+  explicitDates?: boolean
 }
 
 const GENERIC = new Set(['live', 'music', 'live music', 'event', 'events', 'things', 'fun', 'stuff', 'show', 'shows', 'activities', 'followed', 'following', 'then', 'afterwards', 'after', 'before', 'plus', 'nearby', 'plan'])
@@ -657,6 +659,7 @@ export function normalise(raw: any, today: string, explicitDates = false): AiFil
     city,
     nearMe: false,
     categoryStrict: raw?.categoryStrict === true,
+    explicitDates,
   }
 }
 
