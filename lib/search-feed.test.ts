@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { relaxedSearchArgs, searchCountLine, searchFeedArgs } from './search-feed'
+import { relaxedSearchArgs, searchCountLine, searchFeedArgs, searchQueryHasNoSignal } from './search-feed'
 
 const FRIDAY = '2026-10-30'
 
@@ -61,6 +61,26 @@ test('a folded-in place becomes its area group on its board', () => {
   // An ordinary suburb keeps its plain name.
   const bondi = searchFeedArgs('markets in Bondi', 'Sydney', FRIDAY)
   assert.equal(bondi.suburb, 'Bondi')
+})
+
+test('a tokenless query has no signal, so /search must not return the catalogue (P1-016)', () => {
+  // Emoji-only and SQL-shaped strings parse to no keywords and no hint.
+  assert.equal(searchQueryHasNoSignal('🎉🎉🎉', FRIDAY), true)
+  assert.equal(searchQueryHasNoSignal("' OR 1=1 --", FRIDAY), true)
+  // A real word is a signal, padded or not.
+  assert.equal(searchQueryHasNoSignal('jazz', FRIDAY), false)
+  assert.equal(searchQueryHasNoSignal('  jazz  ', FRIDAY), false)
+  // A named city, a category, a price/free gate and a date scope are
+  // each signals on their own, with no keyword left over.
+  assert.equal(searchQueryHasNoSignal('Sydney', FRIDAY), false)
+  assert.equal(searchQueryHasNoSignal('free', FRIDAY), false)
+  assert.equal(searchQueryHasNoSignal('tomorrow', FRIDAY), false)
+  // A picked hint is a signal even when the words parse to nothing.
+  assert.equal(searchQueryHasNoSignal('🎉', FRIDAY, { when: '', budget: '', category: 'Music', area: '' }), false)
+  assert.equal(searchQueryHasNoSignal('🎉', FRIDAY, { when: '', budget: '', category: '', area: 'Bondi' }), false)
+  // Spaces-only is no query at all: the prompt state owns it, not this guard.
+  assert.equal(searchQueryHasNoSignal('   ', FRIDAY), false)
+  assert.equal(searchQueryHasNoSignal('', FRIDAY), false)
 })
 
 test('the search count line never passes the page length off as a total', () => {
