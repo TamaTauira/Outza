@@ -788,7 +788,19 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
   // the dropped ids happen to be the same set.
   const dropKey = [...firstScreenDrop].sort().join(',')
   const dropReportKey = staleCity || staleQuery || countGated ? '' : dropKey
-  const dropGuardKey = `${queryKey ?? ''}|${effectiveWindow}|${hideEnded ? 'ended-hidden' : 'ended-shown'}|${excludeIds.join(',')}::${dropReportKey}`
+  // The guard also carries the parent's timeWindow prop, separately
+  // from effectiveWindow (P1-002 fix round 3): on an unpinned board
+  // this component promotes the window itself, via the
+  // onWindowChange effect above, in the same commit the settled drop
+  // is reported — so that first report is stamped (by the parent,
+  // from its shape ref) with the pre-promotion window and the parent
+  // retires it on the promotion re-render. effectiveWindow does not
+  // change on that re-render (it already holds the promoted value),
+  // but the timeWindow prop does, so carrying it in the guard makes
+  // the report fire once more, now stamped with the promoted shape,
+  // and the drop survives under the key the parent now computes.
+  // The guard then settles: the re-report changes no guard input.
+  const dropGuardKey = `${queryKey ?? ''}|${timeWindow}|${effectiveWindow}|${hideEnded ? 'ended-hidden' : 'ended-shown'}|${excludeIds.join(',')}::${dropReportKey}`
   const lastDropKey = useRef('')
   useEffect(() => {
     if (dropGuardKey === lastDropKey.current) return
