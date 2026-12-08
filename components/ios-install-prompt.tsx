@@ -20,14 +20,20 @@ import {
  * by both and the re-ask rule is unchanged: NEVER.
  *
  * The presentation is the VerifyEmailBanner strip, in its exact visual
- * family: an in-flow full-width band at the top of the page (this
- * component mounts in providers.tsx where that banner also lives),
- * border-b, bg-primary/10, one message line, and the same round X
- * dismissal at the right. It is page content, not a modal: nothing is
- * trapped, stacked or overlaid, and there is no timed appearance — an
- * in-flow strip renders as soon as eligibility resolves, exactly as
- * the verify banner does, because a delayed strip would shove the
- * page down mid-read.
+ * family: a full-width band (border-b, bg-primary/10, one message line,
+ * the same round X dismissal at the right). Two placement facts shape
+ * it. First, it is page content, not a modal: nothing is trapped,
+ * stacked or overlaid, and there is no timed appearance — an in-flow
+ * strip renders as soon as eligibility resolves, exactly as the verify
+ * banner does, because a delayed strip would shove the page down
+ * mid-read. Second, this component mounts in providers.tsx, OUTSIDE
+ * the page: the fixed site header reserves its own space with an
+ * in-page spacer, which cannot cover a providers-level strip, so the
+ * strip offsets itself by the header's own token
+ * (--vp-header-offset) and sits directly beneath the header instead of
+ * underneath it. The row does not wrap: the message takes the row and
+ * wraps internally, so the X stays on the message's row at phone
+ * widths rather than dropping to a line of its own.
  *
  * Copy: the sheet's three steps are compressed into one line. The
  * third tap ("Add") is the confirmation button in iOS's own Add to
@@ -60,9 +66,9 @@ export function IosInstallPrompt() {
   if (!visible) return null
 
   return (
-    <div className="border-b border-border bg-primary/10 py-2 text-sm text-foreground">
-      <div className="vp-wrap flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6">
-        <p className="flex items-center gap-2">
+    <div className="mt-[var(--vp-header-offset)] border-b border-border bg-primary/10 py-2 text-sm text-foreground">
+      <div className="vp-wrap flex items-center justify-between gap-2 px-4 sm:px-6">
+        <p className="flex min-w-0 flex-1 items-center gap-2">
           <Share className="h-4 w-4 shrink-0 text-primary" aria-hidden />
           <span>Keep VibePeep on your Home Screen — tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</span>
         </p>
