@@ -51,6 +51,28 @@ function moshtixPrice(tickets: { ticketPrice?: unknown; name?: string | null; hi
   return priceFromTicketClasses(classes)
 }
 
+/**
+ * The price read for one Oztix feed record (P1-014). Oztix carries 0
+ * amounts as the placeholder for events with no online sale — door-only
+ * events most of all — so a 0/0 (or lone-0) amount pair is NOT evidence of
+ * a free event: without the feed's own explicit free signal (`IsFree`),
+ * zero-only amounts read as UNKNOWN ("See website"), never FREE. Free
+ * requires the positive signal, mirroring `oztixSaysFree` in
+ * lib/price-read.ts, which requires the literal "Free Event" tag.
+ * Positive amounts behave exactly as before, and a positive amount still
+ * wins over the free signal.
+ */
+export function oztixFeedPrice(e: { PriceFrom?: unknown; MinPrice?: unknown; MaxPrice?: unknown; PriceTo?: unknown; IsFree?: unknown }): PriceRead {
+  const from = moneyNumber(e.PriceFrom ?? e.MinPrice)
+  const to = moneyNumber(e.MaxPrice ?? e.PriceTo)
+  const oztixFree = e.IsFree === true || e.IsFree === 'true'
+  if (oztixFree && from == null && to == null) return readPrice(null, true)
+  const hasAmount = from != null || to != null
+  const hasPositive = (from != null && from > 0) || (to != null && to > 0)
+  if (!oztixFree && hasAmount && !hasPositive) return readPrice(null)
+  return priceFromAmounts(from, to, { fromOnly: from != null && to == null && from > 0 })
+}
+
 // ---------------- Moshtix (official open GraphQL API, public events only) ----------------
 
 /** Runaway guard only. Pages stop when totalCount is exhausted or a page comes back short. */
@@ -390,10 +412,7 @@ async function fetchOztixSpan(city: CityDef, a: number, b: number, seen: Set<str
       const tz = v.Timezone || filed.tz
       const s = toSydneyParts(new Date(e.DateStartUnix * 1000), tz)
       const en = e.DateEndUnix > e.DateStartUnix ? toSydneyParts(new Date(e.DateEndUnix * 1000), tz) : null
-      const from = moneyNumber(e.PriceFrom ?? e.MinPrice)
-      const to = moneyNumber(e.MaxPrice ?? e.PriceTo)
-      const oztixFree = e.IsFree === true || e.IsFree === 'true'
-      const oztixPrice = oztixFree && from == null && to == null ? readPrice(null, true) : priceFromAmounts(from, to, { fromOnly: from != null && to == null && from > 0 })
+      const oztixPrice = oztixFeedPrice(e)
       const status = e.IsCancelled ? 'CANCELLED' : e.IsPostponed ? 'POSTPONED' : e.IsRescheduled ? 'RESCHEDULED' : 'SCHEDULED'
       const guests = e.SpecialGuests ? `With ${e.SpecialGuests}. ` : ''
       const ok = await saveEvent({
