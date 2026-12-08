@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { boardEndedCount, boardMapCounts } from './board-feed'
-import { boardWindowRows, endedRowCount, mapWindowScope, pinCounts, statedBoardTotal, statedPinCounts, type WindowRow } from './count-truth'
+import { boardWindowRows, dropAdjustedPinCounts, endedRowCount, mapWindowScope, pinCounts, statedBoardTotal, statedPinCounts, type WindowRow } from './count-truth'
 import { searchStatedTotal } from './search-feed'
 
 /**
@@ -184,11 +184,87 @@ test('P1-002: the headline and the Map pill state the rendered set, rail drop in
   assert.ok(eventList.includes('const listedCount = rawListedCount - firstScreenDrop.size'))
   assert.ok(eventList.includes('onFirstScreenDrop?.('))
   const homeClient = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
-  assert.ok(homeClient.includes('onFirstScreenDrop={setBoardDropIds}'))
+  assert.ok(homeClient.includes('onFirstScreenDrop={reportBoardDrop}'))
   assert.ok(homeClient.includes('dropIds={boardDropIds}'))
   const mapView = readFileSync(new URL('../components/map-view.tsx', import.meta.url), 'utf8')
   assert.ok(mapView.includes('const [windowApplied, setWindowApplied] = useState(true)'))
   assert.ok(mapView.includes('rows.filter((row) => !dropIds.includes(row.id))'))
+})
+
+test('P1-002 fix round 2: the span scope states the rendered set too — drop adjusted, membership-exact', () => {
+  // The pill's span scope (Tomorrow, Weekend, 'all', 'hour' — every
+  // state where mapWindowScope is null) states the feed's certified
+  // counts; the headline subtracts the drop in those states too, so
+  // the pill takes the same drop out of the certified counts.
+  const certified = statedPinCounts(ROWS, SPAN, TODAY, NOW_MINUTES)
+  assert.deepEqual(certified, { pinned: 3, total: 4, unpinned: 1 })
+
+  // A dropped pinned row comes out of pinned and total; a dropped
+  // unpinned row comes out of total and unpinned.
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['evening'], SPAN, TODAY, NOW_MINUTES),
+    { pinned: 2, total: 3, unpinned: 1 },
+  )
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['midday-unpinned'], SPAN, TODAY, NOW_MINUTES),
+    { pinned: 3, total: 3, unpinned: 0 },
+  )
+  // The adjusted span total is the headline's own arithmetic: the
+  // unwindowed stated total less the drop present in the set.
+  assert.equal(
+    dropAdjustedPinCounts(certified, ROWS, ['evening', 'midday-unpinned'], SPAN, TODAY, NOW_MINUTES).total,
+    statedBoardTotal({ total: ROWS.length, endedTotal: 1 }) - 2,
+  )
+
+  // An ended dropped row is not in a hide-ended total to begin with,
+  // so it subtracts nothing on that basis — and exactly one row on
+  // the ended-shown basis, where it was counted.
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['ended'], SPAN, TODAY, NOW_MINUTES),
+    certified,
+  )
+  const certifiedShown = statedPinCounts(ROWS, SPAN, TODAY, NOW_MINUTES, false)
+  assert.deepEqual(certifiedShown, { pinned: 4, total: 5, unpinned: 1 })
+  assert.deepEqual(
+    dropAdjustedPinCounts(certifiedShown, ROWS, ['ended'], SPAN, TODAY, NOW_MINUTES, false),
+    { pinned: 3, total: 4, unpinned: 1 },
+  )
+
+  // A stale id — one the current scope's set does not contain —
+  // subtracts nothing: it can never shrink a count (or hide a pin)
+  // for a set it does not belong to. No drop at all is the counts
+  // untouched.
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['not-in-this-scope'], SPAN, TODAY, NOW_MINUTES),
+    certified,
+  )
+  assert.deepEqual(dropAdjustedPinCounts(certified, ROWS, [], SPAN, TODAY, NOW_MINUTES), certified)
+  assert.deepEqual(dropAdjustedPinCounts(certified, ROWS, undefined, SPAN, TODAY, NOW_MINUTES), certified)
+
+  // A spanning span judges ended-ness on each row's own day: the
+  // dropped row dated tomorrow is counted (its day has not ended),
+  // so it subtracts, while today's ended row still does not.
+  const spanning = { dateFrom: TODAY, dateTo: '2026-12-06' }
+  const spanRows = [...ROWS, row({ id: 'tomorrow', date: '2026-12-05', time: '08:00', endTime: '09:00' })]
+  const spanCertified = statedPinCounts(spanRows, spanning, TODAY, NOW_MINUTES)
+  assert.deepEqual(
+    dropAdjustedPinCounts(spanCertified, spanRows, ['tomorrow', 'ended'], spanning, TODAY, NOW_MINUTES),
+    { pinned: spanCertified.pinned - 1, total: spanCertified.total - 1, unpinned: spanCertified.unpinned },
+  )
+
+  // The wiring is pinned in source: the Map adjusts its stated span
+  // counts through the shared helper and filters its span pins the
+  // same way; the board parent reads a drop only under the shape it
+  // was reported for, and the List gates its drop report like its
+  // count report.
+  const mapView = readFileSync(new URL('../components/map-view.tsx', import.meta.url), 'utf8')
+  assert.ok(mapView.includes('dropAdjustedPinCounts(feedScopeCounts, fetchedEvents, dropIds'))
+  assert.ok(mapView.includes('fetchedEvents.filter((row) => !dropIds.includes(row.id))'))
+  const homeClient = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
+  assert.ok(homeClient.includes('dropReport.shape === boardShapeKey ? dropReport.ids : []'))
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(eventList.includes("const dropReportKey = staleCity || staleQuery || countGated ? '' : dropKey"))
+  assert.ok(eventList.includes('const dropGuardKey ='))
 })
 
 test('the Map labels its wider scope only when a window actually narrows the List', () => {
