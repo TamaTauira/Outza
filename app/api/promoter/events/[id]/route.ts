@@ -4,7 +4,7 @@ import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/sessi
 import { makeSeriesKey } from '@/lib/event-store'
 import { promoterCanEditEvent, sourceLabel } from '@/lib/quality'
 import { queueEventImage } from '@/lib/images/runner'
-import { parsePromoterListing } from '@/lib/promoter-listing'
+import { listingStartPassed, parsePromoterListing } from '@/lib/promoter-listing'
 import { resolveListingPlace } from '@/lib/venue-place'
 import { unverifiedGate } from '@/lib/account-flow'
 import { listingWriteNeedsVerification } from '@/lib/account-trust'
@@ -17,7 +17,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
   const { id } = await params
-  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, city: true, imageUrl: true, source: true, hidden: true, moderationStatus: true, status: true, deletedAt: true } })
+  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, city: true, imageUrl: true, source: true, hidden: true, moderationStatus: true, status: true, deletedAt: true, date: true, time: true } })
   if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
   if (ev.promoterId !== me.id && me.role !== 'ADMIN') return forbidden()
   if (!promoterCanEditEvent(ev.source)) {
@@ -35,6 +35,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (ev.deletedAt || ev.status === 'CANCELLED') return NextResponse.json({ error: 'This listing is unpublished.' }, { status: 400 })
     if (ev.moderationStatus === 'review' || ev.moderationStatus === 'hidden') {
       return NextResponse.json({ error: 'This listing is held for review and can’t be published from here.' }, { status: 403 })
+    }
+    // This path unhides the stored listing without re-running
+    // parsePromoterListing, so the past-start refusal (P1-008) must be
+    // applied here against the stored date/time: a draft saved while its
+    // start was still ahead cannot be published once that start passes.
+    // Stored dates are UTC-midnight day keys, so the ISO date part is the
+    // listing's date in its city's timezone terms.
+    if (listingStartPassed({ date: ev.date.toISOString().slice(0, 10), time: ev.time, city: ev.city })) {
+      return NextResponse.json({ error: `That start time has already passed in ${ev.city}.` }, { status: 400 })
     }
     await prisma.event.update({ where: { id }, data: { hidden: false, organiserEditedAt: new Date() } })
     return NextResponse.json({ ok: true, hidden: false })
