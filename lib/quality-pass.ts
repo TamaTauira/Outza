@@ -406,10 +406,20 @@ async function runQualityPassInner() {
   const expired = await prisma.event.count({ where: { date: { lt: today }, duplicateOfId: null, status: 'SCHEDULED' } })
   const since = new Date(Date.now() - 20 * 60 * 60 * 1000)
   const recent = await prisma.qualityAudit.findMany({
-    where: { createdAt: { gte: since }, action: { in: ['DUPLICATE_MERGED', 'DUPLICATE_FLAGGED', 'EXPIRED_HIDDEN', 'TIME_CONFLICT'] } },
+    where: { createdAt: { gte: since }, action: { in: ['DUPLICATE_MERGED', 'DUPLICATE_FLAGGED', 'DUPLICATE_REVIEW', 'EXPIRED_HIDDEN', 'TIME_CONFLICT'] } },
     select: { eventId: true, action: true },
   })
   const seen = new Set(recent.map((row) => `${row.action}:${row.eventId ?? ''}`))
+  // A duplicate flag that is still OPEN is never re-minted, however old it
+  // is. The 20 h window above only catches same-day rescans, and the
+  // catalogue walk revisits a pair days apart; without this, every revisit
+  // of an undecided pair added another OPEN row and another queue item
+  // (the Nov 2026 pile: ~1,700 OPEN rows over 119 listings).
+  const openDuplicateFlags = await prisma.qualityAudit.findMany({
+    where: { action: { in: ['DUPLICATE_REVIEW', 'DUPLICATE_FLAGGED'] }, status: 'OPEN' },
+    select: { eventId: true, action: true },
+  })
+  for (const row of openDuplicateFlags) seen.add(`${row.action}:${row.eventId ?? ''}`)
   const fresh = audits.filter((row) => !seen.has(`${row.action}:${row.eventId}`)).slice(0, 200)
   if (!seen.has('EXPIRED_HIDDEN:')) {
     fresh.push({

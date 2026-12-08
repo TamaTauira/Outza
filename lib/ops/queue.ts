@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { ensureOpsTables } from '@/lib/ops/ensure'
+import { duplicatePrimaryId } from '@/lib/trust-queue'
 
 export async function markDigestItem(targetType: string, targetId: string, status: 'HANDLED' | 'OPEN' | 'QUEUED'): Promise<void> {
   await ensureOpsTables()
@@ -43,6 +44,46 @@ export async function upsertDigestItem(input: {
   } catch (err) {
     if ((err as { code?: string }).code !== 'P2002') throw err
   }
+}
+
+/**
+ * True when an OPEN digest item already waits for the same duplicate pair
+ * under a different audit row. The pair is matched unordered: a later pass
+ * can flag the same two listings from the other side (flagged and kept
+ * swap places when the ranking changes), and the owner only needs the
+ * pair once. Best-effort, like the rest of the queue: the per-target
+ * unique index remains the hard backstop against concurrent runs.
+ */
+export async function openDigestItemExistsForPair(input: {
+  eventId: string
+  primaryId: string
+  exceptTargetId: string
+}): Promise<boolean> {
+  await ensureOpsTables()
+  const rows = await prisma.qualityAudit.findMany({
+    where: {
+      id: { not: input.exceptTargetId },
+      action: { in: ['DUPLICATE_REVIEW', 'DUPLICATE_FLAGGED'] },
+      eventId: { in: [input.eventId, input.primaryId] },
+    },
+    select: { id: true, eventId: true, detail: true },
+  })
+  const pairRowIds = rows
+    .filter((row) => {
+      const other = duplicatePrimaryId(row.detail)
+      if (!other || !row.eventId) return false
+      return (
+        (row.eventId === input.eventId && other === input.primaryId) ||
+        (row.eventId === input.primaryId && other === input.eventId)
+      )
+    })
+    .map((row) => row.id)
+  if (!pairRowIds.length) return false
+  const item = await prisma.opsDigestItem.findFirst({
+    where: { targetType: 'quality_audit', targetId: { in: pairRowIds }, status: { in: ['QUEUED', 'OPEN'] } },
+    select: { id: true },
+  })
+  return !!item
 }
 
 /** Replaces a one-by-one trust email. Disputes and payments still email separately. */

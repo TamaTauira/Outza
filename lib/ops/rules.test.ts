@@ -120,6 +120,19 @@ test('duplicate review: model failure falls back to the deterministic matcher', 
   assert.equal(ruleDuplicateReview({ score: null, det: null, modelFailedDays: 3 }).outcome, 'digest')
 })
 
+test('duplicate review: an unreadable flag digests with honest copy, not a two-day failure claim', () => {
+  const unreadable = ruleDuplicateReview({ score: null, det: null, scoreNotAttempted: true })
+  assert.equal(unreadable.outcome, 'digest')
+  if (unreadable.outcome === 'digest') {
+    assert.doesNotMatch(unreadable.summary, /two separate days/)
+    assert.match(unreadable.summary, /No score was attempted/)
+    assert.match(unreadable.reason, /no score was attempted/i)
+  }
+  // The genuine repeated-failure path keeps its two-day wording.
+  const failed = ruleDuplicateReview({ score: null, det: null, modelFailedDays: 2 })
+  assert.equal(failed.outcome, 'digest')
+  if (failed.outcome === 'digest') assert.match(failed.summary, /two separate days/)
+
 test('duplicate review: scored pairs need the two scorers to agree', () => {
   const agree = ruleDuplicateReview({ score: 0.95, det: { action: 'link', confidence: 98 } })
   assert.equal(agree.outcome, 'act')
