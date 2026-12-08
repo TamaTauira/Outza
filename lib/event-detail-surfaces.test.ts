@@ -25,6 +25,11 @@ test('P1-003: the peek computes ended-ness with the same resolveEventEnded call 
   assert.ok(peek.includes('{!ended && <ItineraryButton'), 'event-peek suppresses Itinerary when ended')
   assert.ok(peek.includes('{!ended && <AddToPlanButton'), 'event-peek suppresses AddToPlan when ended')
   assert.ok(peek.includes('{ended ? null : outbound ? ('), 'event-peek renders no outbound link when ended')
+  // Fix round (red review 1.2/1.3): with only Share left, the peek's
+  // action row takes the full page's single-column class, and
+  // reactions are suppressed on an ended peek exactly as on the page.
+  assert.ok(peek.includes('eventActionRowClass(ended)'), 'event-peek uses the single-column action row when ended')
+  assert.ok(peek.includes('{!ended && <EventReactions'), 'event-peek suppresses reactions when ended')
 })
 
 test('P1-003: the full page renders no outbound link for an ended event', () => {
@@ -48,6 +53,19 @@ test('P1-010: Presented by links only when the organiser page gate passes', () =
   assert.ok(detail.includes('isPublicPromoterProfile({'), 'the payload computes publicProfile with isPublicPromoterProfile')
   assert.ok(detail.includes('publicProfile:'), 'the promoter block carries publicProfile')
   assert.ok(detail.includes('publicListingFilter()'), 'the published count uses the gate\u2019s own listing filter')
+  // Fix round (red review 3.1, CRITICAL): the published count must be
+  // the LAST element of queryEventCore's Promise.all, matching
+  // promoterPublished LAST in the destructuring. Pin the relative
+  // positions, not just the presence of the strings, so an insertion
+  // in the wrong slot fails this suite.
+  const allStart = detail.indexOf('const [tiers, duplicateTarget, fieldSources, showingSiblings, promoterPublished] = await Promise.all([')
+  assert.ok(allStart >= 0, 'the five-way destructuring is present in array order')
+  const pos = (needle: string) => detail.indexOf(needle, allStart)
+  assert.ok(pos('activeTierMap([event.id])') < pos('prisma.event.findUnique'), 'tiers binds first')
+  assert.ok(pos('prisma.event.findUnique') < pos('contributedFieldSources(event.id, event.source)'), 'duplicateTarget binds second')
+  assert.ok(pos('contributedFieldSources(event.id, event.source)') < pos('status: { not: \'CANCELLED\' }'), 'fieldSources binds third, before the siblings query')
+  assert.ok(pos('status: { not: \'CANCELLED\' }') < pos('prisma.event.count'), 'showingSiblings binds fourth, before the count')
+  assert.ok(pos('prisma.event.count') > pos('status: { not: \'CANCELLED\' }'), 'promoterPublished (the count) binds last')
   const client = read('../app/events/[id]/_components/event-detail-client.tsx')
   assert.ok(client.includes('event.promoter.publicProfile ? <Link'), 'the client links Presented by only when publicProfile is true')
   // The 404 gate itself is untouched.
