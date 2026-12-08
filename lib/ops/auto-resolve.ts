@@ -14,7 +14,7 @@ import { pinFitsCity } from '@/lib/listing-venue'
 import { fakePublicUrl } from '@/lib/listing-moderation'
 import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
 import { yieldIfBudget } from '@/lib/source-budget'
-import { markDigestItem, upsertDigestItem } from '@/lib/ops/queue'
+import { markDigestItem, openDigestItemExistsForPair, upsertDigestItem } from '@/lib/ops/queue'
 import {
   ruleClaim,
   ruleDuplicateFlagged,
@@ -82,6 +82,40 @@ async function finish(work: Work, ruling: Ruling): Promise<'acted' | 'queued' | 
     return 'skipped'
   }
   if (ruling.outcome === 'digest') {
+    // One queue item per duplicate pair, however many audit rows flag it.
+    // When the pair is already waiting under another row, this row's flag
+    // is closed instead — the same DISMISSED close the queue collapse
+    // applies to surplus rows — so the pair is decided once, on the
+    // waiting item, and a closed row can never mint a replacement item
+    // after the owner has decided the pair.
+    const guardEventId = work.apply.eventId
+    const guardPrimaryId = work.apply.primaryId
+    const pairAlreadyWaiting =
+      (work.kind === 'DUPLICATE_REVIEW' || work.kind === 'DUPLICATE_FLAGGED') &&
+      work.targetType === 'quality_audit' &&
+      !!guardEventId &&
+      !!guardPrimaryId &&
+      (await openDigestItemExistsForPair({
+        eventId: guardEventId,
+        primaryId: guardPrimaryId,
+        exceptTargetId: work.targetId,
+      }))
+    if (pairAlreadyWaiting) {
+      const applied = await applyOpsAction({ ...work.apply, action: 'close-audit' })
+      await decide({
+        kind: work.kind,
+        targetType: work.targetType,
+        targetId: work.targetId,
+        action: 'close-audit',
+        reason: 'Duplicate flag for a pair that is already waiting on another item. The flag is closed; the pair is decided once, on the waiting item.',
+        confidence: ruling.confidence,
+        actor: 'bot:rules',
+        before: applied.before as Prisma.InputJsonValue,
+        after: applied.after as Prisma.InputJsonValue,
+      })
+      await markDigestItem(work.targetType, work.targetId, 'HANDLED')
+      return 'acted'
+    }
     await upsertDigestItem({
       kind: work.kind,
       targetType: work.targetType,
@@ -457,8 +491,9 @@ async function prepareDuplicate(
   const primaryId = duplicatePrimaryId(detail)
   if (!primaryId) {
     // No id could be read out of the flag detail. That is a parse
-    // failure, never evidence the listing is gone: a person looks.
-    return ruleDuplicateReview({ score: null, det: null, modelFailedDays: 2, thresholds })
+    // failure, never evidence the listing is gone, and no score was
+    // attempted: a person looks, with copy that says exactly that.
+    return ruleDuplicateReview({ score: null, det: null, scoreNotAttempted: true, thresholds })
   }
   const primary = await prisma.event.findUnique({
     where: { id: primaryId },

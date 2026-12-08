@@ -44,6 +44,22 @@ export function duplicatePrimaryId(detail: string | null | undefined): string | 
   return match?.[1] ?? null
 }
 
+/**
+ * True when two (flagged, kept) id pairs name the same two listings, in
+ * either orientation: a later pass can flag a pair from the other side
+ * when the ranking flips which listing is kept. Pure, so the queue guard
+ * that relies on it can be tested without a database.
+ */
+export function sameDuplicatePair(
+  a: { eventId: string; primaryId: string },
+  b: { eventId: string; primaryId: string },
+): boolean {
+  return (
+    (a.eventId === b.eventId && a.primaryId === b.primaryId) ||
+    (a.eventId === b.primaryId && a.primaryId === b.eventId)
+  )
+}
+
 export function queueDecision(kind: QueueKind, action: QueueAction): { status: string; effect: 'close-report' | 'approve-claim' | 'reject-claim' | 'review-flag' } {
   if (kind === 'report') return { status: action === 'approve' ? 'RESOLVED' : 'DISMISSED', effect: 'close-report' }
   if (kind === 'claim') return { status: action === 'approve' ? 'APPROVED' : 'REJECTED', effect: action === 'approve' ? 'approve-claim' : 'reject-claim' }

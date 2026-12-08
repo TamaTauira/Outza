@@ -147,6 +147,10 @@ export function ruleDuplicateReview(input: {
   det?: DeterministicPair | null
   /** Distinct days on which the model failed to score this pair, today included. */
   modelFailedDays?: number
+  /** The flag detail did not name a kept listing, so neither the model nor
+   *  the deterministic matcher was ever run on this pair. Distinct from a
+   *  model failure: no score was attempted at all. */
+  scoreNotAttempted?: boolean
 }): Ruling {
   const thresholds = input.thresholds ?? DEFAULT_THRESHOLDS
   if (input.primaryGone) {
@@ -174,6 +178,22 @@ export function ruleDuplicateReview(input: {
   const detLink = !!det && (det.action === 'link' || (det.action === 'review' && det.confidence >= 85))
   const detSeparate = !!det && det.action === 'separate'
   if (input.score == null || !Number.isFinite(input.score)) {
+    if (input.scoreNotAttempted && !detLink && !detSeparate) {
+      // No score was attempted: the flag names no kept listing, so there
+      // was nothing to score against and nothing for the deterministic
+      // matcher to run on. The copy must not claim the model failed on
+      // two days — it was never asked. Both actions close the flag
+      // (dismiss-duplicate): without a named listing there is no link to
+      // approve, and an Approve that silently did nothing while the flag
+      // stayed open would bring the item straight back.
+      return digest(
+        'No score was attempted for this pair: the flag does not name the listing it was compared against, so neither the model nor the deterministic matcher could run. Approve closes the flag without linking them. Decline closes the flag and leaves both public.',
+        'The flag does not name a kept listing, so no score was attempted.',
+        0.5,
+        'dismiss-duplicate',
+        'dismiss-duplicate',
+      )
+    }
     // The model did not score. The deterministic matcher is the floor,
     // on the same bands the scored path uses: its link-grade verdicts
     // (link, or review at the corroborate band) link, its separate
