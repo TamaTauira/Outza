@@ -20,13 +20,15 @@ import { cityDef, displaySuburb } from '@/lib/cities'
 import { descriptionParagraphs } from '@/lib/description-text'
 import { eventOutbound } from '@/lib/listing-link'
 import { eventDetailPrice } from '@/lib/event-facts'
+import { resolveEventEnded } from '@/lib/event-ended'
 import { boardClockLine } from '@/lib/listing-window'
 import { displayTitle } from '@/lib/display-public'
 import { addressBesideVenue, mapsDirectionsUrl, placeLine } from '@/lib/place'
 import { formatDate } from '@/lib/format'
 import { useSaved, type SavedEvent } from '@/lib/saved'
 import { fullPageNavigation } from '@/lib/full-page-nav'
-import { eventPath } from '@/lib/seo'
+import { cityPath, eventPath } from '@/lib/seo'
+import Link from 'next/link'
 import { shareEvent } from '@/app/events/[id]/_components/event-extras'
 import { cn } from '@/lib/utils'
 
@@ -67,6 +69,10 @@ type PeekEvent = {
   source?: string | null
   communityKey?: string | null
   seriesKey?: string | null
+  // Carried by the shared event payload (lib/event-detail selects the
+  // event's occurrences); the peek needs them for the same ended
+  // determination the full page makes (P1-003).
+  occurrences?: { startsAt: string; endsAt?: string | null; timezone?: string | null; allDay?: boolean | null; status?: string | null }[] | null
   quality?: { price?: { range?: string | null; fees?: string | null; freeNote?: string | null } | null } | null
 }
 
@@ -180,6 +186,18 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
   const tags = event.subTags ?? []
   const paragraphs = descriptionParagraphs(event.description)
   const outbound = eventOutbound(event)
+  // P1-003: the same ended determination the full event page makes
+  // (event-detail-client), from the same payload fields.
+  const ended = resolveEventEnded({
+    date: event.date,
+    startsAt: event.startsAt,
+    endDate: event.endDate,
+    time: event.time,
+    endTime: event.endTime,
+    endsAt: event.endsAt,
+    allDay: event.allDay,
+    city: event.city,
+  }, event.occurrences)
   const mapsHref = mapsDirectionsUrl({
     latitude: event.latitude,
     longitude: event.longitude,
@@ -271,6 +289,17 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                   <span key={tag} className="rounded-md bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"><Tag className="mr-1 inline h-3 w-3" />{tag}</span>
                 ))}
               </div>
+              {ended && (
+                <div className="rounded-xl border border-border bg-card px-4 py-3" role="status">
+                  <p className="font-display text-lg font-bold">This event has ended</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    It was on {dateLabel}{where ? ` · ${where}` : ''}. This page stays up, so a link from a message, a calendar or a share still opens.
+                  </p>
+                  <Link href={cityPath(city)} className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-primary underline underline-offset-2">
+                    See what’s on in {city.name}
+                  </Link>
+                </div>
+              )}
               <Dialog.Title className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">{displayTitle(event.title)}</Dialog.Title>
               <p id="event-peek-summary" className="sr-only">{[dateLabel, clock, priced.label, where].filter(Boolean).join('. ')}</p>
               <EventDetails
@@ -305,7 +334,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                   label={event.venueName || event.title}
                 />
               </div>
-              <EventReactions eventId={event.id} signedIn={signedIn} />
+              {!ended && <EventReactions eventId={event.id} signedIn={signedIn} />}
               <a
                 href={path}
                 onClick={(click) => {
@@ -321,13 +350,13 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
             </div>
           </div>
           <div className="shrink-0 space-y-2 border-t border-border bg-background px-4 py-3 sm:px-6">
-            <div className={eventActionRowClass()}>
-              <SaveButton saved={saved} onClick={() => toggle(savedEvent, surface)} variant="stack" />
-              <ItineraryButton event={savedEvent} stack surface={surface} />
-              <AddToPlanButton eventId={event.id} city={event.city} icon surface={surface} className="min-w-0" />
+            <div className={eventActionRowClass(ended)}>
+              {!ended && <SaveButton saved={saved} onClick={() => toggle(savedEvent, surface)} variant="stack" />}
+              {!ended && <ItineraryButton event={savedEvent} stack surface={surface} />}
+              {!ended && <AddToPlanButton eventId={event.id} city={event.city} icon surface={surface} className="min-w-0" />}
               <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event, surface)} />
             </div>
-            {outbound ? (
+            {ended ? null : outbound ? (
               <a
                 href={outbound.href}
                 target="_blank"
