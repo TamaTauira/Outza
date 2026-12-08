@@ -2,89 +2,76 @@
 
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
-import { Share } from 'lucide-react'
-import { BottomSheet } from '@/components/ui/bottom-sheet'
+import { Share, X } from 'lucide-react'
 import {
   IOS_INSTALL_DISMISSED_KEY,
   shouldShowIosInstallGuidance,
 } from '@/lib/ios-install'
 
 /**
- * iOS Add-to-Home-Screen guidance (Phase 1, Batch 3).
+ * iOS Add-to-Home-Screen guidance — BANNER VARIANT (Phase 1, Batch 3).
  *
- * Same shell as the join door (components/join-prompt.tsx): the shared
- * BottomSheet, the vp-ask-sheet styling, a "Not now" dismissal. It is
- * the only install surface iOS gets — Safari has no install prompt, so
- * without this the iOS install funnel is zero.
+ * The alternative presentation to PR #670's bottom sheet, built so the
+ * owner can pick between the two from rendered captures. Everything
+ * except the presentation is shared with the sheet version: the same
+ * gate (lib/ios-install.ts — iOS Safari only, not standalone, never
+ * after dismissal), the same home-page-only placement, and the same
+ * dismissal key, so a dismissal given to either variant is honoured
+ * by both and the re-ask rule is unchanged: NEVER.
  *
- * Placement: the home page only, opening once shortly after first
- * paint. Home is the first surface a first-time visitor lands on and
- * the page the installed app opens to (manifest start_url "/"), so the
- * guidance and the thing it installs are the same surface. It never
- * opens on any other route, and the gate itself (lib/ios-install.ts,
- * unit-tested incl. every negative case) restricts it to iOS Safari
- * visitors who are not already installed and have never dismissed it.
+ * The presentation is the VerifyEmailBanner strip, in its exact visual
+ * family: an in-flow full-width band at the top of the page (this
+ * component mounts in providers.tsx where that banner also lives),
+ * border-b, bg-primary/10, one message line, and the same round X
+ * dismissal at the right. It is page content, not a modal: nothing is
+ * trapped, stacked or overlaid, and there is no timed appearance — an
+ * in-flow strip renders as soon as eligibility resolves, exactly as
+ * the verify banner does, because a delayed strip would shove the
+ * page down mid-read.
  *
- * Dismissal — sheet close, swipe away, or "Not now" — is persisted on
- * this device and is final: the re-ask rule is NEVER (see
- * lib/ios-install.ts for the reasoning). A fresh check runs on every
- * home mount, so a dismissal written by any close path is honoured
- * from the next visit on, and an already-installed launch (standalone)
- * can never see the sheet at all.
+ * Copy: the sheet's three steps are compressed into one line. The
+ * third tap ("Add") is the confirmation button in iOS's own Add to
+ * Home Screen dialog, which the second tap opens — no step is lost,
+ * but the compression is part of the owner's pick (see BANNER-NOTE).
  */
 export function IosInstallPrompt() {
   const pathname = usePathname()
-  const [open, setOpen] = useState(false)
+  const [visible, setVisible] = useState(false)
 
   useEffect(() => {
     if (pathname !== '/') return
     let dismissedAt: string | null = null
     try { dismissedAt = localStorage.getItem(IOS_INSTALL_DISMISSED_KEY) } catch { dismissedAt = null }
     const nav = window.navigator as Navigator & { standalone?: boolean }
-    const eligible = shouldShowIosInstallGuidance({
+    setVisible(shouldShowIosInstallGuidance({
       userAgent: nav.userAgent,
       maxTouchPoints: nav.maxTouchPoints ?? 0,
       displayModeStandalone: window.matchMedia('(display-mode: standalone)').matches,
       navigatorStandalone: nav.standalone,
       dismissedAt,
-    })
-    if (!eligible) return
-    // A beat after first paint: the page the visitor came for renders
-    // first, the guidance follows — never the other way round.
-    const timer = window.setTimeout(() => setOpen(true), 1200)
-    return () => window.clearTimeout(timer)
+    }))
   }, [pathname])
 
   function close() {
     try { localStorage.setItem(IOS_INSTALL_DISMISSED_KEY, new Date().toISOString()) } catch {}
-    setOpen(false)
+    setVisible(false)
   }
 
+  if (!visible) return null
+
   return (
-    <BottomSheet
-      open={open}
-      onOpenChange={(next) => { if (!next) close() }}
-      title="Keep VibePeep on your Home Screen"
-      description="No download, no app store. Add VibePeep to your Home Screen and it opens like an app, straight to what's on."
-      className="vp-ask-sheet"
-    >
-      <ol className="flex flex-col gap-3 text-sm">
-        <li className="flex items-center gap-3">
-          <Share className="h-5 w-5 shrink-0 text-primary" aria-hidden />
-          <span>Tap <strong>Share</strong> in Safari&rsquo;s toolbar.</span>
-        </li>
-        <li className="flex items-center gap-3">
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center font-display font-bold text-primary" aria-hidden>2</span>
-          <span>Tap <strong>Add to Home Screen</strong>.</span>
-        </li>
-        <li className="flex items-center gap-3">
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center font-display font-bold text-primary" aria-hidden>3</span>
-          <span>Tap <strong>Add</strong> — done.</span>
-        </li>
-      </ol>
-      <button type="button" className="mt-4 min-h-11 w-full text-sm font-medium text-muted-foreground hover:text-foreground" onClick={close}>
-        Not now
-      </button>
-    </BottomSheet>
+    <div className="border-b border-border bg-primary/10 py-2 text-sm text-foreground">
+      <div className="vp-wrap flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6">
+        <p className="flex items-center gap-2">
+          <Share className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+          <span>Keep VibePeep on your Home Screen — tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</span>
+        </p>
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={close} aria-label="Dismiss" className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:text-foreground">
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
