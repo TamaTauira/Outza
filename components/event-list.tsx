@@ -776,15 +776,25 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
   const listedCount = rawListedCount - firstScreenDrop.size
   useEffect(() => { onListedCount?.(staleCity || staleQuery || countGated ? 0 : listedCount) }, [listedCount, staleCity, staleQuery, countGated, onListedCount])
   // The drop itself is the parent's to pass on (to the Map, so its
-  // windowed pill states the same rendered set). Reported only when
-  // the set of dropped ids actually changes.
+  // pill states the same rendered set in every scope). The report is
+  // gated and scoped exactly like the count report above it (P1-002
+  // fix round 2): while the held rows are stale for the current
+  // query, or the count is gated, the drop drawn from that unsettled
+  // sequence is not reported — an empty drop is, and the settled
+  // drop follows when the gate lifts, so a drop set can never
+  // outlive the count it belongs to. The guard key also carries the
+  // scope the drop was drawn from (query, effective window, ended
+  // basis, rail exclusions), so a scope change re-reports even when
+  // the dropped ids happen to be the same set.
   const dropKey = [...firstScreenDrop].sort().join(',')
+  const dropReportKey = staleCity || staleQuery || countGated ? '' : dropKey
+  const dropGuardKey = `${queryKey ?? ''}|${effectiveWindow}|${hideEnded ? 'ended-hidden' : 'ended-shown'}|${excludeIds.join(',')}::${dropReportKey}`
   const lastDropKey = useRef('')
   useEffect(() => {
-    if (dropKey === lastDropKey.current) return
-    lastDropKey.current = dropKey
-    onFirstScreenDrop?.(dropKey ? dropKey.split(',') : [])
-  }, [dropKey, onFirstScreenDrop])
+    if (dropGuardKey === lastDropKey.current) return
+    lastDropKey.current = dropGuardKey
+    onFirstScreenDrop?.(dropReportKey ? dropReportKey.split(',') : [])
+  }, [dropGuardKey, dropReportKey, onFirstScreenDrop])
   const previewFlat = previewLimit == null ? null : (() => {
     const rows: { ev: BoardEvent; status?: Status; showDate?: string }[] = []
     const push = (list: { ev: BoardEvent; status?: Status; showDate?: string }[]) => {
