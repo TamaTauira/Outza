@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { duplicatePrimaryId, pendingTotal, queueDecision, reportListingEffect, toggleAll, toggleSelection } from './trust-queue'
+import { duplicatePrimaryId, pendingTotal, queueDecision, reportListingEffect, sameDuplicatePair, toggleAll, toggleSelection } from './trust-queue'
 
 test('the badge counts open reports, claims, and quality flags', () => {
   assert.equal(pendingTotal({ reports: 2, claims: 1, flags: 3 }), 6)
@@ -24,6 +24,16 @@ test('a flagged duplicate names the listing it should be linked to', () => {
   // Review audits use the other wording the quality pass writes.
   assert.equal(duplicatePrimaryId('Possible duplicate of cmxyz789 (Jazz night). Left public because the match is not certain.'), 'cmxyz789')
   assert.equal(duplicatePrimaryId('12 scheduled listings are before today.'), null)
+})
+
+test('the same duplicate pair matches in either orientation, and only then', () => {
+  const pair = { eventId: 'cmaaa', primaryId: 'cmbbb' }
+  assert.equal(sameDuplicatePair(pair, { eventId: 'cmaaa', primaryId: 'cmbbb' }), true)
+  // A ranking flip flags the pair from the other side; it is the same pair.
+  assert.equal(sameDuplicatePair(pair, { eventId: 'cmbbb', primaryId: 'cmaaa' }), true)
+  // A chain that shares one listing is a different pair.
+  assert.equal(sameDuplicatePair(pair, { eventId: 'cmccc', primaryId: 'cmbbb' }), false)
+  assert.equal(sameDuplicatePair(pair, { eventId: 'cmaaa', primaryId: 'cmccc' }), false)
 })
 
 test('select all fills the visible queue and a second tap clears it', () => {

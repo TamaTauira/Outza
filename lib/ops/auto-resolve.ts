@@ -82,34 +82,53 @@ async function finish(work: Work, ruling: Ruling): Promise<'acted' | 'queued' | 
     return 'skipped'
   }
   if (ruling.outcome === 'digest') {
-    // One queue item per duplicate pair, however many audit rows flag it:
-    // when the pair is already waiting under another row, the ruling is
-    // still recorded below, but no second item is minted for the owner.
+    // One queue item per duplicate pair, however many audit rows flag it.
+    // When the pair is already waiting under another row, this row's flag
+    // is closed instead — the same DISMISSED close the queue collapse
+    // applies to surplus rows — so the pair is decided once, on the
+    // waiting item, and a closed row can never mint a replacement item
+    // after the owner has decided the pair.
+    const guardEventId = work.apply.eventId
+    const guardPrimaryId = work.apply.primaryId
     const pairAlreadyWaiting =
       (work.kind === 'DUPLICATE_REVIEW' || work.kind === 'DUPLICATE_FLAGGED') &&
       work.targetType === 'quality_audit' &&
-      !!work.apply.eventId &&
-      !!work.apply.primaryId &&
+      !!guardEventId &&
+      !!guardPrimaryId &&
       (await openDigestItemExistsForPair({
-        eventId: work.apply.eventId,
-        primaryId: work.apply.primaryId,
+        eventId: guardEventId,
+        primaryId: guardPrimaryId,
         exceptTargetId: work.targetId,
       }))
-    if (!pairAlreadyWaiting) {
-      await upsertDigestItem({
+    if (pairAlreadyWaiting) {
+      const applied = await applyOpsAction({ ...work.apply, action: 'close-audit' })
+      await decide({
         kind: work.kind,
         targetType: work.targetType,
         targetId: work.targetId,
-        summary: ruling.summary,
+        action: 'close-audit',
+        reason: 'Duplicate flag for a pair that is already waiting on another item. The flag is closed; the pair is decided once, on the waiting item.',
         confidence: ruling.confidence,
-        status: 'OPEN',
-        payload: {
-          approveAction: ruling.approveAction,
-          declineAction: ruling.declineAction,
-          ...work.apply,
-        } as Prisma.InputJsonValue,
+        actor: 'bot:rules',
+        before: applied.before as Prisma.InputJsonValue,
+        after: applied.after as Prisma.InputJsonValue,
       })
+      await markDigestItem(work.targetType, work.targetId, 'HANDLED')
+      return 'acted'
     }
+    await upsertDigestItem({
+      kind: work.kind,
+      targetType: work.targetType,
+      targetId: work.targetId,
+      summary: ruling.summary,
+      confidence: ruling.confidence,
+      status: 'OPEN',
+      payload: {
+        approveAction: ruling.approveAction,
+        declineAction: ruling.declineAction,
+        ...work.apply,
+      } as Prisma.InputJsonValue,
+    })
     await decide({
       kind: work.kind,
       targetType: work.targetType,

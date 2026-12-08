@@ -178,17 +178,19 @@ export function ruleDuplicateReview(input: {
   const detLink = !!det && (det.action === 'link' || (det.action === 'review' && det.confidence >= 85))
   const detSeparate = !!det && det.action === 'separate'
   if (input.score == null || !Number.isFinite(input.score)) {
-    if (input.scoreNotAttempted) {
+    if (input.scoreNotAttempted && !detLink && !detSeparate) {
       // No score was attempted: the flag names no kept listing, so there
       // was nothing to score against and nothing for the deterministic
       // matcher to run on. The copy must not claim the model failed on
-      // two days — it was never asked. A person closes the flag; Approve
-      // cannot link without a named listing.
+      // two days — it was never asked. Both actions close the flag
+      // (dismiss-duplicate): without a named listing there is no link to
+      // approve, and an Approve that silently did nothing while the flag
+      // stayed open would bring the item straight back.
       return digest(
-        'No score was attempted for this pair: the flag does not name the listing it was compared against, so neither the model nor the deterministic matcher could run. Approve cannot link them without a named listing. Decline closes the flag and leaves both public.',
+        'No score was attempted for this pair: the flag does not name the listing it was compared against, so neither the model nor the deterministic matcher could run. Approve closes the flag without linking them. Decline closes the flag and leaves both public.',
         'The flag does not name a kept listing, so no score was attempted.',
         0.5,
-        'link-duplicate',
+        'dismiss-duplicate',
         'dismiss-duplicate',
       )
     }

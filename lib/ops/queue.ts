@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { ensureOpsTables } from '@/lib/ops/ensure'
-import { duplicatePrimaryId } from '@/lib/trust-queue'
+import { duplicatePrimaryId, sameDuplicatePair } from '@/lib/trust-queue'
 
 export async function markDigestItem(targetType: string, targetId: string, status: 'HANDLED' | 'OPEN' | 'QUEUED'): Promise<void> {
   await ensureOpsTables()
@@ -51,8 +51,11 @@ export async function upsertDigestItem(input: {
  * under a different audit row. The pair is matched unordered: a later pass
  * can flag the same two listings from the other side (flagged and kept
  * swap places when the ranking changes), and the owner only needs the
- * pair once. Best-effort, like the rest of the queue: the per-target
- * unique index remains the hard backstop against concurrent runs.
+ * pair once. Best-effort: within a run the resolver is sequential, so a
+ * second row of the pair always sees the first row's item; two resolver
+ * runs overlapping in time could both pass this check and mint one extra
+ * item between them — one more copy of a pair the owner is already
+ * deciding, never a wrong pair.
  */
 export async function openDigestItemExistsForPair(input: {
   eventId: string
@@ -72,9 +75,9 @@ export async function openDigestItemExistsForPair(input: {
     .filter((row) => {
       const other = duplicatePrimaryId(row.detail)
       if (!other || !row.eventId) return false
-      return (
-        (row.eventId === input.eventId && other === input.primaryId) ||
-        (row.eventId === input.primaryId && other === input.eventId)
+      return sameDuplicatePair(
+        { eventId: row.eventId, primaryId: other },
+        { eventId: input.eventId, primaryId: input.primaryId },
       )
     })
     .map((row) => row.id)

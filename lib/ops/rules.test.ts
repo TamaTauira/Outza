@@ -127,6 +127,10 @@ test('duplicate review: an unreadable flag digests with honest copy, not a two-d
     assert.doesNotMatch(unreadable.summary, /two separate days/)
     assert.match(unreadable.summary, /No score was attempted/)
     assert.match(unreadable.reason, /no score was attempted/i)
+    // No link can be approved without a named listing: both actions close
+    // the flag, so Approve can never silently do nothing.
+    assert.equal(unreadable.approveAction, 'dismiss-duplicate')
+    assert.equal(unreadable.declineAction, 'dismiss-duplicate')
   }
   // The genuine repeated-failure path keeps its two-day wording.
   const failed = ruleDuplicateReview({ score: null, det: null, modelFailedDays: 2 })

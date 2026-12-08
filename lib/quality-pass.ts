@@ -9,6 +9,7 @@ import { SOURCES, inferRecurrence, parsePriceRange } from '@/lib/quality'
 import { fieldConflicts } from '@/lib/listing-window'
 import { assertNoOwnershipTransfer, decideDuplicate } from '@/lib/event-identity'
 import { duplicateGroupKeys, duplicatePeerClauses } from '@/lib/duplicate-peers'
+import { duplicatePrimaryId } from '@/lib/trust-queue'
 import { duplicateSpikeAlert, recordQualityAlert } from '@/lib/source-health'
 import { STALE_AFTER_DAYS, staleAlertDetail, staleShareAlert } from '@/lib/listing-freshness'
 import { runScheduleConflictScan, runVerificationPass } from '@/lib/verification-pass'
@@ -407,9 +408,15 @@ async function runQualityPassInner() {
   const since = new Date(Date.now() - 20 * 60 * 60 * 1000)
   const recent = await prisma.qualityAudit.findMany({
     where: { createdAt: { gte: since }, action: { in: ['DUPLICATE_MERGED', 'DUPLICATE_FLAGGED', 'DUPLICATE_REVIEW', 'EXPIRED_HIDDEN', 'TIME_CONFLICT'] } },
-    select: { eventId: true, action: true },
+    select: { eventId: true, action: true, detail: true },
   })
-  const seen = new Set(recent.map((row) => `${row.action}:${row.eventId ?? ''}`))
+  // Duplicate flags key on the pair (flagged listing + the kept listing the
+  // detail names), never the listing alone: a flag against one kept listing
+  // must not suppress a genuinely different pair that shares the flagged
+  // listing.
+  const seenKey = (row: { eventId: string | null; action: string; detail?: string | null }) =>
+    `${row.action}:${row.eventId ?? ''}:${duplicatePrimaryId(row.detail) ?? ''}`
+  const seen = new Set(recent.map(seenKey))
   // A duplicate flag that is still OPEN is never re-minted, however old it
   // is. The 20 h window above only catches same-day rescans, and the
   // catalogue walk revisits a pair days apart; without this, every revisit
@@ -417,11 +424,11 @@ async function runQualityPassInner() {
   // (the Nov 2026 pile: ~1,700 OPEN rows over 119 listings).
   const openDuplicateFlags = await prisma.qualityAudit.findMany({
     where: { action: { in: ['DUPLICATE_REVIEW', 'DUPLICATE_FLAGGED'] }, status: 'OPEN' },
-    select: { eventId: true, action: true },
+    select: { eventId: true, action: true, detail: true },
   })
-  for (const row of openDuplicateFlags) seen.add(`${row.action}:${row.eventId ?? ''}`)
-  const fresh = audits.filter((row) => !seen.has(`${row.action}:${row.eventId}`)).slice(0, 200)
-  if (!seen.has('EXPIRED_HIDDEN:')) {
+  for (const row of openDuplicateFlags) seen.add(seenKey(row))
+  const fresh = audits.filter((row) => !seen.has(seenKey(row))).slice(0, 200)
+  if (!seen.has(seenKey({ eventId: '', action: 'EXPIRED_HIDDEN', detail: null }))) {
     fresh.push({
       eventId: '',
       action: 'EXPIRED_HIDDEN',
