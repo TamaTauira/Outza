@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { interpretQuery } from './ai-search-parse'
 import { relaxedSearchArgs, searchCountLine, searchFeedArgs, searchQueryHasNoSignal } from './search-feed'
 
 const FRIDAY = '2026-10-30'
@@ -81,6 +82,29 @@ test('a tokenless query has no signal, so /search must not return the catalogue 
   // Spaces-only is no query at all: the prompt state owns it, not this guard.
   assert.equal(searchQueryHasNoSignal('   ', FRIDAY), false)
   assert.equal(searchQueryHasNoSignal('', FRIDAY), false)
+})
+
+test('the no-signal guard counts explicit dates and Ask-side signals (P1-016 fix round)', () => {
+  // A bare explicit range that happens to equal the parser's default
+  // window (FRIDAY 2026-10-30 through today+13, 2026-11-12) is a
+  // signal: the parser records the dates as explicit, so the guard
+  // must not eat the search even though the window matches the
+  // default exactly and no keyword survives.
+  const ranged = interpretQuery('30 October to 12 November', FRIDAY)
+  assert.equal(ranged.explicitDates, true)
+  assert.equal(ranged.dateFrom, FRIDAY)
+  assert.equal(ranged.dateTo, '2026-11-12')
+  assert.equal(searchQueryHasNoSignal('30 October to 12 November', FRIDAY), false)
+  // The signal set mirrors Ask's own no-signal guard: a paid-only ask,
+  // a near-me ask and an uncovered place are each signals on their
+  // own, even though this loader cannot narrow by all of them.
+  assert.equal(searchQueryHasNoSignal('paid', FRIDAY), false)
+  assert.equal(searchQueryHasNoSignal('near me', FRIDAY), false)
+  assert.equal(searchQueryHasNoSignal('Auckland', FRIDAY), false)
+  assert.equal(searchQueryHasNoSignal('Byron Bay', FRIDAY), false)
+  // The contested no-signal shapes still have no signal.
+  assert.equal(searchQueryHasNoSignal('🎉🎉🎉', FRIDAY), true)
+  assert.equal(searchQueryHasNoSignal("' OR 1=1 --", FRIDAY), true)
 })
 
 test('the search count line never passes the page length off as a total', () => {
