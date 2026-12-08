@@ -132,6 +132,7 @@ test('duplicate review: an unreadable flag digests with honest copy, not a two-d
   const failed = ruleDuplicateReview({ score: null, det: null, modelFailedDays: 2 })
   assert.equal(failed.outcome, 'digest')
   if (failed.outcome === 'digest') assert.match(failed.summary, /two separate days/)
+})
 
 test('duplicate review: scored pairs need the two scorers to agree', () => {
   const agree = ruleDuplicateReview({ score: 0.95, det: { action: 'link', confidence: 98 } })
