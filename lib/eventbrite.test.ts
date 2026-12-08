@@ -213,6 +213,24 @@ test('a paid ticket class wins over the is_free flag in the availability price',
   assert.equal(priceFromAvailability(null), null)
 })
 
+test('zero-only Eventbrite amounts without is_free are unknown, not free (P1-014)', () => {
+  assert.equal(
+    priceFromAvailability({ is_free: false, minimum_ticket_price: { major_value: '0' }, maximum_ticket_price: { major_value: '0' } }),
+    null,
+  )
+  assert.equal(
+    priceFromAvailability({ minimum_ticket_price: { major_value: '0' }, maximum_ticket_price: { major_value: '0' } }),
+    null,
+  )
+  assert.equal(priceFromAvailability({ is_free: false, minimum_ticket_price: { major_value: '0' } }), null)
+  // The explicit free signal still certifies free, zero amounts or none.
+  assert.equal(
+    priceFromAvailability({ is_free: true, minimum_ticket_price: { major_value: '0' }, maximum_ticket_price: { major_value: '0' } }),
+    'Free',
+  )
+  assert.equal(priceFromAvailability({ is_free: true }), 'Free')
+})
+
 test('the free-events pass may mark an event free only on positive evidence of free', () => {
   // Some free classes, some paid: not a free event, however the passes land.
   assert.equal(freePassMayMarkFree({ is_free: true, maximum_ticket_price: { major_value: '25' } }, 'Free'), false)
