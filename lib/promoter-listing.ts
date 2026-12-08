@@ -9,6 +9,7 @@ import { cityToday } from '@/lib/seo'
 import { bestSourceUrl } from '@/lib/images/source-url-client'
 import { fakePublicUrl } from '@/lib/listing-moderation'
 import { imageRightsGate } from '@/lib/image-rights'
+import { zonedWallTime } from '@/lib/zoned-time'
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const TIME = /^\d{2}:\d{2}$/
@@ -64,6 +65,39 @@ function httpsUrl(v: unknown, label: string): { url: string | null } | { error: 
   }
 }
 
+/**
+ * True only when a listing is FINISHED at `now` (P1-008, fix round):
+ * its last day (endDate, else its start date) is before today in the
+ * event city's timezone, or its last day is today in that timezone and
+ * its effective end wall time on that day — endTime when present, else
+ * the start time as the end proxy — read in that timezone, is at or
+ * before now. The date-only refusal cannot see the same-day case:
+ * today always passes it, so a same-day event hours old could be saved
+ * and published. Judging on the end, not the start, keeps a listing
+ * that is still running saveable, editable and publishable: a multi-day
+ * run that started yesterday and ends tomorrow, and a live same-day
+ * listing being edited, are not over. A listing with neither an end
+ * time nor a start time is all-day and runs to the end of its last
+ * day, so it is not over on that day. Shared by parsePromoterListing
+ * and the publish-only PATCH path, which does not re-parse the stored
+ * listing before unhiding it.
+ * Accepted edge: on a DST transition day a nonexistent or ambiguous
+ * wall time (e.g. 02:30) resolves through zonedWallTime to an instant
+ * up to an hour either side — disclosed in the P1-008 paper, not
+ * engineered around.
+ */
+export function listingAlreadyOver(input: { date: string; time?: string | null; endDate?: string | null; endTime?: string | null; city: string }, now = new Date()): boolean {
+  if (!DAY.test(input.date)) return false
+  const def = cityDef(input.city)
+  const today = cityToday(def, now)
+  const lastDay = input.endDate && DAY.test(input.endDate) ? input.endDate : input.date
+  if (lastDay < today) return true
+  if (lastDay > today) return false
+  const endWall = input.endTime && TIME.test(input.endTime) ? input.endTime : input.time && TIME.test(input.time) ? input.time : null
+  if (!endWall) return false
+  return zonedWallTime(lastDay, endWall, def.tz).getTime() <= now.getTime()
+}
+
 export function parsePromoterListing(b: Record<string, unknown>, now = new Date(), opts: { currentImageUrl?: string | null } = {}): ParseResult {
   const title = String(b.title ?? '').trim().replace(/\s+/g, ' ')
   if (!title) return { ok: false, error: 'Title is required' }
@@ -84,6 +118,9 @@ export function parsePromoterListing(b: Record<string, unknown>, now = new Date(
 
   const time = TIME.test(String(b.time ?? '')) ? String(b.time) : null
   const endTime = TIME.test(String(b.endTime ?? '')) ? String(b.endTime) : null
+  if (listingAlreadyOver({ date, time, endDate, endTime, city }, now)) {
+    return { ok: false, error: `That start time has already passed in ${city}.` }
+  }
   const finishError = finishTimeError({ startDate: date, endDate: endDate ?? '', time: time ?? '', endTime: endTime ?? '' })
   if (finishError) return { ok: false, error: finishError }
   const overnight = !!(time && endTime && endTime < time && endDate && endDate > date)
