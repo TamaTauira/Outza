@@ -267,6 +267,21 @@ test('P1-002 fix round 2: the span scope states the rendered set too — drop ad
   assert.ok(eventList.includes('const dropGuardKey ='))
 })
 
+test('P1-002 fix round 3: the drop guard carries the parent window prop, so a promotion re-reports', () => {
+  // Wiring pin only (the behaviour is React effect ordering across
+  // EventList and its parent, which this lib test cannot execute):
+  // the guard must contain the timeWindow PROP alongside
+  // effectiveWindow. After an unpinned promotion the prop changes
+  // ('now' -> the promoted window) while effectiveWindow stays at
+  // the promoted value, so this segment is the only guard input
+  // that changes on the promotion re-render — it is what makes
+  // EventList re-report its drop, stamped with the promoted shape,
+  // instead of the pre-promotion report being retired for good.
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(eventList.includes('${timeWindow}|${effectiveWindow}'))
+  assert.ok(eventList.includes('const dropGuardKey ='))
+})
+
 test('the Map labels its wider scope only when a window actually narrows the List', () => {
   assert.deepEqual(mapWindowScope({ window: 'now', day: TODAY, today: TODAY, spanning: false }), { window: 'now', label: 'from now' })
   assert.deepEqual(mapWindowScope({ window: 'evening', day: TODAY, today: TODAY, spanning: false }), { window: 'evening', label: 'tonight' })
