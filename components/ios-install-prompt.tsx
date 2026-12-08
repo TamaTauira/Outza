@@ -17,7 +17,10 @@ import {
  * gate (lib/ios-install.ts — iOS Safari only, not standalone, never
  * after dismissal), the same home-page-only placement, and the same
  * dismissal key, so a dismissal given to either variant is honoured
- * by both and the re-ask rule is unchanged: NEVER.
+ * by both and the re-ask rule is unchanged: NEVER. Because this
+ * component persists across client-side navigation, the render is
+ * guarded by the route as well as by visibility, so the strip can
+ * never follow a visitor off the home page.
  *
  * The presentation is the VerifyEmailBanner strip, in its exact visual
  * family: a full-width band (border-b, bg-primary/10, one message line,
@@ -45,7 +48,7 @@ export function IosInstallPrompt() {
   const [visible, setVisible] = useState(false)
 
   useEffect(() => {
-    if (pathname !== '/') return
+    if (pathname !== '/') { setVisible(false); return }
     let dismissedAt: string | null = null
     try { dismissedAt = localStorage.getItem(IOS_INSTALL_DISMISSED_KEY) } catch { dismissedAt = null }
     const nav = window.navigator as Navigator & { standalone?: boolean }
@@ -63,7 +66,7 @@ export function IosInstallPrompt() {
     setVisible(false)
   }
 
-  if (!visible) return null
+  if (!visible || pathname !== '/') return null
 
   return (
     <div className="mt-[var(--vp-header-offset)] border-b border-border bg-primary/10 py-2 text-sm text-foreground">
