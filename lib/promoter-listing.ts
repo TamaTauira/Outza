@@ -9,6 +9,7 @@ import { cityToday } from '@/lib/seo'
 import { bestSourceUrl } from '@/lib/images/source-url-client'
 import { fakePublicUrl } from '@/lib/listing-moderation'
 import { imageRightsGate } from '@/lib/image-rights'
+import { zonedWallTime } from '@/lib/zoned-time'
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const TIME = /^\d{2}:\d{2}$/
@@ -64,6 +65,24 @@ function httpsUrl(v: unknown, label: string): { url: string | null } | { error: 
   }
 }
 
+/**
+ * True when a listing's start has already passed: its start date is today
+ * in the event city's timezone and its start time, read as wall time in
+ * that timezone, is at or before now. The date-only refusal above cannot
+ * see this — today always passes it, so a same-day event hours old could
+ * be saved and published (P1-008). A listing with no start time, or one
+ * starting on a later day, has not passed by this rule. A multi-day
+ * listing is judged on its start date+time only, never its end. Shared
+ * by parsePromoterListing and the publish-only PATCH path, which does
+ * not re-parse the stored listing before unhiding it.
+ */
+export function listingStartPassed(input: { date: string; time?: string | null; city: string }, now = new Date()): boolean {
+  if (!DAY.test(input.date) || !input.time || !TIME.test(input.time)) return false
+  const def = cityDef(input.city)
+  if (input.date !== cityToday(def, now)) return false
+  return zonedWallTime(input.date, input.time, def.tz).getTime() <= now.getTime()
+}
+
 export function parsePromoterListing(b: Record<string, unknown>, now = new Date(), opts: { currentImageUrl?: string | null } = {}): ParseResult {
   const title = String(b.title ?? '').trim().replace(/\s+/g, ' ')
   if (!title) return { ok: false, error: 'Title is required' }
@@ -84,6 +103,9 @@ export function parsePromoterListing(b: Record<string, unknown>, now = new Date(
 
   const time = TIME.test(String(b.time ?? '')) ? String(b.time) : null
   const endTime = TIME.test(String(b.endTime ?? '')) ? String(b.endTime) : null
+  if (listingStartPassed({ date, time, city }, now)) {
+    return { ok: false, error: `That start time has already passed in ${city}.` }
+  }
   const finishError = finishTimeError({ startDate: date, endDate: endDate ?? '', time: time ?? '', endTime: endTime ?? '' })
   if (finishError) return { ok: false, error: finishError }
   const overnight = !!(time && endTime && endTime < time && endDate && endDate > date)
