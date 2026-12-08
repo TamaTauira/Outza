@@ -123,6 +123,41 @@ export function relaxedSearchArgs(args: BoardArgs): { args: BoardArgs; note: str
   return null
 }
 
+/**
+ * True when a non-empty query carries no searchable signal at all for
+ * this loader (P1-016): interpretQuery produced no keywords and no
+ * category, suburb or city, and none of the other parsed signals that
+ * searchFeedArgs actually turns into board filters is present either —
+ * no free/price gate, no LGBTIQ+ flag, no time of day, no soon pick and
+ * no explicit date scope (the parser's default window is today through
+ * today+13, so any other range is a signal). Emoji-only and SQL-shaped
+ * strings parse to exactly this, and the empty search string they used
+ * to produce is the board feed's unfiltered mode, so they returned the
+ * whole catalogue as "results". A spaces-only query is not this: it is
+ * no query, and the page's prompt state handles it before the loader.
+ * Picked hints count as signals because applyHints folds them into the
+ * same parsed fields (a vibe pick is a category, a suburb pick is a
+ * suburb, a budget pick is a price/free gate, a when pick is a date or
+ * time scope).
+ */
+export function searchQueryHasNoSignal(q: string, today: string, hints?: SearchHints | null): boolean {
+  if (!q.trim()) return false
+  const parsed = applyHints(interpretQuery(q, today), hints, today)
+  const hasDateScope = parsed.dateFrom !== today || parsed.dateTo !== addDays(today, 13)
+  return (
+    parsed.keywords.length === 0 &&
+    !parsed.category &&
+    !parsed.suburb &&
+    !parsed.city &&
+    !parsed.isFree &&
+    parsed.maxPrice == null &&
+    !parsed.lgbtiq &&
+    parsed.timeOfDay === 'any' &&
+    !parsed.soon &&
+    !hasDateScope
+  )
+}
+
 export interface SearchResults {
   /** The board args actually searched, after any relaxation. */
   args: BoardArgs
@@ -161,6 +196,13 @@ export interface SearchResults {
  */
 export async function loadSearchResults(q: string, cityName: string, today: string, hints?: SearchHints | null): Promise<SearchResults> {
   let args = searchFeedArgs(q, cityName, today, hints)
+  // A query that parses to nothing must not fall through to the board
+  // feed's unfiltered mode (P1-016): return the empty set so the page
+  // renders its "Nothing matched those words" state. Guarding here, in
+  // the shared loader, fixes /api/search the same way.
+  if (searchQueryHasNoSignal(q, today, hints)) {
+    return { args, note: '', events: [], looseStart: null, looseTag: '', total: 0, totalExact: true, searchedCity: args.city }
+  }
   let note = ''
   let feed = await getBoardFeed({ ...args, page: 1, limit: SEARCH_FETCH_LIMIT })
   if (feed.events.length === 0) {
