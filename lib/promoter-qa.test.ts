@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { interpretQuery } from './ai-search-parse'
 import { publicEmailError } from './email'
 import { isHiddenFromPublic } from './community-shared'
-import { applyListingField, campaignEndsBeforeEvent, campaignScheduleNote, finishTimeError, formatTimeText, listingHiddenOnCreate, listingPayloadPrice, listingStartPassed, parsePromoterListing, parseTimeText } from './promoter-listing'
+import { applyListingField, campaignEndsBeforeEvent, campaignScheduleNote, finishTimeError, formatTimeText, listingAlreadyOver, listingHiddenOnCreate, listingPayloadPrice, parsePromoterListing, parseTimeText } from './promoter-listing'
 import { outzaVerified, priceSummary, scheduleCue } from './quality'
 import { extractPostcode, pinIsCityDump, placeFromText } from './venue-place'
 
@@ -71,29 +71,51 @@ test('promoter listing keeps price, rejects bad dates and treats free text as fr
   assert.equal(priceSummary({ isFree: false, price: '0', priceMin: 0, priceMax: 0 }).range, 'Free')
 })
 
-test('a same-day start time that has already passed is refused (P1-008)', () => {
+test('a listing that is already over is refused; one still running is not (P1-008)', () => {
   // NOW is 2026-10-29T01:00Z — midday 2026-10-29 in Sydney (AEDT, UTC+11),
   // 9:00am the same day in Perth (UTC+8).
+  // The C4 defect shape: today, a 9:00am start, NO end time — the start
+  // is the end proxy, so the listing was already over at draft save.
   const passed = parsePromoterListing({ title: 'X', date: '2026-10-29', time: '09:00', venueName: 'Hall', city: 'Sydney' }, NOW)
   assert.equal(passed.ok, false)
   if (!passed.ok) assert.equal(passed.error, 'That start time has already passed in Sydney.')
+  assert.equal(listingAlreadyOver({ date: '2026-10-29', time: '09:00', city: 'Sydney' }, NOW), true)
   // The wall time is read in the event city's timezone, not Sydney's:
   // 08:00 in Perth is behind NOW, 10:00 in Perth is still ahead of it.
-  assert.equal(listingStartPassed({ date: '2026-10-29', time: '08:00', city: 'Perth' }, NOW), true)
-  assert.equal(listingStartPassed({ date: '2026-10-29', time: '10:00', city: 'Perth' }, NOW), false)
+  assert.equal(listingAlreadyOver({ date: '2026-10-29', time: '08:00', city: 'Perth' }, NOW), true)
+  assert.equal(listingAlreadyOver({ date: '2026-10-29', time: '10:00', city: 'Perth' }, NOW), false)
   // A later start the same day still saves, in either city.
   assert.equal(parsePromoterListing({ title: 'X', date: '2026-10-29', time: '19:00', venueName: 'Hall', city: 'Sydney' }, NOW).ok, true)
-  // Tomorrow at an early hour still saves: the check is start date+time,
-  // not the clock time alone.
+  // Tomorrow at an early hour still saves: the check is the end
+  // date+time, not the clock time alone.
   assert.equal(parsePromoterListing({ title: 'X', date: '2026-10-30', time: '01:00', venueName: 'Hall', city: 'Sydney' }, NOW).ok, true)
-  // No start time, no refusal — the date-only rule still governs those.
+  // No start time and no end time, no refusal — an all-day listing runs
+  // to the end of its day, and the date-only rule governs past days.
   assert.equal(parsePromoterListing({ title: 'X', date: '2026-10-29', venueName: 'Hall', city: 'Sydney' }, NOW).ok, true)
-  assert.equal(listingStartPassed({ date: '2026-10-29', time: null, city: 'Sydney' }, NOW), false)
-  // A multi-day listing is judged on its start only: a start already
-  // passed refuses even though the run continues for days.
+  assert.equal(listingAlreadyOver({ date: '2026-10-29', time: null, city: 'Sydney' }, NOW), false)
+  // Still running: the start has passed but the end has not, so the
+  // listing can be created, edited and published — fixing a typo on a
+  // live same-day listing is not refused.
+  const running = parsePromoterListing({ title: 'X', date: '2026-10-29', time: '09:00', endTime: '23:00', venueName: 'Hall', city: 'Sydney' }, NOW)
+  assert.equal(running.ok, true)
+  assert.equal(listingAlreadyOver({ date: '2026-10-29', time: '09:00', endTime: '23:00', city: 'Sydney' }, NOW), false)
+  // Same-day, but the end time has passed too: over, and refused.
+  const endedToday = parsePromoterListing({ title: 'X', date: '2026-10-29', time: '09:00', endTime: '10:00', venueName: 'Hall', city: 'Sydney' }, NOW)
+  assert.equal(endedToday.ok, false)
+  if (!endedToday.ok) assert.equal(endedToday.error, 'That start time has already passed in Sydney.')
+  // A multi-day listing is judged on its last day: one that started
+  // today and runs for days is not over, and neither is one that
+  // started yesterday and ends tomorrow — both stay editable and
+  // publishable while they run.
   const multi = parsePromoterListing({ title: 'X', date: '2026-10-29', endDate: '2026-10-31', time: '09:00', venueName: 'Hall', city: 'Sydney' }, NOW)
-  assert.equal(multi.ok, false)
-  if (!multi.ok) assert.equal(multi.error, 'That start time has already passed in Sydney.')
+  assert.equal(multi.ok, true)
+  const startedYesterday = parsePromoterListing({ title: 'X', date: '2026-10-28', endDate: '2026-10-30', time: '09:00', venueName: 'Hall', city: 'Sydney' }, NOW)
+  assert.equal(startedYesterday.ok, true)
+  // The publish-side cases the helper carries on its own (the
+  // publish-only PATCH branch does not re-parse): a stored last day
+  // before city-today is over, single-day or multi-day.
+  assert.equal(listingAlreadyOver({ date: '2026-10-28', time: '23:00', city: 'Sydney' }, NOW), true)
+  assert.equal(listingAlreadyOver({ date: '2026-10-26', endDate: '2026-10-28', time: '09:00', endTime: '23:00', city: 'Sydney' }, NOW), true)
   // The past-date refusal keeps its own wording and still fires first.
   const pastDay = parsePromoterListing({ title: 'X', date: '2026-10-28', time: '23:00', venueName: 'Hall', city: 'Sydney' }, NOW)
   assert.equal(pastDay.ok, false)
