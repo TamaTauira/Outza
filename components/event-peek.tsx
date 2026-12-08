@@ -334,7 +334,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
                   label={event.venueName || event.title}
                 />
               </div>
-              <EventReactions eventId={event.id} signedIn={signedIn} />
+              {!ended && <EventReactions eventId={event.id} signedIn={signedIn} />}
               <a
                 href={path}
                 onClick={(click) => {
@@ -350,7 +350,7 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
             </div>
           </div>
           <div className="shrink-0 space-y-2 border-t border-border bg-background px-4 py-3 sm:px-6">
-            <div className={eventActionRowClass()}>
+            <div className={eventActionRowClass(ended)}>
               {!ended && <SaveButton saved={saved} onClick={() => toggle(savedEvent, surface)} variant="stack" />}
               {!ended && <ItineraryButton event={savedEvent} stack surface={surface} />}
               {!ended && <AddToPlanButton eventId={event.id} city={event.city} icon surface={surface} className="min-w-0" />}
