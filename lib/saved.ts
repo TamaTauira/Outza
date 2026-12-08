@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { toast } from 'sonner'
 import { isPastEvent } from '@/lib/seo'
-import { LEGACY_REMOVED_KEY, LEGACY_SAVED_KEY, guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, pendingStorageKey, saveRemovalRows, savedStorageKey, savesToUpload } from '@/lib/saved-scope'
+import { LEGACY_REMOVED_KEY, LEGACY_SAVED_KEY, guestSavesToLand, guestStorageKey, isRepeatToggle, isSavedEvent, joinAskDue, keepDeviceLocalSaves, pendingStorageKey, saveRemovalRows, savedStorageKey, savesToUpload } from '@/lib/saved-scope'
 import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
 
 export interface SavedEvent {
@@ -324,6 +324,16 @@ export async function syncSavedWithAccount(userId?: string | null) {
   }
 }
 
+/**
+ * When each event was last toggled, for the double-fire guard in
+ * toggle (P1-006, isRepeatToggle in lib/saved-scope). Module-level so
+ * every useSaved() mount — board row, card, peek, event page — shares
+ * the one record: a double-fire that lands across two mounts of the
+ * same event is still one tap. Keyed by account bucket + event id so
+ * one account's tap never guards another's.
+ */
+const lastToggleAtByEvent = new Map<string, number>()
+
 /** The signed-in account's saved events. Signed out, this device's guest saves. */
 export function useSaved() {
   const { data, status } = useSession()
@@ -452,6 +462,17 @@ export function useSaved() {
   const isSaved = useCallback((id: string, seriesKey?: string | null) => isSavedEvent(saved, id, seriesKey), [saved])
 
   const toggle = useCallback((ev: SavedEvent, surface?: string) => {
+    // Double-fire guard (P1-006): a repeat toggle of the same event
+    // inside the guard window is the same tap arriving twice, and a
+    // pure flip would silently undo the save it just made — ignore it.
+    // The stamp is written only for a toggle that goes through, so a
+    // deliberate tap once the window has passed always lands. This is
+    // the saved path only: the itinerary has its own hook and is not
+    // guarded here.
+    const guardKey = `${userId ?? 'guest'}:${ev.id}`
+    const toggleNow = Date.now()
+    if (isRepeatToggle(lastToggleAtByEvent.get(guardKey), toggleNow)) return
+    lastToggleAtByEvent.set(guardKey, toggleNow)
     if (status === 'loading') {
       toast('Still signing you in. Try save again in a moment.')
       return
