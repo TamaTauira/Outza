@@ -143,6 +143,51 @@ export function statedPinCounts(
   return { pinned, total, unpinned: total - pinned }
 }
 
+/**
+ * A stated span-scope count (statedPinCounts' three numbers, as the
+ * feed certifies them) with the board's first-screenful rail drop
+ * taken out (P1-002 fix round 2). The List's headline subtracts its
+ * drop in every board state, so the Map's pill must too — in the
+ * span scope as well as the windowed one, or Tomorrow / Weekend /
+ * 'all' / 'hour' boards state a pill total that includes rows the
+ * headline excludes. The subtraction is membership-exact: a dropped
+ * id is subtracted only when a row with that id is actually in the
+ * gathered set the counts describe, and only when that row is itself
+ * counted on the current ended basis (an ended dropped row is not in
+ * a hide-ended total to begin with). A stale id — one the current
+ * scope's set does not contain — therefore subtracts nothing and can
+ * never shrink a count it does not belong to.
+ */
+export function dropAdjustedPinCounts(
+  counts: { pinned: number; total: number; unpinned: number },
+  rows: readonly (SpanRow & { id: string })[],
+  dropIds: readonly string[] | undefined,
+  span: { dateFrom: string; dateTo: string },
+  today: string,
+  nowMinutes: number,
+  hideEnded = true,
+): { pinned: number; total: number; unpinned: number } {
+  if (!dropIds?.length) return counts
+  const drop = new Set(dropIds)
+  const seen = new Set<string>()
+  let droppedTotal = 0
+  let droppedPinned = 0
+  for (const row of rows) {
+    if (!drop.has(row.id) || seen.has(row.id)) continue
+    seen.add(row.id)
+    if (hideEnded) {
+      const day = rowBoardDay(row, span)
+      if (day && liveStatus(row as never, day, today, nowMinutes).tone === 'done') continue
+    }
+    droppedTotal++
+    if (row.latitude != null && row.longitude != null) droppedPinned++
+  }
+  if (!droppedTotal) return counts
+  const total = counts.total - droppedTotal
+  const pinned = counts.pinned - droppedPinned
+  return { pinned, total, unpinned: total - pinned }
+}
+
 export interface WindowRow {
   id: string
   date: Date | string
