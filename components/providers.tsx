@@ -11,6 +11,7 @@ import {
 import { JoinPrompt } from '@/components/join-prompt'
 import { VerifyEmailBanner } from '@/components/verify-email-banner'
 import { LegalAcceptPrompt } from '@/components/legal-accept-prompt'
+import { IosInstallPrompt } from '@/components/ios-install-prompt'
 import { installScrollMemory } from '@/lib/scroll-memory'
 
 function SavedSync() {
@@ -130,6 +131,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <PwaSync />
       <VerifyEmailBanner />
       <LegalAcceptPrompt />
+      <IosInstallPrompt />
       {children}
       <JoinPrompt />
     </SessionProvider>
