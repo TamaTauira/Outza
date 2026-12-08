@@ -472,11 +472,11 @@ export function useSaved() {
     const guardKey = `${userId ?? 'guest'}:${ev.id}`
     const toggleNow = Date.now()
     if (isRepeatToggle(lastToggleAtByEvent.get(guardKey), toggleNow)) return
-    lastToggleAtByEvent.set(guardKey, toggleNow)
     if (status === 'loading') {
       toast('Still signing you in. Try save again in a moment.')
       return
     }
+    lastToggleAtByEvent.set(guardKey, toggleNow)
     if (!userId) {
       // Signed out, the save is kept on this device — never discarded. The
       // join ask comes at the second save; the saves land in the account
