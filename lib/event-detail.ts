@@ -27,6 +27,7 @@ import { isQaAccountEmail } from '@/lib/qa-account'
 import { presentListing } from '@/lib/categories'
 import { hiddenFromPublic, publicShowingSiblings, sessionDateKey, titleAgreesWithSession } from '@/lib/listing-visibility'
 import { resolveShowingPriceFields } from '@/lib/price'
+import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
 
 const RELATED_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true,
@@ -72,7 +73,7 @@ const cachedResolve = unstable_cache(resolveEventId, ['event-resolve-v1'], { rev
 async function queryEventCore(id: string) {
   const event = await prisma.event.findUnique({
     where: { id },
-    include: { promoter: { select: { id: true, name: true, orgName: true, proUntil: true } }, _count: { select: { attendees: true } }, imageAsset: { select: imageAssetSelect }, venue: { select: { address: true } }, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
+    include: { promoter: { select: { id: true, name: true, orgName: true, proUntil: true, email: true, role: true } }, _count: { select: { attendees: true } }, imageAsset: { select: imageAssetSelect }, venue: { select: { address: true } }, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
   })
   if (!event || event.deletedAt) return null
   const sessionKey = sessionDateKey(event.date)
@@ -131,8 +132,14 @@ async function queryEventCore(id: string) {
       : []),
   ])
   const relatedRows = [...new Map(relatedPools.flat().map((row) => [row.id, row])).values()]
-  const [tiers, duplicateTarget, fieldSources, showingSiblings] = await Promise.all([
+  const [tiers, duplicateTarget, fieldSources, showingSiblings, promoterPublished] = await Promise.all([
     activeTierMap([event.id]),
+    // P1-010: the same published-listing count the organiser page gate
+    // (app/organisers/[id]) uses, so the payload's publicProfile flag
+    // and that page's 404 decision can never disagree.
+    event.promoter
+      ? prisma.event.count({ where: { promoterId: event.promoter.id, ...publicListingFilter() } }).catch(() => 0)
+      : Promise.resolve(0),
     event.duplicateOfId
       ? prisma.event.findUnique({ where: { id: event.duplicateOfId }, select: { id: true, title: true } })
       : Promise.resolve(null),
@@ -170,7 +177,11 @@ async function queryEventCore(id: string) {
   const payload = {
     event: {
       ...presentListing(rest),
-      promoter: promoter ? { id: promoter.id, name: promoter.name, orgName: promoter.orgName } : null,
+      // P1-010: publicProfile mirrors the organiser page gate exactly
+      // (role + isPublicPromoterProfile over the same published count);
+      // the client links "Presented by" only when it is true. The
+      // promoter's email is read only for that check and never sent.
+      promoter: promoter ? { id: promoter.id, name: promoter.name, orgName: promoter.orgName, publicProfile: promoter.role === 'PROMOTER' && isPublicPromoterProfile({ orgName: promoter.orgName, name: promoter.name, email: promoter.email, publishedListings: promoterPublished }) } : null,
       attendeeCount: _count.attendees,
       promoTier: tiers[event.id] ?? null,
       quality: {
@@ -209,7 +220,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v16'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v17'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 
