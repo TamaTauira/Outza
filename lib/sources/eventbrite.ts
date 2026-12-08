@@ -55,6 +55,10 @@ export function priceFromAvailability(t: any): string | null {
   }
   if (t.is_free) return 'Free'
   if (min == null && max == null) return readPrice(t.minimum_ticket_price?.display ?? t.minimum_ticket_price_display).price
+  // P1-014: a 0/0 (or lone-0) amount pair with is_free false is not
+  // evidence of a free event — it reads as UNKNOWN (no price), never FREE.
+  // Genuinely free Eventbrite events carry is_free and return above.
+  if ((min === 0 || min == null) && (max === 0 || max == null)) return null
   return priceFromAmounts(min, max, { fromOnly: min != null && max == null && min > 0 }).price
 }
 
