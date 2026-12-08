@@ -132,14 +132,13 @@ async function queryEventCore(id: string) {
       : []),
   ])
   const relatedRows = [...new Map(relatedPools.flat().map((row) => [row.id, row])).values()]
+  // Array order and destructuring order must agree exactly — element N
+  // of this array binds to name N of the destructuring. (Fix round,
+  // PR #673 red review 3.1: the P1-010 count was first inserted as
+  // element 2 while promoterPublished sat last here, shifting every
+  // binding after tiers; the count now sits last in both.)
   const [tiers, duplicateTarget, fieldSources, showingSiblings, promoterPublished] = await Promise.all([
     activeTierMap([event.id]),
-    // P1-010: the same published-listing count the organiser page gate
-    // (app/organisers/[id]) uses, so the payload's publicProfile flag
-    // and that page's 404 decision can never disagree.
-    event.promoter
-      ? prisma.event.count({ where: { promoterId: event.promoter.id, ...publicListingFilter() } }).catch(() => 0)
-      : Promise.resolve(0),
     event.duplicateOfId
       ? prisma.event.findUnique({ where: { id: event.duplicateOfId }, select: { id: true, title: true } })
       : Promise.resolve(null),
@@ -148,6 +147,13 @@ async function queryEventCore(id: string) {
       where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
       select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, isFree: true, price: true, priceMin: true, priceMax: true },
     }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; status: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
+    // P1-010 (LAST element, matching promoterPublished last above):
+    // the same published-listing count the organiser page gate
+    // (app/organisers/[id]) uses, so the payload's publicProfile flag
+    // and that page's 404 decision can never disagree.
+    event.promoter
+      ? prisma.event.count({ where: { promoterId: event.promoter.id, ...publicListingFilter() } }).catch(() => 0)
+      : Promise.resolve(0),
   ])
   const visibleSiblings = showingSiblings.filter((sibling) => !isHiddenFromPublic(sibling))
   const priceFields = resolveShowingPriceFields([event, ...publicShowingSiblings(event, visibleSiblings)])
@@ -220,7 +226,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v17'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v18'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 
