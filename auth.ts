@@ -99,7 +99,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       }
       return true
     },
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger }) {
       if (user) {
         token.id = user.id as string
         const row = await prisma.user.findUnique({
@@ -129,8 +129,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // same timing-out query for as long as the database stays down. A
       // sessionVersion bump (password reset, account closure) still revokes
       // the session, within a minute instead of on the very next request.
+      // An explicit session update() (trigger 'update') bypasses the gate:
+      // the client calls it immediately after a deliberate change — the
+      // consumer-to-promoter role flip in BecomePromoter — so the new role
+      // (and sessionVersion / emailVerified) must be re-read on that call,
+      // not up to a minute later, or the promoter page keeps re-rendering
+      // the flip form for a user the database already calls a promoter.
       const svAt = typeof token.svAt === 'number' ? token.svAt : 0
-      if (Date.now() - svAt < SESSION_REVALIDATE_MS) return token
+      if (trigger !== 'update' && Date.now() - svAt < SESSION_REVALIDATE_MS) return token
       const row = await prisma.user.findUnique({
         where: { id: token.id },
         select: { sessionVersion: true, role: true, name: true, emailVerified: true, emailBannerDismissedAt: true },
