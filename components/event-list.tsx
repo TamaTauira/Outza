@@ -82,11 +82,13 @@ interface EventListProps {
   previewLimit?: number
   onListedCount?: (count: number) => void
   /**
-   * The ids the open board's first-screenful rail exclusion dropped
+   * The ids the board's first-screenful rail exclusion dropped
    * from its rendered groups (P1-002), reported so the parent can hand
    * them to the Map: the Map's windowed scope states the List's
    * rendered set, so it must leave the same rows out of its count.
-   * Empty in preview mode, where nothing is dropped from the groups.
+   * The drop is drawn identically in the collapsed preview and the
+   * open board (P1-002 fix round 4), so the count reported in the
+   * preview already states the set expansion will deliver.
    */
   onFirstScreenDrop?: (ids: string[]) => void
 }
@@ -662,16 +664,27 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
   // passes previewLimit 8), so the resting board and the opened board
   // open on the same screenful. The exclusion is a row selection made
   // here, before anything renders — never a hidden card: in preview
-  // mode previewFlat skips the excluded ids across the whole preview;
-  // in the open board only the excluded ids that fall inside the
-  // first screenful are dropped from their groups, and an excluded
-  // event whose natural place is beyond it renders exactly where it
-  // always did. The stated count counts the rendered set (P1-002):
+  // mode previewFlat additionally skips the excluded ids across the
+  // whole preview; in both modes only the excluded ids that fall
+  // inside the first screenful are dropped from the groups this drop
+  // is drawn from, and an excluded event whose natural place is
+  // beyond it renders exactly where it always did in the open board.
+  // The stated count counts the rendered set (P1-002):
   // listedCount subtracts this drop, so the headline states exactly
   // the rows a visitor can scroll through — the rails above are the
   // highlights, and the signpost at the board's head says so.
+  // The drop is computed in the collapsed preview too (P1-002 fix
+  // round 4): rounds 1–3 left it empty there, so the preview's
+  // headline (and the parent's "See all N events" label, which reads
+  // the same reported count) stated the un-dropped total while
+  // previewFlat rendered only the non-excluded rows and expansion
+  // delivered the dropped remainder's complement. Drawing the same
+  // drop in both modes makes the collapsed headline state exactly
+  // the rows expansion will deliver; the preview's rendered rows do
+  // not change, because previewFlat already skipped every excluded
+  // id and this drop is a subset of them.
   const firstScreenDrop = ((): ReadonlySet<string> => {
-    if (previewLimit != null || railSkip.size === 0) return NO_FIRST_SCREEN_DROP
+    if (railSkip.size === 0) return NO_FIRST_SCREEN_DROP
     const sequence: string[] = []
     if (span?.spanning) timed.forEach((row) => sequence.push(row.ev.id))
     else if (windowRank && effectiveWindow === 'now') nowSections.forEach((section) => section.rows.forEach((row) => sequence.push(row.ev.id)))
