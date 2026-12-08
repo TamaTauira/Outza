@@ -165,6 +165,32 @@ test('the "Show ended" key has exactly one storage owner per surface (B02b fix r
   assert.ok(homeClient.includes('hideEnded={!showEnded}'))
 })
 
+test('P1-002: the headline and the Map pill state the rendered set, rail drop included', () => {
+  // The windowed set the List counts, and the drop its first screenful
+  // makes when a rail above already showed one of those rows: the
+  // headline is the difference, by the construction EventList now
+  // uses — boardWindowRows minus firstScreenDrop.
+  const evening = boardWindowRows(ROWS, { window: 'evening', day: TODAY, today: TODAY, nowMinutes: NOW_MINUTES, hideEnded: true })
+  assert.deepEqual(evening.map((r) => r.id).sort(), ['evening', 'untimed'])
+  const drop = new Set(['evening'])
+  assert.equal(evening.length - drop.size, 1)
+  assert.deepEqual(pinCounts(evening.filter((r) => !drop.has(r.id))), { pinned: 1, total: 1, unpinned: 0 })
+
+  // The wiring is pinned in source, like the B02b pins above: the
+  // List subtracts its drop and reports it, the board parent carries
+  // it to the Map, and the Map opens applied to the windowed scope
+  // and leaves the dropped rows out of that scope's counts.
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(eventList.includes('const listedCount = rawListedCount - firstScreenDrop.size'))
+  assert.ok(eventList.includes('onFirstScreenDrop?.('))
+  const homeClient = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
+  assert.ok(homeClient.includes('onFirstScreenDrop={setBoardDropIds}'))
+  assert.ok(homeClient.includes('dropIds={boardDropIds}'))
+  const mapView = readFileSync(new URL('../components/map-view.tsx', import.meta.url), 'utf8')
+  assert.ok(mapView.includes('const [windowApplied, setWindowApplied] = useState(true)'))
+  assert.ok(mapView.includes('rows.filter((row) => !dropIds.includes(row.id))'))
+})
+
 test('the Map labels its wider scope only when a window actually narrows the List', () => {
   assert.deepEqual(mapWindowScope({ window: 'now', day: TODAY, today: TODAY, spanning: false }), { window: 'now', label: 'from now' })
   assert.deepEqual(mapWindowScope({ window: 'evening', day: TODAY, today: TODAY, spanning: false }), { window: 'evening', label: 'tonight' })
