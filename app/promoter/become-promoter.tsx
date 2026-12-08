@@ -31,7 +31,15 @@ export function BecomePromoter() {
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${r.status})`)
-      await update?.()
+      // Pass data so the Auth.js client issues the session-update POST:
+      // a bare update() only refetches the session with a GET in this
+      // next-auth beta, so the jwt 'update' trigger never fires and the
+      // refreshed role never reaches the cookie. The value passed here is
+      // NOT trusted server-side — the jwt callback ignores client-passed
+      // session data and re-reads the role from the database on the
+      // update trigger; this call happens only after the PATCH above has
+      // already persisted role='PROMOTER'.
+      await update?.({ role: 'PROMOTER' })
       toast.success('You’re a promoter now')
       // Keep the query the visitor arrived with (tab/package/duration from a
       // pricing or promoters CTA) so the dashboard opens on their pick. The
