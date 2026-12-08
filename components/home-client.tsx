@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -116,11 +116,23 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const [restored, setRestored] = useState<{ city: string; summary: string[] } | null>(null);
   const [browseCount, setBrowseCount] = useState(0);
   // The board's first-screenful rail drop (P1-002), reported by
-  // EventList and handed to the Map so its windowed pill states the
-  // List's rendered count. Held here because the List unmounts when
-  // the Map shows — the drop is a fact about the board's current
-  // filter state, not about which surface is mounted.
-  const [boardDropIds, setBoardDropIds] = useState<string[]>([]);
+  // EventList and handed to the Map so its pill states the List's
+  // rendered count. Held here because the List unmounts when the Map
+  // shows — but the drop is a fact about the board state it was
+  // drawn from, not about which surface is mounted, so each report
+  // is stamped with the shape of that state and read only while the
+  // shape still matches. The browse controls stay mounted in Map
+  // view, so a category, suburb, price, search, date or window
+  // change made there changes the shape and retires the stale drop
+  // on the spot (fix round 2): the Map then counts the full current
+  // scope, no stale id can hide a pin, and EventList re-reports a
+  // fresh drop for the new state when the List remounts.
+  const [dropReport, setDropReport] = useState<{ shape: string; ids: string[] }>({ shape: '', ids: [] });
+  const boardShapeKey = [city, day ?? '', timeWindow, searchQuery, showEnded ? 'ended-shown' : 'ended-hidden', filters.category, (filters.categories ?? []).join(','), (filters.subTags ?? []).join(','), filters.suburb, filters.isFree ? 'free' : '', filters.isLGBTI ? 'lgbti' : '', filters.dateFrom, filters.dateTo, railIds.join(','), spotlightIds.join(','), personalIds.join(',')].join('|');
+  const boardShapeRef = useRef(boardShapeKey);
+  boardShapeRef.current = boardShapeKey;
+  const reportBoardDrop = useCallback((ids: string[]) => setDropReport({ shape: boardShapeRef.current, ids }), []);
+  const boardDropIds = dropReport.shape === boardShapeKey ? dropReport.ids : [];
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
   // The panel below is mounted twice — a desktop mount and a phone
@@ -1058,7 +1070,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             excludeIds={searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds]}
             previewLimit={boardOpen ? undefined : 8}
             onListedCount={setBrowseCount}
-            onFirstScreenDrop={setBoardDropIds} />
+            onFirstScreenDrop={reportBoardDrop} />
           {(boardOpen || browseCount >= 4) && <div className="flex justify-center border-t border-border px-4 py-3">
             <button type="button" onClick={() => setBoardOpen((open) => !open)} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">
               {boardOpen ? 'Show the short list' : `See all ${browseCount} events`}
