@@ -126,34 +126,49 @@ export function relaxedSearchArgs(args: BoardArgs): { args: BoardArgs; note: str
 /**
  * True when a non-empty query carries no searchable signal at all for
  * this loader (P1-016): interpretQuery produced no keywords and no
- * category, suburb or city, and none of the other parsed signals that
- * searchFeedArgs actually turns into board filters is present either —
- * no free/price gate, no LGBTIQ+ flag, no time of day, no soon pick and
- * no explicit date scope (the parser's default window is today through
- * today+13, so any other range is a signal). Emoji-only and SQL-shaped
- * strings parse to exactly this, and the empty search string they used
- * to produce is the board feed's unfiltered mode, so they returned the
- * whole catalogue as "results". A spaces-only query is not this: it is
- * no query, and the page's prompt state handles it before the loader.
- * Picked hints count as signals because applyHints folds them into the
- * same parsed fields (a vibe pick is a category, a suburb pick is a
- * suburb, a budget pick is a price/free gate, a when pick is a date or
- * time scope).
+ * category, suburb or city, and none of the other parsed signals is
+ * present either — no free/price gate, no LGBTIQ+ flag, no time of
+ * day, no soon pick and no explicit date scope. The signal set mirrors
+ * Ask's own no-signal guard (app/api/ai-search/route.ts) over the same
+ * parser output, so the two surfaces agree on what counts as a signal:
+ * keywords, category, subTag, suburb, city, isFree, paidOnly, maxPrice,
+ * lgbtiq, timeOfDay, soon, nearMe, a non-default date scope, an
+ * uncovered place and pastIntent (Ask's remaining terms — picked
+ * hints and price/tag chips — are route inputs there; here hints are
+ * already folded into these same fields by applyHints, and /search
+ * has no chip inputs). An explicit date scope is a signal at ANY
+ * window: the parser records explicitness (explicitDates), so a bare
+ * explicit range that happens to equal the default window (today
+ * through today+13) is a signal, not a false empty — window inequality
+ * alone no longer has to carry that distinction. Emoji-only and
+ * SQL-shaped strings parse to none of this, and the empty search
+ * string they used to produce is the board feed's unfiltered mode, so
+ * they returned the whole catalogue as "results". A spaces-only query
+ * is not this: it is no query, and the page's prompt state handles it
+ * before the loader. Picked hints count as signals because applyHints
+ * folds them into the same parsed fields (a vibe pick is a category,
+ * a suburb pick is a suburb, a budget pick is a price/free gate, a
+ * when pick is a date or time scope).
  */
 export function searchQueryHasNoSignal(q: string, today: string, hints?: SearchHints | null): boolean {
   if (!q.trim()) return false
   const parsed = applyHints(interpretQuery(q, today), hints, today)
-  const hasDateScope = parsed.dateFrom !== today || parsed.dateTo !== addDays(today, 13)
+  const hasDateScope = parsed.explicitDates === true || parsed.dateFrom !== today || parsed.dateTo !== addDays(today, 13)
   return (
     parsed.keywords.length === 0 &&
     !parsed.category &&
+    !parsed.subTag &&
     !parsed.suburb &&
     !parsed.city &&
     !parsed.isFree &&
+    !parsed.paidOnly &&
     parsed.maxPrice == null &&
     !parsed.lgbtiq &&
     parsed.timeOfDay === 'any' &&
     !parsed.soon &&
+    !parsed.nearMe &&
+    !parsed.uncoveredPlace &&
+    !parsed.pastIntent &&
     !hasDateScope
   )
 }
