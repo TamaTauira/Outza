@@ -11,7 +11,7 @@ import {
 /**
  * iOS Add-to-Home-Screen guidance — BANNER VARIANT (Phase 1, Batch 3).
  *
- * The alternative presentation to PR #670's bottom sheet, built so the
+ * The alternative presentation to the bottom sheet of PR 670, built so the
  * owner can pick between the two from rendered captures. Everything
  * except the presentation is shared with the sheet version: the same
  * gate (lib/ios-install.ts — iOS Safari only, not standalone, never
