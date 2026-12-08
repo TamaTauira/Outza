@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { boardEndedCount, boardMapCounts } from './board-feed'
-import { boardWindowRows, endedRowCount, mapWindowScope, pinCounts, statedBoardTotal, statedPinCounts, type WindowRow } from './count-truth'
+import { boardWindowRows, dropAdjustedPinCounts, endedRowCount, mapWindowScope, pinCounts, statedBoardTotal, statedPinCounts, type WindowRow } from './count-truth'
 import { searchStatedTotal } from './search-feed'
 
 /**
@@ -163,6 +163,144 @@ test('the "Show ended" key has exactly one storage owner per surface (B02b fix r
   assert.ok(homeClient.includes('showEnded={showEnded}'))
   assert.ok(homeClient.includes('onShowEndedChange={setShowEnded}'))
   assert.ok(homeClient.includes('hideEnded={!showEnded}'))
+})
+
+test('P1-002: the headline and the Map pill state the rendered set, rail drop included', () => {
+  // The windowed set the List counts, and the drop its first screenful
+  // makes when a rail above already showed one of those rows: the
+  // headline is the difference, by the construction EventList now
+  // uses — boardWindowRows minus firstScreenDrop.
+  const evening = boardWindowRows(ROWS, { window: 'evening', day: TODAY, today: TODAY, nowMinutes: NOW_MINUTES, hideEnded: true })
+  assert.deepEqual(evening.map((r) => r.id).sort(), ['evening', 'untimed'])
+  const drop = new Set(['evening'])
+  assert.equal(evening.length - drop.size, 1)
+  assert.deepEqual(pinCounts(evening.filter((r) => !drop.has(r.id))), { pinned: 1, total: 1, unpinned: 0 })
+
+  // The wiring is pinned in source, like the B02b pins above: the
+  // List subtracts its drop and reports it, the board parent carries
+  // it to the Map, and the Map opens applied to the windowed scope
+  // and leaves the dropped rows out of that scope's counts.
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(eventList.includes('const listedCount = rawListedCount - firstScreenDrop.size'))
+  assert.ok(eventList.includes('onFirstScreenDrop?.('))
+  const homeClient = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
+  assert.ok(homeClient.includes('onFirstScreenDrop={reportBoardDrop}'))
+  assert.ok(homeClient.includes('dropIds={boardDropIds}'))
+  const mapView = readFileSync(new URL('../components/map-view.tsx', import.meta.url), 'utf8')
+  assert.ok(mapView.includes('const [windowApplied, setWindowApplied] = useState(true)'))
+  assert.ok(mapView.includes('rows.filter((row) => !dropIds.includes(row.id))'))
+})
+
+test('P1-002 fix round 2: the span scope states the rendered set too — drop adjusted, membership-exact', () => {
+  // The pill's span scope (Tomorrow, Weekend, 'all', 'hour' — every
+  // state where mapWindowScope is null) states the feed's certified
+  // counts; the headline subtracts the drop in those states too, so
+  // the pill takes the same drop out of the certified counts.
+  const certified = statedPinCounts(ROWS, SPAN, TODAY, NOW_MINUTES)
+  assert.deepEqual(certified, { pinned: 3, total: 4, unpinned: 1 })
+
+  // A dropped pinned row comes out of pinned and total; a dropped
+  // unpinned row comes out of total and unpinned.
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['evening'], SPAN, TODAY, NOW_MINUTES),
+    { pinned: 2, total: 3, unpinned: 1 },
+  )
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['midday-unpinned'], SPAN, TODAY, NOW_MINUTES),
+    { pinned: 3, total: 3, unpinned: 0 },
+  )
+  // The adjusted span total is the headline's own arithmetic: the
+  // unwindowed stated total less the drop present in the set.
+  assert.equal(
+    dropAdjustedPinCounts(certified, ROWS, ['evening', 'midday-unpinned'], SPAN, TODAY, NOW_MINUTES).total,
+    statedBoardTotal({ total: ROWS.length, endedTotal: 1 }) - 2,
+  )
+
+  // An ended dropped row is not in a hide-ended total to begin with,
+  // so it subtracts nothing on that basis — and exactly one row on
+  // the ended-shown basis, where it was counted.
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['ended'], SPAN, TODAY, NOW_MINUTES),
+    certified,
+  )
+  const certifiedShown = statedPinCounts(ROWS, SPAN, TODAY, NOW_MINUTES, false)
+  assert.deepEqual(certifiedShown, { pinned: 4, total: 5, unpinned: 1 })
+  assert.deepEqual(
+    dropAdjustedPinCounts(certifiedShown, ROWS, ['ended'], SPAN, TODAY, NOW_MINUTES, false),
+    { pinned: 3, total: 4, unpinned: 1 },
+  )
+
+  // A stale id — one the current scope's set does not contain —
+  // subtracts nothing: it can never shrink a count (or hide a pin)
+  // for a set it does not belong to. No drop at all is the counts
+  // untouched.
+  assert.deepEqual(
+    dropAdjustedPinCounts(certified, ROWS, ['not-in-this-scope'], SPAN, TODAY, NOW_MINUTES),
+    certified,
+  )
+  assert.deepEqual(dropAdjustedPinCounts(certified, ROWS, [], SPAN, TODAY, NOW_MINUTES), certified)
+  assert.deepEqual(dropAdjustedPinCounts(certified, ROWS, undefined, SPAN, TODAY, NOW_MINUTES), certified)
+
+  // A spanning span judges ended-ness on each row's own day: the
+  // dropped row dated tomorrow is counted (its day has not ended),
+  // so it subtracts, while today's ended row still does not.
+  const spanning = { dateFrom: TODAY, dateTo: '2026-12-06' }
+  const spanRows = [...ROWS, row({ id: 'tomorrow', date: '2026-12-05', time: '08:00', endTime: '09:00' })]
+  const spanCertified = statedPinCounts(spanRows, spanning, TODAY, NOW_MINUTES)
+  assert.deepEqual(
+    dropAdjustedPinCounts(spanCertified, spanRows, ['tomorrow', 'ended'], spanning, TODAY, NOW_MINUTES),
+    { pinned: spanCertified.pinned - 1, total: spanCertified.total - 1, unpinned: spanCertified.unpinned },
+  )
+
+  // The wiring is pinned in source: the Map adjusts its stated span
+  // counts through the shared helper and filters its span pins the
+  // same way; the board parent reads a drop only under the shape it
+  // was reported for, and the List gates its drop report like its
+  // count report.
+  const mapView = readFileSync(new URL('../components/map-view.tsx', import.meta.url), 'utf8')
+  assert.ok(mapView.includes('dropAdjustedPinCounts(feedScopeCounts, fetchedEvents, dropIds'))
+  assert.ok(mapView.includes('fetchedEvents.filter((row) => !dropIds.includes(row.id))'))
+  const homeClient = readFileSync(new URL('../components/home-client.tsx', import.meta.url), 'utf8')
+  assert.ok(homeClient.includes('dropReport.shape === boardShapeKey ? dropReport.ids : []'))
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(eventList.includes("const dropReportKey = staleCity || staleQuery || countGated ? '' : dropKey"))
+  assert.ok(eventList.includes('const dropGuardKey ='))
+})
+
+test('P1-002 fix round 3: the drop guard carries the parent window prop, so a promotion re-reports', () => {
+  // Wiring pin only (the behaviour is React effect ordering across
+  // EventList and its parent, which this lib test cannot execute):
+  // the guard must contain the timeWindow PROP alongside
+  // effectiveWindow. After an unpinned promotion the prop changes
+  // ('now' -> the promoted window) while effectiveWindow stays at
+  // the promoted value, so this segment is the only guard input
+  // that changes on the promotion re-render — it is what makes
+  // EventList re-report its drop, stamped with the promoted shape,
+  // instead of the pre-promotion report being retired for good.
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(eventList.includes('${timeWindow}|${effectiveWindow}'))
+  assert.ok(eventList.includes('const dropGuardKey ='))
+})
+
+test('P1-002 fix round 4: the first-screenful drop is drawn in the collapsed preview too', () => {
+  // Wiring pin only, stated plainly like the round-3 pin: the drop
+  // computation is a render-time derivation inside EventList, which
+  // this lib test cannot execute — the behavioural proof is the rig
+  // retest (quiet board, collapsed: headline and the "See all N"
+  // label state the rows expansion delivers). What this pin locks
+  // is the round-4 mechanism: firstScreenDrop must NOT be carved out
+  // in preview mode. Rounds 1–3 returned the empty drop whenever
+  // previewLimit was set, so the collapsed headline stated the
+  // un-dropped total (8 on the quiet Hobart board) while the
+  // preview's own rows — and expansion — delivered only the
+  // non-dropped remainder (2). With the carve-out gone, the same
+  // drop feeds listedCount, the drop report to the Map, and the
+  // *Shown groups in both modes, so the collapsed headline, the
+  // expanded headline and the Map pill state one set.
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(!eventList.includes('previewLimit != null || railSkip.size === 0'))
+  assert.ok(eventList.includes('if (railSkip.size === 0) return NO_FIRST_SCREEN_DROP'))
+  assert.ok(eventList.includes('const listedCount = rawListedCount - firstScreenDrop.size'))
 })
 
 test('the Map labels its wider scope only when a window actually narrows the List', () => {

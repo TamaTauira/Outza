@@ -19,7 +19,7 @@ import { hasCoarsePointer, mapGestureOptions } from '@/lib/map-gestures'
 import { loadLeaflet } from '@/lib/load-leaflet'
 import { areaJumpTarget, locateStateAfterError, locateStateAfterInvalidation, shouldAutoLocate, type LocateState } from '@/lib/map-near-me'
 import { searchEmptyKind, searchEmptyMessage, searchFitDue, searchPinPoints, searchScopeLabel, type SearchFitArm } from '@/lib/map-search'
-import { boardWindowRows, pinCounts, type MapWindowScope } from '@/lib/count-truth'
+import { boardWindowRows, dropAdjustedPinCounts, pinCounts, type MapWindowScope } from '@/lib/count-truth'
 import { isPaidListing } from '@/lib/quality'
 import { armReconnect, createReconnectRetry, readJson } from '@/lib/client-fetch'
 import { isBareNetworkFault } from '@/lib/network-fault'
@@ -53,12 +53,23 @@ interface MapViewProps {
   countsOverride?: { pinned: number; total: number; unpinned: number }
   /** The board's time-of-day window for today, when one is in force
    * (Discover passes it via lib/count-truth's mapWindowScope). The
-   * map's own scope is the whole day, so the chip's total is the
-   * span's — wider than the windowed List headline beside it. When
-   * this is set the map labels that difference under the map and
-   * offers a one-tap Apply that narrows its pins and its chip to
-   * the List's exact windowed set (audit v3 C2). */
+   * map opens on the List's windowed scope — its pins and its chip
+   * state the List's total (P1-002) — and the whole day is one tap
+   * away under the map ("Show the whole day"), which widens the pins
+   * back to the span and states the span's total instead (audit v3
+   * C2's labelled wider scope, now the visitor's choice rather than
+   * the default). */
   boardWindow?: (MapWindowScope & { day: string; today: string }) | null
+  /** The ids the List's first-screenful rail exclusion dropped from
+   * its rendered groups (P1-002, reported by EventList through the
+   * board's parent). Every scope the chip states leaves the same
+   * rows out — the applied window scope and the whole-day span scope
+   * alike (fix round 2) — so the chip's total is the List's rendered
+   * count in every board state, not the scope's full set. The
+   * adjustment is membership-based (lib/count-truth's
+   * dropAdjustedPinCounts), so an id that is not in the scope's own
+   * gathered set subtracts nothing. */
+  dropIds?: string[]
   /** The board's ended basis (audit v3 B02b): false when the visitor
    * has the List's "Show ended" toggle on. The chip then states the
    * feed's ended-shown counts (mapCountsWithEnded) and an applied
@@ -173,7 +184,7 @@ const LOC_KEY = 'outza-location-v1' // 'granted' | 'declined' (consent only, coo
 const CLUSTER_HINT_KEY = 'vp-map-cluster-hint-seen' // '1' once the one-time cluster hint has been shown (audit v3 N15a)
 type LocState = LocateState
 
-export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, boardWindow = null, hideEnded = true, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
+export function MapView({ filters, searchQuery, city = '', bleed = false, chips = null, eventsOverride, countsOverride, boardWindow = null, dropIds, hideEnded = true, focusId = null, onSelect, countNoun = 'events' }: MapViewProps) {
   const router = useRouter()
   const mapRef = useRef<HTMLDivElement>(null)
   const mapInstanceRef = useRef<any>(null)
@@ -182,13 +193,16 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const markerById = useRef<Map<string, any>>(new Map())
   const goldRef = useRef<any>(null)
   const [fetchedEvents, setEvents] = useState<any[]>([])
-  // The board's time-of-day window, applied on the visitor's tap
-  // (audit v3 C2): the held set narrows to boardWindowRows — the
-  // exact rows the List's windowed headline counts — so the pins
-  // and the chip state the List's total. Unapplied, the map keeps
-  // its whole-day scope and labels the difference (see below).
-  const [windowApplied, setWindowApplied] = useState(false)
-  useEffect(() => { setWindowApplied(false) }, [boardWindow?.window, boardWindow?.day, searchQuery, city, filters.dateFrom, filters.dateTo])
+  // The board's time-of-day window, applied from the start
+  // (audit v3 C2, scope default flipped by P1-002): the held set
+  // narrows to boardWindowRows — the exact rows the List's windowed
+  // headline counts — less the List's first-screenful rail drop, so
+  // the pins and the chip state the List's rendered total. The
+  // visitor can widen to the whole-day scope with the control under
+  // the map, which restates the span's total and labels the change
+  // (see below).
+  const [windowApplied, setWindowApplied] = useState(true)
+  useEffect(() => { setWindowApplied(true) }, [boardWindow?.window, boardWindow?.day, searchQuery, city, filters.category, filters.categories?.join(','), filters.subTags?.join(','), filters.suburb, filters.isFree, filters.isLGBTI, filters.dateFrom, filters.dateTo])
   const [featured, setFeatured] = useState<any[]>([])
   // The count chip's scope numbers from the events feed itself (audit
   // v2 H8): the feed computes them over the query's full set, so they
@@ -254,12 +268,26 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   const dark = resolvedTheme !== 'light'
   const locked = Array.isArray(eventsOverride)
   const windowRows = useMemo(
-    () => (boardWindow && windowApplied && !locked
-      ? boardWindowRows(fetchedEvents, { window: boardWindow.window, day: boardWindow.day, today: boardWindow.today, nowMinutes: sydneyNow().minutes, hideEnded })
-      : null),
-    [boardWindow, windowApplied, locked, fetchedEvents, hideEnded],
+    () => {
+      if (!(boardWindow && windowApplied && !locked)) return null
+      const rows = boardWindowRows(fetchedEvents, { window: boardWindow.window, day: boardWindow.day, today: boardWindow.today, nowMinutes: sydneyNow().minutes, hideEnded })
+      // The List's rendered set leaves its first-screenful rail drop
+      // out; the applied scope states that same set (P1-002).
+      return dropIds?.length ? rows.filter((row) => !dropIds.includes(row.id)) : rows
+    },
+    [boardWindow, windowApplied, locked, fetchedEvents, hideEnded, dropIds],
   )
-  const events = windowRows ?? fetchedEvents
+  // The span scope's rows on the same basis: the List's rail drop is
+  // out of the span's pins too, not just the windowed scope's — the
+  // drop is a fact about the board's rendered set, and a scope that
+  // kept the dropped pins would state (and draw) rows the headline
+  // excludes (P1-002 fix round 2). Locked surfaces pass no dropIds,
+  // so their override sets pass through untouched.
+  const spanRows = useMemo(
+    () => (dropIds?.length ? fetchedEvents.filter((row) => !dropIds.includes(row.id)) : fetchedEvents),
+    [fetchedEvents, dropIds],
+  )
+  const events = windowRows ?? spanRows
   const windowCounts = windowRows ? pinCounts(windowRows) : null
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
@@ -741,7 +769,23 @@ export function MapView({ filters, searchQuery, city = '', bleed = false, chips 
   // the chip — the same total the List states for that state. The
   // ended-hidden counts are the fallback only when the feed did not
   // provide the second basis (an older cached feed response).
-  const statedScopeCounts = hideEnded ? scopeCounts : scopeCountsWithEnded ?? scopeCounts
+  const feedScopeCounts = hideEnded ? scopeCounts : scopeCountsWithEnded ?? scopeCounts
+  // The feed's certified span counts still include the List's
+  // first-screenful rail drop, which the headline excludes in every
+  // board state — so the span scope the chip states (and the
+  // whole-day line under the map) is those counts with the drop
+  // taken out, membership-exactly against the gathered set the feed
+  // counted (P1-002 fix round 2). With no drop reported — every
+  // locked surface, and any board whose drop has been retired by a
+  // filter change — the feed's counts stand as certified.
+  const statedScopeCounts = useMemo(
+    () => {
+      if (!feedScopeCounts || locked || !dropIds?.length) return feedScopeCounts
+      const now = sydneyNow()
+      return dropAdjustedPinCounts(feedScopeCounts, fetchedEvents, dropIds, { dateFrom: filters.dateFrom ?? '', dateTo: filters.dateTo ?? '' }, now.date, now.minutes, hideEnded)
+    },
+    [feedScopeCounts, locked, dropIds, fetchedEvents, filters.dateFrom, filters.dateTo, hideEnded],
+  )
   const heldCounts = (() => {
     let pinned = 0
     for (const e of events) if (e?.latitude != null && e?.longitude != null) pinned++

@@ -81,6 +81,16 @@ interface EventListProps {
   /** When set, only this many rows render. Omit it for the full list. */
   previewLimit?: number
   onListedCount?: (count: number) => void
+  /**
+   * The ids the board's first-screenful rail exclusion dropped
+   * from its rendered groups (P1-002), reported so the parent can hand
+   * them to the Map: the Map's windowed scope states the List's
+   * rendered set, so it must leave the same rows out of its count.
+   * The drop is drawn identically in the collapsed preview and the
+   * open board (P1-002 fix round 4), so the count reported in the
+   * preview already states the set expansion will deliver.
+   */
+  onFirstScreenDrop?: (ids: string[]) => void
 }
 
 type EventListInnerProps = Omit<EventListProps, 'showEnded' | 'onShowEndedChange'> & {
@@ -125,7 +135,7 @@ function filtersAreOpen(filters: FilterState) {
   )
 }
 
-function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWindow, onWindowChange, windowPinned, city, initialBoard = null, activeId = null, layout = 'list', excludeIds = [], previewLimit, onListedCount, showEnded, onShowEndedChange }: EventListInnerProps) {
+function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWindow, onWindowChange, windowPinned, city, initialBoard = null, activeId = null, layout = 'list', excludeIds = [], previewLimit, onListedCount, onFirstScreenDrop, showEnded, onShowEndedChange }: EventListInnerProps) {
   const { status: authStatus } = useSession()
   const span = listSpan(day, filters.dateFrom, filters.dateTo)
   const selectedTags = selectedSubTags(filters)
@@ -654,15 +664,27 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
   // passes previewLimit 8), so the resting board and the opened board
   // open on the same screenful. The exclusion is a row selection made
   // here, before anything renders — never a hidden card: in preview
-  // mode previewFlat skips the excluded ids across the whole preview;
-  // in the open board only the excluded ids that fall inside the
-  // first screenful are dropped from their groups, and an excluded
-  // event whose natural place is beyond it renders exactly where it
-  // always did. The stated count is untouched either way: it counts
-  // the full set (see listedCount), because the board IS the full
-  // list — the signpost at its head says the rails are the highlights.
+  // mode previewFlat additionally skips the excluded ids across the
+  // whole preview; in both modes only the excluded ids that fall
+  // inside the first screenful are dropped from the groups this drop
+  // is drawn from, and an excluded event whose natural place is
+  // beyond it renders exactly where it always did in the open board.
+  // The stated count counts the rendered set (P1-002):
+  // listedCount subtracts this drop, so the headline states exactly
+  // the rows a visitor can scroll through — the rails above are the
+  // highlights, and the signpost at the board's head says so.
+  // The drop is computed in the collapsed preview too (P1-002 fix
+  // round 4): rounds 1–3 left it empty there, so the preview's
+  // headline (and the parent's "See all N events" label, which reads
+  // the same reported count) stated the un-dropped total while
+  // previewFlat rendered only the non-excluded rows and expansion
+  // delivered the dropped remainder's complement. Drawing the same
+  // drop in both modes makes the collapsed headline state exactly
+  // the rows expansion will deliver; the preview's rendered rows do
+  // not change, because previewFlat already skipped every excluded
+  // id and this drop is a subset of them.
   const firstScreenDrop = ((): ReadonlySet<string> => {
-    if (previewLimit != null || railSkip.size === 0) return NO_FIRST_SCREEN_DROP
+    if (railSkip.size === 0) return NO_FIRST_SCREEN_DROP
     const sequence: string[] = []
     if (span?.spanning) timed.forEach((row) => sequence.push(row.ev.id))
     else if (windowRank && effectiveWindow === 'now') nowSections.forEach((section) => section.rows.forEach((row) => sequence.push(row.ev.id)))
@@ -745,7 +767,7 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
   // fallback headlines likewise state lib/count-truth's
   // statedBoardTotal on the toggle's basis (audit v3 B02b) — no
   // inline copy of the formula survives in this component.
-  const listedCount = countGate === 'fallback'
+  const rawListedCount = countGate === 'fallback'
     ? statedBoardTotal({ total, endedTotal }, hideEnded)
     : windowRank
       ? boardWindowRows(listed, {
@@ -758,7 +780,46 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
       : effectiveWindow === 'hour'
         ? timed.length + untimed.length
         : statedBoardTotal({ total, endedTotal }, hideEnded)
+  // The headline counts what renders (P1-002): every branch above
+  // counts a set that still contains the first-screenful rail drop,
+  // while the *Shown groups below render without those rows — so the
+  // drop comes off the headline. Every dropped id is a member of the
+  // counted set in each branch (the drop is drawn from the rendered
+  // sequence itself), so the subtraction is exact, never a clamp.
+  const listedCount = rawListedCount - firstScreenDrop.size
   useEffect(() => { onListedCount?.(staleCity || staleQuery || countGated ? 0 : listedCount) }, [listedCount, staleCity, staleQuery, countGated, onListedCount])
+  // The drop itself is the parent's to pass on (to the Map, so its
+  // pill states the same rendered set in every scope). The report is
+  // gated and scoped exactly like the count report above it (P1-002
+  // fix round 2): while the held rows are stale for the current
+  // query, or the count is gated, the drop drawn from that unsettled
+  // sequence is not reported — an empty drop is, and the settled
+  // drop follows when the gate lifts, so a drop set can never
+  // outlive the count it belongs to. The guard key also carries the
+  // scope the drop was drawn from (query, effective window, ended
+  // basis, rail exclusions), so a scope change re-reports even when
+  // the dropped ids happen to be the same set.
+  const dropKey = [...firstScreenDrop].sort().join(',')
+  const dropReportKey = staleCity || staleQuery || countGated ? '' : dropKey
+  // The guard also carries the parent's timeWindow prop, separately
+  // from effectiveWindow (P1-002 fix round 3): on an unpinned board
+  // this component promotes the window itself, via the
+  // onWindowChange effect above, in the same commit the settled drop
+  // is reported — so that first report is stamped (by the parent,
+  // from its shape ref) with the pre-promotion window and the parent
+  // retires it on the promotion re-render. effectiveWindow does not
+  // change on that re-render (it already holds the promoted value),
+  // but the timeWindow prop does, so carrying it in the guard makes
+  // the report fire once more, now stamped with the promoted shape,
+  // and the drop survives under the key the parent now computes.
+  // The guard then settles: the re-report changes no guard input.
+  const dropGuardKey = `${queryKey ?? ''}|${timeWindow}|${effectiveWindow}|${hideEnded ? 'ended-hidden' : 'ended-shown'}|${excludeIds.join(',')}::${dropReportKey}`
+  const lastDropKey = useRef('')
+  useEffect(() => {
+    if (dropGuardKey === lastDropKey.current) return
+    lastDropKey.current = dropGuardKey
+    onFirstScreenDrop?.(dropReportKey ? dropReportKey.split(',') : [])
+  }, [dropGuardKey, dropReportKey, onFirstScreenDrop])
   const previewFlat = previewLimit == null ? null : (() => {
     const rows: { ev: BoardEvent; status?: Status; showDate?: string }[] = []
     const push = (list: { ev: BoardEvent; status?: Status; showDate?: string }[]) => {

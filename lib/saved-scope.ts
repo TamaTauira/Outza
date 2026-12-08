@@ -116,6 +116,22 @@ export function isSavedEvent(
   return !!key && list.some((s) => eventSeriesKey(s) === key)
 }
 
+/**
+ * The double-fire guard for one save toggle (P1-006): a second toggle of
+ * the same event landing inside this window is the same tap arriving
+ * twice (a double-click, a button and its row both firing), not a
+ * deliberate unsave — toggle is a pure flip, so without the guard the
+ * pair silently cancels the save the visitor just made. Deliberate
+ * toggles are seconds apart at the fastest; 400ms only swallows the
+ * duplicate.
+ */
+export const REPEAT_TOGGLE_WINDOW_MS = 400
+
+/** True when a toggle at `now` repeats the previous toggle of the same event inside the double-fire window. */
+export function isRepeatToggle(lastAt: number | undefined, now: number, windowMs = REPEAT_TOGGLE_WINDOW_MS): boolean {
+  return lastAt !== undefined && now >= lastAt && now - lastAt < windowMs
+}
+
 /** The saved rows one toggle removes: the event itself when it is saved, otherwise every saved occurrence of its series. */
 export function saveRemovalRows<T extends { id: string; seriesKey?: string | null }>(list: T[], ev: T): T[] {
   const exact = list.filter((s) => s.id === ev.id)

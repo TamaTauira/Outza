@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { guestSavesToLand, guestStorageKey, isSavedEvent, joinAskDue, keepDeviceLocalSaves, nextUpSave, partitionSaved, saveRemovalRows, savedStartInFuture, savedStorageKey, savedWhenParts, savesToUpload, sortSavedSoonest, visibleSavedCount } from './saved-scope'
+import { guestSavesToLand, guestStorageKey, isRepeatToggle, isSavedEvent, joinAskDue, keepDeviceLocalSaves, nextUpSave, partitionSaved, REPEAT_TOGGLE_WINDOW_MS, saveRemovalRows, savedStartInFuture, savedStorageKey, savedWhenParts, savesToUpload, sortSavedSoonest, visibleSavedCount } from './saved-scope'
 
 test('saved favourites are empty when signed out and are not shared between accounts', () => {
   assert.equal(savedStorageKey(null), null)
@@ -175,6 +175,24 @@ test('NEXT UP is the earliest save whose start is still ahead; on-now and past s
   // A stored startsAt instant decides directly.
   assert.equal(savedStartInFuture({ date: '2026-12-04', startsAt: '2026-12-04T08:00:00Z', city: 'Sydney' }, now), true)
   assert.equal(savedStartInFuture({ date: '2026-12-04', startsAt: '2026-12-04T00:00:00Z', city: 'Sydney' }, now), false)
+})
+
+test('a repeat toggle inside the double-fire window is the same tap, not an unsave (P1-006)', () => {
+  assert.equal(REPEAT_TOGGLE_WINDOW_MS, 400)
+  const t0 = 1_000_000
+  // The first toggle of an event is never a repeat.
+  assert.equal(isRepeatToggle(undefined, t0), false)
+  // A second firing hard on its heels — a double-click, or a button and
+  // its row both dispatching — is swallowed, so the save it would have
+  // flipped back off stands.
+  assert.equal(isRepeatToggle(t0, t0 + 1), true)
+  assert.equal(isRepeatToggle(t0, t0 + REPEAT_TOGGLE_WINDOW_MS - 1), true)
+  // A deliberate tap once the window has passed is a real toggle again:
+  // single-tap unsave is unchanged.
+  assert.equal(isRepeatToggle(t0, t0 + REPEAT_TOGGLE_WINDOW_MS), false)
+  assert.equal(isRepeatToggle(t0, t0 + 60_000), false)
+  // A clock that steps backwards never swallows a toggle.
+  assert.equal(isRepeatToggle(t0, t0 - 1), false)
 })
 
 test('guest saves land in an account only where the account does not already hold them', () => {

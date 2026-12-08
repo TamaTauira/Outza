@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
@@ -115,6 +115,24 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // cleared with its ×).
   const [restored, setRestored] = useState<{ city: string; summary: string[] } | null>(null);
   const [browseCount, setBrowseCount] = useState(0);
+  // The board's first-screenful rail drop (P1-002), reported by
+  // EventList and handed to the Map so its pill states the List's
+  // rendered count. Held here because the List unmounts when the Map
+  // shows — but the drop is a fact about the board state it was
+  // drawn from, not about which surface is mounted, so each report
+  // is stamped with the shape of that state and read only while the
+  // shape still matches. The browse controls stay mounted in Map
+  // view, so a category, suburb, price, search, date or window
+  // change made there changes the shape and retires the stale drop
+  // on the spot (fix round 2): the Map then counts the full current
+  // scope, no stale id can hide a pin, and EventList re-reports a
+  // fresh drop for the new state when the List remounts.
+  const [dropReport, setDropReport] = useState<{ shape: string; ids: string[] }>({ shape: '', ids: [] });
+  const boardShapeKey = [city, day ?? '', timeWindow, searchQuery, showEnded ? 'ended-shown' : 'ended-hidden', filters.category, (filters.categories ?? []).join(','), (filters.subTags ?? []).join(','), filters.suburb, filters.isFree ? 'free' : '', filters.isLGBTI ? 'lgbti' : '', filters.dateFrom, filters.dateTo, railIds.join(','), spotlightIds.join(','), personalIds.join(',')].join('|');
+  const boardShapeRef = useRef(boardShapeKey);
+  boardShapeRef.current = boardShapeKey;
+  const reportBoardDrop = useCallback((ids: string[]) => setDropReport({ shape: boardShapeRef.current, ids }), []);
+  const boardDropIds = dropReport.shape === boardShapeKey ? dropReport.ids : [];
   const [searchHints, setSearchHints] = useState<string[]>([]);
   const [calOpen, setCalOpen] = useState(false);
   // The panel below is mounted twice — a desktop mount and a phone
@@ -596,11 +614,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   };
   const span = listSpan(day, filters.dateFrom, filters.dateTo);
   const mapFilters: FilterState = span ? { ...filters, dateFrom: span.from, dateTo: span.to } : filters;
-  // The Map's scope is the whole span; the List's is narrowed by the
-  // time-of-day window on today (audit v3 C2). When a window narrows
-  // the List, the Map is told which one, so it can label its wider
-  // scope and offer to apply the window instead of stating a
-  // silently different total.
+  // The List's scope is narrowed by the time-of-day window on today
+  // (audit v3 C2); the Map opens on that same windowed scope so its
+  // pill states the List's total (P1-002), with the whole span one
+  // tap away inside the Map. When a window narrows the List, the Map
+  // is told which one, and how the List's rendered set was cut.
   const mapScope = span && day && today ? mapWindowScope({ window: timeWindow, day, today, spanning: span.spanning }) : null;
   const boardWindow = mapScope && day && today ? { ...mapScope, day, today } : null;
   const weekend = today ? weekendRange(cityDef(city || DEFAULT_CITY)) : null;
@@ -1024,6 +1042,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 searchQuery={searchQuery}
                 city={city}
                 boardWindow={boardWindow}
+                dropIds={boardDropIds}
                 hideEnded={!showEnded}
                 focusId={focusId}
                 onSelect={setFocusId}
@@ -1050,7 +1069,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             activeId={focusId}
             excludeIds={searchQuery ? [] : [...railIds, ...personalIds, ...spotlightIds]}
             previewLimit={boardOpen ? undefined : 8}
-            onListedCount={setBrowseCount} />
+            onListedCount={setBrowseCount}
+            onFirstScreenDrop={reportBoardDrop} />
           {(boardOpen || browseCount >= 4) && <div className="flex justify-center border-t border-border px-4 py-3">
             <button type="button" onClick={() => setBoardOpen((open) => !open)} className="h-10 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground">
               {boardOpen ? 'Show the short list' : `See all ${browseCount} events`}
