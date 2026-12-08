@@ -282,6 +282,27 @@ test('P1-002 fix round 3: the drop guard carries the parent window prop, so a pr
   assert.ok(eventList.includes('const dropGuardKey ='))
 })
 
+test('P1-002 fix round 4: the first-screenful drop is drawn in the collapsed preview too', () => {
+  // Wiring pin only, stated plainly like the round-3 pin: the drop
+  // computation is a render-time derivation inside EventList, which
+  // this lib test cannot execute — the behavioural proof is the rig
+  // retest (quiet board, collapsed: headline and the "See all N"
+  // label state the rows expansion delivers). What this pin locks
+  // is the round-4 mechanism: firstScreenDrop must NOT be carved out
+  // in preview mode. Rounds 1–3 returned the empty drop whenever
+  // previewLimit was set, so the collapsed headline stated the
+  // un-dropped total (8 on the quiet Hobart board) while the
+  // preview's own rows — and expansion — delivered only the
+  // non-dropped remainder (2). With the carve-out gone, the same
+  // drop feeds listedCount, the drop report to the Map, and the
+  // *Shown groups in both modes, so the collapsed headline, the
+  // expanded headline and the Map pill state one set.
+  const eventList = readFileSync(new URL('../components/event-list.tsx', import.meta.url), 'utf8')
+  assert.ok(!eventList.includes('previewLimit != null || railSkip.size === 0'))
+  assert.ok(eventList.includes('if (railSkip.size === 0) return NO_FIRST_SCREEN_DROP'))
+  assert.ok(eventList.includes('const listedCount = rawListedCount - firstScreenDrop.size'))
+})
+
 test('the Map labels its wider scope only when a window actually narrows the List', () => {
   assert.deepEqual(mapWindowScope({ window: 'now', day: TODAY, today: TODAY, spanning: false }), { window: 'now', label: 'from now' })
   assert.deepEqual(mapWindowScope({ window: 'evening', day: TODAY, today: TODAY, spanning: false }), { window: 'evening', label: 'tonight' })
