@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { useSession } from 'next-auth/react'
+import { useSession, getCsrfToken } from 'next-auth/react'
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { safeNextPath } from '@/lib/safe-next'
@@ -31,15 +31,27 @@ export function BecomePromoter() {
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${r.status})`)
-      // Pass data so the Auth.js client issues the session-update POST:
-      // a bare update() only refetches the session with a GET in this
-      // next-auth beta, so the jwt 'update' trigger never fires and the
-      // refreshed role never reaches the cookie. The value passed here is
-      // NOT trusted server-side — the jwt callback ignores client-passed
-      // session data and re-reads the role from the database on the
-      // update trigger; this call happens only after the PATCH above has
-      // already persisted role='PROMOTER'.
-      await update?.({ role: 'PROMOTER' })
+      // Refresh the session cookie with an explicit session-update POST.
+      // Diagnosis on the deployed build (P1-001 fix round, network
+      // capture): useSession().update() — bare AND with data — never
+      // issued this POST in the pinned next-auth beta (no /api/auth/csrf
+      // fetch, no POST, only a GET refetch), so the jwt 'update' trigger
+      // never fired and the role stayed stale until the 60s gate lapsed.
+      // A manual POST to /api/auth/session with a CSRF token was verified
+      // live to return the refreshed session and re-issue the cookie.
+      // The empty data object carries no role claim: the jwt callback
+      // ignores client-passed session data and re-reads the role from
+      // the database on the update trigger, and this runs only after
+      // the PATCH above has already persisted role='PROMOTER'.
+      const csrfToken = await getCsrfToken().catch(() => null)
+      if (csrfToken) {
+        await fetch('/api/auth/session', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ csrfToken, data: {} }),
+        }).catch(() => {})
+      }
+      await update?.()
       toast.success('You’re a promoter now')
       // Keep the query the visitor arrived with (tab/package/duration from a
       // pricing or promoters CTA) so the dashboard opens on their pick. The
