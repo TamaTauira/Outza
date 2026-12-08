@@ -170,12 +170,14 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
   const tags: string[] = event?.subTags ?? []
   const savedNow = isSaved(event.id, event.seriesKey)
   const outbound = eventOutbound(event)
-  // Notes that travel with the price: the booking-fee line (ticket links only,
-  // as before) and, when a free class is pooled with paid classes, the
-  // free-tickets note — beside the price, never in the headline.
+  // Notes that travel with the price: the booking-fee line and, when a
+  // free class is pooled with paid classes, the free-tickets note —
+  // beside the price, never in the headline. P1-007 (owner-ruled): the
+  // fee line belongs on EVERY paid event's page, whatever kind of link
+  // the event carries, so it no longer waits on a ticket link.
   const priceNotes = priced.kind === 'paid'
     ? [
-        outbound?.kind === 'ticket' && event.quality?.price?.fees ? event.quality.price.fees : null,
+        event.quality?.price?.fees ? event.quality.price.fees : null,
         event.quality?.price?.freeNote ?? null,
       ].filter((note): note is string => !!note)
     : []
@@ -239,7 +241,9 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
         )}
       />
 
-      {outbound && !ended ? sourceLink(cn(ticketClass, 'w-full max-lg:hidden')) : outbound ? sourceLink('inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary underline underline-offset-2') : <p className="text-sm text-muted-foreground">No ticket link yet</p>}
+      {/* P1-003: an ended event renders NO outbound link — the old
+          ternary demoted it to a live "Tickets at organiser" link. */}
+      {outbound && !ended ? sourceLink(cn(ticketClass, 'w-full max-lg:hidden')) : outbound ? null : <p className="text-sm text-muted-foreground">No ticket link yet</p>}
       <div data-print-hide className={ended ? eventActionRowClass(true) : 'grid grid-cols-2 gap-2 lg:grid-cols-4'}>
         {!ended && <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="stack" className="max-lg:hidden" />}
         {!ended && <ItineraryButton event={event} stack className="max-lg:hidden" />}
@@ -332,7 +336,7 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
             )}
             {event?.promoter && (
               <p className="text-sm text-muted-foreground flex flex-wrap items-center gap-1.5">
-                Presented by <Link href={`/organisers/${event.promoter.id}`} className="vp-hit-link font-medium text-foreground underline underline-offset-2">{event.promoter.orgName || event.promoter.name || 'a local promoter'}</Link>
+                Presented by {event.promoter.publicProfile ? <Link href={`/organisers/${event.promoter.id}`} className="vp-hit-link font-medium text-foreground underline underline-offset-2">{event.promoter.orgName || event.promoter.name || 'a local promoter'}</Link> : <span className="font-medium text-foreground">{event.promoter.orgName || event.promoter.name || 'a local promoter'}</span>}
                 {event.organiserClaimed && <ClaimedTick kind="organiser" />}
                 {!event.isMine && <FollowPromoterButton promoterId={event.promoter.id} initialFollowing={!!event.followingPromoter} signedIn={signedIn} />}
               </p>
