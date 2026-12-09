@@ -95,7 +95,7 @@ export function PartnerView({ overview, list, filters }: { overview: PartnerOver
       <section className="mt-6 rounded-2xl border border-border bg-card p-5 sm:p-6" aria-labelledby="sourced-total">
         <p id="sourced-total" className="text-sm font-semibold text-muted-foreground">Events sourced</p>
         <p className="mt-1 font-display text-5xl font-bold tabular-nums tracking-tight">{n(overview.total)}</p>
-        <p className="mt-2 text-sm text-muted-foreground">Every state a listing can be in. This total is not filtered.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Every listing stored from your sources, in every state. This total is not filtered.</p>
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div><dt className="text-xs text-muted-foreground">On the board</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.onBoard)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Past</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.past)}</dd></div>

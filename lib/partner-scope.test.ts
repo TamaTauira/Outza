@@ -101,6 +101,19 @@ test('vendor test and trial records are held back on bounded phrases (P1-026)', 
   assert.equal(titleHeldBack('The Greatest Event of the Year'), false)
   assert.equal(titleHeldBack('Greatest Hits Tour'), false)
   assert.equal(titleHeldBack('Crash Test Dummies (Canada) The Career-Spanning Greatest Hits Tour'), false)
+  // Boundary probes: punctuation and tabs fence a phrase; a longer word does not.
+  assert.equal(titleHeldBack('(Test Event) Live'), true)
+  assert.equal(titleHeldBack('Live (Test Event)'), true)
+  assert.equal(titleHeldBack('Show (Do Not Use)'), true)
+  assert.equal(titleHeldBack('Live -Test Event'), true)
+  assert.equal(titleHeldBack('A-Test Event Night'), true)
+  assert.equal(titleHeldBack('Live\tTest Event'), true)
+  assert.equal(titleHeldBack('MPS-Test Event - Live'), true)
+  assert.equal(titleHeldBack('(Test Event) Internal'), true)
+  assert.equal(titleHeldBack('Showcase:Test Event Night'), true)
+  assert.equal(titleHeldBack('The Test Events Festival'), false)
+  assert.equal(titleHeldBack('The Trial Eventful Weekend'), false)
+  assert.equal(titleHeldBack('A Do Not Usefulness Talk'), false)
 })
 
 test('the held-back where clause carries the same vendor phrases (P1-026)', () => {
@@ -110,6 +123,7 @@ test('the held-back where clause carries the same vendor phrases (P1-026)', () =
     return arms.some((arm) => {
       const c = arm.title
       if (c.startsWith && text.startsWith(c.startsWith.toLowerCase())) return true
+      if (c.endsWith && text.endsWith(c.endsWith.toLowerCase())) return true
       if (c.equals && text === c.equals.toLowerCase()) return true
       if (c.contains && text.includes(c.contains.toLowerCase())) return true
       return false
@@ -121,6 +135,19 @@ test('the held-back where clause carries the same vendor phrases (P1-026)', () =
   assert.equal(matches('The Greatest Event of the Year'), false)
   assert.equal(matches('Greatest Hits Tour'), false)
   assert.equal(matches('Crash Test Dummies (Canada) The Career-Spanning Greatest Hits Tour'), false)
+  // The same boundary probes as titleHeldBack above: the two must never drift.
+  assert.equal(matches('(Test Event) Live'), true)
+  assert.equal(matches('Live (Test Event)'), true)
+  assert.equal(matches('Show (Do Not Use)'), true)
+  assert.equal(matches('Live -Test Event'), true)
+  assert.equal(matches('A-Test Event Night'), true)
+  assert.equal(matches('Live\tTest Event'), true)
+  assert.equal(matches('MPS-Test Event - Live'), true)
+  assert.equal(matches('(Test Event) Internal'), true)
+  assert.equal(matches('Showcase:Test Event Night'), true)
+  assert.equal(matches('The Test Events Festival'), false)
+  assert.equal(matches('The Trial Eventful Weekend'), false)
+  assert.equal(matches('A Do Not Usefulness Talk'), false)
 })
 
 test('a vendor test title badges Hidden, a greatest title stays on the board (P1-026)', () => {

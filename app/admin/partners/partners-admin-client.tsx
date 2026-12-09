@@ -119,7 +119,7 @@ export function PartnersAdminClient({ initial }: { initial: PartnerRow[] }) {
         <div className="space-y-1.5">
           <Label htmlFor="partner-hosts">Link hosts, optional</Label>
           <Input id="partner-hosts" value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder="ticketmaster.com, ticketmaster.com.au" />
-          <p className="text-xs text-muted-foreground">Listings whose ticket or source link uses one of these hosts are included as well. www is ignored.</p>
+          <p className="text-xs text-muted-foreground">Kept on file for reference. Partner pages count only the listings stored from the source itself, so a link host no longer adds listings.</p>
         </div>
         {error ? <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{error}</p> : null}
         {message ? <p className="text-sm" role="status">{message}</p> : null}

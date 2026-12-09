@@ -15,6 +15,7 @@ import {
   partnerOrderBy,
   partnerPrimaryScopeWhere,
   priceLabel,
+  priceTbaWhere,
   type PartnerFilters,
   type PartnerSourceScope,
 } from '@/lib/partner-scope'
@@ -229,7 +230,6 @@ export async function loadPartnerOverview(input: {
   const scopeWhere = partnerPrimaryScopeWhere(input.scope)
   const range = parseReachRange({ range: input.engagement }, now)
   const cancelled = partnerListWhere(input.scope, { ...emptyFilters(), status: 'cancelled' }, now)
-  const tba = partnerListWhere(input.scope, { ...emptyFilters(), price: 'tba' }, now)
 
   const [
     total, cancelledCount, priceTba, badgeRows,
@@ -238,12 +238,16 @@ export async function loadPartnerOverview(input: {
   ] = await Promise.all([
     countWhere(scopeWhere),
     countWhere(cancelled),
-    countWhere(tba),
-    // Status buckets come from the same precedence partition the export prints
-    // (listingBadges' first badge), so the overview and the CSV can never disagree
-    // the way the old independent status counts did (P1-025).
+    countWhere({ AND: [scopeWhere, priceTbaWhere()] }),
+    // Status buckets classify this overview's full primary-scoped set by the same
+    // precedence partition the export prints (listingBadges' first badge), replacing
+    // the old independent status counts that could not be reconciled (P1-025). The
+    // overview counts every scoped listing, held-back titles included; the default
+    // list/export additionally leaves held-back titles out (P1-026), so its Hidden
+    // and Removed lines sit below these buckets by exactly the held-back rows.
     prisma.event.findMany({
       where: scopeWhere,
+      take: 60000,
       select: {
         title: true, date: true, endDate: true, city: true, status: true, statusSource: true,
         hidden: true, moderationStatus: true, approvalState: true, deletedAt: true, duplicateOfId: true,
@@ -306,7 +310,8 @@ export async function loadPartnerOverview(input: {
 
   // First-badge partition of the scoped set. The six buckets below are the whole
   // partition on current data; a promoter-cancelled upcoming listing's first badge is
-  // its schedule label (as in the export's Status column) and sits outside the six.
+  // its schedule label (as in the export's Status column) and sits outside the six —
+  // it is counted in the Data quality Cancelled figure instead.
   const buckets = { board: 0, past: 0, hidden: 0, review: 0, removed: 0, duplicate: 0 }
   for (const row of badgeRows) {
     const key = listingBadges(row, now)[0]?.key
