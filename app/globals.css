@@ -1445,18 +1445,19 @@ html:not(.dark) .vp-logo:not(.is-on-dark) .vp-logo-dark { display: none; }
 }
 .vp-foot-link:hover { color: hsl(var(--primary)); }
 
-/* Footer polish v3 (staged 2026-12-09) — variant B: the acknowledgement
+/* Footer polish v3 (staged 2026-12-09) — variant C: the acknowledgement
    is set on the measure token so the prose never sprawls on wide screens,
    and inside the footer the social discs shrink to 32px (inset 0.375rem
    in the unchanged 44px touch target) so all seven sit on the content
-   grid in one row at 375px. The link row is a single nowrap row at 11px
-   with 2px separator margins. The base .vp-social treatment above is
-   untouched. */
+   grid in one row at 375px. The link row is a single nowrap row at 12px;
+   at this size the row only fits the phone widths with the separators
+   bare (no added margin), so the separator rule below carries no margin.
+   The base .vp-social treatment above is untouched. */
 .vp-footer-ack { max-width: var(--vp-measure); }
 .vp-site-footer .vp-social::before { inset: 0.375rem; }
-.vp-site-footer .vp-footer-nav { font-size: 11px; }
-.vp-site-footer .vp-footer-nav .vp-foot-link { font-size: 11px; }
-.vp-site-footer .vp-footer-nav .vp-footer-sep { margin-inline: 2px; }
+.vp-site-footer .vp-footer-nav { font-size: 12px; }
+.vp-site-footer .vp-footer-nav .vp-foot-link { font-size: 12px; }
+.vp-site-footer .vp-footer-nav .vp-footer-sep { margin-inline: 0; }
 
 /* Aboriginal flag colours for the About hub's Acknowledgement of Country
    card — kept in CSS so app/about/page.tsx carries no raw hex (check-design). */
