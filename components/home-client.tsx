@@ -162,9 +162,17 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // inside the panel returns the snapshot to the resting default and
   // takes effect on Apply, like any other staged edit.
   const [staged, setStaged] = useState<{ filters: FilterState; day: string | null; timeWindow: TimeWindow; windowPinned: boolean } | null>(null);
-  const stagedBaseRef = useRef<{ filters: FilterState; day: string | null; timeWindow: TimeWindow } | null>(null);
+  // The snapshot's base, as a VALUE key: the board's async landings
+  // (session settle, the edge-area fetch, a guest restore, the
+  // weekend repair) routinely rewrite the committed filters object
+  // with identical values — withCategories mints a fresh object even
+  // for an unchanged pick set — and an identity check would read
+  // those as external changes and silently throw the session away.
+  // Keyed on values, only a genuine external change re-bases.
+  const stagedKeyOf = (f: FilterState, d: string | null, w: TimeWindow) => [f.category, (f.categories ?? []).join(','), (f.subTags ?? []).join(','), f.suburb, f.isFree ? '1' : '', f.isLGBTI ? '1' : '', f.dateFrom, f.dateTo, f.datePreset, d ?? '', w].join('|');
+  const stagedBaseRef = useRef<string | null>(null);
   const openPanel = () => {
-    stagedBaseRef.current = { filters, day, timeWindow };
+    stagedBaseRef.current = stagedKeyOf(filters, day, timeWindow);
     setStaged({ filters, day, timeWindow, windowPinned });
     setPanelOpen(true);
   };
@@ -173,20 +181,20 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     setStaged(null);
     setPanelOpen(false);
   };
-  // A committed write that lands while the panel is open from outside
-  // the panel session (a restored board, a hero search, the weekend
-  // repair below) re-bases the snapshot onto it: the panel never sits
-  // on state the board has already left behind. Panel-session writes
-  // go to the snapshot, never to the committed state, so they cannot
-  // trip this.
+  // A committed change that lands while the panel is open from
+  // outside the panel session (a restored board, a hero search, the
+  // weekend repair below) re-bases the snapshot onto it: the panel
+  // never sits on state the board has already left behind.
+  // Panel-session writes go to the snapshot, never to the committed
+  // state, so they cannot trip this. Runs every render; the key
+  // guard makes it a no-op unless the committed state actually moved.
   useEffect(() => {
-    if (!staged || !stagedBaseRef.current) return;
-    const base = stagedBaseRef.current;
-    if (base.filters !== filters || base.day !== day || base.timeWindow !== timeWindow) {
-      stagedBaseRef.current = { filters, day, timeWindow };
-      setStaged({ filters, day, timeWindow, windowPinned });
-    }
-  }, [staged, filters, day, timeWindow, windowPinned]);
+    if (!staged || stagedBaseRef.current === null) return;
+    const key = stagedKeyOf(filters, day, timeWindow);
+    if (key === stagedBaseRef.current) return;
+    stagedBaseRef.current = key;
+    setStaged({ filters, day, timeWindow, windowPinned });
+  });
   // If the viewport crosses the md breakpoint while a calendar is
   // open, close both: the open calendar's mount is now CSS-hidden
   // and its portal content would stay up, anchored to a

@@ -598,12 +598,15 @@ export function AreaMenu({
  * the default state there is nothing to reset), and it returns the
  * STAGED state to that default — the board itself follows only when
  * the reset is applied, like any other staged edit. A surface that
- * does not stage (no onApply) keeps the old footer exactly: Reset
- * alone, rendered only outside the default state.
+ * does not stage (no onApply) keeps the old footer's behaviour:
+ * Reset alone, rendered only outside the default state. DOM order
+ * is Reset then Apply in both layouts, so keyboard order matches
+ * the visual order (Reset above on a phone, left of Apply on
+ * desktop).
  */
 export function PanelFooter({ showReset, onReset, onApply }: { showReset?: boolean; onReset?: () => void; onApply?: () => void }) {
   const reset = showReset && onReset ? (
-    <button type="button" onClick={onReset} className="self-end text-sm font-semibold text-muted-foreground underline hover:text-foreground sm:order-1 sm:self-auto">
+    <button type="button" onClick={onReset} className="self-end text-sm font-semibold text-muted-foreground underline hover:text-foreground sm:self-auto">
       Reset
     </button>
   ) : null
@@ -613,14 +616,14 @@ export function PanelFooter({ showReset, onReset, onApply }: { showReset?: boole
   }
   return (
     <div className="mt-5 flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+      {reset}
       <button
         type="button"
         onClick={onApply}
-        className="inline-flex h-11 w-full items-center justify-center rounded-full bg-primary px-5 text-sm font-semibold text-on-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:order-2 sm:w-auto"
+        className="inline-flex h-11 w-full items-center justify-center rounded-full bg-primary px-5 text-sm font-semibold text-on-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:w-auto"
       >
         Apply filters
       </button>
-      {reset}
     </div>
   )
 }
