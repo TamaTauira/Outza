@@ -151,6 +151,50 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   useEffect(() => {
     if (!panelOpen) { setCalOpen(false); setCalOpenMobile(false); }
   }, [panelOpen]);
+  // The panel's staged edits (owner direction, 2026-12-09): while the
+  // panel is open, everything it holds — its own controls, the lead
+  // row and calendar, and the category rail and styles row it shares
+  // facets with — edits this snapshot, not the board. The board's
+  // results, the Filters badge and the count keep describing the
+  // committed state until the panel's Apply commits the snapshot and
+  // closes the panel; closing the panel any other way drops the
+  // snapshot, and the next open re-reads the committed state. Reset
+  // inside the panel returns the snapshot to the resting default and
+  // takes effect on Apply, like any other staged edit.
+  const [staged, setStaged] = useState<{ filters: FilterState; day: string | null; timeWindow: TimeWindow; windowPinned: boolean } | null>(null);
+  // The snapshot's base, as a VALUE key: the board's async landings
+  // (session settle, the edge-area fetch, a guest restore, the
+  // weekend repair) routinely rewrite the committed filters object
+  // with identical values — withCategories mints a fresh object even
+  // for an unchanged pick set — and an identity check would read
+  // those as external changes and silently throw the session away.
+  // Keyed on values, only a genuine external change re-bases.
+  const stagedKeyOf = (f: FilterState, d: string | null, w: TimeWindow) => [f.category, (f.categories ?? []).join(','), (f.subTags ?? []).join(','), f.suburb, f.isFree ? '1' : '', f.isLGBTI ? '1' : '', f.dateFrom, f.dateTo, f.datePreset, d ?? '', w].join('|');
+  const stagedBaseRef = useRef<string | null>(null);
+  const openPanel = () => {
+    stagedBaseRef.current = stagedKeyOf(filters, day, timeWindow);
+    setStaged({ filters, day, timeWindow, windowPinned });
+    setPanelOpen(true);
+  };
+  const closePanel = () => {
+    stagedBaseRef.current = null;
+    setStaged(null);
+    setPanelOpen(false);
+  };
+  // A committed change that lands while the panel is open from
+  // outside the panel session (a restored board, a hero search, the
+  // weekend repair below) re-bases the snapshot onto it: the panel
+  // never sits on state the board has already left behind.
+  // Panel-session writes go to the snapshot, never to the committed
+  // state, so they cannot trip this. Runs every render; the key
+  // guard makes it a no-op unless the committed state actually moved.
+  useEffect(() => {
+    if (!staged || stagedBaseRef.current === null) return;
+    const key = stagedKeyOf(filters, day, timeWindow);
+    if (key === stagedBaseRef.current) return;
+    stagedBaseRef.current = key;
+    setStaged({ filters, day, timeWindow, windowPinned });
+  });
   // If the viewport crosses the md breakpoint while a calendar is
   // open, close both: the open calendar's mount is now CSS-hidden
   // and its portal content would stay up, anchored to a
@@ -552,7 +596,18 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     if (days.length && (!day || !days.includes(day))) setDay(days[0]);
   }, [days, day]);
 
-  const update = (p: Partial<FilterState>) => setFilters((f) => ({ ...f, ...p }));
+  // The styles row's writes: while the panel session is open they land
+  // on the staged snapshot (the row shares its facet with the panel),
+  // otherwise they commit straight to the board, as they always have.
+  const update = (p: Partial<FilterState>) => {
+    if (staged) setStaged((s) => (s ? { ...s, filters: { ...s.filters, ...p } } : s));
+    else setFilters((f) => ({ ...f, ...p }));
+  };
+  /** A category-rail write, staged while the panel session is open for the same reason. */
+  const editFilters = (fn: (f: FilterState) => FilterState) => {
+    if (staged) setStaged((s) => (s ? { ...s, filters: fn(s.filters) } : s));
+    else setFilters(fn);
+  };
   const picked = knownCategories(Array.isArray(filters.categories) ? filters.categories : filters.category ? [filters.category] : []);
   const selectedTags = selectedSubTags(filters);
 
@@ -622,17 +677,21 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const mapScope = span && day && today ? mapWindowScope({ window: timeWindow, day, today, spanning: span.spanning }) : null;
   const boardWindow = mapScope && day && today ? { ...mapScope, day, today } : null;
   const weekend = today ? weekendRange(cityDef(city || DEFAULT_CITY)) : null;
-  const planKey = filters.dateFrom && nextWeek && filters.dateFrom === nextWeek.from && filters.dateTo === nextWeek.to
+  // The plan a (filters, day, window) triple names — computed for the
+  // committed state and, while the panel is open, for its staged
+  // snapshot, so the panel's lead row can show the snapshot's pick.
+  const planKeyFor = (f: FilterState, d: string | null, w: TimeWindow) => (f.dateFrom && nextWeek && f.dateFrom === nextWeek.from && f.dateTo === nextWeek.to
     ? 'next'
-    : day === today && timeWindow === 'evening' && !filters.dateFrom
+    : d === today && w === 'evening' && !f.dateFrom
       ? 'tonight'
-      : day === today && timeWindow === 'all' && !filters.dateFrom
+      : d === today && w === 'all' && !f.dateFrom
         ? 'today'
-        : today && day === addDays(today, 1) && timeWindow === 'all' && !filters.dateFrom
+        : today && d === addDays(today, 1) && w === 'all' && !f.dateFrom
           ? 'tomorrow'
-          : weekend && filters.dateFrom === weekend.from && filters.dateTo === weekend.to && timeWindow === 'all'
+          : weekend && f.dateFrom === weekend.from && f.dateTo === weekend.to && w === 'all'
             ? 'weekend'
-            : '';
+            : '');
+  const planKey = planKeyFor(filters, day, timeWindow);
   const customDate = !!day && planKey !== 'today' && planKey !== 'tonight' && planKey !== 'weekend';
   // A stored weekend preset is only "This Weekend" while its range is
   // still the coming one. Back-state can restore last week's pick, and a
@@ -685,7 +744,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // The resting state the panel footer's Reset returns to (audit v3
   // H2): no filter facets, today as the board day, and the landing
   // time window ('now', unpinned). Reset renders only outside it.
-  const isDefaultBrowse = !picked.length && !selectedTags.length && !filters.suburb && !filters.isFree && !filters.isLGBTI && !filters.dateFrom && !filters.dateTo && !filters.datePreset && timeWindow === 'now' && day === today;
   /** The menu's time-of-day pick, with the drawer's semantics: it names today and clears any date range. */
   const applyMenuWhen = (w: TimeWindow) => {
     if (!today) return;
@@ -718,6 +776,73 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     const hadDate = !!(filters.dateFrom || filters.dateTo || filters.datePreset);
     setFilters(next);
     if (today && hadDate && !next.dateFrom && !next.dateTo && !next.datePreset) setDay(today);
+  };
+  // The staged session's derived state and actions: while the panel
+  // is open its mounts read these, so what the panel shows — its lead
+  // row's active pick, its calendar, its Reset — is the snapshot's
+  // state, never the board's.
+  const stagedPlanKey = staged ? planKeyFor(staged.filters, staged.day, staged.timeWindow) : '';
+  const stagedMenuWhen: '' | TimeWindow = staged && staged.day === today ? staged.timeWindow : '';
+  const stagedCustomDate = !!staged?.day && stagedPlanKey !== 'today' && stagedPlanKey !== 'tonight' && stagedPlanKey !== 'weekend';
+  const stagedPicked = staged ? knownCategories(Array.isArray(staged.filters.categories) ? staged.filters.categories : staged.filters.category ? [staged.filters.category] : []) : [];
+  const stagedTags = staged ? selectedSubTags(staged.filters) : [];
+  const stagedIsDefault = staged ? !stagedPicked.length && !stagedTags.length && !staged.filters.suburb && !staged.filters.isFree && !staged.filters.isLGBTI && !staged.filters.dateFrom && !staged.filters.dateTo && !staged.filters.datePreset && staged.timeWindow === 'now' && staged.day === today : false;
+  // While the panel session is open, "default" is judged on the staged
+  // snapshot, so the footer's Reset appears exactly when the staged edits
+  // differ from the resting state; closed, it is the committed test.
+  const isDefaultBrowse = staged ? stagedIsDefault : (!picked.length && !selectedTags.length && !filters.suburb && !filters.isFree && !filters.isLGBTI && !filters.dateFrom && !filters.dateTo && !filters.datePreset && timeWindow === 'now' && day === today);
+  // The rail and styles row read these while the panel is open, so
+  // the whole filter stack presents the one editing state.
+  const shownPicked = staged ? stagedPicked : picked;
+  const shownTags = staged ? stagedTags : selectedTags;
+  /** A staged panel change, with applyPanelFilters' day repair run
+   * against the snapshot: clearing a date range that was there
+   * releases the snapshot's day back to today. */
+  const applyStagedPanelFilters = (next: FilterState) => {
+    setStaged((s) => {
+      if (!s) return s;
+      const hadDate = !!(s.filters.dateFrom || s.filters.dateTo || s.filters.datePreset);
+      return { ...s, filters: next, day: today && hadDate && !next.dateFrom && !next.dateTo && !next.datePreset ? today : s.day };
+    });
+  };
+  /** The staged time-of-day pick, with applyMenuWhen's semantics against the snapshot. */
+  const applyStagedMenuWhen = (w: TimeWindow) => {
+    if (!today) return;
+    setStaged((s) => (s ? { ...s, day: today, windowPinned: true, timeWindow: w, filters: { ...s.filters, dateFrom: '', dateTo: '', datePreset: '' } } : s));
+  };
+  /** A staged lead pick (Day / Night / Weekend): applyPlan's state
+   * changes against the snapshot — no scroll, nothing committed. */
+  const applyStagedPlan = (key: 'today' | 'tonight' | 'weekend') => {
+    if (!today) return;
+    setStaged((s) => {
+      if (!s) return s;
+      if (key === 'today') return { ...s, day: today, windowPinned: true, timeWindow: 'all', filters: { ...s.filters, dateFrom: '', dateTo: '', datePreset: '' } };
+      if (key === 'tonight') return { ...s, day: today, windowPinned: true, timeWindow: 'evening', filters: { ...s.filters, dateFrom: '', dateTo: '', datePreset: '' } };
+      const range = weekendRange(cityDef(city || DEFAULT_CITY));
+      return { ...s, day: range.from, windowPinned: true, timeWindow: 'all', filters: { ...s.filters, dateFrom: range.from, dateTo: range.to, datePreset: 'weekend' } };
+    });
+  };
+  /** A staged calendar pick: the snapshot's day moves, its window pins to the full day and any date range clears — the popover's committed onSelect, staged. */
+  const applyStagedDate = (iso: string) => {
+    setStaged((s) => (s ? { ...s, day: iso, windowPinned: true, timeWindow: 'all', filters: { ...s.filters, dateFrom: '', dateTo: '', datePreset: '' } } : s));
+  };
+  /** Reset inside the panel: the snapshot returns to the resting
+   * default (resetAllFilters' state, unpinned); the board follows
+   * only when the reset is applied. */
+  const resetStaged = () => {
+    setStaged((s) => (s ? { filters: EMPTY_FILTERS, day: today ?? s.day, timeWindow: 'now', windowPinned: false } : s));
+  };
+  /** Apply: the snapshot becomes the board state and the panel closes. */
+  const applyStaged = () => {
+    if (staged) {
+      setFilters(staged.filters);
+      setDay(staged.day);
+      setTimeWindow(staged.timeWindow);
+      setWindowPinned(staged.windowPinned);
+    }
+    stagedBaseRef.current = null;
+    setStaged(null);
+    setPanelOpen(false);
   };
   return (
     <div className="min-h-screen bg-background text-foreground overflow-x-clip">
@@ -866,7 +991,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </datalist>
                 )}
                 filtersControl={(
-                  <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
+                  <button type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
                     Filters
                     {activeFilterCount > 0 && (
                       <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
@@ -880,9 +1005,9 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   <ViewToggle compact iconOnly value={resultsView} label="Board, list or map" options={[{ key: 'board', text: 'Board', Icon: LayoutGrid }, { key: 'list', text: 'List', Icon: LayoutList }, { key: 'map', text: 'Map', Icon: MapPin }]} onChange={(next) => rememberLineup(next)} />
                 )}
               >
-                <CategoryChip active={!picked.length} onClick={() => setFilters((f) => withCategories(f, []))} label="All" Icon={LayoutGrid} />
+                <CategoryChip active={!shownPicked.length} onClick={() => editFilters((f) => withCategories(f, []))} label="All" Icon={LayoutGrid} />
                 {CATEGORIES.map((c) => (
-                  <CategoryChip key={c.name} active={picked.includes(c.name)} onClick={() => setFilters((f) => withCategories(f, picked.includes(c.name) ? picked.filter((n) => n !== c.name) : [...picked, c.name]))} label={c.name} Icon={categoryIcon(c.name)} color={c.color} />
+                  <CategoryChip key={c.name} active={shownPicked.includes(c.name)} onClick={() => editFilters((f) => withCategories(f, shownPicked.includes(c.name) ? shownPicked.filter((n) => n !== c.name) : [...shownPicked, c.name]))} label={c.name} Icon={categoryIcon(c.name)} color={c.color} />
                 ))}
               </FilterBar>
 
@@ -897,7 +1022,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               {(() => {
                 const seen = new Set<string>()
                 const groups: { name: string; tags: string[] }[] = []
-                for (const name of picked) {
+                for (const name of shownPicked) {
                   const tags = (CATEGORIES.find((c) => c.name === name)?.subTags ?? []).filter((t) => {
                     if (seen.has(t)) return false
                     seen.add(t)
@@ -914,8 +1039,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                         {g.tags.map((t) =>
                           <button
                             key={t}
-                            onClick={() => update({ subTags: selectedTags.includes(t) ? selectedTags.filter((x) => x !== t) : [...selectedTags, t] })}
-                            className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs transition-colors', selectedTags.includes(t) ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground hover:text-foreground')}>
+                            onClick={() => update({ subTags: shownTags.includes(t) ? shownTags.filter((x) => x !== t) : [...shownTags, t] })}
+                            className={cn('shrink-0 rounded-full px-2.5 py-1 text-xs transition-colors', shownTags.includes(t) ? 'bg-foreground text-background' : 'bg-muted text-muted-foreground hover:text-foreground')}>
                             {t}
                           </button>
                         )}
@@ -928,27 +1053,27 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               {panelOpen ? (
                 <div className="mx-3 mt-3 hidden sm:mx-4 md:block">
                   <FilterMenuPanel
-                    filters={filters}
-                    onChange={applyPanelFilters}
-                    when={menuWhen}
-                    onWhen={applyMenuWhen}
+                    filters={staged?.filters ?? filters}
+                    onChange={staged ? applyStagedPanelFilters : applyPanelFilters}
+                    when={staged ? stagedMenuWhen : menuWhen}
+                    onWhen={staged ? applyStagedMenuWhen : applyMenuWhen}
                     city={city}
                     lead={[
-                      { key: 'today', label: 'Day', active: planKey === 'today', onClick: () => applyPlan('today') },
-                      { key: 'tonight', label: 'Night', active: planKey === 'tonight', onClick: () => applyPlan('tonight') },
-                      { key: 'weekend', label: 'Weekend', active: planKey === 'weekend', onClick: () => applyPlan('weekend') },
+                      { key: 'today', label: 'Day', active: staged ? stagedPlanKey === 'today' : planKey === 'today', onClick: () => (staged ? applyStagedPlan('today') : applyPlan('today')) },
+                      { key: 'tonight', label: 'Night', active: staged ? stagedPlanKey === 'tonight' : planKey === 'tonight', onClick: () => (staged ? applyStagedPlan('tonight') : applyPlan('tonight')) },
+                      { key: 'weekend', label: 'Weekend', active: staged ? stagedPlanKey === 'weekend' : planKey === 'weekend', onClick: () => (staged ? applyStagedPlan('weekend') : applyPlan('weekend')) },
                     ]}
                     leadExtra={(
                   <Popover modal open={calOpen} onOpenChange={(open) => {
                     setCalOpen(open);
                     if (open) {
-                      const iso = filters.dateFrom || day;
+                      const iso = (staged?.filters.dateFrom ?? filters.dateFrom) || (staged?.day ?? day);
                       if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
                     }
                   }}>
                     <PopoverTrigger asChild>
-                      <button type="button" aria-pressed={customDate} className={panelChipClass(customDate)}>
-                        <CalendarDays className="h-4 w-4" /> {customDate && day ? shortDate(day) : 'Pick a date'}
+                      <button type="button" aria-pressed={staged ? stagedCustomDate : customDate} className={panelChipClass(staged ? stagedCustomDate : customDate)}>
+                        <CalendarDays className="h-4 w-4" /> {(staged ? stagedCustomDate : customDate) && (staged?.day ?? day) ? shortDate((staged?.day ?? day) as string) : 'Pick a date'}
                       </button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0" align="start">
@@ -956,14 +1081,17 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                         mode="single"
                         month={calMonth}
                         onMonthChange={setCalMonth}
-                        selected={day ? new Date(`${day}T12:00:00`) : undefined}
+                        selected={(staged?.day ?? day) ? new Date(`${(staged?.day ?? day) as string}T12:00:00`) : undefined}
                         disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
                         onSelect={(d) => {
                           if (!d) return;
                           const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                          setDay(iso);
-                          pinWindow('all');
-                          setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+                          if (staged) applyStagedDate(iso);
+                          else {
+                            setDay(iso);
+                            pinWindow('all');
+                            setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+                          }
                           setCalOpen(false);
                         }}
                         initialFocus />
@@ -971,7 +1099,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </Popover>
                     )}
                     showReset={!isDefaultBrowse}
-                    onReset={resetAllFilters}
+                    onReset={staged ? resetStaged : resetAllFilters}
+                    onApply={applyStaged}
                   />
                 </div>
               ) : null}
@@ -979,27 +1108,27 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               {panelOpen ? (
                 <div className="px-3 pt-2.5 md:hidden">
                   <FilterMenuPanel
-                    filters={filters}
-                    onChange={applyPanelFilters}
-                    when={menuWhen}
-                    onWhen={applyMenuWhen}
+                    filters={staged?.filters ?? filters}
+                    onChange={staged ? applyStagedPanelFilters : applyPanelFilters}
+                    when={staged ? stagedMenuWhen : menuWhen}
+                    onWhen={staged ? applyStagedMenuWhen : applyMenuWhen}
                     city={city}
                     lead={[
-                      { key: 'today', label: 'Day', active: planKey === 'today', onClick: () => applyPlan('today') },
-                      { key: 'tonight', label: 'Night', active: planKey === 'tonight', onClick: () => applyPlan('tonight') },
-                      { key: 'weekend', label: 'Weekend', active: planKey === 'weekend', onClick: () => applyPlan('weekend') },
+                      { key: 'today', label: 'Day', active: staged ? stagedPlanKey === 'today' : planKey === 'today', onClick: () => (staged ? applyStagedPlan('today') : applyPlan('today')) },
+                      { key: 'tonight', label: 'Night', active: staged ? stagedPlanKey === 'tonight' : planKey === 'tonight', onClick: () => (staged ? applyStagedPlan('tonight') : applyPlan('tonight')) },
+                      { key: 'weekend', label: 'Weekend', active: staged ? stagedPlanKey === 'weekend' : planKey === 'weekend', onClick: () => (staged ? applyStagedPlan('weekend') : applyPlan('weekend')) },
                     ]}
                     leadExtra={(
                   <Popover modal open={calOpenMobile} onOpenChange={(open) => {
                     setCalOpenMobile(open);
                     if (open) {
-                      const iso = filters.dateFrom || day;
+                      const iso = (staged?.filters.dateFrom ?? filters.dateFrom) || (staged?.day ?? day);
                       if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
                     }
                   }}>
                     <PopoverTrigger asChild>
-                      <button type="button" aria-pressed={customDate} className={panelChipClass(customDate)}>
-                        <CalendarDays className="h-4 w-4" /> {customDate && day ? shortDate(day) : 'Pick a date'}
+                      <button type="button" aria-pressed={staged ? stagedCustomDate : customDate} className={panelChipClass(staged ? stagedCustomDate : customDate)}>
+                        <CalendarDays className="h-4 w-4" /> {(staged ? stagedCustomDate : customDate) && (staged?.day ?? day) ? shortDate((staged?.day ?? day) as string) : 'Pick a date'}
                       </button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0" align="start">
@@ -1007,14 +1136,17 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                         mode="single"
                         month={calMonth}
                         onMonthChange={setCalMonth}
-                        selected={day ? new Date(`${day}T12:00:00`) : undefined}
+                        selected={(staged?.day ?? day) ? new Date(`${(staged?.day ?? day) as string}T12:00:00`) : undefined}
                         disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
                         onSelect={(d) => {
                           if (!d) return;
                           const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                          setDay(iso);
-                          pinWindow('all');
-                          setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+                          if (staged) applyStagedDate(iso);
+                          else {
+                            setDay(iso);
+                            pinWindow('all');
+                            setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+                          }
                           setCalOpenMobile(false);
                         }}
                         initialFocus />
@@ -1022,7 +1154,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </Popover>
                     )}
                     showReset={!isDefaultBrowse}
-                    onReset={resetAllFilters}
+                    onReset={staged ? resetStaged : resetAllFilters}
+                    onApply={applyStaged}
                   />
                 </div>
               ) : null}

@@ -210,6 +210,39 @@ export function LocalBrowse({
       setCalOpenMobile(false)
     }
   }, [panelOpen])
+  // The panel's staged edits (owner direction, 2026-12-09): while the
+  // panel is open, everything it holds — its own controls, the lead
+  // row and calendar, and the type rail it shares its facet with —
+  // edits this snapshot, not the board. Local's committed state is
+  // the URL (local-client's setters write it), so nothing here writes
+  // it until the panel's Apply hands the snapshot to those setters
+  // and closes the panel; closing the panel any other way drops the
+  // snapshot, and the next open re-reads the committed state. Reset
+  // inside the panel returns the snapshot to Local's resting default
+  // and takes effect on Apply, like any other staged edit.
+  const [staged, setStaged] = useState<{ categories: string[]; suburb: string; isFree: boolean; isLGBTI: boolean; when: string; dateFrom: string; dateTo: string } | null>(null)
+  const stagedBaseRef = useRef<string | null>(null)
+  const committedKey = [categories.join(','), suburb, isFree ? '1' : '', isLGBTI ? '1' : '', when, dateFrom, dateTo].join('|')
+  const openPanel = () => {
+    stagedBaseRef.current = committedKey
+    setStaged({ categories, suburb, isFree, isLGBTI, when, dateFrom, dateTo })
+    setPanelOpen(true)
+  }
+  const closePanel = () => {
+    stagedBaseRef.current = null
+    setStaged(null)
+    setPanelOpen(false)
+  }
+  // A committed change that lands while the panel is open from
+  // outside the panel session (a URL landing, the empty state's
+  // widen) re-bases the snapshot onto it, so the panel never sits on
+  // state the board has left behind. Runs every render; the key
+  // guard makes it a no-op unless the committed state actually moved.
+  useEffect(() => {
+    if (!staged || stagedBaseRef.current === null || stagedBaseRef.current === committedKey) return
+    stagedBaseRef.current = committedKey
+    setStaged({ categories, suburb, isFree, isLGBTI, when, dateFrom, dateTo })
+  })
   // If the viewport crosses the md breakpoint while a calendar is
   // open, close both: the open calendar's mount is now CSS-hidden
   // and its portal content would stay up, anchored to a
@@ -247,7 +280,70 @@ export function LocalBrowse({
   // (audit v3 H2): no type picks, no area, both toggles off, no
   // explicit range, and the resting weekend window. Reset renders
   // only outside it.
-  const isDefaultLocal = !categories.length && !suburb && !isFree && !isLGBTI && !rangeActive && when === 'weekend'
+  const isDefaultLocal = staged ? (!staged.categories.length && !staged.suburb && !staged.isFree && !staged.isLGBTI && !(staged.dateFrom && staged.dateTo) && staged.when === 'weekend') : (!categories.length && !suburb && !isFree && !isLGBTI && !rangeActive && when === 'weekend')
+  // The staged session's derived state and actions: while the panel
+  // is open its mounts read these, so what the panel shows — its lead
+  // row's active pick, its calendar, its Reset — is the snapshot's
+  // state, never the board's.
+  const stagedRangeActive = staged ? !!(staged.dateFrom && staged.dateTo) : false
+  const stagedPickedDate = staged ? /^\d{4}-\d{2}-\d{2}$/.test(staged.when) : false
+  const stagedWhenLabel = staged
+    ? stagedRangeActive
+      ? `${shortDay(staged.dateFrom)} – ${shortDay(staged.dateTo)}`
+      : staged.when === 'today'
+        ? 'today'
+        : staged.when === 'tonight'
+          ? 'tonight'
+          : staged.when === 'weekend'
+            ? 'this weekend'
+            : staged.when === '7'
+              ? 'this week'
+              : staged.when === '30'
+                ? 'this month'
+                : stagedPickedDate
+                  ? new Date(`${staged.when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+                  : 'soon'
+    : ''
+  // The type rail reads these while the panel is open, so the whole
+  // filter stack presents the one editing state.
+  const shownCategories = staged ? staged.categories : categories
+  const stagedOnSuburb = (value: string) => setStaged((s) => (s ? { ...s, suburb: value } : s))
+  const stagedOnToggle = (key: 'isFree' | 'isLGBTI', value: boolean) => setStaged((s) => (s ? { ...s, [key]: value } : s))
+  /** A staged range write, with local-client's onRange swap: a reversed pair is normalised before it is staged. */
+  const stagedOnRange = (from: string, to: string) =>
+    setStaged((s) => {
+      if (!s) return s
+      const [f, t] = from && to && from > to ? [to, from] : [from, to]
+      return { ...s, dateFrom: f, dateTo: t }
+    })
+  /** A staged preset pick, with local-client's onPreset semantics: re-picking the active Week/Month preset toggles back to the resting weekend. */
+  const stagedOnPreset = (key: 'weekend' | 'week' | 'month') =>
+    setStaged((s) => {
+      if (!s) return s
+      const w = key === 'weekend' ? 'weekend' : key === 'week' ? '7' : '30'
+      const next = w !== 'weekend' && s.when === w && !s.dateFrom && !s.dateTo ? 'weekend' : w
+      return { ...s, dateFrom: '', dateTo: '', when: next }
+    })
+  /** A staged lead pick (Day / Night / Weekend) or calendar pick: the range clears and the snapshot's When moves. */
+  const stagedLeadPick = (w: string) => setStaged((s) => (s ? { ...s, dateFrom: '', dateTo: '', when: w } : s))
+  /** The lead row's committed pick (the panel's fallback when no session is staged): the range clears and When moves, through the URL. */
+  const committedLeadPick = (w: string) => { onRange('', ''); setWhen(w) }
+  /** Reset inside the panel: the snapshot returns to Local's resting default; the board follows only when the reset is applied. */
+  const resetStaged = () => setStaged({ categories: [], suburb: '', isFree: false, isLGBTI: false, when: 'weekend', dateFrom: '', dateTo: '' })
+  /** Apply: the snapshot is handed to the committed setters (state + URL) and the panel closes. */
+  const applyStaged = () => {
+    if (staged) {
+      setCategories(staged.categories)
+      setSuburb(staged.suburb)
+      onToggleFilter('isFree', staged.isFree)
+      onToggleFilter('isLGBTI', staged.isLGBTI)
+      onRange(staged.dateFrom, staged.dateTo)
+      setWhen(staged.when)
+    }
+    stagedBaseRef.current = null
+    setStaged(null)
+    setPanelOpen(false)
+  }
   const pickedLabels = categories.map((key) => localTileFor(key)?.label ?? key)
   const typesLabel = pickedLabels.length === 1 ? pickedLabels[0] : pickedLabels.length === 2 ? `${pickedLabels[0]} or ${pickedLabels[1]}` : 'the picked types'
   const featured = useMemo(() => {
@@ -344,7 +440,15 @@ export function LocalBrowse({
   // Type picks are a multi-select union, the board's category semantics:
   // picking a second type adds its listings to the first's instead of
   // replacing them, and picking a picked type again takes it back out.
+  // The rail's and hero's type toggle: it commits through the URL, as it
+  // always has. The panel carries its own staged toggle (pickStagedType).
   const pick = (key: string) => setCategories(categories.includes(key) ? categories.filter((k) => k !== key) : [...categories, key])
+  /** The panel's own type toggle: same multi-select union, written to the staged snapshot while the panel session is open. */
+  const pickStagedType = (key: string) => {
+    if (!staged) return
+    const next = staged.categories.includes(key) ? staged.categories.filter((k) => k !== key) : [...staged.categories, key]
+    setStaged((s) => (s ? { ...s, categories: next } : s))
+  }
   const openListing = (href: string) => router.push(href || '/local', { scroll: false })
   return (
     <div className="min-w-0">
@@ -475,7 +579,7 @@ export function LocalBrowse({
             searchPlaceholder="Search…"
             searchLabel="Search local listings"
             filtersControl={(
-              <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
+              <button type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
                 Filters
                 {activeFilterCount > 0 && (
                   <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
@@ -515,41 +619,44 @@ export function LocalBrowse({
             <div className="mx-3 mt-3 hidden sm:mx-4 md:block">
               <LocalFilterMenuPanel
                 types={LOCAL_TILES}
-                pickedTypes={categories}
-                onToggleType={pick}
-                suburb={suburb}
+                pickedTypes={shownCategories}
+                onToggleType={staged ? pickStagedType : pick}
+                suburb={staged?.suburb ?? suburb}
                 suburbs={suburbs}
-                onSuburb={setSuburb}
-                isFree={isFree}
-                isLGBTI={isLGBTI}
-                onToggle={onToggleFilter}
-                when={when}
-                onPreset={onPreset}
-                dateFrom={dateFrom}
-                dateTo={dateTo}
-                onRange={onRange}
+                onSuburb={staged ? stagedOnSuburb : setSuburb}
+                isFree={staged?.isFree ?? isFree}
+                isLGBTI={staged?.isLGBTI ?? isLGBTI}
+                onToggle={staged ? stagedOnToggle : onToggleFilter}
+                when={staged?.when ?? when}
+                onPreset={staged ? stagedOnPreset : onPreset}
+                dateFrom={staged?.dateFrom ?? dateFrom}
+                dateTo={staged?.dateTo ?? dateTo}
+                onRange={staged ? stagedOnRange : onRange}
                 lead={[
-                  { key: 'today', label: 'Day', active: !rangeActive && when === 'today', onClick: () => { onRange('', ''); setWhen('today') } },
-                  { key: 'tonight', label: 'Night', active: !rangeActive && when === 'tonight', onClick: () => { onRange('', ''); setWhen('tonight') } },
-                  { key: 'weekend', label: 'Weekend', active: !rangeActive && when === 'weekend', onClick: () => { onRange('', ''); setWhen('weekend') } },
+                  { key: 'today', label: 'Day', active: staged ? !stagedRangeActive && staged.when === 'today' : !rangeActive && when === 'today', onClick: () => (staged ? stagedLeadPick('today') : committedLeadPick('today')) },
+                  { key: 'tonight', label: 'Night', active: staged ? !stagedRangeActive && staged.when === 'tonight' : !rangeActive && when === 'tonight', onClick: () => (staged ? stagedLeadPick('tonight') : committedLeadPick('tonight')) },
+                  { key: 'weekend', label: 'Weekend', active: staged ? !stagedRangeActive && staged.when === 'weekend' : !rangeActive && when === 'weekend', onClick: () => (staged ? stagedLeadPick('weekend') : committedLeadPick('weekend')) },
                 ]}
                 leadExtra={(
               <Popover modal open={calOpen} onOpenChange={setCalOpen}>
                 <PopoverTrigger asChild>
-                  <button type="button" aria-pressed={pickedDate} className={panelChipClass(pickedDate)}>
-                    <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
+                  <button type="button" aria-pressed={staged ? stagedPickedDate : pickedDate} className={panelChipClass(staged ? stagedPickedDate : pickedDate)}>
+                    <CalendarDays className="h-4 w-4" /> {(staged ? stagedPickedDate : pickedDate) ? (staged ? stagedWhenLabel : whenLabel) : 'Pick a date'}
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
                   <Calendar
                     mode="single"
-                    selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
+                    selected={(staged ? stagedPickedDate : pickedDate) ? new Date(`${(staged?.when ?? when)}T12:00:00`) : undefined}
                     disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
                     onSelect={(d) => {
                       if (!d) return
                       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                      onRange('', '')
-                      setWhen(iso)
+                      if (staged) stagedLeadPick(iso)
+                      else {
+                        onRange('', '')
+                        setWhen(iso)
+                      }
                       setCalOpen(false)
                     }}
                     initialFocus
@@ -558,7 +665,8 @@ export function LocalBrowse({
               </Popover>
                 )}
                 showReset={!isDefaultLocal}
-                onReset={onResetFilters}
+                onReset={staged ? resetStaged : onResetFilters}
+                onApply={applyStaged}
               />
             </div>
           ) : null}
@@ -566,41 +674,44 @@ export function LocalBrowse({
             <div className="px-3 pt-2.5 md:hidden">
               <LocalFilterMenuPanel
                 types={LOCAL_TILES}
-                pickedTypes={categories}
-                onToggleType={pick}
-                suburb={suburb}
+                pickedTypes={shownCategories}
+                onToggleType={staged ? pickStagedType : pick}
+                suburb={staged?.suburb ?? suburb}
                 suburbs={suburbs}
-                onSuburb={setSuburb}
-                isFree={isFree}
-                isLGBTI={isLGBTI}
-                onToggle={onToggleFilter}
-                when={when}
-                onPreset={onPreset}
-                dateFrom={dateFrom}
-                dateTo={dateTo}
-                onRange={onRange}
+                onSuburb={staged ? stagedOnSuburb : setSuburb}
+                isFree={staged?.isFree ?? isFree}
+                isLGBTI={staged?.isLGBTI ?? isLGBTI}
+                onToggle={staged ? stagedOnToggle : onToggleFilter}
+                when={staged?.when ?? when}
+                onPreset={staged ? stagedOnPreset : onPreset}
+                dateFrom={staged?.dateFrom ?? dateFrom}
+                dateTo={staged?.dateTo ?? dateTo}
+                onRange={staged ? stagedOnRange : onRange}
                 lead={[
-                  { key: 'today', label: 'Day', active: !rangeActive && when === 'today', onClick: () => { onRange('', ''); setWhen('today') } },
-                  { key: 'tonight', label: 'Night', active: !rangeActive && when === 'tonight', onClick: () => { onRange('', ''); setWhen('tonight') } },
-                  { key: 'weekend', label: 'Weekend', active: !rangeActive && when === 'weekend', onClick: () => { onRange('', ''); setWhen('weekend') } },
+                  { key: 'today', label: 'Day', active: staged ? !stagedRangeActive && staged.when === 'today' : !rangeActive && when === 'today', onClick: () => (staged ? stagedLeadPick('today') : committedLeadPick('today')) },
+                  { key: 'tonight', label: 'Night', active: staged ? !stagedRangeActive && staged.when === 'tonight' : !rangeActive && when === 'tonight', onClick: () => (staged ? stagedLeadPick('tonight') : committedLeadPick('tonight')) },
+                  { key: 'weekend', label: 'Weekend', active: staged ? !stagedRangeActive && staged.when === 'weekend' : !rangeActive && when === 'weekend', onClick: () => (staged ? stagedLeadPick('weekend') : committedLeadPick('weekend')) },
                 ]}
                 leadExtra={(
               <Popover modal open={calOpenMobile} onOpenChange={setCalOpenMobile}>
                 <PopoverTrigger asChild>
-                  <button type="button" aria-pressed={pickedDate} className={panelChipClass(pickedDate)}>
-                    <CalendarDays className="h-4 w-4" /> {pickedDate ? whenLabel : 'Pick a date'}
+                  <button type="button" aria-pressed={staged ? stagedPickedDate : pickedDate} className={panelChipClass(staged ? stagedPickedDate : pickedDate)}>
+                    <CalendarDays className="h-4 w-4" /> {(staged ? stagedPickedDate : pickedDate) ? (staged ? stagedWhenLabel : whenLabel) : 'Pick a date'}
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
                   <Calendar
                     mode="single"
-                    selected={pickedDate ? new Date(`${when}T12:00:00`) : undefined}
+                    selected={(staged ? stagedPickedDate : pickedDate) ? new Date(`${(staged?.when ?? when)}T12:00:00`) : undefined}
                     disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
                     onSelect={(d) => {
                       if (!d) return
                       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                      onRange('', '')
-                      setWhen(iso)
+                      if (staged) stagedLeadPick(iso)
+                      else {
+                        onRange('', '')
+                        setWhen(iso)
+                      }
                       setCalOpenMobile(false)
                     }}
                     initialFocus
@@ -609,7 +720,8 @@ export function LocalBrowse({
               </Popover>
                 )}
                 showReset={!isDefaultLocal}
-                onReset={onResetFilters}
+                onReset={staged ? resetStaged : onResetFilters}
+                onApply={applyStaged}
               />
             </div>
           ) : null}

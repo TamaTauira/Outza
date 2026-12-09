@@ -586,16 +586,43 @@ export function AreaMenu({
   )
 }
 
-/** The filter panel's footer (audit v3 H2): Reset lives here, as a
- * text button, and renders ONLY when the surface's state differs
- * from its default — in the default state there is nothing to reset,
- * so the footer (and the button) do not render at all. */
-export function PanelResetFooter({ showReset, onReset }: { showReset?: boolean; onReset?: () => void }) {
-  if (!showReset || !onReset) return null
+/**
+ * The filter panel's footer: the Apply commit point, with Reset
+ * beside it as a text button. The browse surfaces stage the panel's
+ * edits (owner direction, 2026-12-09): nothing the panel holds
+ * changes the board until Apply commits it, so when a surface stages
+ * (onApply supplied) the footer always renders while the panel is
+ * open — Apply is the visible proof the staged edits have landed,
+ * and tapping it closes the panel. Reset renders ONLY when the
+ * staged state differs from the surface's default (audit v3 H2: in
+ * the default state there is nothing to reset), and it returns the
+ * STAGED state to that default — the board itself follows only when
+ * the reset is applied, like any other staged edit. A surface that
+ * does not stage (no onApply) keeps the old footer's behaviour:
+ * Reset alone, rendered only outside the default state. DOM order
+ * is Reset then Apply in both layouts, so keyboard order matches
+ * the visual order (Reset above on a phone, left of Apply on
+ * desktop).
+ */
+export function PanelResetFooter({ showReset, onReset, onApply }: { showReset?: boolean; onReset?: () => void; onApply?: () => void }) {
+  const reset = showReset && onReset ? (
+    <button type="button" onClick={onReset} className="self-end text-sm font-semibold text-muted-foreground underline hover:text-foreground sm:self-auto">
+      Reset
+    </button>
+  ) : null
+  if (!onApply) {
+    if (!reset) return null
+    return <div className="mt-5 flex justify-end border-t border-border pt-3">{reset}</div>
+  }
   return (
-    <div className="mt-5 flex justify-end border-t border-border pt-3">
-      <button type="button" onClick={onReset} className="text-sm font-semibold text-muted-foreground underline hover:text-foreground">
-        Reset
+    <div className="mt-5 flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+      {reset}
+      <button
+        type="button"
+        onClick={onApply}
+        className="inline-flex h-11 w-full items-center justify-center rounded-full bg-primary px-5 text-sm font-semibold text-on-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:w-auto"
+      >
+        Apply filters
       </button>
     </div>
   )
@@ -640,6 +667,7 @@ export function LocalFilterMenuPanel({
   leadExtra,
   showReset,
   onReset,
+  onApply,
 }: {
   types: { key: string; label: string }[]
   pickedTypes: string[]
@@ -663,6 +691,8 @@ export function LocalFilterMenuPanel({
   /** Render the panel footer's Reset text button — only when state ≠ default. */
   showReset?: boolean
   onReset?: () => void
+  /** Commit the panel's staged edits and close the panel (the footer's Apply button). */
+  onApply?: () => void
 }) {
   const rangeActive = !!(dateFrom && dateTo)
   // The Area chips present A–Z (sortAreasAZ), whatever order the feed
@@ -740,7 +770,7 @@ export function LocalFilterMenuPanel({
           </div>
         </div>
       ) : null}
-      <PanelResetFooter showReset={showReset} onReset={onReset} />
+      <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />
     </div>
   )
 }
@@ -749,9 +779,10 @@ export function LocalFilterMenuPanel({
  * The full filter menu as one panel in the section's muted-panel style:
  * When, the toggles, Category and Area, with no header row — the
  * sticky row's Filters button carries the active count and is what
- * closes the panel; Reset is the panel footer's text button, rendered
- * only when state ≠ default (audit v3 H2). One panel serves every
- * surface, phone and desktop alike.
+ * closes the panel; the panel footer carries Apply (the commit point
+ * for the surface's staged edits) and Reset as a text button,
+ * rendered only when state ≠ default (audit v3 H2). One panel serves
+ * every surface, phone and desktop alike.
  */
 export function FilterMenuPanel({
   filters,
@@ -763,6 +794,7 @@ export function FilterMenuPanel({
   leadExtra,
   showReset,
   onReset,
+  onApply,
 }: {
   filters: FilterState
   onChange: (filters: FilterState) => void
@@ -776,6 +808,8 @@ export function FilterMenuPanel({
   /** Render the panel footer's Reset text button — only when state ≠ default. */
   showReset?: boolean
   onReset?: () => void
+  /** Commit the panel's staged edits and close the panel (the footer's Apply button). */
+  onApply?: () => void
 }) {
   const update = (partial: Partial<FilterState>) => onChange({ ...filters, ...partial })
   return (
@@ -789,7 +823,7 @@ export function FilterMenuPanel({
       <div className="mt-5">
         <AreaMenu city={city} value={filters.suburb} onPick={(v) => update({ suburb: v })} tone="panel" />
       </div>
-      <PanelResetFooter showReset={showReset} onReset={onReset} />
+      <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />
     </div>
   )
 }
