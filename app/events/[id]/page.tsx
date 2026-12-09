@@ -32,8 +32,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const origin = siteUrl()
   // An event with its own photo is shared through the image pipeline at the
   // OG spec size (1200×630, poster whole with the approved edge melt, never
-  // cropped). Events without a photo keep the designed holding art.
-  const image: OgImage = eventPhotoUrl(ev, origin) && /^[\w-]{8,40}$/.test(ev.id)
+  // cropped). Events without a photo keep the designed holding art. The
+  // pipeline only renders https sources (assertPublicImageUrl), so an
+  // http-only photo keeps the previous direct share rather than degrading
+  // to the pipeline's fallback block.
+  const photo = eventPhotoUrl(ev, origin)
+  const image: OgImage = photo && photo.startsWith('https://') && /^[\w-]{8,40}$/.test(ev.id)
     ? { url: `${origin}/api/nl/img?e=${ev.id}&k=og`, width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: name }
     : openGraphImage(eventImageUrl(ev, origin), name)
   return {
