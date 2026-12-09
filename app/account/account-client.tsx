@@ -61,7 +61,15 @@ export function AccountClient() {
 
   const load = useCallback(async () => {
     try {
-      const [m, f] = await Promise.all([fetch('/api/me', { cache: 'no-store' }).then((r) => r.json()), fetch('/api/friends', { cache: 'no-store' }).then((r) => r.json())])
+      const [meRes, friendsRes] = await Promise.all([fetch('/api/me', { cache: 'no-store' }), fetch('/api/friends', { cache: 'no-store' })])
+      // A non-OK /api/me means the session is gone or revoked, and its
+      // body is an error object, not a profile. Installing it as `me`
+      // crashed the page when a component dereferenced a profile field
+      // that was never there (P1-021) — send the visitor to the sign-in
+      // door instead, exactly as the server page does for no session.
+      if (!meRes.ok) { window.location.href = '/login?next=/account'; return }
+      const m = await meRes.json()
+      const f = friendsRes.ok ? await friendsRes.json() : null
       setMe(m?.user ?? m)
       setFriends({ friends: f?.friends ?? [], incoming: f?.incoming ?? [], outgoing: f?.outgoing ?? [] })
     } catch (err) { console.error('Failed to load account:', err) }
