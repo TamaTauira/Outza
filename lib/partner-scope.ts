@@ -219,16 +219,32 @@ export function partnerPrimaryScopeWhere(scope: PartnerSourceScope[]): Prisma.Ev
  * (the sets carry space, tab, LF and CR) — is seen by the JS side alone (likewise
  * a tab against the older exact-match arms above). No stored title has an edge
  * like that.
+ *
+ * Two more vendor forms (P1-026 residuals, fix batch 6). An "app test" title
+ * prefix mirrors the "qa test" arms below: the marker leads the title, set off
+ * the same way, so "App Testing Workshop" and a mid-title "App Test" are
+ * untouched. And a "test" token glued to a digit — "Test2" — is fenced only
+ * on its left: natural titles do not glue the digit on (cricket bills
+ * "Pink Test Day 2" and "Test Match", with spaces), so the digit itself is
+ * the discriminator and what follows it is unconstrained — a constructed
+ * title like "Beep Test2 Fitness Challenge" would be held back, the
+ * accepted cost of catching the glued vendor form. "Skidata test" joins
+ * the phrase list for the spaced forms ("Skidata Test", "Skidata Test 2");
+ * the glued form ("Skidata Test2") is the digit token's work.
  */
 const VENDOR_PHRASE_LEADING = [' ', '\t', '\n', '\r', '-', '–', '—', '(', '[', ':', '*']
 const VENDOR_PHRASE_TRAILING = [' ', '\t', '\n', '\r', '-', '–', '—', ')', ']', ':', ',', '.', '!', '?', '*']
-const VENDOR_TEST_PHRASE_TEXT = ['test event', 'trial event', 'do not purchase', 'do not use']
+const VENDOR_TEST_PHRASE_TEXT = ['test event', 'trial event', 'do not purchase', 'do not use', 'skidata test']
 
+function vendorSeparatorClass(chars: string[]): string {
+  return chars.map((ch) => ('\\[]^-'.includes(ch) ? `\\${ch}` : ch)).join('')
+}
 function vendorPhraseRegex(phrase: string): RegExp {
-  const classOf = (chars: string[]) => chars.map((ch) => ('\\[]^-'.includes(ch) ? `\\${ch}` : ch)).join('')
-  return new RegExp(`(^|[${classOf(VENDOR_PHRASE_LEADING)}])${phrase}([${classOf(VENDOR_PHRASE_TRAILING)}]|$)`)
+  return new RegExp(`(^|[${vendorSeparatorClass(VENDOR_PHRASE_LEADING)}])${phrase}([${vendorSeparatorClass(VENDOR_PHRASE_TRAILING)}]|$)`)
 }
 const VENDOR_TEST_PHRASES = VENDOR_TEST_PHRASE_TEXT.map(vendorPhraseRegex)
+const VENDOR_TEST_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']
+const VENDOR_TEST_DIGIT_REGEX = new RegExp(`(^|[${vendorSeparatorClass(VENDOR_PHRASE_LEADING)}])test\\d`)
 
 /**
  * Titles the partner surfaces hold back: the public board's list (PUBLIC_EVENT_AND
@@ -243,6 +259,16 @@ export function titleHeldBack(title: string | null | undefined): boolean {
     || text.startsWith('[test')
     || text.includes('test test')
     || VENDOR_TEST_PHRASES.some((phrase) => phrase.test(text))
+    || VENDOR_TEST_DIGIT_REGEX.test(text)
+    || text === 'app test'
+    || text.startsWith('app test ')
+    || text.startsWith('app test-')
+    || text.startsWith('app test:')
+    || text.startsWith('app test–')
+    || text.startsWith('app test—')
+    || text.startsWith('[app test]')
+    || text.startsWith('[app test ')
+    || text.startsWith('[app test-')
     || text === 'qa test'
     || text.startsWith('qa test ')
     || text.startsWith('qa test-')
@@ -272,6 +298,15 @@ export function titleHeldBackWhere(): Prisma.EventWhereInput {
     { title: { startsWith: '[qa]', mode: 'insensitive' } },
     { title: { startsWith: '[qa ', mode: 'insensitive' } },
     { title: { startsWith: '[qa-', mode: 'insensitive' } },
+    { title: { equals: 'app test', mode: 'insensitive' } },
+    { title: { startsWith: 'app test ', mode: 'insensitive' } },
+    { title: { startsWith: 'app test-', mode: 'insensitive' } },
+    { title: { startsWith: 'app test:', mode: 'insensitive' } },
+    { title: { startsWith: 'app test–', mode: 'insensitive' } },
+    { title: { startsWith: 'app test—', mode: 'insensitive' } },
+    { title: { startsWith: '[app test]', mode: 'insensitive' } },
+    { title: { startsWith: '[app test ', mode: 'insensitive' } },
+    { title: { startsWith: '[app test-', mode: 'insensitive' } },
     { title: { contains: 'private event', mode: 'insensitive' } },
     { title: { contains: '[model pending', mode: 'insensitive' } },
     { title: { contains: '[model unconfirmed', mode: 'insensitive' } },
@@ -283,6 +318,13 @@ export function titleHeldBackWhere(): Prisma.EventWhereInput {
       ...VENDOR_PHRASE_TRAILING.map((sep) => ({ title: { startsWith: `${phrase}${sep}`, mode: 'insensitive' as const } })),
       ...VENDOR_PHRASE_LEADING.map((sep) => ({ title: { endsWith: `${sep}${phrase}`, mode: 'insensitive' as const } })),
       ...VENDOR_PHRASE_LEADING.flatMap((lead) => VENDOR_PHRASE_TRAILING.map((trail) => ({ title: { contains: `${lead}${phrase}${trail}`, mode: 'insensitive' as const } }))),
+    ]),
+    // A "test" token glued to a digit, mirroring VENDOR_TEST_DIGIT_REGEX: the
+    // token at the title's start, or fenced on its left by a separator. What
+    // follows the digit is unconstrained, exactly as in the regex.
+    ...VENDOR_TEST_DIGITS.flatMap((digit) => [
+      { title: { startsWith: `test${digit}`, mode: 'insensitive' as const } },
+      ...VENDOR_PHRASE_LEADING.map((sep) => ({ title: { contains: `${sep}test${digit}`, mode: 'insensitive' as const } })),
     ]),
   ] }
 }
