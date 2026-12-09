@@ -64,8 +64,10 @@ test('community.ts wires the lifecycle: mint, expiry check, rotation, revocation
   const community = read('./community.ts')
   // Verification mints the v2 format, not a bare random hex string.
   assert.ok(community.includes('mintManageToken()'), 'acceptVerification must mint via mintManageToken')
-  // Loading a listing enforces the long stop.
-  assert.ok(community.includes('manageTokenExpired(token,'), 'loadManagedListing must reject expired tokens')
+  // Loading a listing enforces the long stop, with the creation-time
+  // fallback anchor actually selected and passed (the R7-1 wiring).
+  assert.ok(community.includes('manageTokenExpired(token, ev.emailVerifiedAt, ev.createdAt)'), 'loadManagedListing must reject expired tokens, anchoring legacy tokens to verification or creation time')
+  assert.ok(community.includes('createdAt: true'), 'MANAGE_SELECT must select createdAt for the legacy anchor')
   // A successful token-path action rotates the link and hands the fresh
   // token back to the caller; removal revokes it outright.
   assert.ok(community.includes('manageTokenHash: hashCommunitySecret(next)'), 'updateManagedListing must store the rotated hash')
