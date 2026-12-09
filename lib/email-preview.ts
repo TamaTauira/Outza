@@ -53,8 +53,8 @@ export function sampleWatchEmail() {
  * Sample previews are a build-time tool only: they render on preview
  * deployments and in local dev, never on production. VERCEL_ENV is the
  * signal lib/canonical-host.js already uses to tell deployments apart;
- * when it is absent (a non-Vercel host), NODE_ENV decides instead, so a
- * production deployment can never fail open into rendering them.
+ * when it is absent (a non-Vercel host), NODE_ENV decides instead, so
+ * production stays gated unless both signals are mis-set at once.
  */
 export function emailPreviewsEnabled(): boolean {
   if (process.env.VERCEL_ENV) return process.env.VERCEL_ENV !== 'production'
