@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boardPagesToLoad, boardTopUpAppendFailed, boardTopUpTarget, BOARD_FULL_LOAD_PAGE_CAP, isBoardPage, isListPage, listDepthToLoad, shouldFinishRestore, SCROLL_MIN_MS, SCROLL_REACHED_MS, SCROLL_STABLE_MS, SCROLL_TIMEOUT_MS } from './scroll-restore'
+import { boardPagesToLoad, boardTopUpAppendFailed, boardTopUpTarget, BOARD_FULL_LOAD_PAGE_CAP, isBoardPage, isListPage, listDepthToLoad, shouldFinishPreserve, shouldFinishRestore, PRESERVE_HOLD_WAIT_MS, PRESERVE_MIN_MS, PRESERVE_REACHED_MS, PRESERVE_STABLE_MS, PRESERVE_TIMEOUT_MS, SCROLL_MIN_MS, SCROLL_REACHED_MS, SCROLL_STABLE_MS, SCROLL_TIMEOUT_MS } from './scroll-restore'
 
 const ready = {
   target: 1800,
@@ -144,7 +144,7 @@ test('board pages are the home board and city boards only', () => {
 })
 
 test('a filter commit keeps the position once the page is tall enough and quiet', () => {
-  const base = { target: 2000, maxScroll: 2900, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: PRESERVE_REACHED_MS, elapsed: 900 }
+  const base = { target: 2000, maxScroll: 2900, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: PRESERVE_REACHED_MS, holds: 0, elapsed: 900 }
   assert.equal(shouldFinishPreserve(base), 'done')
   assert.equal(shouldFinishPreserve({ ...base, sinceHeightChange: PRESERVE_STABLE_MS - 1 }), 'wait')
   assert.equal(shouldFinishPreserve({ ...base, elapsed: PRESERVE_MIN_MS - 1 }), 'wait')
@@ -152,11 +152,26 @@ test('a filter commit keeps the position once the page is tall enough and quiet'
 })
 
 test('a commit whose results no longer reach the position falls back once the page settles', () => {
-  const base = { target: 2000, maxScroll: 700, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: 0, elapsed: 900 }
+  const base = { target: 2000, maxScroll: 700, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: 0, holds: 0, elapsed: 900 }
   assert.equal(shouldFinishPreserve(base), 'fallback')
   // Still re-laying out: never fall back mid-flight.
   assert.equal(shouldFinishPreserve({ ...base, sinceHeightChange: 100 }), 'wait')
   // A page that never settles still resolves by the timeout.
   assert.equal(shouldFinishPreserve({ ...base, sinceHeightChange: 0, elapsed: PRESERVE_TIMEOUT_MS }), 'fallback')
-  assert.equal(shouldFinishPreserve({ target: 2000, maxScroll: 2900, sinceHeightChange: 0, sinceReached: 0, elapsed: PRESERVE_TIMEOUT_MS }), 'done')
+  assert.equal(shouldFinishPreserve({ target: 2000, maxScroll: 2900, sinceHeightChange: 0, sinceReached: 0, holds: 0, elapsed: PRESERVE_TIMEOUT_MS }), 'done')
+})
+
+test('a commit whose fetch is still out never settles on the skeleton page', () => {
+  // The production numbers for Local's collapse: the skeleton page is
+  // still tall enough to "reach" the position (maxScroll 2218 >= the
+  // 2000 target) and perfectly quiet — but the fetch's load hold says
+  // the real feed has not landed, so the loop must keep waiting.
+  const skeleton = { target: 2000, maxScroll: 2218, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: PRESERVE_REACHED_MS, holds: 1, elapsed: 900 }
+  assert.equal(shouldFinishPreserve(skeleton), 'wait')
+  assert.equal(shouldFinishPreserve({ ...skeleton, elapsed: PRESERVE_HOLD_WAIT_MS - 1 }), 'wait')
+  // Past the bounded hold wait the verdict resolves by where the page is.
+  assert.equal(shouldFinishPreserve({ ...skeleton, elapsed: PRESERVE_HOLD_WAIT_MS }), 'done')
+  assert.equal(shouldFinishPreserve({ ...skeleton, maxScroll: 700, elapsed: PRESERVE_HOLD_WAIT_MS }), 'fallback')
+  // The hold released onto short results: the fallback fires, not a clamp.
+  assert.equal(shouldFinishPreserve({ target: 2000, maxScroll: 700, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: 0, holds: 0, elapsed: 5200 }), 'fallback')
 })

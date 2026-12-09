@@ -351,6 +351,12 @@ export function LocalBrowse({
     stagedBaseRef.current = null
     setStaged(null)
     setPanelOpen(false)
+    // Keep focus inside the board, where the sheet already returns it:
+    // the desktop panel's unmount would otherwise drop focus to <body>,
+    // and the board's pendingScroll arrival-scroll would then misread
+    // this in-board commit as an arrival from above and yank the
+    // reader to the results heading, against the pin below.
+    filtersBtnRef.current?.focus({ preventScroll: true })
     preserveScrollThroughCommit(y, () => document.getElementById('local-board'))
   }
   const pickedLabels = categories.map((key) => localTileFor(key)?.label ?? key)

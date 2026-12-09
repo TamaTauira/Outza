@@ -183,15 +183,29 @@ export const PRESERVE_STABLE_MS = 600
 export const PRESERVE_REACHED_MS = 250
 export const PRESERVE_MIN_MS = 300
 export const PRESERVE_TIMEOUT_MS = 4000
+/** How long a registered load hold may keep the loop waiting. Bounded
+ * past the board fetch's own abort timeout, so a hung load still
+ * resolves instead of pinning the reader forever. */
+export const PRESERVE_HOLD_WAIT_MS = 9000
 
 export function shouldFinishPreserve(input: {
   target: number
   maxScroll: number
   sinceHeightChange: number
   sinceReached: number
+  holds: number
   elapsed: number
 }): 'wait' | 'done' | 'fallback' {
   const reached = input.maxScroll >= input.target - 1
+  // A commit-triggered load still in flight (the board's fetch holds
+  // scroll restoration) means the layout on screen is a loading
+  // stand-in — the collapsed skeleton page can be tall enough to
+  // "reach" the position and perfectly quiet while the real feed is
+  // still out. Never settle on it; when it lands, its own height
+  // change restarts the quiet clock and the verdict judges the real
+  // page. The hold wait is bounded (above), so this cannot pin
+  // forever: past it, the verdict resolves by where the page is.
+  if (input.holds > 0 && input.elapsed < PRESERVE_HOLD_WAIT_MS) return 'wait'
   if (input.elapsed >= PRESERVE_TIMEOUT_MS) return reached ? 'done' : 'fallback'
   if (input.elapsed < PRESERVE_MIN_MS || input.sinceHeightChange < PRESERVE_STABLE_MS) return 'wait'
   if (!reached) return 'fallback'

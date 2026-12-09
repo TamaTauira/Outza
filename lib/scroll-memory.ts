@@ -162,6 +162,7 @@ function fontsReady() {
 
 function restoreTo(target: number) {
   cancelRestore?.()
+  cancelPreserve?.()
   if (!target || target < 1) { pendingTarget = null; pendingKey = null; return }
   // A restore belongs to the page it was started for. Without the key, a
   // board restore cancelled by a tab swap could be re-armed by a hold
@@ -240,11 +241,22 @@ let cancelPreserve: (() => void) | null = null
  * reaches the position, the fallback element's top is the landing
  * instead of the clamped foot of a shorter page.
  */
+let preserveGen = 0
+
 export function preserveScrollThroughCommit(target: number, fallbackTop?: () => HTMLElement | null) {
   cancelPreserve?.()
   if (typeof window === 'undefined' || !target || target < 1) return
+  // An in-page commit supersedes any navigation restore still settling:
+  // the reader is here, acting on this page.
+  cancelRestore?.()
   const key = pageKey()
   const started = performance.now()
+  // The pin's own writes (and the clamped positions the collapsing page
+  // passes through) must not be saved as the reader's position: hold
+  // the scroll listener's saves off until the loop ends, as restoreTo
+  // does, and for a beat after.
+  const gen = ++preserveGen
+  suppressSave = true
   let lastHeight = 0
   let heightChangedAt = started
   let reachedAt = 0
@@ -258,6 +270,7 @@ export function preserveScrollThroughCommit(target: number, fallbackTop?: () => 
     window.removeEventListener('touchmove', onUser, true)
     window.removeEventListener('keydown', onKey, true)
     if (cancelPreserve === stop) cancelPreserve = null
+    window.setTimeout(() => { if (preserveGen === gen) suppressSave = false }, 200)
   }
   // The tap that committed is already over; only a fresh gesture or a
   // scroll key counts as the reader taking over.
@@ -284,6 +297,7 @@ export function preserveScrollThroughCommit(target: number, fallbackTop?: () => 
       maxScroll: max,
       sinceHeightChange: now - heightChangedAt,
       sinceReached: reachedAt ? now - reachedAt : 0,
+      holds: holds.size,
       elapsed: now - started,
     })
     if (verdict === 'wait') { frame = requestAnimationFrame(tick); return }
