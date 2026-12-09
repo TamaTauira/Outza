@@ -157,6 +157,83 @@ test('a vendor test title badges Hidden, a greatest title stays on the board (P1
   assert.deepEqual(legit.map((badge) => badge.label), ['On the board'])
 })
 
+test('vendor app-test prefixes and glued test-digit tokens are held back (P1-026 residuals)', () => {
+  // The two live residuals the batch-2 phrases missed.
+  assert.equal(titleHeldBack('APP TEST Wales v Zimbabwe'), true)
+  assert.equal(titleHeldBack('Ascot Racecourse Skidata Test2'), true)
+  // The app-test prefix, mirroring the qa-test arms: leading marker only.
+  assert.equal(titleHeldBack('App Test'), true)
+  assert.equal(titleHeldBack('App Test — Internal Build'), true)
+  assert.equal(titleHeldBack('[App Test] Internal'), true)
+  assert.equal(titleHeldBack('[App Test-Internal]'), true)
+  assert.equal(titleHeldBack('App Testing Workshop'), false)
+  assert.equal(titleHeldBack('The App Test Kitchen'), false)
+  // The skidata phrase covers the spaced forms; the glued form is the digit token's.
+  assert.equal(titleHeldBack('Skidata Test'), true)
+  assert.equal(titleHeldBack('Skidata Test 2 — Ascot'), true)
+  // A test token glued to a digit, fenced on its left only.
+  assert.equal(titleHeldBack('Test2'), true)
+  assert.equal(titleHeldBack('Live Test2 Session'), true)
+  assert.equal(titleHeldBack('(Test10) Internal'), true)
+  // Natural titles never glue the digit on — these stay on the board.
+  // "Test Match" wording is safe from every new arm: mid-title it stays on
+  // the board. (A title LEADING with "Test " is held back by the legacy
+  // 'test ' prefix arm — the public board's documented "Test Kitchen" trade,
+  // which predates these patterns and is unchanged here.)
+  assert.equal(titleHeldBack('The Test Match 2027'), false)
+  assert.equal(titleHeldBack('Cricket Test Match — Day 3'), false)
+  assert.equal(titleHeldBack('NRMA Insurance Pink Test Day 4 - Australia v New Zealand'), false)
+  assert.equal(titleHeldBack('NRMA Insurance West Test Day 1 - Australia v New Zealand'), false)
+  assert.equal(titleHeldBack('Crash Test Dummies (Canada) The Career-Spanning Greatest Hits Tour'), false)
+  assert.equal(titleHeldBack('The Greatest Event of the Year'), false)
+  assert.equal(titleHeldBack('A Test of Strength'), false)
+  assert.equal(titleHeldBack('Latest 2: The Sequel Night'), false)
+  assert.equal(titleHeldBack('Contest2 Champions Night'), false)
+})
+
+test('the held-back where clause carries the same app-test and test-digit arms (P1-026 residuals)', () => {
+  const arms = (titleHeldBackWhere() as { OR: Array<{ title: Record<string, string> }> }).OR
+  const matches = (title: string) => {
+    const text = title.toLowerCase()
+    return arms.some((arm) => {
+      const c = arm.title
+      if (c.startsWith && text.startsWith(c.startsWith.toLowerCase())) return true
+      if (c.endsWith && text.endsWith(c.endsWith.toLowerCase())) return true
+      if (c.equals && text === c.equals.toLowerCase()) return true
+      if (c.contains && text.includes(c.contains.toLowerCase())) return true
+      return false
+    })
+  }
+  assert.equal(matches('APP TEST Wales v Zimbabwe'), true)
+  assert.equal(matches('Ascot Racecourse Skidata Test2'), true)
+  assert.equal(matches('App Test'), true)
+  assert.equal(matches('[App Test] Internal'), true)
+  assert.equal(matches('[App Test-Internal]'), true)
+  assert.equal(matches('Skidata Test'), true)
+  assert.equal(matches('Skidata Test 2 — Ascot'), true)
+  assert.equal(matches('Test2'), true)
+  assert.equal(matches('Live Test2 Session'), true)
+  assert.equal(matches('(Test10) Internal'), true)
+  assert.equal(matches('The Test Match 2027'), false)
+  assert.equal(matches('Cricket Test Match — Day 3'), false)
+  assert.equal(matches('NRMA Insurance Pink Test Day 4 - Australia v New Zealand'), false)
+  assert.equal(matches('NRMA Insurance West Test Day 1 - Australia v New Zealand'), false)
+  assert.equal(matches('App Testing Workshop'), false)
+  assert.equal(matches('The App Test Kitchen'), false)
+  assert.equal(matches('Latest 2: The Sequel Night'), false)
+  assert.equal(matches('Contest2 Champions Night'), false)
+  for (const arm of arms) assert.equal(arm.title.mode, 'insensitive')
+})
+
+test('the two residual vendor titles badge Hidden, a pink test day stays on the board (P1-026 residuals)', () => {
+  const appTest = listingBadges({ title: 'APP TEST Wales v Zimbabwe', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'SCHEDULED' })
+  assert.equal(appTest[0].label, 'Hidden')
+  const skidata = listingBadges({ title: 'Ascot Racecourse Skidata Test2', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'SCHEDULED' })
+  assert.equal(skidata[0].label, 'Hidden')
+  const pink = listingBadges({ title: 'NRMA Insurance Pink Test Day 4 - Australia v New Zealand', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'SCHEDULED' })
+  assert.deepEqual(pink.map((badge) => badge.label), ['On the board'])
+})
+
 test('a promoter-cancelled upcoming listing badges Cancelled first; a feed-cancelled one stays on the board (P1-025)', () => {
   const own = listingBadges({ title: 'Jazz', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'CANCELLED', statusSource: 'promoter' })
   assert.deepEqual(own.map((badge) => badge.label), ['Cancelled'])
