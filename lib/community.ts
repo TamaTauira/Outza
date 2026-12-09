@@ -12,6 +12,7 @@ import { cityDef, CITIES } from '@/lib/cities'
 import { eventPath, citySlug, cityToday, addDaysKey } from '@/lib/seo'
 import { makeSeriesKey } from '@/lib/event-store'
 import { mintGuestUploadToken } from '@/lib/guest-upload-token'
+import { manageTokenExpired, mintManageToken } from '@/lib/manage-token'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
   defaultWindow, filterCommunityListings, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, sectionByKey, suburbMatches,
@@ -157,7 +158,7 @@ async function acceptVerification(eventId: string) {
   }
   const review = (ev.communityFlags ?? []).some((f) => ['SCHOOL', 'SCHOOL_ADDRESS', 'SCHOOL_IMAGE', 'CHILDREN_IMAGE', 'SPAM', 'FAST'].includes(f))
   const approvalState = review ? 'PENDING' : 'APPROVED'
-  const manageToken = randomBytes(32).toString('hex')
+  const manageToken = mintManageToken()
   const ticketUrl = ev.ticketUrl || ev.organiserUrl || eventPath(ev)
   await prisma.event.update({
     where: { id: ev.id },
@@ -227,7 +228,7 @@ export async function verifyCommunity(body: { eventId?: string; code?: string; t
 const MANAGE_SELECT = {
   id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
   suburb: true, city: true, category: true, isFree: true, price: true, imageUrl: true, ticketUrl: true, organiserUrl: true, organiserName: true,
-  status: true, recurrence: true, communityKey: true, submissionState: true, approvalState: true, locationVisibility: true, contactEmail: true,
+  status: true, recurrence: true, communityKey: true, submissionState: true, approvalState: true, locationVisibility: true, contactEmail: true, emailVerifiedAt: true,
   childrenInImage: true, imageKidSafe: true, deletedAt: true, communityFlags: true,
 } as const
 
@@ -235,6 +236,9 @@ export async function loadManagedListing(token: string) {
   const hash = hashCommunitySecret(token)
   const ev = await prisma.event.findUnique({ where: { manageTokenHash: hash }, select: MANAGE_SELECT })
   if (!ev?.communityKey || ev.deletedAt) return null
+  // RT-C07 long stop: an expired manage link reads exactly like a wrong
+  // one (the page 404s, the API 404s) — no oracle for which links exist.
+  if (manageTokenExpired(token, ev.emailVerifiedAt)) return null
   return ev
 }
 
@@ -243,7 +247,32 @@ type ManageableListing = NonNullable<Awaited<ReturnType<typeof loadManagedListin
 export async function updateManagedListing(token: string, body: Record<string, unknown>) {
   const current = await loadManagedListing(token)
   if (!current) return { ok: false as const, status: 404, error: 'That manage link doesn’t match a listing.' }
-  return applyManageAction(current, body)
+  const result = await applyManageAction(current, body)
+  if (!result.ok) return result
+  // RT-C07 lifecycle, token door only (the signed-in owner's door in
+  // updateOwnedListing never touches the link). Removal revokes: the
+  // poster ended the listing for good ("post a fresh listing if you
+  // need it back"), so the hash is cleared and no restore can revive
+  // the link. Every other successful action rotates: the link that was
+  // just used stops working, and the fresh token rides the response so
+  // the manage page moves onto it without the poster noticing. Loading
+  // the page never rotates — an email scanner's prefetch must not be
+  // able to kill the real link. Rotation is best-effort: if the write
+  // fails the action still stands and the old link keeps working, no
+  // worse than before this lifecycle existed.
+  if (body.action === 'remove') {
+    await prisma.event.update({ where: { id: current.id }, data: { manageTokenHash: null } })
+      .catch((err) => console.error('manage token revocation failed', err instanceof Error ? err.message : err))
+    return result
+  }
+  try {
+    const next = mintManageToken()
+    await prisma.event.update({ where: { id: current.id }, data: { manageTokenHash: hashCommunitySecret(next) } })
+    return { ...result, manageToken: next, managePath: `/local/manage/${next}` }
+  } catch (err) {
+    console.error('manage token rotation failed', err instanceof Error ? err.message : err)
+    return result
+  }
 }
 
 async function applyManageAction(current: ManageableListing, body: Record<string, unknown>, actorId?: string | null) {
