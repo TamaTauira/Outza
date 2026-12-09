@@ -656,9 +656,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     if (!date) { toast.error('Enter the start date as dd/mm/yyyy'); return }
     if (form.endDate.trim() && !endDate) { toast.error('Enter the end date as dd/mm/yyyy'); return }
     const startTime = form.time.trim() ? parseTimeText(form.time) : null
-    if (form.time.trim() && !startTime) { toast.error('Enter the start time as 7:30 pm'); return }
+    if (form.time.trim() && !startTime) { toast.error('Enter the start time as 7:30pm'); return }
     const finishTime = form.endTime.trim() ? parseTimeText(form.endTime) : null
-    if (form.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
+    if (form.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30pm'); return }
     const timeError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
     if (timeError) { toast.error(timeError); return }
     if (uploadedImageAttached && !imageRights) { toast.error(IMAGE_RIGHTS_ERROR); return }
