@@ -18,7 +18,38 @@ function dateKey(value: string | Date): string {
 }
 
 function icsEscape(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;')
+  // Every line-break spelling (\r\n, lone \r, lone \n) becomes the escaped
+  // form: a raw CR byte left inside a content line is a bare-CR protocol
+  // violation that strict parsers can read as a line break.
+  return value.replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;')
+}
+
+function shiftDayKey(key: string, days: number): string {
+  if (!days) return key
+  const d = new Date(`${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10).replace(/-/g, '')
+}
+
+/**
+ * A wall-clock time the calendar file may legally carry, or null when the
+ * stored value cannot be represented. '24:00' is a real source spelling of
+ * midnight at the end of the day: it becomes 00:00 on the following day
+ * (dayShift 1), which is the same instant. Anything else out of range
+ * (hour above 24, minutes above 59) has no legal RFC 5545 TIME value —
+ * emitting it verbatim produces a property strict importers reject, which
+ * can fail the whole file — so the caller treats that end as unlisted
+ * rather than emitting a broken value.
+ */
+function icsClock(value: string | null | undefined): { hm: string; dayShift: number } | null {
+  const t = hhmm(value)
+  if (!t) return null
+  const hh = Number(t.slice(0, 2))
+  const mm = Number(t.slice(3, 5))
+  if (mm > 59) return null
+  if (hh === 24 && mm === 0) return { hm: '00:00', dayShift: 1 }
+  if (hh > 23) return null
+  return { hm: t, dayShift: 0 }
 }
 
 /**
@@ -87,23 +118,24 @@ export function eventsToIcs(events: IcsEvent[], opts: { calendarName?: string; s
     const startKey = dateKey(ev.date)
     const endKey = dateKey(ev.endDate ?? ev.date)
     const tz = cityDef(ev.city).tz
-    const start = hhmm(ev.time)
-    const end = hhmm(ev.endTime)
-    const dtStart = start ? `DTSTART;TZID=${tz}:${startKey}T${start.replace(':', '')}00` : `DTSTART;VALUE=DATE:${startKey}`
+    const startClock = icsClock(ev.time)
+    const endClock = icsClock(ev.endTime)
+    const start = startClock?.hm ?? null
+    const end = endClock?.hm ?? null
+    const startDay = shiftDayKey(startKey, startClock?.dayShift ?? 0)
+    let endDay = shiftDayKey(endKey, endClock?.dayShift ?? 0)
+    const dtStart = start ? `DTSTART;TZID=${tz}:${startDay}T${start.replace(':', '')}00` : `DTSTART;VALUE=DATE:${startDay}`
     let dtEnd: string
-    let endDay = endKey
-    if (start && end && endDay === startKey && end < start) {
-      const next = new Date(`${endDay.slice(0, 4)}-${endDay.slice(4, 6)}-${endDay.slice(6, 8)}T00:00:00Z`)
-      next.setUTCDate(next.getUTCDate() + 1)
-      endDay = next.toISOString().slice(0, 10).replace(/-/g, '')
+    // A 24:00 start shifts the start a day later than the listed end day;
+    // never let the end day sit before the start day.
+    if (endDay < startDay) endDay = startDay
+    if (start && end && endDay === startDay && end < start) {
+      endDay = shiftDayKey(endDay, 1)
     }
     if (start && end && end !== '23:59') dtEnd = `DTEND;TZID=${tz}:${endDay}T${end.replace(':', '')}00`
     else if (start) dtEnd = ''
     else {
-      const next = new Date(`${endKey.slice(0, 4)}-${endKey.slice(4, 6)}-${endKey.slice(6, 8)}T00:00:00Z`)
-      next.setUTCDate(next.getUTCDate() + 1)
-      const nextKey = next.toISOString().slice(0, 10).replace(/-/g, '')
-      dtEnd = `DTEND;VALUE=DATE:${nextKey}`
+      dtEnd = `DTEND;VALUE=DATE:${shiftDayKey(endKey, 1)}`
     }
     lines.push(
       'BEGIN:VEVENT',
