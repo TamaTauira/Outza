@@ -45,6 +45,17 @@ export type RailCardEvent = {
 }
 
 /**
+ * Card title text. A spaced dash is a segment separator ("Service - Lake
+ * Macquarie"): binding it to the word after it with a non-breaking space
+ * stops the two-line clamp from leaving it dangling as the last visible
+ * glyph ("…Service -…", the owner's iPhone screenshot, 2026-12-09) — the
+ * separator moves into the clamped overflow together with its word.
+ */
+function cardTitle(raw: string): string {
+  return displayTitle(raw).replace(/ ([-–—]) /g, ' $1\u00A0')
+}
+
+/**
  * The one rail card. The Tonight / This weekend rails and the featured
  * (Spotlight) rail all render through this component, so card geometry,
  * body layout, image treatment and holding-art selection cannot drift
@@ -114,7 +125,7 @@ export function RailCard({
             {showSaves && <span className="ml-auto shrink-0 text-xs font-medium text-muted-foreground">{ev.saveCount} saves</span>}
           </div>
         )}
-        <p className="line-clamp-2 text-sm font-semibold leading-snug">{displayTitle(ev.title)}</p>
+        <p className="line-clamp-2 text-sm font-semibold leading-snug">{cardTitle(ev.title)}</p>
         {creative && <p className="truncate text-xs text-primary">{creative}</p>}
         <p className="text-xs text-muted-foreground">{time} · {place}</p>
       </div>
