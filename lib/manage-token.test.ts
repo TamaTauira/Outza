@@ -22,8 +22,8 @@ test('a minted token is a v2 token expiring twelve months out', () => {
   assert.match(token, /^v2\.\d{10}\.[0-9a-f]{64}$/)
   assert.equal(manageTokenExpiresAt(token), now - (now % 1000) + YEAR_MS)
   assert.equal(isLegacyManageToken(token), false)
-  assert.equal(manageTokenExpired(token, null, now), false)
-  assert.equal(manageTokenExpired(token, null, now + YEAR_MS + 1000), true)
+  assert.equal(manageTokenExpired(token, null, null, now), false)
+  assert.equal(manageTokenExpired(token, null, null, now + YEAR_MS + 1000), true)
 })
 
 test('two minted tokens differ (fresh randomness per mint)', () => {
@@ -35,16 +35,29 @@ test('a legacy token long-stops twelve months after verification', () => {
   const verifiedAt = new Date(1_700_000_000_000)
   assert.equal(isLegacyManageToken(legacy), true)
   assert.equal(manageTokenExpiresAt(legacy), null)
-  assert.equal(manageTokenExpired(legacy, verifiedAt, verifiedAt.getTime() + YEAR_MS - 1000), false)
-  assert.equal(manageTokenExpired(legacy, verifiedAt, verifiedAt.getTime() + YEAR_MS + 1000), true)
-  // No verification anchor on file: fail closed.
-  assert.equal(manageTokenExpired(legacy, null, verifiedAt.getTime()), true)
+  assert.equal(manageTokenExpired(legacy, verifiedAt, null, verifiedAt.getTime() + YEAR_MS - 1000), false)
+  assert.equal(manageTokenExpired(legacy, verifiedAt, null, verifiedAt.getTime() + YEAR_MS + 1000), true)
+})
+
+test('a legacy token with no verification time anchors to creation, never dying early', () => {
+  const legacy = 'b'.repeat(64)
+  const createdAt = new Date(1_700_000_000_000)
+  // A row an old code version left without emailVerifiedAt keeps its
+  // link until twelve months after creation — the fail-closed reading
+  // would have locked that poster out permanently on deploy day.
+  assert.equal(manageTokenExpired(legacy, null, createdAt, createdAt.getTime() + YEAR_MS - 1000), false)
+  assert.equal(manageTokenExpired(legacy, null, createdAt, createdAt.getTime() + YEAR_MS + 1000), true)
+  // The verification anchor wins when both exist.
+  const verifiedAt = new Date(1_750_000_000_000)
+  assert.equal(manageTokenExpired(legacy, verifiedAt, createdAt, createdAt.getTime() + YEAR_MS + 1000), false)
+  // No anchor at all (unreachable for a real row): fail closed.
+  assert.equal(manageTokenExpired(legacy, null, null, createdAt.getTime()), true)
 })
 
 test('an unrecognised token shape fails closed', () => {
-  assert.equal(manageTokenExpired('not-a-token', new Date(), Date.now()), true)
-  assert.equal(manageTokenExpired('v2.123.deadbeef', new Date(), Date.now()), true)
-  assert.equal(manageTokenExpired('', new Date(), Date.now()), true)
+  assert.equal(manageTokenExpired('not-a-token', new Date(), null, Date.now()), true)
+  assert.equal(manageTokenExpired('v2.123.deadbeef', new Date(), null, Date.now()), true)
+  assert.equal(manageTokenExpired('', new Date(), null, Date.now()), true)
 })
 
 test('community.ts wires the lifecycle: mint, expiry check, rotation, revocation', () => {
@@ -57,6 +70,14 @@ test('community.ts wires the lifecycle: mint, expiry check, rotation, revocation
   // token back to the caller; removal revokes it outright.
   assert.ok(community.includes('manageTokenHash: hashCommunitySecret(next)'), 'updateManagedListing must store the rotated hash')
   assert.ok(community.includes('manageTokenHash: null'), 'poster removal must revoke the manage token')
+  // Rotation/revocation are conditional writes: a concurrent action
+  // cannot be clobbered, and a removed listing cannot be re-armed.
+  assert.ok(community.includes('manageTokenHash: hashCommunitySecret(token), deletedAt: null'), 'rotation must be conditioned on the presented hash and a live listing')
+  assert.ok(community.includes('deletedAt: { not: null }'), 'revocation must be conditioned on the listing still being deleted')
+  // A poster whose link died has a way back: re-confirming by emailed
+  // code re-issues a fresh link for an already-confirmed listing.
+  assert.ok(community.includes('manage link re-issued'), 'acceptVerification must re-issue the manage link on re-confirmation')
+  assert.ok(community.includes("ev.submissionState !== 'PENDING_EMAIL' && ev.submissionState !== 'SUBMITTED'"), 'resendCommunityCode must serve confirmed listings too')
 })
 
 test('the manage form adopts the rotated token for its next call', () => {

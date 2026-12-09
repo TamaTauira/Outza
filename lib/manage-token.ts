@@ -19,7 +19,15 @@ import { randomBytes } from 'crypto'
  *   embedded expiry; they are long-stopped twelve months after the
  *   listing's email verification (Event.emailVerifiedAt, set in the same
  *   write that first minted the token) and rotate into the v2 format on
- *   their first successful use.
+ *   their first successful use. If a legacy row has no verification time
+ *   on file, the stop anchors to the listing's creation time instead —
+ *   that field always exists, so no legacy link dies early just because
+ *   an old code version failed to record its verification.
+ * - A poster whose link has died (expired, or rotated away by an action
+ *   whose response never reached them) is not locked out for good: the
+ *   emailed-code confirmation flow re-issues a fresh link for an
+ *   already-confirmed listing (see acceptVerification in
+ *   lib/community.ts) — the mailbox is the trust anchor throughout.
  */
 export const MANAGE_TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60
 
@@ -44,18 +52,21 @@ export function isLegacyManageToken(token: string): boolean {
 
 /**
  * Whether a presented token is past its long stop. `verifiedAt` is the
- * listing's email-verification time, the anchor for legacy tokens. A v2
- * token answers from its own embedded expiry. Any other shape fails
- * closed — in practice it cannot reach this check, because the hash
- * lookup in loadManagedListing has already matched it against a token
- * this module minted.
+ * listing's email-verification time, the anchor for legacy tokens;
+ * `createdAt` (always set) is the fallback anchor for a legacy row
+ * whose verification time was never recorded. A v2 token answers from
+ * its own embedded expiry. Any other shape fails closed — in practice
+ * it cannot reach this check, because the hash lookup in
+ * loadManagedListing has already matched it against a token this
+ * module minted.
  */
-export function manageTokenExpired(token: string, verifiedAt: Date | null | undefined, now: number = Date.now()): boolean {
+export function manageTokenExpired(token: string, verifiedAt: Date | null | undefined, createdAt?: Date | null, now: number = Date.now()): boolean {
   const exp = manageTokenExpiresAt(token)
   if (exp !== null) return now > exp
   if (isLegacyManageToken(token)) {
-    if (!verifiedAt) return true
-    return now > verifiedAt.getTime() + MANAGE_TOKEN_TTL_SECONDS * 1000
+    const anchor = verifiedAt ?? createdAt
+    if (!anchor) return true
+    return now > anchor.getTime() + MANAGE_TOKEN_TTL_SECONDS * 1000
   }
   return true
 }
