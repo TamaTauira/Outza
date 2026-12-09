@@ -16,7 +16,7 @@ import { CalendarDays, ChevronDown, ChevronUp, LayoutGrid, LayoutList, MapPin, X
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar';
 import { clearRecentAsks, writeSharedSearch } from '@/lib/shared-search';
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell';
-import { FilterMenuPanel, panelChipClass } from '@/components/filter-menu';
+import { FilterMenuPanel, FilterSheet, PanelResetFooter, panelChipClass } from '@/components/filter-menu';
 import { cn } from '@/lib/utils';
 import { boardDisplayName, CITIES, cityDef, DEFAULT_CITY } from '@/lib/cities';
 import { CityPicker } from '@/components/city-picker';
@@ -146,6 +146,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // The embedded filter menu: one panel for desktop and phone alike,
   // opened from the rail's Filters segment.
   const [panelOpen, setPanelOpen] = useState(false);
+  const filtersBtnRef = useRef<HTMLButtonElement>(null);
   // Closing the panel dismisses any open calendar, so a stale open
   // can never greet the next panel open.
   useEffect(() => {
@@ -991,7 +992,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </datalist>
                 )}
                 filtersControl={(
-                  <button type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
+                  <button ref={filtersBtnRef} type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
                     Filters
                     {activeFilterCount > 0 && (
                       <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
@@ -1105,60 +1106,73 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 </div>
               ) : null}
 
-              {panelOpen ? (
-                <div className="px-3 pt-2.5 md:hidden">
-                  <FilterMenuPanel
-                    filters={staged?.filters ?? filters}
-                    onChange={staged ? applyStagedPanelFilters : applyPanelFilters}
-                    when={staged ? stagedMenuWhen : menuWhen}
-                    onWhen={staged ? applyStagedMenuWhen : applyMenuWhen}
-                    city={city}
-                    lead={[
-                      { key: 'today', label: 'Day', active: staged ? stagedPlanKey === 'today' : planKey === 'today', onClick: () => (staged ? applyStagedPlan('today') : applyPlan('today')) },
-                      { key: 'tonight', label: 'Night', active: staged ? stagedPlanKey === 'tonight' : planKey === 'tonight', onClick: () => (staged ? applyStagedPlan('tonight') : applyPlan('tonight')) },
-                      { key: 'weekend', label: 'Weekend', active: staged ? stagedPlanKey === 'weekend' : planKey === 'weekend', onClick: () => (staged ? applyStagedPlan('weekend') : applyPlan('weekend')) },
-                    ]}
-                    leadExtra={(
-                  <Popover modal open={calOpenMobile} onOpenChange={(open) => {
-                    setCalOpenMobile(open);
-                    if (open) {
-                      const iso = (staged?.filters.dateFrom ?? filters.dateFrom) || (staged?.day ?? day);
-                      if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
-                    }
-                  }}>
-                    <PopoverTrigger asChild>
-                      <button type="button" aria-pressed={staged ? stagedCustomDate : customDate} className={panelChipClass(staged ? stagedCustomDate : customDate)}>
-                        <CalendarDays className="h-4 w-4" /> {(staged ? stagedCustomDate : customDate) && (staged?.day ?? day) ? shortDate((staged?.day ?? day) as string) : 'Pick a date'}
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0" align="start">
-                      <Calendar
-                        mode="single"
-                        month={calMonth}
-                        onMonthChange={setCalMonth}
-                        selected={(staged?.day ?? day) ? new Date(`${(staged?.day ?? day) as string}T12:00:00`) : undefined}
-                        disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
-                        onSelect={(d) => {
-                          if (!d) return;
-                          const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                          if (staged) applyStagedDate(iso);
-                          else {
-                            setDay(iso);
-                            pinWindow('all');
-                            setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
-                          }
-                          setCalOpenMobile(false);
-                        }}
-                        initialFocus />
-                    </PopoverContent>
-                  </Popover>
-                    )}
+              {/* Phone mount: the same panel in the bottom sheet (FilterSheet, owner pick
+                  2026-12-10) — the desktop mount above keeps the inline panel. The sheet's
+                  pinned footer is the panel's own PanelResetFooter; the panel omits its copy. */}
+              <FilterSheet
+                open={panelOpen}
+                onDiscard={closePanel}
+                onCloseAutoFocus={(event) => { event.preventDefault(); filtersBtnRef.current?.focus() }}
+                footer={(
+                  <PanelResetFooter
                     showReset={!isDefaultBrowse}
                     onReset={staged ? resetStaged : resetAllFilters}
                     onApply={applyStaged}
                   />
-                </div>
-              ) : null}
+                )}
+              >
+                <FilterMenuPanel
+                  filters={staged?.filters ?? filters}
+                  onChange={staged ? applyStagedPanelFilters : applyPanelFilters}
+                  when={staged ? stagedMenuWhen : menuWhen}
+                  onWhen={staged ? applyStagedMenuWhen : applyMenuWhen}
+                  city={city}
+                  lead={[
+                    { key: 'today', label: 'Day', active: staged ? stagedPlanKey === 'today' : planKey === 'today', onClick: () => (staged ? applyStagedPlan('today') : applyPlan('today')) },
+                    { key: 'tonight', label: 'Night', active: staged ? stagedPlanKey === 'tonight' : planKey === 'tonight', onClick: () => (staged ? applyStagedPlan('tonight') : applyPlan('tonight')) },
+                    { key: 'weekend', label: 'Weekend', active: staged ? stagedPlanKey === 'weekend' : planKey === 'weekend', onClick: () => (staged ? applyStagedPlan('weekend') : applyPlan('weekend')) },
+                  ]}
+                  leadExtra={(
+                <Popover modal open={calOpenMobile} onOpenChange={(open) => {
+                  setCalOpenMobile(open);
+                  if (open) {
+                    const iso = (staged?.filters.dateFrom ?? filters.dateFrom) || (staged?.day ?? day);
+                    if (iso) setCalMonth(new Date(`${iso}T12:00:00`));
+                  }
+                }}>
+                  <PopoverTrigger asChild>
+                    <button type="button" aria-pressed={staged ? stagedCustomDate : customDate} className={panelChipClass(staged ? stagedCustomDate : customDate)}>
+                      <CalendarDays className="h-4 w-4" /> {(staged ? stagedCustomDate : customDate) && (staged?.day ?? day) ? shortDate((staged?.day ?? day) as string) : 'Pick a date'}
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent className="z-[100] w-auto p-0" align="start">
+                    <Calendar
+                      mode="single"
+                      month={calMonth}
+                      onMonthChange={setCalMonth}
+                      selected={(staged?.day ?? day) ? new Date(`${(staged?.day ?? day) as string}T12:00:00`) : undefined}
+                      disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                      onSelect={(d) => {
+                        if (!d) return;
+                        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                        if (staged) applyStagedDate(iso);
+                        else {
+                          setDay(iso);
+                          pinWindow('all');
+                          setFilters((f) => ({ ...f, dateFrom: '', dateTo: '', datePreset: '' }));
+                        }
+                        setCalOpenMobile(false);
+                      }}
+                      initialFocus />
+                  </PopoverContent>
+                </Popover>
+                  )}
+                  showReset={!isDefaultBrowse}
+                  onReset={staged ? resetStaged : resetAllFilters}
+                  onApply={applyStaged}
+                  omitFooter
+                />
+              </FilterSheet>
             </>
           }
 

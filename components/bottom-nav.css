@@ -456,7 +456,8 @@
 }
 
 .vp-ask-sheet,
-.vp-menu-sheet {
+.vp-menu-sheet,
+.vp-filter-sheet {
   left: 0 !important;
   right: 0 !important;
   bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom)) !important;
@@ -486,7 +487,8 @@
 }
 
 .dark .vp-ask-sheet,
-.dark .vp-menu-sheet {
+.dark .vp-menu-sheet,
+.dark .vp-filter-sheet {
   border-bottom-color: hsl(var(--border));
 }
 
@@ -521,9 +523,46 @@ html.vp-ask-open:not(.vp-menu-open) .vp-bottom-nav {
   overscroll-behavior: contain;
 }
 
+/* The filter sheet (FilterSheet, owner pick 2026-12-10) covers the bar
+   like the menu sheet: Apply sits at the screen's foot, where the thumb
+   is. The sheet itself never scrolls — its panel scrolls in the region
+   above the pinned Reset + Apply footer. */
+.vp-filter-sheet {
+  bottom: 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: calc(1.25rem + var(--vp-safe-bottom));
+}
+
+/* The approved filter sheet (Option A of the pop-out pack) carries no
+   header row and no close button: the panel deliberately has no header
+   of its own — the sticky row's Filters button carries the count — and
+   the sheet's exits are the scrim, the drag and Escape, every one a
+   discard. The shared shell still renders its title (the sheet's
+   accessible name, and where focus lands on open) and its close
+   button; for this sheet the header is visually hidden and the button
+   is not painted. The shell's children are fixed in order — handle,
+   header, then this sheet's scroll region and footer — so the header
+   is the second child and the close button the only direct-child
+   button. */
+.vp-filter-sheet > div:nth-child(2) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.vp-filter-sheet > button {
+  display: none;
+}
+
 /* The sheet backdrop has to cover map cards, chips and markers, which used to paint above z-50. */
 html.vp-menu-open [data-state='open'].fixed.inset-0,
-html.vp-ask-open [data-state='open'].fixed.inset-0 {
+html.vp-ask-open [data-state='open'].fixed.inset-0,
+html.vp-filter-open [data-state='open'].fixed.inset-0 {
   z-index: 70;
 }
 
@@ -588,7 +627,8 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
   .vp-bottom-nav,
   .vp-ticket-bar,
   .vp-ask-sheet,
-  .vp-menu-sheet {
+  .vp-menu-sheet,
+  .vp-filter-sheet {
     left: env(viewport-segment-left 0 0) !important;
     width: env(viewport-segment-width 0 0) !important;
     right: auto !important;
@@ -620,7 +660,8 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
   .vp-bottom-nav,
   .vp-ticket-bar,
   .vp-ask-sheet,
-  .vp-menu-sheet {
+  .vp-menu-sheet,
+  .vp-filter-sheet {
     left: 0 !important;
     width: env(fold-left) !important;
     right: auto !important;
@@ -662,7 +703,8 @@ html.vp-ask-open [data-state='open'].fixed.inset-0 {
   }
 
   .vp-menu-sheet,
-  .vp-ask-sheet {
+  .vp-ask-sheet,
+  .vp-filter-sheet {
     max-height: calc(env(viewport-segment-height 0 0) - 4.5rem);
   }
 
@@ -730,7 +772,8 @@ html[data-vp-fold='side'] .vp-bottom-nav {
 
 html[data-vp-fold='side'] .vp-ticket-bar,
 html[data-vp-fold='side'] .vp-ask-sheet,
-html[data-vp-fold='side'] .vp-menu-sheet {
+html[data-vp-fold='side'] .vp-menu-sheet,
+html[data-vp-fold='side'] .vp-filter-sheet {
   left: 0 !important;
   width: calc((100% - 24px) / 2) !important;
   right: auto !important;
@@ -822,7 +865,8 @@ html[data-vp-fold='stack'] body {
 }
 
 html[data-vp-fold='stack'] .vp-menu-sheet,
-html[data-vp-fold='stack'] .vp-ask-sheet {
+html[data-vp-fold='stack'] .vp-ask-sheet,
+html[data-vp-fold='stack'] .vp-filter-sheet {
   max-height: calc((100dvh - 24px) / 2 - 3.5rem);
   min-height: 0;
 }
@@ -857,7 +901,8 @@ html[data-vp-fold='stack'] .vp-hinge {
   }
 
   .vp-menu-sheet,
-  .vp-ask-sheet {
+  .vp-ask-sheet,
+  .vp-filter-sheet {
     max-height: calc(env(fold-top) - 4.5rem);
   }
 
