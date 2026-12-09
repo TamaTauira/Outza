@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { foldIcsLine } from './ics'
+import { eventsToIcs, foldIcsLine } from './ics'
 
 function unfold(value: string): string {
   return value.replace(/\r\n[ \t]/g, '')
@@ -47,4 +47,58 @@ test('ICS lines fold on UTF-8 octets and keep a surrogate pair intact', () => {
   assert.equal(unfold(withAccent), accented)
   assert.ok(withAccent.split('\r\n').some((line) => line.includes('é')))
   for (const line of withAccent.split('\r\n')) assert.ok(Buffer.byteLength(line, 'utf8') <= 75)
+})
+
+const STAMP = new Date('2026-12-09T00:00:00Z')
+
+test('a lone carriage return in free text is escaped, never a raw CR byte', () => {
+  const out = eventsToIcs(
+    [{ id: 'x1', title: 'Line one\rLine two', date: '2026-12-20', time: '19:00', endTime: '21:00', venueName: 'Hall\rMain', city: 'Sydney' }],
+    { stamp: STAMP },
+  )
+  const withoutCrlf = out.replace(/\r\n/g, '')
+  assert.equal(withoutCrlf.includes('\r'), false)
+  assert.equal(withoutCrlf.includes('\n'), false)
+  assert.ok(out.includes('SUMMARY:Line one\\nLine two'))
+})
+
+test("an end time of '24:00' becomes midnight at the end of that day", () => {
+  const out = eventsToIcs(
+    [{ id: 'x2', title: 'Open till midnight', date: '2026-12-20', time: '20:00', endTime: '24:00', venueName: 'Bar', city: 'Sydney' }],
+    { stamp: STAMP },
+  )
+  assert.ok(out.includes('DTSTART;TZID=Australia/Sydney:20261220T200000'))
+  assert.ok(out.includes('DTEND;TZID=Australia/Sydney:20261221T000000'))
+})
+
+test('an out-of-range end time is dropped, never emitted verbatim', () => {
+  const out = eventsToIcs(
+    [{ id: 'x3', title: 'Odd end', date: '2026-12-20', time: '19:00', endTime: '19:75', venueName: 'Bar', city: 'Sydney' }],
+    { stamp: STAMP },
+  )
+  assert.equal(out.includes('197500'), false)
+  assert.equal(out.includes('DTEND'), false)
+  assert.ok(out.includes('DTSTART;TZID=Australia/Sydney:20261220T190000'))
+})
+
+test('an out-of-range start time falls back to an all-day event', () => {
+  const out = eventsToIcs(
+    [{ id: 'x4', title: 'Odd start', date: '2026-12-20', time: '25:00', endTime: null, venueName: 'Bar', city: 'Sydney' }],
+    { stamp: STAMP },
+  )
+  assert.equal(out.includes('T250000'), false)
+  assert.ok(out.includes('DTSTART;VALUE=DATE:20261220'))
+  assert.ok(out.includes('DTEND;VALUE=DATE:20261221'))
+})
+
+test('ordinary shapes are unchanged: overnight rollover and no-end events', () => {
+  const out = eventsToIcs(
+    [
+      { id: 'x5', title: 'Warehouse', date: '2026-12-22', time: '22:00', endTime: '01:00', venueName: 'Shed', city: 'Sydney' },
+      { id: 'x6', title: 'No end listed', date: '2026-12-22', time: '19:00', endTime: null, venueName: 'Hall', city: 'Perth' },
+    ],
+    { stamp: STAMP },
+  )
+  assert.ok(out.includes('DTEND;TZID=Australia/Sydney:20261223T010000'))
+  assert.ok(out.includes('DTSTART;TZID=Australia/Perth:20261222T190000'))
 })
