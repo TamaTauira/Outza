@@ -48,3 +48,12 @@ export function sampleWatchEmail() {
   if (!mail) throw new Error('Sample digest was empty')
   return mail
 }
+
+/**
+ * Sample previews are a build-time tool only: they render on preview
+ * deployments and in local dev, never on production. VERCEL_ENV is the
+ * signal lib/canonical-host.js already uses to tell deployments apart.
+ */
+export function emailPreviewsEnabled(): boolean {
+  return process.env.VERCEL_ENV !== 'production'
+}
