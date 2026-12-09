@@ -11,43 +11,53 @@ const FOOTER_LINKS = [
   { href: '/terms', label: 'Terms' },
   { href: '/contact', label: 'Contact' },
   { href: '/about', label: 'About' },
-  { href: '/promoters', label: 'For promoters' },
+  { href: '/promoters', label: 'Promoters' },
   { href: '/about#weekly-digest', label: 'Weekly digest' },
 ] as const
 
 /**
- * The slim footer (owner-approved 2026-12-04): one acknowledgement line and
- * one row — © line, the utility links and all seven social channels (the
- * owner's approval amendment: every social link is shown).
- * Everything that used to live here (columns, cities, the digest form, the
- * full acknowledgement card, the disclaimer and the legal list) now lives
- * on the About hub (/about) or in the main navigation.
+ * The polished footer, v3 (staged 2026-12-09 for owner pick): one shared
+ * component on a single left grid, in three quiet groups separated by
+ * hairlines on a 24px rhythm — the acknowledgement (smallest, muted, set
+ * on the measure), the six utility links on a single nowrap row with dot
+ * separators (the "For promoters" label shortens to "Promoters"; the row's
+ * type size is set by the footer block in app/globals.css — variant B
+ * 11px / variant C 12px), and a bottom group carrying all seven socials
+ * on the grid with the © line last. On desktop the bottom group becomes
+ * one row: © left, socials right. Everything that used to live here
+ * (columns, cities, the digest form, the full acknowledgement card, the
+ * disclaimer and the legal list) lives on the About hub (/about) or in
+ * the main navigation.
  */
 export function SiteFooter() {
   const year = new Date().getFullYear()
   return (
     <footer className="vp-site-footer mt-10 border-t border-border">
-      <div className="vp-wrap px-4 py-6 sm:px-6">
-        <p className="text-xs leading-relaxed text-muted-foreground">
+      <div className="vp-wrap px-4 py-8 sm:px-6 sm:py-10">
+        <p className="vp-footer-ack text-xs leading-relaxed text-muted-foreground">
           <Link href="/about#acknowledgement-of-country" className="hover:text-foreground hover:underline">
             {FOOTER_ACKNOWLEDGEMENT_LINE}
           </Link>
         </p>
-        <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="text-sm text-muted-foreground">© {year} VibePeep</p>
-          <nav aria-label="Footer" className="flex flex-wrap items-center">
+        <nav aria-label="Footer" className="vp-footer-nav mt-6 border-t border-border pt-4">
+          <div className="flex flex-nowrap items-center">
             {/* The separator trails its link (and the last link carries
-                none), so a wrapped line never starts with a stray "·". */}
+                none), so the row reads as one dotted line at any width. */}
             {FOOTER_LINKS.map((link, index) => (
-              <span key={link.href} className="flex items-center">
+              <span key={link.href} className="flex shrink-0 items-center whitespace-nowrap">
                 <Link href={link.href} className="vp-foot-link">{link.label}</Link>
                 {index < FOOTER_LINKS.length - 1 && (
-                  <span aria-hidden="true" className="mx-1 text-muted-foreground">·</span>
+                  <span aria-hidden="true" className="vp-footer-sep text-muted-foreground">·</span>
                 )}
               </span>
             ))}
-          </nav>
-          <ul className="ml-auto flex flex-wrap gap-[0.125rem]" aria-label="VibePeep on social">
+          </div>
+        </nav>
+        <div className="mt-6 flex flex-col border-t border-border pt-6 sm:flex-row sm:items-center sm:justify-between">
+          <ul
+            className="-ml-[0.375rem] flex gap-1 sm:order-2 sm:-mr-[0.375rem] sm:ml-0"
+            aria-label="VibePeep on social"
+          >
             {FOOTER_SOCIAL.map((item) => (
               <li key={item.id}>
                 <a
@@ -62,6 +72,7 @@ export function SiteFooter() {
               </li>
             ))}
           </ul>
+          <p className="mt-4 text-xs text-muted-foreground sm:order-1 sm:mt-0">© {year} VibePeep</p>
         </div>
       </div>
     </footer>
