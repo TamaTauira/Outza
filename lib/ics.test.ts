@@ -102,3 +102,32 @@ test('ordinary shapes are unchanged: overnight rollover and no-end events', () =
   assert.ok(out.includes('DTEND;TZID=Australia/Sydney:20261223T010000'))
   assert.ok(out.includes('DTSTART;TZID=Australia/Perth:20261222T190000'))
 })
+
+test("a start time of '24:00' moves the event to midnight starting the next day", () => {
+  const out = eventsToIcs(
+    [{ id: 'x7', title: 'Starts at the midnight close', date: '2026-12-20', time: '24:00', endTime: '01:00', venueName: 'Bar', city: 'Sydney' }],
+    { stamp: STAMP },
+  )
+  assert.ok(out.includes('DTSTART;TZID=Australia/Sydney:20261221T000000'))
+  // The end day clamps up to the shifted start day, so the end stays after the start.
+  assert.ok(out.includes('DTEND;TZID=Australia/Sydney:20261221T010000'))
+})
+
+test('control characters other than tab are stripped from text values', () => {
+  const out = eventsToIcs(
+    [{ id: 'x8', title: 'Gig\x0Bnight\x07', date: '2026-12-20', time: '19:00', endTime: '21:00', venueName: 'Hall', city: 'Sydney' }],
+    { stamp: STAMP },
+  )
+  assert.ok(out.includes('SUMMARY:Gignight'))
+  const withoutCrlf = out.replace(/\r\n/g, '')
+  assert.equal(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(withoutCrlf), false)
+})
+
+test('a malformed date with a 24:00 end does not throw', () => {
+  assert.doesNotThrow(() =>
+    eventsToIcs(
+      [{ id: 'x9', title: 'Bad date', date: 'not-a-date', time: '20:00', endTime: '24:00', venueName: 'Bar', city: 'Sydney' }],
+      { stamp: STAMP },
+    ),
+  )
+})
