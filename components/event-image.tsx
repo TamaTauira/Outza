@@ -21,6 +21,8 @@ interface Props {
   compact?: boolean
   /** Kept for callers. Photos are contained over the edge-melt fill, never cropped. */
   crop?: boolean
+  /** Fill the frame with the photo (object-cover, no edge melt). The rail cards use it: their 4:3 frame crops instead of letterboxing over the melt. */
+  fillFrame?: boolean
   /** Unused. Category colour used to paint a band behind the photo. */
   accent?: string
   /** Genre used to pick the placeholder artwork when the event has no picture. */
@@ -74,6 +76,7 @@ export function EventImage({
   alt,
   sizes,
   priority,
+  fillFrame,
   category,
   subTags,
   slot,
@@ -192,13 +195,7 @@ export function EventImage({
       style={Object.keys(photoStyle).length ? (photoStyle as CSSProperties) : undefined}
       aria-busy={waiting || undefined}
     >
-      <span className="vp-photo-melt" aria-hidden>
-        {MELT_SIDES.flatMap((side) => [
-          <MeltImage key={`${side}-deep`} src={meltSrc} side={side} depth="deep" priority={priority} />,
-          <MeltImage key={`${side}-soft`} src={meltSrc} side={side} depth="soft" priority={priority} />,
-        ])}
-      </span>
-      <span className={cn('vp-photo-fit', !ratio && 'is-open')}>
+      {fillFrame ? (
         <StageImage
           src={stage.src}
           srcSet={stage.srcSet}
@@ -207,10 +204,33 @@ export function EventImage({
           optimized={optimized}
           priority={priority}
           className={cn('vp-photo-feather', className)}
+          cover
           onLoad={onMeasured}
           onError={() => onMeasured(null)}
         />
-      </span>
+      ) : (
+        <>
+          <span className="vp-photo-melt" aria-hidden>
+            {MELT_SIDES.flatMap((side) => [
+              <MeltImage key={`${side}-deep`} src={meltSrc} side={side} depth="deep" priority={priority} />,
+              <MeltImage key={`${side}-soft`} src={meltSrc} side={side} depth="soft" priority={priority} />,
+            ])}
+          </span>
+          <span className={cn('vp-photo-fit', !ratio && 'is-open')}>
+            <StageImage
+              src={stage.src}
+              srcSet={stage.srcSet}
+              alt={alt}
+              sizes={sizes}
+              optimized={optimized}
+              priority={priority}
+              className={cn('vp-photo-feather', className)}
+              onLoad={onMeasured}
+              onError={() => onMeasured(null)}
+            />
+          </span>
+        </>
+      )}
     </span>
   )
 }
@@ -232,6 +252,7 @@ function StageImage({
   optimized,
   priority,
   className,
+  cover,
   onLoad,
   onError,
 }: {
@@ -241,13 +262,15 @@ function StageImage({
   sizes: string
   optimized: boolean
   priority?: boolean
+  cover?: boolean
   className?: string
   onLoad?: (img: HTMLImageElement) => void
   onError?: () => void
 }) {
   // The sharp layer is contained, so the whole photo shows uncropped over
-  // the edge-melt fill.
-  const fit = cn('object-contain', className)
+  // the edge-melt fill — unless the caller fills the frame (cover), where
+  // the photo crops to the frame and no melt shows behind it.
+  const fit = cn(cover ? 'object-cover' : 'object-contain', className)
   if (optimized && !srcSet) {
     return (
       <Image

@@ -45,6 +45,17 @@ export type RailCardEvent = {
 }
 
 /**
+ * Card title text. A spaced dash is a segment separator ("Service - Lake
+ * Macquarie"): binding it to the word after it with a non-breaking space
+ * stops the two-line clamp from leaving it dangling as the last visible
+ * glyph ("…Service -…", the owner's iPhone screenshot, 2026-12-09) — the
+ * separator moves into the clamped overflow together with its word.
+ */
+function cardTitle(raw: string): string {
+  return displayTitle(raw).replace(/ ([-–—]) /g, ' $1\u00A0')
+}
+
+/**
  * The one rail card. The Tonight / This weekend rails and the featured
  * (Spotlight) rail all render through this component, so card geometry,
  * body layout, image treatment and holding-art selection cannot drift
@@ -98,7 +109,7 @@ export function RailCard({
   return (
     <Link href={eventPath(ev)} scroll={false} className={cn('block w-[200px] shrink-0 overflow-hidden rounded-card border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:shadow-md lg:w-auto', className)}>
       <div className="relative aspect-[4/3] bg-card">
-        <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" alt="" sizes={eventImageSizes('rail')} category={ev.category} subTags={ev.subTags} slot="card" />
+        <EventImage image={ev.imageAsset} picture={eventPictureFrom(ev)} src={ev.imageUrl} sourceWidth={ev.imageWidth} sourceHeight={ev.imageHeight} kind="card" fillFrame alt="" sizes={eventImageSizes('rail')} category={ev.category} subTags={ev.subTags} slot="card" />
         {badge !== undefined ? badge : ev.sponsored && <span className="vp-media-chip absolute left-2 top-2 rounded-full px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wide">Sponsored</span>}
         <span className="vp-media-chip absolute bottom-2 right-2 rounded-full px-1.5 py-0.5 font-mono text-xs">{[price.prefix, price.value].filter(Boolean).join(' ')}</span>
       </div>
@@ -114,7 +125,7 @@ export function RailCard({
             {showSaves && <span className="ml-auto shrink-0 text-xs font-medium text-muted-foreground">{ev.saveCount} saves</span>}
           </div>
         )}
-        <p className="line-clamp-2 text-sm font-semibold leading-snug">{displayTitle(ev.title)}</p>
+        <p className="line-clamp-2 text-sm font-semibold leading-snug">{cardTitle(ev.title)}</p>
         {creative && <p className="truncate text-xs text-primary">{creative}</p>}
         <p className="text-xs text-muted-foreground">{time} · {place}</p>
       </div>
