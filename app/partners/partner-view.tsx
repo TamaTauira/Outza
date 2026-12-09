@@ -96,8 +96,8 @@ export function PartnerView({ overview, list, filters }: { overview: PartnerOver
         <p id="sourced-total" className="text-sm font-semibold text-muted-foreground">Events sourced</p>
         <p className="mt-1 font-display text-5xl font-bold tabular-nums tracking-tight">{n(overview.total)}</p>
         <p className="mt-2 text-sm text-muted-foreground">Every listing stored from your sources, in every state. This total is not filtered.</p>
-        {overview.heldBack > 0 ? (
-          <p className="mt-1 text-sm text-muted-foreground">This total includes {n(overview.heldBack)} held-back test or QA titles. The list and CSV below leave those out, so they total that many fewer than the figures here.</p>
+        {overview.heldBack > 0 && filters.status === 'any' && !filters.q && !filters.city && !filters.category && filters.price === 'any' && filters.claimed === 'any' && !filters.from && !filters.to ? (
+          <p className="mt-1 text-sm text-muted-foreground">This total includes {n(overview.heldBack)} held-back {overview.heldBack === 1 ? 'title' : 'titles'} that stay off the board — test and QA records among them. The list and CSV below leave them out and come to {n(overview.total - overview.heldBack)}.</p>
         ) : null}
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div><dt className="text-xs text-muted-foreground">On the board</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.onBoard)}</dd></div>
@@ -367,7 +367,7 @@ export function PartnerView({ overview, list, filters }: { overview: PartnerOver
           <Stat label="In review" value={n(overview.inReview)} />
           <Stat label="Removed" value={n(overview.removed)} />
           <Stat label="Duplicates" value={n(overview.duplicates)} />
-          <Stat label="Cancelled" value={n(overview.cancelled)} />
+          <Stat label="Cancelled" value={n(overview.cancelled)} hint="Counts every cancelled listing, even ones already counted in a state above." />
           <Stat label="Claimed by an owner" value={n(overview.claimed)} />
           <Stat label="Open problem reports" value={n(overview.openReports)} />
         </div>

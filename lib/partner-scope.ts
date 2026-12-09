@@ -215,9 +215,10 @@ export function partnerPrimaryScopeWhere(scope: PartnerSourceScope[]): Prisma.Ev
  * at title edges only: titleHeldBack trims its input and the Where form cannot,
  * so an edge fenced only by a character from the JS trim set that the arms do not
  * carry — the Unicode space separators (non-breaking, thin, ideographic and the
- * rest), the BOM, vertical tab and form feed; the sets carry the ASCII whitespace
- * and control characters — is seen by the JS side alone (likewise a tab against
- * the older exact-match arms above). No stored title has an edge like that.
+ * rest), the line and paragraph separators, the BOM, vertical tab and form feed
+ * (the sets carry space, tab, LF and CR) — is seen by the JS side alone (likewise
+ * a tab against the older exact-match arms above). No stored title has an edge
+ * like that.
  */
 const VENDOR_PHRASE_LEADING = [' ', '\t', '\n', '\r', '-', '–', '—', '(', '[', ':', '*']
 const VENDOR_PHRASE_TRAILING = [' ', '\t', '\n', '\r', '-', '–', '—', ')', ']', ':', ',', '.', '!', '?', '*']
