@@ -32,7 +32,9 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ success: true, eventsAdded, errors, sourcesRun, cycleOk: cycleOk ?? null })
   } catch (err: any) {
-    console.error('Refresh failed:', err?.message)
-    return NextResponse.json({ success: false, error: err?.message }, { status: 500 })
+    // RT-C33: the detail stays in the server log; the body gets a
+    // generic line, never the thrown error's message.
+    console.error('Refresh failed:', err)
+    return NextResponse.json({ success: false, error: 'Refresh failed' }, { status: 500 })
   }
 }
