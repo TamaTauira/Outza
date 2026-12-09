@@ -8,7 +8,7 @@ import { Bell, CalendarDays, Check, ChevronDown, ChevronUp, Heart, LayoutGrid, L
 import { SaveButton } from '@/components/save-button'
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar'
 import { writeSharedSearch } from '@/lib/shared-search'
-import { LocalFilterMenuPanel, panelChipClass } from '@/components/filter-menu'
+import { FilterSheet, LocalFilterMenuPanel, PanelResetFooter, panelChipClass } from '@/components/filter-menu'
 import { ViewToggle } from '@/components/view-toggle'
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell'
 import { CategoryChip } from '@/components/filter-chips'
@@ -670,61 +670,73 @@ export function LocalBrowse({
               />
             </div>
           ) : null}
-          {panelOpen ? (
-            <div className="px-3 pt-2.5 md:hidden">
-              <LocalFilterMenuPanel
-                types={LOCAL_TILES}
-                pickedTypes={shownCategories}
-                onToggleType={staged ? pickStagedType : pick}
-                suburb={staged?.suburb ?? suburb}
-                suburbs={suburbs}
-                onSuburb={staged ? stagedOnSuburb : setSuburb}
-                isFree={staged?.isFree ?? isFree}
-                isLGBTI={staged?.isLGBTI ?? isLGBTI}
-                onToggle={staged ? stagedOnToggle : onToggleFilter}
-                when={staged?.when ?? when}
-                onPreset={staged ? stagedOnPreset : onPreset}
-                dateFrom={staged?.dateFrom ?? dateFrom}
-                dateTo={staged?.dateTo ?? dateTo}
-                onRange={staged ? stagedOnRange : onRange}
-                lead={[
-                  { key: 'today', label: 'Day', active: staged ? !stagedRangeActive && staged.when === 'today' : !rangeActive && when === 'today', onClick: () => (staged ? stagedLeadPick('today') : committedLeadPick('today')) },
-                  { key: 'tonight', label: 'Night', active: staged ? !stagedRangeActive && staged.when === 'tonight' : !rangeActive && when === 'tonight', onClick: () => (staged ? stagedLeadPick('tonight') : committedLeadPick('tonight')) },
-                  { key: 'weekend', label: 'Weekend', active: staged ? !stagedRangeActive && staged.when === 'weekend' : !rangeActive && when === 'weekend', onClick: () => (staged ? stagedLeadPick('weekend') : committedLeadPick('weekend')) },
-                ]}
-                leadExtra={(
-              <Popover modal open={calOpenMobile} onOpenChange={setCalOpenMobile}>
-                <PopoverTrigger asChild>
-                  <button type="button" aria-pressed={staged ? stagedPickedDate : pickedDate} className={panelChipClass(staged ? stagedPickedDate : pickedDate)}>
-                    <CalendarDays className="h-4 w-4" /> {(staged ? stagedPickedDate : pickedDate) ? (staged ? stagedWhenLabel : whenLabel) : 'Pick a date'}
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={(staged ? stagedPickedDate : pickedDate) ? new Date(`${(staged?.when ?? when)}T12:00:00`) : undefined}
-                    disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
-                    onSelect={(d) => {
-                      if (!d) return
-                      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-                      if (staged) stagedLeadPick(iso)
-                      else {
-                        onRange('', '')
-                        setWhen(iso)
-                      }
-                      setCalOpenMobile(false)
-                    }}
-                    initialFocus
-                  />
-                </PopoverContent>
-              </Popover>
-                )}
+          {/* Phone mount: the same panel in the bottom sheet (FilterSheet, owner pick
+              2026-12-10) — the desktop mount above keeps the inline panel. The sheet's
+              pinned footer is the panel's own PanelResetFooter; the panel omits its copy. */}
+          <FilterSheet
+            open={panelOpen}
+            onDiscard={closePanel}
+            footer={(
+              <PanelResetFooter
                 showReset={!isDefaultLocal}
                 onReset={staged ? resetStaged : onResetFilters}
                 onApply={applyStaged}
               />
-            </div>
-          ) : null}
+            )}
+          >
+            <LocalFilterMenuPanel
+              types={LOCAL_TILES}
+              pickedTypes={shownCategories}
+              onToggleType={staged ? pickStagedType : pick}
+              suburb={staged?.suburb ?? suburb}
+              suburbs={suburbs}
+              onSuburb={staged ? stagedOnSuburb : setSuburb}
+              isFree={staged?.isFree ?? isFree}
+              isLGBTI={staged?.isLGBTI ?? isLGBTI}
+              onToggle={staged ? stagedOnToggle : onToggleFilter}
+              when={staged?.when ?? when}
+              onPreset={staged ? stagedOnPreset : onPreset}
+              dateFrom={staged?.dateFrom ?? dateFrom}
+              dateTo={staged?.dateTo ?? dateTo}
+              onRange={staged ? stagedOnRange : onRange}
+              lead={[
+                { key: 'today', label: 'Day', active: staged ? !stagedRangeActive && staged.when === 'today' : !rangeActive && when === 'today', onClick: () => (staged ? stagedLeadPick('today') : committedLeadPick('today')) },
+                { key: 'tonight', label: 'Night', active: staged ? !stagedRangeActive && staged.when === 'tonight' : !rangeActive && when === 'tonight', onClick: () => (staged ? stagedLeadPick('tonight') : committedLeadPick('tonight')) },
+                { key: 'weekend', label: 'Weekend', active: staged ? !stagedRangeActive && staged.when === 'weekend' : !rangeActive && when === 'weekend', onClick: () => (staged ? stagedLeadPick('weekend') : committedLeadPick('weekend')) },
+              ]}
+              leadExtra={(
+            <Popover modal open={calOpenMobile} onOpenChange={setCalOpenMobile}>
+              <PopoverTrigger asChild>
+                <button type="button" aria-pressed={staged ? stagedPickedDate : pickedDate} className={panelChipClass(staged ? stagedPickedDate : pickedDate)}>
+                  <CalendarDays className="h-4 w-4" /> {(staged ? stagedPickedDate : pickedDate) ? (staged ? stagedWhenLabel : whenLabel) : 'Pick a date'}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <Calendar
+                  mode="single"
+                  selected={(staged ? stagedPickedDate : pickedDate) ? new Date(`${(staged?.when ?? when)}T12:00:00`) : undefined}
+                  disabled={today ? { before: new Date(`${today}T00:00:00`) } : undefined}
+                  onSelect={(d) => {
+                    if (!d) return
+                    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                    if (staged) stagedLeadPick(iso)
+                    else {
+                      onRange('', '')
+                      setWhen(iso)
+                    }
+                    setCalOpenMobile(false)
+                  }}
+                  initialFocus
+                />
+              </PopoverContent>
+            </Popover>
+              )}
+              showReset={!isDefaultLocal}
+              onReset={staged ? resetStaged : onResetFilters}
+              onApply={applyStaged}
+              omitFooter
+            />
+          </FilterSheet>
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5 text-sm text-muted-foreground sm:px-5" aria-live="polite">
             <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-free" />
             <p><span className="font-semibold text-foreground">{items ? items.length : '…'}</span> listings · {whenLabel}{suburb ? ` · ${suburb}` : ''}{pickedLabels.length ? ` · ${pickedLabels.join(', ')}` : ''}{searching ? ` · “${searching}”` : ''}</p>
