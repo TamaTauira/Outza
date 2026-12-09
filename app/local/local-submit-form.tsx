@@ -18,6 +18,10 @@ export function LocalSubmitForm({ defaultCity, signedIn, defaultEmail, onDone }:
   const [busy, setBusy] = useState(false)
   const [imported, setImported] = useState<ImportResult | null>(null)
   const [image, setImage] = useState<LocalImage>(null)
+  // A guest's picked photo, held by the image field when the upload
+  // endpoint refuses the anonymous pick (RT-C26): it is uploaded after
+  // this listing is created, against the token the creation returns.
+  const [deferredFile, setDeferredFile] = useState<File | null>(null)
   const [imageRights, setImageRights] = useState(false)
   const [f, setF] = useState({
     title: '', category: 'GARAGE', description: '', address: '', suburb: '', postcode: '', city: defaultCity,
@@ -51,9 +55,23 @@ export function LocalSubmitForm({ defaultCity, signedIn, defaultEmail, onDone }:
     if (image && !imageRights) { toast.error('Confirm you own the photo or have permission to use it, or remove it.'); return }
     setBusy(true)
     try {
-      const res = await fetch('/api/local', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...f, endDate: f.endDate || null, recurUntil: f.recurUntil || null, startedAt: startedAt.current || null, imagePath: image?.path ?? null, imageRights }) })
+      const res = await fetch('/api/local', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...f, endDate: f.endDate || null, recurUntil: f.recurUntil || null, startedAt: startedAt.current || null, imagePath: deferredFile ? null : (image?.path ?? null), imageRights }) })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) { toast.error(j.error ?? 'Could not save your listing'); return }
+      if (deferredFile) {
+        // The listing exists now; upload the held photo against its
+        // token. A failure leaves the listing standing without a photo —
+        // the photo is optional, the listing is the point.
+        let photoOk = false
+        if (j.uploadToken && j.id) {
+          try {
+            const fd = new FormData(); fd.append('image', deferredFile); fd.append('listingId', j.id); fd.append('uploadToken', j.uploadToken)
+            const up = await fetch('/api/local/image', { method: 'POST', body: fd })
+            photoOk = up.ok
+          } catch { photoOk = false }
+        }
+        if (!photoOk) toast.message('Your listing is saved, but the photo didn’t upload.')
+      }
       if (j.status === 'APPROVED') toast.success('Your listing is live on VibePeep Local')
       else toast.message('Thanks! A person will check your listing shortly', { description: j.notes?.length ? `Why: ${j.notes.join(', ')}.` : undefined })
       onDone()
@@ -86,7 +104,7 @@ export function LocalSubmitForm({ defaultCity, signedIn, defaultEmail, onDone }:
         <div><label className={label} htmlFor="l-price">Price or entry (optional)</label><input id="l-price" className={field('priceNote')} value={f.priceNote} onChange={set('priceNote')} maxLength={80} placeholder="e.g. Free entry · cash only" /></div>
       </div>
 
-      <LocalImageField image={image} onChange={setImage} rights={imageRights} onRights={setImageRights} />
+      <LocalImageField image={image} onChange={setImage} rights={imageRights} onRights={setImageRights} onDeferredFile={setDeferredFile} />
 
       <div className="rounded-2xl bg-card shadow-sm p-6 space-y-4">
         <h2 className="font-display text-xl font-bold">Where?</h2>

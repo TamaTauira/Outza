@@ -9,11 +9,26 @@ import { emailActivityDefault } from '@/lib/email-activity'
 import { consumerAcceptance, promoterAcceptance, signupTermsError } from '@/lib/legal-docs'
 import { recordAcceptance } from '@/lib/terms-accept'
 import { passwordError } from '@/lib/passwords'
+import { loginRequestIp, signupIpKey, takeAuthAttempt, SIGNUP_IP_LIMIT_PER_HOUR } from '@/lib/login-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request) {
   try {
+    // RT-C29 family: a per-IP attempt cap, counted before any validation
+    // so junk traffic spends it too. Generous enough that a household or
+    // office signing up together never sees it; a script minting accounts
+    // from one address does.
+    const ip = loginRequestIp(req)
+    if (ip) {
+      const attempt = await takeAuthAttempt(signupIpKey(ip), SIGNUP_IP_LIMIT_PER_HOUR)
+      if (!attempt.allowed) {
+        return NextResponse.json(
+          { error: 'A lot of accounts were just created from this network. Try again in a little while.' },
+          { status: 429, headers: { 'Retry-After': String(attempt.retryAfterSec) } },
+        )
+      }
+    }
     const body = await req.json().catch(() => ({}))
     const email = String(body.email ?? '').trim().toLowerCase()
     const password = String(body.password ?? '')
