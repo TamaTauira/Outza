@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { emailBodyCell, emailDocument } from '@/lib/email-brand'
+import { emailPreviewsEnabled } from '@/lib/email-preview'
 import { recapFragment } from '@/lib/organiser-reach'
 import { siteUrl } from '@/lib/site-url'
 
@@ -7,6 +8,12 @@ export const dynamic = 'force-dynamic'
 
 /** Sample weekly recap. Nothing is sent and no account is read. */
 export function GET(req: Request) {
+  if (!emailPreviewsEnabled()) {
+    return new NextResponse('Not found', {
+      status: 404,
+      headers: { 'x-robots-tag': 'noindex', 'cache-control': 'no-store' },
+    })
+  }
   const recap = recapFragment({
     opened: 128,
     ticket: 14,

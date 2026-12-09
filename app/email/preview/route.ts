@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { CATALOGUE_IDS, catalogueEntry, renderTemplate, type TemplateId } from '@/lib/email-catalogue'
-import { sampleWatchEmail } from '@/lib/email-preview'
+import { emailPreviewsEnabled, sampleWatchEmail } from '@/lib/email-preview'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +15,9 @@ function page(body: string, contentType: string) {
 
 /** Sample mail only. Nothing is sent and no account is read. */
 export function GET(req: Request) {
+  if (!emailPreviewsEnabled()) {
+    return new NextResponse('Not found', { status: 404, headers })
+  }
   const url = new URL(req.url)
   const text = url.searchParams.get('format') === 'text'
   if (url.searchParams.get('index') === '1') {
