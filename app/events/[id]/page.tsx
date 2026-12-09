@@ -5,9 +5,9 @@ import { getPublicEvent, personalizeEvent } from '@/lib/event-detail'
 import { boardClockLine } from '@/lib/listing-window'
 import { eventPath } from '@/lib/seo'
 import { resolveEventEnded } from '@/lib/event-ended'
-import { eventImageUrl, eventJsonLd, jsonLdString } from '@/lib/seo-server'
+import { eventImageUrl, eventJsonLd, eventPhotoUrl, jsonLdString } from '@/lib/seo-server'
 import { siteUrl } from '@/lib/site-url'
-import { openGraphImage } from '@/lib/share-image'
+import { openGraphImage, OG_IMAGE_HEIGHT, OG_IMAGE_WIDTH, type OgImage } from '@/lib/share-image'
 import { displayTitle } from '@/lib/display-public'
 import { suburbIsVenueName } from '@/lib/cities'
 import { LandingDetailBeacon } from '@/components/landing-beacon'
@@ -30,7 +30,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const name = displayTitle(ev.title)
   const desc = `${status}${name} on ${dateLabel}${clock ? ` at ${clock}` : ''}, ${where}.${ev.description ? ` ${ev.description.replace(/\s+/g, ' ').slice(0, 110)}…` : ''}`
   const origin = siteUrl()
-  const image = openGraphImage(eventImageUrl(ev, origin), name)
+  // An event with its own photo is shared through the image pipeline at the
+  // OG spec size (1200×630, poster whole with the approved edge melt, never
+  // cropped). Events without a photo keep the designed holding art. The
+  // pipeline only renders https sources (assertPublicImageUrl), so an
+  // http-only photo keeps the previous direct share rather than degrading
+  // to the pipeline's fallback block.
+  const photo = eventPhotoUrl(ev, origin)
+  const image: OgImage = photo && photo.startsWith('https://') && /^[\w-]{8,40}$/.test(ev.id)
+    ? { url: `${origin}/api/nl/img?e=${ev.id}&k=og`, width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: name }
+    : openGraphImage(eventImageUrl(ev, origin), name)
   return {
     title: ended ? `${name} has ended · ${ev.city}` : `${status}${name} · ${dateLabel} · ${ev.city}`,
     description: desc.slice(0, 300),

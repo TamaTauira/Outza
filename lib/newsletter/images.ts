@@ -17,7 +17,7 @@ import { placeholderAbsolute, type PlaceholderSlot } from '@/lib/placeholders'
  * A listing with no photo uses its genre placeholder at that same frame.
  * Nothing is inlined as a data URI.
  */
-export const EMAIL_SIZES = { hero: { w: 1200, h: 675 }, thumb: { w: 960, h: 720 } } as const
+export const EMAIL_SIZES = { hero: { w: 1200, h: 675 }, thumb: { w: 960, h: 720 }, og: { w: 1200, h: 630 } } as const
 export const EMAIL_IMAGE_FILL = '#141414'
 export type EmailKind = keyof typeof EMAIL_SIZES
 
@@ -90,7 +90,7 @@ export async function categoryFillJpeg(label: string, kind: EmailKind): Promise<
   const bg = categoryColor(label)
   const ink = categoryInk(bg)
   const text = escapeXml((label || 'Event').trim() || 'Event')
-  const fontSize = kind === 'hero' ? 64 : 36
+  const fontSize = kind === 'thumb' ? 36 : 64
   const solid = () => sharp({ create: { width: w, height: h, channels: 3, background: bg } }).jpeg({ quality: 82 }).toBuffer()
   try {
     const svg = Buffer.from(

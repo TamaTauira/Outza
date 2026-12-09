@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic'
 
 const cell = (v: unknown) => {
   const s = v == null ? '' : String(v)
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
 /** The signed-in promoter's listings as CSV. */
