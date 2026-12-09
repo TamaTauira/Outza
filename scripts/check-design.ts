@@ -105,6 +105,17 @@ for (const abs of walk(root)) {
       // 11px by the finding itself. Scoped to the .vp-osm-credit rule in
       // app/globals.css only; every other rule keeps the 12px floor.
       if (rel === 'app/globals.css' && rule.includes('.vp-osm-credit')) continue
+      // Owner-approved exception (footer polish v3 variant B, 2026-12-09):
+      // the site footer's link row is set at 11px so all six labels fit a
+      // single nowrap row at phone widths. Scoped to the .vp-footer-nav
+      // and .vp-foot-link rules in app/globals.css only, at exactly the
+      // 11px those two rules declare; every other rule keeps the 12px
+      // floor.
+      if (
+        rel === 'app/globals.css' &&
+        (/^\s*\.vp-site-footer \.vp-footer-nav \{ font-size: 11px;/.test(rule) ||
+          /^\s*\.vp-site-footer \.vp-footer-nav \.vp-foot-link \{ font-size: 11px;/.test(rule))
+      ) continue
       const size = rule.match(/font-size:\s*([0-9.]+)(px|rem)/)
       if (!size) continue
       const value = Number(size[1])
