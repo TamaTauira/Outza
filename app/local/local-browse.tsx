@@ -515,7 +515,7 @@ export function LocalBrowse({
               {featured.map((ev) => (
                 <article key={rowKey(ev)} onClick={(event) => { if ((event.target as HTMLElement).closest('a,button')) return; openListing(ev.href) }} className="flex w-[200px] shrink-0 cursor-pointer snap-start flex-col overflow-hidden rounded-card border border-border bg-card shadow-sm transition hover:-translate-y-0.5 hover:shadow-md lg:w-auto">
                   <div className="relative">
-                    <Link href={ev.href || '/local'} scroll={false} className="block">
+                    <Link href={ev.href || '/local'} scroll={false} className="block" aria-label={ev.title}>
                       <ListingPicture ev={ev} slot="card" className="aspect-[4/3]" alt={ev.title} />
                     </Link>
                     <span aria-hidden className="absolute inset-x-0 bottom-0 h-[3px]" style={{ backgroundColor: ACCENT[ev.section] ?? '#ea580c' }} />
