@@ -18,9 +18,10 @@ async function placeholder(category: string, kind: EmailKind) {
   })
 }
 
-/** Public JPEG for digest emails. Gmail fetches this with no cookies. Missing art is a category block, never the mascot. */
+/** Public JPEG for digest emails; k=og renders the same pipeline at the 1200×630 share-image size for event pages. Gmail fetches this with no cookies. Missing art is a category block, never the mascot. */
 export async function GET(req: NextRequest) {
-  const kind: EmailKind = req.nextUrl.searchParams.get('k') === 'hero' ? 'hero' : 'thumb'
+  const k = req.nextUrl.searchParams.get('k')
+  const kind: EmailKind = k === 'hero' ? 'hero' : k === 'og' ? 'og' : 'thumb'
   const id = req.nextUrl.searchParams.get('e') ?? ''
   if (!/^[\w-]{8,40}$/.test(id)) return placeholder('Event', kind)
   try {
