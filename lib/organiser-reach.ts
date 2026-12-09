@@ -239,7 +239,7 @@ export function reachTips(input: {
 export function csvEscape(value: string | number | null | undefined): string {
   if (value == null) return ''
   const text = String(value)
-  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`
+  if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`
   return text
 }
 
