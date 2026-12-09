@@ -157,6 +157,14 @@ test('a vendor test title badges Hidden, a greatest title stays on the board (P1
   assert.deepEqual(legit.map((badge) => badge.label), ['On the board'])
 })
 
+test('a promoter-cancelled upcoming listing badges Cancelled first; a feed-cancelled one stays on the board (P1-025)', () => {
+  const own = listingBadges({ title: 'Jazz', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'CANCELLED', statusSource: 'promoter' })
+  assert.deepEqual(own.map((badge) => badge.label), ['Cancelled'])
+  assert.equal(own[0].key, 'cancelled')
+  const feed = listingBadges({ title: 'Jazz', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'CANCELLED', statusSource: 'ticketmaster' })
+  assert.deepEqual(feed.map((badge) => badge.label), ['On the board', 'Cancelled'])
+})
+
 test('the primary scope matches the stored source only (P1-024)', () => {
   assert.deepEqual(partnerPrimaryScopeWhere(ticketmaster), { source: { in: ['ticketmaster'] } })
   assert.deepEqual(partnerPrimaryScopeWhere([]), { id: { in: [] } })

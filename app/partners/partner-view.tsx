@@ -96,6 +96,9 @@ export function PartnerView({ overview, list, filters }: { overview: PartnerOver
         <p id="sourced-total" className="text-sm font-semibold text-muted-foreground">Events sourced</p>
         <p className="mt-1 font-display text-5xl font-bold tabular-nums tracking-tight">{n(overview.total)}</p>
         <p className="mt-2 text-sm text-muted-foreground">Every listing stored from your sources, in every state. This total is not filtered.</p>
+        {overview.heldBack > 0 ? (
+          <p className="mt-1 text-sm text-muted-foreground">This total includes {n(overview.heldBack)} held-back test or QA titles. The list and CSV below leave those out, so they total that many fewer than the figures here.</p>
+        ) : null}
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div><dt className="text-xs text-muted-foreground">On the board</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.onBoard)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Past</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.past)}</dd></div>
@@ -103,6 +106,7 @@ export function PartnerView({ overview, list, filters }: { overview: PartnerOver
           <div><dt className="text-xs text-muted-foreground">In review</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.inReview)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Removed</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.removed)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Duplicate</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.duplicates)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Cancelled</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.cancelledFirst)}</dd></div>
         </dl>
       </section>
 

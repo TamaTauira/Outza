@@ -211,12 +211,13 @@ export function partnerPrimaryScopeWhere(scope: PartnerSourceScope[]): Prisma.Ev
  * merely contains the letters — "Greatest Event" contains "test event", "Test Events
  * Night" continues past it — is never held back. titleHeldBack and
  * titleHeldBackWhere are both built from this one definition, so they cannot drift:
- * a character outside these sets is a boundary for neither of them. One residual:
- * titleHeldBack trims its input and the Where form cannot, so a title edge fenced
- * only by whitespace the arms do not carry (a non-breaking space, or a tab against
- * the older exact-match arms above) is seen by the JS side alone; the sets carry
- * the ordinary whitespace and control characters, and no stored title has an
- * edge like that.
+ * a character outside these sets is a boundary for neither of them. One residual,
+ * at title edges only: titleHeldBack trims its input and the Where form cannot,
+ * so an edge fenced only by a character from the JS trim set that the arms do not
+ * carry — the Unicode space separators (non-breaking, thin, ideographic and the
+ * rest), the BOM, vertical tab and form feed; the sets carry the ASCII whitespace
+ * and control characters — is seen by the JS side alone (likewise a tab against
+ * the older exact-match arms above). No stored title has an edge like that.
  */
 const VENDOR_PHRASE_LEADING = [' ', '\t', '\n', '\r', '-', '–', '—', '(', '[', ':', '*']
 const VENDOR_PHRASE_TRAILING = [' ', '\t', '\n', '\r', '-', '–', '—', ')', ']', ':', ',', '.', '!', '?', '*']

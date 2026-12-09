@@ -16,6 +16,7 @@ import {
   partnerPrimaryScopeWhere,
   priceLabel,
   priceTbaWhere,
+  titleHeldBackWhere,
   type PartnerFilters,
   type PartnerSourceScope,
 } from '@/lib/partner-scope'
@@ -77,6 +78,8 @@ export type PartnerOverview = {
   removed: number
   duplicates: number
   cancelled: number
+  cancelledFirst: number
+  heldBack: number
   priceTba: number
   missingImage: number
   missingTicket: number
@@ -232,27 +235,14 @@ export async function loadPartnerOverview(input: {
   const cancelled = partnerListWhere(input.scope, { ...emptyFilters(), status: 'cancelled' }, now)
 
   const [
-    total, cancelledCount, priceTba, badgeRows,
+    total, cancelledCount, priceTba, heldBack,
     missingImage, missingTicket, claimed, openReports, sums, saves, engagement, seriesRows, referrals,
     cityRows, categoryRows, suburbRows, topClicks, topViews, metricRows,
   ] = await Promise.all([
     countWhere(scopeWhere),
     countWhere(cancelled),
     countWhere({ AND: [scopeWhere, priceTbaWhere()] }),
-    // Status buckets classify this overview's full primary-scoped set by the same
-    // precedence partition the export prints (listingBadges' first badge), replacing
-    // the old independent status counts that could not be reconciled (P1-025). The
-    // overview counts every scoped listing, held-back titles included; the default
-    // list/export additionally leaves held-back titles out (P1-026), so its Hidden
-    // and Removed lines sit below these buckets by exactly the held-back rows.
-    prisma.event.findMany({
-      where: scopeWhere,
-      take: 60000,
-      select: {
-        title: true, date: true, endDate: true, city: true, status: true, statusSource: true,
-        hidden: true, moderationStatus: true, approvalState: true, deletedAt: true, duplicateOfId: true,
-      },
-    }),
+    countWhere({ AND: [scopeWhere, titleHeldBackWhere()] }),
     countWhere({ AND: [scopeWhere, { OR: [{ imageUrl: null }, { imageUrl: '' }] }] }),
     countWhere({ AND: [scopeWhere, { OR: [{ ticketUrl: null }, { ticketUrl: '' }] }] }),
     countWhere({ AND: [scopeWhere, { promoterId: { not: null } }] }),
@@ -308,11 +298,42 @@ export async function loadPartnerOverview(input: {
   }
   const metric = (name: string, dim = '') => metricRows.filter((row) => row.name === name && (dim ? row.dim === dim : true)).reduce((sum, row) => sum + Number(row.n), 0)
 
-  // First-badge partition of the scoped set. The six buckets below are the whole
-  // partition on current data; a promoter-cancelled upcoming listing's first badge is
-  // its schedule label (as in the export's Status column) and sits outside the six —
-  // it is counted in the Data quality Cancelled figure instead.
-  const buckets = { board: 0, past: 0, hidden: 0, review: 0, removed: 0, duplicate: 0 }
+  // Status buckets classify this overview's full primary-scoped set by the same
+  // precedence partition the export prints (listingBadges' first badge), replacing
+  // the old independent status counts that could not be reconciled (P1-025). The
+  // overview counts every scoped listing, held-back titles included; the default
+  // list/export additionally leaves held-back titles out (P1-026), so its Hidden
+  // and Removed lines sit below these buckets by exactly the held-back rows (the
+  // heldBack count above, disclosed on the page). Fetched in pages so the buckets
+  // always classify the whole set the total counts — never a capped subset.
+  type BadgeRow = {
+    title: string; date: Date; endDate: Date | null; city: string | null; status: string | null
+    statusSource: string | null; hidden: boolean | null; moderationStatus: string | null
+    approvalState: string | null; deletedAt: Date | null; duplicateOfId: string | null
+  }
+  const badgeRows: BadgeRow[] = []
+  for (let skip = 0; skip < 1000000; skip += 20000) {
+    const page = await prisma.event.findMany({
+      where: scopeWhere,
+      skip,
+      take: 20000,
+      orderBy: { id: 'asc' },
+      select: {
+        title: true, date: true, endDate: true, city: true, status: true, statusSource: true,
+        hidden: true, moderationStatus: true, approvalState: true, deletedAt: true, duplicateOfId: true,
+      },
+    })
+    badgeRows.push(...page)
+    if (page.length < 20000) break
+  }
+
+  // First-badge partition of the scoped set, exhaustive over the keys listingBadges
+  // can put first: the six catalogue states plus Cancelled — a promoter-cancelled
+  // upcoming listing's first badge is its schedule label (as in the export's Status
+  // column), so it gets its own cell rather than falling out of the grid. (The Data
+  // quality Cancelled figure is a separate cross-cut over every cancelled listing,
+  // most of which badge Past or On the board first.)
+  const buckets = { board: 0, past: 0, hidden: 0, review: 0, removed: 0, duplicate: 0, cancelled: 0 }
   for (const row of badgeRows) {
     const key = listingBadges(row, now)[0]?.key
     if (key && key in buckets) buckets[key as keyof typeof buckets] += 1
@@ -329,6 +350,8 @@ export async function loadPartnerOverview(input: {
     removed: buckets.removed,
     duplicates: buckets.duplicate,
     cancelled: cancelledCount,
+    cancelledFirst: buckets.cancelled,
+    heldBack,
     priceTba,
     missingImage,
     missingTicket,
