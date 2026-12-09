@@ -224,9 +224,11 @@ export function partnerPrimaryScopeWhere(scope: PartnerSourceScope[]): Prisma.Ev
  * prefix mirrors the "qa test" arms below: the marker leads the title, set off
  * the same way, so "App Testing Workshop" and a mid-title "App Test" are
  * untouched. And a "test" token glued to a digit — "Test2" — is fenced only
- * on its left: natural titles never glue the digit on (cricket bills "Pink
- * Test Day 2" and "Test Match", with spaces), so the digit itself is the
- * discriminator and what follows it is unconstrained. "Skidata test" joins
+ * on its left: natural titles do not glue the digit on (cricket bills
+ * "Pink Test Day 2" and "Test Match", with spaces), so the digit itself is
+ * the discriminator and what follows it is unconstrained — a constructed
+ * title like "Beep Test2 Fitness Challenge" would be held back, the
+ * accepted cost of catching the glued vendor form. "Skidata test" joins
  * the phrase list for the spaced forms ("Skidata Test", "Skidata Test 2");
  * the glued form ("Skidata Test2") is the digit token's work.
  */
