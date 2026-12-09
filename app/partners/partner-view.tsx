@@ -89,18 +89,24 @@ export function PartnerView({ overview, list, filters }: { overview: PartnerOver
       <p className="text-sm font-semibold text-primary">Source partner</p>
       <h1 className="mt-1 font-display text-h1">{overview.displayName}</h1>
       <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-        Every listing VibePeep stored from {sourceLine}. This login is read-only. Event owners still claim a single listing on their own.
+        Every listing VibePeep stores from {sourceLine} as its primary source. This login is read-only. Event owners still claim a single listing on their own.
       </p>
 
       <section className="mt-6 rounded-2xl border border-border bg-card p-5 sm:p-6" aria-labelledby="sourced-total">
         <p id="sourced-total" className="text-sm font-semibold text-muted-foreground">Events sourced</p>
         <p className="mt-1 font-display text-5xl font-bold tabular-nums tracking-tight">{n(overview.total)}</p>
-        <p className="mt-2 text-sm text-muted-foreground">Upcoming, past, hidden and in review. This total is not filtered.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Every listing stored from your sources, in every state. This total is not filtered.</p>
+        {overview.heldBack > 0 && filters.status === 'any' && !filters.q && !filters.city && !filters.category && filters.price === 'any' && filters.claimed === 'any' && !filters.from && !filters.to ? (
+          <p className="mt-1 text-sm text-muted-foreground">This total includes {n(overview.heldBack)} held-back {overview.heldBack === 1 ? 'title' : 'titles'} that stay off the board — test and QA records among them. The list and CSV below leave them out and come to {n(overview.total - overview.heldBack)}.</p>
+        ) : null}
         <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div><dt className="text-xs text-muted-foreground">On the board</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.onBoard)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Past</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.past)}</dd></div>
           <div><dt className="text-xs text-muted-foreground">Hidden</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.hidden)}</dd></div>
-          <div><dt className="text-xs text-muted-foreground">Claimed by an owner</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.claimed)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">In review</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.inReview)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Removed</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.removed)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Duplicate</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.duplicates)}</dd></div>
+          <div><dt className="text-xs text-muted-foreground">Cancelled</dt><dd className="text-lg font-semibold tabular-nums">{n(overview.cancelledFirst)}</dd></div>
         </dl>
       </section>
 
@@ -361,7 +367,7 @@ export function PartnerView({ overview, list, filters }: { overview: PartnerOver
           <Stat label="In review" value={n(overview.inReview)} />
           <Stat label="Removed" value={n(overview.removed)} />
           <Stat label="Duplicates" value={n(overview.duplicates)} />
-          <Stat label="Cancelled" value={n(overview.cancelled)} />
+          <Stat label="Cancelled" value={n(overview.cancelled)} hint="Counts every cancelled listing, even ones already counted in a state above." />
           <Stat label="Claimed by an owner" value={n(overview.claimed)} />
           <Stat label="Open problem reports" value={n(overview.openReports)} />
         </div>

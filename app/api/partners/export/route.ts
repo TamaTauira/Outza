@@ -10,7 +10,9 @@ export async function GET(req: Request) {
   const gate = await requirePartner()
   if ('error' in gate) return gate.error
   const filters = parsePartnerFilters(Object.fromEntries(new URL(req.url).searchParams))
-  const csv = await loadPartnerCsv(gate.partner.scope, filters)
+  const { csv, rows } = await loadPartnerCsv(gate.partner.scope, filters)
+  // Exports were invisible to the operator (P1-024): one log record per download.
+  console.info('[partner-export]', JSON.stringify({ partnerId: gate.partner.userId, at: new Date().toISOString(), rows, status: filters.status }))
   const stamp = new Date().toISOString().slice(0, 10)
   return new NextResponse(csvWithBom(csv), {
     headers: {

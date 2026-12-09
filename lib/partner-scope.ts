@@ -1,6 +1,10 @@
 /**
- * Source-partner rules. No database. A partner sees listings from assigned source keys
- * and, when set, listings whose ticket or source link uses an assigned host.
+ * Source-partner rules. No database. The partner surfaces (overview, list, export)
+ * scope to listings stored from an assigned source key as their primary source
+ * (partnerPrimaryScopeWhere, P1-024). The older any-provenance matchers
+ * (partnerScopeWhere, eventMatchesScope) also admit provenance through the sources
+ * array, source records and link hosts; no partner surface uses them any more, and
+ * link hosts no longer add listings anywhere.
  * Counts stay aggregate. Owner names, emails and user ids never leave this layer.
  */
 import type { Prisma } from '@prisma/client'
@@ -150,6 +154,7 @@ export function hostMatches(url: string | null | undefined, host: string): boole
   return name === host || name.endsWith(`.${host}`)
 }
 
+/** Legacy any-provenance match. The partner surfaces use partnerPrimaryScopeWhere. */
 export function eventMatchesScope(event: ScopeEvent, scope: PartnerSourceScope[]): boolean {
   const keys = new Set(scope.map((row) => row.sourceKey).filter(Boolean))
   const hosts = scope.flatMap((row) => row.hostPatterns)
@@ -160,7 +165,8 @@ export function eventMatchesScope(event: ScopeEvent, scope: PartnerSourceScope[]
   return hosts.some((host) => urls.some((url) => hostMatches(url, host)))
 }
 
-/** Same match the list query uses. An empty scope matches nothing. */
+/** Legacy any-provenance match; the partner surfaces use partnerPrimaryScopeWhere.
+ * An empty scope matches nothing. */
 export function partnerScopeWhere(scope: PartnerSourceScope[]): Prisma.EventWhereInput {
   const keys = [...new Set(scope.map((row) => row.sourceKey).filter(Boolean))]
   const hosts = [...new Set(scope.flatMap((row) => row.hostPatterns))]
@@ -185,7 +191,50 @@ export function partnerScopeWhere(scope: PartnerSourceScope[]): Prisma.EventWher
   return { OR: or }
 }
 
-/** Titles the public board already holds back. Kept in step with PUBLIC_EVENT_AND. */
+/**
+ * Primary-source-only scope for the partner surfaces (P1-024). A listing counts as a
+ * partner's only when VibePeep stored it from that partner as its primary source.
+ * Provenance through the sources array, a source record or a link host does not qualify:
+ * those rows are other sources' listings, with this partner at most carrying them.
+ * An empty scope matches nothing, as in partnerScopeWhere.
+ */
+export function partnerPrimaryScopeWhere(scope: PartnerSourceScope[]): Prisma.EventWhereInput {
+  const keys = [...new Set(scope.map((row) => row.sourceKey).filter(Boolean))]
+  if (!keys.length) return { id: { in: [] } }
+  return { source: { in: keys } }
+}
+
+/**
+ * Vendor test/trial phrases (P1-026). A phrase counts only when it stands as its own
+ * words: the character before it is a leading separator (or the title's start) and the
+ * character after it a trailing separator (or the title's end). A real title that
+ * merely contains the letters — "Greatest Event" contains "test event", "Test Events
+ * Night" continues past it — is never held back. titleHeldBack and
+ * titleHeldBackWhere are both built from this one definition, so they cannot drift:
+ * a character outside these sets is a boundary for neither of them. One residual,
+ * at title edges only: titleHeldBack trims its input and the Where form cannot,
+ * so an edge fenced only by a character from the JS trim set that the arms do not
+ * carry — the Unicode space separators (non-breaking, thin, ideographic and the
+ * rest), the line and paragraph separators, the BOM, vertical tab and form feed
+ * (the sets carry space, tab, LF and CR) — is seen by the JS side alone (likewise
+ * a tab against the older exact-match arms above). No stored title has an edge
+ * like that.
+ */
+const VENDOR_PHRASE_LEADING = [' ', '\t', '\n', '\r', '-', '–', '—', '(', '[', ':', '*']
+const VENDOR_PHRASE_TRAILING = [' ', '\t', '\n', '\r', '-', '–', '—', ')', ']', ':', ',', '.', '!', '?', '*']
+const VENDOR_TEST_PHRASE_TEXT = ['test event', 'trial event', 'do not purchase', 'do not use']
+
+function vendorPhraseRegex(phrase: string): RegExp {
+  const classOf = (chars: string[]) => chars.map((ch) => ('\\[]^-'.includes(ch) ? `\\${ch}` : ch)).join('')
+  return new RegExp(`(^|[${classOf(VENDOR_PHRASE_LEADING)}])${phrase}([${classOf(VENDOR_PHRASE_TRAILING)}]|$)`)
+}
+const VENDOR_TEST_PHRASES = VENDOR_TEST_PHRASE_TEXT.map(vendorPhraseRegex)
+
+/**
+ * Titles the partner surfaces hold back: the public board's list (PUBLIC_EVENT_AND
+ * in lib/community-shared.ts) plus the vendor phrases above, which are a
+ * partner-surface extension (P1-026) and are not in PUBLIC_EVENT_AND.
+ */
 export function titleHeldBack(title: string | null | undefined): boolean {
   const text = (title ?? '').trim().toLowerCase()
   if (!text) return false
@@ -193,6 +242,7 @@ export function titleHeldBack(title: string | null | undefined): boolean {
     || text.startsWith('test ')
     || text.startsWith('[test')
     || text.includes('test test')
+    || VENDOR_TEST_PHRASES.some((phrase) => phrase.test(text))
     || text === 'qa test'
     || text.startsWith('qa test ')
     || text.startsWith('qa test-')
@@ -225,6 +275,15 @@ export function titleHeldBackWhere(): Prisma.EventWhereInput {
     { title: { contains: 'private event', mode: 'insensitive' } },
     { title: { contains: '[model pending', mode: 'insensitive' } },
     { title: { contains: '[model unconfirmed', mode: 'insensitive' } },
+    // Vendor test/trial phrases, mirroring titleHeldBack exactly: the phrase is the
+    // whole title, or is fenced by a leading and a trailing separator (see the
+    // VENDOR_PHRASE sets above). Generated arms, one per separator combination.
+    ...VENDOR_TEST_PHRASE_TEXT.flatMap((phrase) => [
+      { title: { equals: phrase, mode: 'insensitive' as const } },
+      ...VENDOR_PHRASE_TRAILING.map((sep) => ({ title: { startsWith: `${phrase}${sep}`, mode: 'insensitive' as const } })),
+      ...VENDOR_PHRASE_LEADING.map((sep) => ({ title: { endsWith: `${sep}${phrase}`, mode: 'insensitive' as const } })),
+      ...VENDOR_PHRASE_LEADING.flatMap((lead) => VENDOR_PHRASE_TRAILING.map((trail) => ({ title: { contains: `${lead}${phrase}${trail}`, mode: 'insensitive' as const } }))),
+    ]),
   ] }
 }
 
@@ -375,11 +434,15 @@ function dayStart(day: string): Date {
 }
 
 export function partnerListWhere(scope: PartnerSourceScope[], filters: PartnerFilters, now = new Date()): Prisma.EventWhereInput {
-  const and: Prisma.EventWhereInput[] = [partnerScopeWhere(scope)]
+  const and: Prisma.EventWhereInput[] = [partnerPrimaryScopeWhere(scope)]
   if (filters.city) and.push({ city: filters.city })
   if (filters.category) and.push({ category: filters.category })
   const status = statusWhere(filters.status, now)
   if (status) and.push(status)
+  // The default view is the partner's presentable catalogue: titles the public board
+  // holds back (vendor test records, QA rows) stay out of it, as they are off the board.
+  // An explicit status filter (e.g. Hidden) still surfaces them for data-quality checks.
+  if (filters.status === 'any') and.push({ NOT: titleHeldBackWhere() })
   if (filters.price === 'tba') and.push(priceTbaWhere())
   if (filters.price === 'free') and.push({ isFree: true })
   if (filters.price === 'priced') and.push({ NOT: { OR: [{ isFree: true }, priceTbaWhere()] } })
