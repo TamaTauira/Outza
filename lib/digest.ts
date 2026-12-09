@@ -3,7 +3,7 @@ import { emailSendingEnabled, redactEmails } from '@/lib/email'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { sendNewsletter } from '@/lib/newsletter'
 import { liveSubscriberWhere } from '@/lib/qa-account'
-import { digestDue } from '@/lib/digest-schedule'
+import { compositionSkipPaces, digestDue } from '@/lib/digest-schedule'
 
 /**
  * Sends the subscriber their newsletter. `test` sends a copy to themselves without moving their schedule
@@ -31,9 +31,26 @@ export async function runDueDigests() {
     where: liveSubscriberWhere(),
     select: { id: true, emailFrequency: true, lastDigestAt: true },
   })
+  // The latest composition skip per due subscriber (composition-skip rows
+  // are the ones written with an empty subject; a disabled-send row keeps
+  // its composed subject). A recent skip paces the next attempt to the
+  // subscriber's cadence — lastDigestAt itself is never stamped by a skip,
+  // so without this a monthly zero-signal subscriber would be re-composed
+  // on every daily run.
+  const dueUsers = users.filter((u) => digestDue(u.emailFrequency, u.lastDigestAt, now))
+  const lastSkipRows = dueUsers.length
+    ? await prisma.newsletterSend.findMany({
+      where: { userId: { in: dueUsers.map((u) => u.id) }, status: 'SKIPPED', subject: '' },
+      distinct: ['userId'],
+      orderBy: [{ userId: 'asc' }, { sentAt: 'desc' }],
+      select: { userId: true, sentAt: true },
+    })
+    : []
+  const lastSkipAt = new Map(lastSkipRows.map((r) => [r.userId, r.sentAt]))
   let sent = 0, skipped = 0, noScope = 0, blocked = 0, failed = 0
   for (const u of users) {
     if (!digestDue(u.emailFrequency, u.lastDigestAt, now)) { skipped++; continue }
+    if (compositionSkipPaces(u.emailFrequency, lastSkipAt.get(u.id), now)) { skipped++; continue }
     try {
       const r = await sendDigest(u.id)
       if (r.ok) sent++

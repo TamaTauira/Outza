@@ -32,3 +32,23 @@ export function digestDue(
   if (freq === 'weekly' && sydneyWeekday(now) !== 'Thursday') return false
   return true
 }
+
+/**
+ * True when a composition skip (a due subscriber the composer could not
+ * build an issue for) is recent enough to pace the next attempt to the
+ * subscriber's normal cadence. lastDigestAt is only ever stamped by an
+ * issue actually sent, so without this a zero-signal subscriber on a
+ * monthly frequency would be re-composed — and re-rowed as SKIPPED — on
+ * every daily cron run instead of monthly. Weekly subscribers are
+ * Thursday-gated and a skip a full week old never paces out the next
+ * Thursday attempt (7d > the 6.5d interval), so staying due is preserved.
+ */
+export function compositionSkipPaces(
+  frequency: string | null | undefined,
+  lastSkipAt: Date | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!lastSkipAt) return false
+  const freq = frequency && DIGEST_INTERVAL_MS[frequency] ? frequency : 'weekly'
+  return now.getTime() - lastSkipAt.getTime() < DIGEST_INTERVAL_MS[freq]
+}
