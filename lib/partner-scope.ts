@@ -211,10 +211,15 @@ export function partnerPrimaryScopeWhere(scope: PartnerSourceScope[]): Prisma.Ev
  * merely contains the letters — "Greatest Event" contains "test event", "Test Events
  * Night" continues past it — is never held back. titleHeldBack and
  * titleHeldBackWhere are both built from this one definition, so they cannot drift:
- * a character outside these sets is a boundary for neither of them.
+ * a character outside these sets is a boundary for neither of them. One residual:
+ * titleHeldBack trims its input and the Where form cannot, so a title edge fenced
+ * only by whitespace the arms do not carry (a non-breaking space, or a tab against
+ * the older exact-match arms above) is seen by the JS side alone; the sets carry
+ * the ordinary whitespace and control characters, and no stored title has an
+ * edge like that.
  */
-const VENDOR_PHRASE_LEADING = [' ', '\t', '-', '–', '—', '(', '[', ':', '*']
-const VENDOR_PHRASE_TRAILING = [' ', '\t', '-', '–', '—', ')', ']', ':', ',', '.', '!', '?', '*']
+const VENDOR_PHRASE_LEADING = [' ', '\t', '\n', '\r', '-', '–', '—', '(', '[', ':', '*']
+const VENDOR_PHRASE_TRAILING = [' ', '\t', '\n', '\r', '-', '–', '—', ')', ']', ':', ',', '.', '!', '?', '*']
 const VENDOR_TEST_PHRASE_TEXT = ['test event', 'trial event', 'do not purchase', 'do not use']
 
 function vendorPhraseRegex(phrase: string): RegExp {
