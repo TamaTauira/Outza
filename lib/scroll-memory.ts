@@ -247,8 +247,12 @@ export function preserveScrollThroughCommit(target: number, fallbackTop?: () => 
   cancelPreserve?.()
   if (typeof window === 'undefined' || !target || target < 1) return
   // An in-page commit supersedes any navigation restore still settling:
-  // the reader is here, acting on this page.
+  // the reader is here, acting on this page. A restore that timed out
+  // or was cancelled leaves its target armed for the next hold release
+  // to re-arm; the commit supersedes that too.
   cancelRestore?.()
+  pendingTarget = null
+  pendingKey = null
   const key = pageKey()
   const started = performance.now()
   // The pin's own writes (and the clamped positions the collapsing page
@@ -270,6 +274,12 @@ export function preserveScrollThroughCommit(target: number, fallbackTop?: () => 
     window.removeEventListener('touchmove', onUser, true)
     window.removeEventListener('keydown', onKey, true)
     if (cancelPreserve === stop) cancelPreserve = null
+    // Record where the commit leaves the reader under this page's key:
+    // the pin held the scroll listener's saves off throughout, so
+    // without this a Back return to the just-applied URL would find
+    // no saved position and start at the top. (A fallback landing in
+    // the caller re-records over this with its own position.)
+    if (pageKey() === key) writePos(key, readY())
     window.setTimeout(() => { if (preserveGen === gen) suppressSave = false }, 200)
   }
   // The tap that committed is already over; only a fresh gesture or a
@@ -305,6 +315,7 @@ export function preserveScrollThroughCommit(target: number, fallbackTop?: () => 
     if (verdict === 'fallback') {
       const el = fallbackTop?.()
       if (el) el.scrollIntoView({ block: 'start' })
+      writePos(pageKey(), readY())
     }
   }
   frame = requestAnimationFrame(tick)
