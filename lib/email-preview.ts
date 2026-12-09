@@ -12,7 +12,7 @@ export function sampleWatchEmail() {
     saved: [{
       id: 'harbour-hoopla',
       title: 'Harbour Hoopla Boat Party 2026!',
-      when: 'Sat 7 Nov · 12:00 pm – 4:00 pm',
+      when: 'Sat 7 Nov · 12:00pm – 4:00pm',
       venue: 'Pirrama Park (Near Tied to Tide sculpture), Sydney',
       href: '#',
       image: `${home}/placeholders/community/card.webp`,
@@ -24,7 +24,7 @@ export function sampleWatchEmail() {
       {
         id: 'sample-cinema',
         title: 'Cinema at Sydney Opera House',
-        when: 'Sat 7 Nov · 7:00 pm',
+        when: 'Sat 7 Nov · 7:00pm',
         venue: 'Sydney Opera House, Sydney',
         href: '#',
         image: `${home}/placeholders/arts-culture/card.webp`,
@@ -36,7 +36,7 @@ export function sampleWatchEmail() {
       {
         id: 'sample-market',
         title: 'Saturday market at Carriageworks',
-        when: 'Sat 7 Nov · 10:00 am – 2:00 pm',
+        when: 'Sat 7 Nov · 10:00am – 2:00pm',
         venue: 'Carriageworks, Eveleigh, Sydney',
         href: '#',
         price: 'from $12',

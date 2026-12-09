@@ -142,7 +142,6 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
       )}
       {notice && <p className="text-sm text-foreground" role="status">{notice}</p>}
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      <SignupCollectionNotice showDigestSentence={role === 'CONSUMER'} />
       <Button type="submit" className="w-full h-11" disabled={loading}>
         {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Create Account
       </Button>

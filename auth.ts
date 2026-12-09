@@ -77,7 +77,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ],
   callbacks: {
     async signIn({ user, account, profile }) {
-      if (account?.provider === 'google' && user.id && (profile as { email_verified?: boolean } | undefined)?.email_verified !== false) {
+      // RT-C16: only an explicit email_verified === true verifies the
+      // address. A missing claim must not verify: providers that omit it
+      // would otherwise mark every Google sign-in's email verified.
+      if (account?.provider === 'google' && user.id && (profile as { email_verified?: boolean } | undefined)?.email_verified === true) {
         await prisma.user.updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: new Date() } }).catch((err) => {
           console.error('[auth] google verify', err instanceof Error ? err.message : err)
         })

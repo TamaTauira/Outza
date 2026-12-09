@@ -52,9 +52,9 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
     if (!date) { toast.error('Enter the start date as dd/mm/yyyy'); return }
     if (f.endDate.trim() && !endDate) { toast.error('Enter the end date as dd/mm/yyyy'); return }
     const startTime = f.time.trim() ? parseTimeText(f.time) : null
-    if (f.time.trim() && !startTime) { toast.error('Enter the start time as 7:30 pm'); return }
+    if (f.time.trim() && !startTime) { toast.error('Enter the start time as 7:30pm'); return }
     const finishTime = f.endTime.trim() ? parseTimeText(f.endTime) : null
-    if (f.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
+    if (f.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30pm'); return }
     const timeError = finishTimeError({ startDate: f.date, endDate: f.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
     if (timeError) { toast.error(timeError); return }
     if (uploadedImageAttached && !imageRights) { toast.error(IMAGE_RIGHTS_ERROR); return }

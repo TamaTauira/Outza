@@ -401,7 +401,7 @@ function ReportsCard({ account, onAccount }: { account: Account; onAccount: (a: 
 
 function ListingHealth({ events, pro, onPromote, goEvents }: { events: MyEvent[]; pro: boolean; onPromote: (id?: string) => void; goEvents: () => void }) {
   const cutoff = Date.now() - 86400000
-  const upcoming = events.filter((e) => new Date(e.date).getTime() >= cutoff)
+  const upcoming = events.filter((e) => new Date(e.endDate ?? e.date).getTime() >= cutoff)
   const past = events.length - upcoming.length
   const byCity = new Map<string, { views: number; clicks: number; n: number; unlocked: number }>()
   for (const e of events) {
@@ -416,7 +416,7 @@ function ListingHealth({ events, pro, onPromote, goEvents }: { events: MyEvent[]
   const unboosted = upcoming.find((e) => !e.promotions?.some((p) => isLive(p)))
   if (unboosted) actions.push({ title: `Boost “${unboosted.title}”`, body: 'This upcoming listing has no live campaign. Views and clicks are counted once people open it.', cta: 'Promote', go: () => onPromote(unboosted.id) })
   const missingOf = (e: MyEvent) => [!e.ticketUrl && 'a ticket link', !e.isFree && !e.price && 'a price', !e.imageUrl && 'an image'].filter(Boolean)
-  const incomplete = events.find((e) => promoterCanEditEvent(e.source) && new Date(e.date).getTime() >= cutoff && missingOf(e).length)
+  const incomplete = events.find((e) => promoterCanEditEvent(e.source) && new Date(e.endDate ?? e.date).getTime() >= cutoff && missingOf(e).length)
   if (incomplete) actions.push({ title: `Finish “${incomplete.title}”`, body: `Still missing ${missingOf(incomplete).join(' and ')}.`, cta: 'Open My events', go: goEvents })
   if (!actions.length) actions.push({ title: 'Nothing waiting', body: 'Upcoming listings are on the board. Promote one if you want it higher up.', cta: 'See my events', go: goEvents })
   return (
@@ -542,7 +542,7 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
               <div>
                 <h3 className="mb-2 text-sm font-semibold">Your next events</h3>
                 <div className="divide-y divide-border">
-                  {events.filter((e) => new Date(e.date).getTime() >= Date.now() - 86400000).slice(0, 4).map((e) => {
+                  {events.filter((e) => new Date(e.endDate ?? e.date).getTime() >= Date.now() - 86400000).slice(0, 4).map((e) => {
                     const live = e.promotions?.find((p) => isLive(p) && tierDef(p.tier))
                     // A held tier campaign keeps its qualifier even when the
                     // campaign shown beside it is a paid one.
@@ -656,9 +656,9 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     if (!date) { toast.error('Enter the start date as dd/mm/yyyy'); return }
     if (form.endDate.trim() && !endDate) { toast.error('Enter the end date as dd/mm/yyyy'); return }
     const startTime = form.time.trim() ? parseTimeText(form.time) : null
-    if (form.time.trim() && !startTime) { toast.error('Enter the start time as 7:30 pm'); return }
+    if (form.time.trim() && !startTime) { toast.error('Enter the start time as 7:30pm'); return }
     const finishTime = form.endTime.trim() ? parseTimeText(form.endTime) : null
-    if (form.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30 pm'); return }
+    if (form.endTime.trim() && !finishTime) { toast.error('Enter the finish time as 7:30pm'); return }
     const timeError = finishTimeError({ startDate: form.date, endDate: form.endDate, time: startTime ?? '', endTime: finishTime ?? '' })
     if (timeError) { toast.error(timeError); return }
     if (uploadedImageAttached && !imageRights) { toast.error(IMAGE_RIGHTS_ERROR); return }
@@ -718,7 +718,10 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                   // not-public-yet qualifier even when a paid campaign is
                   // the one the badge shows.
                   const anyHeld = (ev.promotions ?? []).some((p) => isLive(p) && p.paymentMode === 'test')
-                  const past = new Date(ev.date).getTime() < Date.now() - 86400000
+                  // P1-023: a multi-day run is not finished until its last
+                  // day has passed — derive from the run end (endDate),
+                  // matching the public page, not the first day.
+                  const past = new Date(ev.endDate ?? ev.date).getTime() < Date.now() - 86400000
                   return (
                     <Fragment key={ev.id}>
                     <tr className="align-top">

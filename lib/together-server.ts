@@ -211,7 +211,7 @@ export async function createPlan(who: Actor, input: { name?: unknown; city?: unk
       planDate: dateKey ? new Date(`${dateKey}T00:00:00.000Z`) : null,
       creatorId: who.userId,
       creatorGuest: who.userId ? null : who.guestKey,
-      items: { create: events.map((e) => ({ eventId: e.id })) },
+      items: { create: events.map((e) => ({ eventId: e.id, addedById: who.userId, addedByGuest: who.userId ? null : who.guestKey })) },
     },
     select: { id: true, token: true },
   })
@@ -234,7 +234,7 @@ export async function addEvents(token: string, who: Actor, eventIds: string[], s
   if (events.length) {
     const already = await prisma.togetherItem.findMany({ where: { planId: plan.id, eventId: { in: events.map((event) => event.id) } }, select: { eventId: true } })
     const have = new Set(already.map((row) => row.eventId))
-    await prisma.togetherItem.createMany({ data: events.map((e) => ({ planId: plan.id, eventId: e.id })), skipDuplicates: true })
+    await prisma.togetherItem.createMany({ data: events.map((e) => ({ planId: plan.id, eventId: e.id, addedById: who.userId, addedByGuest: who.userId ? null : who.guestKey })), skipDuplicates: true })
     await prisma.togetherPlan.update({ where: { id: plan.id }, data: { updatedAt: new Date() } })
     const fresh = events.filter((event) => !have.has(event.id))
     if (fresh.length) {
@@ -323,10 +323,13 @@ export async function removePrivateStop(token: string, who: Actor, itemId: strin
   return { ok: true as const }
 }
 
-export async function removeEvent(token: string, eventId: string) {
-  const plan = await prisma.togetherPlan.findUnique({ where: { token }, select: { id: true } })
+export async function removeEvent(token: string, who: Actor, eventId: string) {
+  const plan = await findPlan(token)
   if (!plan) return { error: 'Plan not found', status: 404 as const }
-  await prisma.togetherItem.deleteMany({ where: { planId: plan.id, eventId } })
+  const item = await prisma.togetherItem.findFirst({ where: { planId: plan.id, eventId }, select: { id: true, addedById: true, addedByGuest: true } })
+  if (!item) return { error: 'That event is not on the plan', status: 404 as const }
+  if (!canChangePrivateStop(who, item, isCreator(plan, who))) return { error: 'Only the person who added this event, or the plan creator, can remove it', status: 403 as const }
+  await prisma.togetherItem.delete({ where: { id: item.id } })
   await prisma.togetherPlan.update({ where: { id: plan.id }, data: { updatedAt: new Date() } })
   return { ok: true as const }
 }
