@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
 
 const cell = (value: unknown) => {
   const text = value == null ? '' : String(value)
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
 /** Campaign results as CSV. Growth and Venue Plus only. */
