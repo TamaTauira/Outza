@@ -487,7 +487,7 @@ export function LocalBrowse({
         <div className="relative mt-4">
           <div className="flex snap-x snap-mandatory gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:none] min-[1100px]:grid min-[1100px]:snap-none min-[1100px]:grid-cols-6 min-[1100px]:overflow-visible [&::-webkit-scrollbar]:hidden">
             {LOCAL_TILES.map((tile) => (
-              <CategoryButton key={tile.key} tile={tile} on={categories.includes(tile.key)} onPick={() => pick(tile.key)} />
+              <CategoryButton key={tile.key} tile={tile} on={shownCategories.includes(tile.key)} onPick={() => pick(tile.key)} />
             ))}
           </div>
         </div>
