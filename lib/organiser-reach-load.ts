@@ -658,7 +658,9 @@ export function reachCsv(payload: ReachPayload): string {
   for (const campaign of payload.campaigns) {
     spendByEvent.set(campaign.eventTitle, (spendByEvent.get(campaign.eventTitle) ?? 0) + (campaign.spendCents ?? 0))
   }
-  const cell = (value: number | null) => (value == null ? 'Locked' : value)
+  // Plan-locked metrics export as an empty cell: the dashboard already
+  // communicates the lock, and text in a numeric column breaks spreadsheet use.
+  const cell = (value: number | null) => (value == null ? '' : value)
   const rows = payload.comparison.map((row) => {
     const line: (string | number | null)[] = [row.title, cell(row.seen), cell(row.opened), row.saves, row.reactions, cell(row.ticket), cell(row.info)]
     if (payload.includeSpend) line.push(((spendByEvent.get(row.title) ?? 0) / 100).toFixed(2))
