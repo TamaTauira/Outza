@@ -53,12 +53,19 @@ const clipPreview = (s: string, n = 90) => {
   return `${t.slice(0, n - 1).replace(/\s+\S*$/, '')}…`
 }
 
-export async function buildNewsletter(userId: string, opts: { mode: Mode; city?: string; edition?: string }): Promise<{ skip: string } | BuiltNewsletter> {
+export async function buildNewsletter(userId: string, opts: { mode: Mode; city?: string; edition?: string }): Promise<{ skip: string; noScope?: boolean } | BuiltNewsletter> {
   const user = await prisma.user.findUnique({ where: { id: userId } })
   if (!user) return { skip: 'User not found' }
   const edition = opts.edition || user.emailFrequency || 'weekly'
   const picked = await pickEvents(userId, { city: opts.city, edition })
-  if (!picked?.hero) return { skip: `No upcoming events that meet the quality bar in ${picked?.city ?? 'this city'}` }
+  if (!picked?.hero) {
+    // A subscriber with no taste signal gets an empty selection by design
+    // (rankDigest's scope gate), however many events the city holds. Name
+    // that cause truthfully; the quality-bar line is only for a scoped
+    // subscriber whose scope genuinely matched nothing.
+    if (picked?.noScope) return { skip: 'Subscriber has no categories, follows or saves yet', noScope: true }
+    return { skip: `No upcoming events that meet the quality bar in ${picked?.city ?? 'this city'}` }
+  }
 
   const all = [picked.hero, ...picked.weekend, ...picked.because, ...picked.saved, ...picked.free, ...picked.popular, ...picked.sponsored].filter((e): e is NlEvent => !!e)
   const recent = await prisma.newsletterSend.findMany({ where: { userId, status: { in: ['SENT', 'TEST'] } }, orderBy: { sentAt: 'desc' }, take: 12, select: { headline: true, subject: true } })
@@ -134,9 +141,10 @@ export async function sendNewsletter(userId: string, opts: { mode: 'send' | 'tes
     if (opts.mode === 'send') {
       const u = await prisma.user.findUnique({ where: { id: userId }, select: { homeCity: true, preferredCities: true, emailFrequency: true } })
       await prisma.newsletterSend.create({ data: { userId, city: u?.preferredCities[0] || u?.homeCity || '', edition: u?.emailFrequency ?? 'weekly', subject: '', preview: '', status: 'SKIPPED', error: built.skip } })
-      await prisma.user.update({ where: { id: userId }, data: { lastDigestAt: new Date() } })
+      // Nothing was sent, so lastDigestAt is NOT stamped: the subscriber
+      // stays due instead of being paced as though an issue went out.
     }
-    return { ok: false, skipped: true, error: built.skip }
+    return { ok: false, skipped: true, noScope: built.noScope === true, error: built.skip }
   }
   const base = { eventIds: built.eventIds, sections: { sponsoredPos: built.sponsoredPos, items: built.sections } as any, subjects: built.subjects as any, qa: built.qa as any }
   if (!built.qa.pass) {

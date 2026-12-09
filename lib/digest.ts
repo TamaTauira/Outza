@@ -24,19 +24,26 @@ export async function runDueDigests() {
   if (!emailSendingEnabled()) {
     console.error('[digest] skipped: email sending is turned off')
     await recordMailDelivery({ kind: 'newsletter-run', status: 'disabled', error: 'Email sending is turned off' })
-    return { checked: 0, sent: 0, skipped: 0, blocked: 0, failed: 0, disabled: true }
+    return { checked: 0, sent: 0, skipped: 0, noScope: 0, blocked: 0, failed: 0, disabled: true }
   }
   const now = new Date()
   const users = await prisma.user.findMany({
     where: liveSubscriberWhere(),
     select: { id: true, emailFrequency: true, lastDigestAt: true },
   })
-  let sent = 0, skipped = 0, blocked = 0, failed = 0
+  let sent = 0, skipped = 0, noScope = 0, blocked = 0, failed = 0
   for (const u of users) {
     if (!digestDue(u.emailFrequency, u.lastDigestAt, now)) { skipped++; continue }
     try {
       const r = await sendDigest(u.id)
       if (r.ok) sent++
+      else if ('noScope' in r && r.noScope) {
+        // Due, but composition dropped them (no taste signal yet). Counted
+        // apart from not-due skips so a run that silently drops subscribers
+        // can never read as plain healthy.
+        noScope++
+        console.log(`[digest] ${u.id} skipped at composition: ${'error' in r ? r.error : 'no taste signal'}`)
+      }
       else if ('skipped' in r && r.skipped) skipped++
       else {
         const blockedSend = 'blocked' in r && r.blocked
@@ -53,12 +60,12 @@ export async function runDueDigests() {
       await recordMailDelivery({ kind: 'newsletter', userId: u.id, status: 'failed', error: safe })
     }
   }
-  const summary = { checked: users.length, sent, skipped, blocked, failed }
+  const summary = { checked: users.length, sent, skipped, noScope, blocked, failed }
   console.log('[digest] done', summary)
   await recordMailDelivery({
     kind: 'newsletter-run',
-    status: failed || blocked ? 'failed' : 'ok',
-    error: `checked=${summary.checked} sent=${sent} skipped=${skipped} blocked=${blocked} failed=${failed}`,
+    status: failed || blocked ? 'failed' : noScope ? 'partial' : 'ok',
+    error: `checked=${summary.checked} sent=${sent} skipped=${skipped} noScope=${noScope} blocked=${blocked} failed=${failed}`,
   })
   return summary
 }

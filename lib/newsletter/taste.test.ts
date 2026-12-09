@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   buildProfile,
+  hasEmailAsk,
   inDigestScope,
   rankDigest,
   scoreEvent,
@@ -101,4 +102,43 @@ test('a nameless promoter follow is dropped rather than rendered blank', () => {
   const profile = buildProfile(source({ promoters: [{ id: 'prom-1', name: '  ' }] }))
   assert.equal(profile.promoterNames.size, 0)
   assert.equal(inDigestScope(gig, profile), false)
+})
+
+/**
+ * P1-037: the zero-signal gate. hasEmailAsk is what pickEvents surfaces as
+ * Picked.noScope, so a composition skip can be recorded with its true cause
+ * instead of masquerading as an event shortage.
+ */
+const savedAnchor = { id: 'ev-saved', title: 'Saved Gig', category: 'Music', venueName: 'Enmore Theatre', suburb: 'Enmore', subTags: [] }
+
+test('a brand-new subscriber with no signal has no email ask', () => {
+  assert.equal(hasEmailAsk(buildProfile(source())), false)
+})
+
+test('preferred categories are an ask', () => {
+  assert.equal(hasEmailAsk(buildProfile(source({ preferredCategories: ['Music'] }))), true)
+})
+
+test('a saved event is an ask', () => {
+  assert.equal(hasEmailAsk(buildProfile(source({ saved: [savedAnchor] }))), true)
+})
+
+test('a promoter follow alone is an email ask', () => {
+  assert.equal(hasEmailAsk(follower), true)
+})
+
+test('a followed venue is an ask only when its name is long enough to match', () => {
+  assert.equal(hasEmailAsk(buildProfile(source({ venueNames: ['Enmore Theatre'] }))), true)
+  assert.equal(hasEmailAsk(buildProfile(source({ venueNames: ['Bar'] }))), false)
+})
+
+test('rankDigest composes nothing for a no-signal subscriber even when events exist', () => {
+  const picked = rankDigest([event()], buildProfile(source()), opts)
+  assert.equal(picked.hero, null)
+  assert.deepEqual(picked.weekend, [])
+})
+
+test('rankDigest composes a hero once the subscriber has an ask', () => {
+  const picked = rankDigest([event()], buildProfile(source({ preferredCategories: ['Business'] })), opts)
+  assert.equal(picked.hero?.id, 'ev-1')
 })

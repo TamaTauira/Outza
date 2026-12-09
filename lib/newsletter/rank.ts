@@ -4,7 +4,7 @@ import { cityDef } from '@/lib/cities'
 import { activePromoWhere } from '@/lib/promotions'
 import { popularity } from '@/lib/quality'
 import { weekendRange } from '@/lib/seo'
-import { buildProfile, inDigestScope, rankDigest, type TasteAnchor } from './taste'
+import { buildProfile, hasEmailAsk, inDigestScope, rankDigest, type TasteAnchor } from './taste'
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
@@ -80,6 +80,8 @@ export interface Picked {
   nearTitle: string
   becauseTitle: string | null
   reminderOptIn: boolean
+  /** True when the subscriber has no taste signal yet (no categories, saves or follows): rankDigest returns an empty selection by design, not for lack of events. */
+  noScope: boolean
 }
 
 /**
@@ -213,7 +215,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
   return {
     hero: ranked.hero, weekend: ranked.weekend, because: ranked.because, saved: ranked.saved, free: ranked.free, popular: ranked.popular,
     sponsored, missedBoosts, city, from, to, poolSize: pool.length, thin: ranked.thin, greeting: ranked.greeting, intro: ranked.intro,
-    nearTitle: ranked.nearTitle, becauseTitle: ranked.becauseTitle, reminderOptIn: profile.reminderOptIn,
+    nearTitle: ranked.nearTitle, becauseTitle: ranked.becauseTitle, reminderOptIn: profile.reminderOptIn, noScope: !hasEmailAsk(profile),
   }
 }
 
