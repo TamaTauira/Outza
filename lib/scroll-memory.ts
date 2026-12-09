@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { isBoardPage, isListPage, shouldFinishRestore } from '@/lib/scroll-restore'
+import { isBoardPage, isListPage, shouldFinishPreserve, shouldFinishRestore } from '@/lib/scroll-restore'
 
 // Remembers where people were on a page (and what they had open) so Back
 // lands them on the same spot, even when the list renders in afterwards.
@@ -222,6 +222,76 @@ function restoreTo(target: number) {
     if (verdict === 'done') return stop(true)
     if (verdict === 'timeout') return stop(false)
     frame = requestAnimationFrame(tick)
+  }
+  frame = requestAnimationFrame(tick)
+}
+
+let cancelPreserve: (() => void) | null = null
+
+/**
+ * Keep the reader at `target` while an in-page commit re-lays out the
+ * page under them — a filter Apply that swaps the feed for skeletons
+ * and back (Local's refetch) or re-filters it in place (Discover).
+ * Native scroll anchoring loses the position whenever the anchored
+ * rows are replaced, so this pins it frame by frame until the layout
+ * settles, with the restore loop's discipline: the reader's own
+ * wheel, touch or scroll key takes over at once, a navigation (the
+ * page key changing) ends it, and if the settled page no longer
+ * reaches the position, the fallback element's top is the landing
+ * instead of the clamped foot of a shorter page.
+ */
+export function preserveScrollThroughCommit(target: number, fallbackTop?: () => HTMLElement | null) {
+  cancelPreserve?.()
+  if (typeof window === 'undefined' || !target || target < 1) return
+  const key = pageKey()
+  const started = performance.now()
+  let lastHeight = 0
+  let heightChangedAt = started
+  let reachedAt = 0
+  let frame = 0
+  let stopped = false
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    cancelAnimationFrame(frame)
+    window.removeEventListener('wheel', onUser, true)
+    window.removeEventListener('touchmove', onUser, true)
+    window.removeEventListener('keydown', onKey, true)
+    if (cancelPreserve === stop) cancelPreserve = null
+  }
+  // The tap that committed is already over; only a fresh gesture or a
+  // scroll key counts as the reader taking over.
+  const onUser = () => { if (performance.now() - started < 200) return; stop() }
+  const onKey = (e: KeyboardEvent) => {
+    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) onUser()
+  }
+  cancelPreserve = stop
+  window.addEventListener('wheel', onUser, { capture: true, passive: true })
+  window.addEventListener('touchmove', onUser, { capture: true, passive: true })
+  window.addEventListener('keydown', onKey, true)
+  const tick = () => {
+    if (stopped) return
+    if (pageKey() !== key) return stop()
+    const now = performance.now()
+    const height = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0)
+    if (height !== lastHeight) { lastHeight = height; heightChangedAt = now }
+    const max = Math.max(0, height - window.innerHeight)
+    const y = Math.min(target, max)
+    if (Math.abs(readY() - y) > 1) writeY(y)
+    if (max >= target - 1) { if (!reachedAt) reachedAt = now } else reachedAt = 0
+    const verdict = shouldFinishPreserve({
+      target,
+      maxScroll: max,
+      sinceHeightChange: now - heightChangedAt,
+      sinceReached: reachedAt ? now - reachedAt : 0,
+      elapsed: now - started,
+    })
+    if (verdict === 'wait') { frame = requestAnimationFrame(tick); return }
+    stop()
+    if (verdict === 'fallback') {
+      const el = fallbackTop?.()
+      if (el) el.scrollIntoView({ block: 'start' })
+    }
   }
   frame = requestAnimationFrame(tick)
 }

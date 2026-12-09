@@ -169,3 +169,31 @@ export function boardTopUpTarget(input: { heldPages: number; totalPages: number;
 export function boardTopUpAppendFailed(input: { seqBefore: number; seqNow: number; stillCurrent: boolean }): boolean {
   return input.stillCurrent && input.seqNow === input.seqBefore + 1
 }
+
+/**
+ * In-page position preservation across a commit that re-lays out the
+ * feed (a filter Apply). Unlike a navigation restore, the position was
+ * valid a moment ago, so the loop may finish as soon as the page has
+ * been tall enough and quiet for a beat. If the page settles SHORTER
+ * than the position — the new results no longer reach it — the verdict
+ * is 'fallback': the caller sends the reader to the top of the results
+ * instead of leaving them clamped at the foot of a shorter page.
+ */
+export const PRESERVE_STABLE_MS = 600
+export const PRESERVE_REACHED_MS = 250
+export const PRESERVE_MIN_MS = 300
+export const PRESERVE_TIMEOUT_MS = 4000
+
+export function shouldFinishPreserve(input: {
+  target: number
+  maxScroll: number
+  sinceHeightChange: number
+  sinceReached: number
+  elapsed: number
+}): 'wait' | 'done' | 'fallback' {
+  const reached = input.maxScroll >= input.target - 1
+  if (input.elapsed >= PRESERVE_TIMEOUT_MS) return reached ? 'done' : 'fallback'
+  if (input.elapsed < PRESERVE_MIN_MS || input.sinceHeightChange < PRESERVE_STABLE_MS) return 'wait'
+  if (!reached) return 'fallback'
+  return input.sinceReached >= PRESERVE_REACHED_MS ? 'done' : 'wait'
+}

@@ -142,3 +142,21 @@ test('board pages are the home board and city boards only', () => {
   assert.equal(isBoardPage('/events/some-event'), false)
   assert.equal(isBoardPage('/account'), false)
 })
+
+test('a filter commit keeps the position once the page is tall enough and quiet', () => {
+  const base = { target: 2000, maxScroll: 2900, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: PRESERVE_REACHED_MS, elapsed: 900 }
+  assert.equal(shouldFinishPreserve(base), 'done')
+  assert.equal(shouldFinishPreserve({ ...base, sinceHeightChange: PRESERVE_STABLE_MS - 1 }), 'wait')
+  assert.equal(shouldFinishPreserve({ ...base, elapsed: PRESERVE_MIN_MS - 1 }), 'wait')
+  assert.equal(shouldFinishPreserve({ ...base, sinceReached: PRESERVE_REACHED_MS - 1 }), 'wait')
+})
+
+test('a commit whose results no longer reach the position falls back once the page settles', () => {
+  const base = { target: 2000, maxScroll: 700, sinceHeightChange: PRESERVE_STABLE_MS, sinceReached: 0, elapsed: 900 }
+  assert.equal(shouldFinishPreserve(base), 'fallback')
+  // Still re-laying out: never fall back mid-flight.
+  assert.equal(shouldFinishPreserve({ ...base, sinceHeightChange: 100 }), 'wait')
+  // A page that never settles still resolves by the timeout.
+  assert.equal(shouldFinishPreserve({ ...base, sinceHeightChange: 0, elapsed: PRESERVE_TIMEOUT_MS }), 'fallback')
+  assert.equal(shouldFinishPreserve({ target: 2000, maxScroll: 2900, sinceHeightChange: 0, sinceReached: 0, elapsed: PRESERVE_TIMEOUT_MS }), 'done')
+})
