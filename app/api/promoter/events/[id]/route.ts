@@ -107,6 +107,20 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     },
   })
   if (listing.imageUrl && listing.imageUrl !== ev.imageUrl) queueEventImage(id)
+  // Tell savers and Itinerary adders when a live listing moves. The status
+  // mailer only speaks on status transitions, so a date/time edit needs its
+  // own call — gated to live listings (not hidden, not deleted, scheduled)
+  // whose day or start time genuinely changed and which have not already
+  // ended (parsePromoterListing refuses ended listings; listingAlreadyOver
+  // restates that gate at the call site). Fire-and-forget, like the DELETE
+  // route's cancellation call, so an edit can never fail on mail.
+  const movedDay = ev.date.toISOString().slice(0, 10) !== listing.date
+  const movedTime = (ev.time ?? null) !== (listing.time ?? null)
+  const liveListing = !ev.hidden && !ev.deletedAt && (ev.status === 'SCHEDULED' || ev.status === 'RESCHEDULED')
+  if (liveListing && (movedDay || movedTime) && !listingAlreadyOver(listing)) {
+    const { notifyEventMoved } = await import('@/lib/listing-change-mail')
+    await notifyEventMoved(id, { date: ev.date, time: ev.time }).catch((err) => console.error('[email] listing moved', err instanceof Error ? err.message : err))
+  }
   await prisma.intelCache.deleteMany({ where: { key: { contains: id } } }).catch(() => {})
   return NextResponse.json({ ok: true })
 }
