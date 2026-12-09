@@ -472,7 +472,7 @@ export function LocalBrowse({
             searchValue={query}
             onSearch={setQuery}
             onClear={clearQuery}
-            searchPlaceholder="Search events or venues"
+            searchPlaceholder="Search…"
             searchLabel="Search local listings"
             filtersControl={(
               <button type="button" onClick={() => setPanelOpen((open) => !open)} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
