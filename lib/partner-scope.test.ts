@@ -9,6 +9,8 @@ import {
   parseHostList,
   parsePartnerFilters,
   partnerCsv,
+  partnerListWhere,
+  partnerPrimaryScopeWhere,
   partnerScopeWhere,
   pastWhere,
   priceKind,
@@ -89,6 +91,60 @@ test('a QA programme title is held back and a Q&A title is not (E2E-51)', () => 
   assert.equal(titleHeldBack('QA: Live at the Factory'), false)
   assert.equal(titleHeldBack('QA Testing Workshop'), false)
   assert.equal(titleHeldBack('[QAGOMA] After Dark'), false)
+})
+
+test('vendor test and trial records are held back on bounded phrases (P1-026)', () => {
+  assert.equal(titleHeldBack('MPS Test Event - DO NOT PURCHASE'), true)
+  assert.equal(titleHeldBack('GEDP Trial Event - Do Not Use'), true)
+  assert.equal(titleHeldBack('Products AUS Test Event with Fees **DO NOT PURCHASE**'), true)
+  // The trap: "Greatest Event" contains the substring "test event" but not the phrase.
+  assert.equal(titleHeldBack('The Greatest Event of the Year'), false)
+  assert.equal(titleHeldBack('Greatest Hits Tour'), false)
+  assert.equal(titleHeldBack('Crash Test Dummies (Canada) The Career-Spanning Greatest Hits Tour'), false)
+})
+
+test('the held-back where clause carries the same vendor phrases (P1-026)', () => {
+  const arms = (titleHeldBackWhere() as { OR: Array<{ title: Record<string, string> }> }).OR
+  const matches = (title: string) => {
+    const text = title.toLowerCase()
+    return arms.some((arm) => {
+      const c = arm.title
+      if (c.startsWith && text.startsWith(c.startsWith.toLowerCase())) return true
+      if (c.equals && text === c.equals.toLowerCase()) return true
+      if (c.contains && text.includes(c.contains.toLowerCase())) return true
+      return false
+    })
+  }
+  assert.equal(matches('MPS Test Event - DO NOT PURCHASE'), true)
+  assert.equal(matches('GEDP Trial Event - Do Not Use'), true)
+  assert.equal(matches('Products AUS Test Event with Fees **DO NOT PURCHASE**'), true)
+  assert.equal(matches('The Greatest Event of the Year'), false)
+  assert.equal(matches('Greatest Hits Tour'), false)
+  assert.equal(matches('Crash Test Dummies (Canada) The Career-Spanning Greatest Hits Tour'), false)
+})
+
+test('a vendor test title badges Hidden, a greatest title stays on the board (P1-026)', () => {
+  const vendor = listingBadges({ title: 'MPS Test Event - DO NOT PURCHASE', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'SCHEDULED' })
+  assert.equal(vendor[0].label, 'Hidden')
+  const legit = listingBadges({ title: 'The Greatest Event of the Year', date: '2099-01-01T00:00:00.000Z', city: 'Sydney', status: 'SCHEDULED' })
+  assert.deepEqual(legit.map((badge) => badge.label), ['On the board'])
+})
+
+test('the primary scope matches the stored source only (P1-024)', () => {
+  assert.deepEqual(partnerPrimaryScopeWhere(ticketmaster), { source: { in: ['ticketmaster'] } })
+  assert.deepEqual(partnerPrimaryScopeWhere([]), { id: { in: [] } })
+  const json = JSON.stringify(partnerPrimaryScopeWhere(ticketmaster))
+  assert.equal(json.includes('sourceRecords'), false)
+  assert.equal(json.includes('ticketUrl'), false)
+})
+
+test('the partner default list is primary-scoped and drops held-back titles (P1-024/P1-026)', () => {
+  const any = partnerListWhere(ticketmaster, parsePartnerFilters({})) as { AND: Array<Record<string, unknown>> }
+  assert.deepEqual(any.AND[0], { source: { in: ['ticketmaster'] } })
+  assert.equal(any.AND.some((term) => 'NOT' in term), true)
+  const hidden = partnerListWhere(ticketmaster, parsePartnerFilters({ status: 'hidden' })) as { AND: Array<Record<string, unknown>> }
+  assert.deepEqual(hidden.AND[0], { source: { in: ['ticketmaster'] } })
+  assert.equal(hidden.AND.some((term) => 'NOT' in term), false)
 })
 
 test('the held-back where clause carries the same QA arms (E2E-51)', () => {

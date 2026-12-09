@@ -185,6 +185,24 @@ export function partnerScopeWhere(scope: PartnerSourceScope[]): Prisma.EventWher
   return { OR: or }
 }
 
+/**
+ * Primary-source-only scope for the partner surfaces (P1-024). A listing counts as a
+ * partner's only when VibePeep stored it from that partner as its primary source.
+ * Provenance through the sources array, a source record or a link host does not qualify:
+ * those rows are other sources' listings, with this partner at most carrying them.
+ * An empty scope matches nothing, as in partnerScopeWhere.
+ */
+export function partnerPrimaryScopeWhere(scope: PartnerSourceScope[]): Prisma.EventWhereInput {
+  const keys = [...new Set(scope.map((row) => row.sourceKey).filter(Boolean))]
+  if (!keys.length) return { id: { in: [] } }
+  return { source: { in: keys } }
+}
+
+/** Vendor test/trial phrases, matched on word boundaries so a real title that merely
+ * contains the letters ("Greatest Event" contains "test event") is never held back. */
+const VENDOR_TEST_PHRASES = [/\btest event\b/, /\btrial event\b/, /\bdo not purchase\b/, /\bdo not use\b/]
+const VENDOR_TEST_PHRASE_TEXT = ['test event', 'trial event', 'do not purchase', 'do not use']
+
 /** Titles the public board already holds back. Kept in step with PUBLIC_EVENT_AND. */
 export function titleHeldBack(title: string | null | undefined): boolean {
   const text = (title ?? '').trim().toLowerCase()
@@ -193,6 +211,7 @@ export function titleHeldBack(title: string | null | undefined): boolean {
     || text.startsWith('test ')
     || text.startsWith('[test')
     || text.includes('test test')
+    || VENDOR_TEST_PHRASES.some((phrase) => phrase.test(text))
     || text === 'qa test'
     || text.startsWith('qa test ')
     || text.startsWith('qa test-')
@@ -225,6 +244,12 @@ export function titleHeldBackWhere(): Prisma.EventWhereInput {
     { title: { contains: 'private event', mode: 'insensitive' } },
     { title: { contains: '[model pending', mode: 'insensitive' } },
     { title: { contains: '[model unconfirmed', mode: 'insensitive' } },
+    // Vendor test/trial phrases, mirroring VENDOR_TEST_PHRASES in titleHeldBack: a phrase
+    // matches at the start of the title or after a space, never inside a longer word.
+    ...VENDOR_TEST_PHRASE_TEXT.flatMap((phrase) => [
+      { title: { startsWith: phrase, mode: 'insensitive' as const } },
+      { title: { contains: ` ${phrase}`, mode: 'insensitive' as const } },
+    ]),
   ] }
 }
 
@@ -375,11 +400,15 @@ function dayStart(day: string): Date {
 }
 
 export function partnerListWhere(scope: PartnerSourceScope[], filters: PartnerFilters, now = new Date()): Prisma.EventWhereInput {
-  const and: Prisma.EventWhereInput[] = [partnerScopeWhere(scope)]
+  const and: Prisma.EventWhereInput[] = [partnerPrimaryScopeWhere(scope)]
   if (filters.city) and.push({ city: filters.city })
   if (filters.category) and.push({ category: filters.category })
   const status = statusWhere(filters.status, now)
   if (status) and.push(status)
+  // The default view is the partner's presentable catalogue: titles the public board
+  // holds back (vendor test records, QA rows) stay out of it, as they are off the board.
+  // An explicit status filter (e.g. Hidden) still surfaces them for data-quality checks.
+  if (filters.status === 'any') and.push({ NOT: titleHeldBackWhere() })
   if (filters.price === 'tba') and.push(priceTbaWhere())
   if (filters.price === 'free') and.push({ isFree: true })
   if (filters.price === 'priced') and.push({ NOT: { OR: [{ isFree: true }, priceTbaWhere()] } })

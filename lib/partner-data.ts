@@ -13,7 +13,7 @@ import {
   partnerCsv,
   partnerListWhere,
   partnerOrderBy,
-  partnerScopeWhere,
+  partnerPrimaryScopeWhere,
   priceLabel,
   type PartnerFilters,
   type PartnerSourceScope,
@@ -132,22 +132,8 @@ function toRow(event: EventHit, now = new Date()): PartnerEventRow {
 
 function scopeSql(scope: PartnerSourceScope[]): Prisma.Sql {
   const keys = [...new Set(scope.map((row) => row.sourceKey).filter(Boolean))]
-  const hosts = [...new Set(scope.flatMap((row) => row.hostPatterns))]
-  const parts: Prisma.Sql[] = []
-  if (keys.length) {
-    parts.push(Prisma.sql`e."source" IN (${Prisma.join(keys)})`)
-    parts.push(Prisma.sql`e."sources" && ARRAY[${Prisma.join(keys)}]::text[]`)
-    parts.push(Prisma.sql`EXISTS (SELECT 1 FROM "SourceRecord" sr WHERE sr."eventId" = e.id AND sr."source" IN (${Prisma.join(keys)}))`)
-  }
-  for (const host of hosts) {
-    const plain = `%://${host}%`
-    const www = `%://www.${host}%`
-    const dotted = `%.${host}%`
-    parts.push(Prisma.sql`(e."ticketUrl" ILIKE ${plain} OR e."ticketUrl" ILIKE ${www} OR e."ticketUrl" ILIKE ${dotted} OR e."sourceUrl" ILIKE ${plain} OR e."sourceUrl" ILIKE ${www} OR e."sourceUrl" ILIKE ${dotted})`)
-    parts.push(Prisma.sql`EXISTS (SELECT 1 FROM "SourceRecord" sr WHERE sr."eventId" = e.id AND (COALESCE(sr."canonicalUrl", '') ILIKE ${`%${host}%`} OR COALESCE(sr."sourceUrl", '') ILIKE ${`%${host}%`}))`)
-  }
-  if (!parts.length) return Prisma.sql`FALSE`
-  return Prisma.sql`(${Prisma.join(parts, ' OR ')})`
+  if (!keys.length) return Prisma.sql`FALSE`
+  return Prisma.sql`e."source" IN (${Prisma.join(keys)})`
 }
 
 async function countWhere(where: Prisma.EventWhereInput): Promise<number> {
@@ -163,7 +149,7 @@ function statRows(rows: { key: string | null; events: number; views: number | nu
 
 export async function loadPartnerEvents(scope: PartnerSourceScope[], filters: PartnerFilters, now = new Date()): Promise<PartnerList> {
   const where = partnerListWhere(scope, filters, now)
-  const scopeWhere = partnerScopeWhere(scope)
+  const scopeWhere = partnerPrimaryScopeWhere(scope)
   const page = filters.page
   const [rows, total, cities, categories] = await Promise.all([
     prisma.event.findMany({
@@ -188,7 +174,7 @@ export async function loadPartnerEvents(scope: PartnerSourceScope[], filters: Pa
   }
 }
 
-export async function loadPartnerCsv(scope: PartnerSourceScope[], filters: PartnerFilters, now = new Date()): Promise<string> {
+export async function loadPartnerCsv(scope: PartnerSourceScope[], filters: PartnerFilters, now = new Date()): Promise<{ csv: string; rows: number }> {
   const where = partnerListWhere(scope, filters, now)
   const origin = siteUrl()
   const header = PARTNER_CSV_HEADER
@@ -230,7 +216,7 @@ export async function loadPartnerCsv(scope: PartnerSourceScope[], filters: Partn
     }
     if (rows.length < batch) break
   }
-  return partnerCsv(header, lines)
+  return { csv: partnerCsv(header, lines), rows: lines.length }
 }
 
 export async function loadPartnerOverview(input: {
@@ -240,31 +226,29 @@ export async function loadPartnerOverview(input: {
   now?: Date
 }): Promise<PartnerOverview> {
   const now = input.now ?? new Date()
-  const scopeWhere = partnerScopeWhere(input.scope)
+  const scopeWhere = partnerPrimaryScopeWhere(input.scope)
   const range = parseReachRange({ range: input.engagement }, now)
-  const board = partnerListWhere(input.scope, { ...emptyFilters(), status: 'board' }, now)
-  const past = partnerListWhere(input.scope, { ...emptyFilters(), status: 'past' }, now)
-  const hidden = partnerListWhere(input.scope, { ...emptyFilters(), status: 'hidden' }, now)
-  const review = partnerListWhere(input.scope, { ...emptyFilters(), status: 'review' }, now)
-  const removed = partnerListWhere(input.scope, { ...emptyFilters(), status: 'removed' }, now)
-  const duplicate = partnerListWhere(input.scope, { ...emptyFilters(), status: 'duplicate' }, now)
   const cancelled = partnerListWhere(input.scope, { ...emptyFilters(), status: 'cancelled' }, now)
   const tba = partnerListWhere(input.scope, { ...emptyFilters(), price: 'tba' }, now)
 
   const [
-    total, onBoard, pastCount, hiddenCount, inReview, removedCount, duplicates, cancelledCount, priceTba,
+    total, cancelledCount, priceTba, badgeRows,
     missingImage, missingTicket, claimed, openReports, sums, saves, engagement, seriesRows, referrals,
     cityRows, categoryRows, suburbRows, topClicks, topViews, metricRows,
   ] = await Promise.all([
     countWhere(scopeWhere),
-    countWhere(board),
-    countWhere(past),
-    countWhere(hidden),
-    countWhere(review),
-    countWhere(removed),
-    countWhere(duplicate),
     countWhere(cancelled),
     countWhere(tba),
+    // Status buckets come from the same precedence partition the export prints
+    // (listingBadges' first badge), so the overview and the CSV can never disagree
+    // the way the old independent status counts did (P1-025).
+    prisma.event.findMany({
+      where: scopeWhere,
+      select: {
+        title: true, date: true, endDate: true, city: true, status: true, statusSource: true,
+        hidden: true, moderationStatus: true, approvalState: true, deletedAt: true, duplicateOfId: true,
+      },
+    }),
     countWhere({ AND: [scopeWhere, { OR: [{ imageUrl: null }, { imageUrl: '' }] }] }),
     countWhere({ AND: [scopeWhere, { OR: [{ ticketUrl: null }, { ticketUrl: '' }] }] }),
     countWhere({ AND: [scopeWhere, { promoterId: { not: null } }] }),
@@ -320,16 +304,25 @@ export async function loadPartnerOverview(input: {
   }
   const metric = (name: string, dim = '') => metricRows.filter((row) => row.name === name && (dim ? row.dim === dim : true)).reduce((sum, row) => sum + Number(row.n), 0)
 
+  // First-badge partition of the scoped set. The six buckets below are the whole
+  // partition on current data; a promoter-cancelled upcoming listing's first badge is
+  // its schedule label (as in the export's Status column) and sits outside the six.
+  const buckets = { board: 0, past: 0, hidden: 0, review: 0, removed: 0, duplicate: 0 }
+  for (const row of badgeRows) {
+    const key = listingBadges(row, now)[0]?.key
+    if (key && key in buckets) buckets[key as keyof typeof buckets] += 1
+  }
+
   return {
     displayName: input.displayName,
     sources: input.scope.map((row) => ({ key: row.sourceKey, label: sourceLabel(row.sourceKey), hosts: row.hostPatterns })),
     total,
-    onBoard,
-    past: pastCount,
-    hidden: hiddenCount,
-    inReview,
-    removed: removedCount,
-    duplicates,
+    onBoard: buckets.board,
+    past: buckets.past,
+    hidden: buckets.hidden,
+    inReview: buckets.review,
+    removed: buckets.removed,
+    duplicates: buckets.duplicate,
     cancelled: cancelledCount,
     priceTba,
     missingImage,
