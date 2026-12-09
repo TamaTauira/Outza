@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { eventMove } from './event-move'
+import { eventMove, movedNoticeKind } from './event-move'
 
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`)
 
@@ -47,4 +47,22 @@ test('moving to an earlier day is still a move', () => {
 test('an unknown previous day or time cannot invent a move', () => {
   assert.equal(eventMove({}, { date: day('2026-12-14'), time: '19:00' }), null)
   assert.equal(eventMove({ date: null, time: null }, { date: day('2026-12-14'), time: null }), null)
+})
+
+test('the notice kind names the target, so the same move dedupes and a new move does not', () => {
+  const first = eventMove({ date: day('2026-12-14'), time: '19:00' }, { date: day('2026-12-16'), time: '19:00' })
+  const retry = eventMove({ date: day('2026-12-14'), time: '19:00' }, { date: day('2026-12-16'), time: '19:00' })
+  const secondMove = eventMove({ date: day('2026-12-16'), time: '19:00' }, { date: day('2026-12-18'), time: '19:00' })
+  const timeMove = eventMove({ date: day('2026-12-16'), time: '19:00' }, { date: day('2026-12-16'), time: '20:30' })
+  assert.ok(first && retry && secondMove && timeMove)
+  assert.equal(movedNoticeKind(first), 'LISTING_MOVED_2026-12-16_19:00')
+  assert.equal(movedNoticeKind(retry), movedNoticeKind(first))
+  assert.notEqual(movedNoticeKind(secondMove), movedNoticeKind(first))
+  assert.notEqual(movedNoticeKind(timeMove), movedNoticeKind(first))
+})
+
+test('the notice kind marks a timeless target as all-day', () => {
+  const move = eventMove({ date: day('2026-12-14'), time: null }, { date: day('2026-12-16'), time: null })
+  assert.ok(move)
+  assert.equal(movedNoticeKind(move), 'LISTING_MOVED_2026-12-16_all-day')
 })

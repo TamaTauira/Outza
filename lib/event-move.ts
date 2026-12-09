@@ -31,3 +31,15 @@ export function eventMove(
   if (!dayChanged && !timeChanged) return null
   return { oldDate, oldTime, newDate: current.date, newTime, dayChanged, timeChanged }
 }
+
+/**
+ * Dedupe key for the watcher notice of a move: the notice kind itself names
+ * the target, so the (userId, kind, eventId) unique row means exactly one
+ * notice per (watcher, event, new date+time). A retried or concurrent
+ * duplicate of the same move collides and is skipped; a later move to a
+ * different date or time has a different kind and is told.
+ */
+export function movedNoticeKind(move: EventMove): string {
+  const day = move.newDate.toISOString().slice(0, 10)
+  return `LISTING_MOVED_${day}_${move.newTime ?? 'all-day'}`
+}

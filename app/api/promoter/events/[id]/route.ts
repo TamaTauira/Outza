@@ -19,7 +19,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
   const { id } = await params
-  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, city: true, imageUrl: true, source: true, hidden: true, moderationStatus: true, status: true, deletedAt: true, date: true, time: true, endDate: true, endTime: true } })
+  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, city: true, imageUrl: true, source: true, hidden: true, moderationStatus: true, approvalState: true, status: true, deletedAt: true, date: true, time: true, endDate: true, endTime: true } })
   if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
   if (ev.promoterId !== me.id && me.role !== 'ADMIN') return forbidden()
   if (!promoterCanEditEvent(ev.source)) {
@@ -116,7 +116,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   // route's cancellation call, so an edit can never fail on mail.
   const movedDay = ev.date.toISOString().slice(0, 10) !== listing.date
   const movedTime = (ev.time ?? null) !== (listing.time ?? null)
-  const liveListing = !ev.hidden && !ev.deletedAt && (ev.status === 'SCHEDULED' || ev.status === 'RESCHEDULED')
+  const liveListing = !ev.hidden && !ev.deletedAt
+    && ev.moderationStatus !== 'review' && ev.moderationStatus !== 'hidden'
+    && (!ev.approvalState || ev.approvalState === 'APPROVED')
+    && (ev.status === 'SCHEDULED' || ev.status === 'RESCHEDULED')
   if (liveListing && (movedDay || movedTime) && !listingAlreadyOver(listing)) {
     const { notifyEventMoved } = await import('@/lib/listing-change-mail')
     await notifyEventMoved(id, { date: ev.date, time: ev.time }).catch((err) => console.error('[email] listing moved', err instanceof Error ? err.message : err))

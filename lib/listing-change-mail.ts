@@ -3,7 +3,7 @@ import { sendTemplate } from '@/lib/customer-mail'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { eventPath } from '@/lib/seo'
 import { siteUrl } from '@/lib/site-url'
-import { eventMove } from '@/lib/event-move'
+import { eventMove, movedNoticeKind } from '@/lib/event-move'
 
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -125,11 +125,10 @@ export async function notifyEventStatusChange(
  * time edit needs this path; it reuses the same recipients and template C7,
  * always naming the new date and time (a time-only move included).
  *
- * Dedupe: one notice per (watcher, event, new date+time), via the
- * LISTING_MOVED WatchNotice kind. This function is only called when the
- * date/time has just changed, so an existing row is necessarily for an
- * earlier move to a different date/time and is replaced — a second move is
- * never suppressed by the first one's notice.
+ * Dedupe: one notice per (watcher, event, new date+time) — the notice kind
+ * itself names the target (see movedNoticeKind), so the WatchNotice unique
+ * row enforces it: a duplicate call for the same move collides and is
+ * skipped, and a second move to a different date/time is told.
  */
 export async function notifyEventMoved(
   eventId: string,
@@ -144,35 +143,38 @@ export async function notifyEventMoved(
   if (!move) return { sent: 0 }
   const people = await loadRecipients(eventId)
   const href = `${siteUrl()}${eventPath(event)}`
+  const kind = movedNoticeKind(move)
   let sent = 0
   for (const person of people) {
     try {
-      await prisma.watchNotice.create({ data: { userId: person.userId, kind: 'LISTING_MOVED', eventId } })
+      await prisma.watchNotice.create({ data: { userId: person.userId, kind, eventId } })
     } catch (err) {
       if ((err as { code?: string }).code !== 'P2002') {
         console.error('[email] listing notice', err instanceof Error ? err.message : err)
-        continue
       }
-      // A previous move already left a notice row: replace it so this move
-      // is told too (see the dedupe note above).
-      await prisma.watchNotice.deleteMany({ where: { userId: person.userId, kind: 'LISTING_MOVED', eventId } }).catch(() => {})
-      try {
-        await prisma.watchNotice.create({ data: { userId: person.userId, kind: 'LISTING_MOVED', eventId } })
-      } catch {
-        continue
-      }
+      // P2002: this watcher was already told about this exact move (the kind
+      // names the target date+time) — a retry or concurrent duplicate of the
+      // same edit stops here, exactly as in the status path.
+      continue
     }
-    const result = await sendTemplate('C7', person.email, {
-      event: event.title,
-      venue: event.venueName,
-      oldDate: emailDay(move.oldDate),
-      oldTime: emailClock(move.oldTime),
-      newDate: emailDay(move.newDate),
-      newTime: emailClock(move.newTime),
-      href,
-    }, person.userId)
-    if (!result.ok) {
-      await prisma.watchNotice.deleteMany({ where: { userId: person.userId, kind: 'LISTING_MOVED', eventId } }).catch(() => {})
+    let result: Awaited<ReturnType<typeof sendTemplate>> | null = null
+    try {
+      result = await sendTemplate('C7', person.email, {
+        event: event.title,
+        venue: event.venueName,
+        oldDate: emailDay(move.oldDate),
+        oldTime: emailClock(move.oldTime),
+        newDate: emailDay(move.newDate),
+        newTime: emailClock(move.newTime),
+        href,
+      }, person.userId)
+    } catch (err) {
+      console.error('[email] listing moved send', err instanceof Error ? err.message : err)
+    }
+    if (!result?.ok) {
+      // Release the notice row so a later edit (or a retry after a transient
+      // failure) can still tell this watcher — the status path's convention.
+      await prisma.watchNotice.deleteMany({ where: { userId: person.userId, kind, eventId } }).catch(() => {})
       continue
     }
     sent += 1
