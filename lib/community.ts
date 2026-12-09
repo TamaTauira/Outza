@@ -12,6 +12,7 @@ import { cityDef, CITIES } from '@/lib/cities'
 import { eventPath, citySlug, cityToday, addDaysKey } from '@/lib/seo'
 import { makeSeriesKey } from '@/lib/event-store'
 import { mintGuestUploadToken } from '@/lib/guest-upload-token'
+import { manageTokenExpired, mintManageToken } from '@/lib/manage-token'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
   defaultWindow, filterCommunityListings, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, sectionByKey, suburbMatches,
@@ -142,7 +143,12 @@ export async function submitCommunity(body: Record<string, unknown>, req: Reques
 export async function resendCommunityCode(eventId: string) {
   const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, title: true, contactEmail: true, communityKey: true, submissionState: true, deletedAt: true } })
   if (!ev?.communityKey || !ev.contactEmail || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
-  if (ev.submissionState !== 'PENDING_EMAIL') return { ok: false as const, status: 400, error: 'This listing is already confirmed.' }
+  // A confirmed listing may also ask for a fresh code: entering it is
+  // the RT-C07 re-issue path for a poster whose manage link has died
+  // (acceptVerification mints and emails a fresh one). The same
+  // three-a-day cap applies, so this cannot be used to mail-bomb the
+  // poster either.
+  if (ev.submissionState !== 'PENDING_EMAIL' && ev.submissionState !== 'SUBMITTED') return { ok: false as const, status: 400, error: 'This listing is already confirmed.' }
   const recent = await prisma.communityCode.count({ where: { eventId: ev.id, createdAt: { gte: new Date(Date.now() - 86_400_000) } } })
   if (recent >= 3) return { ok: false as const, status: 429, error: 'That’s enough codes for today. Check your inbox for the latest one.' }
   const mail = await issueCode(ev.id, ev.contactEmail, ev.title)
@@ -153,11 +159,30 @@ async function acceptVerification(eventId: string) {
   const ev = await prisma.event.findUnique({ where: { id: eventId } })
   if (!ev?.communityKey || !ev.contactEmail || ev.deletedAt) return { ok: false as const, status: 404, error: 'Listing not found.' }
   if (ev.submissionState === 'SUBMITTED') {
-    return { ok: true as const, status: 200, already: true, approvalState: ev.approvalState, path: eventPath(ev), posterPath: `/local/poster/${ev.id}` }
+    // RT-C07 re-issue path: reaching here means the caller just proved
+    // control of the listing's mailbox again (a fresh emailed code or
+    // link, consumed by verifyCommunity). If their manage link is gone
+    // — expired at the long stop, or rotated away by an action whose
+    // response never reached them — this is the recovery: mint a fresh
+    // link (the old one dies in the same write), hand it back in this
+    // response and email it for the record, so no poster is ever
+    // permanently locked out of their own listing.
+    const manageToken = mintManageToken()
+    await prisma.event.update({ where: { id: ev.id }, data: { manageTokenHash: hashCommunitySecret(manageToken) } })
+    await audit(ev.id, 'VERIFY', 'manage link re-issued')
+    const managePath = `/local/manage/${manageToken}`
+    const mail = renderTemplate(ev.approvalState === 'APPROVED' ? 'P3' : 'P2', {
+      event: ev.title,
+      href: `${siteUrl()}${eventPath(ev)}`,
+      manageHref: `${siteUrl()}${managePath}`,
+      posterHref: `${siteUrl()}/local/poster/${ev.id}`,
+    })
+    await sendEmail({ to: ev.contactEmail, subject: mail.subject, html: mail.html, text: mail.text, kind: 'transactional' }).catch(() => null)
+    return { ok: true as const, status: 200, already: true, approvalState: ev.approvalState, path: eventPath(ev), managePath, posterPath: `/local/poster/${ev.id}` }
   }
   const review = (ev.communityFlags ?? []).some((f) => ['SCHOOL', 'SCHOOL_ADDRESS', 'SCHOOL_IMAGE', 'CHILDREN_IMAGE', 'SPAM', 'FAST'].includes(f))
   const approvalState = review ? 'PENDING' : 'APPROVED'
-  const manageToken = randomBytes(32).toString('hex')
+  const manageToken = mintManageToken()
   const ticketUrl = ev.ticketUrl || ev.organiserUrl || eventPath(ev)
   await prisma.event.update({
     where: { id: ev.id },
@@ -227,14 +252,17 @@ export async function verifyCommunity(body: { eventId?: string; code?: string; t
 const MANAGE_SELECT = {
   id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
   suburb: true, city: true, category: true, isFree: true, price: true, imageUrl: true, ticketUrl: true, organiserUrl: true, organiserName: true,
-  status: true, recurrence: true, communityKey: true, submissionState: true, approvalState: true, locationVisibility: true, contactEmail: true,
-  childrenInImage: true, imageKidSafe: true, deletedAt: true, communityFlags: true,
+  status: true, recurrence: true, communityKey: true, submissionState: true, approvalState: true, locationVisibility: true, contactEmail: true, emailVerifiedAt: true,
+  childrenInImage: true, imageKidSafe: true, deletedAt: true, communityFlags: true, createdAt: true,
 } as const
 
 export async function loadManagedListing(token: string) {
   const hash = hashCommunitySecret(token)
   const ev = await prisma.event.findUnique({ where: { manageTokenHash: hash }, select: MANAGE_SELECT })
   if (!ev?.communityKey || ev.deletedAt) return null
+  // RT-C07 long stop: an expired manage link reads exactly like a wrong
+  // one (the page 404s, the API 404s) — no oracle for which links exist.
+  if (manageTokenExpired(token, ev.emailVerifiedAt, ev.createdAt)) return null
   return ev
 }
 
@@ -243,7 +271,49 @@ type ManageableListing = NonNullable<Awaited<ReturnType<typeof loadManagedListin
 export async function updateManagedListing(token: string, body: Record<string, unknown>) {
   const current = await loadManagedListing(token)
   if (!current) return { ok: false as const, status: 404, error: 'That manage link doesn’t match a listing.' }
-  return applyManageAction(current, body)
+  const result = await applyManageAction(current, body)
+  if (!result.ok) return result
+  // RT-C07 lifecycle, token door only (the signed-in owner's door in
+  // updateOwnedListing never touches the link). Removal revokes: the
+  // poster ended the listing for good ("post a fresh listing if you
+  // need it back"), so the hash is cleared and no restore can revive
+  // the link. Every other successful action rotates: the link that was
+  // just used stops working, and the fresh token rides the response so
+  // the manage page moves onto it without the poster noticing. Loading
+  // the page never rotates — an email scanner's prefetch must not be
+  // able to kill the real link.
+  //
+  // Both writes are conditional, so concurrent use cannot clobber a
+  // winner or resurrect a dead link: rotation only lands while the
+  // stored hash is still the one this caller presented (and the
+  // listing is not deleted), and revocation only lands on a row that
+  // is still deleted. A caller whose rotation loses the race keeps
+  // its action but is handed no token — its link was superseded by
+  // the winning action, and the emailed-code re-issue path in
+  // acceptVerification is the poster's way back in. Rotation is
+  // best-effort: if the write fails the action still stands and the
+  // old link keeps working, no worse than before this lifecycle
+  // existed.
+  if (body.action === 'remove') {
+    await prisma.event.updateMany({ where: { id: current.id, deletedAt: { not: null } }, data: { manageTokenHash: null } })
+      .catch((err) => console.error('manage token revocation failed', err instanceof Error ? err.message : err))
+    return result
+  }
+  try {
+    const next = mintManageToken()
+    const rotated = await prisma.event.updateMany({
+      where: { id: current.id, manageTokenHash: hashCommunitySecret(token), deletedAt: null },
+      data: { manageTokenHash: hashCommunitySecret(next) },
+    })
+    if (rotated.count !== 1) {
+      console.error('manage token rotation superseded for listing', current.id)
+      return result
+    }
+    return { ...result, manageToken: next, managePath: `/local/manage/${next}` }
+  } catch (err) {
+    console.error('manage token rotation failed', err instanceof Error ? err.message : err)
+    return result
+  }
 }
 
 async function applyManageAction(current: ManageableListing, body: Record<string, unknown>, actorId?: string | null) {

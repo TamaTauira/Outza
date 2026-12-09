@@ -365,7 +365,12 @@
 }
 
 .vp-ask:focus-visible .vp-ask-face {
-  outline: 2px solid hsl(var(--foreground));
+  /* P1-034: the same treatment every other header control gets —
+     2px brand orange (globals.css .vp-site-header a/button:focus-visible
+     uses this exact width, token and offset). The ring was previously
+     painted in the foreground colour, the one stop in the tab walk
+     that did not match the site's standard focus indicator. */
+  outline: 2px solid var(--vp-brand-orange);
   outline-offset: 3px;
 }
 

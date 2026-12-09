@@ -13,6 +13,10 @@ export function CommunityManageForm({ token, sessionEventId, listing }: { token?
   const date = typeof listing.date === 'string' ? listing.date.slice(0, 10) : ''
   const [busy, setBusy] = useState(false)
   const [confirmingRemove, setConfirmingRemove] = useState(false)
+  // The manage link rotates on every successful action (RT-C07): the
+  // response carries the fresh token, and this page adopts it — state
+  // for the next call, and the URL so a reload lands on the live link.
+  const [liveToken, setLiveToken] = useState(token)
   const [f, setF] = useState({
     communityKey: String(listing.communityKey || 'garage-sales'),
     title: String(listing.title || ''),
@@ -46,8 +50,12 @@ export function CommunityManageForm({ token, sessionEventId, listing }: { token?
   const call = async (body: Record<string, unknown>) => {
     const res = sessionEventId
       ? await fetch('/api/community/manage/session', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ eventId: sessionEventId, ...body }) })
-      : await fetch('/api/community/manage', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, ...body }) })
+      : await fetch('/api/community/manage', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: liveToken, ...body }) })
     const json = await res.json().catch(() => ({}))
+    if (!sessionEventId && res.ok && typeof json.manageToken === 'string') {
+      setLiveToken(json.manageToken)
+      window.history.replaceState(null, '', `/local/manage/${json.manageToken}`)
+    }
     return { res, json }
   }
   const send = async (body: Record<string, unknown>) => {
