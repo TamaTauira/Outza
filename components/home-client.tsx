@@ -744,7 +744,6 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // The resting state the panel footer's Reset returns to (audit v3
   // H2): no filter facets, today as the board day, and the landing
   // time window ('now', unpinned). Reset renders only outside it.
-  const isDefaultBrowse = !picked.length && !selectedTags.length && !filters.suburb && !filters.isFree && !filters.isLGBTI && !filters.dateFrom && !filters.dateTo && !filters.datePreset && timeWindow === 'now' && day === today;
   /** The menu's time-of-day pick, with the drawer's semantics: it names today and clears any date range. */
   const applyMenuWhen = (w: TimeWindow) => {
     if (!today) return;
@@ -788,6 +787,10 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   const stagedPicked = staged ? knownCategories(Array.isArray(staged.filters.categories) ? staged.filters.categories : staged.filters.category ? [staged.filters.category] : []) : [];
   const stagedTags = staged ? selectedSubTags(staged.filters) : [];
   const stagedIsDefault = staged ? !stagedPicked.length && !stagedTags.length && !staged.filters.suburb && !staged.filters.isFree && !staged.filters.isLGBTI && !staged.filters.dateFrom && !staged.filters.dateTo && !staged.filters.datePreset && staged.timeWindow === 'now' && staged.day === today : false;
+  // While the panel session is open, "default" is judged on the staged
+  // snapshot, so the footer's Reset appears exactly when the staged edits
+  // differ from the resting state; closed, it is the committed test.
+  const isDefaultBrowse = staged ? stagedIsDefault : (!picked.length && !selectedTags.length && !filters.suburb && !filters.isFree && !filters.isLGBTI && !filters.dateFrom && !filters.dateTo && !filters.datePreset && timeWindow === 'now' && day === today);
   // The rail and styles row read these while the panel is open, so
   // the whole filter stack presents the one editing state.
   const shownPicked = staged ? stagedPicked : picked;
@@ -1095,7 +1098,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     </PopoverContent>
                   </Popover>
                     )}
-                    showReset={staged ? !stagedIsDefault : !isDefaultBrowse}
+                    showReset={!isDefaultBrowse}
                     onReset={staged ? resetStaged : resetAllFilters}
                     onApply={applyStaged}
                   />
@@ -1150,7 +1153,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                     </PopoverContent>
                   </Popover>
                     )}
-                    showReset={staged ? !stagedIsDefault : !isDefaultBrowse}
+                    showReset={!isDefaultBrowse}
                     onReset={staged ? resetStaged : resetAllFilters}
                     onApply={applyStaged}
                   />

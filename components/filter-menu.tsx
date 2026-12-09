@@ -604,7 +604,7 @@ export function AreaMenu({
  * the visual order (Reset above on a phone, left of Apply on
  * desktop).
  */
-export function PanelFooter({ showReset, onReset, onApply }: { showReset?: boolean; onReset?: () => void; onApply?: () => void }) {
+export function PanelResetFooter({ showReset, onReset, onApply }: { showReset?: boolean; onReset?: () => void; onApply?: () => void }) {
   const reset = showReset && onReset ? (
     <button type="button" onClick={onReset} className="self-end text-sm font-semibold text-muted-foreground underline hover:text-foreground sm:self-auto">
       Reset
@@ -770,7 +770,7 @@ export function LocalFilterMenuPanel({
           </div>
         </div>
       ) : null}
-      <PanelFooter showReset={showReset} onReset={onReset} onApply={onApply} />
+      <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />
     </div>
   )
 }
@@ -823,7 +823,7 @@ export function FilterMenuPanel({
       <div className="mt-5">
         <AreaMenu city={city} value={filters.suburb} onPick={(v) => update({ suburb: v })} tone="panel" />
       </div>
-      <PanelFooter showReset={showReset} onReset={onReset} onApply={onApply} />
+      <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />
     </div>
   )
 }

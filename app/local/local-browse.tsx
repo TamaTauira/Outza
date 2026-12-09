@@ -280,7 +280,7 @@ export function LocalBrowse({
   // (audit v3 H2): no type picks, no area, both toggles off, no
   // explicit range, and the resting weekend window. Reset renders
   // only outside it.
-  const isDefaultLocal = !categories.length && !suburb && !isFree && !isLGBTI && !rangeActive && when === 'weekend'
+  const isDefaultLocal = staged ? (!staged.categories.length && !staged.suburb && !staged.isFree && !staged.isLGBTI && !(staged.dateFrom && staged.dateTo) && staged.when === 'weekend') : (!categories.length && !suburb && !isFree && !isLGBTI && !rangeActive && when === 'weekend')
   // The staged session's derived state and actions: while the panel
   // is open its mounts read these, so what the panel shows — its lead
   // row's active pick, its calendar, its Reset — is the snapshot's
@@ -304,7 +304,6 @@ export function LocalBrowse({
                   ? new Date(`${staged.when}T12:00:00Z`).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
                   : 'soon'
     : ''
-  const stagedIsDefault = staged ? !staged.categories.length && !staged.suburb && !staged.isFree && !staged.isLGBTI && !stagedRangeActive && staged.when === 'weekend' : false
   // The type rail reads these while the panel is open, so the whole
   // filter stack presents the one editing state.
   const shownCategories = staged ? staged.categories : categories
@@ -441,18 +440,14 @@ export function LocalBrowse({
   // Type picks are a multi-select union, the board's category semantics:
   // picking a second type adds its listings to the first's instead of
   // replacing them, and picking a picked type again takes it back out.
-  // A type pick — the rail's and the panel's shared toggle: while the
-  // panel session is open it edits the staged snapshot, otherwise it
-  // commits through the URL, as it always has.
-  const pick = (key: string) => {
-    const next = shownCategories.includes(key) ? shownCategories.filter((k) => k !== key) : [...shownCategories, key]
-    if (staged) setStaged((s) => (s ? { ...s, categories: next } : s))
-    else setCategories(next)
-  }
-  /** The rail's All chip, staged while the panel session is open for the same reason. */
-  const clearTypes = () => {
-    if (staged) setStaged((s) => (s ? { ...s, categories: [] } : s))
-    else setCategories([])
+  // The rail's and hero's type toggle: it commits through the URL, as it
+  // always has. The panel carries its own staged toggle (pickStagedType).
+  const pick = (key: string) => setCategories(categories.includes(key) ? categories.filter((k) => k !== key) : [...categories, key])
+  /** The panel's own type toggle: same multi-select union, written to the staged snapshot while the panel session is open. */
+  const pickStagedType = (key: string) => {
+    if (!staged) return
+    const next = staged.categories.includes(key) ? staged.categories.filter((k) => k !== key) : [...staged.categories, key]
+    setStaged((s) => (s ? { ...s, categories: next } : s))
   }
   const openListing = (href: string) => router.push(href || '/local', { scroll: false })
   return (
@@ -487,7 +482,7 @@ export function LocalBrowse({
         <div className="relative mt-4">
           <div className="flex snap-x snap-mandatory gap-[var(--vp-card-gap)] overflow-x-auto pb-1 [scrollbar-width:none] min-[1100px]:grid min-[1100px]:snap-none min-[1100px]:grid-cols-6 min-[1100px]:overflow-visible [&::-webkit-scrollbar]:hidden">
             {LOCAL_TILES.map((tile) => (
-              <CategoryButton key={tile.key} tile={tile} on={shownCategories.includes(tile.key)} onPick={() => pick(tile.key)} />
+              <CategoryButton key={tile.key} tile={tile} on={categories.includes(tile.key)} onPick={() => pick(tile.key)} />
             ))}
           </div>
         </div>
@@ -605,13 +600,13 @@ export function LocalBrowse({
               />
             )}
           >
-            <CategoryChip active={!shownCategories.length} onClick={clearTypes} label="All" Icon={LayoutGrid} />
+            <CategoryChip active={!categories.length} onClick={() => setCategories([])} label="All" Icon={LayoutGrid} />
             {LOCAL_TILES.map((tile) => {
               const tileCategory = sectionByKey(tile.key)?.boardCategory ?? 'Community'
               return (
                 <CategoryChip
                   key={tile.key}
-                  active={shownCategories.includes(tile.key)}
+                  active={categories.includes(tile.key)}
                   onClick={() => pick(tile.key)}
                   label={tile.label}
                   Icon={categoryIcon(tileCategory)}
@@ -625,7 +620,7 @@ export function LocalBrowse({
               <LocalFilterMenuPanel
                 types={LOCAL_TILES}
                 pickedTypes={shownCategories}
-                onToggleType={pick}
+                onToggleType={staged ? pickStagedType : pick}
                 suburb={staged?.suburb ?? suburb}
                 suburbs={suburbs}
                 onSuburb={staged ? stagedOnSuburb : setSuburb}
@@ -669,7 +664,7 @@ export function LocalBrowse({
                 </PopoverContent>
               </Popover>
                 )}
-                showReset={staged ? !stagedIsDefault : !isDefaultLocal}
+                showReset={!isDefaultLocal}
                 onReset={staged ? resetStaged : onResetFilters}
                 onApply={applyStaged}
               />
@@ -680,7 +675,7 @@ export function LocalBrowse({
               <LocalFilterMenuPanel
                 types={LOCAL_TILES}
                 pickedTypes={shownCategories}
-                onToggleType={pick}
+                onToggleType={staged ? pickStagedType : pick}
                 suburb={staged?.suburb ?? suburb}
                 suburbs={suburbs}
                 onSuburb={staged ? stagedOnSuburb : setSuburb}
@@ -724,7 +719,7 @@ export function LocalBrowse({
                 </PopoverContent>
               </Popover>
                 )}
-                showReset={staged ? !stagedIsDefault : !isDefaultLocal}
+                showReset={!isDefaultLocal}
                 onReset={staged ? resetStaged : onResetFilters}
                 onApply={applyStaged}
               />
