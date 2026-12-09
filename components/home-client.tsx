@@ -723,7 +723,8 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     <div className="min-h-screen bg-background text-foreground overflow-x-clip">
       <Navbar savedCount={saved.length} />
 
-      <main className="vp-orb-safe">
+      {/* Bottom padding is set inline on purpose: the vp-orb-safe rule's 101px stacked with the board panel's and footer's margins into a 181px dead band above the footer (screenshot pack, 2026-12-09). The gap now totals ~48px. */}
+      <main className="vp-orb-safe" style={{ paddingBottom: 8 }}>
         {view === 'board' ? (
           <div className="vp-wrap vp-page-top px-4 sm:px-6">
           {/* The hero leads the page for everyone, signed in or out
@@ -833,7 +834,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
             </button>
           </div>
         )}
-        {view === 'board' && <BrowsePanel clip panelRef={boardRef} id="line-up" className="mb-10 scroll-mt-28">
+        {view === 'board' && <BrowsePanel clip panelRef={boardRef} id="line-up" className="scroll-mt-28">
           {view === 'board' && (
             <BrowseHeader title="Browse everything" freshLine={freshLine} />
           )}
@@ -856,7 +857,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                 searchValue={searchInput}
                 onSearch={setSearchInput}
                 onClear={() => setSearchInput('')}
-                searchPlaceholder="Search events or venues"
+                searchPlaceholder="Search…"
                 searchLabel="Quick search by event, artist, venue or keyword"
                 searchList="quick-search-hints"
                 searchExtra={(

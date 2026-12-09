@@ -36,10 +36,14 @@ export function SiteFooter() {
         <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-sm text-muted-foreground">© {year} VibePeep</p>
           <nav aria-label="Footer" className="flex flex-wrap items-center">
-            {FOOTER_LINKS.map((link) => (
+            {/* The separator trails its link (and the last link carries
+                none), so a wrapped line never starts with a stray "·". */}
+            {FOOTER_LINKS.map((link, index) => (
               <span key={link.href} className="flex items-center">
-                <span aria-hidden="true" className="mx-1 text-muted-foreground">·</span>
                 <Link href={link.href} className="vp-foot-link">{link.label}</Link>
+                {index < FOOTER_LINKS.length - 1 && (
+                  <span aria-hidden="true" className="mx-1 text-muted-foreground">·</span>
+                )}
               </span>
             ))}
           </nav>
