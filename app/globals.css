@@ -1186,11 +1186,6 @@ html[data-vp-fold='side'] .vp-site-header ~ main.vp-page-top {
 .vp-photo-feather {
   -webkit-mask-image: none;
   mask-image: none;
-  border-radius: var(--vp-radius-md);
-  box-shadow: 0 10px 28px rgba(22, 26, 24, 0.16);
-}
-.dark .vp-photo-feather {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.32);
 }
 .vp-media-chip {
   background: rgba(0, 0, 0, 0.62);
