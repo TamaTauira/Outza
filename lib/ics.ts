@@ -18,15 +18,25 @@ function dateKey(value: string | Date): string {
 }
 
 function icsEscape(value: string): string {
+  // Control characters other than tab have no legal place in a content
+  // line (RFC 5545 allows printable characters plus HTAB); strip them.
   // Every line-break spelling (\r\n, lone \r, lone \n) becomes the escaped
   // form: a raw CR byte left inside a content line is a bare-CR protocol
   // violation that strict parsers can read as a line break.
-  return value.replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;')
+  return value
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;')
 }
 
 function shiftDayKey(key: string, days: number): string {
   if (!days) return key
   const d = new Date(`${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}T00:00:00Z`)
+  // A malformed stored date cannot be shifted; hand the key back unchanged
+  // rather than throwing and taking the whole export down with one stop.
+  if (Number.isNaN(d.getTime())) return key
   d.setUTCDate(d.getUTCDate() + days)
   return d.toISOString().slice(0, 10).replace(/-/g, '')
 }
