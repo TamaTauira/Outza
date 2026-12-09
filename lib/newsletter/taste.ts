@@ -599,7 +599,7 @@ function becauseTitleFor(event: DigestEvent, profile: TasteProfile): string {
   return profile.becauseTitle ?? 'Picked for you'
 }
 
-function hasEmailAsk(profile: TasteProfile): boolean {
+export function hasEmailAsk(profile: TasteProfile): boolean {
   return profile.interests.size > 0 || profile.savedIds.size > 0 || profile.promoterNames.size > 0 || profile.venueNames.some((v) => v.trim().length >= 4)
 }
 

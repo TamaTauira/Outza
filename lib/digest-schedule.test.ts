@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { digestDue, sydneyWeekday } from './digest-schedule'
+import { compositionSkipPaces, digestDue, sydneyWeekday } from './digest-schedule'
 
 // Sydney is UTC+11 in December (AEDT). 2026-12-03 is a Thursday;
 // 2026-12-02T21:30Z is 08:30 on Thursday 3 Dec in Sydney.
@@ -51,4 +51,34 @@ test('an unknown frequency falls back to the weekly Thursday rule', () => {
   assert.equal(digestDue('fortnightly', null, THU_SYDNEY), true)
   assert.equal(digestDue('fortnightly', null, FRI_SYDNEY), false)
   assert.equal(digestDue(null, null, THU_SYDNEY), true)
+})
+
+const PACING_NOW = new Date('2026-12-10T08:22:00.000Z')
+const hoursAgo = (h: number) => new Date(PACING_NOW.getTime() - h * 3600e3)
+
+test('compositionSkipPaces: no previous skip never paces', () => {
+  assert.equal(compositionSkipPaces('monthly', null, PACING_NOW), false)
+  assert.equal(compositionSkipPaces('weekly', undefined, PACING_NOW), false)
+})
+
+test('compositionSkipPaces: a monthly subscriber skipped yesterday is paced, not re-composed daily', () => {
+  assert.equal(compositionSkipPaces('monthly', hoursAgo(24), PACING_NOW), true)
+  assert.equal(compositionSkipPaces('monthly', hoursAgo(24 * 30), PACING_NOW), false)
+})
+
+test('compositionSkipPaces: a weekly subscriber skipped last Thursday is attempted again this Thursday', () => {
+  // 7 days > the 6.5-day weekly interval, so the Thursday attempt proceeds:
+  // pacing restores cadence without ever stamping lastDigestAt for a skip.
+  assert.equal(compositionSkipPaces('weekly', hoursAgo(24 * 7), PACING_NOW), false)
+  assert.equal(compositionSkipPaces('weekly', hoursAgo(24), PACING_NOW), true)
+})
+
+test('compositionSkipPaces: a daily subscriber is attempted on the next daily run', () => {
+  assert.equal(compositionSkipPaces('daily', hoursAgo(23), PACING_NOW), false)
+  assert.equal(compositionSkipPaces('daily', hoursAgo(21), PACING_NOW), true)
+})
+
+test('compositionSkipPaces: an unknown frequency falls back to the weekly interval', () => {
+  assert.equal(compositionSkipPaces('fortnightly', hoursAgo(24), PACING_NOW), true)
+  assert.equal(compositionSkipPaces(null, hoursAgo(24 * 7), PACING_NOW), false)
 })
