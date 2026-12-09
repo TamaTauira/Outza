@@ -16,38 +16,43 @@ const FOOTER_LINKS = [
 ] as const
 
 /**
- * The slim footer (owner-approved 2026-12-04): one acknowledgement line and
- * one row — © line, the utility links and all seven social channels (the
- * owner's approval amendment: every social link is shown).
+ * The polished footer (redesign staged 2026-12-09): one shared component on
+ * a single left grid, in three quiet groups separated by hairlines on a
+ * 24px rhythm — the acknowledgement (smallest, muted, set on the measure),
+ * the six utility links (a two-column grid on phones, one spaced row from
+ * sm up; no dot separators, so no line can orphan or dangle), and a bottom
+ * group carrying all seven socials on the grid with the © line last. On
+ * desktop the bottom group becomes one row: © left, socials right.
  * Everything that used to live here (columns, cities, the digest form, the
- * full acknowledgement card, the disclaimer and the legal list) now lives
- * on the About hub (/about) or in the main navigation.
+ * full acknowledgement card, the disclaimer and the legal list) lives on
+ * the About hub (/about) or in the main navigation.
  */
 export function SiteFooter() {
   const year = new Date().getFullYear()
   return (
     <footer className="vp-site-footer mt-10 border-t border-border">
-      <div className="vp-wrap px-4 py-6 sm:px-6">
-        <p className="text-xs leading-relaxed text-muted-foreground">
+      <div className="vp-wrap px-4 py-8 sm:px-6 sm:py-10">
+        <p className="vp-footer-ack text-xs leading-relaxed text-muted-foreground">
           <Link href="/about#acknowledgement-of-country" className="hover:text-foreground hover:underline">
             {FOOTER_ACKNOWLEDGEMENT_LINE}
           </Link>
         </p>
-        <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="text-sm text-muted-foreground">© {year} VibePeep</p>
-          <nav aria-label="Footer" className="flex flex-wrap items-center">
-            {/* The separator trails its link (and the last link carries
-                none), so a wrapped line never starts with a stray "·". */}
-            {FOOTER_LINKS.map((link, index) => (
-              <span key={link.href} className="flex items-center">
-                <Link href={link.href} className="vp-foot-link">{link.label}</Link>
-                {index < FOOTER_LINKS.length - 1 && (
-                  <span aria-hidden="true" className="mx-1 text-muted-foreground">·</span>
-                )}
-              </span>
+        <nav aria-label="Footer" className="mt-6 border-t border-border pt-4">
+          <ul className="grid grid-cols-2 gap-x-6 sm:flex sm:flex-wrap sm:gap-x-10">
+            {FOOTER_LINKS.map((link) => (
+              <li key={link.href}>
+                <Link href={link.href} className="vp-foot-link w-full sm:w-auto">
+                  {link.label}
+                </Link>
+              </li>
             ))}
-          </nav>
-          <ul className="ml-auto flex flex-wrap gap-[0.125rem]" aria-label="VibePeep on social">
+          </ul>
+        </nav>
+        <div className="mt-6 flex flex-col border-t border-border pt-6 sm:flex-row sm:items-center sm:justify-between">
+          <ul
+            className="-ml-[0.375rem] flex gap-1 sm:order-2 sm:-mr-[0.375rem] sm:ml-0"
+            aria-label="VibePeep on social"
+          >
             {FOOTER_SOCIAL.map((item) => (
               <li key={item.id}>
                 <a
@@ -62,6 +67,7 @@ export function SiteFooter() {
               </li>
             ))}
           </ul>
+          <p className="mt-4 text-xs text-muted-foreground sm:order-1 sm:mt-0">© {year} VibePeep</p>
         </div>
       </div>
     </footer>
