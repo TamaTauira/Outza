@@ -202,6 +202,7 @@ export function LocalBrowse({
   // anchored to a display:none trigger. One open state per mount.
   const [calOpenMobile, setCalOpenMobile] = useState(false)
   const [panelOpen, setPanelOpen] = useState(false)
+  const filtersBtnRef = useRef<HTMLButtonElement>(null);
   // Closing the panel dismisses any open calendar, so a stale open
   // can never greet the next panel open.
   useEffect(() => {
@@ -579,7 +580,7 @@ export function LocalBrowse({
             searchPlaceholder="Search…"
             searchLabel="Search local listings"
             filtersControl={(
-              <button type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
+              <button ref={filtersBtnRef} type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
                 Filters
                 {activeFilterCount > 0 && (
                   <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
@@ -676,6 +677,7 @@ export function LocalBrowse({
           <FilterSheet
             open={panelOpen}
             onDiscard={closePanel}
+            onCloseAutoFocus={(event) => { event.preventDefault(); filtersBtnRef.current?.focus() }}
             footer={(
               <PanelResetFooter
                 showReset={!isDefaultLocal}
@@ -711,7 +713,7 @@ export function LocalBrowse({
                   <CalendarDays className="h-4 w-4" /> {(staged ? stagedPickedDate : pickedDate) ? (staged ? stagedWhenLabel : whenLabel) : 'Pick a date'}
                 </button>
               </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="start">
+              <PopoverContent className="z-[100] w-auto p-0" align="start">
                 <Calendar
                   mode="single"
                   selected={(staged ? stagedPickedDate : pickedDate) ? new Date(`${(staged?.when ?? when)}T12:00:00`) : undefined}

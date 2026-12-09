@@ -146,6 +146,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // The embedded filter menu: one panel for desktop and phone alike,
   // opened from the rail's Filters segment.
   const [panelOpen, setPanelOpen] = useState(false);
+  const filtersBtnRef = useRef<HTMLButtonElement>(null);
   // Closing the panel dismisses any open calendar, so a stale open
   // can never greet the next panel open.
   useEffect(() => {
@@ -991,7 +992,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                   </datalist>
                 )}
                 filtersControl={(
-                  <button type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
+                  <button ref={filtersBtnRef} type="button" onClick={() => (panelOpen ? closePanel() : openPanel())} aria-expanded={panelOpen} className={cn(filterSegmentClass(false), 'bg-muted px-2.5 sm:px-3')}>
                     Filters
                     {activeFilterCount > 0 && (
                       <span className="rounded-full bg-primary px-1.5 py-0.5 text-xs font-semibold leading-none text-on-primary">
@@ -1111,6 +1112,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
               <FilterSheet
                 open={panelOpen}
                 onDiscard={closePanel}
+                onCloseAutoFocus={(event) => { event.preventDefault(); filtersBtnRef.current?.focus() }}
                 footer={(
                   <PanelResetFooter
                     showReset={!isDefaultBrowse}
@@ -1143,7 +1145,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
                       <CalendarDays className="h-4 w-4" /> {(staged ? stagedCustomDate : customDate) && (staged?.day ?? day) ? shortDate((staged?.day ?? day) as string) : 'Pick a date'}
                     </button>
                   </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0" align="start">
+                  <PopoverContent className="z-[100] w-auto p-0" align="start">
                     <Calendar
                       mode="single"
                       month={calMonth}

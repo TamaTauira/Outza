@@ -854,12 +854,15 @@ export function FilterMenuPanel({
 export function FilterSheet({
   open,
   onDiscard,
+  onCloseAutoFocus,
   footer,
   children,
 }: {
   open: boolean
   /** Drop the staged edits and close — every sheet exit lands here. */
   onDiscard: () => void
+  /** Restore focus on close (the parents point it at their Filters button). */
+  onCloseAutoFocus?: (event: Event) => void
   /** The panel's own footer (PanelResetFooter), pinned at the sheet's foot. */
   footer: ReactNode
   children: ReactNode
@@ -867,13 +870,15 @@ export function FilterSheet({
   // The panel's two mounts split at the md breakpoint: the desktop
   // mount is CSS-hidden below it, but the sheet is portalled out of
   // any wrapper, so this mount reads the breakpoint from the viewport
-  // instead of CSS. Crossing it mid-session swaps the container and
-  // keeps the session — the staged snapshot lives in the parent, not
-  // in either mount.
+  // instead of CSS — the same (min-width: 768px) query the desktop
+  // mount's CSS answers, negated, so the two mounts stay exactly
+  // complementary at every fractional width. Crossing it mid-session
+  // swaps the container and keeps the session — the staged snapshot
+  // lives in the parent, not in either mount.
   const [isPhone, setIsPhone] = useState(false)
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 767px)')
-    const onChange = () => setIsPhone(mq.matches)
+    const mq = window.matchMedia('(min-width: 768px)')
+    const onChange = () => setIsPhone(!mq.matches)
     onChange()
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
@@ -896,6 +901,7 @@ export function FilterSheet({
       description="Filter by when, category and area. Nothing changes until you tap Apply filters — closing the sheet discards your edits."
       className="vp-filter-sheet bg-muted"
       focusTitleOnOpen
+      onCloseAutoFocus={onCloseAutoFocus}
     >
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {children}
