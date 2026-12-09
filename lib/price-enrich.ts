@@ -53,6 +53,12 @@ async function selectCandidates(direction: 'upcoming' | 'past', take: number, no
   const today = sydneyToday()
   const transientBefore = new Date(now.getTime() - 6 * 60 * 60 * 1000)
   const stableBefore = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+  // Near-date tier: a blank-price event starting within 14 days is due again
+  // after 24 hours whatever its recorded reason, so a price the source
+  // publishes late is picked up within a day instead of a week. The window
+  // opens at `today`, so this tier only ever fires on the upcoming pass.
+  const nearBefore = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+  const nearWindowEnd = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000)
   const reasons = Prisma.join([...TRANSIENT_PRICE_REASONS])
   const sourceClause = skipTicketmaster ? Prisma.sql`AND source <> 'ticketmaster'` : Prisma.empty
   const dateClause = direction === 'upcoming' ? Prisma.sql`AND date >= ${today}` : Prisma.sql`AND date < ${today}`
@@ -74,6 +80,7 @@ async function selectCandidates(direction: 'upcoming' | 'past', take: number, no
         "priceCheckedAt" IS NULL
         OR "priceCheckedAt" < ${stableBefore}
         OR ("priceUnknownReason" IN (${reasons}) AND "priceCheckedAt" < ${transientBefore})
+        OR (date >= ${today} AND date < ${nearWindowEnd} AND "priceCheckedAt" < ${nearBefore})
       )
       ${dateClause}
       ${sourceClause}
