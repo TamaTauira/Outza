@@ -34,6 +34,18 @@ import test from 'node:test'
 // and over wrapped lines at phone width, and the row cannot be made
 // wrap-safe without restructuring it into a stacked list — a visual
 // change outside this batch. The exclusion is pinned by the last test.
+//
+// Explicit exclusion (account prose, owner-approved 2026-12-10): the three
+// in-prose links in app/account/account-client.tsx — "your organiser page"
+// (Promoter profile paragraph), "Saved" (Following card lede) and "refunds
+// page" (Close account lede) — are NOT covered either. They sit inside
+// flowing sentences, where the utility's padded inline-flex box inflates
+// the line box on engines that do not fully compensate its negative
+// margins (iOS WebKit), fragmenting the paragraph — the defect the owner
+// reported and approved fixing in PR #695 (refunds) and its follow-up
+// (organiser page, Saved). globals.css states the design rule directly:
+// text links in prose are left alone. The exclusion is pinned by the
+// final test, which asserts the three links stay free of the utility.
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -93,11 +105,6 @@ const COVERED: Array<[string, string[]]> = [
   ]],
   ['../app/venues/[id]/page.tsx', ['vp-hit-link text-sm underline">Request access or report a dispute']],
   ['../app/organisers/[id]/page.tsx', ['vp-hit-link mt-[-2px]']],
-  ['../app/account/account-client.tsx', [
-    'vp-hit-link underline">your organiser page',
-    'vp-hit-link text-primary underline">Saved',
-    'vp-hit-link underline">refunds page',
-  ]],
   ['../app/itinerary/page.tsx', [
     'vp-hit-link items-center gap-1 text-primary hover:underline',
     'gap-x-4 gap-y-3.5',
@@ -165,4 +172,14 @@ test('the promoter terms checkbox hit area is its 44×44 label', () => {
 test('the pricing page legal link row stays explicitly excluded', () => {
   const pricing = read('../app/pricing/page.tsx')
   assert.ok(!pricing.includes('vp-hit-link'), 'pricing link row is excluded from B11 coverage (see header rationale); covering it needs a wrap-safe restructure, not the utility')
+})
+
+test('the account page prose links stay explicitly excluded', () => {
+  const account = read('../app/account/account-client.tsx')
+  assert.ok(!account.includes('vp-hit-link underline">your organiser page'), 'the organiser-page link sits in flowing prose and must not carry .vp-hit-link (see header rationale)')
+  assert.ok(!account.includes('vp-hit-link text-primary underline">Saved'), 'the Saved link sits in the Following lede prose and must not carry .vp-hit-link (see header rationale)')
+  assert.ok(!account.includes('vp-hit-link underline">refunds page'), 'the refunds-page link sits in the Close account lede prose and must not carry .vp-hit-link (see header rationale)')
+  assert.ok(account.includes('className="underline">your organiser page'), 'the organiser-page link stays a plain prose link')
+  assert.ok(account.includes('className="text-primary underline">Saved'), 'the Saved link stays a plain prose link in its primary colour')
+  assert.ok(account.includes('className="underline">refunds page'), 'the refunds-page link stays a plain prose link')
 })
