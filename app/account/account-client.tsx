@@ -468,7 +468,7 @@ function SecurityCard({ email }: { email: string }) {
       <SettingsSection className="mt-6" title="Download your data" lede="A JSON file with your profile, saves, itinerary, collections, the plans you are part of and your own listings.">
         <Button asChild size="md" variant="outline"><a href="/api/me/export" download>Download your data</a></Button>
       </SettingsSection>
-      <SettingsSection className="mt-6" title="Close account" lede={<>Type {email} to permanently delete this login. Closing the account does not by itself refund a purchase. Refund rights are on the <Link href="/refunds" className="vp-hit-link underline">refunds page</Link>, including under the Australian Consumer Law.</>}>
+      <SettingsSection className="mt-6" title="Close account" lede={<>Type {email} to permanently delete this login. Closing the account does not by itself refund a purchase. Refund rights are on the <Link href="/refunds" className="underline">refunds page</Link>, including under the Australian Consumer Law.</>}>
         <form onSubmit={close} className="flex flex-col gap-2 sm:flex-row">
           <Input value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={email} aria-label="Confirm email to close account" autoComplete="off" className="min-w-0 flex-1" />
           <button disabled={busy || confirm.trim().toLowerCase() !== email.toLowerCase()} className="h-control rounded-control border border-destructive px-4 text-sm font-semibold text-destructive disabled:opacity-40">Close account</button>
