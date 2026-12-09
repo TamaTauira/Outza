@@ -8,6 +8,7 @@ import { prisma } from '@/lib/db'
 import { consumerAcceptance, promoterAcceptance } from '@/lib/legal-docs'
 import { recordAcceptance } from '@/lib/terms-accept'
 import { isQaAccountEmail } from '@/lib/qa-account'
+import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
 
 /** How often a live session re-checks its user row (revocation, role, name). */
 const SESSION_REVALIDATE_MS = 60_000
@@ -35,14 +36,34 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     }),
     Credentials({
       credentials: { email: { label: 'Email' }, password: { label: 'Password', type: 'password' } },
-      async authorize(creds) {
+      async authorize(creds, request) {
         const email = String(creds?.email ?? '').trim().toLowerCase()
         const password = String(creds?.password ?? '')
         if (!email || !password) return null
+        // RT-C29: this door shares the failure throttle with
+        // /api/auth/login (lib/login-rate-limit) — the browser sign-in
+        // comes through here, so a limit that lived only on the check
+        // endpoint would be walked around. A throttled attempt is refused
+        // as an ordinary failed sign-in: Auth.js owns this door's
+        // response shape, and a distinct throttle signal would hand
+        // probers an oracle. The trip is logged by logLoginThrottled.
+        const ip = loginRequestIp(request as { headers?: { get(name: string): string | null } } | undefined)
+        const throttle = await checkLoginThrottle(email, ip)
+        if (throttle.throttled) {
+          logLoginThrottled(throttle)
+          return null
+        }
         const user = await prisma.user.findUnique({ where: { email } })
-        if (!user?.password) return null
+        if (!user?.password) {
+          await recordLoginFailure(email, ip)
+          return null
+        }
         const ok = await bcrypt.compare(password, user.password)
-        if (!ok) return null
+        if (!ok) {
+          await recordLoginFailure(email, ip)
+          return null
+        }
+        await clearLoginFailures(email)
         return {
           id: user.id,
           email: user.email,

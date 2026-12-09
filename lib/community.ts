@@ -11,6 +11,7 @@ import { siteUrl } from '@/lib/site-url'
 import { cityDef, CITIES } from '@/lib/cities'
 import { eventPath, citySlug, cityToday, addDaysKey } from '@/lib/seo'
 import { makeSeriesKey } from '@/lib/event-store'
+import { mintGuestUploadToken } from '@/lib/guest-upload-token'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
   defaultWindow, filterCommunityListings, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, sectionByKey, suburbMatches,
@@ -129,7 +130,13 @@ export async function submitCommunity(body: Record<string, unknown>, req: Reques
   await audit(event.id, 'SUBMIT', parsed.flags.join(',') || null, userId)
   await metric('SUBMIT', { city: input.city, suburb: input.suburb, category: input.communityKey })
   const mail = await issueCode(event.id, input.contactEmail, event.title)
-  return { ok: true as const, status: 200, eventId: event.id, review: parsed.review, ...mail }
+  // A guest's photo rides on this listing: the image route no longer
+  // takes anonymous uploads (RT-C26), so a guest creation mints the
+  // single-use upload token (lib/guest-upload-token) and the form
+  // uploads the held photo against it, attaching it to this event.
+  // Signed-in submitters upload with their session and get no token.
+  const uploadToken = userId ? null : await mintGuestUploadToken('community', event.id)
+  return { ok: true as const, status: 200, eventId: event.id, review: parsed.review, ...mail, ...(uploadToken ? { uploadToken } : {}) }
 }
 
 export async function resendCommunityCode(eventId: string) {

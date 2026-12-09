@@ -19,6 +19,7 @@ import { imageAssetSelect, variantUrl, type VariantManifest } from '@/lib/images
 import { placeFromText } from '@/lib/venue-place'
 import { aiModeration, expiryFor, findDuplicate, hardBlock, ipHash, parseLocal, recentCount, spamSignals, validateAddress } from '@/lib/local'
 import { unverifiedGate } from '@/lib/account-flow'
+import { mintGuestUploadToken } from '@/lib/guest-upload-token'
 
 export const dynamic = 'force-dynamic'
 
@@ -374,7 +375,13 @@ export async function POST(req: Request) {
       })
     }
     const notes = flags.filter((f) => f !== 'SPAM_SIGNALS' && f !== 'MODERATION').map((f) => LOCAL_FLAG_LABEL[f])
-    return NextResponse.json({ ok: true, id: row.id, status, notes, duplicateOf: dupe?.title ?? null })
+    // A guest's photo rides on this listing: the image route no longer
+    // takes anonymous uploads (RT-C26), so a guest creation mints the
+    // single-use upload token (lib/guest-upload-token) and the form
+    // uploads the held photo against it, attaching it to this row.
+    // Signed-in listers upload with their session and get no token.
+    const uploadToken = me ? null : await mintGuestUploadToken('local', row.id)
+    return NextResponse.json({ ok: true, id: row.id, status, notes, duplicateOf: dupe?.title ?? null, ...(uploadToken ? { uploadToken } : {}) })
   } catch (err: any) {
     console.error('Local listing submit failed:', err?.message)
     return NextResponse.json({ error: 'Could not save your listing. Try again.' }, { status: 500 })

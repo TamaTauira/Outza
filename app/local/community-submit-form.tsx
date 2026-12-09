@@ -146,12 +146,24 @@ export function CommunitySubmitForm({ category, preset, email, defaultCity }: { 
     if (!next) return
     setF({ ...f, preset: key, communityKey: next.communityKey, description: f.description || next.description, startTime: next.startTime, endTime: next.endTime, recurrence: next.recurrence, isFree: next.isFree })
   }
+  // A guest's picked photo, held when the upload endpoint refuses the
+  // anonymous pick (RT-C26): it is uploaded after the listing is created,
+  // against the token the creation returns. The preview and the rights
+  // checks run off the local copy meanwhile.
+  const deferredFile = useRef<File | null>(null)
   const upload = async (file: File) => {
     const body = new FormData()
     body.set('image', file)
     const res = await fetch('/api/local/image', { method: 'POST', body })
+    if (res.status === 401) {
+      deferredFile.current = file
+      setImageUrl(URL.createObjectURL(file))
+      toast.success('Photo attached')
+      return
+    }
     const json = await res.json().catch(() => ({}))
     if (!res.ok) { toast.error(json.error ?? 'That photo didn’t upload'); return }
+    deferredFile.current = null
     setImageUrl(json.url)
     toast.success('Photo attached')
   }
@@ -171,11 +183,25 @@ export function CommunitySubmitForm({ category, preset, email, defaultCity }: { 
       const res = await fetch('/api/community', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...f, showPrecise: school ? false : f.showPrecise, imageUrl, startedAt: startedAt.current || null }),
+        body: JSON.stringify({ ...f, showPrecise: school ? false : f.showPrecise, imageUrl: deferredFile.current ? null : imageUrl, startedAt: startedAt.current || null }),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) { toast.error(json.error ?? 'Could not save your listing'); return }
       setEventId(json.eventId)
+      if (deferredFile.current) {
+        // The listing exists now; upload the held photo against its
+        // token. A failure leaves the listing standing without a photo.
+        let photoOk = false
+        if (json.uploadToken && json.eventId) {
+          try {
+            const fd = new FormData(); fd.append('image', deferredFile.current); fd.append('listingId', json.eventId); fd.append('uploadToken', json.uploadToken)
+            const up = await fetch('/api/local/image', { method: 'POST', body: fd })
+            photoOk = up.ok
+          } catch { photoOk = false }
+        }
+        if (!photoOk) toast.message('Listing saved. The photo didn’t upload, but everything else is in.')
+        deferredFile.current = null
+      }
       if (!json.emailSent) toast.message('Listing saved. Email is off right now, so the code couldn’t go out. A person can still approve it from the queue.')
       else toast.success('Code sent. Check your email.')
     } catch {

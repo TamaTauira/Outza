@@ -115,6 +115,40 @@ export async function takeRateLimit(key: string, limit: number, windowMs: number
   return rateLimitVerdict({ windowStart: new Date(row.windowStart), count: row.count }, now, limit, windowMs)
 }
 
+export type RateLimitPeek = { count: number; retryAfterSec: number }
+
+/**
+ * Pure peek verdict: a key's live failure/attempt count, without taking
+ * from it. A window that has expired reads as zero — the next take would
+ * open a fresh window — and a live window reports how long is left in it.
+ */
+export function rateLimitPeekVerdict(state: RateWindowState | null, now: Date, windowMs: number): RateLimitPeek {
+  if (!state) return { count: 0, retryAfterSec: 0 }
+  const ageMs = now.getTime() - state.windowStart.getTime()
+  if (ageMs >= windowMs) return { count: 0, retryAfterSec: 0 }
+  return { count: state.count, retryAfterSec: Math.max(1, Math.ceil((windowMs - ageMs) / 1000)) }
+}
+
+/**
+ * Read one key's live-window state WITHOUT counting an attempt. The login
+ * throttle (lib/login-rate-limit) judges on this before it lets a password
+ * compare run; the compare's outcome is what gets counted, via takeRateLimit.
+ */
+export async function peekRateLimit(key: string, windowMs: number, now = new Date()): Promise<RateLimitPeek> {
+  await ensureTable()
+  const rows = await prisma.$queryRaw<{ count: number; windowStart: Date }[]>`
+    SELECT "count", "windowStart" FROM "UploadRateLimit" WHERE "key" = ${key}
+  `
+  const row = rows[0]
+  return rateLimitPeekVerdict(row ? { windowStart: new Date(row.windowStart), count: row.count } : null, now, windowMs)
+}
+
+/** Clear one key's counter outright — a successful sign-in wipes the failure count that preceded it. */
+export async function resetRateLimit(key: string): Promise<void> {
+  await ensureTable()
+  await prisma.$executeRaw`DELETE FROM "UploadRateLimit" WHERE "key" = ${key}`
+}
+
 export type EventImageUploadVerdict = RateLimitVerdict & { limitedBy?: 'hour' | 'day' }
 
 /**
