@@ -556,7 +556,8 @@ export function LocalClient() {
   return (
     <div className="min-h-screen bg-background">
       <Navbar savedCount={saved.length} />
-      <main className="vp-wrap vp-page-top min-w-0 px-4 pb-[calc(var(--vp-bottom-nav-offset)+2.5rem)] sm:px-6 lg:pb-8">
+      {/* Bottom padding is set inline on purpose: this main's calc padding (nav offset + 2.5rem = 119px on a phone) stacked with the footer's margin into a 159px dead band above the footer — the same stacked-spacing defect the home fix removed (screenshot pack, 2026-12-09). The gap now totals ~48px, matching home. */}
+      <main className="vp-wrap vp-page-top min-w-0 px-4 pb-[calc(var(--vp-bottom-nav-offset)+2.5rem)] sm:px-6 lg:pb-8" style={{ paddingBottom: 8 }}>
         {(tab === 'browse' || tab === 'how') && (
           <>
           <LocalBrowse
