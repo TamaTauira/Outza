@@ -84,8 +84,14 @@ function downloadIcs(list: ItineraryItem[], name: string) {
   const a = document.createElement('a')
   a.href = url
   a.download = ITINERARY_ICS_FILENAME
+  document.body.appendChild(a)
   a.click()
-  URL.revokeObjectURL(url)
+  a.remove()
+  // WebKit fetches the blob asynchronously, so the object URL must outlive
+  // the click: revoking it in the same tick can cancel the download or hand
+  // over a truncated file, which calendar apps then refuse to open. Keep it
+  // alive well past the fetch, then release it.
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
   toast.success('Calendar file downloaded')
 }
 
