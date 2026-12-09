@@ -146,11 +146,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         return token
       }
       if (!row || row.sessionVersion !== (typeof token.sv === 'number' ? token.sv : 0)) {
-        token.id = ''
-        token.role = undefined
-        token.emailVerified = false
-        token.emailBannerDismissed = false
-        return token
+        // Revoked: the account is gone, or its sessionVersion moved on
+        // (password change/reset, account closure). Returning null ends
+        // the session outright, as the note above promises. The earlier
+        // in-place strip (id '', name/email kept) left a permanent
+        // zombie instead: the chrome presented the person as signed in
+        // while every protected API answered 401, the session could not
+        // even change its own password to recover, and /account crashed
+        // on the half-profile (P1-020 / DTR-1 / P1-021).
+        return null
       }
       token.role = row.role
       token.name = row.name

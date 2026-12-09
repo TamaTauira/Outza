@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { ArrowLeft, ChevronDown, Loader2 } from 'lucide-react'
 import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
+import { establishSession } from '@/lib/establish-session'
 import { ProfileFields } from '@/components/profile-fields'
 import { ProfileGate } from '@/components/profile-gate'
 import { aboutYouStatus, profileDigits, visibleAboutErrors } from '@/lib/profile-shared'
@@ -61,8 +62,19 @@ export function AccountClient() {
 
   const load = useCallback(async () => {
     try {
-      const [m, f] = await Promise.all([fetch('/api/me', { cache: 'no-store' }).then((r) => r.json()), fetch('/api/friends', { cache: 'no-store' }).then((r) => r.json())])
-      setMe(m?.user ?? m)
+      const [meRes, friendsRes] = await Promise.all([fetch('/api/me', { cache: 'no-store' }), fetch('/api/friends', { cache: 'no-store' })])
+      // A 401 from /api/me means the session is gone or revoked, and its
+      // body is an error object, not a profile. Installing it as `me`
+      // crashed the page when a component dereferenced a profile field
+      // that was never there (P1-021) — send the visitor to the sign-in
+      // door instead, exactly as the server page does for no session.
+      if (meRes.status === 401) { window.location.href = '/login?next=/account'; return }
+      // Any other failure is server trouble, not a lost session: install
+      // nothing and leave the loading state, rather than bouncing a
+      // valid session to the sign-in door or rendering a half-profile.
+      const m = meRes.ok ? await meRes.json().catch(() => null) : null
+      if (m) setMe(m?.user ?? m)
+      const f = friendsRes.ok ? await friendsRes.json().catch(() => null) : null
       setFriends({ friends: f?.friends ?? [], incoming: f?.incoming ?? [], outgoing: f?.outgoing ?? [] })
     } catch (err) { console.error('Failed to load account:', err) }
   }, [])
@@ -417,6 +429,14 @@ function SecurityCard({ email }: { email: string }) {
       const res = await fetch('/api/me/password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ current, next }) })
       const d = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(d?.error ?? 'Could not change password')
+      // The change bumped sessionVersion, which revokes every existing
+      // session for the account — this one included (P1-020). Re-mint
+      // this session with the new password so the person who just proved
+      // themselves stays signed in; if that fails, send them to the
+      // sign-in door rather than leaving a session that dies silently
+      // at its next revalidation.
+      const reminted = await establishSession(email, next)
+      if (!reminted) { window.location.href = '/login?next=/account'; return }
       setCurrent(''); setNext('')
       toast.success('Password updated')
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Could not change password') } finally { setBusy(false) }
