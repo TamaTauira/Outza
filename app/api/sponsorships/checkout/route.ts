@@ -7,6 +7,7 @@ import { createBoostSession, payments, prepareCatalog } from '@/lib/sponsorship-
 import { activePlan, holdingBoostCount, missingTable, planKeyOf } from '@/lib/sponsorship-store'
 import { scheduleHorizonDays, boostSlots } from '@/lib/sponsorship'
 import { enforcePromoterCheckout } from '@/lib/terms-accept'
+import { unverifiedGate } from '@/lib/account-flow'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,6 +19,14 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  // RT-C12: the verification gate every sibling pay route runs
+  // (promotions/checkout, local-ads/checkout) was missing here. It sits
+  // in the same position they use — ahead of the body, the terms check
+  // and the payments short-circuit — so the day Stripe is enabled an
+  // unverified promoter cannot start a boost checkout. Verified
+  // promoters pass through silently and see no change today.
+  const gate = await unverifiedGate(me.id)
+  if (gate) return NextResponse.json({ error: gate.error }, { status: gate.status })
   const body = await req.json().catch(() => ({}))
   const terms = await enforcePromoterCheckout(me.id, body?.agreePromoterTerms)
   if (terms) return NextResponse.json({ error: terms.error }, { status: terms.status })
