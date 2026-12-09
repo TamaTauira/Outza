@@ -423,7 +423,8 @@
 }
 
 .vp-ask-sheet,
-.vp-menu-sheet {
+.vp-menu-sheet,
+.vp-filter-sheet {
   left: 0 !important;
   right: 0 !important;
   bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom)) !important;
@@ -488,9 +489,22 @@ html.vp-ask-open:not(.vp-menu-open) .vp-bottom-nav {
   overscroll-behavior: contain;
 }
 
+/* The filter sheet (FilterSheet, owner pick 2026-12-10) covers the bar
+   like the menu sheet: Apply sits at the screen's foot, where the thumb
+   is. The sheet itself never scrolls — its panel scrolls in the region
+   above the pinned Reset + Apply footer. */
+.vp-filter-sheet {
+  bottom: 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: calc(1.25rem + var(--vp-safe-bottom));
+}
+
 /* The sheet backdrop has to cover map cards, chips and markers, which used to paint above z-50. */
 html.vp-menu-open [data-state='open'].fixed.inset-0,
-html.vp-ask-open [data-state='open'].fixed.inset-0 {
+html.vp-ask-open [data-state='open'].fixed.inset-0,
+html.vp-filter-open [data-state='open'].fixed.inset-0 {
   z-index: 70;
 }
 
