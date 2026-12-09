@@ -70,15 +70,48 @@
   }
 
   html.vp-nav-away .vp-ticket-bar {
-    transform: translate3d(0, calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise)), 0);
+    transform: translate3d(0, var(--vp-bottom-nav-bar), 0);
   }
 
-  /* H4 (Ruthless Audit v3): the event page's sticky action bar is raised
-     clear of the whole nav box — bar + Ask raise + safe area — so it never
-     collides with the nav or the (now in-bar) Ask face. */
+  /* H4 (Ruthless Audit v3): the event page's sticky action bar docks on
+     the nav's frost line — bar + safe area — the same line the Ask sheet
+     docks on, so it never collides with the nav row. It used
+     to sit one Ask raise higher (clear of the whole nav box), but on
+     event pages the Ask face is in-bar, so the nav box's raise strip
+     holds nothing and paints nothing: page content scrolled through the
+     clear band between the bar and the frost (owner fault 2026-12-10 —
+     the details card's Plan/Share row poking through under the bar).
+     Docking on the frost line closes the band. The nav box still
+     extends one raise above that line and outranks the bar (z-45 over
+     z-30), so the nav is made click-transparent outside its inner row
+     on ticket-bar pages (below) — otherwise its empty strip would sit
+     dead over the bottom of the bar's buttons. */
   .vp-ticket-bar {
-    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + var(--vp-safe-bottom));
+    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-safe-bottom));
     transition: transform 220ms ease;
+  }
+
+  /* The nav's raise strip holds nothing on ticket-bar pages (the Ask
+     face is in-bar there), so taps fall through it to the bar beneath.
+     The inner row — every tab and the in-bar Ask face — stays live.
+     Scoped to ticket-bar pages: the raised orb's strip on other pages
+     is untouched. */
+  body:has(.vp-ticket-bar) .vp-bottom-nav {
+    pointer-events: none;
+  }
+
+  body:has(.vp-ticket-bar) .vp-bottom-nav-inner,
+  body:has(.vp-ticket-bar) .vp-ask-face {
+    pointer-events: auto;
+  }
+
+  /* The frost keeps blocking taps from the frost line down (its
+     pointer-events: none in globals.css would otherwise let taps in
+     the safe-area band under the row fall through to page content
+     hidden behind the blur). The frost starts at the frost line, so
+     this cannot re-block the strip above it. */
+  body:has(.vp-ticket-bar) .vp-bottom-nav .vp-decorative-glow {
+    pointer-events: auto;
   }
 
   .vp-top-links,
@@ -151,7 +184,7 @@
   }
 
   body:has(.vp-ticket-bar) [data-sonner-toaster][data-y-position='bottom'] {
-    bottom: calc(var(--vp-bottom-nav-bar) + var(--vp-ask-raise) + 4.75rem + var(--vp-safe-bottom) + 0.75rem) !important;
+    bottom: calc(var(--vp-bottom-nav-bar) + 4.75rem + var(--vp-safe-bottom) + 0.75rem) !important;
   }
 
   html.vp-nav-away [data-sonner-toaster][data-y-position='bottom'] {
