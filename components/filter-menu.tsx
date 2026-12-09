@@ -6,6 +6,7 @@ import { CATEGORIES, areaGroupsFor, areasForCity, knownCategories, selectedSubTa
 import { auToIso, isoToAu, typedAuDate } from '@/lib/au-date'
 import type { TimeWindow } from '@/lib/board'
 import { Switch } from '@/components/ui/switch'
+import { BottomSheet } from '@/components/ui/bottom-sheet'
 import { cn } from '@/lib/utils'
 import { datePresetRange, type FilterState } from '@/components/filter-panel'
 
@@ -668,6 +669,7 @@ export function LocalFilterMenuPanel({
   showReset,
   onReset,
   onApply,
+  omitFooter,
 }: {
   types: { key: string; label: string }[]
   pickedTypes: string[]
@@ -693,6 +695,8 @@ export function LocalFilterMenuPanel({
   onReset?: () => void
   /** Commit the panel's staged edits and close the panel (the footer's Apply button). */
   onApply?: () => void
+  /** Skip the in-panel footer: the phone sheet (FilterSheet) renders the same footer pinned at its own foot. */
+  omitFooter?: boolean
 }) {
   const rangeActive = !!(dateFrom && dateTo)
   // The Area chips present A–Z (sortAreasAZ), whatever order the feed
@@ -770,7 +774,7 @@ export function LocalFilterMenuPanel({
           </div>
         </div>
       ) : null}
-      <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />
+      {omitFooter ? null : <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />}
     </div>
   )
 }
@@ -795,6 +799,7 @@ export function FilterMenuPanel({
   showReset,
   onReset,
   onApply,
+  omitFooter,
 }: {
   filters: FilterState
   onChange: (filters: FilterState) => void
@@ -810,6 +815,8 @@ export function FilterMenuPanel({
   onReset?: () => void
   /** Commit the panel's staged edits and close the panel (the footer's Apply button). */
   onApply?: () => void
+  /** Skip the in-panel footer: the phone sheet (FilterSheet) renders the same footer pinned at its own foot. */
+  omitFooter?: boolean
 }) {
   const update = (partial: Partial<FilterState>) => onChange({ ...filters, ...partial })
   return (
@@ -823,7 +830,77 @@ export function FilterMenuPanel({
       <div className="mt-5">
         <AreaMenu city={city} value={filters.suburb} onPick={(v) => update({ suburb: v })} tone="panel" />
       </div>
-      <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />
+      {omitFooter ? null : <PanelResetFooter showReset={showReset} onReset={onReset} onApply={onApply} />}
     </div>
+  )
+}
+
+/**
+ * The phone container for the filter panel (owner pick, 2026-12-10 —
+ * Option A of the sticky-filter pop-out pack): below the md
+ * breakpoint the panel opens as a bottom sheet over the page instead
+ * of expanding inline, so Filters behaves the same at the top of the
+ * board and deep in the list — the page behind never moves, the panel
+ * scrolls inside the sheet, and the panel's own footer (Reset +
+ * Apply) stays pinned at the sheet's foot. The shell is the shared
+ * BottomSheet — the install guide's sheet: same handle, scrim and
+ * drag-down gesture — surfaced in the panel's own muted tone, so the
+ * panel reads as one surface. The desktop mount keeps the inline
+ * panel, untouched. Staged semantics stay the parents' own: every
+ * exit from the sheet (backdrop tap, drag-down, Escape, the close
+ * button) routes through onDiscard, exactly like closing the inline
+ * panel; Apply is the footer's button, unchanged.
+ */
+export function FilterSheet({
+  open,
+  onDiscard,
+  footer,
+  children,
+}: {
+  open: boolean
+  /** Drop the staged edits and close — every sheet exit lands here. */
+  onDiscard: () => void
+  /** The panel's own footer (PanelResetFooter), pinned at the sheet's foot. */
+  footer: ReactNode
+  children: ReactNode
+}) {
+  // The panel's two mounts split at the md breakpoint: the desktop
+  // mount is CSS-hidden below it, but the sheet is portalled out of
+  // any wrapper, so this mount reads the breakpoint from the viewport
+  // instead of CSS. Crossing it mid-session swaps the container and
+  // keeps the session — the staged snapshot lives in the parent, not
+  // in either mount.
+  const [isPhone, setIsPhone] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)')
+    const onChange = () => setIsPhone(mq.matches)
+    onChange()
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+  // The sheet's scrim has to cover map cards, chips and markers, which
+  // paint above the overlay's z-50 — the same lift Ask and Menu get
+  // from their html classes in bottom-nav.css.
+  useEffect(() => {
+    if (!open || !isPhone) return
+    document.documentElement.classList.add('vp-filter-open')
+    return () => { document.documentElement.classList.remove('vp-filter-open') }
+  }, [open, isPhone])
+  if (!isPhone) return null
+  return (
+    <BottomSheet
+      open={open}
+      onOpenChange={(next) => { if (!next) onDiscard() }}
+      title="Filters"
+      descriptionClassName="sr-only"
+      description="Filter by when, category and area. Nothing changes until you tap Apply filters — closing the sheet discards your edits."
+      className="vp-filter-sheet bg-muted"
+      focusTitleOnOpen
+    >
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {children}
+      </div>
+      <div className="shrink-0 px-3.5 [&>*]:mt-0">{footer}</div>
+    </BottomSheet>
   )
 }
