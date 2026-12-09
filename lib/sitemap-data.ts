@@ -72,17 +72,21 @@ export function guidesSitemapXml() {
   return cached('guides', async () => {
     const origin = siteUrl()
     const now = new Date()
+    // lastmod is stamped only where a real content-modified date exists
+    // (Local listings below, via updatedAt). Static pages, guide models,
+    // editorial guides and community paths carry no such date, so they
+    // omit lastmod instead of stamping the request time.
     const urls: { loc: string; lastmod?: Date | null }[] = [
-      { loc: `${origin}/`, lastmod: now },
-      { loc: `${origin}/map`, lastmod: now },
-      { loc: `${origin}/pricing`, lastmod: now },
-      { loc: `${origin}/about`, lastmod: now },
-      { loc: `${origin}/faq`, lastmod: now },
-      { loc: `${origin}/contact`, lastmod: now },
-      { loc: `${origin}/promoters`, lastmod: now },
-      { loc: `${origin}/local`, lastmod: now },
-      { loc: `${origin}/how-listings-work`, lastmod: now },
-      ...footerPaths().filter((path) => path !== '/how-listings-work' && path !== '/local').map((path) => ({ loc: `${origin}${path}`, lastmod: now })),
+      { loc: `${origin}/` },
+      { loc: `${origin}/map` },
+      { loc: `${origin}/pricing` },
+      { loc: `${origin}/about` },
+      { loc: `${origin}/faq` },
+      { loc: `${origin}/contact` },
+      { loc: `${origin}/promoters` },
+      { loc: `${origin}/local` },
+      { loc: `${origin}/how-listings-work` },
+      ...footerPaths().filter((path) => path !== '/how-listings-work' && path !== '/local').map((path) => ({ loc: `${origin}${path}` })),
     ]
     const [locals, models] = await Promise.all([
       prisma.localListing.findMany({
@@ -97,22 +101,22 @@ export function guidesSitemapXml() {
       if (!model.ok) continue
       for (const guide of model.decisions) {
         if (!guide.index) continue
-        urls.push({ loc: `${origin}${guide.path}`, lastmod: now })
+        urls.push({ loc: `${origin}${guide.path}` })
       }
       for (const season of model.seasons) {
         if (!season.index) continue
-        urls.push({ loc: `${origin}${season.path}`, lastmod: now })
+        urls.push({ loc: `${origin}${season.path}` })
       }
     }
     for (const guide of EDITORIAL_GUIDES) {
       const perCity = CITIES.map((city, i) => guideModels[i]?.decisions.find((d) => d.path === cityPath(city, guide.topic))?.total ?? 0)
       if (!assessEditorial(perCity).index) continue
-      urls.push({ loc: `${origin}${editorialPath(guide.slug)}`, lastmod: now })
+      urls.push({ loc: `${origin}${editorialPath(guide.slug)}` })
     }
     const communityPaths = await communitySitemapPaths().catch(() => [] as string[])
     for (const path of communityPaths) {
       if (path === '/community') continue
-      urls.push({ loc: `${origin}${path}`, lastmod: now })
+      urls.push({ loc: `${origin}${path}` })
     }
     for (const l of locals) {
       const today = todayIn(cityDef(l.city).tz)
