@@ -102,7 +102,9 @@ export function PlanClient({ token }: { token: string }) {
     load()
   }
   const removeEvent = async (eventId: string) => {
-    await fetch(`/api/together/${token}/items?eventId=${encodeURIComponent(eventId)}`, { method: 'DELETE' })
+    const res = await fetch(`/api/together/${token}/items?eventId=${encodeURIComponent(eventId)}`, { method: 'DELETE' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) { toast.error(data?.error ?? 'Could not remove it'); return }
     load()
   }
   const saveStop = async (values: StopFormValues, id?: string) => {

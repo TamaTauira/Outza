@@ -21,7 +21,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ token
   if (!validToken(token)) return NextResponse.json({ error: 'That invite link does not look right' }, { status: 400 })
   const eventId = new URL(req.url).searchParams.get('eventId') ?? ''
   if (!eventId) return NextResponse.json({ error: 'Missing event' }, { status: 400 })
-  const result = await removeEvent(token, eventId)
+  const result = await removeEvent(token, await actor(), eventId)
   if ('error' in result) return NextResponse.json({ error: result.error }, { status: result.status })
   return NextResponse.json(result)
 }
