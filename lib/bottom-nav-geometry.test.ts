@@ -34,14 +34,27 @@ import {
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 const css = read('../components/bottom-nav.css')
 
-/** The declaration body of the first rule whose selector contains `selector`. */
+/** The declaration body of the rule whose selector is exactly `selector`. */
 function ruleBody(selector: string): string {
-  const start = css.indexOf(selector)
-  assert.ok(start >= 0, `bottom-nav.css must keep a rule for ${selector}`)
-  const open = css.indexOf('{', start)
-  const close = css.indexOf('}', open)
-  assert.ok(open >= 0 && close > open, `the ${selector} rule must have a body`)
-  return css.slice(open + 1, close)
+  const wanted = selector.replace(/\{\s*$/, '').trim()
+  // Compare whole selectors, never substrings: a prefixed rule such as
+  // `body:has(.vp-ticket-bar) .vp-ask-face` contains the `.vp-ask-face`
+  // substring but is not the base rule, and PR #696 adding it ahead of the
+  // base rule silently re-pointed a first-match lookup at its body. Walk
+  // rule by rule and match a comma-separated selector part in full, so a
+  // more specific rule can never shadow the base rule again.
+  let pos = 0
+  for (;;) {
+    const open = css.indexOf('{', pos)
+    assert.ok(open >= 0, `bottom-nav.css must keep a rule for ${selector}`)
+    const close = css.indexOf('}', open)
+    assert.ok(close > open, `the ${selector} rule must have a body`)
+    const selectorText = css.slice(pos, open).replace(/\/\*[\s\S]*?\*\//g, '')
+    if (selectorText.split(',').some((part) => part.trim() === wanted)) {
+      return css.slice(open + 1, close)
+    }
+    pos = close + 1
+  }
 }
 
 test('the Ask orb is 44px and its raise is lowered (C1a, V4 C1)', () => {
