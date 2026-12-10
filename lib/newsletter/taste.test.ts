@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   buildProfile,
+  digestPlacementAllowed,
   hasEmailAsk,
   inDigestScope,
   rankDigest,
@@ -14,7 +15,12 @@ import {
 /**
  * B4 / R-48: a promoter follow is an explicit ask, so it must shape the
  * digest the way a venue follow and a category follow already did —
- * scope, scoring, the why line, and the "send nothing" gate.
+ * scope, scoring, the why line, and the ask gate.
+ *
+ * P1-037 (owner decision, 2026-12-10): the ask gate no longer means
+ * silence. A subscriber with no taste signal at all gets a popularity-
+ * ranked first issue for their city; a subscriber WITH an ask whose
+ * scope matches nothing still gets the honest empty selection.
  */
 
 const source = (extra: Partial<TasteSource> = {}): TasteSource => ({
@@ -88,14 +94,117 @@ test('a promoter-only follower still gets a digest — the follow alone is an em
   const picked = rankDigest([gig, otherGig], follower, opts)
   assert.equal(picked.hero?.id, 'ev-1')
   assert.deepEqual(picked.usedIds, ['ev-1'])
+  assert.equal(picked.fallback, false)
 })
 
-test('control: with no follows at all, the same event earns no digest', () => {
+test('control: with no taste signal at all, the same event earns the popularity first issue, not silence', () => {
   const nobody = buildProfile(source())
   assert.equal(inDigestScope(gig, nobody), false)
   const picked = rankDigest([gig], nobody, opts)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-1')
+  assert.deepEqual(picked.usedIds, ['ev-1'])
+})
+
+test('the popularity first issue leads with the most popular event and orders Hot picks by popularity', () => {
+  const nobody = buildProfile(source())
+  const low = event({ id: 'ev-low', title: 'Quiet Gig', popularity: 2, category: 'Music', date: new Date('2026-12-04T00:00:00.000Z') })
+  const top = event({ id: 'ev-top', title: 'Big Game', popularity: 30, category: 'Sports', date: new Date('2026-12-05T00:00:00.000Z') })
+  const mid = event({ id: 'ev-mid', title: 'Family Fair', popularity: 12, category: 'Family', date: new Date('2026-12-05T00:00:00.000Z') })
+  const late = event({ id: 'ev-late', title: 'Yoga Morning', popularity: 8, category: 'Wellness', date: new Date('2026-12-07T00:00:00.000Z') })
+  const picked = rankDigest([low, top, mid, late], nobody, opts)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-top')
+  assert.deepEqual(picked.weekend.map((e) => e.id), ['ev-mid'])
+  assert.deepEqual(picked.popular.map((e) => e.id), ['ev-late', 'ev-low'])
+  assert.deepEqual(picked.because, [])
+  assert.deepEqual(picked.saved, [])
+  assert.deepEqual(new Set(picked.usedIds), new Set(['ev-top', 'ev-mid', 'ev-late', 'ev-low']))
+})
+
+test('a subscriber with an ask that matches nothing still gets the honest empty selection', () => {
+  const musicFan = buildProfile(source({ preferredCategories: ['Music'] }))
+  const picked = rankDigest([gig], musicFan, opts)
+  assert.equal(picked.fallback, false)
   assert.equal(picked.hero, null)
   assert.deepEqual(picked.usedIds, [])
+})
+
+test('zero signal with nothing eligible still skips: empty pool, cancelled-only and out-of-window pools', () => {
+  const nobody = buildProfile(source())
+  assert.equal(rankDigest([], nobody, opts).hero, null)
+  const cancelled = rankDigest([event({ status: 'CANCELLED' })], nobody, opts)
+  assert.equal(cancelled.hero, null)
+  assert.equal(cancelled.fallback, false)
+  const outside = rankDigest([event({ date: new Date('2026-12-20T00:00:00.000Z') })], nobody, opts)
+  assert.equal(outside.hero, null)
+  assert.equal(outside.fallback, false)
+})
+
+test('the fallback hero prefers a pictured event over a more popular unpictured one, like the personalised hero', () => {
+  const nobody = buildProfile(source())
+  const unpictured = event({ id: 'ev-nopic', title: 'Huge Unpictured Show', popularity: 100, hasImage: false, imageUrl: null })
+  const pictured = event({ id: 'ev-pic', title: 'Small Pictured Show', popularity: 5 })
+  const picked = rankDigest([unpictured, pictured], nobody, opts)
+  assert.equal(picked.hero?.id, 'ev-pic')
+  assert.ok(picked.usedIds.includes('ev-nopic'))
+})
+
+test('a free-only vibe answer binds the fallback: paid events never headline it', () => {
+  const freeOnly = buildProfile(source({ vibe: { spend: ['Free is my favourite price'] } }))
+  assert.equal(freeOnly.freeOnly, true)
+  const paid = event({ id: 'ev-paid', title: 'Big Ticket Show', popularity: 50, priceMin: 100, isFree: false })
+  const free = event({ id: 'ev-free', title: 'Free Market', popularity: 1, priceMin: 0, isFree: true })
+  const picked = rankDigest([paid, free], freeOnly, opts)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-free')
+  assert.ok(!picked.usedIds.includes('ev-paid'))
+  // And with nothing free on, the answer wins over sending at all.
+  assert.equal(rankDigest([paid], freeOnly, opts).hero, null)
+})
+
+test('a capped spend answer orders the fallback in-cap first, whatever the popularity gap', () => {
+  const capped = buildProfile(source({ vibe: { spend: ['Under $30'] } }))
+  assert.equal(capped.maxPrice, 30)
+  const pricey = event({ id: 'ev-pricey', title: 'Pricey Show', popularity: 90, priceMin: 150, date: new Date('2026-12-04T00:00:00.000Z') })
+  const cheap = event({ id: 'ev-cheap', title: 'Cheap Gig', popularity: 2, priceMin: 20, date: new Date('2026-12-05T00:00:00.000Z') })
+  const picked = rankDigest([pricey, cheap], capped, opts)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-cheap')
+  assert.ok(picked.usedIds.includes('ev-pricey'))
+})
+
+const adultPlacement = { id: 'ev-adult', title: 'Strictly 18+ Nightclub Night', description: null, category: 'Nightlife', subTags: [], venueName: 'The Club', promoterId: null, ageRestriction: '18+' }
+const familyPlacement = { id: 'ev-family', title: 'Community Picnic', description: null, category: 'Community', subTags: [], venueName: 'The Park', promoterId: null, ageRestriction: null }
+
+test('a minor never receives an adults-only placement, on either selection path', () => {
+  const minor = buildProfile(source({ birthYear: 2015 }))
+  assert.equal(minor.minor, true)
+  assert.equal(digestPlacementAllowed(minor, adultPlacement, true), false)
+  assert.equal(digestPlacementAllowed(minor, adultPlacement, false), false)
+  assert.equal(digestPlacementAllowed(minor, familyPlacement, true), true)
+})
+
+test('a family profile never receives an adults-only placement; an adult fallback reader still can', () => {
+  const family = buildProfile(source({ vibe: { vibes: ['Family fun'] } }))
+  assert.equal(family.family, true)
+  assert.equal(digestPlacementAllowed(family, adultPlacement, true), false)
+  assert.equal(digestPlacementAllowed(family, familyPlacement, true), true)
+  const adult = buildProfile(source())
+  assert.equal(digestPlacementAllowed(adult, adultPlacement, true), true)
+  // On the personalised path the taste scope still decides for adults.
+  assert.equal(digestPlacementAllowed(adult, adultPlacement, false), false)
+})
+
+test('the fallback honours the same exclusions: promoted and already-sent events stay out of the editorial picks', () => {
+  const nobody = buildProfile(source())
+  const promoted = event({ id: 'ev-promo', title: 'Promoted Show', popularity: 99 })
+  const seen = event({ id: 'ev-seen', title: 'Seen Show', popularity: 50 })
+  const plain = event({ id: 'ev-plain', title: 'Plain Show', popularity: 5 })
+  const picked = rankDigest([promoted, seen, plain], nobody, { ...opts, promoIds: new Set(['ev-promo']), seen: new Set(['ev-seen']) })
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-plain')
+  assert.deepEqual(picked.usedIds, ['ev-plain'])
 })
 
 test('a nameless promoter follow is dropped rather than rendered blank', () => {
@@ -132,13 +241,19 @@ test('a followed venue is an ask only when its name is long enough to match', ()
   assert.equal(hasEmailAsk(buildProfile(source({ venueNames: ['Bar'] }))), false)
 })
 
-test('rankDigest composes nothing for a no-signal subscriber even when events exist', () => {
+test('rankDigest composes the popularity first issue for a no-signal subscriber when events exist', () => {
+  // P1-037 content leg (owner decision, 2026-12-10): this replaces the
+  // observability leg's pin of the old gate, which returned an empty
+  // selection here. The gate still decides WHO gets the fallback —
+  // hasEmailAsk above — but an eligible city pool now composes an issue.
   const picked = rankDigest([event()], buildProfile(source()), opts)
-  assert.equal(picked.hero, null)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-1')
   assert.deepEqual(picked.weekend, [])
 })
 
 test('rankDigest composes a hero once the subscriber has an ask', () => {
   const picked = rankDigest([event()], buildProfile(source({ preferredCategories: ['Business'] })), opts)
   assert.equal(picked.hero?.id, 'ev-1')
+  assert.equal(picked.fallback, false)
 })

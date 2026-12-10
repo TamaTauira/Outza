@@ -128,6 +128,8 @@ export interface DigestSelection<T extends DigestEvent = DigestEvent> {
   saved: Scored<T>[]
   free: Scored<T>[]
   popular: Scored<T>[]
+  /** True when this selection is the popularity fallback for a subscriber with no taste signal yet. */
+  fallback: boolean
   usedIds: string[]
   nearTitle: string
   becauseTitle: string | null
@@ -289,6 +291,7 @@ export interface ScopeEvent {
   subTags: string[]
   venueName: string
   promoterId?: string | null
+  ageRestriction?: string | null
 }
 
 /**
@@ -302,6 +305,20 @@ export function inDigestScope(event: ScopeEvent, profile: TasteProfile): boolean
   if (venueHit(event.venueName, profile.venueNames)) return true
   if (event.promoterId && profile.promoterNames.has(event.promoterId)) return true
   return matchesExplicitInterest(event, profile)
+}
+
+/**
+ * Whether a paid placement may ride in this subscriber's issue. The
+ * adults-only bar is the same one editorial picks live under (eligible):
+ * a minor or family profile never receives an adults-only placement,
+ * whatever their scope — on either selection path. Beyond that bar, a
+ * fallback issue's scope is the whole city; a personalised issue keeps
+ * the taste scope above.
+ */
+export function digestPlacementAllowed(profile: TasteProfile, event: ScopeEvent, fallback: boolean): boolean {
+  if ((profile.minor || profile.family) && adultsOnly(event)) return false
+  if (fallback) return true
+  return inDigestScope(event, profile)
 }
 
 function matchesExplicitInterest(event: ScopeEvent, profile: TasteProfile): boolean {
@@ -422,7 +439,7 @@ function hay(e: { category: string; subTags: string[]; title: string; descriptio
   return `${e.category} ${e.subTags.join(' ')} ${e.title} ${e.description ?? ''}`.toLowerCase()
 }
 
-function adultsOnly(e: DigestEvent): boolean {
+export function adultsOnly(e: { ageRestriction?: string | null; category: string; subTags: string[]; title: string; description: string | null }): boolean {
   return ADULTS.test(`${e.ageRestriction ?? ''} ${hay(e)}`)
 }
 
@@ -603,13 +620,63 @@ export function hasEmailAsk(profile: TasteProfile): boolean {
   return profile.interests.size > 0 || profile.savedIds.size > 0 || profile.promoterNames.size > 0 || profile.venueNames.some((v) => v.trim().length >= 4)
 }
 
+function byPopularity<T extends DigestEvent>(a: Scored<T>, b: Scored<T>): number {
+  return b.popularity - a.popularity || a.date.getTime() - b.date.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+/**
+ * The first issue for a subscriber with no taste signal yet — no followed
+ * category, venue or promoter, and no saves (owner decision, 2026-12-10:
+ * a popularity-based first issue, never silence). The city's eligible
+ * events ranked by the popularity the pool already carries (saves,
+ * attendees, views and ticket clicks, computed by lib/quality and attached
+ * in rank.ts). Same eligibility bar, section caps and variety rules as the
+ * personalised selection, and an explicit spend answer (free-only or a
+ * cap) still binds the main sections; no "because" section, because there is nothing
+ * personal to claim yet, and the weekend section is not backfilled — the
+ * "Hot picks" section carries the mix. Falls back to the empty selection
+ * when the city genuinely has nothing eligible, so the caller still skips
+ * honestly (and Picked.noScope names the cause).
+ */
+function popularitySelection<T extends DigestEvent>(events: T[], profile: TasteProfile, opts: RankOpts, empty: DigestSelection<T>): DigestSelection<T> {
+  const ranked = events.map((e) => scoreEvent(e, profile)).filter((e) => eligible(e, profile, opts, false)).sort(byPopularity)
+  // An explicit spend answer still binds the main sections. A free-only
+  // reader's pool is free events only — nothing free on means no issue,
+  // rather than a paid headline against their answer. A capped reader
+  // sees in-cap events first; popularity order is kept inside each tier
+  // (an event with no listed price is not treated as over cap).
+  let pool = ranked
+  if (profile.freeOnly) pool = ranked.filter((e) => e.isFree)
+  else if (profile.maxPrice != null) {
+    const cap = profile.maxPrice
+    pool = [...ranked.filter((e) => e.priceMin == null || e.priceMin <= cap), ...ranked.filter((e) => e.priceMin != null && e.priceMin > cap)]
+  }
+  if (!pool.length) return empty
+  const used = new Set<string>()
+  const series = new Set<string>()
+  const pictured = pool.filter((e) => e.hasImage)
+  const hero = pictured[0] ?? pool[0]
+  used.add(hero.id)
+  series.add(titleKey(hero.title))
+  const weekend = takeVaried(pool.filter((e) => inWeekend(e, opts.weekend)), 3, used, series, () => true)
+  const nearTitle = weekend.length ? 'This weekend near you' : 'Coming up near you'
+  const popular = takeVaried(pool, 3, used, series, () => true)
+  const free = profile.freeRelevant ? takeVaried(pool, 3, used, series, (e) => cheapEnough(e, profile)) : []
+  return {
+    hero, weekend, because: [], saved: [], free, popular, fallback: true, usedIds: [...used],
+    nearTitle, becauseTitle: null, greeting: profile.greeting, intro: profile.intro, thin: profile.thin,
+  }
+}
+
 export function rankDigest<T extends DigestEvent>(events: T[], profile: TasteProfile, opts: RankOpts): DigestSelection<T> {
   const empty: DigestSelection<T> = {
-    hero: null, weekend: [], because: [], saved: [], free: [], popular: [], usedIds: [],
+    hero: null, weekend: [], because: [], saved: [], free: [], popular: [], fallback: false, usedIds: [],
     nearTitle: 'Coming up near you', becauseTitle: null, greeting: profile.greeting, intro: profile.intro, thin: profile.thin,
   }
-  // No category, venue or save to honour: send nothing rather than a city-wide mix.
-  if (!hasEmailAsk(profile)) return empty
+  // No category, venue or save to honour yet: the popularity first issue,
+  // not silence. A subscriber WITH an ask whose scope matches nothing still
+  // gets the honest empty selection from the personalised path below.
+  if (!hasEmailAsk(profile)) return popularitySelection(events, profile, opts, empty)
 
   const scored = events.map((e) => scoreEvent(e, profile)).sort(byScore)
   // Editorial slots stay inside followed categories, followed venues and followed promoters. A save does not open its category.
@@ -652,7 +719,7 @@ export function rankDigest<T extends DigestEvent>(events: T[], profile: TastePro
   applyTravel(placed, profile)
 
   return {
-    hero, weekend, because, saved, free, popular, usedIds: [...used],
+    hero, weekend, because, saved, free, popular, fallback: false, usedIds: [...used],
     nearTitle, becauseTitle: because.length ? becauseTitleFor(because[0], profile) : null,
     greeting: profile.greeting, intro: profile.intro, thin: profile.thin,
   }
