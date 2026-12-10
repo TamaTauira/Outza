@@ -200,6 +200,26 @@ async function execute(opts: RefreshSourcesOptions): Promise<RefreshResult> {
     const { sourceShouldRunNow } = await import('@/lib/ops/source-pause')
     if (!(await sourceShouldRunNow(name))) {
       console.log(`[refresh] ${name} is paused; next try is in a few hours`)
+      // A paused source still writes a finished ledger row, in chunk and
+      // full-run mode alike, so the cycle assessment can tell "deliberately
+      // skipped" from "never reported" — a paused source used to write
+      // nothing, which failed every hourly cycle while it sat paused.
+      // A pause is not a new failure: nothing is pushed to the run's
+      // errors, and the outcome/volume hooks are not called, so the
+      // fail streak is not re-counted. A failed write is logged, never a
+      // rejection. The row is deliberately not a partial/budget marker, so
+      // it counts as a single non-fatal failure in the cycle assessment —
+      // and when every source is paused the cycle still fails, as it should.
+      await prisma.refreshLog
+        .create({
+          data: {
+            status: sourceLogStatus(name),
+            endedAt: new Date(),
+            eventsAdded: 0,
+            errors: `${name}: paused; next try is in a few hours`,
+          },
+        })
+        .catch((err) => console.error('[refresh] paused source log write failed', (err as { message?: string })?.message))
       continue
     }
     const sourceLog = opts.chunk ? await prisma.refreshLog.create({ data: { status: 'running' } }) : null
