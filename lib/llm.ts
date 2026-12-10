@@ -48,14 +48,14 @@ export async function llmConfiguredAsync(): Promise<boolean> {
 }
 
 /**
- * Split system messages out of a chat message list. The gateway's route for
- * the default model rejects system entries inside `messages` ("System
- * messages are not allowed in the prompt or messages fields. Use the
- * instructions option instead"), so they travel via generateText's `system`
- * option instead, which the SDK maps onto the provider's instructions
- * field. Lists with no system messages — or no non-system message to send
- * alongside one, or a system message whose content is not plain text — are
- * returned untouched.
+ * Split system messages out of a chat message list. The AI SDK (ai@7)
+ * rejects system entries inside `messages` in its client-side prompt
+ * standardisation ("System messages are not allowed in the prompt or
+ * messages fields. Use the instructions option instead"), so they travel
+ * via generateText's `instructions` option instead, which the SDK turns
+ * into the prompt's leading system entry for the provider. Lists with no
+ * system messages — or no non-system message to send alongside one, or a
+ * system message whose content is not plain text — are returned untouched.
  */
 export function splitSystemMessages(messages: ModelMessage[]): { system?: string; rest: ModelMessage[] } {
   const systems = messages.filter((m) => m.role === 'system')
@@ -86,7 +86,7 @@ export async function completeJson(opts: {
   const { system, rest } = splitSystemMessages(opts.messages)
   const { output } = await generateText({
     model: oidc ? createGateway({ apiKey: oidc })(gatewayModel()) : gatewayModel(),
-    ...(system ? { system } : {}),
+    ...(system ? { instructions: system } : {}),
     messages: rest,
     output: Output.json(),
     temperature: opts.temperature,
