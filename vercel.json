@@ -1,6 +1,15 @@
 {
   "ignoreCommand": "bash scripts/vercel-ignore.sh",
-  "regions": ["syd1"],
+  "regions": [
+    "syd1"
+  ],
+  "functions": {
+    "app/api/ops/humanitix-probe/route.ts": {
+      "regions": [
+        "iad1"
+      ]
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/intel",
