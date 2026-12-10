@@ -577,3 +577,30 @@ export function humanitixListingsFromJson(body: string): HumanitixListing[] {
     return []
   }
 }
+
+/**
+ * A __data.json payload SvelteKit answered with 404 error nodes: the slug no
+ * longer exists (a deleted or unpublished event still listed in the sitemap).
+ * The page answers HTTP 200, so the fetch looks fine — only the nodes say
+ * "Not found". This is a dead listing, not a changed page shape: a page whose
+ * shape changed still answers with data nodes, so it keeps counting as a
+ * parse miss and the PARSE_MISS_LIMIT guard still fires for it.
+ */
+export function humanitixDataIsNotFound(body: string): boolean {
+  let payload: unknown
+  try {
+    payload = JSON.parse(body)
+  } catch {
+    return false
+  }
+  if (!payload || typeof payload !== 'object') return false
+  const nodes = (payload as { nodes?: unknown }).nodes
+  if (!Array.isArray(nodes)) return false
+  return nodes.some(
+    (node) =>
+      node &&
+      typeof node === 'object' &&
+      (node as { type?: unknown }).type === 'error' &&
+      (node as { status?: unknown }).status === 404,
+  )
+}

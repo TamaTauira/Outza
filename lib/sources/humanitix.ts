@@ -18,6 +18,7 @@ import {
   humanitixAuShardUrls,
   humanitixCarouselUrls,
   humanitixEventUrlsFromShard,
+  humanitixDataIsNotFound,
   humanitixListingsFromJson,
   humanitixResume,
   orderHumanitixUrls,
@@ -138,7 +139,11 @@ async function ingestEventUrl(url: string): Promise<'saved' | 'skip' | 'pause' |
   const trimmed = res.body.trimStart()
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return 'pause'
   const listings = humanitixListingsFromJson(res.body)
-  if (!listings.length) return 'miss'
+  // A deleted slug still answers HTTP 200, but its __data.json carries
+  // SvelteKit 404 error nodes instead of an event. That is a dead listing:
+  // skip past it like an HTTP 404. Only a payload that HAS data nodes and
+  // still yields no listing counts as a parse miss (the page-shape guard).
+  if (!listings.length) return humanitixDataIsNotFound(res.body) ? 'skip' : 'miss'
   let saved = false
   for (const listing of listings) {
     if (await saveListing(listing)) saved = true

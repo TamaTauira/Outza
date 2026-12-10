@@ -15,8 +15,10 @@ import {
   humanitixEventUrlFromHref,
   humanitixEventUrlsFromShard,
   humanitixImageUrl,
+  humanitixDataIsNotFound,
   humanitixIsOnline,
   humanitixListingsFromJson,
+  humanitixListingsFromPayload,
   humanitixOriginalImage,
   humanitixPlainText,
   humanitixResume,
@@ -360,4 +362,56 @@ test('a physical Humanitix event page is not flagged online', () => {
   const listings = humanitixListingsFromJson(body)
   assert.equal(listings.length, 1)
   assert.equal(listings[0].isOnline, false)
+})
+
+test('a deleted Humanitix slug answers 200 with SvelteKit 404 nodes, not an event', () => {
+  // Live shape, fetched 2026-12-10 for a deleted slug (pollys-dance-may-27):
+  // HTTP 200, layout node only, page nodes are 404 errors. It parses to no
+  // listings, and the predicate says dead listing — not a changed page shape.
+  const body = JSON.stringify({
+    type: 'data',
+    nodes: [
+      {
+        type: 'data',
+        data: [
+          { orderCreationProtection: 1, ufKey: 4, userfluxProxyBaseUrl: 5, imagesBaseUrl: 6, userCountry: 7, userRegion: 8, disableHostAnalyticsRequested: 9, hxc: 10 },
+          { mode: 2, siteKey: 3 },
+          'observe',
+          '0x4AAAAAABCPHWn3HTuXUrHV',
+          'SgEkfEsGfJBouO4kQFNNOJSkLpr2MLhtuid8_2NSD08',
+          'https://events.humanitix.com',
+          'https://images.humanitix.com',
+          'US',
+          'TX',
+          false,
+          'eyJ0cyI6MTc5Njg5MTc1ODk5OSwibm9uY2UiOiI0MzgyYmRlNCJ9.0b81fc66c44f5a79c2264f91a35f2e0083e20489492a43905b0e4ecbfdffa421',
+        ],
+        uses: { dependencies: ['hx:proof-of-frontend'] },
+      },
+      { type: 'error', error: { message: 'Not found' }, status: 404 },
+      { type: 'error', error: { message: 'Not found' }, status: 404 },
+    ],
+  })
+  assert.equal(humanitixListingsFromJson(body).length, 0)
+  assert.equal(humanitixDataIsNotFound(body), true)
+})
+
+test('a live Humanitix page and a 500 error node are not "not found"', () => {
+  const live = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/humanitix-beef-data.json'), 'utf8')
+  assert.equal(humanitixDataIsNotFound(live), false)
+  assert.equal(humanitixDataIsNotFound('not json'), false)
+  assert.equal(humanitixDataIsNotFound('{}'), false)
+  const serverError = JSON.stringify({
+    type: 'data',
+    nodes: [{ type: 'data', data: [{ orderCreationProtection: 1 }] }, { type: 'error', error: { message: 'Boom' }, status: 500 }],
+  })
+  assert.equal(humanitixDataIsNotFound(serverError), false)
+})
+
+test('a data-node page with an event but no dates is a shape problem, not a dead slug', () => {
+  // The page exists (data nodes) but yields no listing: the parse-miss guard
+  // must still see this as a miss, or a real page-shape change goes silent.
+  const payload = { nodes: [{ type: 'data', data: [{ event: { eventSlug: 'dateless', title: 'Dateless' } }] }] }
+  assert.equal(humanitixListingsFromPayload(payload).length, 0)
+  assert.equal(humanitixDataIsNotFound(JSON.stringify(payload)), false)
 })
