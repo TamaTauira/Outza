@@ -700,6 +700,10 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   // so it renders exactly once (below the list/table) — two mounted copies
   // would diverge, and crossing the breakpoint mid-edit would swap the
   // promoter to a pristine copy with their edits apparently discarded.
+  // The single mount is keyed by event id: switching straight from one
+  // event's Edit to another's remounts the panel from the new event, as
+  // the per-row mounts did — an unkeyed survivor would keep the first
+  // event's typed values while saving against the second event's id.
   const eventRowData = (ev: MyEvent) => {
     const liveTier = ev.promotions?.filter((p) => isLive(p) && tierDef(p.tier)).sort((a, b) => (tierDef(b.tier)!.priceCents - tierDef(a.tier)!.priceCents))[0]
     const liveAddons = ev.promotions?.filter((p) => isLive(p) && !tierDef(p.tier)) ?? []
@@ -820,7 +824,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
             </div>
             {editingEvent && promoterCanEditEvent(editingEvent.source) && (
               <div ref={editPanelRef} className="mt-4">
-                <EditEventPanel event={editingEvent} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />
+                <EditEventPanel key={editingEvent.id} event={editingEvent} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />
               </div>
             )}
           </>
