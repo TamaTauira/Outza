@@ -415,3 +415,44 @@ test('a data-node page with an event but no dates is a shape problem, not a dead
   assert.equal(humanitixListingsFromPayload(payload).length, 0)
   assert.equal(humanitixDataIsNotFound(JSON.stringify(payload)), false)
 })
+
+test('a DraftPage 404 with embedded event data is still a dead listing', () => {
+  // Live shape, fetched 2026-12-10 (online-trans-social-club-dec-10):
+  // the 404 error node carries the full event under enhancedErrorPage, but
+  // the event is unpublished, unlisted, passed and archived — nothing
+  // saveable. The parser cannot see it (eventRoot reads data nodes only),
+  // and the predicate still says dead listing.
+  const body = JSON.stringify({
+    type: 'data',
+    nodes: [
+      { type: 'data', data: [{ viewerTimezone: 1, eventSlug: 2 }, 'America/New_York', 'online-trans-social-club-dec-10'] },
+      {
+        type: 'error',
+        error: {
+          message: 'Not found',
+          enhancedErrorPage: {
+            variant: 'DraftPage',
+            eventData: { id: 'x', eventSlug: 'online-trans-social-club-dec-10', title: 'Online Trans Social Club, Dec 10', published: false, public: false, eventHasPassed: true, isArchived: true },
+          },
+        },
+        status: 404,
+      },
+    ],
+  })
+  assert.equal(humanitixListingsFromJson(body).length, 0)
+  assert.equal(humanitixDataIsNotFound(body), true)
+})
+
+test('a 404 node beside a real event node is a shape problem, not a dead slug', () => {
+  // The conjunction red attacked: an event node that yields no listing plus
+  // an unrelated 404 node must still count as a miss, or a real page-shape
+  // change could hide behind the skip.
+  const payload = {
+    nodes: [
+      { type: 'data', data: [{ event: { eventSlug: 'dateless', title: 'Dateless' } }] },
+      { type: 'error', error: { message: 'Not found' }, status: 404 },
+    ],
+  }
+  assert.equal(humanitixListingsFromPayload(payload).length, 0)
+  assert.equal(humanitixDataIsNotFound(JSON.stringify(payload)), false)
+})
