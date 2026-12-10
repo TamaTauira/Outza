@@ -79,6 +79,11 @@
   /* Always-dark banner and the light chip fill used inside the white Ask bar. */
   --vp-banner: #0c0f0e;
   --vp-on-light: #161a18;
+  /* Muted ink on always-light surfaces (the white search bar). The themed
+     --vp-text-muted lightens in .dark for dark surfaces, which strands the
+     white bar's placeholder under AA there; this one never themes. On white
+     it measures 4.67:1 (P1-035, from captures). */
+  --vp-on-light-muted: #6e7672;
   --vp-on-light-fill: #f3f1ea;
   --vp-on-light-fill-hover: #e7e4db;
   /* Space under the sticky nav. Same as the Map toolbar’s padding-top (py-2). */
