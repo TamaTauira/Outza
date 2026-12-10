@@ -223,6 +223,66 @@ test('a finished cycle is successful when one source failed or hit its budget', 
   assert.deepEqual(paused.failed, [])
 })
 
+test('a paused source writes a finished row, so the cycle completes with one failed source', () => {
+  // A paused source writes a finished row (0 events, errors noting the
+  // pause) instead of silence, so it is not "missing" — the cycle
+  // completes, with the paused source counted as a single non-fatal
+  // failure, exactly like a source that ran and hard-failed.
+  const cycle = assessRefreshCycle(
+    [
+      row({ status: 'source:Ticketmaster', errors: null, eventsAdded: 10 }),
+      row({ status: 'source:Frontier Touring', errors: 'Frontier Touring: paused; next try is in a few hours', eventsAdded: 0 }),
+    ],
+    NAMES,
+  )
+  assert.equal(cycle.ok, true)
+  assert.deepEqual(cycle.missing, [])
+  assert.deepEqual(cycle.failed, ['Frontier Touring'])
+  assert.equal(cycle.eventsAdded, 10)
+})
+
+test('a paused row does not excuse a source that never reported', () => {
+  const cycle = assessRefreshCycle(
+    [row({ status: 'source:Frontier Touring', errors: 'Frontier Touring: paused; next try is in a few hours', eventsAdded: 0 })],
+    NAMES,
+  )
+  assert.equal(cycle.ok, false)
+  assert.deepEqual(cycle.missing, ['Ticketmaster'])
+  assert.deepEqual(cycle.failed, ['Frontier Touring'])
+})
+
+test('a cycle with every source paused still fails', () => {
+  // The all-paused watchdog pin: if nothing refreshed, the cycle must
+  // fail and the 6h alert must still fire — a paused row is a failure,
+  // never a free pass.
+  const cycle = assessRefreshCycle(
+    [
+      row({ status: 'source:Ticketmaster', errors: 'Ticketmaster: paused; next try is in a few hours', eventsAdded: 0 }),
+      row({ status: 'source:Frontier Touring', errors: 'Frontier Touring: paused; next try is in a few hours', eventsAdded: 0 }),
+    ],
+    NAMES,
+  )
+  assert.equal(cycle.ok, false)
+  assert.deepEqual(cycle.missing, [])
+  assert.deepEqual(cycle.failed, ['Ticketmaster', 'Frontier Touring'])
+  assert.equal(cycle.eventsAdded, 0)
+})
+
+test('the pause branch writes a finished ledger row and does not re-count the failure', () => {
+  const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
+  const branch = src.slice(src.indexOf('if (!(await sourceShouldRunNow(name)))'), src.indexOf('const sourceLog = opts.chunk'))
+  assert.ok(branch.includes('prisma.refreshLog'), 'the pause branch writes a ledger row')
+  assert.ok(branch.includes('.create({'), 'the paused row is created, not updated')
+  assert.ok(branch.includes('sourceLogStatus(name)'), 'the paused row carries the source status')
+  assert.ok(branch.includes('endedAt'), 'the paused row is finished, not running')
+  assert.ok(branch.includes('paused; next try is in a few hours'), 'the paused row says why the source did not run')
+  assert.ok(branch.includes('eventsAdded: 0'), 'the paused row adds no events')
+  assert.ok(branch.includes('.catch'), 'a failed paused-row write never rejects the invocation')
+  assert.equal(branch.includes('noteSourceOutcome'), false, 'a pause is not a new failure, so the fail streak is not re-counted')
+  assert.equal(branch.includes('noteVolume'), false, 'a paused source reports no volume')
+  assert.equal(branch.includes('errors.push'), false, 'a pause is not pushed to the run errors')
+})
+
 test('a cycle is not successful when a chunk never finished or every source hard-failed', () => {
   const missing = assessRefreshCycle([row({ status: 'source:Ticketmaster', errors: null })], NAMES)
   assert.equal(missing.ok, false)
