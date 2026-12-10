@@ -26,6 +26,7 @@ import { BackToEventsLink } from '@/components/back-to-events-link'
 import { FollowPromoterButton } from '@/components/follow-promoter-button'
 import { FollowListing } from '@/components/follow-listing'
 import { AddToPlanButton } from '@/components/add-to-plan'
+import { AddToCollection, collectionEventFrom } from '@/components/collections-panel'
 import { cityDef, displaySuburb } from '@/lib/cities'
 import { cityPath } from '@/lib/seo'
 import { resolveEventEnded } from '@/lib/event-ended'
@@ -244,12 +245,30 @@ export function EventDetailClient({ eventId, initial }: { eventId: string; initi
       {/* P1-003: an ended event renders NO outbound link — the old
           ternary demoted it to a live "Tickets at organiser" link. */}
       {outbound && !ended ? sourceLink(cn(ticketClass, 'w-full max-lg:hidden')) : outbound ? null : <p className="text-sm text-muted-foreground">No ticket link yet</p>}
-      <div data-print-hide className={ended ? eventActionRowClass(true) : 'grid grid-cols-2 gap-2 lg:grid-cols-4'}>
-        {!ended && <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="stack" className="max-lg:hidden" />}
-        {!ended && <ItineraryButton event={event} stack className="max-lg:hidden" />}
-        {!ended && <AddToPlanButton eventId={event.id} city={event.city} icon className="min-w-0" />}
-        <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event)} />
-      </div>
+      {ended ? (
+        <div data-print-hide className={eventActionRowClass(true)}>
+          <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event)} />
+        </div>
+      ) : (
+        <div data-print-hide className="space-y-2">
+          {/* Save and Itinerary keep a line of their own on desktop; on
+              phones they ride in the sticky bar instead (unchanged). */}
+          <div className="hidden gap-2 lg:grid lg:grid-cols-2">
+            <SaveButton saved={savedNow} onClick={() => toggle(event)} variant="stack" />
+            <ItineraryButton event={event} stack />
+          </div>
+          {/* P1-004, with the owner's modification (2026-12-10): Add to
+              collection sits in the same line as Plan and Share, with
+              Plan and Share reduced to w-12 so the collection pill
+              keeps its full label at 375px and on desktop alike, with
+              width to spare for browser-chrome variance. */}
+          <div className="flex gap-2">
+            <AddToPlanButton eventId={event.id} city={event.city} icon className="w-12 shrink-0" />
+            <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event)} className="w-12 shrink-0" />
+            <AddToCollection event={collectionEventFrom(event)} fill className="min-w-0 flex-1" />
+          </div>
+        </div>
+      )}
     </aside>
   )
 
