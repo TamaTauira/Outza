@@ -61,9 +61,9 @@ export async function buildNewsletter(userId: string, opts: { mode: Mode; city?:
   const edition = opts.edition || user.emailFrequency || 'weekly'
   const picked = await pickEvents(userId, { city: opts.city, edition })
   if (!picked?.hero) {
-    // A subscriber with no taste signal gets an empty selection by design
-    // (rankDigest's scope gate), however many events the city holds. Name
-    // that cause truthfully; the quality-bar line is only for a scoped
+    // A subscriber with no taste signal reaches this branch only when the
+    // popularity first issue also found nothing eligible in their city.
+    // Name that cause truthfully; the quality-bar line is only for a scoped
     // subscriber whose scope genuinely matched nothing.
     if (picked?.noScope) return { skip: 'Subscriber has no categories, follows or saves yet', noScope: true }
     return { skip: `No upcoming events that meet the quality bar in ${picked?.city ?? 'this city'}` }

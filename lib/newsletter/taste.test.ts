@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   buildProfile,
+  digestPlacementAllowed,
   hasEmailAsk,
   inDigestScope,
   rankDigest,
@@ -138,6 +139,61 @@ test('zero signal with nothing eligible still skips: empty pool, cancelled-only 
   const outside = rankDigest([event({ date: new Date('2026-12-20T00:00:00.000Z') })], nobody, opts)
   assert.equal(outside.hero, null)
   assert.equal(outside.fallback, false)
+})
+
+test('the fallback hero prefers a pictured event over a more popular unpictured one, like the personalised hero', () => {
+  const nobody = buildProfile(source())
+  const unpictured = event({ id: 'ev-nopic', title: 'Huge Unpictured Show', popularity: 100, hasImage: false, imageUrl: null })
+  const pictured = event({ id: 'ev-pic', title: 'Small Pictured Show', popularity: 5 })
+  const picked = rankDigest([unpictured, pictured], nobody, opts)
+  assert.equal(picked.hero?.id, 'ev-pic')
+  assert.ok(picked.usedIds.includes('ev-nopic'))
+})
+
+test('a free-only vibe answer binds the fallback: paid events never headline it', () => {
+  const freeOnly = buildProfile(source({ vibe: { spend: ['Free is my favourite price'] } }))
+  assert.equal(freeOnly.freeOnly, true)
+  const paid = event({ id: 'ev-paid', title: 'Big Ticket Show', popularity: 50, priceMin: 100, isFree: false })
+  const free = event({ id: 'ev-free', title: 'Free Market', popularity: 1, priceMin: 0, isFree: true })
+  const picked = rankDigest([paid, free], freeOnly, opts)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-free')
+  assert.ok(!picked.usedIds.includes('ev-paid'))
+  // And with nothing free on, the answer wins over sending at all.
+  assert.equal(rankDigest([paid], freeOnly, opts).hero, null)
+})
+
+test('a capped spend answer orders the fallback in-cap first, whatever the popularity gap', () => {
+  const capped = buildProfile(source({ vibe: { spend: ['Under $30'] } }))
+  assert.equal(capped.maxPrice, 30)
+  const pricey = event({ id: 'ev-pricey', title: 'Pricey Show', popularity: 90, priceMin: 150, date: new Date('2026-12-04T00:00:00.000Z') })
+  const cheap = event({ id: 'ev-cheap', title: 'Cheap Gig', popularity: 2, priceMin: 20, date: new Date('2026-12-05T00:00:00.000Z') })
+  const picked = rankDigest([pricey, cheap], capped, opts)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-cheap')
+  assert.ok(picked.usedIds.includes('ev-pricey'))
+})
+
+const adultPlacement = { id: 'ev-adult', title: 'Strictly 18+ Nightclub Night', description: null, category: 'Nightlife', subTags: [], venueName: 'The Club', promoterId: null, ageRestriction: '18+' }
+const familyPlacement = { id: 'ev-family', title: 'Community Picnic', description: null, category: 'Community', subTags: [], venueName: 'The Park', promoterId: null, ageRestriction: null }
+
+test('a minor never receives an adults-only placement, on either selection path', () => {
+  const minor = buildProfile(source({ birthYear: 2015 }))
+  assert.equal(minor.minor, true)
+  assert.equal(digestPlacementAllowed(minor, adultPlacement, true), false)
+  assert.equal(digestPlacementAllowed(minor, adultPlacement, false), false)
+  assert.equal(digestPlacementAllowed(minor, familyPlacement, true), true)
+})
+
+test('a family profile never receives an adults-only placement; an adult fallback reader still can', () => {
+  const family = buildProfile(source({ vibe: { vibes: ['Family fun'] } }))
+  assert.equal(family.family, true)
+  assert.equal(digestPlacementAllowed(family, adultPlacement, true), false)
+  assert.equal(digestPlacementAllowed(family, familyPlacement, true), true)
+  const adult = buildProfile(source())
+  assert.equal(digestPlacementAllowed(adult, adultPlacement, true), true)
+  // On the personalised path the taste scope still decides for adults.
+  assert.equal(digestPlacementAllowed(adult, adultPlacement, false), false)
 })
 
 test('the fallback honours the same exclusions: promoted and already-sent events stay out of the editorial picks', () => {
