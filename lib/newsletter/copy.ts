@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import { prisma } from '@/lib/prisma'
-import { completeJson, gatewayModel, llmConfigured } from '@/lib/llm'
+import { completeJson, gatewayModel, llmConfiguredAsync } from '@/lib/llm'
 import { priceSummary } from '@/lib/quality'
 import { suburbIsVenueName } from '@/lib/cities'
 import type { NlEvent } from './rank'
@@ -107,7 +107,7 @@ function fallbackSubject(style: SubjectStyle, city: string, top: NlEvent | null,
 }
 
 async function llm(messages: { role: 'system' | 'user'; content: string }[]) {
-  if (!llmConfigured()) throw new Error('LLM not configured')
+  if (!(await llmConfiguredAsync())) throw new Error('LLM not configured')
   return completeJson({
     messages,
     temperature: 0.7,
