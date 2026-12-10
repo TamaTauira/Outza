@@ -10,6 +10,7 @@ import { ExampleCard } from '@/components/example-card'
 import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { EventImage } from '@/components/event-image'
 import { COPY } from '@/lib/copy'
+import { cn } from '@/lib/utils'
 import { decodeCollectionLink, encodeCollectionLink, useCollections, type Collection, type CollectionEvent } from '@/lib/collections'
 import { eventToItem, useItinerary } from '@/lib/itinerary'
 import { notifyAddedToItinerary } from '@/lib/notify'
@@ -232,20 +233,20 @@ export function CollectionsPanel({ showExamples = true, hasRealSaves = false }: 
   )
 }
 
-export function AddToCollection({ event }: { event: CollectionEvent }) {
+export function AddToCollection({ event, className, fill = false }: { event: CollectionEvent; className?: string; fill?: boolean }) {
   const { collections, addEvent, create } = useCollections()
   if (!collections.length) {
     return (
-      <Button type="button" size="md" variant="outline" onClick={() => create('Date nights', [event])}>
+      <Button type="button" size="md" variant="outline" className={className} onClick={() => create('Date nights', [event])}>
         Start a collection
       </Button>
     )
   }
   return (
-    <label className="inline-flex h-control items-center gap-2 rounded-full border border-border px-3 text-sm font-semibold">
+    <label className={cn('inline-flex h-control items-center gap-2 rounded-full border border-border px-3 text-sm font-semibold', fill && 'w-full', className)}>
       <span className="sr-only">Add {event.title} to a collection</span>
       <select
-        className="h-control bg-transparent text-sm font-semibold focus:outline-none"
+        className={cn('h-control bg-transparent text-sm font-semibold focus:outline-none', fill && 'min-w-0 flex-1')}
         value=""
         onChange={(item) => {
           if (!item.target.value) return

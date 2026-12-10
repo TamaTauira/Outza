@@ -10,6 +10,7 @@ import { EventDetails } from '@/components/event-details'
 import { SaveButton } from '@/components/save-button'
 import { SheetHandle, sheetCloseClass } from '@/components/ui/sheet'
 import { AddToPlanButton } from '@/components/add-to-plan'
+import { AddToCollection, collectionEventFrom } from '@/components/collections-panel'
 import { EventImage, eventImageSizes } from '@/components/event-image'
 import { eventPictureFrom } from '@/lib/images/display-spec'
 import { EventReactions } from '@/components/event-reactions'
@@ -356,6 +357,15 @@ export function EventPeek({ event, fullHref, surface }: { event: PeekEvent; full
               {!ended && <AddToPlanButton eventId={event.id} city={event.city} icon surface={surface} className="min-w-0" />}
               <EventActionButton icon={Share2} label="Share" onClick={() => shareEvent(event, surface)} />
             </div>
+            {/* P1-004 (Option A): the same collection control the Saved
+                board cards carry, in its own row under the action row —
+                the moment a user has just saved is the moment filing it
+                occurs to them. */}
+            {!ended && (
+              <div className="flex">
+                <AddToCollection event={collectionEventFrom({ ...savedEvent, imageUrl: event.imageUrl ?? null, href: path })} />
+              </div>
+            )}
             {ended ? null : outbound ? (
               <a
                 href={outbound.href}
