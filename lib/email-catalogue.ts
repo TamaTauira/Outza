@@ -504,9 +504,9 @@ const SPECS: Spec[] = [
     banner: 'support', needsNewBanner: false, cta: 'Visit VibePeep',
     subject: 'We’ve got your note', title: 'We’ve got your note',
     reason: 'You wrote to us from this email. This isn’t a newsletter.',
-    paragraphs: ['Thanks for writing to VibePeep. This is just to say it arrived. If we can sort it with a straight answer, we’ll reply in this thread. If it needs a closer look, we’ll be in touch within 2 business days.'],
+    paragraphs: ['Thanks for writing to VibePeep. This is just to say it arrived. If we can sort it with a straight answer, we’ll reply in this thread. If it needs a closer look, we’ll be in touch within 5 business days.'],
     subjectOf: () => 'We’ve got your note',
-    paragraphsOf: () => ['Thanks for writing to VibePeep. This is just to say it arrived. If we can sort it with a straight answer, we’ll reply in this thread. If it needs a closer look, we’ll be in touch within 2 business days.'],
+    paragraphsOf: () => ['Thanks for writing to VibePeep. This is just to say it arrived. If we can sort it with a straight answer, we’ll reply in this thread. If it needs a closer look, we’ll be in touch within 5 business days.'],
     ctaOf: () => ({ href: HOME, label: 'Visit VibePeep' }),
   }),
   spec({
