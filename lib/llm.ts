@@ -47,6 +47,27 @@ export async function llmConfiguredAsync(): Promise<boolean> {
   return (await vercelOidcToken()) !== null
 }
 
+/**
+ * Split system messages out of a chat message list. The gateway's route for
+ * the default model rejects system entries inside `messages` ("System
+ * messages are not allowed in the prompt or messages fields. Use the
+ * instructions option instead"), so they travel via generateText's `system`
+ * option instead, which the SDK maps onto the provider's instructions
+ * field. Lists with no system messages — or no non-system message to send
+ * alongside one, or a system message whose content is not plain text — are
+ * returned untouched.
+ */
+export function splitSystemMessages(messages: ModelMessage[]): { system?: string; rest: ModelMessage[] } {
+  const systems = messages.filter((m) => m.role === 'system')
+  if (systems.length === 0 || systems.length === messages.length || systems.some((m) => typeof m.content !== 'string')) {
+    return { rest: messages }
+  }
+  return {
+    system: systems.map((m) => m.content as string).join('\n\n'),
+    rest: messages.filter((m) => m.role !== 'system'),
+  }
+}
+
 /** One JSON object from AI Gateway. Throws if the gateway is unreachable or the body is not an object. */
 export async function completeJson(opts: {
   messages: ModelMessage[]
@@ -62,9 +83,11 @@ export async function completeJson(opts: {
   // cached client; with no token either, the bare id keeps today's error
   // surface from the gateway itself.
   const oidc = process.env.AI_GATEWAY_API_KEY ? null : await vercelOidcToken()
+  const { system, rest } = splitSystemMessages(opts.messages)
   const { output } = await generateText({
     model: oidc ? createGateway({ apiKey: oidc })(gatewayModel()) : gatewayModel(),
-    messages: opts.messages,
+    ...(system ? { system } : {}),
+    messages: rest,
     output: Output.json(),
     temperature: opts.temperature,
     maxOutputTokens: opts.maxOutputTokens,

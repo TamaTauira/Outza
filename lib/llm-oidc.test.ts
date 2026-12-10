@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { llmConfiguredAsync } from './llm'
+import { llmConfiguredAsync, splitSystemMessages } from './llm'
 
 const KEYS = ['AI_GATEWAY_API_KEY', 'VERCEL_OIDC_TOKEN'] as const
 
@@ -46,4 +46,53 @@ test('async check reads as not configured — and never throws — with no crede
   } finally {
     restore()
   }
+})
+
+test('system messages are split out for the instructions option', () => {
+  const messages = [
+    { role: 'system', content: 'Be terse.' },
+    { role: 'user', content: 'Write the thing.' },
+  ] as const
+  const { system, rest } = splitSystemMessages([...messages])
+  assert.equal(system, 'Be terse.')
+  assert.deepEqual(rest, [{ role: 'user', content: 'Write the thing.' }])
+})
+
+test('multiple system messages join in order; other messages keep their order', () => {
+  const { system, rest } = splitSystemMessages([
+    { role: 'system', content: 'One.' },
+    { role: 'user', content: 'First' },
+    { role: 'system', content: 'Two.' },
+    { role: 'assistant', content: 'Second' },
+    { role: 'user', content: 'Third' },
+  ])
+  assert.equal(system, 'One.\n\nTwo.')
+  assert.deepEqual(
+    rest.map((m) => m.content),
+    ['First', 'Second', 'Third'],
+  )
+})
+
+test('a list with no system messages is returned untouched', () => {
+  const messages = [{ role: 'user', content: 'Hello' }] as const
+  const { system, rest } = splitSystemMessages([...messages])
+  assert.equal(system, undefined)
+  assert.deepEqual(rest, [{ role: 'user', content: 'Hello' }])
+})
+
+test('an all-system list is returned untouched (nothing left to send)', () => {
+  const messages = [{ role: 'system', content: 'Only instructions' }] as const
+  const { system, rest } = splitSystemMessages([...messages])
+  assert.equal(system, undefined)
+  assert.deepEqual(rest, [{ role: 'system', content: 'Only instructions' }])
+})
+
+test('a system message with non-text content leaves the list untouched', () => {
+  const messages = [
+    { role: 'system', content: [{ type: 'text', text: 'Parts' }] },
+    { role: 'user', content: 'Hi' },
+  ] as unknown as Parameters<typeof splitSystemMessages>[0]
+  const { system, rest } = splitSystemMessages(messages)
+  assert.equal(system, undefined)
+  assert.equal(rest.length, 2)
 })
