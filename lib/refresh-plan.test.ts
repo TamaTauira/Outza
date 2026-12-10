@@ -271,7 +271,8 @@ test('a cycle with every source paused still fails', () => {
 test('the pause branch writes a finished ledger row and does not re-count the failure', () => {
   const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
   const branch = src.slice(src.indexOf('if (!(await sourceShouldRunNow(name)))'), src.indexOf('const sourceLog = opts.chunk'))
-  assert.ok(branch.includes('refreshLog.create'), 'the pause branch writes a ledger row')
+  assert.ok(branch.includes('prisma.refreshLog'), 'the pause branch writes a ledger row')
+  assert.ok(branch.includes('.create({'), 'the paused row is created, not updated')
   assert.ok(branch.includes('sourceLogStatus(name)'), 'the paused row carries the source status')
   assert.ok(branch.includes('endedAt'), 'the paused row is finished, not running')
   assert.ok(branch.includes('paused; next try is in a few hours'), 'the paused row says why the source did not run')
