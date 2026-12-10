@@ -116,7 +116,7 @@ export const SearchBar = forwardRef<HTMLInputElement, SearchBarProps>(function S
         onClick={onClick}
         onKeyDown={onKeyDown}
         onChange={onChange ? (event) => onChange(event.target.value.slice(0, maxLength)) : undefined}
-        className={cn('h-control min-w-[9rem] flex-1 basis-[9rem] bg-transparent text-base focus:outline-none', tone === 'theme' ? 'text-foreground placeholder:text-muted-foreground' : 'text-[var(--vp-on-light)] placeholder:text-[var(--vp-text-muted)]')}
+        className={cn('h-control min-w-[9rem] flex-1 basis-[9rem] bg-transparent text-base focus:outline-none', tone === 'theme' ? 'text-foreground placeholder:text-muted-foreground' : 'text-[var(--vp-on-light)] placeholder:text-[var(--vp-text-muted)] dark:placeholder:text-[var(--vp-on-light-muted)]')}
       />
       {showClear && !busy && (
         <IconButton type="button" variant="ghost" label="Clear search" onClick={onClear} className={tone === 'theme' ? 'text-foreground' : 'text-[var(--vp-on-light)]'}>
