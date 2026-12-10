@@ -685,12 +685,21 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   // from the dashboard for good — it was never public, so unlike an
   // unpublished listing it does not stay in the table as "Unpublished".
   const visibleEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
+  const editingEvent = visibleEvents.find((ev) => ev.id === editing) ?? null
+  const editPanelRef = useRef<HTMLDivElement>(null)
+  // The editor renders once, below the list/table (see the P1-011 note at
+  // the render), so bring it into view when it opens from a row or card.
+  useEffect(() => { if (editing) editPanelRef.current?.scrollIntoView({ block: 'nearest' }) }, [editing])
   // P1-011 (owner pick, Option A, 2026-12-10): below the md breakpoint the
   // events table restacks into cards. The title, status and action blocks
   // below are the single source for both presentations — same data, same
   // handlers, same confirmations, same order. The card form only lays the
   // stats out as a labelled row and gives the two icon-only table buttons
-  // (Unpublish / Delete draft) their text labels.
+  // (Unpublish / Delete draft) their text labels. The editor is NOT part
+  // of either presentation: EditEventPanel holds its form in local state,
+  // so it renders exactly once (below the list/table) — two mounted copies
+  // would diverge, and crossing the breakpoint mid-edit would swap the
+  // promoter to a pristine copy with their edits apparently discarded.
   const eventRowData = (ev: MyEvent) => {
     const liveTier = ev.promotions?.filter((p) => isLive(p) && tierDef(p.tier)).sort((a, b) => (tierDef(b.tier)!.priceCents - tierDef(a.tier)!.priceCents))[0]
     const liveAddons = ev.promotions?.filter((p) => isLive(p) && !tierDef(p.tier)) ?? []
@@ -770,7 +779,6 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                     <div className="mt-3 flex flex-wrap gap-2">
                       {eventActions(ev, d, true)}
                     </div>
-                    {editing === ev.id && promoterCanEditEvent(ev.source) && <div className="mt-3"><EditEventPanel event={ev} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} /></div>}
                   </li>
                 )
               })}
@@ -804,13 +812,17 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
                           </div>
                         </td>
                       </tr>
-                      {editing === ev.id && promoterCanEditEvent(ev.source) && <tr><td colSpan={7} className="px-5 pb-4"><EditEventPanel event={ev} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} /></td></tr>}
                       </Fragment>
                     )
                   })}
                 </tbody>
               </table>
             </div>
+            {editingEvent && promoterCanEditEvent(editingEvent.source) && (
+              <div ref={editPanelRef} className="mt-4">
+                <EditEventPanel event={editingEvent} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />
+              </div>
+            )}
           </>
         )}
       </section>
