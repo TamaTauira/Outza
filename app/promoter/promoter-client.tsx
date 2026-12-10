@@ -685,6 +685,66 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   // from the dashboard for good — it was never public, so unlike an
   // unpublished listing it does not stay in the table as "Unpublished".
   const visibleEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
+  const editingEvent = visibleEvents.find((ev) => ev.id === editing) ?? null
+  const editPanelRef = useRef<HTMLDivElement>(null)
+  // The editor renders once, below the list/table (see the P1-011 note at
+  // the render), so bring it into view when it opens from a row or card.
+  useEffect(() => { if (editing) editPanelRef.current?.scrollIntoView({ block: 'nearest' }) }, [editing])
+  // P1-011 (owner pick, Option A, 2026-12-10): below the md breakpoint the
+  // events table restacks into cards. The title, status and action blocks
+  // below are the single source for both presentations — same data, same
+  // handlers, same confirmations, same order. The card form only lays the
+  // stats out as a labelled row and gives the two icon-only table buttons
+  // (Unpublish / Delete draft) their text labels. The editor is NOT part
+  // of either presentation: EditEventPanel holds its form in local state,
+  // so it renders exactly once (below the list/table) — two mounted copies
+  // would diverge, and crossing the breakpoint mid-edit would swap the
+  // promoter to a pristine copy with their edits apparently discarded.
+  // The single mount is keyed by event id: switching straight from one
+  // event's Edit to another's remounts the panel from the new event, as
+  // the per-row mounts did — an unkeyed survivor would keep the first
+  // event's typed values while saving against the second event's id.
+  const eventRowData = (ev: MyEvent) => {
+    const liveTier = ev.promotions?.filter((p) => isLive(p) && tierDef(p.tier)).sort((a, b) => (tierDef(b.tier)!.priceCents - tierDef(a.tier)!.priceCents))[0]
+    const liveAddons = ev.promotions?.filter((p) => isLive(p) && !tierDef(p.tier)) ?? []
+    // A held campaign on this event keeps its
+    // not-public-yet qualifier even when a paid campaign is
+    // the one the badge shows.
+    const anyHeld = (ev.promotions ?? []).some((p) => isLive(p) && p.paymentMode === 'test')
+    // P1-023: a multi-day run is not finished until its last
+    // day has passed — derive from the run end (endDate),
+    // matching the public page, not the first day.
+    const past = new Date(ev.endDate ?? ev.date).getTime() < Date.now() - 86400000
+    return { liveTier, liveAddons, anyHeld, past }
+  }
+  const eventTitleBlock = (ev: MyEvent) => (
+    <>
+      {ev.hidden ? <span className="font-medium">{ev.title}</span> : <Link href={`/events/${ev.id}`} className="font-medium hover:text-primary">{ev.title}</Link>}
+      <p className="text-xs text-muted-foreground">{fmt(ev.date)} · {ev.venueName}{ev.city ? ` · ${ev.city}` : ''}</p>
+      {promoterCanEditEvent(ev.source) && ev.organiserEditedAt && <p className="text-xs text-muted-foreground mt-0.5">Edited by you {fmt(ev.organiserEditedAt)}</p>}
+      {!promoterCanEditEvent(ev.source) && <p className="text-xs text-muted-foreground mt-0.5">Details stay as published until you add an organiser update</p>}
+    </>
+  )
+  const eventStatusBlock = (ev: MyEvent, d: ReturnType<typeof eventRowData>) => (
+    ev.status === 'CANCELLED' ? <span className="text-xs text-muted-foreground">Unpublished</span> : ev.hidden ? <span className="text-xs font-semibold">Draft</span> : d.past ? <span className="text-xs text-muted-foreground">Finished</span> : d.liveTier ? (
+      <div className="space-y-1">
+        <div className="flex flex-wrap gap-1"><TierBadge tier={d.liveTier.tier} />{d.liveAddons.map((a) => <span key={a.id} className="rounded px-1.5 py-0.5 text-xs font-bold bg-primary/15 text-primary">{productName(a.tier).toUpperCase()}</span>)}</div>
+        <p className="text-xs text-muted-foreground">until {fmt(d.liveTier.endsAt)}</p>
+        {d.anyHeld && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</p>}
+      </div>
+    ) : <span className="text-xs text-muted-foreground">Not promoted</span>
+  )
+  const eventActions = (ev: MyEvent, d: ReturnType<typeof eventRowData>, labelled: boolean) => (
+    <>
+      {ev.hidden && ev.status !== 'CANCELLED' && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
+      {promoterCanEditEvent(ev.source) ? <button onClick={() => setEditing(editing === ev.id ? null : ev.id)} className="h-8 px-3 rounded-md border border-border text-xs font-medium flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</button> : <Link href={`/events/${ev.id}/manage`} className="h-8 px-3 rounded-md border border-border text-xs font-medium inline-flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</Link>}
+      {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && (ev.hidden
+        ? <button onClick={() => setDeleteEv(ev)} className={labelled ? 'h-8 px-3 rounded-md border border-border text-xs text-muted-foreground flex items-center gap-1 hover:bg-muted' : 'h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted'} aria-label={`Delete draft ${ev.title}`}><Trash2 className="w-3.5 h-3.5" />{labelled ? 'Delete draft' : null}</button>
+        : <button onClick={() => setUnpublishEv(ev)} className={labelled ? 'h-8 px-3 rounded-md border border-border text-xs text-muted-foreground flex items-center gap-1 hover:bg-muted' : 'h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted'} aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" />{labelled ? 'Unpublish' : null}</button>)}
+      {!d.past && ev.status !== 'CANCELLED' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{d.liveTier ? productName(d.liveTier.tier) : 'Promote'}</button>}
+      {d.liveTier && <EndCampaignButton eventId={ev.id} label={productName(d.liveTier.tier)} test={d.liveTier.paymentMode === 'test'} onEnded={reload} />}
+    </>
+  )
 
   return (
     <div className="vp-stack">
@@ -705,66 +765,69 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
           </div>
         )}
         {!visibleEvents.length ? <p className="text-sm text-muted-foreground">Empty stage. Claim a listing or create an event to get going.</p> : (
-          <div className="overflow-x-auto -mx-5">
-            <table className="w-full text-sm min-w-[720px]">
-              <thead><tr className="text-left text-xs text-muted-foreground border-b border-border">
-                <th className="font-medium px-5 py-2">Event</th><th className="font-medium px-3">Status</th><th className="font-medium px-3 text-right">Views</th><th className="font-medium px-3 text-right">Ticket clicks</th><th className="font-medium px-3 text-right">Saves / going</th><th className="font-medium px-3 text-right">Reactions</th><th className="px-5" />
-              </tr></thead>
-              <tbody className="divide-y divide-border">
-                {visibleEvents.map((ev) => {
-                  const liveTier = ev.promotions?.filter((p) => isLive(p) && tierDef(p.tier)).sort((a, b) => (tierDef(b.tier)!.priceCents - tierDef(a.tier)!.priceCents))[0]
-                  const liveAddons = ev.promotions?.filter((p) => isLive(p) && !tierDef(p.tier)) ?? []
-                  // A held campaign on this event keeps its
-                  // not-public-yet qualifier even when a paid campaign is
-                  // the one the badge shows.
-                  const anyHeld = (ev.promotions ?? []).some((p) => isLive(p) && p.paymentMode === 'test')
-                  // P1-023: a multi-day run is not finished until its last
-                  // day has passed — derive from the run end (endDate),
-                  // matching the public page, not the first day.
-                  const past = new Date(ev.endDate ?? ev.date).getTime() < Date.now() - 86400000
-                  return (
-                    <Fragment key={ev.id}>
-                    <tr className="align-top">
-                      <td className="px-5 py-3 min-w-0">
-                        {ev.hidden ? <span className="font-medium">{ev.title}</span> : <Link href={`/events/${ev.id}`} className="font-medium hover:text-primary">{ev.title}</Link>}
-                        <p className="text-xs text-muted-foreground">{fmt(ev.date)} · {ev.venueName}{ev.city ? ` · ${ev.city}` : ''}</p>
-                        {promoterCanEditEvent(ev.source) && ev.organiserEditedAt && <p className="text-xs text-muted-foreground mt-0.5">Edited by you {fmt(ev.organiserEditedAt)}</p>}
-                        {!promoterCanEditEvent(ev.source) && <p className="text-xs text-muted-foreground mt-0.5">Details stay as published until you add an organiser update</p>}
-                      </td>
-                      <td className="px-3 py-3">
-                        {ev.status === 'CANCELLED' ? <span className="text-xs text-muted-foreground">Unpublished</span> : ev.hidden ? <span className="text-xs font-semibold">Draft</span> : past ? <span className="text-xs text-muted-foreground">Finished</span> : liveTier ? (
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap gap-1"><TierBadge tier={liveTier.tier} />{liveAddons.map((a) => <span key={a.id} className="rounded px-1.5 py-0.5 text-xs font-bold bg-primary/15 text-primary">{productName(a.tier).toUpperCase()}</span>)}</div>
-                            <p className="text-xs text-muted-foreground">until {fmt(liveTier.endsAt)}</p>
-                            {anyHeld && <p className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</p>}
+          <>
+            <ul className="divide-y divide-border text-sm md:hidden">
+              {visibleEvents.map((ev) => {
+                const d = eventRowData(ev)
+                const unlocked = unlockedFor(ev, pro)
+                return (
+                  <li key={ev.id} className="py-4 first:pt-1 last:pb-1">
+                    {eventTitleBlock(ev)}
+                    <div className="mt-2">{eventStatusBlock(ev, d)}</div>
+                    <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                      <span><span className="font-medium">Views:</span> {unlocked ? (ev.views ?? 0).toLocaleString('en-AU') : 'Locked'}{unlocked && (ev.views ?? 0) > 0 && <span className="text-muted-foreground"> ({((((ev._count?.savedBy ?? 0) + (ev._count?.attendees ?? 0) + (ev.reactionCount ?? 0) + (ev.ticketClicks ?? 0)) / (ev.views || 1)) * 100).toFixed(1)}% engagement)</span>}</span>
+                      <span><span className="font-medium">Ticket clicks:</span> {unlocked ? (ev.ticketClicks ?? 0).toLocaleString('en-AU') : 'Locked'}</span>
+                      <span><span className="font-medium">Saves / going:</span> {ev._count?.savedBy ?? 0} / {ev._count?.attendees ?? 0}</span>
+                      <span><span className="font-medium">Reactions:</span> {ev.reactionCount ?? 0}</span>
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {eventActions(ev, d, true)}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="hidden overflow-x-auto -mx-5 md:block">
+              <table className="w-full text-sm min-w-[720px]">
+                <thead><tr className="text-left text-xs text-muted-foreground border-b border-border">
+                  <th className="font-medium px-5 py-2">Event</th><th className="font-medium px-3">Status</th><th className="font-medium px-3 text-right">Views</th><th className="font-medium px-3 text-right">Ticket clicks</th><th className="font-medium px-3 text-right">Saves / going</th><th className="font-medium px-3 text-right">Reactions</th><th className="px-5" />
+                </tr></thead>
+                <tbody className="divide-y divide-border">
+                  {visibleEvents.map((ev) => {
+                    const d = eventRowData(ev)
+                    return (
+                      <Fragment key={ev.id}>
+                      <tr className="align-top">
+                        <td className="px-5 py-3 min-w-0">
+                          {eventTitleBlock(ev)}
+                        </td>
+                        <td className="px-3 py-3">
+                          {eventStatusBlock(ev, d)}
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">
+                          {unlockedFor(ev, pro) ? <>{(ev.views ?? 0).toLocaleString('en-AU')}{(ev.views ?? 0) > 0 && <span className="block text-xs text-muted-foreground">{((((ev._count?.savedBy ?? 0) + (ev._count?.attendees ?? 0) + (ev.reactionCount ?? 0) + (ev.ticketClicks ?? 0)) / (ev.views || 1)) * 100).toFixed(1)}% engagement</span>}</> : 'Locked'}
+                        </td>
+                        <td className="px-3 py-3 text-right tabular-nums">{unlockedFor(ev, pro) ? (ev.ticketClicks ?? 0).toLocaleString('en-AU') : 'Locked'}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{ev._count?.savedBy ?? 0} / {ev._count?.attendees ?? 0}</td>
+                        <td className="px-3 py-3 text-right tabular-nums">{ev.reactionCount ?? 0}</td>
+                        <td className="px-5 py-3">
+                          <div className="flex justify-end gap-2">
+                            {eventActions(ev, d, false)}
                           </div>
-                        ) : <span className="text-xs text-muted-foreground">Not promoted</span>}
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">
-                        {unlockedFor(ev, pro) ? <>{(ev.views ?? 0).toLocaleString('en-AU')}{(ev.views ?? 0) > 0 && <span className="block text-xs text-muted-foreground">{((((ev._count?.savedBy ?? 0) + (ev._count?.attendees ?? 0) + (ev.reactionCount ?? 0) + (ev.ticketClicks ?? 0)) / (ev.views || 1)) * 100).toFixed(1)}% engagement</span>}</> : 'Locked'}
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">{unlockedFor(ev, pro) ? (ev.ticketClicks ?? 0).toLocaleString('en-AU') : 'Locked'}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{ev._count?.savedBy ?? 0} / {ev._count?.attendees ?? 0}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{ev.reactionCount ?? 0}</td>
-                      <td className="px-5 py-3">
-                        <div className="flex justify-end gap-2">
-                          {ev.hidden && ev.status !== 'CANCELLED' && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
-                          {promoterCanEditEvent(ev.source) ? <button onClick={() => setEditing(editing === ev.id ? null : ev.id)} className="h-8 px-3 rounded-md border border-border text-xs font-medium flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</button> : <Link href={`/events/${ev.id}/manage`} className="h-8 px-3 rounded-md border border-border text-xs font-medium inline-flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</Link>}
-                          {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && (ev.hidden
-                            ? <button onClick={() => setDeleteEv(ev)} className="h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted" aria-label={`Delete draft ${ev.title}`}><Trash2 className="w-3.5 h-3.5" /></button>
-                            : <button onClick={() => setUnpublishEv(ev)} className="h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted" aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" /></button>)}
-                          {!past && ev.status !== 'CANCELLED' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{liveTier ? productName(liveTier.tier) : 'Promote'}</button>}
-                          {liveTier && <EndCampaignButton eventId={ev.id} label={productName(liveTier.tier)} test={liveTier.paymentMode === 'test'} onEnded={reload} />}
-                        </div>
-                      </td>
-                    </tr>
-                    {editing === ev.id && promoterCanEditEvent(ev.source) && <tr><td colSpan={7} className="px-5 pb-4"><EditEventPanel event={ev} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} /></td></tr>}
-                    </Fragment>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                      </tr>
+                      </Fragment>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {editingEvent && promoterCanEditEvent(editingEvent.source) && (
+              <div ref={editPanelRef} className="mt-4">
+                <EditEventPanel key={editingEvent.id} event={editingEvent} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload() }} />
+              </div>
+            )}
+          </>
         )}
       </section>
 
