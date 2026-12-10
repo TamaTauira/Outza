@@ -30,7 +30,7 @@ export const REPLY_TEMPLATES: ReplyTemplate[] = [
     id: 'ack-escalation',
     purpose: 'We received a note that needs a person',
     subject: 'We’ve got your note',
-    body: 'Thanks for writing. If it needs a closer look, we’ll be in touch within 2 business days.',
+    body: 'Thanks for writing. If it needs a closer look, we’ll be in touch within 5 business days.',
     approvedByOwnerAt: null,
   },
   {
