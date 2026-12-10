@@ -36,7 +36,7 @@ import { DigestCapture } from '@/components/digest-capture';
 import { COPY } from '@/lib/copy';
 import { formatTime } from '@/lib/format';
 import { displayTitle } from '@/lib/display-public';
-import { isHistoryNav, onSoftNavigate, useBackState } from '@/lib/scroll-memory';
+import { isHistoryNav, onSoftNavigate, preserveScrollThroughCommit, useBackState } from '@/lib/scroll-memory';
 import { parseBoardUrlParams, shouldIngestOnNav } from '@/lib/board-url';
 import { lineupView } from '@/lib/lineup-view';
 import { readCity, readUserCity, resolveBoardCity, writeCity, writeUserCity } from '@/lib/city-pref';
@@ -835,6 +835,11 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   };
   /** Apply: the snapshot becomes the board state and the panel closes. */
   const applyStaged = () => {
+    // The commit re-filters the board in place; sections above and
+    // around the reader change height and the anchored rows are
+    // replaced, which loses the reader's place. Pin the position the
+    // panel was opened from across the re-layout, as Local does.
+    const y = window.scrollY;
     if (staged) {
       setFilters(staged.filters);
       setDay(staged.day);
@@ -844,6 +849,7 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
     stagedBaseRef.current = null;
     setStaged(null);
     setPanelOpen(false);
+    preserveScrollThroughCommit(y, () => boardRef.current);
   };
   return (
     <div className="min-h-screen bg-background text-foreground overflow-x-clip">

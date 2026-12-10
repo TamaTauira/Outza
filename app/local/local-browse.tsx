@@ -8,6 +8,7 @@ import { Bell, CalendarDays, Check, ChevronDown, ChevronUp, Heart, LayoutGrid, L
 import { SaveButton } from '@/components/save-button'
 import { FilterBar, filterSegmentClass } from '@/components/filter-bar'
 import { writeSharedSearch } from '@/lib/shared-search'
+import { preserveScrollThroughCommit } from '@/lib/scroll-memory'
 import { FilterSheet, LocalFilterMenuPanel, PanelResetFooter, panelChipClass } from '@/components/filter-menu'
 import { ViewToggle } from '@/components/view-toggle'
 import { BrowseHeader, BrowsePanel } from '@/components/browse-shell'
@@ -333,6 +334,12 @@ export function LocalBrowse({
   const resetStaged = () => setStaged({ categories: [], suburb: '', isFree: false, isLGBTI: false, when: 'weekend', dateFrom: '', dateTo: '' })
   /** Apply: the snapshot is handed to the committed setters (state + URL) and the panel closes. */
   const applyStaged = () => {
+    // The commit refetches and the feed swaps for skeletons and back;
+    // that re-layout loses the reader's place (the board collapses to
+    // a fraction of its height mid-flight and nothing restores the
+    // position afterwards). Pin the position the panel was opened
+    // from across the commit, as the back-navigation restore does.
+    const y = window.scrollY
     if (staged) {
       setCategories(staged.categories)
       setSuburb(staged.suburb)
@@ -344,6 +351,13 @@ export function LocalBrowse({
     stagedBaseRef.current = null
     setStaged(null)
     setPanelOpen(false)
+    // Keep focus inside the board, where the sheet already returns it:
+    // the desktop panel's unmount would otherwise drop focus to <body>,
+    // and the board's pendingScroll arrival-scroll would then misread
+    // this in-board commit as an arrival from above and yank the
+    // reader to the results heading, against the pin below.
+    filtersBtnRef.current?.focus({ preventScroll: true })
+    preserveScrollThroughCommit(y, () => document.getElementById('local-board'))
   }
   const pickedLabels = categories.map((key) => localTileFor(key)?.label ?? key)
   const typesLabel = pickedLabels.length === 1 ? pickedLabels[0] : pickedLabels.length === 2 ? `${pickedLabels[0]} or ${pickedLabels[1]}` : 'the picked types'
