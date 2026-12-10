@@ -80,8 +80,10 @@ export interface Picked {
   nearTitle: string
   becauseTitle: string | null
   reminderOptIn: boolean
-  /** True when the subscriber has no taste signal yet (no categories, saves or follows): rankDigest returns an empty selection by design, not for lack of events. */
+  /** True when the subscriber has no taste signal yet (no categories, saves or follows). Their selection is the popularity fallback; this flag matters on the skip path, where it names the true cause when even the fallback found nothing eligible. */
   noScope: boolean
+  /** True when the selection is the popularity fallback (subscriber has no taste signal yet). */
+  fallback: boolean
 }
 
 /**
@@ -207,7 +209,11 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     from, to, todayKey: nowParts.date, nowMin, lastIssue: new Set(recent[0]?.eventIds ?? []),
     free: (e) => !used.has(e.id),
     take: (e) => used.add(e.id),
-    allow: (row) => inDigestScope({
+    // A fallback issue's scope is the whole city (the promos query above has
+    // already limited placements to this city, window and bookable events),
+    // so placements keep their usual caps, order and rotation instead of
+    // being scoped out by a taste profile that does not exist yet.
+    allow: (row) => ranked.fallback || inDigestScope({
       id: row.id, title: row.title, description: row.description, category: row.category, subTags: row.subTags ?? [], venueName: row.venueName, promoterId: row.promoterId,
     }, profile),
   })
@@ -216,6 +222,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     hero: ranked.hero, weekend: ranked.weekend, because: ranked.because, saved: ranked.saved, free: ranked.free, popular: ranked.popular,
     sponsored, missedBoosts, city, from, to, poolSize: pool.length, thin: ranked.thin, greeting: ranked.greeting, intro: ranked.intro,
     nearTitle: ranked.nearTitle, becauseTitle: ranked.becauseTitle, reminderOptIn: profile.reminderOptIn, noScope: !hasEmailAsk(profile),
+    fallback: ranked.fallback,
   }
 }
 

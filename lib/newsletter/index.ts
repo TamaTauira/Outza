@@ -24,6 +24,8 @@ export interface BuiltNewsletter {
   sponsoredPos: 'mid' | 'end'
   headline: string
   copySource: string
+  /** True when this issue is the popularity fallback for a subscriber with no taste signal yet. */
+  fallback: boolean
   qa: QaReport
   eventIds: string[]
   city: string
@@ -120,6 +122,7 @@ export async function buildNewsletter(userId: string, opts: { mode: Mode; city?:
   const missingArt = placed.filter((p) => !p.s.img)
   for (const p of missingArt) qa.warnings.push(`No usable image, category placeholder used: ${p.s.ev.title} (${p.placement})`)
   if (sponsored.length) qa.checks.push(`Paid placements included: ${sponsored.map((s) => `${s.ev.title} (${(s.ev as { tier?: string }).tier === 'SPOTLIGHT' ? 'Newsletter boost' : 'Headliner'})`).join(', ')}`)
+  if (picked.fallback) qa.checks.push('Popularity fallback issue: subscriber has no taste signal yet, so this issue is ranked by popularity for their city')
   if (picked.missedBoosts) qa.warnings.push(`${picked.missedBoosts} active Newsletter boost(s) in ${picked.city} didn't fit this issue (max ${MAX_SPONSORED}); they rotate in first next issue`)
   const editorial = weekend.length + because.length + free.length + popular.length
   if (editorial < 3) qa.warnings.push(`Shorter edition: only ${editorial} pick(s) met the quality bar`)
@@ -127,7 +130,7 @@ export async function buildNewsletter(userId: string, opts: { mode: Mode; city?:
 
   return {
     sendId, html, text, subject: chosen.subject, preview, subjects: copy.subjects, chosen: chosen.style, cta, sponsoredPos,
-    headline: picked.greeting, copySource: copy.source, qa, eventIds: all.map((e) => e.id), city: picked.city, edition,
+    headline: picked.greeting, copySource: copy.source, fallback: picked.fallback, qa, eventIds: all.map((e) => e.id), city: picked.city, edition,
     sections: placed.map((p) => ({ placement: p.placement, eventId: p.s.ev.id, title: p.s.ev.title, category: p.s.ev.category, why: p.s.ev.why, whyLine: p.s.ev.whyLine, score: Math.round(p.s.ev.score), image: p.s.img, blurb: p.s.blurb })),
   }
 }
@@ -146,7 +149,7 @@ export async function sendNewsletter(userId: string, opts: { mode: 'send' | 'tes
     }
     return { ok: false, skipped: true, noScope: built.noScope === true, error: built.skip }
   }
-  const base = { eventIds: built.eventIds, sections: { sponsoredPos: built.sponsoredPos, items: built.sections } as any, subjects: built.subjects as any, qa: built.qa as any }
+  const base = { eventIds: built.eventIds, sections: { sponsoredPos: built.sponsoredPos, fallback: built.fallback, items: built.sections } as any, subjects: built.subjects as any, qa: built.qa as any }
   if (!built.qa.pass) {
     const error = built.qa.errors.join('; ').slice(0, 1000)
     await prisma.newsletterSend.update({ where: { id: built.sendId }, data: { ...base, status: 'BLOCKED', error } })
