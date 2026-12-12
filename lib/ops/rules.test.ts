@@ -190,6 +190,11 @@ test('safety hold family key: one key per listing, however many occurrence rows'
   // Same listing, messier source casing/spacing: same family.
   assert.equal(safetyHoldFamilyKey({ title: '  yth — mhfa youth — instructor-led (face-to-face) — sydney', venueName: 'Training  Rooms', city: 'SYDNEY' }), course)
 
+  // The exact key is pinned: if the basis string or hash ever changes,
+  // every stamp already written stops matching and the flood reopens.
+  assert.equal(course, 'fam_8d626b5eb1ec0db8b4234308e467567d')
+  assert.notEqual(safetyHoldFamilyKey({ title: 'YTH — MHFA Youth — Instructor-Led (Face-to-Face) — Sydney', venueName: null, city: 'Sydney' }), course)
+
   // A different venue, city or title is a different family.
   assert.notEqual(safetyHoldFamilyKey({ title: 'YTH — MHFA Youth — Instructor-Led (Face-to-Face) — Sydney', venueName: 'Other Rooms', city: 'Sydney' }), course)
   assert.notEqual(safetyHoldFamilyKey({ title: 'YTH — MHFA Youth — Instructor-Led (Face-to-Face) — Sydney', venueName: 'Training Rooms', city: 'Melbourne' }), course)
