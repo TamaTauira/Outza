@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { undoAllowed } from './undo'
-import { shouldResolveExisting, ruleClaim, ruleDuplicateFlagged, ruleDuplicateReview, ruleEventReport, ruleExpiredHidden, ruleHeldEvent, ruleMissingCoords, ruleTimeConflict, ruleVenueProfile, sourceFromUrl } from './rules'
+import { safetyHoldFamilyKey, shouldResolveExisting, ruleClaim, ruleDuplicateFlagged, ruleDuplicateReview, ruleEventReport, ruleExpiredHidden, ruleHeldEvent, ruleMissingCoords, ruleTimeConflict, ruleVenueProfile, sourceFromUrl } from './rules'
 import { DEFAULT_THRESHOLDS } from './types'
 
 const day = 24 * 60 * 60 * 1000
@@ -183,6 +183,27 @@ test('held listings: rallies stay hidden, ordinary classes publish, harm is high
   const unsure = ruleHeldEvent({ title: 'Something odd', description: 'A long enough description that is not junk and not a class.', past: false, ai: { label: 'unsure', confidence: 0.4 } })
   assert.equal(unsure.outcome, 'digest')
 })
+
+test('safety hold family key: one key per listing, however many occurrence rows', () => {
+  const course = safetyHoldFamilyKey({ title: 'YTH — MHFA Youth — Instructor-Led (Face-to-Face) — Sydney', venueName: 'Training Rooms', city: 'Sydney' })
+
+  // Same listing, messier source casing/spacing: same family.
+  assert.equal(safetyHoldFamilyKey({ title: '  yth — mhfa youth — instructor-led (face-to-face) — sydney', venueName: 'Training  Rooms', city: 'SYDNEY' }), course)
+
+  // The exact key is pinned: if the basis string or hash ever changes,
+  // every stamp already written stops matching and the flood reopens.
+  assert.equal(course, 'fam_8d626b5eb1ec0db8b4234308e467567d')
+  assert.notEqual(safetyHoldFamilyKey({ title: 'YTH — MHFA Youth — Instructor-Led (Face-to-Face) — Sydney', venueName: null, city: 'Sydney' }), course)
+
+  // A different venue, city or title is a different family.
+  assert.notEqual(safetyHoldFamilyKey({ title: 'YTH — MHFA Youth — Instructor-Led (Face-to-Face) — Sydney', venueName: 'Other Rooms', city: 'Sydney' }), course)
+  assert.notEqual(safetyHoldFamilyKey({ title: 'YTH — MHFA Youth — Instructor-Led (Face-to-Face) — Sydney', venueName: 'Training Rooms', city: 'Melbourne' }), course)
+  assert.notEqual(safetyHoldFamilyKey({ title: 'MMA Rifle Open Days', venueName: 'Training Rooms', city: 'Sydney' }), course)
+
+  // Missing venue still keys stably (online listings).
+  assert.equal(safetyHoldFamilyKey({ title: 'Online Safety Briefing', venueName: null, city: 'Sydney' }), safetyHoldFamilyKey({ title: 'Online Safety Briefing', venueName: '', city: 'Sydney' }))
+})
+
 
 test('held listings: title-only form and residents-only classes stay hidden without a model call', () => {
   const form = ruleHeldEvent({ title: 'Stallholder Applications — Riverside Markets', description: 'Applications close Friday.', past: false })

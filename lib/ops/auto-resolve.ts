@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { classifyHeld, scoreDuplicate } from '@/lib/ops/ai'
 import { llmConfigured } from '@/lib/llm'
 import { applyOpsAction, type ApplyInput } from '@/lib/ops/apply'
-import { backlogApplyEnabled, decide, loadRuleConfig, readLiveSince, recentDecision } from '@/lib/ops/decide'
+import { backlogApplyEnabled, decide, loadRuleConfig, readLiveSince, recentDecision, undoDecision } from '@/lib/ops/decide'
 import { runTripwire } from '@/lib/ops/tripwire'
 import { decideDuplicate, type IdentityEvent } from '@/lib/event-identity'
 import { emailMatchesOrganiser, notifyTrustTeam } from '@/lib/trust'
@@ -24,6 +24,7 @@ import {
   ruleHeldEvent,
   ruleMissingCoords,
   ruleTimeConflict,
+  safetyHoldFamilyKey,
   ruleVenueProfile,
   shouldResolveExisting,
   type SourceLook,
@@ -38,6 +39,14 @@ const BUDGET_MS = 120_000
  * report and claim phases ran; each phase now has its own.
  */
 const AI_BUDGET: Record<number, number> = { 0: 25, 1: 25, 2: 10 }
+/**
+ * How long a safety-hold notification suppresses another one for the
+ * same listing family. Hold episodes for one series span weeks (the
+ * MHFA course was ingested on 25 Nov and again on 12 Dec), so the
+ * window runs well past the generic 30-day decision horizon.
+ */
+const SAFETY_EMAIL_WINDOW_DAYS = 90
+
 const MAX_GEOCODE = 10
 const MAX_FETCH = 20
 
@@ -50,6 +59,8 @@ type Work = {
   summary: string
   ruling: Ruling | null
   apply: ApplyInput
+  /** Dedupe key for the safety-hold email: the listing family, set for held events. */
+  safetyKey?: string
   prepare?: () => Promise<Ruling>
 }
 
@@ -154,18 +165,34 @@ async function finish(work: Work, ruling: Ruling): Promise<'acted' | 'queued' | 
   })
   await markDigestItem(work.targetType, work.targetId, 'HANDLED')
   if (ruling.highRisk && work.apply.eventId) {
-    const already = await recentDecision('event', work.apply.eventId, 'safety-email')
+    // One notification per listing family per hold episode. A source
+    // listing arrives as one row per occurrence and every row rules
+    // high-risk on its own; keyed on the row id, the old guard let each
+    // row send its own identical email (the 12 Dec flood: 8 rows of one
+    // course, 8 emails; 118 in total since 25 Nov). The stamp is
+    // written BEFORE the send, so a sibling row later in this run — or
+    // any re-scan, retry or worker restart — can never send a second
+    // copy. If the send itself fails, the stamp is undone so the alert
+    // is retried by a later item instead of being lost.
+    const familyKey = work.safetyKey ?? work.apply.eventId
+    const familyType = work.safetyKey ? 'safety_family' : 'event'
+    const already = await recentDecision(familyType, familyKey, 'safety-email', new Date(), SAFETY_EMAIL_WINDOW_DAYS)
     if (!already) {
-      await notifyTrustTeam(`Safety hold: ${work.summary.slice(0, 80)}`, [['Why', ruling.reason], ['Listing', work.apply.eventId]])
-      await decide({
+      const stamp = await decide({
         kind: 'SAFETY_HOLD',
-        targetType: 'event',
-        targetId: work.apply.eventId,
+        targetType: familyType,
+        targetId: familyKey,
         action: 'safety-email',
         reason: ruling.reason,
         confidence: ruling.confidence,
         actor: ruling.actor,
       })
+      try {
+        await notifyTrustTeam(`Safety hold: ${work.summary.slice(0, 80)}`, [['Why', ruling.reason], ['Listing', work.apply.eventId]])
+      } catch (err) {
+        await undoDecision(stamp.id, 'bot:rules').catch(() => {})
+        throw err
+      }
     }
   }
   return 'acted'
@@ -563,7 +590,7 @@ async function loadHeld(
     where: { moderationStatus: 'review', ...cursor },
     orderBy: { id: 'asc' },
     take: PAGE,
-    select: { id: true, title: true, description: true, date: true, createdAt: true },
+    select: { id: true, title: true, description: true, date: true, createdAt: true, venueName: true, city: true },
   })
   const out: Work[] = []
   for (const row of rows) {
@@ -578,6 +605,7 @@ async function loadHeld(
       createdAt: row.createdAt,
       summary: row.title,
       apply: { eventId: row.id },
+      safetyKey: safetyHoldFamilyKey({ title: row.title, venueName: row.venueName, city: row.city }),
       ruling: obvious ? baseRuling : null,
       prepare: obvious ? undefined : async () => {
         if (!budget.takeAi()) return baseRuling

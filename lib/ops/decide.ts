@@ -17,9 +17,9 @@ export type DecisionInput = {
   after?: Prisma.InputJsonValue | null
 }
 
-export async function recentDecision(targetType: string, targetId: string, action: string, now = new Date()): Promise<boolean> {
+export async function recentDecision(targetType: string, targetId: string, action: string, now = new Date(), withinDays = 30): Promise<boolean> {
   await ensureOpsTables()
-  const since = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+  const since = new Date(now.getTime() - withinDays * 24 * 60 * 60 * 1000)
   const row = await prisma.opsDecision.findFirst({
     where: { targetType, targetId, action, undoneAt: null, createdAt: { gt: since } },
     select: { id: true },

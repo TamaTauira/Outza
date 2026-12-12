@@ -2,6 +2,8 @@
  * Pure auto-resolve rules. Callers load rows and apply effects.
  * Protests and rallies stay hidden. A bot never hard-deletes a row.
  */
+import { createHash } from 'node:crypto'
+
 import { isRally, listingModeration, needsModeration, nonPublicTitle } from '@/lib/listing-moderation'
 import { isFreeMail } from '@/lib/trust'
 import { clamp01, type Ruling, type Thresholds, DEFAULT_THRESHOLDS } from '@/lib/ops/types'
@@ -271,6 +273,22 @@ export function ruleDuplicateReview(input: {
 }
 
 export type HeldAi = { label: 'harm' | 'rally' | 'ordinary' | 'unsure'; confidence: number; highRisk?: boolean } | null
+
+
+/**
+ * The listing family a safety-hold notification belongs to. One source
+ * listing arrives as one event row per occurrence (a multi-date course,
+ * a daily protest), and every row is held and ruled on separately — but
+ * to the owner it is one item, so the notification dedupe keys on the
+ * family (normalised title + venue + city), never on the row id. Keyed
+ * on the row id, the guard let each of the 8 rows of one course send its
+ * own identical email (the 12 Dec 2026 flood, 118 emails in total).
+ */
+export function safetyHoldFamilyKey(input: { title: string; venueName?: string | null; city?: string | null }): string {
+  const norm = (value: string | null | undefined) => (value ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+  const basis = [norm(input.title), norm(input.venueName), norm(input.city)].join('|')
+  return `fam_${createHash('sha256').update(basis).digest('hex').slice(0, 32)}`
+}
 
 export function ruleHeldEvent(input: {
   title: string
