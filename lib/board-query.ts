@@ -103,9 +103,10 @@ export function boardCountGate(input: { windowed: boolean; heldPages: number; to
 }
 
 /**
- * The words the board summary line appends after the place name for
- * the window in force — the window's label inside the count line
- * ("N events in Sydney & the NSW Coast from now"). The landing
+ * The words the board summary line appends for the window in force —
+ * the window's label inside the count line ("N events from now";
+ * with a picked area group, "N events in Newcastle & the Hunter from
+ * now"). The landing
  * window ('now') is "from now": it is not tonight-only (its sections
  * are Coming up / Happening now / All day / Time not listed), and the
  * owner gave it its own label rather than borrowing the evening

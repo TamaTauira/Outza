@@ -908,9 +908,12 @@ function EventListInner({ filters, searchQuery, day, today, nowMinutes, timeWind
   // it ('Newcastle & the Hunter'): the board city is already named once
   // in the header lede, so the unscoped line reads "259 events from
   // now" rather than naming the city a second time (owner direction,
-  // 2026-12-14). placeName still serves the quiet-board copy below,
-  // whose sentences name the place themselves.
-  const countPlace = selectedArea ? ` in ${selectedArea.label}` : ''
+  // 2026-12-14). With no board city in force (the All-of-Australia
+  // board) the line keeps ' in Australia' — the one true scope word
+  // that state has, and not a repeat of the city the lede names.
+  // placeName still serves the quiet-board copy below, whose sentences
+  // name the place themselves.
+  const countPlace = selectedArea ? ` in ${selectedArea.label}` : city ? '' : ' in Australia'
   // The quiet-city empty state, when this board is genuinely empty:
   // the approved copy for this view (a search or a single picked
   // category names itself in the admission; the evening window says
