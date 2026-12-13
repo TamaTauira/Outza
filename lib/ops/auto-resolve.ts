@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { classifyHeld, scoreDuplicate } from '@/lib/ops/ai'
 import { llmConfigured } from '@/lib/llm'
-import { applyOpsAction, type ApplyInput } from '@/lib/ops/apply'
+import { applyOpsAction, restoreSnapshot, type ApplyInput } from '@/lib/ops/apply'
 import { backlogApplyEnabled, decide, loadRuleConfig, readLiveSince, recentDecision, undoDecision } from '@/lib/ops/decide'
 import { runTripwire } from '@/lib/ops/tripwire'
 import { decideDuplicate, type IdentityEvent } from '@/lib/event-identity'
@@ -29,7 +29,8 @@ import {
   shouldResolveExisting,
   type SourceLook,
 } from '@/lib/ops/rules'
-import type { RuleKey, Ruling } from '@/lib/ops/types'
+import type { RuleKey, Ruling, Snapshot } from '@/lib/ops/types'
+import { classifyPastItems, type PastItem } from '@/lib/ops/past-items'
 
 const PAGE = 60
 const BUDGET_MS = 120_000
@@ -49,6 +50,11 @@ const SAFETY_EMAIL_WINDOW_DAYS = 90
 
 const MAX_GEOCODE = 10
 const MAX_FETCH = 20
+/** Past-item expiry sweep bounds per run: scan the oldest waiting
+ * items, close at most this many. The hourly cron drains a backlog
+ * of a few hundred in a few runs without starving the phases. */
+const EXPIRY_SCAN = 1000
+const EXPIRY_MAX = 100
 
 type Work = {
   kind: string
@@ -199,11 +205,225 @@ async function finish(work: Work, ruling: Ruling): Promise<'acted' | 'queued' | 
 }
 
 /**
+ * Closes waiting approvals items whose event has already happened.
+ *
+ * The verdict itself — which classes may expire, protected pairs and
+ * claims excluded, postponed/rescheduled listings kept, rule
+ * switches honoured, recent undos honoured — lives in
+ * lib/ops/past-items.ts and is shared with the Monday digest guard,
+ * so the sweep and the email can never disagree about an item.
+ *
+ * This is the one resolver step that is NOT gated by `live-since`,
+ * deliberately: for the classes the verdict allows, it never
+ * re-judges a historical row (no linking, granting, publishing or
+ * venue change), it only retires owner-queue items whose question
+ * is moot — including the burst-era pairs the queue collapse kept,
+ * whose audit rows the phases skip forever behind the live-since
+ * fence. Without this, past items sit OPEN and head every Monday
+ * email until the owner decides November gigs by hand.
+ * `OPS_RESOLVE_BACKLOG` is not involved and stays unset. Rule
+ * switches ARE honoured (the caller passes the config the tripwire
+ * just settled): switching a class off stops its expiry too.
+ *
+ * Each close claims the digest item first (conditional OPEN/QUEUED
+ * -> HANDLED, the same claim shape the owner paths use, so a
+ * concurrent owner decision always wins), closes the target row
+ * with its own status re-check, and writes a QUEUE_EXPIRY decision
+ * carrying the before-snapshot: undoable for 30 days like every bot
+ * act, counted in the Monday bot summary, and — the kind being
+ * unlisted in KIND_TO_RULE, like QUEUE_COLLAPSE — unable to trip
+ * the undo tripwire and disable a judgement rule. A target already
+ * in a terminal state is skipped outright: its item stays for the
+ * owner rather than closing with a snapshot whose undo would
+ * reopen an item for an already-decided target. The shared verdict
+ * already fails those items safe (so the digest keeps showing
+ * them); the re-check here covers a target decided between
+ * classification and close.
+ */
+async function expirePastItems(
+  now: Date,
+  budget: () => boolean,
+  enabled: Record<RuleKey, boolean>,
+): Promise<number> {
+  const items = await prisma.opsDigestItem.findMany({
+    where: { status: { in: ['OPEN', 'QUEUED'] } },
+    orderBy: { createdAt: 'asc' },
+    take: EXPIRY_SCAN,
+    select: { id: true, kind: true, targetType: true, targetId: true, status: true, resolvedAt: true },
+  })
+  if (!items.length) return 0
+  // classifyPastItems already excludes protected pairs, claims,
+  // postponed/rescheduled listings, switched-off classes and items
+  // whose expiry the owner recently undid.
+  const past = await classifyPastItems(items, now, enabled)
+  if (!past.size) return 0
+
+  let expired = 0
+  for (const info of past.values()) {
+    if (expired >= EXPIRY_MAX || budget()) break
+    try {
+      if (await expirePastItem(info, now)) expired += 1
+    } catch (err) {
+      console.error('[ops] past-item expiry failed', info.item.id, err instanceof Error ? err.message : err)
+    }
+  }
+  return expired
+}
+
+/**
+ * Rolls an expiry close back, retrying once. restoreSnapshot is
+ * retry-safe — a row already back in its before-state counts as
+ * restored — so the second attempt re-runs only what the first
+ * could not finish (say the target came back but the item write
+ * failed) instead of stranding a HANDLED item over an open target
+ * with no decision row and no later scan that would ever see it.
+ * If both attempts fail the failure is logged loudly for manual
+ * recovery; nothing is swallowed.
+ */
+async function rollbackExpiry(snapshot: Snapshot, itemId: string, what: string): Promise<void> {
+  try {
+    await restoreSnapshot(snapshot)
+  } catch (err) {
+    console.error(
+      `[ops] past-item expiry ${what} rollback failed, retrying once`,
+      itemId,
+      err instanceof Error ? err.message : err,
+    )
+    await restoreSnapshot(snapshot).catch((retryErr) =>
+      console.error(
+        `[ops] past-item expiry ${what} rollback failed after retry`,
+        itemId,
+        retryErr instanceof Error ? retryErr.message : retryErr,
+      ),
+    )
+  }
+}
+
+async function expirePastItem(info: PastItem, now: Date): Promise<boolean> {
+  const { item } = info
+
+  // Load the target before claiming anything. Only an OPEN audit /
+  // report, or a listing still held for review, is ours to retire;
+  // a target already decided (or gone) keeps its item for the owner.
+  const before: Snapshot = {
+    digestItem: {
+      id: item.id,
+      status: item.status ?? 'OPEN',
+      resolvedAt: item.resolvedAt?.toISOString() ?? null,
+      closedStatus: 'HANDLED',
+      closedAt: now.toISOString(),
+      targetType: item.targetType,
+      targetId: item.targetId,
+    },
+  }
+  if (item.targetType === 'quality_audit') {
+    const row = await prisma.qualityAudit.findUnique({
+      where: { id: item.targetId },
+      select: { id: true, status: true, reviewedAt: true },
+    })
+    if (!row || row.status !== 'OPEN') return false
+    before.qualityAudit = {
+      id: row.id,
+      status: row.status,
+      reviewedAt: row.reviewedAt?.toISOString() ?? null,
+      closedStatus: 'DISMISSED',
+      closedAt: now.toISOString(),
+    }
+  } else if (item.targetType === 'event_report') {
+    const row = await prisma.eventReport.findUnique({
+      where: { id: item.targetId },
+      select: { id: true, status: true, resolvedAt: true },
+    })
+    if (!row || row.status !== 'OPEN') return false
+    before.eventReport = {
+      id: row.id,
+      status: row.status,
+      resolvedAt: row.resolvedAt?.toISOString() ?? null,
+      closedStatus: 'DISMISSED',
+      closedAt: now.toISOString(),
+    }
+  } else if (item.targetType === 'event') {
+    // Held listings need no target write — the listing stays hidden
+    // and unjudged, exactly as close-past leaves it — but only while
+    // it is still held. One published or hidden since keeps its item.
+    const row = await prisma.event.findUnique({
+      where: { id: item.targetId },
+      select: { id: true, moderationStatus: true },
+    })
+    if (!row || row.moderationStatus !== 'review') return false
+  } else {
+    // classifyPastItems never yields claims, venue items or unknown
+    // classes; refuse defensively rather than close on a guess.
+    return false
+  }
+
+  const claimed = await prisma.opsDigestItem.updateMany({
+    where: { id: item.id, status: { in: ['OPEN', 'QUEUED'] } },
+    data: { status: 'HANDLED', resolvedAt: now },
+  })
+  if (claimed.count !== 1) return false
+
+  // Close the target conditionally: DISMISSED, as the queue collapse
+  // closes surplus flags — the flag/report is retired as moot, the
+  // merits were never judged. No reporter thank-you hook: expiry is
+  // not a judgement on the report (and the hook sends nothing today).
+  // If the target was decided between the load above and here, put
+  // the item back and leave the whole thing to the owner.
+  let targetClosed = true
+  if (item.targetType === 'quality_audit') {
+    const closed = await prisma.qualityAudit.updateMany({
+      where: { id: item.targetId, status: 'OPEN' },
+      data: { status: 'DISMISSED', reviewedAt: now },
+    })
+    targetClosed = closed.count === 1
+  } else if (item.targetType === 'event_report') {
+    const closed = await prisma.eventReport.updateMany({
+      where: { id: item.targetId, status: 'OPEN' },
+      data: { status: 'DISMISSED', resolvedAt: now },
+    })
+    targetClosed = closed.count === 1
+  }
+  if (!targetClosed) {
+    await rollbackExpiry({ digestItem: before.digestItem }, item.id, 'item')
+    return false
+  }
+
+  try {
+    await decide({
+      kind: 'QUEUE_EXPIRY',
+      targetType: item.targetType,
+      targetId: item.targetId,
+      action: 'expire-past',
+      reason: `Closed automatically: the event has passed, so this ${item.kind.replace(/_/g, ' ').toLowerCase()} item no longer needs a decision. Nothing was decided on the merits; undo within 30 days reopens it.`,
+      confidence: 1,
+      actor: 'bot:rules',
+      before: before as Prisma.InputJsonValue,
+      after: {
+        action: 'expire-past',
+        itemId: item.id,
+        originalKind: item.kind,
+        eventId: info.eventId,
+        primaryId: info.primaryId,
+      } as Prisma.InputJsonValue,
+    })
+  } catch (err) {
+    // No audit trail, no close: put the item and target back —
+    // conditionally, so a decision that landed in between is not
+    // clobbered — so a later run retries with the decision row
+    // written. The rollback itself retries once (rollbackExpiry);
+    // a failure after that is logged, never swallowed.
+    await rollbackExpiry(before, item.id, 'close')
+    throw err
+  }
+  return true
+}
+
+/**
  * Resolves new trust items after the quality pass.
  * Rows created before the first run stay for the dry-run report.
  */
 export async function runAutoResolve(now = new Date()) {
-  if (yieldIfBudget('ops resolve')) return { acted: 0, queued: 0, skipped: 0, paused: true }
+  if (yieldIfBudget('ops resolve')) return { acted: 0, queued: 0, skipped: 0, expired: 0, paused: true }
   const started = Date.now()
   // The tripwire runs first so a rule it switches off is off for this run.
   await runTripwire(now).catch((err) =>
@@ -226,6 +446,14 @@ export async function runAutoResolve(now = new Date()) {
 
   const budget = () => Date.now() - started >= BUDGET_MS || yieldIfBudget('ops resolve')
 
+  // Past items expire before the phases run, so a Monday-morning
+  // queue is already draining when the digest guard reads it. A
+  // sweep failure never blocks the resolver itself.
+  const expired = await expirePastItems(now, budget, enabled).catch((err) => {
+    console.error('[ops] past-item expiry sweep failed', err instanceof Error ? err.message : err)
+    return 0
+  })
+
   while (!budget() && phase <= 5) {
     const phaseAtLoad = phase
     const batch = await loadPhase(phase, afterId, liveSince, allowBacklog, enabled, thresholds, today, {
@@ -241,7 +469,7 @@ export async function runAutoResolve(now = new Date()) {
     for (const work of batch.items) {
       if (budget()) {
         await writeJobCursor('opsResolve', now, phase, 0, afterId ?? null).catch(() => {})
-        return { acted, queued, skipped, paused: true, phase }
+        return { acted, queued, skipped, expired, paused: true, phase }
       }
       try {
         const ruling = work.ruling ?? (work.prepare ? await work.prepare() : null)
@@ -263,7 +491,7 @@ export async function runAutoResolve(now = new Date()) {
   }
   if (phase > 5) await writeJobCursor('opsResolve', now, 0, 0, null).catch(() => {})
   else await writeJobCursor('opsResolve', now, phase, 0, afterId ?? null).catch(() => {})
-  return { acted, queued, skipped, paused: phase <= 5, phase }
+  return { acted, queued, skipped, expired, paused: phase <= 5, phase }
 }
 
 type BudgetFns = {

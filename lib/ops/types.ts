@@ -1,4 +1,6 @@
-/** Shared shapes for the auto-resolver. No database imports. */
+/** Shared shapes for the auto-resolver, and the pure verdicts over
+ * them. No database imports, so the verdicts are unit-tested
+ * without one. */
 
 export const RULE_KEYS = [
   'expired_hidden',
@@ -53,7 +55,30 @@ export type Skip = { outcome: 'skip'; reason: string }
 export type Ruling = Act | Digest | Skip
 
 export type Snapshot = {
-  qualityAudit?: { id: string; status: string | null; reviewedAt: string | null }
+  /**
+   * The waiting item itself, when a bot act closed it (past-item
+   * expiry). `closedStatus`/`closedAt` record the state the act left
+   * the row in, so undo/rollback can restore conditionally — only
+   * from that exact state — instead of clobbering a later
+   * independent decision. `targetType`/`targetId` let the restore
+   * refuse to reopen a second waiting item for the same target.
+   */
+  digestItem?: {
+    id: string
+    status: string
+    resolvedAt: string | null
+    closedStatus?: string
+    closedAt?: string | null
+    targetType?: string
+    targetId?: string
+  }
+  qualityAudit?: {
+    id: string
+    status: string | null
+    reviewedAt: string | null
+    closedStatus?: string
+    closedAt?: string | null
+  }
   event?: {
     id: string
     duplicateOfId: string | null
@@ -65,13 +90,56 @@ export type Snapshot = {
     date: string
     promoterId: string | null
   }
-  eventReport?: { id: string; status: string; resolvedAt: string | null }
+  eventReport?: {
+    id: string
+    status: string
+    resolvedAt: string | null
+    closedStatus?: string
+    closedAt?: string | null
+  }
   eventClaim?: { id: string; status: string; reviewNote: string | null; reviewedAt: string | null }
   claimUser?: { id: string; role: string }
   venueClaim?: { id: string; status: string; reviewedAt: string | null; riskNote: string | null }
   venue?: { id: string; claimStatus?: string; fields?: Record<string, string | null> }
   venueChange?: { id: string; status: string; reviewedAt: string | null }
   grantId?: string | null
+}
+
+/**
+ * Verdict for one conditional snapshot restore (lib/ops/apply.ts).
+ * `count` is the conditional update's row count; `currentStatus` is
+ * the row read back when that update matched nothing (null when the
+ * row is gone or was not read).
+ *
+ * - 'restored': the update put the row back.
+ * - 'already-restored': the update matched nothing because the row
+ *   is already in the before-state — a retry after a partial
+ *   success, where an earlier attempt restored this row and then
+ *   failed on a later one. That counts as restored: without it, a
+ *   retried undo would refuse to reopen the waiting item (its
+ *   target "did not come back") and be marked done with the item
+ *   still HANDLED. `equivalentStatuses` names other statuses that
+ *   mean the row is back where it belongs (a digest item restored
+ *   to QUEUED and since promoted to OPEN is waiting either way).
+ * - 'moved-on': the row sits in some other state — decided
+ *   independently since, or gone — so the restore is skipped and
+ *   must not clobber it.
+ */
+export function restoreVerdict(input: {
+  count: number
+  beforeStatus: string
+  currentStatus: string | null
+  equivalentStatuses?: readonly string[]
+}): 'restored' | 'already-restored' | 'moved-on' {
+  if (input.count >= 1) return 'restored'
+  if (
+    input.currentStatus != null &&
+    (input.currentStatus === input.beforeStatus ||
+      (input.equivalentStatuses?.includes(input.currentStatus) ?? false))
+  ) {
+    return 'already-restored'
+  }
+  return 'moved-on'
 }
 
 export function clamp01(n: number): number {
