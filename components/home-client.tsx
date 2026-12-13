@@ -715,9 +715,13 @@ export function HomeClient({ initialNow, initialBoard = null }: { initialNow: Sy
   // The "Updated" clock goes through the shared house formatter
   // (lib/format's formatTime, one unit "2:25pm") — the toLocaleString
   // form printed "2:25 pm", the spaced-meridiem drift of audit v4 H2,
-  // fixed here in parity with Local's freshLine.
+  // fixed here in parity with Local's freshLine. The line carries the
+  // timestamp only: the board's city is named once in this header, in
+  // the lede below it (owner direction, 2026-12-14). Local's freshLine
+  // keeps its city — its header has no lede, so the line is its one
+  // mention there.
   const refreshDate = lastRefresh ? new Date(lastRefresh) : null;
-  const freshLine = `${refreshDate ? `Updated ${refreshDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}, ${formatTime(`${String(refreshDate.getHours()).padStart(2, '0')}:${String(refreshDate.getMinutes()).padStart(2, '0')}`)} · ` : ''}${cityResolved ? boardDisplayName(city || DEFAULT_CITY) : ''}`;
+  const freshLine = refreshDate ? `Updated ${refreshDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}, ${formatTime(`${String(refreshDate.getHours()).padStart(2, '0')}:${String(refreshDate.getMinutes()).padStart(2, '0')}`)}` : '';
   const shortDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   // The embedded menu's When value, in the drawer's terms: the time-of-day
   // window counts only for today, and the landing window ('now') is the
