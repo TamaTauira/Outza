@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db'
 import { digestSubject, eventLine, type SubjectFacts } from '@/lib/ops/describe'
-import { BOOKKEEPING_ACTIONS, sampled } from '@/lib/ops/sample'
+import { BOOKKEEPING_ACTIONS, dedupeBySubject, distinctDescribedSample, sampled } from '@/lib/ops/sample'
 import { duplicatePrimaryId } from '@/lib/trust-queue'
 
 /** Plain-English labels for the bot-decision summary, by decision kind. */
@@ -15,6 +15,7 @@ export const BOT_KIND_LABELS: Record<string, string> = {
   EVENT_CLAIM: 'Listing claims decided',
   VENUE_CLAIM: 'Venue claims decided',
   VENUE_PROFILE: 'Venue edits applied',
+  QUEUE_EXPIRY: 'Past items closed',
 }
 
 export function botKindLabel(kind: string): string {
@@ -23,6 +24,15 @@ export function botKindLabel(kind: string): string {
 
 /** Spot-check cards are for judging, not volume: cap them like every other surface. */
 export const SAMPLE_CAP = 20
+
+/**
+ * Most sampled rows the loader will describe while hunting for
+ * distinct subjects. The bound keeps a pathological week from
+ * describing without limit on the admin page load; exhausting it
+ * yields fewer than SAMPLE_CAP cards, never repeated subjects (see
+ * distinctDescribedSample).
+ */
+const DESCRIBE_BOUND = SAMPLE_CAP * 12
 
 export type BotDecisionSample = {
   id: string
@@ -55,8 +65,10 @@ type DecisionRow = Omit<BotDecisionSample, 'subject'>
  * shows the subject too. Failures leave subjects null; the sample
  * itself is never blocked by enrichment.
  */
-async function describeSample(rows: DecisionRow[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>()
+type DescribedSample = { subject: string | null; subjectKey: string }
+
+async function describeSample(rows: DecisionRow[]): Promise<Map<string, DescribedSample>> {
+  const out = new Map<string, DescribedSample>()
   if (!rows.length) return out
   try {
     const auditIds = rows.filter((r) => r.targetType === 'quality_audit').map((r) => r.targetId)
@@ -126,7 +138,18 @@ async function describeSample(rows: DecisionRow[]): Promise<Map<string, string>>
         // still name the listing or venue whenever one was loaded.
         const subject = digestSubject({ kind: row.kind, targetType: row.targetType }, facts)
           ?? (facts.event ? eventLine(facts.event) : facts.venueName ? `Venue: ${facts.venueName}${facts.venueCity ? `, ${facts.venueCity}` : ''}` : null)
-        if (subject) out.set(row.id, subject)
+        // One key per subject the owner would recognise: a duplicate
+        // pair keys on both listings unordered (either orientation is
+        // the same pair), anything else on its event or venue.
+        const venueId = change?.venueId ?? venueClaim?.venueId ?? null
+        const subjectKey = eventId && primaryId
+          ? `pair:${[eventId, primaryId].sort().join(':')}`
+          : eventId
+            ? `event:${eventId}`
+            : venueId
+              ? `venue:${venueId}`
+              : `${row.targetType}:${row.targetId}`
+        out.set(row.id, { subject, subjectKey })
       } catch {
         // One undescribable decision must not blank the rest of the sample.
       }
@@ -159,13 +182,44 @@ export async function loadBotWeekSummary(now = new Date()): Promise<BotWeekSumma
   })
   const counts = new Map<string, number>()
   for (const row of rows) counts.set(row.kind, (counts.get(row.kind) ?? 0) + 1)
-  const sampleRows = sampled(rows).slice(0, SAMPLE_CAP)
-  const subjects = await describeSample(sampleRows)
+  // Dedupe the sample by subject: sampling hashes decision ids, and
+  // one listing can carry many decision rows in a week, so the raw
+  // sample repeated the same subject several times. Describing runs
+  // in chunks past the repeats (oversampling) until the cap fills
+  // with distinct subjects, the sampled pool runs out, or the
+  // describe bound is hit. Keys are kind + subject, so the same
+  // listing judged under two different kinds can still appear twice
+  // — those are different judgements to spot-check — but never twice
+  // under the same kind. Rows past the bound are never used to fill
+  // the cap: their subjects are unknown, so filling from them would
+  // reintroduce the repeats; a pathological week shows fewer cards
+  // instead.
+  const pool = sampled(rows)
+  const described = new Map<string, DescribedSample>()
+  const keyOf = (row: DecisionRow) => `${row.kind}:${described.get(row.id)?.subjectKey ?? `${row.targetType}:${row.targetId}`}`
+  let sampleRows: DecisionRow[] = []
+  for (let offset = 0; offset < pool.length && offset < DESCRIBE_BOUND; offset += SAMPLE_CAP * 2) {
+    const chunk = pool.slice(offset, offset + SAMPLE_CAP * 2)
+    const before = described.size
+    for (const [id, value] of await describeSample(chunk)) described.set(id, value)
+    // Enrichment is failing wholesale: stop retrying chunk after
+    // chunk and fall back below.
+    if (described.size === before) break
+    sampleRows = distinctDescribedSample(pool, new Set(described.keys()), keyOf, SAMPLE_CAP)
+    if (sampleRows.length >= SAMPLE_CAP) break
+  }
+  if (!described.size) {
+    // No subject could be described at all: target-level dedupe is
+    // the best available, and the cards carry no subject either way.
+    sampleRows = dedupeBySubject(pool, keyOf, SAMPLE_CAP)
+  } else if (!sampleRows.length) {
+    sampleRows = distinctDescribedSample(pool, new Set(described.keys()), keyOf, SAMPLE_CAP)
+  }
   return {
     total: rows.length,
     byKind: [...counts.entries()]
       .map(([kind, count]) => ({ kind, label: botKindLabel(kind), count }))
       .sort((a, b) => b.count - a.count),
-    sample: sampleRows.map((row) => ({ ...row, subject: subjects.get(row.id) ?? null })),
+    sample: sampleRows.map((row) => ({ ...row, subject: described.get(row.id)?.subject ?? null })),
   }
 }

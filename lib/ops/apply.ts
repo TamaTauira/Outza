@@ -4,7 +4,7 @@ import { approveClaim } from '@/lib/trust'
 import { approveVenueClaim, rejectVenueClaim } from '@/lib/venue-access'
 import { requestClaimEvidence, thankReporter } from '@/lib/ops/hooks'
 import { IMAGE_VENUE_FIELDS, SAFE_VENUE_FIELDS } from '@/lib/ops/rules'
-import type { Snapshot } from '@/lib/ops/types'
+import { restoreVerdict, type Snapshot } from '@/lib/ops/types'
 
 const EVENT_STATUS = new Set(['SCHEDULED', 'CANCELLED', 'POSTPONED', 'RESCHEDULED', 'SOLD_OUT'])
 
@@ -243,84 +243,313 @@ async function closeReport(id: string, status: 'RESOLVED' | 'DISMISSED', before:
   await thankReporter({ email: row.email, reportId: row.id, outcome: status })
 }
 
-/** Puts a snapshot back. Used by the 30-day undo. */
+/**
+ * Puts a snapshot back. Used by the 30-day undo and by the past-item
+ * expiry sweep's rollback when its decision row cannot be written.
+ *
+ * Restores are conditional, never blind: a row is put back only from
+ * the state the original act left it in, so undoing an old decision
+ * cannot clobber a later independent one (a claim granted since, a
+ * report resolved since, an item the owner already decided).
+ * Expiry snapshots record that exact state (`closedStatus` +
+ * `closedAt`, matched against the row's reviewed/resolved stamp);
+ * older snapshots carry only the before-state, so those restore
+ * only when the before-state was the actionable one the act
+ * transitions from (OPEN audit/report, PENDING claim/change) and
+ * the row now sits in a closed state. A snapshot whose before-state
+ * was already terminal changed nothing when written, so restoring
+ * it is a no-op.
+ *
+ * Nothing is swallowed: a conditional skip (the row moved on) and a
+ * hard failure both log with the row id. Hard failures also throw
+ * after every row has been attempted, so an undo that could not
+ * restore is not recorded as done. Retrying is safe, and counts as
+ * restored, when a row is already in its before-state: a partial
+ * success (target restored, waiting item failed) must not strand
+ * the item HANDLED on retry just because the target's conditional
+ * restore then matches nothing. A row in a different closed state
+ * is not already-restored — it was decided independently and the
+ * restore still skips it. See restoreVerdict in lib/ops/types.ts.
+ */
 export async function restoreSnapshot(snapshot: Snapshot): Promise<void> {
+  const failures: string[] = []
+
+  // Runs one conditional restore. True when the row was put back —
+  // or was already in its before-state, which is what a retry after
+  // a partial success finds, and must count as restored (see the
+  // header). False when it had moved on to a different state
+  // (logged) or the write/read-back failed (logged and collected
+  // to throw at the end, so the undo is not recorded as done and
+  // can be retried).
+  const restore = async (
+    label: string,
+    id: string,
+    run: () => Promise<{ count: number }>,
+    already?: {
+      beforeStatus: string
+      equivalentStatuses?: readonly string[]
+      readCurrentStatus: () => Promise<string | null>
+    },
+  ): Promise<boolean> => {
+    try {
+      const { count } = await run()
+      if (count >= 1) return true
+      if (already) {
+        let currentStatus: string | null
+        try {
+          currentStatus = await already.readCurrentStatus()
+        } catch (err) {
+          console.error('[ops] snapshot restore failed', label, id, err instanceof Error ? err.message : err)
+          failures.push(`${label}:${id}`)
+          return false
+        }
+        const verdict = restoreVerdict({
+          count,
+          beforeStatus: already.beforeStatus,
+          currentStatus,
+          equivalentStatuses: already.equivalentStatuses,
+        })
+        if (verdict === 'already-restored') {
+          console.log('[ops] snapshot restore already in before-state (retry)', label, id)
+          return true
+        }
+      }
+      console.error('[ops] snapshot restore skipped (row changed since the decision)', label, id)
+      return false
+    } catch (err) {
+      console.error('[ops] snapshot restore failed', label, id, err instanceof Error ? err.message : err)
+      failures.push(`${label}:${id}`)
+      return false
+    }
+  }
+
+  // Whether the expiry target (audit/report) came back; the waiting
+  // item is reopened only when it did, so the owner never decides an
+  // item whose target is still closed or was decided independently.
+  let targetRestored = true
+
   if (snapshot.qualityAudit) {
-    await prisma.qualityAudit.update({
-      where: { id: snapshot.qualityAudit.id },
-      data: {
-        status: snapshot.qualityAudit.status,
-        reviewedAt: snapshot.qualityAudit.reviewedAt ? new Date(snapshot.qualityAudit.reviewedAt) : null,
-      },
-    }).catch(() => {})
+    const audit = snapshot.qualityAudit
+    const closedStatus = audit.closedStatus
+    const closedAt = audit.closedAt
+    const auditBeforeStatus = audit.status
+    const auditAlready = auditBeforeStatus
+      ? {
+        beforeStatus: auditBeforeStatus,
+        readCurrentStatus: async () =>
+          (await prisma.qualityAudit.findUnique({ where: { id: audit.id }, select: { status: true } }))?.status ?? null,
+      }
+      : undefined
+    targetRestored = closedStatus
+      ? await restore('quality_audit', audit.id, () => prisma.qualityAudit.updateMany({
+        where: {
+          id: audit.id,
+          status: closedStatus,
+          ...(closedAt ? { reviewedAt: new Date(closedAt) } : {}),
+        },
+        data: {
+          status: audit.status,
+          reviewedAt: audit.reviewedAt ? new Date(audit.reviewedAt) : null,
+        },
+      }), auditAlready)
+      : audit.status === 'OPEN'
+        ? await restore('quality_audit', audit.id, () => prisma.qualityAudit.updateMany({
+          where: { id: audit.id, status: { in: ['APPROVED', 'DISMISSED'] } },
+          data: {
+            status: audit.status,
+            reviewedAt: audit.reviewedAt ? new Date(audit.reviewedAt) : null,
+          },
+        }), auditAlready)
+        : true
   }
   if (snapshot.event) {
     const event = snapshot.event
-    await prisma.event.update({
-      where: { id: event.id },
-      data: {
-        duplicateOfId: event.duplicateOfId,
-        latitude: event.latitude,
-        longitude: event.longitude,
-        hidden: event.hidden,
-        moderationStatus: event.moderationStatus,
-        status: event.status,
-        date: new Date(event.date),
-        promoterId: event.promoterId,
-      },
-    }).catch(() => {})
+    // Field-level snapshot with no recorded after-state: there is no
+    // exact state to condition on, so this stays a direct restore,
+    // but a missing row or a failed write is logged, not swallowed.
+    await restore('event', event.id, async () => {
+      await prisma.event.update({
+        where: { id: event.id },
+        data: {
+          duplicateOfId: event.duplicateOfId,
+          latitude: event.latitude,
+          longitude: event.longitude,
+          hidden: event.hidden,
+          moderationStatus: event.moderationStatus,
+          status: event.status,
+          date: new Date(event.date),
+          promoterId: event.promoterId,
+        },
+      })
+      return { count: 1 }
+    })
   }
   if (snapshot.eventReport) {
-    await prisma.eventReport.update({
-      where: { id: snapshot.eventReport.id },
-      data: {
-        status: snapshot.eventReport.status,
-        resolvedAt: snapshot.eventReport.resolvedAt ? new Date(snapshot.eventReport.resolvedAt) : null,
-      },
-    }).catch(() => {})
+    const report = snapshot.eventReport
+    const closedStatus = report.closedStatus
+    const closedAt = report.closedAt
+    const reportAlready = {
+      beforeStatus: report.status,
+      readCurrentStatus: async () =>
+        (await prisma.eventReport.findUnique({ where: { id: report.id }, select: { status: true } }))?.status ?? null,
+    }
+    targetRestored = closedStatus
+      ? await restore('event_report', report.id, () => prisma.eventReport.updateMany({
+        where: {
+          id: report.id,
+          status: closedStatus,
+          ...(closedAt ? { resolvedAt: new Date(closedAt) } : {}),
+        },
+        data: {
+          status: report.status,
+          resolvedAt: report.resolvedAt ? new Date(report.resolvedAt) : null,
+        },
+      }), reportAlready)
+      : report.status === 'OPEN'
+        ? await restore('event_report', report.id, () => prisma.eventReport.updateMany({
+          where: { id: report.id, status: { in: ['RESOLVED', 'DISMISSED'] } },
+          data: {
+            status: report.status,
+            resolvedAt: report.resolvedAt ? new Date(report.resolvedAt) : null,
+          },
+        }), reportAlready)
+        : true
   }
-  if (snapshot.eventClaim) {
-    await prisma.eventClaim.update({
-      where: { id: snapshot.eventClaim.id },
+  if (snapshot.eventClaim && snapshot.eventClaim.status === 'PENDING') {
+    const claim = snapshot.eventClaim
+    await restore('event_claim', claim.id, () => prisma.eventClaim.updateMany({
+      where: { id: claim.id, status: { in: ['APPROVED', 'REJECTED', 'EVIDENCE_REQUESTED'] } },
       data: {
-        status: snapshot.eventClaim.status,
-        reviewNote: snapshot.eventClaim.reviewNote,
-        reviewedAt: snapshot.eventClaim.reviewedAt ? new Date(snapshot.eventClaim.reviewedAt) : null,
+        status: claim.status,
+        reviewNote: claim.reviewNote,
+        reviewedAt: claim.reviewedAt ? new Date(claim.reviewedAt) : null,
       },
-    }).catch(() => {})
+    }), {
+      beforeStatus: claim.status,
+      readCurrentStatus: async () =>
+        (await prisma.eventClaim.findUnique({ where: { id: claim.id }, select: { status: true } }))?.status ?? null,
+    })
   }
   if (snapshot.claimUser) {
-    await prisma.user.update({ where: { id: snapshot.claimUser.id }, data: { role: snapshot.claimUser.role } }).catch(() => {})
+    const user = snapshot.claimUser
+    await restore('claim_user', user.id, async () => {
+      await prisma.user.update({ where: { id: user.id }, data: { role: user.role } })
+      return { count: 1 }
+    })
   }
-  if (snapshot.venueClaim) {
-    await prisma.venueClaimRequest.update({
-      where: { id: snapshot.venueClaim.id },
+  if (snapshot.venueClaim && snapshot.venueClaim.status === 'PENDING') {
+    const claim = snapshot.venueClaim
+    await restore('venue_claim', claim.id, () => prisma.venueClaimRequest.updateMany({
+      where: { id: claim.id, status: { in: ['APPROVED', 'REJECTED', 'EVIDENCE_REQUESTED'] } },
       data: {
-        status: snapshot.venueClaim.status,
-        riskNote: snapshot.venueClaim.riskNote,
-        reviewedAt: snapshot.venueClaim.reviewedAt ? new Date(snapshot.venueClaim.reviewedAt) : null,
+        status: claim.status,
+        riskNote: claim.riskNote,
+        reviewedAt: claim.reviewedAt ? new Date(claim.reviewedAt) : null,
       },
-    }).catch(() => {})
+    }), {
+      beforeStatus: claim.status,
+      readCurrentStatus: async () =>
+        (await prisma.venueClaimRequest.findUnique({ where: { id: claim.id }, select: { status: true } }))?.status ?? null,
+    })
   }
   if (snapshot.venue?.claimStatus) {
-    await prisma.venue.update({ where: { id: snapshot.venue.id }, data: { claimStatus: snapshot.venue.claimStatus } }).catch(() => {})
+    const venueId = snapshot.venue.id
+    const claimStatus = snapshot.venue.claimStatus
+    await restore('venue', venueId, async () => {
+      await prisma.venue.update({ where: { id: venueId }, data: { claimStatus } })
+      return { count: 1 }
+    })
   }
   if (snapshot.venue?.fields) {
-    await prisma.venue.update({ where: { id: snapshot.venue.id }, data: snapshot.venue.fields }).catch(() => {})
+    const venueId = snapshot.venue.id
+    const fields = snapshot.venue.fields
+    await restore('venue_fields', venueId, async () => {
+      await prisma.venue.update({ where: { id: venueId }, data: fields })
+      return { count: 1 }
+    })
   }
-  if (snapshot.venueChange) {
-    await prisma.venueProfileChange.update({
-      where: { id: snapshot.venueChange.id },
+  if (snapshot.venueChange && snapshot.venueChange.status === 'PENDING') {
+    const change = snapshot.venueChange
+    await restore('venue_change', change.id, () => prisma.venueProfileChange.updateMany({
+      where: { id: change.id, status: { in: ['APPROVED', 'REJECTED'] } },
       data: {
-        status: snapshot.venueChange.status,
-        reviewedAt: snapshot.venueChange.reviewedAt ? new Date(snapshot.venueChange.reviewedAt) : null,
+        status: change.status,
+        reviewedAt: change.reviewedAt ? new Date(change.reviewedAt) : null,
       },
-    }).catch(() => {})
+    }), {
+      beforeStatus: change.status,
+      readCurrentStatus: async () =>
+        (await prisma.venueProfileChange.findUnique({ where: { id: change.id }, select: { status: true } }))?.status ?? null,
+    })
   }
   if (snapshot.grantId) {
-    await prisma.venueManagementGrant.update({
-      where: { id: snapshot.grantId },
+    const grantId = snapshot.grantId
+    await restore('venue_grant', grantId, () => prisma.venueManagementGrant.updateMany({
+      where: { id: grantId, status: 'APPROVED' },
       data: { status: 'REVOKED', revokedAt: new Date() },
-    }).catch(() => {})
+    }), {
+      // The state this restore leaves the grant in; already there
+      // on a retry counts as done, like every other row.
+      beforeStatus: 'REVOKED',
+      readCurrentStatus: async () =>
+        (await prisma.venueManagementGrant.findUnique({ where: { id: grantId }, select: { status: true } }))?.status ?? null,
+    })
+  }
+  if (snapshot.digestItem) {
+    // Reopened last, after its target row is back. Written by the
+    // past-item expiry sweep; undoing an expiry returns the item to
+    // the queue exactly as it was — unless the target did not come
+    // back, the item itself was decided since, or a newer waiting
+    // item for the same target already exists (never two OPEN items
+    // for one target).
+    const item = snapshot.digestItem
+    if (!targetRestored) {
+      console.error('[ops] snapshot restore skipped (target not restored)', 'digest_item', item.id)
+    } else {
+      let duplicateWaiting = false
+      if (item.targetType && item.targetId) {
+        try {
+          duplicateWaiting = !!(await prisma.opsDigestItem.findFirst({
+            where: {
+              targetType: item.targetType,
+              targetId: item.targetId,
+              status: { in: ['OPEN', 'QUEUED'] },
+              id: { not: item.id },
+            },
+            select: { id: true },
+          }))
+        } catch (err) {
+          console.error('[ops] snapshot restore failed', 'digest_item_duplicate_check', item.id, err instanceof Error ? err.message : err)
+          failures.push(`digest_item_duplicate_check:${item.id}`)
+          duplicateWaiting = true
+        }
+      }
+      if (duplicateWaiting) {
+        console.error('[ops] snapshot restore skipped (newer waiting item for the same target)', 'digest_item', item.id)
+      } else {
+        await restore('digest_item', item.id, () => prisma.opsDigestItem.updateMany({
+          where: {
+            id: item.id,
+            status: item.closedStatus ?? 'HANDLED',
+            ...(item.closedAt ? { resolvedAt: new Date(item.closedAt) } : {}),
+          },
+          data: {
+            status: item.status,
+            resolvedAt: item.resolvedAt ? new Date(item.resolvedAt) : null,
+          },
+        }), {
+          beforeStatus: item.status,
+          // Waiting is waiting: an item restored to QUEUED and since
+          // promoted to OPEN (or the reverse) is already back.
+          equivalentStatuses: ['OPEN', 'QUEUED'],
+          readCurrentStatus: async () =>
+            (await prisma.opsDigestItem.findUnique({ where: { id: item.id }, select: { status: true } }))?.status ?? null,
+        })
+      }
+    }
+  }
+
+  if (failures.length) {
+    throw new Error(`Snapshot restore failed for ${failures.join(', ')}`)
   }
 }

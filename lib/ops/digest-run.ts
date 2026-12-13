@@ -7,8 +7,53 @@ import { majorDependencyTitles } from '@/lib/ops/deps'
 import { ensureOpsTables } from '@/lib/ops/ensure'
 import { digestTokenSecretConfigured, newDigestToken, tokenHash } from '@/lib/ops/tokens'
 import { siteUrl } from '@/lib/site-url'
+import { loadRuleConfig } from '@/lib/ops/decide'
+import { classifyPastItems, selectActionable } from '@/lib/ops/past-items'
 
 const SHOWN = 30
+/** Oldest OPEN items scanned for the past-item guard. Well past any
+ * queue size seen; beyond it the headline overstates rather than
+ * understates (see selectActionable). */
+const SCAN = 5000
+
+/**
+ * The items the email shows and the waiting count it headlines.
+ * Past-event items are neither shown nor counted: the question they
+ * ask is moot, and being oldest they otherwise head every email.
+ * The resolver's expiry sweep closes them on its hourly runs; this
+ * guard covers the gap before it drains them, and it shares the
+ * sweep's verdict, so human-reserved classes (protected pairs,
+ * claims, postponed listings, classes whose rule the owner switched
+ * off) stay visible here exactly as they stay unclosed there.
+ *
+ * Every step of the guard — the scan-window load, the rule-switch
+ * read and the classification — sits inside the try: if any of it
+ * fails, the classic unfiltered email (oldest SHOWN, full count)
+ * still goes out, which is never worse than before the guard
+ * existed. Only if that classic load also fails does the digest
+ * throw, as it always has.
+ */
+async function loadDigestSelection(now: Date, totalOpen: number) {
+  try {
+    const openWindow = await prisma.opsDigestItem.findMany({
+      where: { status: 'OPEN' },
+      orderBy: { createdAt: 'asc' },
+      take: SCAN,
+    })
+    const { enabled } = await loadRuleConfig()
+    const past = await classifyPastItems(openWindow, now, enabled)
+    const selection = selectActionable(openWindow, new Set(past.keys()), totalOpen, SHOWN)
+    return { waiting: selection.waiting, items: selection.shownItems }
+  } catch (err) {
+    console.error('[ops-digest] past-item guard failed', err instanceof Error ? err.message : err)
+    const items = await prisma.opsDigestItem.findMany({
+      where: { status: 'OPEN' },
+      orderBy: { createdAt: 'asc' },
+      take: SHOWN,
+    })
+    return { waiting: totalOpen, items }
+  }
+}
 
 /**
  * Monday 9:00 am AEDT. The email leads with what the bots decided this
@@ -22,7 +67,8 @@ export async function runWeeklyDigest(now = new Date()) {
     where: { status: 'QUEUED', createdAt: { lt: stale } },
     data: { status: 'OPEN' },
   })
-  const waiting = await prisma.opsDigestItem.count({ where: { status: 'OPEN' } })
+  const totalOpen = await prisma.opsDigestItem.count({ where: { status: 'OPEN' } })
+  const { waiting, items } = await loadDigestSelection(now, totalOpen)
   // The bot summary is a safeguard, not a gate: if it fails, the classic
   // approvals email still goes out.
   const summary = await loadBotWeekSummary(now).catch((err) => {
@@ -33,11 +79,6 @@ export async function runWeeklyDigest(now = new Date()) {
   if (!emailSendingEnabled()) return { sent: false, reason: 'email off', waiting }
   if (!digestTokenSecretConfigured()) return { sent: false, reason: 'OPS_DIGEST_SECRET or CRON_SECRET is not set', waiting }
 
-  const items = await prisma.opsDigestItem.findMany({
-    where: { status: 'OPEN' },
-    orderBy: { createdAt: 'asc' },
-    take: SHOWN,
-  })
   const home = siteUrl()
   const described = await describeDigestItems(items)
   const links = []

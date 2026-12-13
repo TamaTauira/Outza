@@ -43,6 +43,47 @@ export function sampled<T extends { id: string }>(rows: readonly T[], rate: numb
   return rows.filter((row) => inSample(row.id, rate))
 }
 
+/**
+ * First row per subject key, up to `cap`. Sampling hashes decision
+ * ids, and one listing can carry many decision rows in a week (repeat
+ * time-conflict flags, queue-collapse rows for one pair), so the raw
+ * sample can show the same subject several times. Callers pass the
+ * whole sampled pool, so deduping oversamples past the repeats and
+ * the sample still fills to `cap` whenever enough distinct subjects
+ * were sampled. Display only: the tripwire tallies the undeduped
+ * population, exactly as before.
+ */
+export function dedupeBySubject<T>(rows: readonly T[], keyOf: (row: T) => string, cap: number): T[] {
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const row of rows) {
+    if (out.length >= cap) break
+    const key = keyOf(row)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(row)
+  }
+  return out
+}
+
+/**
+ * Distinct-subject sample drawn only from rows whose subject was
+ * actually described. Rows past the caller's describe bound have no
+ * subject key, so keying them by target would let repeat subjects
+ * back into the sample once the bound is exhausted; excluding them
+ * means a pathological week yields fewer than `cap` cards, never
+ * repeated ones. Callers fall back to target-level dedupe only when
+ * describing failed wholesale and no row has a subject at all.
+ */
+export function distinctDescribedSample<T extends { id: string }>(
+  rows: readonly T[],
+  describedIds: ReadonlySet<string>,
+  keyOf: (row: T) => string,
+  cap: number,
+): T[] {
+  return dedupeBySubject(rows.filter((row) => describedIds.has(row.id)), keyOf, cap)
+}
+
 /** Which rule switch governs decisions of each kind. Unlisted kinds are bookkeeping. */
 export const KIND_TO_RULE: Record<string, RuleKey> = {
   EXPIRED_HIDDEN: 'expired_hidden',
