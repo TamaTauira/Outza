@@ -1,0 +1,20 @@
+import { NextResponse } from 'next/server'
+import { getSessionUser, unauthorized } from '@/lib/session'
+import { GOOGLE_LINK_COOKIE } from '@/lib/google-link'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * Burns the Connect-Google intent cookie. The settings page calls this
+ * when it lands back from a connect attempt (?google=…), so a consumed
+ * intent cannot replay against a later sign-in. The signIn callback
+ * also clears the cookie when it consumes an intent; this endpoint is
+ * the belt to that braces, for landings the callback did not mediate.
+ */
+export async function POST() {
+  const me = await getSessionUser()
+  if (!me) return unauthorized()
+  const res = NextResponse.json({ ok: true })
+  res.cookies.set(GOOGLE_LINK_COOKIE, '', { path: '/', maxAge: 0 })
+  return res
+}

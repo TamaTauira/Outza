@@ -119,6 +119,13 @@ export async function resetPassword(rawToken: string, nextPassword: string) {
       where: { userId: row.userId, purpose: 'PASSWORD_RESET', usedAt: null },
       data: { usedAt: new Date() },
     }),
+    // A password reset is the account-reclaim path, so it also severs
+    // any connected Google identity in the same transaction: an
+    // account planted by someone else (with a Google identity attached
+    // to it) must not stay open to them via Google after the real
+    // owner reclaims it by email. The owner can reconnect Google from
+    // account settings afterwards.
+    prisma.account.deleteMany({ where: { userId: row.userId, provider: 'google' } }),
   ])
   const user = await prisma.user.findUnique({ where: { id: row.userId }, select: { email: true } })
   if (user?.email) await sendPasswordChanged(user.email).catch((err) => console.error('[account] password-changed mail', err instanceof Error ? err.message : err))

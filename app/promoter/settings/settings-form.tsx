@@ -5,6 +5,7 @@ import { signOutAndRedirect } from '@/lib/sign-out'
 import { toast } from 'sonner'
 import { PASSWORD_RULES } from '@/lib/passwords'
 import { Switch } from '@/components/ui/switch'
+import { GoogleConnect } from '@/components/google-connect'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -203,6 +204,11 @@ export function SettingsForm({ email, orgName, bio, website, hasPassword, weekly
           <button disabled={busy === 'password'} className="mt-4 h-11 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">{busy === 'password' ? 'Saving…' : 'Update password'}</button>
         </form>
       )}
+
+      <section className="max-w-xl rounded-xl border border-border bg-card p-5 shadow-sm">
+        <h2 className="font-semibold">Google sign-in</h2>
+        <div className="mt-3"><GoogleConnect returnTo="/promoter/settings" /></div>
+      </section>
 
       <form onSubmit={askClose} className="max-w-xl rounded-xl border border-border bg-card p-5 shadow-sm">
         <h2 className="font-semibold">Close account</h2>
