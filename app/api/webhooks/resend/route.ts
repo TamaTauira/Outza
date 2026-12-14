@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { readResendNotice, resendEventId, verifyResendWebhook } from '@/lib/resend-webhook'
+import { ageState } from '@/lib/profile-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -52,17 +53,52 @@ export async function POST(req: Request) {
   if (notice.kind !== 'open' && notice.kind !== 'click') return NextResponse.json({ ok: true })
   if (!notice.sendId && !notice.emailId) return NextResponse.json({ ok: true })
 
-  const send = await prisma.newsletterSend.findFirst({
-    where: {
-      status: 'SENT',
-      OR: [
-        ...(notice.sendId ? [{ id: notice.sendId }] : []),
-        ...(notice.emailId ? [{ resendId: notice.emailId }] : []),
-      ],
-    },
-    select: { id: true },
-  }).catch(() => null)
+  // A FAILED send lookup must not be swallowed as "no such send": the
+  // dedupe row above is already written, so answering 200 here would
+  // lose the event permanently. Release the dedupe row and answer 500
+  // so Resend retries — the same pattern as the suppression path and
+  // the owner lookup below. A genuinely missing send still answers 200.
+  let send: { id: string; userId: string } | null
+  try {
+    send = await prisma.newsletterSend.findFirst({
+      where: {
+        status: 'SENT',
+        OR: [
+          ...(notice.sendId ? [{ id: notice.sendId }] : []),
+          ...(notice.emailId ? [{ resendId: notice.emailId }] : []),
+        ],
+      },
+      select: { id: true, userId: true },
+    })
+  } catch (err) {
+    console.error('[resend] webhook send lookup', (err as Error).message)
+    await prisma.emailWebhookEvent.delete({ where: { id } }).catch(() => {})
+    return NextResponse.json({ error: 'Not stored' }, { status: 500 })
+  }
   if (!send) return NextResponse.json({ ok: true })
+
+  // Children's Code P1 (collection-time stop): opens and clicks are
+  // email-activity profiling inputs. The first-party pixel and redirect
+  // routes already refuse to record them for a child-grade account; this
+  // webhook recorded them for everyone. A child-grade person's (under 18,
+  // or age never ascertained) opens and clicks are not recorded here
+  // either — the gate reads the stored birth year fresh and fails closed.
+  // Bounce/complaint suppression above is deliverability hygiene, not
+  // profiling, and is not gated. Adult handling is unchanged: a missing
+  // owner row simply has nothing to record against, while a FAILED
+  // lookup releases the dedupe row and answers 500 so Resend retries —
+  // the dedupe row is already written by then, so swallowing the failure
+  // would lose an adult's open/click permanently (the suppression path
+  // above uses the same release-and-500 pattern).
+  let owner: { birthYear: number | null } | null
+  try {
+    owner = await prisma.user.findUnique({ where: { id: send.userId }, select: { birthYear: true } })
+  } catch (err) {
+    console.error('[resend] webhook owner lookup', (err as Error).message)
+    await prisma.emailWebhookEvent.delete({ where: { id } }).catch(() => {})
+    return NextResponse.json({ error: 'Not stored' }, { status: 500 })
+  }
+  if (!owner || ageState(owner.birthYear) !== 'adult') return NextResponse.json({ ok: true })
 
   if (notice.kind === 'open') {
     await prisma.newsletterSend.updateMany({
