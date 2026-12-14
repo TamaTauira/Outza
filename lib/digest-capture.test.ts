@@ -5,8 +5,11 @@ import { digestConfirmParams, verifyDigestConfirm } from './digest-capture'
 
 // B3 (email capture & the return engine) pins. The audits found zero email
 // capture anywhere and every member retention channel defaulting OFF and
-// buried. D4 settled the posture: the weekly digest is a pre-ticked opt-in
-// at sign-up, and the day-before nudge arms with the first save.
+// buried. D4 settled the original posture — a pre-ticked digest opt-in at
+// sign-up — and the Children's Online Privacy Code P0 batch (2026-12-14)
+// retired the pre-tick: the box now starts unticked and only an
+// affirmative tick enrols. The day-before nudge still arms with the
+// first save.
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -61,20 +64,22 @@ test('the APP 5 collection notice travels with the capture in both variants', ()
   )
 })
 
-test('D4 at sign-up: the digest box is pre-ticked and the API honours its state', () => {
+test('Children’s Code P0 at sign-up: the digest box starts unticked and only an affirmative tick enrols', () => {
   const page = read('../app/signup/page.tsx')
-  assert.ok(page.includes('useState(true)'), 'the digest box starts ticked')
+  assert.ok(page.includes('const [digestOptIn, setDigestOptIn] = useState(false)'), 'the digest box starts unticked')
+  assert.ok(!page.includes('const [digestOptIn, setDigestOptIn] = useState(true)'), 'the pre-ticked default must not return')
   assert.ok(page.includes('Email me the weekly digest'), 'the offer is stated on the form')
   assert.ok(page.includes('digestOptIn'), 'the form sends the box state')
   const route = read('../app/api/signup/route.ts')
-  assert.ok(route.includes("role === 'CONSUMER' && body.digestOptIn === true"), 'only a presented, ticked box enrols an event-goer')
+  assert.ok(route.includes("role === 'CONSUMER' && body.digestOptIn === true"), 'only a presented, affirmatively ticked box enrols an event-goer')
   const auth = read('../auth.ts')
-  assert.ok(auth.includes('emailOptIn: true'), 'a fresh Google sign-up gets the same pre-ticked default')
+  assert.ok(auth.includes('emailOptIn: true'), 'a fresh Google sign-up is enrolled from the same box')
   assert.ok(auth.includes("vp-auth-digest"), 'the Google path reads the box state from its cookie')
-  assert.ok(auth.includes("digestChoice === '1'"), 'only a presented, ticked box enrols a Google sign-up')
+  assert.ok(auth.includes("digestChoice === '1'"), 'only an affirmative tick enrols a Google sign-up — the cookie is never defaulted')
   assert.ok(auth.includes('!fresh.password'), 'a credentials account that links Google keeps its own answer')
   const button = read('../components/google-button.tsx')
   assert.ok(button.includes('vp-auth-digest'), 'the form’s Google button carries the box state')
+  assert.ok(button.includes("digestOptIn ? '1' : '0'"), 'the cookie stamps the box’s actual state, so an unticked box stamps 0')
 })
 
 test('enrolment paths respect role and QA: confirm and the first-save arm are event-goer only', () => {

@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
  * preferredCities[0], so the confirmed city leads the list; that is the
  * edition the person asked for. With no account, nothing is created
  * here: the confirm page hands over to sign-up, where the digest
- * opt-in is pre-ticked (D4).
+ * box starts unticked and enrolment takes the person's own tick.
  */
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}))

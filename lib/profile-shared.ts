@@ -53,6 +53,22 @@ export function isUnder18(birthYear: number | null | undefined, now = new Date()
   return typeof birthYear === 'number' && conservativeAge(birthYear, now) < ADULT_AGE
 }
 
+export type AgeState = 'unascertained' | 'child' | 'adult'
+
+/**
+ * The derived age state every protective gate reads (Children's Online
+ * Privacy Code programme, P0-PLAN §1.0). A missing year is 'unascertained'
+ * — never 'adult': protective gates key off `ageState(...) !== 'adult'`,
+ * so an unknown age gets child-grade handling until it is ascertained.
+ * (Adult-only entitlements never key off this — absence of a year grants
+ * nothing.) `isUnder18` above keeps its narrower meaning for the callers
+ * that predate this state; new protective gates use ageState.
+ */
+export function ageState(birthYear: number | null | undefined, now = new Date()): AgeState {
+  if (typeof birthYear !== 'number') return 'unascertained'
+  return conservativeAge(birthYear, now) < ADULT_AGE ? 'child' : 'adult'
+}
+
 /** Under-18s are left out of organiser insights, exports and newsletter profiling. */
 export function includeInAudience(birthYear: number | null | undefined, now = new Date()): boolean {
   return !isUnder18(birthYear, now)

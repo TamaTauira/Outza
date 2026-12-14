@@ -12,7 +12,8 @@ import { CITY_NAMES, DEFAULT_CITY } from '@/lib/cities'
  * (lib/newsletter/links). Nothing is stored and nobody is subscribed until
  * the person taps the link in their own inbox: if the address already has
  * an account, confirming switches its digest on; if not, the link hands
- * over to sign-up with the digest pre-ticked there (D4).
+ * over to sign-up with the address carried over — the digest box there
+ * starts unticked, so enrolment still takes the person's own tick.
  */
 
 const PURPOSE = 'digest-confirm'

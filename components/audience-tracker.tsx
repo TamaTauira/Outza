@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { usePathname } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import { searchKey, sydneyDay } from '@/lib/metric-public'
 
 const SKIP = ['/admin', '/promoter', '/login', '/signup', '/reset-password']
@@ -84,11 +85,21 @@ function onResultClick(event: MouseEvent) {
 /**
  * First-party audience and search notes. No third-party script.
  * One anonymous id per browser, stored as a presence day, not a profile.
+ *
+ * Ascertained adults only (Children's Online Privacy Code programme,
+ * P0-PLAN §2): the tracker initialises solely for a signed-in user whose
+ * age state is 'adult'. Guests, unascertained accounts and known children
+ * get strictly-necessary operations only — no fetch observer, no click
+ * listener, no visit POST. The analytics routes enforce the same gate
+ * server-side before any cookie is set or any row is written.
  */
 export function AudienceTracker() {
   const pathname = usePathname()
+  const { data, status } = useSession()
+  const allowed = status === 'authenticated' && data?.user?.ageState === 'adult'
 
   useEffect(() => {
+    if (!allowed) return
     const original = window.fetch.bind(window)
     const wrapped: typeof window.fetch = (input, init) => {
       observeFetch(input, init)
@@ -100,9 +111,10 @@ export function AudienceTracker() {
       document.removeEventListener('click', onResultClick, true)
       if (window.fetch === wrapped) window.fetch = original
     }
-  }, [])
+  }, [allowed])
 
   useEffect(() => {
+    if (!allowed) return
     const path = pathname || '/'
     if (skipped(path)) return
     const day = sydneyDay()
@@ -114,7 +126,7 @@ export function AudienceTracker() {
         try { sessionStorage.setItem(key, '1') } catch { /* the cookie still counts */ }
       })
       .catch(() => {})
-  }, [pathname])
+  }, [allowed, pathname])
 
   return null
 }

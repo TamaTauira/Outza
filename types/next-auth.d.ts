@@ -8,6 +8,7 @@ declare module 'next-auth' {
       role?: string;
       verified?: boolean;
       emailBannerDismissed?: boolean;
+      ageState?: 'unascertained' | 'child' | 'adult';
     } & DefaultSession['user']; // includes name, email, image
   }
 
@@ -26,5 +27,6 @@ declare module 'next-auth/jwt' {
     sv?: number;
     emailVerified?: boolean;
     emailBannerDismissed?: boolean;
+    ageState?: 'unascertained' | 'child' | 'adult';
   }
 }

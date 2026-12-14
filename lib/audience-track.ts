@@ -1,7 +1,9 @@
 import { randomBytes } from 'crypto'
 import { cookies } from 'next/headers'
+import { auth } from '@/auth'
 import { prisma } from '@/lib/db'
 import { sydneyDay } from '@/lib/commercial-metrics'
+import { ageState } from '@/lib/profile-shared'
 
 const COOKIE = 'vp_vid'
 const VISITOR = /^[A-Za-z0-9_-]{22}$/
@@ -33,7 +35,26 @@ async function markEpoch(key: 'audience' | 'discovery') {
   }
 }
 
-/** Anonymous id in a first-party cookie. Never a name, email, or account id. */
+/**
+ * Audience recording is ascertained-adults only (Children's Online Privacy
+ * Code programme, P0-PLAN §2 / decision D4). A signed-in user records only
+ * when their stored birth year makes them an adult; everyone else — guests,
+ * accounts whose age was never ascertained, known children — gets
+ * strictly-necessary operations only: no vp_vid is set or honoured and no
+ * AudienceDay / DiscoverySearch row is written. The analytics routes must
+ * check this BEFORE ensureVisitor(); a vp_vid cookie already present from
+ * before this gate is never read on the recording path, so it is not
+ * honoured for an unascertained visitor.
+ */
+export async function audienceRecordingAllowed(): Promise<boolean> {
+  const session = await auth().catch(() => null)
+  const id = session?.user?.id
+  if (!id) return false
+  const user = await prisma.user.findUnique({ where: { id }, select: { birthYear: true } }).catch(() => null)
+  return !!user && ageState(user.birthYear) === 'adult'
+}
+
+/** Anonymous id in a first-party cookie. Never a name, email, or account id. Call only behind audienceRecordingAllowed(). */
 export async function ensureVisitor(): Promise<string> {
   const jar = await cookies()
   const existing = jar.get(COOKIE)?.value ?? ''
