@@ -44,7 +44,7 @@ const SECTIONS: { title: string; body: string[]; id?: string }[] = [
     'If our best-effort location check (the country on the connection, not a precise address) places a sign-up in the EU, the EEA or the UK, and the birth year means the person might be under 16, we decline the account. That check can miss a country when the network does not say where it is.',
   ] },
   { title: 'Email marketing', body: [
-    'We only send the newsletter if you turn it on (it is off by default). Every email identifies VibePeep and includes a working one-click unsubscribe, which we action straight away, in line with the Spam Act 2003 (Cth).',
+    'We only send the newsletter if you tick the box to ask for it. The box always starts unticked — at signup, and anywhere else we offer the newsletter — and every issue has a one-click unsubscribe. You can also turn it off any time in your account settings. Every email identifies VibePeep and includes a working one-click unsubscribe, which we action straight away, in line with the Spam Act 2003 (Cth).',
   ] },
   { title: 'Payments', body: [
     'Promotion purchases are processed by Stripe. Card details go directly to Stripe and are never stored on VibePeep; we keep only the order record (what was bought, the amount and its status). Prices are shown in Australian dollars.',

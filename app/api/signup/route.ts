@@ -62,10 +62,12 @@ export async function POST(req: Request) {
     const existing = await prisma.user.findUnique({ where: { email } })
     if (existing) return NextResponse.json({ error: 'An account with this email already exists' }, { status: 409 })
 
-    // D4: the weekly digest is a pre-ticked opt-in on the sign-up form.
-    // The form always sends the box's state for event-goers; an absent
-    // field means the offer was never presented, so it stays off.
-    // Promoters keep their own report opt-ins and are not digest-enrolled.
+    // The weekly digest box starts unticked on the sign-up form
+    // (Children's Code P0: no pre-ticked consent). The form always sends
+    // the box's state for event-goers, and only an affirmative true
+    // enrols; an absent field means the offer was never presented, so it
+    // stays off. Promoters keep their own report opt-ins and are not
+    // digest-enrolled.
     const emailOptIn = role === 'CONSUMER' && body.digestOptIn === true
     const user = await prisma.user.create({
       data: { email, name, role, orgName, homeCity, birthYear, homePostcode: pc || null, emailOptIn, password: await bcrypt.hash(password, 10), emailActivityPersonalisation: emailActivityDefault(req.headers.get('x-vercel-ip-country')) },

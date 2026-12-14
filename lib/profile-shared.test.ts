@@ -7,7 +7,7 @@ import { NextRequest } from 'next/server'
 import { POST } from '../app/api/signup/route'
 import { ProfileFields } from '../components/profile-fields'
 import {
-  aboutYouStatus, ageBandForYear, conservativeAge, includeInAudience, parseBirthYear, POSTCODE_ERROR, profileDigits,
+  aboutYouStatus, ageBandForYear, ageState, conservativeAge, includeInAudience, parseBirthYear, POSTCODE_ERROR, profileDigits,
   under16GeoBlock, UNDER16_BLOCK_MESSAGE, visibleAboutErrors,
 } from './profile-shared'
 
@@ -30,6 +30,15 @@ test('year of birth keeps 13+ and drops a full date', () => {
   assert.equal(includeInAudience(2010, OCT), false)
   assert.equal(includeInAudience(2007, OCT), true)
   assert.equal(includeInAudience(null, OCT), true)
+})
+
+test('age state: a missing year is unascertained, never adult (Children’s Code P0)', () => {
+  assert.equal(ageState(null, OCT), 'unascertained')
+  assert.equal(ageState(undefined, OCT), 'unascertained')
+  assert.equal(ageState(2010, OCT), 'child')
+  assert.equal(ageState(2008, OCT), 'child')
+  assert.equal(ageState(2007, OCT), 'adult')
+  assert.equal(ageState(1990, OCT), 'adult')
 })
 
 test('EU, EEA and UK under-16s are blocked from the country header only', () => {

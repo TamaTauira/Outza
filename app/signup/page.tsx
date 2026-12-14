@@ -24,7 +24,7 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
   const [orgName, setOrgName] = useState('')
   // Arriving from a digest confirmation link, the address (and the city
   // the person asked for) come with the link — the digest box below is
-  // the same pre-ticked offer either way (D4).
+  // the same offer either way, and it always starts unticked.
   const [email, setEmail] = useState(() => params.get('email') ?? '')
   const [password, setPassword] = useState('')
   const [homeCity, setHomeCity] = useState('Sydney')
@@ -32,7 +32,9 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
   const [agreePromoterTerms, setAgreePromoterTerms] = useState(false)
-  const [digestOptIn, setDigestOptIn] = useState(true)
+  // Children's Code P0: the digest box starts unticked — enrolment is an
+  // affirmative tick only, never a pre-ticked default (P0-PLAN §4).
+  const [digestOptIn, setDigestOptIn] = useState(false)
   const digestCity = (() => {
     const c = params.get('city')
     return c && CITIES.some((x) => x.name === c) ? c : null

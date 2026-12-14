@@ -14,10 +14,12 @@ export function GoogleButton({ redirectTo, label = 'Continue with Google', inten
       <Button type="button" variant="outline" className="w-full h-11 bg-background" disabled={loading}
         onClick={() => {
           document.cookie = intent ? `vp-auth-role=${intent}; Path=/; Max-Age=600; SameSite=Lax` : 'vp-auth-role=; Path=/; Max-Age=0'
-          // D4: the sign-up form's digest box rides the same cookie route
-          // as the role intent, so unticking the box is honoured for a
-          // Google sign-up too. No prop (e.g. the login door) clears it,
-          // so a stale answer can never leak into a later flow.
+          // The sign-up form's digest box rides the same cookie route as
+          // the role intent. The box starts unticked, so the cookie
+          // carries '1' only from an affirmative tick — and unticking is
+          // honoured for a Google sign-up too. No prop (e.g. the login
+          // door) clears it, so a stale answer can never leak into a
+          // later flow.
           document.cookie = digestOptIn === undefined
             ? 'vp-auth-digest=; Path=/; Max-Age=0'
             : `vp-auth-digest=${digestOptIn ? '1' : '0'}; Path=/; Max-Age=600; SameSite=Lax`

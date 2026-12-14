@@ -6,6 +6,7 @@ import { PrismaAdapter } from '@auth/prisma-adapter'
 import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { consumerAcceptance, promoterAcceptance } from '@/lib/legal-docs'
+import { ageState } from '@/lib/profile-shared'
 import { recordAcceptance } from '@/lib/terms-accept'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
@@ -99,10 +100,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           await recordAcceptance(user.id, needs, 'signup').catch((err) => {
             console.error('[legal] could not record Google signup acceptance', err instanceof Error ? err.message : err)
           })
-          // D4: the weekly digest is a pre-ticked opt-in at sign-up. For
-          // Google, enrolment requires the offer to have been presented:
-          // the sign-up form's Google button stamps the box's state into
-          // the vp-auth-digest cookie, and only an explicit '1' enrols —
+          // The weekly digest box starts unticked at sign-up (Children's
+          // Code P0: consent is never a pre-tick). For Google, enrolment
+          // requires the offer to have been presented: the sign-up form's
+          // Google button stamps the box's state into the vp-auth-digest
+          // cookie, and only an explicit '1' enrols —
           // unticking is honoured, and a Google arrival at the login
           // door (no box was ever shown) is not enrolled. The account
           // must also be Google-created: a password on the row means a
@@ -128,8 +130,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.id = user.id as string
         const row = await prisma.user.findUnique({
           where: { id: user.id as string },
-          select: { role: true, sessionVersion: true, emailVerified: true, emailBannerDismissedAt: true },
+          select: { role: true, sessionVersion: true, emailVerified: true, emailBannerDismissedAt: true, birthYear: true },
         }).catch(() => null)
+        // Fail closed: no row read, no age state — protective gates treat
+        // the session as unascertained until a revalidation reads the year.
+        token.ageState = row ? ageState(row.birthYear) : 'unascertained'
         token.role = row?.role ?? (user as { role?: string }).role ?? 'CONSUMER'
         token.sv = row?.sessionVersion ?? (user as { sessionVersion?: number }).sessionVersion ?? 0
         token.emailVerified = row ? !!row.emailVerified : !!(user as { emailVerified?: Date | null }).emailVerified
@@ -163,7 +168,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       if (trigger !== 'update' && Date.now() - svAt < SESSION_REVALIDATE_MS) return token
       const row = await prisma.user.findUnique({
         where: { id: token.id },
-        select: { sessionVersion: true, role: true, name: true, emailVerified: true, emailBannerDismissedAt: true },
+        select: { sessionVersion: true, role: true, name: true, emailVerified: true, emailBannerDismissedAt: true, birthYear: true },
       }).catch(() => undefined)
       if (row === undefined) {
         token.svAt = Date.now()
@@ -184,6 +189,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       token.name = row.name
       token.emailVerified = !!row.emailVerified
       token.emailBannerDismissed = !!row.emailBannerDismissedAt
+      token.ageState = ageState(row.birthYear)
       token.svAt = Date.now()
       return token
     },
@@ -193,6 +199,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         session.user.role = token.role
         session.user.verified = !!token.emailVerified
         session.user.emailBannerDismissed = !!token.emailBannerDismissed
+        session.user.ageState = token.ageState ?? 'unascertained'
       }
       return session
     },

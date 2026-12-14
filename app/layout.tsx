@@ -113,10 +113,12 @@ export default function RootLayout({
               {modal}
               <SiteFooter />
             </div>
+            {/* Inside Providers: the tracker reads the session (useSession)
+                to apply the ascertained-adults-only recording gate. */}
+            <AudienceTracker />
           </Providers>
           <Toaster />
           <ChunkLoadErrorHandler />
-          <AudienceTracker />
           <DeploymentFetchPin />
         </ThemeProvider>
       </body>
