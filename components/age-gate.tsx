@@ -120,6 +120,7 @@ function AgeGateFormInner() {
           // The shell is gone; its digest tick must not outlive it in
           // this browser (delta red review M1).
           document.cookie = 'vp-auth-digest=; Path=/; Max-Age=0'
+          document.cookie = 'vp-auth-role=; Path=/; Max-Age=0'
           await signOut({ redirect: false }).catch(() => {})
           setClosed(typeof d.error === 'string' ? d.error : 'You need to be 15 or older to use VibePeep')
           return
@@ -128,6 +129,7 @@ function AgeGateFormInner() {
         return
       }
       document.cookie = 'vp-auth-digest=; Path=/; Max-Age=0'
+      document.cookie = 'vp-auth-role=; Path=/; Max-Age=0'
       // Refresh the session so the new age state is what the guard
       // (and every client gate) sees, then carry on to the page the
       // person was headed for.
