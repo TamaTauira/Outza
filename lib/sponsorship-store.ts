@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import { prisma } from '@/lib/db'
+import { ageState } from '@/lib/profile-shared'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { BOOSTS, ORGANISER_PLANS, type PlanId } from '@/lib/sponsorship'
 import {
@@ -146,7 +147,19 @@ export async function recordCampaignConversion(eventId: string, kind: 'DETAIL' |
     })
     const visible = campaigns.filter((row) => !userId || row.promoterId !== userId)
     if (!visible.length) return
-    const hash = userId ? actorHash(userId) : null
+    // Children's Code P1 (collection-time stop): the actor hash is a
+    // per-person behavioural link (it powers cross-campaign REPEAT
+    // detection). A child-grade person (under 18, or age never
+    // ascertained) is recorded guest-equivalent — the conversion counts,
+    // unattributed, and no REPEAT row can be built from it. The id is
+    // still used for the self-exclusion filter above, never stored. The
+    // stored birth year is read fresh and the gate fails closed: an
+    // unreadable row is recorded unattributed.
+    let hash: string | null = null
+    if (userId) {
+      const owner = await prisma.user.findUnique({ where: { id: userId }, select: { birthYear: true } }).catch(() => null)
+      if (owner && ageState(owner.birthYear) === 'adult') hash = actorHash(userId)
+    }
     for (const campaign of visible) {
       await prisma.conversionEvent.create({ data: { campaignId: campaign.id, kind, actorHash: hash } })
       const { METRIC, recordProductMetrics } = await import('@/lib/product-metrics')
