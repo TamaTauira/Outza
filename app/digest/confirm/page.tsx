@@ -39,6 +39,7 @@ function ConfirmInner() {
           e: params.get('e') ?? '',
           c: params.get('c') ?? '',
           x: params.get('x') ?? '',
+          y: params.get('y') ?? '',
           k: params.get('k') ?? '',
         }),
       })

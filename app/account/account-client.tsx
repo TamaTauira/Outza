@@ -126,7 +126,11 @@ export function AccountClient() {
     // before React state catches the last digit or an autofill.
     const yearNow = profileDigits(yearRef.current?.value ?? year, 4)
     const pcNow = profileDigits(pcRef.current?.value ?? pc, 4)
-    const yearRequired = me.role === 'CONSUMER'
+    // The birth year is required for every account, promoters
+    // included (Children's Code P0, P0-PLAN §1.4): the floor applies
+    // to the person, not the role, so a blank promoter year is no
+    // longer blessed here.
+    const yearRequired = true
     const check = aboutYouStatus(yearNow, pcNow, { yearRequired })
     if (yearNow !== year) setYear(yearNow)
     if (pcNow !== pc) setPc(pcNow)
@@ -178,7 +182,7 @@ export function AccountClient() {
   if (!me) return <BrandedLoading label="Getting your account ready" />
 
   const promoter = me.role === 'PROMOTER' || me.role === 'ADMIN'
-  const yearRequired = me.role === 'CONSUMER'
+  const yearRequired = true
   const about = aboutYouStatus(year, pc, { saving, yearRequired })
   const shown = visibleAboutErrors(year, pc, { yearRequired, yearTouched })
 
@@ -192,7 +196,7 @@ export function AccountClient() {
 
   const aboutCard = (
       <section className={`${card} lg:col-span-2`}>
-        <AccountCardHeader title="About you" lede={yearRequired ? 'Year of birth keeps things fair for event-goers. We don’t store the day. Postcode is your call.' : 'Optional for promoter accounts.'} />
+        <AccountCardHeader title="About you" lede="Year of birth keeps things fair for event-goers. We don’t store the day. Postcode is your call." />
         <form noValidate onSubmit={(e) => { e.preventDefault(); void saveAbout() }}>
           <ProfileFields idPrefix="acct" birthYear={year} homePostcode={pc} onBirthYear={setYear} onPostcode={setPc} showNote={false} yearRequired={yearRequired} yearError={shown.yearError} postcodeError={shown.postcodeError} onBirthYearBlur={() => setYearTouched(true)} onEnter={() => { void saveAbout() }} yearRef={yearRef} postcodeRef={pcRef} />
           {/* pointer-events-none while disabled lets the same tap read the inputs. iOS can commit the last digit on blur after the button has already ignored the click. */}

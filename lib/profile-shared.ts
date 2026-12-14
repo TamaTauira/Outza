@@ -1,6 +1,6 @@
 // Client-safe helpers for event-goer profile fields (year of birth, home postcode) and their grouped forms.
 
-export const MIN_AGE = 13
+export const MIN_AGE = 15
 export const EU_MIN_AGE = 16
 export const ADULT_AGE = 18
 export const MAX_AGE = 110
@@ -48,7 +48,14 @@ export function ageBandForYear(birthYear: number, now = new Date()): string {
   return AGE_BANDS[6]
 }
 
-/** True when the youngest possible age is under 18. A missing year is not treated as a minor. */
+/**
+ * True when the youngest possible age is under 18, on a KNOWN year.
+ * This is the literal test only. Protective gates do not read it
+ * directly: they read ageState / includeInAudience, under which a
+ * missing year is treated as a minor for every protective purpose
+ * (Children's Code P0-PLAN §1.0) — an unascertained account is never
+ * treated as an adult.
+ */
 export function isUnder18(birthYear: number | null | undefined, now = new Date()): boolean {
   return typeof birthYear === 'number' && conservativeAge(birthYear, now) < ADULT_AGE
 }
@@ -69,12 +76,17 @@ export function ageState(birthYear: number | null | undefined, now = new Date())
   return conservativeAge(birthYear, now) < ADULT_AGE ? 'child' : 'adult'
 }
 
-/** Under-18s are left out of organiser insights, exports and newsletter profiling. */
+/**
+ * Under-18s are left out of organiser insights, exports and newsletter
+ * profiling — and so is everyone whose age is unascertained. Only an
+ * ascertained adult is ever counted (Children's Code P0-PLAN §1.0:
+ * a missing year returns false, never "adult by default").
+ */
 export function includeInAudience(birthYear: number | null | undefined, now = new Date()): boolean {
-  return !isUnder18(birthYear, now)
+  return ageState(birthYear, now) === 'adult'
 }
 
-/** Parses a four-digit birth year. The 13+ check uses the youngest age that year could be. */
+/** Parses a four-digit birth year. The 15+ check uses the youngest age that year could be. */
 export function parseBirthYear(v: unknown, now = new Date()): { year?: number; error?: string } {
   const raw = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : ''
   if (!/^\d{4}$/.test(raw)) return { error: 'Enter the year you were born' }
@@ -115,8 +127,10 @@ export type AboutYouStatus = {
 }
 
 /**
- * Event-goer accounts require a birth year (13+ through the usual max age).
- * A promoter can leave the year blank. Postcode is optional; a partial one is not.
+ * Accounts require a birth year (15+ through the usual max age) —
+ * event-goers and promoters alike: the floor applies to the person,
+ * not the role (Children's Code P0-PLAN §1.4). Postcode is optional;
+ * a partial one is not.
  * Unchanged values are still saveable — this is not a dirty check.
  * Accepts a string or a number so a year is never rejected for its type.
  */

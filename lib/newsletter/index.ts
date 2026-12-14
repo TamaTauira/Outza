@@ -101,8 +101,8 @@ export async function buildNewsletter(userId: string, opts: { mode: Mode; city?:
     from: picked.from, to: picked.to, greeting: picked.greeting, intro: picked.intro, preview, subject: chosen.subject,
     cta, nearTitle: picked.nearTitle, becauseTitle: picked.becauseTitle, reminderOptIn: picked.reminderOptIn,
     hero, weekend, because, saved, free, popular, sponsored, sponsoredPos,
-    trackOpens: opts.mode === 'send' && emailActivityAllowed(user.emailActivityPersonalisation),
-    trackClicks: emailActivityAllowed(user.emailActivityPersonalisation),
+    trackOpens: opts.mode === 'send' && emailActivityAllowed(user.emailActivityPersonalisation, user.birthYear),
+    trackClicks: emailActivityAllowed(user.emailActivityPersonalisation, user.birthYear),
   } as const
   const html = renderHtml(input)
   const text = renderText(input)

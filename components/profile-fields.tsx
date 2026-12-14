@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 export function ProfileFields({
   birthYear, homePostcode, onBirthYear, onPostcode, idPrefix = 'pf', showNote = true,
   yearError, postcodeError, onBirthYearBlur, onPostcodeBlur, onEnter, yearRequired = true, yearRef, postcodeRef,
+  hidePostcode = false,
 }: {
   birthYear: string
   homePostcode: string
@@ -26,10 +27,12 @@ export function ProfileFields({
   yearRequired?: boolean
   yearRef?: Ref<HTMLInputElement>
   postcodeRef?: Ref<HTMLInputElement>
+  /** Year only (sign-up, the age step): no postcode field is rendered. */
+  hidePostcode?: boolean
 }) {
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className={hidePostcode ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 sm:grid-cols-2 gap-3'}>
         <DigitField
           id={`${idPrefix}-year`}
           name="birth-year"
@@ -45,20 +48,22 @@ export function ProfileFields({
           minLength={yearRequired ? 4 : undefined}
           inputRef={yearRef}
         />
-        <DigitField
-          id={`${idPrefix}-pc`}
-          name="home-postcode"
-          label="Postcode"
-          labelExtra={<span className="text-muted-foreground font-normal"> (optional)</span>}
-          value={homePostcode}
-          onValue={onPostcode}
-          onBlur={onPostcodeBlur}
-          onEnter={onEnter}
-          error={postcodeError}
-          autoComplete="off"
-          placeholder="4 digits"
-          inputRef={postcodeRef}
-        />
+        {!hidePostcode && (
+          <DigitField
+            id={`${idPrefix}-pc`}
+            name="home-postcode"
+            label="Postcode"
+            labelExtra={<span className="text-muted-foreground font-normal"> (optional)</span>}
+            value={homePostcode}
+            onValue={onPostcode}
+            onBlur={onPostcodeBlur}
+            onEnter={onEnter}
+            error={postcodeError}
+            autoComplete="off"
+            placeholder="4 digits"
+            inputRef={postcodeRef}
+          />
+        )}
       </div>
       {showNote && <p className="text-xs text-muted-foreground leading-relaxed">
         We only store the year, never the day. Under-18s sit out of organiser insights. Organisers never see your year or postcode, and groups under 10 stay hidden. <Link href="/privacy#audience" target="_blank" className="underline hover:text-foreground">Privacy policy</Link>

@@ -3,7 +3,8 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { CATEGORIES } from '@/lib/categories'
 import { CITY_NAMES } from '@/lib/cities'
-import { isPostcode, parseBirthYear, under16GeoBlock } from '@/lib/profile-shared'
+import { conservativeAge, isPostcode, MIN_AGE, parseBirthYear, under16GeoBlock } from '@/lib/profile-shared'
+import { deleteAccountWithData } from '@/lib/account-close'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { cleanVibe } from '@/lib/vibe-shared'
 import { promoterAcceptance, promoterUpgradeError } from '@/lib/legal-docs'
@@ -63,6 +64,24 @@ export async function PATCH(req: Request) {
     data.reminderOptIn = false
     data.venueMonthlyOptOut = true
   }
+  // Children's Code P0 (red review H3): an account with no birth year
+  // on record is unascertained, and until it declares one at the age
+  // step it cannot arm the things the declaration unlocks — no role
+  // upgrade, no marketing opt-ins, no email-activity personalisation.
+  // The client guard redirects such accounts to /age-check, but the
+  // API must hold the same line on its own: a raw PATCH must not be
+  // able to pre-arm flags that take effect the moment a year lands.
+  // A request that carries the declaration itself proceeds (the gate
+  // branch below handles it, including the under-15 deletion).
+  if (!('birthYear' in b)) {
+    const sensitive = b.role !== undefined || 'emailOptIn' in b || 'emailActivityPersonalisation' in b || 'reminderOptIn' in b
+    if (sensitive) {
+      const currentYear = await prisma.user.findUnique({ where: { id: me.id }, select: { birthYear: true } }).catch(() => null)
+      if (currentYear && currentYear.birthYear == null) {
+        return NextResponse.json({ error: 'Add your year of birth first — it takes a few seconds and unlocks the rest of your account.' }, { status: 403 })
+      }
+    }
+  }
   if (['daily', 'weekly', 'monthly'].includes(b.emailFrequency)) data.emailFrequency = b.emailFrequency
   if (typeof b.role === 'string' && b.role !== me.role && me.role === 'PARTNER') {
     return NextResponse.json({ error: 'Source partner accounts stay read-only.' }, { status: 403 })
@@ -80,11 +99,53 @@ export async function PATCH(req: Request) {
     upgraded = true
   }
   if ('birthYear' in b) {
+    // Children's Code P0 (P0-PLAN §1.2): an account with no year on
+    // record is unascertained, and its first declaration IS the age
+    // step. A plausible under-15 declaration there ends the shell
+    // account on the spot — hard-deleted through the same machinery
+    // as a member's own close, minus the email-typing step and the
+    // account-closed email (the refusal on screen is the notice).
+    // The plausibility window is deliberate: a four-digit year whose
+    // youngest possible age is under 15 but not absurd (a future year
+    // or a typo'd century is a form error, not a declaration, and
+    // takes the ordinary 400 below). An account that already HAS a
+    // year can never reach this branch — for it, an under-15 edit is
+    // simply refused by parseBirthYear, as before.
+    const current = await prisma.user.findUnique({ where: { id: me.id }, select: { birthYear: true, email: true, name: true, role: true, createdAt: true } })
+    if (!current) return unauthorized()
+    if (current.birthYear == null && (current.role === 'CONSUMER' || current.role === 'PROMOTER')) {
+      const raw = typeof b.birthYear === 'number' && Number.isFinite(b.birthYear) ? String(b.birthYear) : typeof b.birthYear === 'string' ? b.birthYear.trim() : ''
+      if (/^\d{4}$/.test(raw)) {
+        const declaredAge = conservativeAge(Number(raw))
+        if (declaredAge >= -1 && declaredAge < MIN_AGE) {
+          try {
+            await deleteAccountWithData({ id: me.id, email: current.email, name: current.name })
+          } catch (err) {
+            console.error('[age-step] shell delete failed', err instanceof Error ? err.message : err)
+            return NextResponse.json({ error: 'Could not finish that. Please give it another go.' }, { status: 500 })
+          }
+          return NextResponse.json(
+            { error: `You need to be ${MIN_AGE} or older to use VibePeep`, accountClosed: true },
+            { status: 403, headers: { 'cache-control': 'no-store' } },
+          )
+        }
+      }
+    }
     const p = parseBirthYear(b.birthYear)
     if (p.error || p.year == null) return NextResponse.json({ error: p.error ?? 'Enter the year you were born' }, { status: 400 })
     const geo = under16GeoBlock(req.headers.get('x-vercel-ip-country'), p.year)
     if (geo) return NextResponse.json({ error: geo }, { status: 403 })
     data.birthYear = p.year
+    // Delta red review M1: an emailOptIn arriving WITH a first
+    // declaration is the age step applying the vp-auth-digest tick.
+    // The tick is only meaningful for the Google sign-up it was
+    // stamped at — the cookie lives a day, so honour it only for an
+    // account created within that day. An older (legacy) account
+    // declaring its year must not be enrolled by a stale tick left
+    // in a shared browser; it can opt in deliberately in settings.
+    if (current.birthYear == null && data.emailOptIn === true && Date.now() - current.createdAt.getTime() > 24 * 60 * 60 * 1000) {
+      delete data.emailOptIn
+    }
   }
   if ('homePostcode' in b) {
     const pc = typeof b.homePostcode === 'string' ? b.homePostcode.trim() : ''

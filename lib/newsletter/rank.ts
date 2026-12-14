@@ -6,6 +6,7 @@ import { popularity } from '@/lib/quality'
 import { weekendRange } from '@/lib/seo'
 import { buildProfile, digestPlacementAllowed, hasEmailAsk, rankDigest, type TasteAnchor } from './taste'
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
+import { emailActivityAllowed } from '@/lib/email-activity'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
@@ -107,8 +108,11 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
   const [hh, mm] = nowParts.time.split(':').map(Number)
   const nowMin = hh * 60 + mm
 
-  const personalise = await prisma.user.findUnique({ where: { id: userId }, select: { emailActivityPersonalisation: true } })
-  const useEmailClicks = personalise?.emailActivityPersonalisation === true
+  const personalise = await prisma.user.findUnique({ where: { id: userId }, select: { emailActivityPersonalisation: true, birthYear: true } })
+  // Click history feeds ranking only for an ascertained adult with
+  // the flag on — a stored true is inoperative while child-grade
+  // (Children's Code P0 §1.5, red review H2).
+  const useEmailClicks = personalise ? emailActivityAllowed(personalise.emailActivityPersonalisation, personalise.birthYear) : false
   const [pool, savedRows, attended, clicks, recent, signals, venueFollows, promoterFollows, togetherItems, promos] = await Promise.all([
     loadPool(city, from, to),
     prisma.savedEvent.findMany({

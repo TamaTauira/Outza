@@ -66,6 +66,13 @@ test('the archive is the full text from before this version', () => {
       assert.match(doc.updated, /5 December 2026/)
       continue
     }
+    if (doc.id === 'terms' || doc.id === 'privacy') {
+      // Children's Code P0: Terms §2 (15+) and privacy §4b (birth-year
+      // wording) changed 2026-12-14, so these two carry the new date.
+      assert.equal(doc.version, '2026-12-14')
+      assert.match(doc.updated, /14 December 2026/)
+      continue
+    }
     assert.equal(doc.version, '2026-11-18')
     assert.match(doc.updated, /18 November 2026/)
   }

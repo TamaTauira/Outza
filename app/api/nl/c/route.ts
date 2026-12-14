@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { siteUrl } from '@/lib/email'
 import { exploreUrl, utm, verify } from '@/lib/newsletter/links'
 import { stripTrackingParams } from '@/lib/listing-link'
+import { emailActivityAllowed } from '@/lib/email-activity'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,8 +25,11 @@ export async function GET(req: NextRequest) {
   if (t !== 'prefs') dest = utm(dest, ctx, p)
 
   if (send && t !== 'unsubscribe') {
-    const person = await prisma.user.findUnique({ where: { id: send.userId }, select: { emailActivityPersonalisation: true } }).catch(() => null)
-    if (person?.emailActivityPersonalisation === true) {
+    const person = await prisma.user.findUnique({ where: { id: send.userId }, select: { emailActivityPersonalisation: true, birthYear: true } }).catch(() => null)
+    // The stored flag alone is never enough: while the account is
+    // child-grade the flag is inoperative (Children's Code P0 §1.5,
+    // red review H2), so no click is recorded for it.
+    if (person && emailActivityAllowed(person.emailActivityPersonalisation, person.birthYear)) {
       await prisma.newsletterClick.create({ data: { sendId: send.id, eventId: ev?.id ?? null, placement: p, target: t, category: ev?.category ?? null } }).catch(() => {})
     }
   }

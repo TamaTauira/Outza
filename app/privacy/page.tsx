@@ -15,7 +15,7 @@ export const metadata = pageMeta({
 const SECTIONS: { title: string; body: string[]; id?: string }[] = [
   { title: 'What we collect', body: [
     'Account details you give us: your name, email address and, if you sign in with Google, the basic profile Google shares (name, email, picture).',
-    'Event-goer profile: the year you were born (required) and, if you choose to add it, your home postcode. We do not ask for or keep your full date of birth.',
+    'Event-goer profile: your name, email address and the year you were born. We ask everyone for their birth year when they join, whichever way they sign up: VibePeep is for people aged 15 and over, and we use the year to give under-18s extra privacy protections. You can also add your home postcode if you choose to. We do not ask for or keep your full date of birth.',
     'Your preferences: home city, preferred cities and categories, and your email newsletter settings (on/off and frequency).',
     'Your vibe (optional): if you choose to answer them, your usual vibe, a one-line vibe bio, who you go out with, when you go out, typical spend, how far you travel, how you get there, how far ahead you plan and how often you go out. You can change or clear these at any time in your account.',
     'What you do on VibePeep: events you save or mark as going, and, when you’re signed in, the events you view, share, add to your itinerary or tap through to tickets. Also the promoters you follow and friend connections you create.',
@@ -34,7 +34,7 @@ const SECTIONS: { title: string; body: string[]; id?: string }[] = [
     'Organisers see totals for their events: page views, Get tickets and More info clicks, saves, reactions, “going” counts, shares, itinerary and plan adds, calendar exports, and clicks on their own sponsored placements. They can see which broad areas and search words led people to a listing, once a group is large enough to hide any one person. They never receive your name, email, exact address or individual activity. Venue managers do not see another organiser’s spend. We don’t sell personal information, and we don’t use third-party trackers. The full list is on How listings work.',
   ] },
   { id: 'audience', title: 'Audience insights for organisers', body: [
-    'We ask event-goers for a year of birth so we can confirm you’re old enough to use VibePeep (13+). We store only that year. Age checks use the youngest age that year could be, so we never treat you as older than you might be. Your home postcode is optional.',
+    'We ask event-goers for a year of birth so we can confirm you’re old enough to use VibePeep (15+). We store only that year. Age checks use the youngest age that year could be, so we never treat you as older than you might be. Your home postcode is optional.',
     'People whose birth year means they might still be under 18 are left out of organiser insights and of newsletter profiling. They can still use VibePeep, save events and follow what they choose.',
     'Organisers only ever see grouped percentages for adults who engaged with their events on VibePeep, such as age bands (for example “25–34”), broad home areas (for example “Eastern suburbs”), other event categories those people like, and how far ahead they plan. Optional vibe answers from adults (never a vibe bio) may be counted the same grouped way.',
     'They never see your year of birth, postcode, address, name or email, and they can’t see what any one person did.',

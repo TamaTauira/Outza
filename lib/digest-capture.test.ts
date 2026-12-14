@@ -13,17 +13,18 @@ import { digestConfirmParams, verifyDigestConfirm } from './digest-capture'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
-test('a confirmation link verifies for the address and city it was minted for', () => {
+test('a confirmation link verifies for the address, city and year it was minted for', () => {
   const now = new Date('2026-12-02T00:00:00Z')
-  const p = digestConfirmParams('person@example.com', 'Melbourne', now)
-  assert.deepEqual(verifyDigestConfirm(p, now), { email: 'person@example.com', city: 'Melbourne' })
+  const p = digestConfirmParams('person@example.com', 'Melbourne', 1990, now)
+  assert.deepEqual(verifyDigestConfirm(p, now), { email: 'person@example.com', city: 'Melbourne', birthYear: 1990 })
 })
 
 test('a tampered or expired confirmation link does not verify', () => {
   const now = new Date('2026-12-02T00:00:00Z')
-  const p = digestConfirmParams('person@example.com', 'Melbourne', now)
+  const p = digestConfirmParams('person@example.com', 'Melbourne', 1990, now)
   assert.equal(verifyDigestConfirm({ ...p, c: 'Sydney' }, now), null, 'city is inside the signature')
   assert.equal(verifyDigestConfirm({ ...p, e: 'other@example.com' }, now), null, 'address is inside the signature')
+  assert.equal(verifyDigestConfirm({ ...p, y: '1985' }, now), null, 'the declared year is inside the signature')
   assert.equal(verifyDigestConfirm({ ...p, k: 'x'.repeat(p.k.length) }, now), null, 'a forged signature fails')
   const eightDaysOn = new Date(now.getTime() + 8 * 86400e3)
   assert.equal(verifyDigestConfirm(p, eightDaysOn), null, 'links expire after 7 days')
@@ -73,13 +74,19 @@ test('Children’s Code P0 at sign-up: the digest box starts unticked and only a
   const route = read('../app/api/signup/route.ts')
   assert.ok(route.includes("role === 'CONSUMER' && body.digestOptIn === true"), 'only a presented, affirmatively ticked box enrols an event-goer')
   const auth = read('../auth.ts')
-  assert.ok(auth.includes('emailOptIn: true'), 'a fresh Google sign-up is enrolled from the same box')
-  assert.ok(auth.includes("vp-auth-digest"), 'the Google path reads the box state from its cookie')
-  assert.ok(auth.includes("digestChoice === '1'"), 'only an affirmative tick enrols a Google sign-up — the cookie is never defaulted')
-  assert.ok(auth.includes('!fresh.password'), 'a credentials account that links Google keeps its own answer')
+  // Children's Code P0 (P0-PLAN §1.2): the Google door's tick is no
+  // longer applied at account creation — the account is
+  // activation-pending until the age step, which reads the cookie and
+  // applies an affirmative tick in the same write as the year.
+  assert.ok(!auth.includes('emailOptIn: true'), 'a Google sign-up is not enrolled at creation — enrolment waits for activation')
+  assert.ok(auth.includes('vp-auth-digest'), 'auth.ts documents the deferred tick and its cookie')
+  const gate = read('../components/age-gate.tsx')
+  assert.ok(gate.includes("=== 'vp-auth-digest=1'"), 'the age step applies only an affirmative tick')
+  assert.ok(gate.includes('emailOptIn: true'), 'the tick lands in the same write as the declared year')
   const button = read('../components/google-button.tsx')
   assert.ok(button.includes('vp-auth-digest'), 'the form’s Google button carries the box state')
   assert.ok(button.includes("digestOptIn ? '1' : '0'"), 'the cookie stamps the box’s actual state, so an unticked box stamps 0')
+  assert.ok(button.includes('Max-Age=86400'), 'the cookie lives until the age step completes, not ten minutes')
 })
 
 test('enrolment paths respect role and QA: confirm and the first-save arm are event-goer only', () => {
@@ -87,11 +94,29 @@ test('enrolment paths respect role and QA: confirm and the first-save arm are ev
   assert.ok(confirm.includes("user.role !== 'CONSUMER'"), 'a promoter account is not digest-enrolled at confirm')
   assert.ok(confirm.includes('isQaAccountEmail'), 'QA addresses are never enrolled at confirm')
   assert.ok(confirm.includes('preferredCities = [confirmed.city'), 'the confirmed city leads the digest’s cities')
+  assert.ok(confirm.includes('user.birthYear == null'), 'the declared year is stored only into an account that has none (P0-PLAN §1.3)')
+  const subscribe = read('../app/api/digest/subscribe/route.ts')
+  assert.ok(subscribe.includes('parseBirthYear(body.birthYear)'), 'the funnel door requires the year before anything is sent')
+  assert.ok(subscribe.includes('digestConfirmUrl(email, city, yearCheck.year)'), 'the declared year rides the confirmation link')
   const saved = read('../app/api/me/saved/route.ts')
   assert.ok(saved.includes("prefs.role === 'CONSUMER'"), 'the reminder arm is event-goers only')
   assert.ok(saved.includes('isQaAccountEmail(me.email)'), 'the reminder arm never enrols a QA account')
   const watch = read('../lib/watch-mail.ts')
   assert.ok(watch.includes('if (isQaAccountEmail(user.email)) { skipped++; return }'), 'the reminder sender itself refuses QA addresses')
+  // Children's Code P0 (red review H1): the watch digest and the
+  // saved-event reminders are marketing mail, so both send paths
+  // exclude an account with no birth year on record.
+  assert.ok(watch.includes("where: { ...liveSubscriberWhere(), birthYear: { not: null } }"), 'the watch digest excludes unascertained accounts (§1.5)')
+  assert.ok(watch.includes("where: { reminderOptIn: true, birthYear: { not: null } }"), 'the reminder sender excludes unascertained accounts (§1.5)')
+  assert.ok(confirm.includes('where: { id: user.id, birthYear: null }'), 'the funnel year store is conditional in the write itself, never overwriting a declared year (M2)')
+  // Red review H2: opens/clicks are recorded — and click history is
+  // used — only through the age-gated helper, never the raw flag.
+  const nlc = read('../app/api/nl/c/route.ts')
+  assert.ok(nlc.includes('emailActivityAllowed'), 'the click logger gates on age state, not the raw flag (H2)')
+  const nlo = read('../app/api/nl/o/route.ts')
+  assert.ok(nlo.includes('emailActivityAllowed'), 'the open pixel gates on age state, not the raw flag (H2)')
+  const rank = read('../lib/newsletter/rank.ts')
+  assert.ok(rank.includes('emailActivityAllowed'), 'digest ranking pulls click history only for ascertained adults (H2)')
 })
 
 test('confirmation completes on a deliberate tap, never on page load', () => {

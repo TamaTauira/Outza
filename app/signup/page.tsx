@@ -16,6 +16,8 @@ import { PasswordField } from '@/components/password-field'
 import { PASSWORD_RULES } from '@/lib/passwords'
 import { PromoterTermsCheck } from '@/components/promoter-terms-check'
 import { SignupCollectionNotice } from '@/components/signup-collection-notice'
+import { ProfileFields } from '@/components/profile-fields'
+import { parseBirthYear, visibleAboutErrors } from '@/lib/profile-shared'
 
 function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
   const router = useRouter()
@@ -27,6 +29,13 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
   // the same offer either way, and it always starts unticked.
   const [email, setEmail] = useState(() => params.get('email') ?? '')
   const [password, setPassword] = useState('')
+  // Children's Code P0 (P0-PLAN §1.1/§1.4): the birth year is asked
+  // at the door, for both roles — VibePeep is 15+, and the year is
+  // what every child-grade protection keys off. The API requires it
+  // too; the check here only saves the round trip.
+  const [birthYear, setBirthYear] = useState('')
+  const [yearTouched, setYearTouched] = useState(false)
+  const yearError = visibleAboutErrors(birthYear, '', { yearTouched }).yearError
   const [homeCity, setHomeCity] = useState('Sydney')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -58,11 +67,13 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
     setError('')
     setNotice('')
     if (role === 'PROMOTER' && !agreePromoterTerms) { setError('Tick that you agree to the Promoter Terms.'); return }
+    const yearCheck = parseBirthYear(birthYear)
+    if (yearCheck.error || yearCheck.year == null) { setYearTouched(true); setError(yearCheck.error ?? 'Enter the year you were born'); return }
     setLoading(true)
     try {
       const r = await fetch('/api/signup', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, email, password, role, orgName, agreePromoterTerms: role === 'PROMOTER' ? agreePromoterTerms : undefined, ...(role === 'PROMOTER' ? { homeCity } : { digestOptIn, ...(digestCity ? { homeCity: digestCity } : {}) }) }),
+        body: JSON.stringify({ name, email, password, role, orgName, birthYear: yearCheck.year, agreePromoterTerms: role === 'PROMOTER' ? agreePromoterTerms : undefined, ...(role === 'PROMOTER' ? { homeCity } : { digestOptIn, ...(digestCity ? { homeCity: digestCity } : {}) }) }),
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) { setError(data.error || 'Couldn’t create that account. Please give it another go.'); return }
@@ -120,6 +131,16 @@ function SignupForm({ role }: { role: 'CONSUMER' | 'PROMOTER' }) {
         <PasswordField id="password" name="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} className="h-11" aria-describedby="password-rules" />
         <p id="password-rules" className="text-xs text-muted-foreground">{PASSWORD_RULES}</p>
       </div>
+      <ProfileFields
+        idPrefix="signup"
+        birthYear={birthYear}
+        homePostcode=""
+        onBirthYear={setBirthYear}
+        onPostcode={() => {}}
+        hidePostcode
+        yearError={yearError}
+        onBirthYearBlur={() => setYearTouched(true)}
+      />
       {role === 'PROMOTER' && (
         <div className="space-y-1.5">
           <Label htmlFor="homeCity">Home city</Label>

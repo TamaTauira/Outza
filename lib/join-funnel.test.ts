@@ -24,14 +24,19 @@ test('the mobile header carries a labelled Join free pill', () => {
   assert.ok(!tsx.includes('<span className="hidden sm:inline">Sign Up</span>'), 'the icon-only sign-up circle must not return')
 })
 
-test('join asks for the minimum up front; the profile fields wait for the post-join step', () => {
+test('join asks for the minimum up front; only the birth year moved to the form (Children’s Code P0)', () => {
   const page = read('../app/signup/page.tsx')
-  assert.ok(!page.includes('ProfileFields'), 'the sign-up form must not ask year of birth or postcode')
+  // P0-PLAN §1.1 supersedes the B2 deferral for the year only: age
+  // ascertainment happens at the door, so the form carries the year
+  // field (ProfileFields in year-only mode). The postcode still waits
+  // for the post-join step.
+  assert.ok(page.includes('ProfileFields'), 'the sign-up form must ask the year of birth up front (P0 §1.1)')
+  assert.ok(page.includes('hidePostcode'), 'the sign-up form must stay year-only — the postcode still waits')
   assert.ok(!page.includes('role="radiogroup"'), 'the persona quiz must not precede the fields')
   const route = read('../app/api/signup/route.ts')
   assert.ok(
-    route.includes("if (body.birthYear != null && body.birthYear !== '')"),
-    'the sign-up API must accept an account without a birth year (validated when given)',
+    route.includes("if (body.birthYear == null || body.birthYear === '')"),
+    'the sign-up API must refuse an account without a birth year (ascertainment at the door)',
   )
   const gate = read('../components/profile-gate.tsx')
   assert.ok(gate.includes('Skip for now'), 'the post-join step must be skippable')

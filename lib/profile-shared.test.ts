@@ -23,13 +23,16 @@ test('conservative age is the youngest birthday in that year, Sydney time', () =
   assert.equal(ageBandForYear(2000, OCT), '25–34')
 })
 
-test('year of birth keeps 13+ and drops a full date', () => {
-  assert.match(parseBirthYear('2013', OCT).error ?? '', /13 or older/)
-  assert.equal(parseBirthYear('2012', OCT).year, 2012)
+test('year of birth keeps 15+ and drops a full date', () => {
+  assert.match(parseBirthYear('2013', OCT).error ?? '', /15 or older/)
+  assert.match(parseBirthYear('2011', OCT).error ?? '', /15 or older/)
+  assert.equal(parseBirthYear('2010', OCT).year, 2010)
   assert.match(parseBirthYear('1990-01-01', OCT).error ?? '', /year/)
   assert.equal(includeInAudience(2010, OCT), false)
   assert.equal(includeInAudience(2007, OCT), true)
-  assert.equal(includeInAudience(null, OCT), true)
+  // Children's Code P0 (P0-PLAN §1.4): an unknown age is never an adult
+  // in organiser audience insights.
+  assert.equal(includeInAudience(null, OCT), false)
 })
 
 test('age state: a missing year is unascertained, never adult (Children’s Code P0)', () => {
@@ -71,9 +74,9 @@ test('Save Details follows the age rule, not a dirty check or a string/number mi
 
   const young = aboutYouStatus('2013', '', { now: OCT })
   assert.equal(young.canSave, false)
-  assert.match(young.yearError ?? '', /13 or older/)
-  assert.match(visibleAboutErrors('2013', '2033', { now: OCT }).yearError ?? '', /13 or older/)
-  assert.equal(aboutYouStatus('2012', '', { now: OCT }).canSave, true)
+  assert.match(young.yearError ?? '', /15 or older/)
+  assert.match(visibleAboutErrors('2013', '2033', { now: OCT }).yearError ?? '', /15 or older/)
+  assert.equal(aboutYouStatus('2010', '', { now: OCT }).canSave, true)
 
   assert.match(aboutYouStatus('1900', '', { now: OCT }).yearError ?? '', /Please check the year/)
   assert.equal(visibleAboutErrors('198', '', { now: OCT }).yearError, undefined)
@@ -108,13 +111,41 @@ test('a valid year clears the red field state and an invalid one says why', () =
 
   const invalid = renderToStaticMarkup(createElement(ProfileFields, {
     birthYear: '2013', homePostcode: '203', onBirthYear: () => {}, onPostcode: () => {}, idPrefix: 'acct', showNote: false,
-    yearError: 'You need to be 13 or older to use VibePeep', postcodeError: 'Postcodes are 4 digits',
+    yearError: 'You need to be 15 or older to use VibePeep', postcodeError: 'Postcodes are 4 digits',
   }))
   assert.match(invalid, /aria-invalid="true"/)
   assert.match(invalid, /border-destructive/)
-  assert.match(invalid, /You need to be 13 or older to use VibePeep/)
+  assert.match(invalid, /You need to be 15 or older to use VibePeep/)
   assert.match(invalid, /Postcodes are 4 digits/)
   assert.doesNotMatch(invalid, /focus-visible:ring-foreground/)
+})
+
+test('the age gate reaches the server and the API holds the line (red review C1/H3)', () => {
+  const gate = readFileSync(new URL('../components/age-gate.tsx', import.meta.url), 'utf8')
+  // C1: an under-15 declaration is sent to PATCH /api/me (whose gate
+  // branch hard-deletes the shell), not stopped in the form.
+  assert.match(gate, /ageFloorOnly/)
+  assert.match(gate, /birthYear: declaredYear/)
+  // H3: the confirm and verify doors stay open to a gated user — they
+  // are ascertainment paths themselves.
+  assert.match(gate, /'\/digest\/confirm'/)
+  assert.match(gate, /'\/verify-email'/)
+  // H3: arriving at the age step re-arms the guard (no one-shot bounce).
+  assert.match(gate, /bouncedFrom\.current = null/)
+  const route = readFileSync(new URL('../app/api/me/route.ts', import.meta.url), 'utf8')
+  // H3: a raw PATCH cannot arm role or marketing flags while the
+  // account has no year on record.
+  assert.match(route, /if \(!\('birthYear' in b\)\)/)
+  assert.match(route, /currentYear\.birthYear == null/)
+  // L2: the hard-delete branch is scoped to the gated roles.
+  assert.match(route, /current\.role === 'CONSUMER' \|\| current\.role === 'PROMOTER'\)/)
+  // Delta M1: a digest tick applied at a first declaration is honoured
+  // only for an account created within the cookie's own day, and the
+  // tick cookie is cleared when the shell is deleted.
+  assert.match(route, /delete data\.emailOptIn/)
+  assert.match(route, /24 \* 60 \* 60 \* 1000/)
+  const clear = "document.cookie = 'vp-auth-digest=; Path=/; Max-Age=0'"
+  assert.ok(gate.indexOf(clear) !== gate.lastIndexOf(clear), 'the tick cookie is cleared on both the success and account-closed paths')
 })
 
 test('account About you enables Save Details from validity and still writes the profile', () => {
@@ -138,10 +169,11 @@ test('account About you enables Save Details from validity and still writes the 
   assert.match(route, /prisma\.user\.update/)
 })
 
-test('signup API no longer requires a birth year for event-goers (D2: it is collected in the post-join step)', async () => {
-  // No birth year and a too-short password: the request must get past the
-  // (now optional) birth-year step and fail on the password rule instead —
-  // before D2 it was refused with the year error before anything else ran.
+test('signup API requires a birth year before anything else (Children’s Code P0: ascertainment at the door)', async () => {
+  // No birth year and a too-short password: the year check runs first,
+  // so the request is refused with the year error before the password
+  // rule — and before any account is written. (This supersedes the D2
+  // deferral pin: the year moved to the form in P0-PLAN §1.1.)
   const res = await POST(new NextRequest('http://localhost/api/signup', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -149,12 +181,26 @@ test('signup API no longer requires a birth year for event-goers (D2: it is coll
   }))
   assert.equal(res.status, 400)
   const body = await res.json()
-  assert.match(body.error, /at least 8 characters/)
-  assert.doesNotMatch(body.error, /year you were born/)
+  assert.match(body.error, /year you were born/)
+  assert.doesNotMatch(body.error, /at least 8 characters/)
+})
+
+test('signup API refuses an under-15 declaration before creating an account', async () => {
+  const year = String(new Date().getFullYear() - 14)
+  const res = await POST(new NextRequest('http://localhost/api/signup', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'young@example.com', password: 'secret1', birthYear: year }),
+  }))
+  assert.equal(res.status, 400)
+  const body = await res.json()
+  assert.match(body.error, /15 or older/)
 })
 
 test('signup API blocks an EU under-16 before creating an account', async () => {
-  const year = String(new Date().getFullYear() - 14)
+  // A 15-year-old passes the age floor but is still blocked from an
+  // EU/EEA/UK country header by the geo rule.
+  const year = String(new Date().getFullYear() - 16)
   const res = await POST(new NextRequest('http://localhost/api/signup', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-vercel-ip-country': 'DE' },

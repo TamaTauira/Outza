@@ -31,10 +31,13 @@ export function GoogleButton({ redirectTo, label = 'Continue with Google', inten
           // carries '1' only from an affirmative tick — and unticking is
           // honoured for a Google sign-up too. No prop (e.g. the login
           // door) clears it, so a stale answer can never leak into a
-          // later flow.
+          // later flow. The cookie lives a day, not ten minutes: a
+          // Google sign-up is activation-pending until the age step is
+          // completed, and the step — not account creation — is what
+          // reads this cookie and applies the tick (P0-PLAN §1.2).
           document.cookie = digestOptIn === undefined
             ? 'vp-auth-digest=; Path=/; Max-Age=0'
-            : `vp-auth-digest=${digestOptIn ? '1' : '0'}; Path=/; Max-Age=600; SameSite=Lax`
+            : `vp-auth-digest=${digestOptIn ? '1' : '0'}; Path=/; Max-Age=86400; SameSite=Lax`
           setLoading(true)
           signIn('google', { redirectTo: destination }).catch((e) => { console.error(e); setLoading(false) })
         }}>

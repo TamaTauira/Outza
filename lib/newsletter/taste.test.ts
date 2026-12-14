@@ -29,6 +29,11 @@ const source = (extra: Partial<TasteSource> = {}): TasteSource => ({
   preferredCategories: [],
   venueNames: [],
   saved: [],
+  // The generic subscriber is an ascertained adult (Children's Code
+  // P0, P0-PLAN §1.5): a missing year is child-grade now, so the
+  // default carries one; pass birthYear: null explicitly for the
+  // unascertained case.
+  birthYear: 1990,
   ...extra,
 })
 
@@ -177,12 +182,39 @@ test('a capped spend answer orders the fallback in-cap first, whatever the popul
 const adultPlacement = { id: 'ev-adult', title: 'Strictly 18+ Nightclub Night', description: null, category: 'Nightlife', subTags: [], venueName: 'The Club', promoterId: null, ageRestriction: '18+' }
 const familyPlacement = { id: 'ev-family', title: 'Community Picnic', description: null, category: 'Community', subTags: [], venueName: 'The Park', promoterId: null, ageRestriction: null }
 
-test('a minor never receives an adults-only placement, on either selection path', () => {
+test('a minor receives no sponsored placement at all, on either selection path (Children’s Code D3)', () => {
   const minor = buildProfile(source({ birthYear: 2015 }))
   assert.equal(minor.minor, true)
   assert.equal(digestPlacementAllowed(minor, adultPlacement, true), false)
   assert.equal(digestPlacementAllowed(minor, adultPlacement, false), false)
-  assert.equal(digestPlacementAllowed(minor, familyPlacement, true), true)
+  assert.equal(digestPlacementAllowed(minor, familyPlacement, true), false)
+  assert.equal(digestPlacementAllowed(minor, familyPlacement, false), false)
+})
+
+test('a child-grade profile scores nothing from together, itinerary or viewed signals (red review M4)', () => {
+  const row = { id: 'ev-signal', title: 'Signal Gig', category: 'Music', venueName: 'The Hall', suburb: 'Enmore', subTags: [] }
+  const minor = buildProfile(source({ birthYear: 2015, saved: [savedAnchor], viewed: [row], together: [row], itinerary: [row] }))
+  assert.equal(minor.togetherIds.size, 0)
+  assert.equal(minor.itineraryIds.size, 0)
+  assert.equal(minor.viewedIds.size, 0)
+  assert.deepEqual(minor.anchors.map((a) => a.id), ['ev-saved'], 'anchors are the member’s own saves only')
+  const scored = scoreEvent(event({ id: 'ev-signal' }), minor)
+  assert.ok(!scored.why.includes('together'), 'no Together bonus for a child-grade profile')
+  assert.ok(!scored.why.includes('itinerary'), 'no Itinerary bonus for a child-grade profile')
+  assert.ok(!scored.why.includes('viewed'), 'no viewed bonus for a child-grade profile')
+  // The same rows DO score for an adult — the gate is the age state, not the data.
+  const adult = buildProfile(source({ viewed: [row], together: [row], itinerary: [row] }))
+  assert.equal(adult.togetherIds.size, 1)
+  assert.equal(adult.itineraryIds.size, 1)
+})
+
+test('an unascertained subscriber is child-grade: minor path, no vibe profiling, no placements', () => {
+  const unknown = buildProfile(source({ birthYear: null, vibe: { spend: ['Under $30'], vibes: ['Family fun'] } }))
+  assert.equal(unknown.minor, true)
+  assert.equal(unknown.family, false)
+  assert.equal(unknown.maxPrice, null)
+  assert.equal(digestPlacementAllowed(unknown, familyPlacement, true), false)
+  assert.equal(digestPlacementAllowed(unknown, familyPlacement, false), false)
 })
 
 test('a family profile never receives an adults-only placement; an adult fallback reader still can', () => {
