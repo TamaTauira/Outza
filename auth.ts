@@ -5,10 +5,9 @@ import Google from 'next-auth/providers/google'
 import { PrismaAdapter } from '@auth/prisma-adapter'
 import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
-import { consumerAcceptance, promoterAcceptance } from '@/lib/legal-docs'
 import { ageState } from '@/lib/profile-shared'
-import { recordAcceptance } from '@/lib/terms-accept'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
+import { creationStampDue } from '@/lib/google-onboarding'
 import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent } from '@/lib/google-link'
 
 /** How often a live session re-checks its user row (revocation, role, name). */
@@ -154,43 +153,62 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           console.error('[auth] google verify', err instanceof Error ? err.message : err)
         })
       }
-      if (account?.provider === 'google' && user.id) {
-        const fresh = await prisma.user.findUnique({ where: { id: user.id }, select: { createdAt: true } }).catch(() => null)
-        if (fresh && Date.now() - fresh.createdAt.getTime() < 120_000) {
-          const intent = (await cookies()).get('vp-auth-role')?.value
-          const promoter = intent === 'PROMOTER'
-          if (promoter) {
-            await prisma.user.update({ where: { id: user.id }, data: { role: 'PROMOTER' } }).catch((err) => {
-              console.error('[auth] promoter role', err instanceof Error ? err.message : err)
-            })
-          }
-          const needs = promoter ? [promoterAcceptance(), ...consumerAcceptance()] : consumerAcceptance()
-          await recordAcceptance(user.id, needs, 'signup').catch((err) => {
-            console.error('[legal] could not record Google signup acceptance', err instanceof Error ? err.message : err)
-          })
-          // The weekly digest box starts unticked at sign-up (Children's
-          // Code P0: consent is never a pre-tick), and a Google sign-up's
-          // answer rides the vp-auth-digest cookie the form's button
-          // stamps. It is deliberately NOT applied here: a fresh Google
-          // account is activation-pending until its birth year is
-          // declared at the age step (P0-PLAN §1.2), and enrolment is
-          // inoperative until activation completes. The age step reads
-          // the cookie and applies an affirmative '1' in the same write
-          // as the year — so the tick takes effect exactly when the
-          // account activates, and an under-15 declaration (which
-          // deletes the shell) never enrols anyone. QA addresses are
-          // never enrolled: /api/me forces emailOptIn off for them, so
-          // the age step's write cannot enrol a QA account either.
-          if (user.email) {
-            const { sendWelcome } = await import('@/lib/customer-mail')
-            await sendWelcome(user.email, user.name).catch((err) => console.error('[account] welcome mail', err instanceof Error ? err.message : err))
-          }
-        }
-      }
+      // F1: the fresh-Google-user onboarding block that used to stand
+      // here was dead for brand-new users. Core runs this callback
+      // BEFORE the adapter creates the row, with a `user` built from the Google
+      // profile whose id is not the id of any row that will exist — so
+      // its promoter-role update, terms-acceptance record and welcome
+      // email all keyed on an id that matched zero rows. Each effect
+      // now lives where it can actually run (lib/google-onboarding):
+      // - the creation emailVerified stamp is in the jwt callback,
+      //   gated on isNewUser (the stamp above stays for returning
+      //   users);
+      // - the promoter role is NOT applied at creation (red review
+      //   H1): creation-time role plus the creation stamp together
+      //   unlocked promoter APIs before the age gate, and promoter
+      //   routes have no server-side age check — so the vp-auth-role
+      //   intent is read and applied at age-gate completion in
+      //   PATCH /api/me, alongside the welcome;
+      // - the welcome email is sent at age-gate completion in
+      //   PATCH /api/me, where a Google sign-up actually completes;
+      // - terms acceptance is NOT recorded here or at creation: the
+      //   login door carries no acceptance act to record, and the
+      //   LegalAcceptPrompt records an explicit acceptance (context
+      //   'login') for whatever the account's role leaves outstanding.
+      // Digest enrolment likewise stays deferred to the age step: the
+      // weekly digest box starts unticked at sign-up (Children's Code
+      // P0: consent is never a pre-tick), and a Google sign-up's answer
+      // rides the vp-auth-digest cookie the form's button stamps. It is
+      // deliberately NOT applied at creation: a fresh Google account is
+      // activation-pending until its birth year is declared at the age
+      // step (P0-PLAN §1.2), and enrolment is inoperative until
+      // activation completes. The age step reads the cookie and applies
+      // an affirmative '1' in the same write as the year — so the tick
+      // takes effect exactly when the account activates, and an
+      // under-15 declaration (which deletes the shell) never enrols
+      // anyone. QA addresses are never enrolled: /api/me forces
+      // emailOptIn off for them, so the age step's write cannot enrol a
+      // QA account either.
       return true
     },
-    async jwt({ token, user, trigger }) {
+    async jwt({ token, user, account, profile, trigger, isNewUser }) {
       if (user) {
+        // F1: the creation emailVerified stamp lives here because this
+        // is the first post-creation point that simultaneously has the
+        // REAL row id, the provider account and the raw profile claim —
+        // in the signIn callback the id was a profile id that matched
+        // no row. The isNewUser gate keeps the settings connect flow's
+        // trust rule untouched: it also reaches this callback with a
+        // user present but isNewUser false, and its verify-on-link rule
+        // (mailbox must equal the account email) must not be widened.
+        // RT-C16 still holds: only an explicit email_verified === true
+        // stamps. Placed before the row read so the fresh token already
+        // reflects the stamp.
+        if (creationStampDue({ provider: account?.provider, isNewUser, emailVerifiedClaim: (profile as { email_verified?: boolean } | undefined)?.email_verified })) {
+          await prisma.user.updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: new Date() } }).catch((err) => {
+            console.error('[auth] google verify', err instanceof Error ? err.message : err)
+          })
+        }
         token.id = user.id as string
         const row = await prisma.user.findUnique({
           where: { id: user.id as string },

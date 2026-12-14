@@ -1,5 +1,8 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { prisma } from '@/lib/db'
+import { sendWelcome } from '@/lib/customer-mail'
+import { emailSendingEnabled } from '@/lib/email'
+import { claimFirstDeclaration, firstDeclarationEffects } from '@/lib/google-onboarding'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { CATEGORIES } from '@/lib/categories'
 import { CITY_NAMES } from '@/lib/cities'
@@ -98,6 +101,15 @@ export async function PATCH(req: Request) {
     data.reminderOptIn = false
     upgraded = true
   }
+  // F1 (red review H1/M1): set inside the birthYear branch when this
+  // PATCH is an account's first declaration — the moment a Google
+  // sign-up completes. The promoter role intent is applied there and
+  // the welcome becomes due there; both are decided by
+  // firstDeclarationEffects from the loaded row, and the welcome
+  // sends only if this PATCH wins the atomic claim at the write.
+  let isFirstDeclaration = false
+  let declarationEffects: { applyPromoterRole: boolean; welcomeDue: boolean } | null = null
+  let declarationUser: { email: string; name: string | null } | null = null
   if ('birthYear' in b) {
     // Children's Code P0 (P0-PLAN §1.2): an account with no year on
     // record is unascertained, and its first declaration IS the age
@@ -111,8 +123,31 @@ export async function PATCH(req: Request) {
     // takes the ordinary 400 below). An account that already HAS a
     // year can never reach this branch — for it, an under-15 edit is
     // simply refused by parseBirthYear, as before.
-    const current = await prisma.user.findUnique({ where: { id: me.id }, select: { birthYear: true, email: true, name: true, role: true, createdAt: true } })
+    // password is selected only to tell a Google-created account
+    // (password == null) from a credentials one for the F1 welcome
+    // decision below; the hash stays server-side — the response is
+    // built from the separate SELECT after the update.
+    const current = await prisma.user.findUnique({ where: { id: me.id }, select: { birthYear: true, email: true, name: true, role: true, createdAt: true, password: true } })
     if (!current) return unauthorized()
+    if (current.birthYear == null) {
+      // A first declaration: the age step is where a Google sign-up
+      // completes, so the vp-auth-role intent the Google button
+      // stamped is read here — from this request's cookie header —
+      // and the completion effects are decided from this row. The
+      // promoter role is server-applied in the same write as the
+      // year; it is NOT the upgrade path (no `upgraded` flag, no
+      // acceptance record — the legal prompt asks, role-aware).
+      isFirstDeclaration = true
+      declarationUser = { email: current.email, name: current.name }
+      const cookieHeader = req.headers.get('cookie') ?? ''
+      const roleIntent = cookieHeader
+        .split(';')
+        .map((c) => c.trim())
+        .find((c) => c.startsWith('vp-auth-role='))
+        ?.slice('vp-auth-role='.length)
+      declarationEffects = firstDeclarationEffects(current, { roleIntent, now: Date.now(), mailEnabled: emailSendingEnabled() })
+      if (declarationEffects.applyPromoterRole) data.role = 'PROMOTER'
+    }
     if (current.birthYear == null && (current.role === 'CONSUMER' || current.role === 'PROMOTER')) {
       const raw = typeof b.birthYear === 'number' && Number.isFinite(b.birthYear) ? String(b.birthYear) : typeof b.birthYear === 'string' ? b.birthYear.trim() : ''
       if (/^\d{4}$/.test(raw)) {
@@ -153,7 +188,49 @@ export async function PATCH(req: Request) {
     data.homePostcode = pc || null
   }
   if ('vibeProfile' in b) data.vibeProfile = cleanVibe(b.vibeProfile) ?? Prisma.DbNull
-  const user = await prisma.user.update({ where: { id: me.id }, data, select: SELECT })
+  // F1 (red review M1): a first declaration is written through the
+  // atomic claim — the write only lands while birthYear is still
+  // null, so of two concurrent first declarations exactly one wins
+  // and only the winner fires the completion effects below. A PATCH
+  // that loses the claim re-reads the row and applies only its
+  // non-year fields, firing no effects; any other PATCH keeps the
+  // plain unconditional update. Reaching this point means validation
+  // passed: the under-15 hard-delete and every error return happen
+  // before the write, so none of them can send anything either.
+  let wonClaim = false
+  const user = await (async () => {
+    if (!isFirstDeclaration) {
+      return prisma.user.update({ where: { id: me.id }, data, select: SELECT })
+    }
+    wonClaim = await claimFirstDeclaration(prisma, me.id, data)
+    if (wonClaim) {
+      return prisma.user.findUnique({ where: { id: me.id }, select: SELECT })
+    }
+    const reread = await prisma.user.findUnique({ where: { id: me.id }, select: SELECT })
+    if (!reread) return null
+    const rest = { ...data }
+    delete rest.birthYear
+    // Nor may the loser re-apply the server-applied gate role from
+    // its own effects (red re-check N1) — the winner's claim already
+    // settled the declaration. A role that came from the validated
+    // upgrade block above is this request's own and stays.
+    if (!upgraded) delete rest.role
+    if (Object.keys(rest).length === 0) return reread
+    return prisma.user.update({ where: { id: me.id }, data: rest, select: SELECT })
+  })()
+  if (!user) return unauthorized()
+  // F1: a Google sign-up is not complete until the age step, so its
+  // welcome email fires here, at gate completion — the digest tick set
+  // the precedent by applying at the gate, not at creation. The claim
+  // is the only path to the send, so it fires exactly once. Sent via
+  // after() (the signup route's E2E-03 pattern) so mail never holds
+  // the response.
+  if (wonClaim && declarationEffects?.welcomeDue && declarationUser) {
+    const welcome = declarationUser
+    after(() => sendWelcome(welcome.email, welcome.name).catch((err) => {
+      console.error('[account] welcome mail', err instanceof Error ? err.message : err)
+    }))
+  }
   // D4: switching the day-before nudge off leaves a durable marker, so
   // the first-save arm (app/api/me/saved) can never silently re-arm a
   // deliberate opt-out — even after the person unsaves everything.

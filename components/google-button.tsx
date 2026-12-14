@@ -25,7 +25,13 @@ export function GoogleButton({ redirectTo, label = 'Continue with Google', inten
     <>
       <Button type="button" variant="outline" className="w-full h-11 bg-background" disabled={loading}
         onClick={() => {
-          document.cookie = intent ? `vp-auth-role=${intent}; Path=/; Max-Age=600; SameSite=Lax` : 'vp-auth-role=; Path=/; Max-Age=0'
+          // The role intent is now read at the age step, not at
+          // creation (red review H1: the role lands only when the
+          // first birth year is declared), so — like the digest
+          // cookie below — it must live a day, not ten minutes: a
+          // Google sign-up is activation-pending until the age step
+          // is completed, and the step is what reads this cookie.
+          document.cookie = intent ? `vp-auth-role=${intent}; Path=/; Max-Age=86400; SameSite=Lax` : 'vp-auth-role=; Path=/; Max-Age=0'
           // The sign-up form's digest box rides the same cookie route as
           // the role intent. The box starts unticked, so the cookie
           // carries '1' only from an affirmative tick — and unticking is
