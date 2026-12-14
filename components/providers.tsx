@@ -8,6 +8,7 @@ import {
   ensurePwaPartition,
   partitionForUserId,
 } from '@/lib/pwa'
+import { AgeGateGuard } from '@/components/age-gate'
 import { JoinPrompt } from '@/components/join-prompt'
 import { VerifyEmailBanner } from '@/components/verify-email-banner'
 import { LegalAcceptPrompt } from '@/components/legal-accept-prompt'
@@ -129,6 +130,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <SessionProvider>
       <SavedSync />
       <PwaSync />
+      <AgeGateGuard />
       <VerifyEmailBanner />
       <LegalAcceptPrompt />
       <IosInstallPrompt />

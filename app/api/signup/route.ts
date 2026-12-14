@@ -38,19 +38,22 @@ export async function POST(req: Request) {
     const homeCity = typeof body.homeCity === 'string' && body.homeCity ? body.homeCity : 'Sydney'
 
     if (!/^\S+@\S+\.\S+$/.test(email)) return NextResponse.json({ error: 'Enter a valid email' }, { status: 400 })
-    // Event-goers give a birth year at sign-up or in the skippable post-join
-    // step (D2): the account no longer refuses to exist without one. When a
-    // year is given it is validated and age-checked exactly as before, and
-    // anyone still without one is asked for it after signing in.
-    // The age block runs before the password rules so an under-16 visitor is not asked to invent a stronger password.
-    let birthYear: number | undefined
-    if (body.birthYear != null && body.birthYear !== '') {
-      const p = parseBirthYear(body.birthYear)
-      if (p.error || p.year == null) return NextResponse.json({ error: p.error ?? 'Enter the year you were born' }, { status: 400 })
-      const geo = under16GeoBlock(req.headers.get('x-vercel-ip-country'), p.year)
-      if (geo) return NextResponse.json({ error: geo }, { status: 403 })
-      birthYear = p.year
+    // Children's Code P0 (P0-PLAN §1.1/§1.4): the birth year is
+    // mandatory on this door, for event-goers and promoters alike —
+    // ascertainment happens here, before anything is written, and an
+    // under-15 attempt creates no account, no acceptance record,
+    // nothing. (This supersedes the D2 posture, under which the year
+    // could be skipped at sign-up and asked for afterwards.)
+    // The age block runs before the password rules so an under-age
+    // visitor is not asked to invent a stronger password first.
+    if (body.birthYear == null || body.birthYear === '') {
+      return NextResponse.json({ error: 'Enter the year you were born' }, { status: 400 })
     }
+    const p = parseBirthYear(body.birthYear)
+    if (p.error || p.year == null) return NextResponse.json({ error: p.error ?? 'Enter the year you were born' }, { status: 400 })
+    const geo = under16GeoBlock(req.headers.get('x-vercel-ip-country'), p.year)
+    if (geo) return NextResponse.json({ error: geo }, { status: 403 })
+    const birthYear = p.year
     const weak = passwordError(password)
     if (weak) return NextResponse.json({ error: weak }, { status: 400 })
     const pc = typeof body.homePostcode === 'string' ? body.homePostcode.trim() : ''
@@ -70,7 +73,7 @@ export async function POST(req: Request) {
     // digest-enrolled.
     const emailOptIn = role === 'CONSUMER' && body.digestOptIn === true
     const user = await prisma.user.create({
-      data: { email, name, role, orgName, homeCity, birthYear, homePostcode: pc || null, emailOptIn, password: await bcrypt.hash(password, 10), emailActivityPersonalisation: emailActivityDefault(req.headers.get('x-vercel-ip-country')) },
+      data: { email, name, role, orgName, homeCity, birthYear, homePostcode: pc || null, emailOptIn, password: await bcrypt.hash(password, 10), emailActivityPersonalisation: emailActivityDefault(req.headers.get('x-vercel-ip-country'), birthYear) },
       select: { id: true, email: true, role: true },
     })
     const docs = consumerAcceptance()

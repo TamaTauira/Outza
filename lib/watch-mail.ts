@@ -207,7 +207,10 @@ export async function sendDueReminders() {
   // double-send.
   const checked = await pageReminderUsers(
     (afterId, take) => prisma.user.findMany({
-      where: { reminderOptIn: true },
+      // Ascertained accounts only — reminders are marketing mail
+      // (Children's Code P0 §1.5, red review H1), so an unascertained
+      // account's stored reminderOptIn cannot take effect.
+      where: { reminderOptIn: true, birthYear: { not: null } },
       select: { id: true, email: true },
       orderBy: { id: 'asc' },
       take,
@@ -282,8 +285,15 @@ export async function runWatchMail() {
   }
   // Opted-in accounts only. Category follows stay on the newsletter; this mail needs a save or a venue follow.
   // Frequency is elapsed time from lastWatchDigestAt. Reminder windows use the event city's timezone separately.
+  // Children's Code P0 (P0-PLAN §1.5, red review H1): the watch digest
+  // and the saved-event reminders are marketing mail (the catalogue
+  // classifies them so, and both send with kind 'marketing'), so the
+  // ascertainment rule applies here exactly as on the weekly digest —
+  // an account with no birth year on record is excluded regardless of
+  // its stored opt-ins. (Moved/cancelled notices for a member's own
+  // saves are a separate transactional flow and are not sent here.)
   const users = await prisma.user.findMany({
-    where: liveSubscriberWhere(),
+    where: { ...liveSubscriberWhere(), birthYear: { not: null } },
     select: { id: true, emailFrequency: true, lastWatchDigestAt: true, venueFollows: { select: { userId: true }, take: 1 }, saved: { select: { userId: true }, take: 1 } },
     take: 300,
   })

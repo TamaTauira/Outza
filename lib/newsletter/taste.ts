@@ -1,4 +1,4 @@
-import { areaForPostcode, isUnder18 } from '@/lib/profile-shared'
+import { ageState, areaForPostcode } from '@/lib/profile-shared'
 import { sourceLabel } from '@/lib/quality'
 import { coordsFitCity, estimateLeg, fmtMin } from '@/lib/travel'
 import { VIBE_CATEGORIES, asVibe, type VibeProfile } from '@/lib/vibe-shared'
@@ -308,15 +308,18 @@ export function inDigestScope(event: ScopeEvent, profile: TasteProfile): boolean
 }
 
 /**
- * Whether a paid placement may ride in this subscriber's issue. The
- * adults-only bar is the same one editorial picks live under (eligible):
- * a minor or family profile never receives an adults-only placement,
- * whatever their scope — on either selection path. Beyond that bar, a
- * fallback issue's scope is the whole city; a personalised issue keeps
- * the taste scope above.
+ * Whether a paid placement may ride in this subscriber's issue.
+ * A child-grade profile (the profile's `minor` flag: under 18, or age
+ * unascertained) receives no sponsored placements at all — Children's
+ * Code decision D3, P0-PLAN §1.5. Beyond that, the adults-only bar is
+ * the same one editorial picks live under (eligible): a family profile
+ * never receives an adults-only placement, whatever their scope — on
+ * either selection path. Beyond that bar, a fallback issue's scope is
+ * the whole city; a personalised issue keeps the taste scope above.
  */
 export function digestPlacementAllowed(profile: TasteProfile, event: ScopeEvent, fallback: boolean): boolean {
-  if ((profile.minor || profile.family) && adultsOnly(event)) return false
+  if (profile.minor) return false
+  if (profile.family && adultsOnly(event)) return false
   if (fallback) return true
   return inDigestScope(event, profile)
 }
@@ -339,7 +342,14 @@ function askedWhy(event: ScopeEvent, profile: TasteProfile): string {
 }
 
 export function buildProfile(src: TasteSource): TasteProfile {
-  const minor = isUnder18(src.birthYear)
+  // The profile's `minor` flag is the child-grade flag (Children's
+  // Code P0, P0-PLAN §1.5): it is set for an under-18 AND for an
+  // unascertained subscriber (no year on record) — ageState, not the
+  // literal isUnder18, is the trigger, so an unknown age gets the
+  // full minor path below (vibe and behavioural inputs discarded,
+  // adults-only events ineligible, no placements) rather than the
+  // adult one.
+  const minor = ageState(src.birthYear) !== 'adult'
   const vibe = minor ? asVibe(null) : asVibe(src.vibe)
   const vibeLabels = vibe.vibes ?? []
   const vibeCategories = new Set(vibeLabels.flatMap((v) => VIBE_CATEGORIES[v] ?? []))
@@ -380,7 +390,11 @@ export function buildProfile(src: TasteSource): TasteProfile {
   const maxPrice = spend.max ?? (historyBudget != null ? Math.round(historyBudget * 1.5) : null)
   const freeRelevant = freeOnly || (maxPrice != null && maxPrice <= 80) || freeRatio >= 0.3
 
-  const anchors = [...src.saved, ...(src.viewed ?? []), ...(src.together ?? [])]
+  // For a child-grade profile the anchors are the member's own saves
+  // only: viewed and together rows are behavioural inputs, and they
+  // feed the "because" headings, so they are discarded with the rest
+  // of the behavioural set (red review M4).
+  const anchors = minor ? [...src.saved] : [...src.saved, ...(src.viewed ?? []), ...(src.together ?? [])]
   const signals = src.preferredCategories.length + src.venueNames.length + (src.promoters?.length ?? 0) + src.saved.length
     + (src.attended?.length ?? 0)
     + (minor ? 0 : (src.viewed?.length ?? 0) + (src.together?.length ?? 0) + (src.clickedCategories?.length ?? 0) + vibeLabels.length + (src.itinerary?.length ?? 0))
@@ -407,8 +421,11 @@ export function buildProfile(src: TasteSource): TasteProfile {
     clickWeights,
     savedIds: new Set(src.saved.map((s) => s.id)),
     viewedIds: new Set(minor ? [] : (src.viewed ?? []).map((s) => s.id)),
-    togetherIds: new Set((src.together ?? []).map((s) => s.id)),
-    itineraryIds: new Set((src.itinerary ?? []).map((s) => s.id)),
+    // Together/itinerary memberships score nothing for a child-grade
+    // profile (red review M4): §1.5 content is stated categories and
+    // the member's own saves, not plan/itinerary signals.
+    togetherIds: new Set(minor ? [] : (src.together ?? []).map((s) => s.id)),
+    itineraryIds: new Set(minor ? [] : (src.itinerary ?? []).map((s) => s.id)),
     savedCategories,
     viewedCategories,
     savedComedy,

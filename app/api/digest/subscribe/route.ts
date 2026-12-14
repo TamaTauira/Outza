@@ -3,6 +3,7 @@ import { emailSendingEnabled, sendEmail } from '@/lib/email'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { captureCity, composeDigestConfirmEmail, digestConfirmUrl } from '@/lib/digest-capture'
+import { parseBirthYear, under16GeoBlock } from '@/lib/profile-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,6 +42,16 @@ export async function POST(req: Request) {
   if (!/^\S+@\S+\.\S+$/.test(email)) {
     return NextResponse.json({ error: 'Enter a valid email' }, { status: 400 })
   }
+  // Children's Code P0 (P0-PLAN §1.3): the funnel asks for a birth
+  // year like every other door, and the declaration precedes the
+  // opt-in email — an under-15 declaration is refused here, before
+  // any cooldown is spent and before anything is sent or stored.
+  const yearCheck = parseBirthYear(body.birthYear)
+  if (yearCheck.error || yearCheck.year == null) {
+    return NextResponse.json({ error: yearCheck.error ?? 'Enter the year you were born' }, { status: 400 })
+  }
+  const geo = under16GeoBlock(req.headers.get('x-vercel-ip-country'), yearCheck.year)
+  if (geo) return NextResponse.json({ error: geo }, { status: 403 })
   const city = captureCity(body.city)
   if (!emailSendingEnabled()) {
     return NextResponse.json({ error: 'Email is having a moment — try again soon.' }, { status: 503 })
@@ -52,7 +63,7 @@ export async function POST(req: Request) {
   if (cooledDown(key)) return NextResponse.json({ ok: true })
   recent.set(key, Date.now())
 
-  const mail = composeDigestConfirmEmail({ email, city, confirmUrl: digestConfirmUrl(email, city) })
+  const mail = composeDigestConfirmEmail({ email, city, confirmUrl: digestConfirmUrl(email, city, yearCheck.year) })
   const res = await sendEmail({
     to: email,
     subject: mail.subject,

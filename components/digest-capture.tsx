@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import Link from 'next/link'
 import { readCity } from '@/lib/city-pref'
 import { CITY_NAMES, DEFAULT_CITY } from '@/lib/cities'
+import { parseBirthYear, profileDigits } from '@/lib/profile-shared'
 
 export const DIGEST_CAPTURE_HEADING = (city: string) => `${city}’s weekend, every Thursday. Free.`
 export const DIGEST_CAPTURE_LEDE = 'One short email with the best of the weekend — gigs, markets and free things. No spam, unsubscribe anytime.'
@@ -24,9 +25,13 @@ export const DIGEST_CAPTURE_JOIN_BUTTON = 'Join free'
 // form in both variants. Grounded in the digest subscribe route + lib/digest-capture:
 // submitting emails a signed confirmation link via the site's email
 // service (lib/email), and nobody is subscribed until that link is
-// tapped. Digest emails carry an unsubscribe (lib/newsletter).
+// tapped. Digest emails carry an unsubscribe (lib/newsletter). The
+// birth year is named because the form collects it (Children's Code
+// P0, P0-PLAN §1.3): the subscribe route requires it, carries it
+// inside the signed confirmation link, and stores it on the account
+// at confirm when the account has none.
 export const DIGEST_COLLECTION_NOTICE =
-  'VibePeep collects your email address to send you the weekly digest. Submitting just sends you a confirmation email — you’re not subscribed until you tap the link in it — and our email service sends that message. Unsubscribe anytime; every digest carries an unsubscribe link. You can ask us to access or correct your details, or make a complaint, as set out in our'
+  'VibePeep collects your email address and the year you were born to send you the weekly digest — we ask for the year because VibePeep is for people aged 15 and over, and to give under-18s extra privacy protections. Submitting just sends you a confirmation email — you’re not subscribed until you tap the link in it — and our email service sends that message. Unsubscribe anytime; every digest carries an unsubscribe link. You can ask us to access or correct your details, or make a complaint, as set out in our'
 
 export function DigestCollectionNotice() {
   return (
@@ -46,7 +51,9 @@ export function DigestCollectionNotice() {
 export function DigestCapture({ city: cityProp, className, variant = 'card' }: { city?: string; className?: string; variant?: 'card' | 'join' }) {
   const { status } = useSession()
   const inputId = useId()
+  const yearId = useId()
   const [email, setEmail] = useState('')
+  const [birthYear, setBirthYear] = useState('')
   const [city, setCity] = useState('')
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
   const [error, setError] = useState('')
@@ -62,13 +69,22 @@ export function DigestCapture({ city: cityProp, className, variant = 'card' }: {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
+    // The year is checked here first so an under-15 declaration is
+    // refused on the spot — no request, no email, no record (the
+    // subscribe route enforces the same rule server-side).
+    const yearCheck = parseBirthYear(birthYear)
+    if (yearCheck.error || yearCheck.year == null) {
+      setError(yearCheck.error ?? 'Enter the year you were born')
+      setState('error')
+      return
+    }
     setState('sending')
     setError('')
     try {
       const r = await fetch('/api/digest/subscribe', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), city: place }),
+        body: JSON.stringify({ email: email.trim(), city: place, birthYear: yearCheck.year }),
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) {
@@ -102,6 +118,18 @@ export function DigestCapture({ city: cityProp, className, variant = 'card' }: {
               onChange={(e) => setEmail(e.target.value)}
               className="h-11"
             />
+            <label htmlFor={yearId} className="sr-only">Year of birth</label>
+            <Input
+              id={yearId}
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              required
+              placeholder="Year of birth (YYYY)"
+              value={birthYear}
+              onChange={(e) => setBirthYear(profileDigits(e.target.value))}
+              className="h-11"
+            />
             <Button type="submit" className="h-11" disabled={state === 'sending'}>
               {state === 'sending' ? 'Sending…' : DIGEST_CAPTURE_JOIN_BUTTON}
             </Button>
@@ -131,6 +159,18 @@ export function DigestCapture({ city: cityProp, className, variant = 'card' }: {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="h-11 sm:max-w-xs"
+          />
+          <label htmlFor={yearId} className="sr-only">Year of birth</label>
+          <Input
+            id={yearId}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            required
+            placeholder="Year of birth (YYYY)"
+            value={birthYear}
+            onChange={(e) => setBirthYear(profileDigits(e.target.value))}
+            className="h-11 sm:max-w-[10rem]"
           />
           <Button type="submit" className="h-11" disabled={state === 'sending'}>
             {state === 'sending' ? 'Sending…' : DIGEST_CAPTURE_BUTTON}

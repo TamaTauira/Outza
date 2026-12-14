@@ -9,6 +9,8 @@ import { isPastEvent } from '@/lib/seo'
 import { boardCitiesFor, CITY_NAMES, DEFAULT_CITY } from '@/lib/cities'
 import { sydneyToday } from '@/lib/event-store'
 import { asVibe, VIBE_CATEGORIES } from '@/lib/vibe-shared'
+import { ageState } from '@/lib/profile-shared'
+import { adultsOnly } from '@/lib/newsletter/taste'
 import { PRIVATE_NO_STORE } from '@/lib/http-cache'
 import {
   buildSignals,
@@ -89,7 +91,7 @@ export async function GET(request: NextRequest) {
   const [user, venueFollows, promoterFollows, savedRows, pickRows] = await Promise.all([
     prisma.user.findUnique({
       where: { id: me.id },
-      select: { preferredCategories: true, vibeProfile: true, homeCity: true },
+      select: { preferredCategories: true, vibeProfile: true, homeCity: true, birthYear: true },
     }),
     prisma.venueFollow.findMany({
       where: { userId: me.id },
@@ -139,8 +141,27 @@ export async function GET(request: NextRequest) {
       : DEFAULT_CITY
   const cities = boardCitiesFor(boardCity)
 
+  // Children's Code P0 (P0-PLAN §1.5): a child-grade member (under
+  // 18, or age unascertained) is personalised from stated preferences
+  // only — follows, stated categories and their own saves. Their vibe
+  // answers, the one profiling input this layer takes, are discarded
+  // exactly as the digest's minor path discards them, and
+  // adults-only events are not surfaced to them as picks (the rail
+  // and the new-since strip below; their own saved gigs in the strip
+  // are theirs and stay).
+  const childGrade = ageState(user.birthYear) !== 'adult'
   const vibe = asVibe(user.vibeProfile)
-  const vibeCategories = [...new Set((vibe.vibes ?? []).flatMap((v) => VIBE_CATEGORIES[v] ?? []))]
+  const vibeCategories = childGrade ? [] : [...new Set((vibe.vibes ?? []).flatMap((v) => VIBE_CATEGORIES[v] ?? []))]
+  const dropAdultsOnly = <T extends { title: string; category: string; subTags?: string[] | null }>(rows: T[]): T[] =>
+    childGrade
+      ? rows.filter((row) => !adultsOnly({
+          ageRestriction: (row as { ageRestriction?: string | null }).ageRestriction ?? null,
+          category: row.category,
+          subTags: row.subTags ?? [],
+          title: row.title,
+          description: (row as { description?: string | null }).description ?? null,
+        }))
+      : rows
   // Saves are redacted, then presented, before they signal or speak —
   // the board's own order — so the names the signals key on are the
   // names the site itself shows, and a redacted community address can
@@ -265,14 +286,14 @@ export async function GET(request: NextRequest) {
     // Counted the way the board would show them: presented, still on,
     // publicly visible, and collapsed to one showing per night — a
     // count of raw ingest rows would overstate the news.
-    const summary = summariseNew(shapePublic(newRows), signals)
+    const summary = summariseNew(dropAdultsOnly(shapePublic(newRows)), signals)
     strip.newCount = summary.total
     strip.venueNews = summary.venues
   }
 
   const poolById = new Map<string, PoolRow>()
   for (const row of [...strongPool, ...categoryPool]) poolById.set(row.id, row)
-  const shaped = shapePublic([...poolById.values()])
+  const shaped = dropAdultsOnly(shapePublic([...poolById.values()]))
   const shapedById = new Map(shaped.map((row) => [row.id, row]))
   const candidates: PersonalCandidate[] = shaped.map((row) => ({
     id: row.id,

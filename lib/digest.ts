@@ -27,8 +27,17 @@ export async function runDueDigests() {
     return { checked: 0, sent: 0, skipped: 0, noScope: 0, blocked: 0, failed: 0, disabled: true }
   }
   const now = new Date()
+  // Children's Code P0 (P0-PLAN §1.5): the digest is marketing, and an
+  // unascertained subscriber is never sent to — a stored emailOptIn
+  // cannot take effect until the account has a birth year on record.
+  // The filter is applied here, not inside liveSubscriberWhere: the
+  // helper is shared, and each send path states its own rule. The
+  // watch mail (lib/watch-mail) applies the same birth-year filter to
+  // its own marketing sends (watch digest, saved-event reminders);
+  // moved/cancelled notices for a member's own saves are a separate
+  // transactional flow, which the Code handling leaves unaffected.
   const users = await prisma.user.findMany({
-    where: liveSubscriberWhere(),
+    where: { ...liveSubscriberWhere(), birthYear: { not: null } },
     select: { id: true, emailFrequency: true, lastDigestAt: true },
   })
   // The latest composition skip per due subscriber (composition-skip rows
