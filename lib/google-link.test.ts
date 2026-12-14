@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { encode } from 'next-auth/jwt'
+import { GOOGLE_LINK_COOKIE, googleLinkIntent, linkIntentOutcome, resolveGoogleLinkIntent, verifyGoogleLinkIntent } from './google-link'
+
+// Google account linking (owner decision 2026-12-14): the dangerous
+// email-match linking is off, and joining Google to an account is a
+// deliberate act from settings, bound by this signed intent.
+
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+const NOW = new Date('2026-12-14T00:00:00Z')
+
+test('a minted intent verifies for the account and settings page it names', () => {
+  const token = googleLinkIntent('user-123', '/account', NOW)
+  assert.deepEqual(verifyGoogleLinkIntent(token, NOW), { userId: 'user-123', returnTo: '/account' })
+  const promoter = googleLinkIntent('user-9', '/promoter/settings', NOW)
+  assert.deepEqual(verifyGoogleLinkIntent(promoter, NOW), { userId: 'user-9', returnTo: '/promoter/settings' })
+})
+
+test('a tampered or expired intent does not verify', () => {
+  const token = googleLinkIntent('user-123', '/account', NOW)
+  const [userId, code, exp, sig] = token.split('.')
+  assert.equal(verifyGoogleLinkIntent([userId, code, exp, 'x'.repeat(sig.length)].join('.'), NOW), null, 'a forged signature fails')
+  assert.equal(verifyGoogleLinkIntent(['user-999', code, exp, sig].join('.'), NOW), null, 'the account is inside the signature')
+  assert.equal(verifyGoogleLinkIntent([userId, 'p', exp, sig].join('.'), NOW), null, 'the return page is inside the signature')
+  assert.equal(verifyGoogleLinkIntent([userId, code, String(Number(exp) + 3600), sig].join('.'), NOW), null, 'the expiry is inside the signature')
+  const elevenMinutesOn = new Date(NOW.getTime() + 11 * 60_000)
+  assert.equal(verifyGoogleLinkIntent(token, elevenMinutesOn), null, 'intents expire after ten minutes')
+  assert.equal(verifyGoogleLinkIntent('not-a-token', NOW), null, 'missing fields fail closed')
+  assert.equal(verifyGoogleLinkIntent('', NOW), null)
+  assert.equal(verifyGoogleLinkIntent(undefined, NOW), null)
+  assert.equal(verifyGoogleLinkIntent(null, NOW), null)
+})
+
+test('the connect outcome never re-links an identity owned by another account', () => {
+  assert.equal(linkIntentOutcome('me', null), 'link', 'an unlinked identity may be linked')
+  assert.equal(linkIntentOutcome('me', 'me'), 'connected', 'already mine is a no-op success')
+  assert.equal(linkIntentOutcome('me', 'someone-else'), 'inuse', 'owned by another account: refuse')
+})
+
+test('the dangerous email-match linking stays off in the auth config', () => {
+  const auth = read('../auth.ts')
+  assert.ok(!auth.includes('allowDangerousEmailAccountLinking: true'), 'auth.ts must not re-enable dangerous linking')
+})
+
+test('the login door maps the not-linked error to the collision message', () => {
+  const login = read('../app/login/page.tsx')
+  assert.ok(login.includes('OAuthAccountNotLinked'), 'the login page handles the OAuthAccountNotLinked error')
+  assert.ok(login.includes('connect Google'), 'the message points at connecting Google in settings afterwards')
+})
+
+// The resolver is the callback's only door to an intent: the token
+// must verify AND the request's session JWT must decode to the same
+// account. These mint real Auth.js session JWTs with next-auth/jwt.
+const RESOLVER_SECRET = 'resolver-test-secret'
+
+async function sessionPairs(userId: string, base = 'authjs.session-token') {
+  const token = await encode({ token: { id: userId, sub: userId }, secret: RESOLVER_SECRET, salt: base })
+  return [{ name: base, value: token }]
+}
+
+test('the resolver honours an intent only for the session that owns it', async () => {
+  const intent = googleLinkIntent('user-123', '/account', NOW)
+  const cookies = [{ name: GOOGLE_LINK_COOKIE, value: intent }, ...(await sessionPairs('user-123'))]
+  assert.deepEqual(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), { userId: 'user-123', returnTo: '/account' })
+})
+
+test('the resolver ignores an intent when the session belongs to someone else', async () => {
+  const intent = googleLinkIntent('user-123', '/account', NOW)
+  const cookies = [{ name: GOOGLE_LINK_COOKIE, value: intent }, ...(await sessionPairs('user-999'))]
+  assert.equal(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), null, 'a borrowed or leftover intent never arbitrates')
+})
+
+test('the resolver ignores an intent with no decodable session behind it', async () => {
+  const intent = googleLinkIntent('user-123', '/account', NOW)
+  const intentOnly = [{ name: GOOGLE_LINK_COOKIE, value: intent }]
+  assert.equal(await resolveGoogleLinkIntent(intentOnly, RESOLVER_SECRET, NOW), null, 'no session cookie at all')
+  const junk = [...intentOnly, { name: 'authjs.session-token', value: 'not-a-jwt' }]
+  assert.equal(await resolveGoogleLinkIntent(junk, RESOLVER_SECRET, NOW), null, 'a junk cookie with the right name is not a session')
+  const wrongSecret = [{ name: GOOGLE_LINK_COOKIE, value: intent }, ...(await sessionPairs('user-123'))]
+  assert.equal(await resolveGoogleLinkIntent(wrongSecret, 'a-different-secret', NOW), null, 'a session minted under another secret does not decode')
+})
+
+test('the resolver reads a chunked session cookie', async () => {
+  const intent = googleLinkIntent('user-123', '/promoter/settings', NOW)
+  const [pair] = await sessionPairs('user-123', '__Secure-authjs.session-token')
+  const half = Math.ceil(pair.value.length / 2)
+  const cookies = [
+    { name: GOOGLE_LINK_COOKIE, value: intent },
+    { name: `${pair.name}.1`, value: pair.value.slice(half) },
+    { name: `${pair.name}.0`, value: pair.value.slice(0, half) },
+  ]
+  assert.deepEqual(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), { userId: 'user-123', returnTo: '/promoter/settings' })
+})
+
+test('a password reset severs the account’s Google link in the same transaction', () => {
+  const flow = read('./account-flow.ts')
+  const reset = flow.slice(flow.indexOf('export async function resetPassword'))
+  assert.ok(reset.includes("prisma.account.deleteMany({ where: { userId: row.userId, provider: 'google' } })"), 'resetPassword deletes the Google Account rows')
+})

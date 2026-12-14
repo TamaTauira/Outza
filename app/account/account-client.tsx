@@ -13,6 +13,7 @@ import { aboutYouStatus, profileDigits, visibleAboutErrors } from '@/lib/profile
 import { VibeCard } from './vibe-card'
 import { AccountCardHeader, SettingsSection } from '@/components/settings-section'
 import { PasswordField } from '@/components/password-field'
+import { GoogleConnect } from '@/components/google-connect'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { BrandedLoading } from '@/components/branded-loading'
 import { PageHeading } from '@/components/page-heading'
@@ -464,6 +465,9 @@ function SecurityCard({ email }: { email: string }) {
           <PasswordField value={next} onChange={(e) => setNext(e.target.value)} placeholder="New password" aria-label="New password" autoComplete="new-password" />
           <button disabled={busy} className="h-control rounded-control border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-60">Change password</button>
         </form>
+      </SettingsSection>
+      <SettingsSection className="mt-6" title="Google sign-in">
+        <GoogleConnect returnTo="/account" />
       </SettingsSection>
       <SettingsSection className="mt-6" title="Download your data" lede="A JSON file with your profile, saves, itinerary, collections, the plans you are part of and your own listings.">
         <Button asChild size="md" variant="outline"><a href="/api/me/export" download>Download your data</a></Button>

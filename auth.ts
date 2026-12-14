@@ -10,6 +10,7 @@ import { ageState } from '@/lib/profile-shared'
 import { recordAcceptance } from '@/lib/terms-accept'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
+import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent } from '@/lib/google-link'
 
 /** How often a live session re-checks its user row (revocation, role, name). */
 const SESSION_REVALIDATE_MS = 60_000
@@ -33,7 +34,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      allowDangerousEmailAccountLinking: true,
+      // Deliberately NO allowDangerousEmailAccountLinking (owner decision
+      // 2026-12-14): a Google sign-in whose email matches a password
+      // account must not silently merge into it — a planted password
+      // account would otherwise be handed to whoever later arrives via
+      // Google, password and all. Core answers that collision with
+      // OAuthAccountNotLinked, and the login door explains it. Joining
+      // Google to an account happens only deliberately, from account
+      // settings (see the signIn callback's connect branch).
     }),
     Credentials({
       credentials: { email: { label: 'Email' }, password: { label: 'Password', type: 'password' } },
@@ -78,6 +86,67 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ],
   callbacks: {
     async signIn({ user, account, profile }) {
+      if (account?.provider === 'google' && account.providerAccountId) {
+        // Connect-Google arbitration (lib/google-link). The settings
+        // surfaces mint a signed intent cookie naming the account that
+        // asked to connect; core then links an unlinked identity to the
+        // session holder and refuses one owned by another account. The
+        // intent exists so the answer lands back in settings with a
+        // clear message, and so a connect never runs the sign-up
+        // onboarding further down. It is honoured ONLY when the
+        // request's session JWT decodes to the account the intent
+        // names (resolveGoogleLinkIntent): a leftover, borrowed or
+        // planted intent can never arbitrate — or stamp anything — for
+        // a different or absent session. A failed ownership lookup is
+        // likewise "no intent": ordinary handling below decides, it is
+        // never read as "identity unlinked".
+        const store = await cookies()
+        const intent = await resolveGoogleLinkIntent(store.getAll(), process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '')
+        if (intent) {
+          let linked: { userId: string } | null = null
+          let lookupFailed = false
+          try {
+            linked = await prisma.account.findUnique({
+              where: { provider_providerAccountId: { provider: 'google', providerAccountId: account.providerAccountId } },
+              select: { userId: true },
+            })
+          } catch (err) {
+            lookupFailed = true
+            console.error('[auth] google link lookup', err instanceof Error ? err.message : err)
+          }
+          if (!lookupFailed) {
+            // Single-use: burn the intent whatever the outcome, so it
+            // can never replay against a later sign-in or silently
+            // re-link an identity the person just disconnected.
+            try {
+              store.set(GOOGLE_LINK_COOKIE, '', { path: '/', maxAge: 0 })
+            } catch {
+              // Some callback contexts expose a read-only cookie store;
+              // the settings page and disconnect also clear it.
+            }
+            const outcome = linkIntentOutcome(intent.userId, linked?.userId ?? null)
+            if (outcome === 'connected') return `${intent.returnTo}?google=connected`
+            if (outcome === 'inuse') return `${intent.returnTo}?google=inuse`
+            // 'link': core links the identity to the session holder
+            // next — and the resolver above has proven the session
+            // holder IS the account the intent names. When the Google
+            // mailbox is that account's own address and Google vouches
+            // for it, controlling that inbox is proven, so the address
+            // counts as verified — the same trust the stamp below
+            // places in a linked account's own sign-in.
+            const googleEmail = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : ''
+            if (googleEmail && (profile as { email_verified?: boolean } | undefined)?.email_verified === true) {
+              const owner = await prisma.user.findUnique({ where: { id: intent.userId }, select: { email: true } }).catch(() => null)
+              if (owner && owner.email.trim().toLowerCase() === googleEmail) {
+                await prisma.user.updateMany({ where: { id: intent.userId, emailVerified: null }, data: { emailVerified: new Date() } }).catch((err: unknown) => {
+                  console.error('[auth] google link verify', err instanceof Error ? err.message : err)
+                })
+              }
+            }
+            return true
+          }
+        }
+      }
       // RT-C16: only an explicit email_verified === true verifies the
       // address. A missing claim must not verify: providers that omit it
       // would otherwise mark every Google sign-in's email verified.

@@ -1,6 +1,6 @@
 'use client'
 
-import { Suspense, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { establishSession } from '@/lib/establish-session'
@@ -34,6 +34,30 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const created = params.get('created') === '1'
+  // Auth.js sends a refused Google sign-in back to this door with
+  // ?error=OAuthAccountNotLinked (dangerous email-match linking is off,
+  // so a Google identity never silently merges into a password
+  // account). Name that case plainly; every other auth error stays
+  // generic. A visitor who is somehow still signed in hit the other
+  // refusal — the identity belongs to a different account — so the
+  // wording follows the session, not just the code.
+  const authError = params.get('error')
+  const [doorNotice, setDoorNotice] = useState('')
+  useEffect(() => {
+    if (!authError) return
+    if (authError !== 'OAuthAccountNotLinked') { setDoorNotice('Something went wrong while signing in. Please try again.'); return }
+    let live = true
+    fetch('/api/auth/session')
+      .then((res) => { if (!res.ok) throw new Error('session check failed'); return res.json() })
+      .then((session) => {
+        if (!live) return
+        setDoorNotice(session?.user
+          ? 'That Google account is already connected to a different VibePeep account. Nothing has changed. This browser is still signed in — if that isn’t you, sign out first, then try again.'
+          : 'That Google email already has a VibePeep account that signs in with a password. Sign in with your email and password below — afterwards you can connect Google in your account settings, and sign in either way.')
+      })
+      .catch(() => { if (live) setDoorNotice('Something went wrong while signing in. Please try again.') })
+    return () => { live = false }
+  }, [authError])
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -77,8 +101,9 @@ function LoginForm({ promoterEntry, partnerEntry }: { promoterEntry: boolean; pa
         <PasswordField id="password" name="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="h-11" />
         <p className="text-right text-sm"><Link href="/forgot-password" className="inline-block min-h-11 py-1.5 -mb-1 leading-7 text-primary font-medium hover:underline">Forgot password</Link></p>
       </div>
-      {created && !error && <p className="text-sm text-foreground" role="status">You’re in. Sign in with the email and password you just picked, and peek at your inbox to verify the address.</p>}
-      {params.get('reset') === '1' && !error && <p className="text-sm text-foreground" role="status">Password updated. Sign in with the new one.</p>}
+      {created && !error && !doorNotice && <p className="text-sm text-foreground" role="status">You’re in. Sign in with the email and password you just picked, and peek at your inbox to verify the address.</p>}
+      {params.get('reset') === '1' && !error && !doorNotice && <p className="text-sm text-foreground" role="status">Password updated. Sign in with the new one.</p>}
+      {doorNotice && !error && <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{doorNotice}</p>}
       {error && <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{error}</p>}
       <Button type="submit" className="w-full h-11" disabled={loading}>
         {loading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Sign in
