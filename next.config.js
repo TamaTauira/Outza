@@ -14,6 +14,7 @@ const nextConfig = {
   },
   serverExternalPackages: ['nodemailer'],
   images: {
+    minimumCacheTTL: 2678400,
     formats: ['image/avif', 'image/webp'],
     qualities: [75, 85],
     deviceSizes: [480, 640, 750, 828, 960, 1080, 1200, 1440, 1600, 1920, 2560],
