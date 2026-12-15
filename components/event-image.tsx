@@ -176,7 +176,7 @@ export function EventImage({
   // a srcSet stage is served direct), and when the optimizer has been
   // bypassed after an error (directFor) the copies follow the sharp
   // layer back to the direct source.
-  const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 640 : 1080
+  const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 640 : 480
   const meltSrc = optimized && !stage.srcSet
     ? `/_next/image?url=${encodeURIComponent(stage.src)}&w=${meltWidth}&q=75`
     : stage.src
