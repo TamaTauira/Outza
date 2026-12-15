@@ -4,7 +4,9 @@ import { displayColumnPatch } from './images/display-spec'
 import {
   BACKFILL_BATCH,
   HOME_PASSTHROUGH_HANDLE,
+  MAX_CONSECUTIVE_FAILURES,
   backfillWhere,
+  batchAbortReason,
   displayIsReady,
   isHomePassthrough,
   parseBackfillArgs,
@@ -52,6 +54,18 @@ test('the home Humanitix PNG stays in the queue even when the listing is old or 
   const where = JSON.stringify(backfillWhere(TODAY))
   assert.match(where, new RegExp(HOME_PASSTHROUGH_HANDLE))
   assert.match(where, /imageWidth/)
+})
+
+test('the batch brake only trips on a run of consecutive failures at the tail', () => {
+  const row = (outcome: 'stored' | 'skipped' | 'failed') => ({ outcome })
+  assert.equal(MAX_CONSECUTIVE_FAILURES, 3)
+  assert.equal(batchAbortReason([]), null)
+  assert.equal(batchAbortReason([row('failed'), row('failed')]), null)
+  assert.equal(batchAbortReason([row('failed'), row('failed'), row('failed')]), 'consecutive-failures')
+  assert.equal(batchAbortReason([row('stored'), row('failed'), row('failed'), row('failed')]), 'consecutive-failures')
+  assert.equal(batchAbortReason([row('failed'), row('failed'), row('stored')]), null)
+  assert.equal(batchAbortReason([row('failed'), row('failed'), row('failed'), row('skipped')]), null)
+  assert.equal(batchAbortReason([row('failed'), row('skipped'), row('failed'), row('failed')]), null)
 })
 
 test('the stored patch fills the derivative columns and leaves the original URL alone', () => {

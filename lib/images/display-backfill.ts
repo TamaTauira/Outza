@@ -5,6 +5,25 @@ import { parseDisplayManifest } from './display-spec'
 /** One apply pass. Re-run the script to continue; finished rows are left out. */
 export const BACKFILL_BATCH = 50
 
+/** What one row's resize attempt ended with (mirrors prepareEventDisplay's return). */
+export type BackfillOutcome = 'stored' | 'skipped' | 'failed'
+
+/**
+ * A failed row is marked failed permanently, so a systemic problem (the
+ * store unreachable, bad credentials, a source host down) must not be
+ * allowed to burn a whole batch — or, driven by cron, the whole queue.
+ * This many failures in a row stops the batch; the next run retries the
+ * rows that were never started.
+ */
+export const MAX_CONSECUTIVE_FAILURES = 3
+
+/** Why a batch stopped early, or null when it should run its course. */
+export function batchAbortReason(outcomes: readonly { outcome: BackfillOutcome }[]): string | null {
+  if (outcomes.length < MAX_CONSECUTIVE_FAILURES) return null
+  const tail = outcomes.slice(-MAX_CONSECUTIVE_FAILURES)
+  return tail.every((row) => row.outcome === 'failed') ? 'consecutive-failures' : null
+}
+
 /**
  * Home still requests this Humanitix original at full size because the optimiser
  * passes the PNG through. It stays in the queue even if the date or duplicate
