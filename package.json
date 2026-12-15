@@ -119,7 +119,7 @@
     "react-hot-toast": "2.6.1",
     "react-intersection-observer": "9.8.0",
     "react-is": "19.3.1",
-    "react-resizable-panels": "2.1.3",
+    "react-resizable-panels": "4.27.2",
     "react-select": "5.10.2",
     "react-use": "17.6.1",
     "recharts": "2.15.3",
