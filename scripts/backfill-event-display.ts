@@ -29,17 +29,15 @@
  *
  * Optional: --batch 50 (1–200).
  * Times are Australia/Sydney.
+ *
+ * The counting and batching live in lib/images/display-backfill-run.ts,
+ * shared with the /api/cron/backfill-display route; this script is the
+ * command-line front end and prints the same lines it always has.
  */
 import { storageApplyTarget } from '../lib/aws-config'
 import { prisma } from '../lib/prisma'
-import { estimateDisplayStorage } from '../lib/images/display-spec'
-import { prepareEventDisplay } from '../lib/images/display-store'
-import {
-  HOME_PASSTHROUGH_HANDLE,
-  backfillWhere,
-  parseBackfillArgs,
-  shouldBackfill,
-} from '../lib/images/display-backfill'
+import { HOME_PASSTHROUGH_HANDLE, parseBackfillArgs } from '../lib/images/display-backfill'
+import { backfillReport, runBackfillBatch } from '../lib/images/display-backfill-run'
 
 function sydneyNow(): string {
   return new Intl.DateTimeFormat('en-AU', {
@@ -59,34 +57,14 @@ function mb(bytes: number): string {
 }
 
 async function report(today: Date) {
-  const where = backfillWhere(today)
-  const [queued, passthrough] = await Promise.all([
-    prisma.event.count({ where }),
-    prisma.event.count({ where: { AND: [where, { imageUrl: { contains: HOME_PASSTHROUGH_HANDLE } }] } }),
-  ])
-  const distinctRows = await prisma.$queryRaw<[{ n: number }]>`
-    SELECT count(DISTINCT "imageUrl")::int AS n
-    FROM "Event"
-    WHERE "imageUrl" IS NOT NULL
-      AND "imageWidth" IS NULL
-      AND (
-        "imageDisplay" IS NULL
-        OR COALESCE("imageDisplay"->>'failed', '') <> 'true'
-      )
-      AND (
-        ("duplicateOfId" IS NULL AND date >= ${today})
-        OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
-      )
-  `
-  const unique = Number(distinctRows[0]?.n ?? 0)
-  const estimate = estimateDisplayStorage(unique)
+  const result = await backfillReport(today)
   console.log(`Event image derivative report (${sydneyNow()})`)
   console.log('Count only. No downloads, no uploads, no row updates.')
-  console.log(`Rows still to resize: ${queued}`)
-  console.log(`Distinct original URLs: ${unique}`)
-  console.log(`Home Humanitix PNG rows still missing a derivative: ${passthrough} (${HOME_PASSTHROUGH_HANDLE})`)
-  console.log(`Estimated files: ${estimate.files} (up to 3 widths × AVIF + WebP)`)
-  console.log(`Estimated storage: ${mb(estimate.bytes)} (${estimate.bytes} bytes)`)
+  console.log(`Rows still to resize: ${result.queued}`)
+  console.log(`Distinct original URLs: ${result.distinctUrls}`)
+  console.log(`Home Humanitix PNG rows still missing a derivative: ${result.passthrough} (${HOME_PASSTHROUGH_HANDLE})`)
+  console.log(`Estimated files: ${result.estimateFiles} (up to 3 widths × AVIF + WebP)`)
+  console.log(`Estimated storage: ${mb(result.estimateBytes)} (${result.estimateBytes} bytes)`)
   console.log('Add --apply to write derivatives in batches of 50. The original image URL is kept.')
 }
 
@@ -102,31 +80,33 @@ async function apply(today: Date, batch: number) {
   let skipped = 0
   let failed = 0
   let batches = 0
+  let remaining = 0
   const failedIds: string[] = []
   for (;;) {
-    const rows = await prisma.event.findMany({
-      where: backfillWhere(today),
-      select: { id: true, imageUrl: true, imageWidth: true, imageDisplay: true, duplicateOfId: true, date: true },
-      orderBy: { id: 'asc' },
-      take: batch,
+    const result = await runBackfillBatch(today, batch, undefined, {
+      onBatchStart: (count) => {
+        batches += 1
+        console.log(`Batch ${batches}: ${count} rows (${sydneyNow()})`)
+      },
+      onOutcome: (row) => {
+        console.log(`  ${row.id} ${row.outcome} ${row.host}`)
+      },
     })
-    const todo = rows.filter((row) => shouldBackfill(row, today))
-    if (!todo.length) break
-    batches += 1
-    console.log(`Batch ${batches}: ${todo.length} rows (${sydneyNow()})`)
-    for (const row of todo) {
-      const outcome = await prepareEventDisplay(row.id, { force: true, evenIfLocked: true })
-      if (outcome === 'stored') stored += 1
-      else if (outcome === 'failed') {
-        failed += 1
-        failedIds.push(row.id)
-      } else skipped += 1
-      let host = ''
-      try { host = row.imageUrl ? new URL(row.imageUrl).hostname : '' } catch { host = '' }
-      console.log(`  ${row.id} ${outcome} ${host}`)
+    if (!result.ok) {
+      console.error(result.message)
+      process.exit(1)
+    }
+    remaining = result.remaining
+    if (!result.processed) break
+    stored += result.stored
+    skipped += result.skipped
+    failed += result.failed
+    failedIds.push(...result.failedIds)
+    if (result.aborted) {
+      console.log(`Batch stopped early: ${result.aborted}. Unstarted rows stay queued; run it again to continue.`)
+      break
     }
   }
-  const remaining = await prisma.event.count({ where: backfillWhere(today) })
   console.log(`Backfill finished (${sydneyNow()})`)
   console.log(`Batches: ${batches}`)
   console.log(`Stored: ${stored}`)

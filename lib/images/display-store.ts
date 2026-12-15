@@ -73,8 +73,12 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
   } catch (err) {
     const attempts = (manifest?.attempts ?? 0) + 1
     const giveUp = opts.force || attempts >= MAX_ATTEMPTS
-    await prisma.event.update({
-      where: { id: eventId },
+    // Mark failed only while the row still has no stored width. A width is
+    // written solely by the success patch above, so if another run stored
+    // a derivative for this row while this run was working, the failure
+    // must not overwrite it — the row is done, not failed.
+    const marked = await prisma.event.updateMany({
+      where: { id: eventId, imageWidth: null },
       data: {
         imageDisplay: {
           v: DISPLAY_VERSION,
@@ -83,9 +87,9 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
           attempts,
         },
       },
-    }).catch(() => {})
+    }).catch(() => null)
     console.error('[images] display resize failed', eventId, err instanceof Error ? err.message : err)
-    return 'failed'
+    return marked && marked.count === 0 ? 'skipped' : 'failed'
   }
 }
 
