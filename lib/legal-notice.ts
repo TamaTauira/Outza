@@ -164,7 +164,49 @@ async function reconcileStrandedClaims(
  */
 const MAX_SEND_ATTEMPTS_PER_DOC = 60
 const SEND_PHASE_BUDGET_MS = 120_000
-const RECIPIENT_LIMIT = 500
+export const RECIPIENT_PAGE_SIZE = 500
+
+/**
+ * One page of recipients in stable (createdAt, id) order. A short page is
+ * the end of the set; a full page may have more behind it, so the walk
+ * always probes one page further rather than guessing from the page size.
+ */
+export function recipientPage<T extends { id: string }>(
+  users: T[],
+  pageSize: number,
+): { users: T[]; nextCursor: string | null; exhausted: boolean } {
+  const exhausted = users.length < pageSize
+  return {
+    users,
+    nextCursor: exhausted || users.length === 0 ? null : users[users.length - 1].id,
+    exhausted,
+  }
+}
+
+/**
+ * Walks every recipient exactly once, page by page in the fetcher's stable
+ * order, until the set is exhausted or `visit` returns 'stop' (the phase
+ * bounds). `exhausted` is true only when every user was visited and the
+ * final page came back short — anything else means the phase was cut short
+ * and must be reported as truncated.
+ */
+export async function walkRecipients<T extends { id: string }>(
+  fetchPage: (cursor: string | null) => Promise<T[]>,
+  pageSize: number,
+  visit: (user: T) => Promise<'continue' | 'stop'>,
+): Promise<{ exhausted: boolean; visited: number }> {
+  let cursor: string | null = null
+  let visited = 0
+  for (;;) {
+    const page = recipientPage(await fetchPage(cursor), pageSize)
+    for (const user of page.users) {
+      visited += 1
+      if ((await visit(user)) === 'stop') return { exhausted: false, visited }
+    }
+    if (page.exhausted) return { exhausted: true, visited }
+    cursor = page.nextCursor
+  }
+}
 
 /**
  * When the terms or privacy version changes, tell account holders once.
@@ -207,56 +249,67 @@ export async function runLegalNotices() {
     }
     const templateId = doc === 'terms' ? ('L1' as const) : ('L2' as const)
     await seedClaimsFromDeliveryLog(doc, version, templateId)
-    const users = await prisma.user.findMany({
-      select: { id: true, email: true },
-      orderBy: { createdAt: 'asc' },
-      take: RECIPIENT_LIMIT,
-    })
-    const recipients = users.filter((user: { id: string; email: string }) => !isQaOrFixtureEmail(user.email))
     let sent = 0
     let alreadyNotified = 0
     let failed = 0
     let examined = 0
     const startedAt = Date.now()
     const href = `${siteUrl()}${LEGAL_DOCS[doc].path}`
-    for (const user of recipients) {
-      if (
-        examined > 0 &&
-        (sent + failed >= MAX_SEND_ATTEMPTS_PER_DOC || Date.now() - startedAt > SEND_PHASE_BUDGET_MS)
-      ) {
-        break
-      }
-      examined += 1
-      const fresh = await claimNotice(doc, version, user.id)
-      if (!fresh) {
-        alreadyNotified += 1
-        continue
-      }
-      let delivered = false
-      try {
-        const result =
-          doc === 'terms'
-            ? await sendTemplate('L1', user.email, { href }, user.id)
-            : await sendTemplate('L2', user.email, { href, bullets: PRIVACY_CHANGE_NOTES }, user.id)
-        delivered = result.ok
-      } catch (err) {
-        console.error(
-          '[legal-notice] send threw',
-          doc,
-          version,
-          err instanceof Error ? err.message : err,
-        )
-      }
-      if (delivered) {
-        sent += 1
-      } else {
-        failed += 1
-        await releaseClaim(doc, version, user.id)
-      }
-    }
-    // A full page means there may be accounts the query never returned; the
-    // phase counts as truncated so the marker cannot seal over them.
-    const truncated = examined < recipients.length || users.length >= RECIPIENT_LIMIT
+    // Page through ALL account holders in stable (createdAt, id) order: the
+    // old single take-500 query never examined accounts beyond the oldest
+    // 500, so a version could never finish notifying. The phase bounds
+    // still stop the walk early; that stop is reported as truncated below.
+    const { exhausted } = await walkRecipients(
+      (cursor: string | null) =>
+        prisma.user.findMany({
+          select: { id: true, email: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: RECIPIENT_PAGE_SIZE,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        }),
+      RECIPIENT_PAGE_SIZE,
+      async (user: { id: string; email: string }) => {
+        if (isQaOrFixtureEmail(user.email)) return 'continue' as const
+        if (
+          examined > 0 &&
+          (sent + failed >= MAX_SEND_ATTEMPTS_PER_DOC || Date.now() - startedAt > SEND_PHASE_BUDGET_MS)
+        ) {
+          return 'stop' as const
+        }
+        examined += 1
+        const fresh = await claimNotice(doc, version, user.id)
+        if (!fresh) {
+          alreadyNotified += 1
+          return 'continue' as const
+        }
+        let delivered = false
+        try {
+          const result =
+            doc === 'terms'
+              ? await sendTemplate('L1', user.email, { href }, user.id)
+              : await sendTemplate('L2', user.email, { href, bullets: PRIVACY_CHANGE_NOTES }, user.id)
+          delivered = result.ok
+        } catch (err) {
+          console.error(
+            '[legal-notice] send threw',
+            doc,
+            version,
+            err instanceof Error ? err.message : err,
+          )
+        }
+        if (delivered) {
+          sent += 1
+        } else {
+          failed += 1
+          await releaseClaim(doc, version, user.id)
+        }
+        return 'continue' as const
+      },
+    )
+    // The phase counts as truncated unless the walk reached the end of the
+    // recipient set: a phase stopped early by the attempt or budget bounds
+    // has accounts it never examined, so the marker cannot seal over them.
+    const truncated = !exhausted
     const stranded = truncated ? 0 : await reconcileStrandedClaims(doc, version, templateId)
     // The global marker only advances when the whole list has been worked
     // with nothing left failed or stranded: from then on the fast path skips

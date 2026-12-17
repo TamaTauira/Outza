@@ -10,7 +10,7 @@ const out = path.resolve(process.argv[2] || 'tmp/email-previews')
 mkdirSync(out, { recursive: true })
 const links: string[] = []
 for (const id of CATALOGUE_IDS) {
-  const mail = renderTemplate(id as TemplateId)
+  const mail = renderTemplate(id as TemplateId, undefined, { preview: true })
   const file = `${id}.html`
   writeFileSync(path.join(out, file), mail.html)
   writeFileSync(path.join(out, `${id}.txt`), mail.text)

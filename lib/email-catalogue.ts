@@ -61,6 +61,19 @@ export type CatalogueEntry = {
   paragraphs: string[]
   cta?: string
   reason?: string
+  /**
+   * Fields a production render must be given: the fields the copy actually
+   * interpolates, plus the CTA href where the CTA needs a real link. A
+   * production render missing any of these throws (fail closed) instead of
+   * substituting sample fiction.
+   */
+  required: (keyof MailData)[]
+  /**
+   * Machine-readable do-not-wire marker: when set, this template must not
+   * be rendered or sent in production mode until it is replaced to spec.
+   * Preview/fixture rendering stays possible behind the preview flag.
+   */
+  blocked?: string
 }
 
 type Spec = CatalogueEntry & {
@@ -112,9 +125,68 @@ function fill(template: string, data: MailData): string {
   })
 }
 
-function spec(row: Omit<Spec, 'subject' | 'paragraphs' | 'subjectOf' | 'paragraphsOf'> & { subject: string; paragraphs: string[]; subjectOf?: Spec['subjectOf']; paragraphsOf?: Spec['paragraphsOf'] }): Spec {
+/**
+ * Do-not-wire guards (board email audit P0-6): these templates must not be
+ * wired to a sender until replaced to spec. The production render path
+ * throws on them; the admin catalogue marks them and its test-send refuses
+ * them. Preview/fixture rendering stays possible behind the preview flag.
+ */
+const BLOCKED_TEMPLATES: Partial<Record<TemplateId, string>> = {
+  A5: 'Do not wire: the email-changed alarm is not to spec — it needs oldEmail/newEmail fields, a send to the old address, and a signed secure-account CTA (today its CTA links to the homepage).',
+  C5: 'Do not wire: the price-or-time changed template cannot express a price change at all, and the live C7 path already covers time/date changes.',
+}
+
+/**
+ * Production required fields per template, calibrated against what every
+ * live caller actually supplies (board email audit P0-7): the fields the
+ * copy interpolates, plus the CTA href where the CTA needs a real link
+ * (a token or manage link, not a generic page). Templates whose CTA falls
+ * back to a real generic page do not list href.
+ */
+const REQUIRED_FIELDS: Partial<Record<TemplateId, (keyof MailData)[]>> = {
+  A1: ['href'],
+  A2: ['href'],
+  A3: ['href'],
+  A4: ['href'],
+  A7: ['email'],
+  L2: ['bullets'],
+  C1: ['name'],
+  C5: ['event', 'oldTime', 'time'],
+  C6: ['event', 'date', 'time'],
+  C7: ['event', 'oldDate', 'oldTime'],
+  C8: ['event', 'time'],
+  C9: ['who', 'plan'],
+  C10: ['plan'],
+  P1: ['event', 'code', 'href'],
+  P2: ['event', 'href', 'manageHref', 'posterHref'],
+  P3: ['event', 'href'],
+  P4: ['event', 'reason'],
+  P5: ['event', 'reason'],
+  P6: ['event'],
+  P7: ['event'],
+  P8: ['event', 'reason'],
+  P9: ['venue', 'code', 'href'],
+  P10: ['venue'],
+  P11: ['venue', 'reason'],
+  P12: ['venue'],
+  P13: ['event'],
+  P14: ['event'],
+  P17: ['event', 'endDate'],
+  P18: ['endDate', 'amount'],
+  P19: ['when'],
+  S2: ['reason'],
+  B1: ['amount'],
+  B2: ['amount'],
+  B3: ['endDate'],
+  B4: ['amount'],
+  B6: ['amount'],
+}
+
+function spec(row: Omit<Spec, 'subject' | 'paragraphs' | 'subjectOf' | 'paragraphsOf' | 'required' | 'blocked'> & { subject: string; paragraphs: string[]; subjectOf?: Spec['subjectOf']; paragraphsOf?: Spec['paragraphsOf'] }): Spec {
   return {
     ...row,
+    required: REQUIRED_FIELDS[row.id] ?? [],
+    ...(BLOCKED_TEMPLATES[row.id] ? { blocked: BLOCKED_TEMPLATES[row.id] } : {}),
     subjectOf: row.subjectOf ?? ((d) => fill(row.subject, d)),
     paragraphsOf: row.paragraphsOf ?? ((d) => row.paragraphs.map((line) => fill(line, d))),
   }
@@ -662,12 +734,19 @@ const PREHEADER: Record<TemplateId, string> = {
 
 function listingExtras(row: Spec, data: MailData): string {
   if (row.id !== 'P2' && row.id !== 'P3') return ''
+  // A link whose href was not supplied is omitted — never a /sample
+  // fallback. Preview renders pass explicit sample hrefs (see
+  // renderTemplate), so only they can produce those links.
+  const parts: string[] = []
+  if (data.manageHref) {
+    parts.push(`<p style="margin:12px 0 0;">${emailLink(data.manageHref, 'Edit, postpone or take it down')}</p>`)
+  }
+  if (data.posterHref) {
+    parts.push(`<p style="margin:8px 0;">${emailLink(data.posterHref, 'Printable poster')}</p>`)
+  }
   const listing = data.href || HOME
-  const manage = data.manageHref || `${HOME}/local/manage/sample`
-  const poster = data.posterHref || `${HOME}/local/poster/sample`
-  return `<p style="margin:12px 0 0;">${emailLink(manage, 'Edit, postpone or take it down')}</p>
-<p style="margin:8px 0;">${emailLink(poster, 'Printable poster')}</p>
-<p class="mu" style="margin:0;font-size:14px;color:${EMAIL_C.muted};">Listing: ${emailLink(listing, 'Open the listing page')}</p>`
+  parts.push(`<p class="mu" style="margin:0;font-size:14px;color:${EMAIL_C.muted};">Listing: ${emailLink(listing, 'Open the listing page')}</p>`)
+  return parts.join('\n')
 }
 
 function shell(row: Spec, data: MailData): { subject: string; html: string; text: string } {
@@ -830,16 +909,60 @@ export function catalogueEntry(id: string): CatalogueEntry | null {
   return entry
 }
 
-export function renderTemplate(id: TemplateId, data?: MailData): { subject: string; html: string; text: string } {
+export type RenderOptions = {
+  /**
+   * Preview/fixture rendering only: the SAMPLE_MAIL underlay applies and
+   * blocked templates may render. Every production caller — sendTemplate
+   * and the direct renderTemplate+sendEmail paths — renders WITHOUT this
+   * flag, so missing required fields and blocked templates throw instead
+   * of mailing sample fiction.
+   */
+  preview?: boolean
+}
+
+export function renderTemplate(id: TemplateId, data?: MailData, opts?: RenderOptions): { subject: string; html: string; text: string } {
   const row = SPECS.find((item) => item.id === id)
   if (!row) throw new Error(`Unknown email template ${id}`)
-  if (row.composer === 'newsletter') return sampleNewsletter()
-  if (row.composer === 'watch') return sampleWatchEmail()
-  if (row.composer === 'reminder') return sampleReminder()
-  if (id === 'P15') return previewPromoterReport()
-  if (id === 'P16') return previewVenueMonthly()
-  const filled = merged(data)
-  if (id === 'C1' && !data?.name) filled.name = 'there'
+  const preview = opts?.preview === true
+  if (row.blocked && !preview) {
+    console.error(`[email] blocked template ${id} refused in production render: ${row.blocked}`)
+    throw new Error(`Email template ${id} is blocked from production use: ${row.blocked}`)
+  }
+  if (row.composer || id === 'P15' || id === 'P16') {
+    // These ids have no shell composition: via this renderer they only ever
+    // produced sample fixtures. Their live sends use dedicated composers
+    // (newsletter, watch/reminder, promoter report, venue monthly), so a
+    // production render here would be sample fiction — fail closed.
+    if (!preview) {
+      console.error(`[email] template ${id} refused in production render: preview-only via renderTemplate`)
+      throw new Error(`Email template ${id} is preview-only via renderTemplate; live sends use its dedicated composer`)
+    }
+    if (row.composer === 'newsletter') return sampleNewsletter()
+    if (row.composer === 'watch') return sampleWatchEmail()
+    if (row.composer === 'reminder') return sampleReminder()
+    if (id === 'P15') return previewPromoterReport()
+    return previewVenueMonthly()
+  }
+  if (preview) {
+    const filled = merged(data)
+    if (id === 'C1' && !data?.name) filled.name = 'there'
+    if (id === 'P2' || id === 'P3') {
+      // The sample composition keeps its manage/poster links; production
+      // renders below omit any link whose href was not supplied.
+      filled.manageHref = filled.manageHref || `${HOME}/local/manage/sample`
+      filled.posterHref = filled.posterHref || `${HOME}/local/poster/sample`
+    }
+    return shell(row, filled)
+  }
+  const filled: MailData = { ...(data ?? {}) }
+  const missing = row.required.filter((key) => {
+    const value = filled[key]
+    return Array.isArray(value) ? value.length === 0 : typeof value !== 'string' || value.trim() === ''
+  })
+  if (missing.length) {
+    console.error(`[email] template ${id} missing required field(s) in production render: ${missing.join(', ')}`)
+    throw new Error(`Email template ${id} is missing required field(s): ${missing.join(', ')}`)
+  }
   return shell(row, filled)
 }
 

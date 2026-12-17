@@ -11,7 +11,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url)
   const id = url.searchParams.get('id') || ''
   if (!CATALOGUE_IDS.includes(id as TemplateId)) return NextResponse.json({ error: 'Unknown template' }, { status: 404 })
-  const mail = renderTemplate(id as TemplateId)
+  const mail = renderTemplate(id as TemplateId, undefined, { preview: true })
   const text = url.searchParams.get('format') === 'text'
   return new NextResponse(text ? mail.text : mail.html, {
     headers: {

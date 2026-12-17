@@ -24,7 +24,7 @@ export default async function AdminEmailsPage({ searchParams }: { searchParams: 
   const specs = catalogueSpecs().map(({ subjectOf: _s, paragraphsOf: _p, ctaOf: _c, bulletsOf: _b, composer: _o, ...entry }) => entry)
   const selected = specs.find((row) => row.id === params.id) ?? specs.find((row) => row.id === 'C2') ?? specs[0]
   const width = params.width === '375' ? 375 : 600
-  const mail = renderTemplate(selected.id as TemplateId)
+  const mail = renderTemplate(selected.id as TemplateId, undefined, { preview: true })
   const inbox = configuredTestInbox()
   let messages: { id: string; topic: string; email: string; status: string; category: string | null; urgency: string | null; createdAt: Date }[] = []
   try {
@@ -45,7 +45,7 @@ export default async function AdminEmailsPage({ searchParams }: { searchParams: 
           {specs.map((row) => (
             <Link key={row.id} href={`/admin/emails?id=${row.id}&width=${width}`} className={`rounded-lg px-3 py-2 text-sm ${row.id === selected.id ? 'bg-foreground text-background' : 'hover:bg-muted'}`}>
               <span className="font-semibold">{row.id}</span> {row.name}
-              <span className="mt-0.5 block text-xs opacity-70">{row.priority} · {row.wired ? 'wired' : 'preview only'}</span>
+              <span className="mt-0.5 block text-xs opacity-70">{row.priority} · {row.wired ? 'wired' : 'preview only'}{row.blocked ? ' · BLOCKED — do not wire' : ''}</span>
             </Link>
           ))}
         </nav>
@@ -55,6 +55,9 @@ export default async function AdminEmailsPage({ searchParams }: { searchParams: 
           <p className="mt-1 text-sm text-muted-foreground">
             Banner: {selected.banner}.png{selected.needsNewBanner ? ' — needs a new banner' : ''} · {selected.kind}
           </p>
+          {selected.blocked && (
+            <p className="mt-1 text-sm font-semibold text-destructive">Blocked — do not wire. {selected.blocked}</p>
+          )}
           <div className="mt-3 flex gap-2 text-sm">
             <Link href={`/admin/emails?id=${selected.id}&width=600`} className={width === 600 ? 'font-semibold' : 'underline'}>Desktop</Link>
             <Link href={`/admin/emails?id=${selected.id}&width=375`} className={width === 375 ? 'font-semibold' : 'underline'}>375px</Link>

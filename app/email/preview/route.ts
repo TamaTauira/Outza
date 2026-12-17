@@ -33,7 +33,7 @@ export function GET(req: Request) {
     if (!CATALOGUE_IDS.includes(id as TemplateId)) {
       return new NextResponse('Unknown email', { status: 404, headers })
     }
-    const mail = renderTemplate(id as TemplateId)
+    const mail = renderTemplate(id as TemplateId, undefined, { preview: true })
     return page(text ? mail.text : mail.html, text ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8')
   }
   const mail = sampleWatchEmail()
