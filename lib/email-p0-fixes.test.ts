@@ -132,7 +132,7 @@ test('preview render still composes samples, including the P3 sample links', () 
   assert.match(mail.html, /local\/manage\/sample/)
   assert.match(mail.html, /local\/poster\/sample/)
   const welcome = renderTemplate('C1', undefined, { preview: true })
-  assert.match(welcome.text, /Hey Sam,/)
+  assert.match(welcome.text, /Hey there,/)
 })
 
 test('every live template renders in production mode with its real callers’ field shapes', () => {
