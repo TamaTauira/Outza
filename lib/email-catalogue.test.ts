@@ -10,7 +10,7 @@ function visible(value: string) {
 test('every catalogue template has html and text, a logo, and no brand slip', () => {
   assert.equal(CATALOGUE_IDS.length, 51)
   for (const id of CATALOGUE_IDS) {
-    const mail = renderTemplate(id as TemplateId)
+    const mail = renderTemplate(id as TemplateId, undefined, { preview: true })
     const entry = catalogueEntry(id)
     assert.ok(entry)
     assert.match(mail.html, /alt="VibePeep:/)

@@ -19,7 +19,10 @@ export async function POST(req: Request) {
   const allowed = assertTestInbox(String(body.to || ''))
   if (!allowed.ok) return NextResponse.json({ error: allowed.error }, { status: 400 })
   const row = catalogueEntry(id)
-  const mail = renderTemplate(id as TemplateId)
+  if (row?.blocked) {
+    return NextResponse.json({ error: `${id} is blocked and cannot be test-sent. ${row.blocked}` }, { status: 403 })
+  }
+  const mail = renderTemplate(id as TemplateId, undefined, { preview: true })
   const result = await sendEmail({
     to: allowed.to,
     subject: `[test] ${mail.subject}`.slice(0, 120),
