@@ -146,8 +146,7 @@ export function renderHtml(r: RenderInput): string {
     r.sponsoredPos === 'end' ? sponsoredBlock(r) : '',
     emailBodyCell(`<p class="tx" style="margin:0 0 8px;font-family:${EMAIL_FONT};font-size:20px;line-height:1.3;font-weight:800;color:${EMAIL_C.ink};">Still got room in your calendar?</p>
 <p class="mu" style="margin:0 0 16px;font-family:${EMAIL_FONT};font-size:15px;line-height:1.5;color:${EMAIL_C.muted};">There’s plenty more happening. Go on, make some plans.</p>
-${emailButton(go(r, 'explore', 'explore'), `Explore what’s on in ${r.city}`)}
-<p class="tx" style="margin:20px 0 0;font-family:${EMAIL_FONT};font-size:16px;line-height:1.3;font-weight:800;color:${EMAIL_C.ink};">See you out there.</p>`),
+${emailButton(go(r, 'explore', 'explore'), `Explore what’s on in ${r.city}`)}`),
   ].join('')
 
   return emailDocument({
@@ -187,7 +186,7 @@ export function renderText(r: RenderInput): string {
     chunk(`HOT PICKS IN ${r.city.toUpperCase()}`, r.popular, 'popular'),
     r.sponsoredPos === 'end' && r.sponsored.length && `${SPONSORED_TEXT_HEADING}\n\n${r.sponsored.map((s) => block(s, 'sponsored')).join('\n\n')}`,
     `Still got room in your calendar? There's plenty more happening.\nExplore what's on in ${r.city}: ${go(r, 'explore', 'explore')}`,
-    `See you out there.\nManage preferences: ${go(r, 'footer', 'prefs')}\nUnsubscribe: ${unsubscribeUrl(r.userId, r.ctx.sendId)}\nPrivacy: ${siteUrl()}/privacy\n${EMAIL_OPT_OUT_LINE}\n${EMAIL_ADDRESS}`,
+    `Manage preferences: ${go(r, 'footer', 'prefs')}\nUnsubscribe: ${unsubscribeUrl(r.userId, r.ctx.sendId)}\nPrivacy: ${siteUrl()}/privacy\n${EMAIL_OPT_OUT_LINE}\n${EMAIL_ADDRESS}`,
   ]
   return parts.filter(Boolean).join('\n\n')
 }
