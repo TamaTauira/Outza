@@ -14,6 +14,7 @@
 import { createHash } from 'crypto'
 import nodemailer from 'nodemailer'
 import type { Transporter } from 'nodemailer'
+import { emailPlain } from '@/lib/email-brand'
 
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails'
 
@@ -47,22 +48,33 @@ export type MailTag = { name: string; value: string }
 export type MailKind = 'marketing' | 'report' | 'transactional'
 
 /**
- * RFC 8058 one-click headers.
- * Added when an https unsubscribe URL is already available.
- * Marketing and promoter reports pass that URL. Pure transactional mail does not, unless a caller already has one.
+ * RFC 8058 one-click headers — the single kind→List-Unsubscribe policy.
+ * Added when an https unsubscribe URL is available and the kind carries one:
+ * marketing and promoter/venue reports do. Transactional mail never does,
+ * even when a caller happens to hold a URL, unless the caller passes the
+ * explicit `force` flag (a deliberate, visible exception — not a default).
  */
 export function listUnsubscribeHeaders(opts: {
   kind?: MailKind | null
   unsubscribeUrl?: string | null
   /** Mailto fallback. Omitted when unset, or when the address would show the old product name. */
   mailto?: string | null
+  /** Explicit exception: attach the headers to transactional mail anyway. */
+  force?: boolean
 }): Record<string, string> {
-  const url = opts.unsubscribeUrl?.trim() ?? ''
-  if (!/^https:\/\/[^\s>]+$/i.test(url)) return {}
   const kind = opts.kind ?? 'transactional'
   if (kind !== 'marketing' && kind !== 'report' && kind !== 'transactional') return {}
+  if (kind === 'transactional' && !opts.force) return {}
+  const url = opts.unsubscribeUrl?.trim() ?? ''
   const mail = opts.mailto?.trim() ?? ''
   const mailtoOk = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(mail) && !/outza/i.test(mail)
+  if (!/^https:\/\/[^\s>]+$/i.test(url)) {
+    // No signed one-click target: never advertise one-click (no
+    // List-Unsubscribe-Post, no unsigned endpoint that would 400). A
+    // mailto entry may remain on its own — it is a request a person
+    // reads, not a one-click claim.
+    return mailtoOk ? { 'List-Unsubscribe': `<mailto:${mail}?subject=unsubscribe>` } : {}
+  }
   const list = mailtoOk ? `<mailto:${mail}?subject=unsubscribe>, <${url}>` : `<${url}>`
   return {
     'List-Unsubscribe': list,
@@ -394,6 +406,103 @@ async function deliverResend(opts: { to: string; subject: string; html: string; 
   }
 }
 
+/**
+ * Derive a READABLE plain-text part from an email HTML document. Head-only
+ * material must never leak into the text part: <style>, <script> and
+ * <title> contents, hidden elements (the preheader) and MSO conditional
+ * comments are removed first — downlevel-revealed content (the real
+ * button table) is kept, only its markers go — then links become
+ * "label (URL)", block-level structure becomes line breaks, and only
+ * then are the remaining tags stripped (emailPlain). Deriving straight
+ * from the raw document would hand text-only readers the page title
+ * followed by the stylesheet, and no way to act on the CTA.
+ */
+/**
+ * Remove elements a sighted reader never sees: inline display:none (the
+ * hidden preheader), the hidden attribute, and the statsStack phone-card
+ * duplicate (hidden by class on wide screens — the statsWide table is the
+ * copy the text part keeps, so figures are not doubled). Balanced-tag
+ * scan, because the stack cards nest divs.
+ */
+function stripHiddenElements(html: string): string {
+  let out = html
+  for (;;) {
+    const tagRe = /<([a-z][a-z0-9]*)\b([^>]*)>/gi
+    let removed = false
+    let match: RegExpExecArray | null
+    while ((match = tagRe.exec(out)) !== null) {
+      const [open, tag, attrs] = match
+      if (open.endsWith('/>')) continue
+      const hidden = /display\s*:\s*none/i.test(attrs)
+        || /\bhidden(\s|=|$)/i.test(attrs)
+        || /class\s*=\s*["'][^"']*\bstatsStack\b[^"']*["']/i.test(attrs)
+      if (!hidden) continue
+      const scan = new RegExp(`</?${tag}\\b[^>]*>`, 'gi')
+      scan.lastIndex = match.index + open.length
+      let depth = 1
+      let end = -1
+      let inner: RegExpExecArray | null
+      while ((inner = scan.exec(out)) !== null) {
+        if (inner[0].startsWith('</')) {
+          depth -= 1
+          if (depth === 0) { end = inner.index + inner[0].length; break }
+        } else if (!inner[0].endsWith('/>')) {
+          depth += 1
+        }
+      }
+      out = end === -1 ? out.slice(0, match.index) : out.slice(0, match.index) + ' ' + out.slice(end)
+      removed = true
+      break
+    }
+    if (!removed) return out
+  }
+}
+
+export function plainTextFromHtml(html: string): string {
+  const withoutHead = stripHiddenElements(html
+    // Downlevel-hidden MSO blocks (the VML button) go entirely;
+    // downlevel-revealed blocks (<!--[if !mso]><!--> … <!--<![endif]-->)
+    // keep their content — only the markers go. Deleting revealed blocks
+    // whole is what used to eat the real button table and its CTA label.
+    .replace(/<!--\[if[^\]]*\]>(?!<!-->)[\s\S]*?<!\[endif\]-->/gi, ' ')
+    .replace(/<!--\[if[^\]]*\]><!-->/gi, ' ')
+    .replace(/<!--<!\[endif\]-->/gi, ' ')
+    .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<title[\s\S]*?<\/title>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' '))
+  // Actionable links survive as "label (URL)" — a text-only reader must
+  // still be able to act, above all on the CTA button. A label that is
+  // already the URL (paste links) is not doubled; image-only links
+  // (header, socials) carry no label and drop out.
+  const withLinks = withoutHead.replace(
+    /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi,
+    (_whole, dq: string | undefined, sq: string | undefined, inner: string) => {
+      const href = (dq ?? sq ?? '').replace(/&amp;/g, '&').trim()
+      const label = emailPlain(inner).replace(/\s+/g, ' ').trim()
+      if (!/^(https?:|mailto:|tel:)/i.test(href)) return label
+      if (!label) return ' '
+      return label === href ? href : `${label} (${href})`
+    },
+  )
+  const withBreaks = withLinks
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '\n- ')
+    .replace(/<\/(td|th)>/gi, ' ')
+    .replace(/<\/(p|div|tr|table|h[1-6]|li|ul|ol|section|header|footer)>/gi, '\n')
+  const decoded = withBreaks
+    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, code: string) => String.fromCodePoint(parseInt(code, 16)))
+    .replace(/&zwnj;/gi, '')
+  return emailPlain(decoded)
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 export async function sendEmail(opts: {
   to: string
   subject: string
@@ -404,6 +513,12 @@ export async function sendEmail(opts: {
   /** Marketing and report mail pass an unsubscribe URL. Verify and reset stay transactional and omit it. */
   kind?: MailKind
   unsubscribeUrl?: string
+  /**
+   * Pre-built headers from the one header policy (templateMailHeaders for
+   * catalogue mail). When passed, these are used as-is instead of deriving
+   * headers from kind/unsubscribeUrl here.
+   */
+  headers?: Record<string, string>
   /** Defaults to the From mailbox. Contact mail sets this to the person who wrote in. */
   replyTo?: string
 }): Promise<SendEmailResult> {
@@ -417,16 +532,22 @@ export async function sendEmail(opts: {
   const { emailSuppressed } = await import('@/lib/email-suppression')
   if (await emailSuppressed(to)) return { ok: false, error: 'This address is suppressed after a bounce or complaint' }
   const { supportEmail } = await import('@/lib/site')
-  const headers = listUnsubscribeHeaders({
+  const headers = opts.headers ?? listUnsubscribeHeaders({
     kind: opts.kind,
     unsubscribeUrl: opts.unsubscribeUrl,
     mailto: supportEmail(),
   })
+  // Plain text is guaranteed here, not by caller discipline: a caller that
+  // supplies no text (or an empty one) gets a part derived from the HTML,
+  // so both transports always receive a non-empty text part. A supplied
+  // text part passes through untouched.
+  const derivedText = plainTextFromHtml(opts.html)
+  const text = opts.text?.trim() ? opts.text : derivedText || opts.subject
   const message = {
     to,
     subject: opts.subject,
     html: opts.html,
-    text: opts.text,
+    text,
     ...(opts.replyTo?.trim() ? { replyTo: opts.replyTo.trim() } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
   }

@@ -3,6 +3,7 @@ import { sendEmail } from '@/lib/email'
 import { emailBodyCell, emailButton, emailDocument } from '@/lib/email-brand'
 import { renderTemplate, type TemplateId } from '@/lib/email-catalogue'
 import { sendPasswordChanged, sendWelcome } from '@/lib/customer-mail'
+import { formatAud } from '@/lib/tiers'
 import { siteUrl } from '@/lib/site-url'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import {
@@ -182,22 +183,78 @@ export async function runTrialReminders() {
   const rows = await prisma.organiserSubscription.findMany({
     where: {
       status: 'TRIALING',
+      // Already-cancelled trials will not be charged: reminding them of
+      // a coming charge would be a false claim.
+      cancelAtPeriodEnd: false,
       trialRemindedAt: null,
       currentPeriodEnd: { gt: now, lte: horizon },
     },
-    include: { user: { select: { email: true, name: true } }, plan: { select: { name: true } } },
+    include: { user: { select: { email: true, name: true } }, plan: { select: { name: true, monthlyCents: true } } },
     take: 50,
   })
   let sent = 0
   let skipped = 0
   for (const row of rows) {
     if (!row.currentPeriodEnd || !trialReminderDue(row.currentPeriodEnd, now)) { skipped++; continue }
+    if (row.cancelAtPeriodEnd) { skipped++; continue }
     if (isQaAccountEmail(row.user.email)) { skipped++; continue }
+    // The reminder exists to state the coming charge, so the amount must be
+    // the amount this subscription will actually be charged when the trial
+    // ends:
+    // - a pending plan change that takes effect on or before the charge
+    //   date (the period end) makes the PENDING plan's price the charge;
+    // - otherwise the amount recorded on the subscription itself is the
+    //   charge (it was copied from the plan price when the plan was set);
+    // - the current plan's catalogue price is only a last-resort fallback.
+    // No determinable amount → no send (fail closed, the catalogue's
+    // required-field behaviour), never a blank or guessed figure in front
+    // of a first charge.
+    let cents: number | null = null
+    if (row.pendingPlanId && row.pendingPlanAt && row.pendingPlanAt.getTime() <= row.currentPeriodEnd.getTime()) {
+      // The pending plan IS the coming charge, so its price must be
+      // known exactly: a lookup error or a missing plan fails closed —
+      // never fall back to the old amount, which would state a charge
+      // that will not happen.
+      let pending: { monthlyCents: number } | null = null
+      try {
+        pending = await prisma.subscriptionPlan.findUnique({
+          where: { id: row.pendingPlanId },
+          select: { monthlyCents: true },
+        })
+      } catch (err) {
+        console.error('[trial] reminder skipped: pending plan lookup failed for subscription', row.id, err instanceof Error ? err.message : err)
+        skipped++
+        continue
+      }
+      if (!pending) {
+        console.error('[trial] reminder skipped: pending plan not found for subscription', row.id, row.pendingPlanId)
+        skipped++
+        continue
+      }
+      if (pending.monthlyCents <= 0) {
+        // A $0 pending plan means no charge is coming. The P19 copy
+        // states a charge, so it must not send — and the skip is logged
+        // with its reason, never a silent vanish.
+        console.error('[trial] reminder skipped: pending plan is $0, no charge coming for subscription', row.id)
+        skipped++
+        continue
+      }
+      cents = pending.monthlyCents
+    }
+    if (cents === null) cents = row.amountCents ?? row.plan?.monthlyCents ?? null
+    const amount = typeof cents === 'number' && cents > 0 ? formatAud(cents) : null
+    if (!amount) {
+      console.error('[trial] reminder skipped: no plan price for subscription', row.id)
+      skipped++
+      continue
+    }
     const when = row.currentPeriodEnd.toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Australia/Sydney' })
     try {
       const { sendTemplate } = await import('@/lib/customer-mail')
       const result = await sendTemplate('P19', row.user.email, {
         when,
+        amount,
+        plan: row.plan?.name,
         href: `${siteUrl()}/promoter?tab=billing`,
       }, row.userId)
       if (!result.ok) {

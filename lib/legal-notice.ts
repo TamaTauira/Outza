@@ -7,10 +7,38 @@ import { isQaOrFixtureEmail } from '@/lib/qa-account'
 
 const DOCS: LegalDocId[] = ['terms', 'privacy']
 
-export const PRIVACY_CHANGE_NOTES = [
-  'The policy explains more clearly what we collect and why.',
-  'It applies to your account when you accept the new version.',
-]
+/**
+ * What actually changed in each legal version, in plain words — the bullets
+ * the L1/L2 notices carry. Keyed by the version being sent: a version bump
+ * with no entry here must never send (see runLegalNotices), because a notice
+ * that cannot say what changed is worse than no notice. Entries are seeded
+ * from the documents themselves; keep them minimal and strictly true.
+ */
+export const TERMS_CHANGE_NOTES: Record<string, string[]> = {
+  '2026-12-14': [
+    'You now need to be 15 or older to hold a VibePeep account — the minimum age was 13 before.',
+    'The terms now apply from the moment an account is created and the acceptance is recorded; browsing the site on its own does not make you a party to them.',
+    'If a change affects promoters, we now email the account address at least 14 days before it takes effect, and a promoter who rejects it can cancel for a pro-rata refund of prepaid fees.',
+  ],
+}
+
+export const PRIVACY_CHANGE_NOTES: Record<string, string[]> = {
+  '2026-12-14': [
+    'We now ask everyone for their year of birth when they join, whichever way they sign up, so we can confirm you are 15 or over — the minimum age has risen from 13 to 15, and under-18s get extra privacy protections.',
+    'Your controls: the “Store my email opens and clicks, and use my clicks to rank my picks” setting in your account’s email settings now lets you switch off open and click tracking in our emails.',
+    'Your controls: the newsletter box now starts unticked at signup and everywhere else we offer the newsletter, so you are only subscribed when you tick it yourself.',
+  ],
+}
+
+/** The change notes for the version being sent, or null when none exist. */
+export function changeNotesFor(doc: LegalDocId, version: string): string[] | null {
+  const notes = (doc === 'terms' ? TERMS_CHANGE_NOTES : PRIVACY_CHANGE_NOTES)[version]
+  // Blank bullets are not notes: [''] must fail closed (anchor, no
+  // send) exactly like a missing entry, never mail an empty short
+  // version.
+  const cleaned = (notes ?? []).map((note) => note.trim()).filter(Boolean)
+  return cleaned.length ? cleaned : null
+}
 
 /** First sight of a version anchors it and does not email. A later version sends once. */
 export function legalNoticeAction(markerVersion: string | null, current: string): 'anchor' | 'send' | 'skip' {
@@ -243,6 +271,35 @@ export async function runLegalNotices() {
       results.push({ doc, action })
       continue
     }
+    // A version with no change notes anchors instead of sending: the notice
+    // exists to say what changed, so a bump nobody wrote notes for produces
+    // zero sends and a loud, durable anchor record — never a send with
+    // empty or boilerplate bullets. The version marker stays on the old
+    // version, so every later run re-checks (and re-logs) until notes land.
+    const notes = changeNotesFor(doc, version)
+    if (!notes) {
+      console.error(`[legal-notice] no change notes for ${doc} ${version} — anchored, not sending`)
+      // The anchor record is bookkeeping: a failure to write it (beyond the
+      // expected already-recorded unique violation) must not abort the run
+      // — the zero-send guarantee comes from this check's position, not
+      // from the record. Log and continue.
+      try {
+        await prisma.ownerAlert.create({
+          data: {
+            key: `legal-notice:${doc}:no-notes:${version}`,
+            kind: 'LEGAL_NOTICE',
+            title: `${doc} ${version} has no change notes — notice held`,
+            detail: version,
+          },
+        })
+      } catch (err) {
+        if (!isUniqueViolation(err)) {
+          console.error('[legal-notice] no-notes anchor record failed', doc, version, err instanceof Error ? err.message : err)
+        }
+      }
+      results.push({ doc, action: 'anchored-no-notes' })
+      continue
+    }
     if (isResendTestSender()) {
       results.push({ doc, action: 'held' })
       continue
@@ -286,8 +343,8 @@ export async function runLegalNotices() {
         try {
           const result =
             doc === 'terms'
-              ? await sendTemplate('L1', user.email, { href }, user.id)
-              : await sendTemplate('L2', user.email, { href, bullets: PRIVACY_CHANGE_NOTES }, user.id)
+              ? await sendTemplate('L1', user.email, { href, bullets: notes }, user.id)
+              : await sendTemplate('L2', user.email, { href, bullets: notes }, user.id)
           delivered = result.ok
         } catch (err) {
           console.error(

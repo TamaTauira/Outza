@@ -25,13 +25,37 @@ test('every catalogue template has html and text, a logo, and no brand slip', ()
     assert.equal(/outza/i.test(mail.subject), false, id)
     assert.ok(mail.text.includes('VibePeep, Australia'), id)
     assert.ok(mail.text.trim().length > 20, id)
-    const headers = templateMailHeaders(id as TemplateId)
     if (entry.kind === 'transactional') {
+      const headers = templateMailHeaders(id as TemplateId, 'user-1')
       assert.equal(headers['List-Unsubscribe'], undefined, id)
       assert.equal(mail.html.includes('Unsubscribe'), false, id)
+    } else if (id === 'C8') {
+      // C8 is the one deliberate exception: it is marketing (the reminder
+      // rule), but the newsletter unsubscribe withdraws emailOptIn, not
+      // the reminderOptIn consent C8 is sent under, and no
+      // reminder-specific signed target exists yet. It must therefore
+      // carry no one-click claim and no footer unsubscribe; its opt-out
+      // surface is the account email settings, named in the reason line
+      // and reached via Manage preferences.
+      const headers = templateMailHeaders(id as TemplateId, 'user-1')
+      assert.equal(headers['List-Unsubscribe-Post'], undefined, id)
+      assert.equal((headers['List-Unsubscribe'] ?? '').includes('/api/nl/unsubscribe'), false, id)
+      assert.equal(mail.html.includes('/unsubscribe'), false, id)
+      assert.equal(mail.text.includes('Unsubscribe:'), false, id)
+      assert.match(mail.html, /turn them off in your account email settings/, id)
+      assert.match(mail.text, /Manage preferences: .*\/account/, id)
     } else {
-      assert.match(headers['List-Unsubscribe'] || '', /unsubscribe/)
-      assert.match(mail.html, /Unsubscribe/)
+      // A signed one-click target exists only for a known recipient:
+      // with a user, every other marketing/report template advertises
+      // it; without one, no unsigned endpoint (which would 400) and no
+      // one-click claim may be advertised. A mailto entry may remain.
+      const headers = templateMailHeaders(id as TemplateId, 'user-1')
+      assert.match(headers['List-Unsubscribe'] || '', /unsubscribe/, id)
+      assert.equal(headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click', id)
+      const anonymous = templateMailHeaders(id as TemplateId)
+      assert.equal(anonymous['List-Unsubscribe-Post'], undefined, id)
+      assert.equal((anonymous['List-Unsubscribe'] ?? '').includes('https://'), false, id)
+      assert.match(mail.html, /Unsubscribe/, id)
     }
     if (entry.priority === 'launch-must' && id !== 'A4') assert.match(mail.html, /#FF7A35/)
     const citySuffix = EMAIL_HEADER_CITY_KINDS.includes(entry.banner) ? '(-[a-z-]+)?' : ''
