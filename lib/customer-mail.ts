@@ -1,6 +1,6 @@
 import { sendEmail } from '@/lib/email'
-import { catalogueEntry, renderTemplate, type MailData, type TemplateId } from '@/lib/email-catalogue'
-import { unsubscribeApiUrl, unsubscribeUrl } from '@/lib/newsletter/links'
+import { catalogueEntry, renderTemplate, templateMailHeaders, type MailData, type TemplateId } from '@/lib/email-catalogue'
+import { unsubscribeUrl } from '@/lib/newsletter/links'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { siteUrl } from '@/lib/site-url'
@@ -9,19 +9,29 @@ export async function sendTemplate(id: TemplateId, to: string, data?: MailData, 
   const email = to.trim().toLowerCase()
   if (!email || isQaAccountEmail(email)) return { ok: false as const, skipped: true as const }
   const row = catalogueEntry(id)
-  const marketing = row?.kind === 'marketing'
+  const kind = row?.kind ?? 'transactional'
   const mail = renderTemplate(id, {
     ...data,
     email: data?.email || email,
-    ...(marketing && userId ? { unsubscribeHref: unsubscribeUrl(userId) } : {}),
+    // Marketing mail carries a footer unsubscribe that resolves: the
+    // signed per-user link when we know the user, the generic
+    // unsubscribe page when we do not. C8 is the exception: the
+    // newsletter unsubscribe withdraws emailOptIn, not the
+    // reminderOptIn consent the reminder is sent under, so its footer
+    // points at the account email settings instead (the shell enforces
+    // the same rule for direct renders).
+    ...(kind === 'marketing' && id !== 'C8' ? { unsubscribeHref: userId ? unsubscribeUrl(userId) : `${siteUrl()}/unsubscribe` } : {}),
+    ...(id === 'C8' ? { manageHref: `${siteUrl()}/account` } : {}),
   })
   const result = await sendEmail({
     to: email,
     subject: mail.subject.slice(0, 120),
     html: mail.html,
     text: mail.text,
-    kind: row?.kind ?? 'transactional',
-    ...(marketing ? { unsubscribeUrl: userId ? unsubscribeApiUrl(userId) : `${siteUrl()}/api/nl/unsubscribe` } : {}),
+    kind,
+    // The one header policy: templateMailHeaders decides the one-click
+    // unsubscribe headers for every kind — marketing and report included.
+    headers: templateMailHeaders(id, userId),
   })
   await recordMailDelivery({
     kind: `template-${id}`,
@@ -49,8 +59,8 @@ export function sendListingLive(email: string, event: string, href: string) {
   return sendTemplate('P3', email, { event, href })
 }
 
-export function sendListingRejected(email: string, event: string, reason: string, href?: string | null) {
-  return sendTemplate('P4', email, { event, reason: reason.trim() || 'it needs a change before it can go up', href: href || `${siteUrl()}/local` })
+export function sendListingRejected(email: string, event: string, reason: string, manageHref?: string | null) {
+  return sendTemplate('P4', email, { event, reason: reason.trim() || 'it needs a change before it can go up', ...(manageHref ? { manageHref } : {}) })
 }
 
 export function sendEventClaimApproved(email: string, event: string) {

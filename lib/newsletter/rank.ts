@@ -7,6 +7,7 @@ import { weekendRange } from '@/lib/seo'
 import { buildProfile, digestPlacementAllowed, hasEmailAsk, rankDigest, type TasteAnchor } from './taste'
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
 import { emailActivityAllowed } from '@/lib/email-activity'
+import { declaredPhotoIsLowQuality, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
@@ -18,7 +19,7 @@ export const MAX_SPONSORED = SPONSORED_SLOT_LIMIT
 export const nlEventSelect = {
   id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
   suburb: true, city: true, category: true, subTags: true, isFree: true, isLGBTI: true, price: true, priceMin: true, priceMax: true, feesIncluded: true,
-  imageUrl: true, imageColor: true, ticketUrl: true, source: true, sources: true, status: true, statusSource: true, lastVerifiedAt: true, updatedAt: true,
+  imageUrl: true, imageColor: true, imageWidth: true, imageHeight: true, imageDisplay: true, ticketUrl: true, source: true, sources: true, status: true, statusSource: true, lastVerifiedAt: true, updatedAt: true,
   createdAt: true, latitude: true, longitude: true, ageRestriction: true, recurrence: true, duplicateOfId: true, promoterId: true, views: true, ticketClicks: true,
   imageAsset: { select: { id: true, originalPath: true, sourceUrl: true, isPublic: true, status: true } },
   _count: { select: { savedBy: true, attendees: true } },
@@ -31,13 +32,16 @@ export type NlEvent = Row & {
   whyLine: string
   travel: string | null
   hasImage: boolean
+  /** The stored image is known to be under the 300px quality floor (stored size or URL-declared size). */
+  imageLowQuality: boolean
   popularity: number
 }
 
-function decorate(row: Row): Row & { hasImage: boolean; popularity: number } {
+function decorate(row: Row): Row & { hasImage: boolean; imageLowQuality: boolean; popularity: number } {
   return {
     ...row,
     hasImage: !!(row.imageUrl || (row.imageAsset && row.imageAsset.status !== 'FAILED')),
+    imageLowQuality: storedPhotoIsLowQuality(row.imageWidth, row.imageHeight) || declaredPhotoIsLowQuality(row.imageUrl),
     popularity: popularity({
       saves: row._count.savedBy,
       attendees: row._count.attendees,

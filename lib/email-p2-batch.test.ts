@@ -121,16 +121,16 @@ test('P3 carries the poster-as-growth line', () => {
   assert.match(mail.text, /Want more eyes on it\? The printable poster is in your listing tools/)
 })
 
-test('P5 requires reason and manageHref, renders the reason, and never promises the manage link', () => {
-  assert.throws(() => renderTemplate('P5', { event: 'Gig', reason: 'a real reason' }), /manageHref/)
-  assert.throws(() => renderTemplate('P5', { event: 'Gig', manageHref: 'https://example.com/local/manage/t' }), /reason/)
+test('P5 requires the reason, renders it, and never promises the manage link', () => {
+  assert.throws(() => renderTemplate('P5', { event: 'Gig' }), /reason/)
+  // No manageHref is needed — or wanted: the mail never renders it.
   const mail = renderTemplate('P5', { event: 'Gig', reason: 'the details were wrong', manageHref: 'https://example.com/local/manage/t' })
   assert.match(mail.text, /because the details were wrong\./)
   assert.match(mail.text, /post it again as a new listing/)
   assert.match(mail.text, /reply to this email and tell us why/)
   // The manage page rejects deleted listings, so the rendered mail must
   // not mention the manage link, claim it shows anything, or link to it —
-  // even though manageHref is still a required input.
+  // even when a manageHref is supplied.
   assert.equal(mail.text.includes('manage link'), false)
   assert.equal(mail.html.includes('manage link'), false)
   assert.equal(mail.text.includes('what we have on file'), false)
@@ -156,7 +156,7 @@ test('removalNoticeDue: only the removal that takes a listing down is due the P5
   assert.equal(removalNoticeDue({ approvalState: 'APPROVED', deletedAt: new Date() }), false)
 })
 
-test('the P5 guard reads state before the moderation write, and the token mint sits inside it', () => {
+test('the P5 guard reads state before the moderation write, and no token is minted for the notice', () => {
   const source = src('./community.ts')
   // Scope every anchor to moderateCommunity itself: the same write string
   // appears earlier in the file (the poster's own remove action), and a
@@ -167,12 +167,16 @@ test('the P5 guard reads state before the moderation write, and the token mint s
   const readAt = fn.indexOf('const noticeDue = removalNoticeDue(ev)')
   const writeAt = fn.indexOf('approvalState: next.approvalState')
   const gateAt = fn.indexOf("action === 'remove' && noticeDue")
-  const mintAt = fn.indexOf('manageTokenHash: hashCommunitySecret(manageToken)', gateAt)
   const sendAt = fn.indexOf("renderTemplate('P5'", gateAt)
   assert.ok(readAt >= 0, 'moderateCommunity must capture noticeDue from the pre-write state')
   assert.ok(writeAt > readAt, 'the state read must precede the moderation write')
   assert.ok(gateAt > writeAt, 'the P5 block must be gated on noticeDue')
-  assert.ok(mintAt > gateAt && sendAt > gateAt, 'the token mint and the render must sit inside the guard')
+  assert.ok(sendAt > gateAt, 'the render must sit inside the guard')
+  // The notice mints no manage token and passes no manageHref: the mail
+  // never links the manage page, so there is nothing to mint for.
+  const block = fn.slice(gateAt)
+  assert.equal(block.includes('mintManageToken'), false)
+  assert.equal(block.includes('manageHref'), false)
 })
 
 test('P6 is sent to the claimant from the claim-submit path', () => {

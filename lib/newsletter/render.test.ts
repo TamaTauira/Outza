@@ -152,7 +152,7 @@ test('the digest html is personal, table-based, and Gmail-safe', () => {
   assert.match(html, /SYDNEY &amp; THE NSW COAST · THU, 29 OCT – WED, 4 NOV/)
   assert.match(html, /fillcolor="#FF7A35"/)
   assert.match(html, /strokecolor="#FF7A35"/)
-  assert.match(html, /height:44px;v-text-anchor:middle/)
+  assert.match(html, /height:46px;v-text-anchor:middle/)
   assert.match(html, /color:#1A1408/)
   assert.match(html, /@media \(prefers-color-scheme: dark\)\{[\s\S]*\.email-btn,\.email-btn a\{background-color:#FF7A35!important;color:#1A1408!important\}/)
   assert.match(html, /\[data-ogsc\] \.email-btn,\[data-ogsc\] \.email-btn a\{background-color:#FF7A35!important;color:#1A1408!important\}/)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canOptimizeImage, displaySourceUrl } from './images/source-url-client'
+import { bestSourceUrl, canOptimizeImage, displaySourceUrl } from './images/source-url-client'
 
 test('Humanitix heroes use the original, never the rejected 1200 variant', () => {
   const stored = 'https://images.humanitix.com/i/abc.png@seo-1200.jpg'
@@ -46,4 +46,45 @@ test('http image hosts are loaded over https', () => {
     'https://images.squarespace-cdn.com/content/v1/abc/photo.jpg',
   )
   assert.equal(canOptimizeImage('https://images.squarespace-cdn.com/content/v1/abc/photo.jpg'), true)
+})
+
+test('Moshtix thumbnails are upgraded to the x600x600 platform ceiling', () => {
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx140x140'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx600x600',
+  )
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx300x300'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx600x600',
+  )
+  // Already at the ceiling: unchanged.
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx600x600'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx600x600',
+  )
+  // Past the ceiling: never shrunk back to the menu size.
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx1200x1200'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx1200x1200',
+  )
+  // Non-square suffix: never reshaped into a square rendition.
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx600x400'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx600x400',
+  )
+  // Extension-bearing suffix upgrades, keeping the extension.
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx140x140.jpg'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx600x600.jpg',
+  )
+  // No size suffix: unchanged (there is nothing to upgrade from).
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-poster'),
+    'https://images.moshtix.com.au/uploads/efd6875b-poster',
+  )
+  // The suffix rule is Moshtix-only: another host's x140x140 file is untouched.
+  assert.equal(
+    bestSourceUrl('https://cdn.example.com/posterx140x140'),
+    'https://cdn.example.com/posterx140x140',
+  )
 })

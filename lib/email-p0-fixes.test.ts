@@ -144,8 +144,8 @@ test('every live template renders in production mode with its real callers’ fi
     A4: { href: 'https://example.com/forgot-password' },
     A7: { email: 'a@example.com', href: 'https://example.com/' },
     C1: { name: 'there', href: 'https://example.com/' },
-    // lib/legal-notice.ts: L1 { href }, L2 { href, bullets }
-    L1: { href: 'https://example.com/terms' },
+    // lib/legal-notice.ts: L1 { href, bullets }, L2 { href, bullets }
+    L1: { href: 'https://example.com/terms', bullets: ['One change.', 'Another change.'] },
     L2: { href: 'https://example.com/privacy', bullets: ['One change.', 'Another change.'] },
     // lib/community.ts: P1 { event, code, href }; P2/P3 { event, href, manageHref, posterHref }
     P1: { event: 'Gig', code: '123456', href: 'https://example.com/local/verify?token=x' },
@@ -162,8 +162,8 @@ test('every live template renders in production mode with its real callers’ fi
     P9: { venue: 'The Imperial', code: '123456', href: 'https://example.com/venues/verify?token=x' },
     P12: { venue: 'The Imperial', href: 'https://example.com/venue/1' },
     P13: { event: 'Gig', href: 'https://example.com/events/1' },
-    // lib/account-flow.ts trial reminder: P19 { when, href }
-    P19: { when: '27 November 2026', href: 'https://example.com/promoter?tab=billing' },
+    // lib/account-flow.ts trial reminder: P19 { when, amount, plan, href }
+    P19: { when: '27 November 2026', amount: '$29', href: 'https://example.com/promoter?tab=billing' },
     // lib/listing-change-mail.ts: C6/C7 recipient shapes
     C6: { event: 'Gig', venue: 'The Imperial', date: 'Sat 7 Nov', time: '7:30pm', href: 'https://example.com/events/1' },
     C7: { event: 'Gig', venue: 'The Imperial', oldDate: 'Fri 6 Nov', oldTime: '8:00pm', newDate: 'Sat 7 Nov', newTime: '7:30pm', href: 'https://example.com/events/1' },

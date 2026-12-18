@@ -398,7 +398,10 @@ describe('email', { concurrency: 1 }, () => {
     }
     assert.deepEqual(listUnsubscribeHeaders({ kind: 'marketing', unsubscribeUrl: 'https://vibepeep.example/unsubscribe?u=1&k=abc' }), headers)
     assert.deepEqual(listUnsubscribeHeaders({ kind: 'report', unsubscribeUrl: ' https://vibepeep.example/unsubscribe?u=1&k=abc ' }), headers)
-    assert.deepEqual(listUnsubscribeHeaders({ kind: 'transactional', unsubscribeUrl: 'https://vibepeep.example/unsubscribe?u=1&k=abc' }), headers)
+    // Transactional mail never carries one-click headers, even when a caller
+    // holds a URL — only the explicit force flag makes an exception.
+    assert.deepEqual(listUnsubscribeHeaders({ kind: 'transactional', unsubscribeUrl: 'https://vibepeep.example/unsubscribe?u=1&k=abc' }), {})
+    assert.deepEqual(listUnsubscribeHeaders({ kind: 'transactional', unsubscribeUrl: 'https://vibepeep.example/unsubscribe?u=1&k=abc', force: true }), headers)
     assert.deepEqual(listUnsubscribeHeaders({ kind: 'marketing' }), {})
     assert.deepEqual(listUnsubscribeHeaders({ kind: 'report', unsubscribeUrl: '' }), {})
     assert.deepEqual(listUnsubscribeHeaders({ kind: 'transactional' }), {})

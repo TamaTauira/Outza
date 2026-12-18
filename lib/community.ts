@@ -513,37 +513,47 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
   if (ev.contactEmail && (action === 'approve' || action === 'reject')) {
     const { sendListingLive, sendListingRejected } = await import('@/lib/customer-mail')
     const href = `${siteUrl()}${eventPath(ev)}`
+    // A rejected lister needs the manage page, not the unpublished public
+    // page: mint a fresh manage token (the stored hash means the original
+    // link's plaintext is unrecoverable — the same re-issue pattern as
+    // acceptVerification, so the rejection email becomes the live record
+    // of the link). If the mint fails, manageHref stays undefined and the
+    // P4 CTA falls back to /local with the 'Fix and resubmit' label.
+    let manageHref: string | undefined
+    if (action === 'reject') {
+      try {
+        const manageToken = mintManageToken()
+        await prisma.event.update({ where: { id: ev.id }, data: { manageTokenHash: hashCommunitySecret(manageToken) } })
+        manageHref = `${siteUrl()}/local/manage/${manageToken}`
+        await audit(ev.id, 'REJECT', 'manage link re-issued on rejection', actorId)
+      } catch (err) {
+        console.error('[email] manage link re-issue on reject failed', err instanceof Error ? err.message : err)
+      }
+    }
     const send = action === 'approve'
       ? sendListingLive(ev.contactEmail, ev.title, href)
-      : sendListingRejected(ev.contactEmail, ev.title, note?.trim() || 'it needs a change before it can go up', href)
+      : sendListingRejected(ev.contactEmail, ev.title, note?.trim() || 'it needs a change before it can go up', manageHref)
     await send.catch((err) => console.error('[email] listing decision', err instanceof Error ? err.message : err))
   }
   if (action === 'remove' && noticeDue && ev.contactEmail && !isQaAccountEmail(ev.contactEmail)) {
     // P5 (board email audit P2-7): a moderation removal mails the poster.
     // The noticeDue guard (state read before this call's write) is the
     // claim: only the removal that takes the listing down notifies, so a
-    // repeat removal sends nothing and — just as important — does not
-    // re-issue the manage token under a notice already sent. Reason and
-    // manage link are both mandatory inputs — the render throws without
-    // them (fail closed) rather than substituting sample data, so a
-    // removal with no recorded reason sends nothing and logs why. The
-    // token is still minted fresh here because the catalogue contract
-    // requires the field, on the acceptVerification convention (raw token
-    // never stored; its hash replaces the old in the same write) — but
-    // the mail itself deliberately carries no manage link: the manage
-    // page rejects deleted listings, so the copy never promises it
+    // repeat removal sends nothing. The reason is a mandatory input —
+    // the render throws without it (fail closed) rather than
+    // substituting sample data, so a removal with no recorded reason
+    // sends nothing and logs why. The mail deliberately carries no
+    // manage link and no token is minted for it: the manage page
+    // rejects deleted listings, so the copy never promises it
     // (Tama's call, 18 Dec 2026).
     const reason = note?.trim()
     if (!reason) {
       console.error('[email] listing removed without a recorded reason; P5 not sent', ev.id)
     } else {
       try {
-        const manageToken = mintManageToken()
-        await prisma.event.update({ where: { id: ev.id }, data: { manageTokenHash: hashCommunitySecret(manageToken) } })
         const mail = renderTemplate('P5', {
           event: ev.title,
           reason,
-          manageHref: `${siteUrl()}/local/manage/${manageToken}`,
         })
         await sendEmail({ to: ev.contactEmail, subject: mail.subject, html: mail.html, text: mail.text, kind: 'transactional' })
       } catch (err) {

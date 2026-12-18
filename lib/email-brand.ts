@@ -204,7 +204,7 @@ export function emailBrandRule(): string {
 </tr></table>`
 }
 
-const EMAIL_BUTTON_PAD_Y = 13
+const EMAIL_BUTTON_PAD_Y = 14
 const EMAIL_BUTTON_LINE = 18
 const EMAIL_BUTTON_HEIGHT = EMAIL_BUTTON_PAD_Y + EMAIL_BUTTON_LINE + EMAIL_BUTTON_PAD_Y
 
