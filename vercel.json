@@ -15,10 +15,6 @@
       "schedule": "30 * * * *"
     },
     {
-      "path": "/api/cron/backfill-display/apply",
-      "schedule": "*/5 * * * *"
-    },
-    {
       "path": "/api/cron/watchlist",
       "schedule": "22 22 * * *"
     },
