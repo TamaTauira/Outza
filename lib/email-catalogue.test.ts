@@ -33,8 +33,50 @@ test('every catalogue template has html and text, a logo, and no brand slip', ()
       assert.match(headers['List-Unsubscribe'] || '', /unsubscribe/)
       assert.match(mail.html, /Unsubscribe/)
     }
-    if (entry.priority === 'launch-must') assert.match(mail.html, /#FF7A35/)
+    if (entry.priority === 'launch-must' && id !== 'A4') assert.match(mail.html, /#FF7A35/)
     const citySuffix = EMAIL_HEADER_CITY_KINDS.includes(entry.banner) ? '(-[a-z-]+)?' : ''
     assert.match(mail.html, new RegExp(`/email-headers/${entry.banner}${citySuffix}\\.png`), id)
   }
+})
+
+test('the reason line renders in HTML under the CTA, not only in plain text', () => {
+  const mail = renderTemplate('C6', { event: 'Friday night at The Imperial', date: 'Sat 7 Nov', time: '7:30pm', href: 'https://vibepeep.example/events/sample' })
+  assert.match(mail.html, /You saved this event or added it to an Itinerary\. This is a service update, not a newsletter\./)
+  assert.match(mail.text, /You saved this event or added it to an Itinerary/)
+})
+
+test('A4 demotes its contingency CTA to the secondary variant with the new label and body', () => {
+  const mail = renderTemplate('A4', { href: 'https://vibepeep.example/forgot-password' })
+  assert.match(mail.html, /email-btn-sec/)
+  assert.match(mail.html, /It wasn’t me — reset my password/)
+  assert.match(mail.html, /this note is just the receipt/)
+  assert.doesNotMatch(mail.html, />Reset your password</)
+  assert.match(mail.text, /It wasn’t me — reset my password: https:\/\/vibepeep\.example\/forgot-password/)
+})
+
+test('C6 leads with what else is on and demotes the cancelled listing to a text link', () => {
+  const mail = renderTemplate('C6', { event: 'Friday night at The Imperial', date: 'Sat 7 Nov', time: '7:30pm', href: 'https://vibepeep.example/events/sample' })
+  assert.match(mail.html, /See what else is on/)
+  assert.match(mail.html, /The cancelled listing stays up with its details marked as cancelled\./)
+  assert.match(mail.text, /See what else is on:/)
+  assert.match(mail.html, /<a class="mu" href="https:\/\/vibepeep\.example\/events\/sample" style="color:#5c615c;[^"]*font-weight:400;text-decoration:underline;">The cancelled listing stays up/)
+  assert.doesNotMatch(mail.text, /\.:/)
+})
+
+test('P4 without a manage link falls back to /local as Fix and resubmit; with one it uses it', () => {
+  const bare = renderTemplate('P4', { event: 'Friday night at The Imperial', reason: 'the details don’t match' })
+  assert.match(bare.html, /Fix and resubmit/)
+  const managed = renderTemplate('P4', { event: 'Friday night at The Imperial', reason: 'the details don’t match', manageHref: 'https://vibepeep.example/local/manage/token' })
+  assert.match(managed.html, /Review your listing/)
+  assert.match(managed.html, /\/local\/manage\/token/)
+  assert.doesNotMatch(managed.html, /Fix and resubmit/)
+})
+
+test('C2 catalogue copy describes the live composer and its sample text is the real render', () => {
+  assert.equal(catalogueEntry('C2')?.paragraphs[0], 'Live issues are composed per subscriber (AI greeting, intro and subject, with a curated fallback pool) and rendered by lib/newsletter/render.ts. This catalogue entry is a structural sample, not sendable copy.')
+  const mail = renderTemplate('C2', undefined, { preview: true })
+  assert.match(mail.text, /Manage preferences:/)
+  assert.match(mail.text, /Unsubscribe:/)
+  assert.match(mail.text, /VibePeep, Australia/)
+  assert.doesNotMatch(mail.text, /See you out there\./)
 })

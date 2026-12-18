@@ -19,4 +19,6 @@ test('the monthly venue note uses the numbers it is given and can be turned off'
   assert.doesNotMatch(letter.text, /contact page/)
   assert.doesNotMatch(letter.text.replace(/https?:\/\/\S+/g, ' '), /Outza/i)
   assert.match(letter.html, /VibePeep/)
+  assert.match(letter.html, /Open the venue dashboard/)
+  assert.match(letter.text, /Open the venue dashboard: https:\/\/[^\s]+\/venue/)
 })

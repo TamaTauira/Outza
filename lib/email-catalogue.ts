@@ -1,4 +1,4 @@
-import { EMAIL_ADDRESS, EMAIL_C, EMAIL_OPT_OUT_LINE, emailBodyCell, emailButton, emailCode, emailDocument, emailEscape, emailLink, emailPasteLink, emailPlainFooter, emailSentence, emailVenueName } from '@/lib/email-brand'
+import { EMAIL_C, EMAIL_FONT, EMAIL_OPT_OUT_LINE, emailBodyCell, emailButton, emailCode, emailDocument, emailEscape, emailLink, emailPasteLink, emailPlainFooter, emailSentence, emailVenueName } from '@/lib/email-brand'
 import { listUnsubscribeHeaders, type MailKind } from '@/lib/email'
 import { CANONICAL_SITE_URL } from '@/lib/site-url'
 import { sampleWatchEmail } from '@/lib/email-preview'
@@ -7,7 +7,7 @@ import { previewPromoterReport, reportUnsubscribeApiUrl } from '@/lib/promoter-r
 import { unsubscribeApiUrl } from '@/lib/newsletter/links'
 import { supportEmail } from '@/lib/site'
 import { previewVenueMonthly } from '@/lib/venue-monthly'
-import { renderHtml, type RenderInput, type Slot } from '@/lib/newsletter/render'
+import { renderHtml, renderText, type RenderInput, type Slot } from '@/lib/newsletter/render'
 import type { NlEvent } from '@/lib/newsletter/rank'
 
 export type TemplateId =
@@ -98,7 +98,7 @@ export type CatalogueEntry = {
 type Spec = CatalogueEntry & {
   subjectOf: (d: MailData) => string
   paragraphsOf: (d: MailData) => string[]
-  ctaOf?: (d: MailData) => { href: string; label: string }
+  ctaOf?: (d: MailData) => { href: string; label: string; variant?: 'primary' | 'secondary'; noteLink?: { href: string; label: string } }
   bulletsOf?: (d: MailData) => string[]
   /** Paragraphs rendered after the bullet list (L1's acceptance copy, so the short version sits between the two halves of the sentence flow). */
   paragraphsAfterBulletsOf?: (d: MailData) => string[]
@@ -274,9 +274,9 @@ const SPECS: Spec[] = [
   account('A4', {
     classification: 'Transactional — a security notice about a change on the user’s own account.',
     name: 'Password changed', priority: 'launch-must', wired: true, needsNewBanner: false, banner: 'account-security',
-    subject: 'Your VibePeep password was changed', title: 'Your password was changed', cta: 'Reset your password',
-    paragraphs: ['The password on your VibePeep account was just changed. If this was you, no need to do anything. If it wasn’t, reset it now and we’ll help you lock things down.'],
-    ctaOf: (d) => ({ href: d.href || `${HOME}/forgot-password`, label: 'Reset your password' }),
+    subject: 'Your VibePeep password was changed', title: 'Your password was changed', cta: 'It wasn’t me — reset my password',
+    paragraphs: ['The password on your VibePeep account was just changed. If this was you, you don’t need to do anything — this note is just the receipt. If it wasn’t you, reset it now and we’ll help you lock things down.'],
+    ctaOf: (d) => ({ href: d.href || `${HOME}/forgot-password`, label: 'It wasn’t me — reset my password', variant: 'secondary' }),
   }),
   account('A5', {
     classification: 'Transactional — a security notice about a change on the user’s own account.',
@@ -350,7 +350,7 @@ const SPECS: Spec[] = [
     classification: 'Marketing — the opted-in newsletter.',
     banner: 'daily-drop', needsNewBanner: false, composer: 'newsletter',
     subject: 'Your couch can wait. Sydney can’t.', title: 'The Daily Drop',
-    paragraphs: ['The live edition uses the tightened masthead: logo and edition, the orange-to-pink rule, then the banner, city and greeting.'],
+    paragraphs: ['Live issues are composed per subscriber (AI greeting, intro and subject, with a curated fallback pool) and rendered by lib/newsletter/render.ts. This catalogue entry is a structural sample, not sendable copy.'],
     subjectOf: () => 'Your couch can wait. Sydney can’t.',
     paragraphsOf: () => [],
   }),
@@ -386,13 +386,13 @@ const SPECS: Spec[] = [
   spec({
     id: 'C6', name: 'Event cancelled', group: 'Consumer', priority: 'launch-must', kind: 'transactional', wired: true,
     classification: 'Transactional — a service update: a saved or Itinerary event was cancelled.',
-    banner: 'event-update', needsNewBanner: false, cta: 'View the listing', kicker: 'Listing update',
+    banner: 'event-update', needsNewBanner: false, cta: 'See what else is on', kicker: 'Listing update',
     subject: 'A keeper has been cancelled: {event}', title: 'This event has been cancelled',
     reason: 'You saved this event or added it to an Itinerary. This is a service update, not a newsletter.',
     paragraphs: ['{event}, listed for {date} at {time}, has been cancelled. It’s off your Saved list and any Itinerary it was on. If you already bought tickets, contact the organiser or ticket site about a refund — VibePeep doesn’t sell tickets.'],
     subjectOf: (d) => fill('A keeper has been cancelled: {event}', d),
     paragraphsOf: (d) => [`${d.event || 'This event'}, listed for ${d.date || 'the listed day'} at ${d.time || 'the listed time'}${placeClause(d)}, has been cancelled. It’s off your Saved list and any Itinerary it was on. If you already bought tickets, contact the organiser or ticket site about a refund — VibePeep doesn’t sell tickets.`],
-    ctaOf: (d) => ({ href: d.href || HOME, label: 'View the listing' }),
+    ctaOf: (d) => ({ href: HOME, label: 'See what else is on', ...(d.href ? { noteLink: { href: d.href, label: 'The cancelled listing stays up with its details marked as cancelled.' } } : {}) }),
   }),
   spec({
     id: 'C7', name: 'Event postponed', group: 'Consumer', priority: 'launch-must', kind: 'transactional', wired: true,
@@ -503,7 +503,7 @@ const SPECS: Spec[] = [
     paragraphs: ['Thanks for sending {event}. We can’t put it on VibePeep as it stands, because {reason}. If you can fix that, you’re welcome to submit it again.'],
     subjectOf: (d) => fill('We couldn’t publish {event} just yet', d),
     paragraphsOf: (d) => [fill('Thanks for sending {event}. We can’t put it on VibePeep as it stands, because {reason}. If you can fix that, you’re welcome to submit it again.', d)],
-    ctaOf: (d) => ({ href: d.manageHref || d.href || `${HOME}/local`, label: 'Review your listing' }),
+    ctaOf: (d) => (d.manageHref ? { href: d.manageHref, label: 'Review your listing' } : { href: `${HOME}/local`, label: 'Fix and resubmit' }),
   }),
   spec({
     id: 'P5', name: 'Listing removed', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: false,
@@ -802,7 +802,7 @@ const PREHEADER: Record<TemplateId, string> = {
   C1: 'Your account is ready. Go find something good tonight.',
   C2: 'A short list of what’s on, picked for your city.',
   C3: 'Saved events, plus new listings in the cities you follow.',
-  C4: 'One of your saved events is coming up soon.',
+  C4: 'A saved event is close. The time and place are inside.',
   C5: 'The time on a saved event moved. The new one is inside.',
   C6: 'A saved event was cancelled. The details are inside.',
   C7: 'A saved event has a new date. The details are inside.',
@@ -825,7 +825,7 @@ const PREHEADER: Record<TemplateId, string> = {
   P13: 'The listing stays up while we check the venue report.',
   P14: 'The tick means you manage the listing. It isn’t a check of the event.',
   P15: 'Views, clicks and saves from the week, as we recorded them.',
-  P16: 'Views, saves, itinerary adds and ticket clicks, as recorded.',
+  P16: 'The last 30 days, as recorded. We don’t fill a blank count.',
   P17: 'Spotlight is on. This note is the purchase record.',
   P18: 'Pro is active. This note is the purchase record.',
   P19: 'The free month ends soon. Cancel from billing if you want to.',
@@ -877,7 +877,9 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
     code,
     bullets.length ? `<ul style="margin:0 0 16px;padding-left:18px;">${bullets.map((item) => `<li class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};">${emailEscape(item)}</li>`).join('')}</ul>` : '',
     ...afterBullets.map((line) => `<p class="tx" style="margin:0 0 16px;color:${EMAIL_C.ink};">${emailEscape(line)}</p>`),
-    cta ? emailButton(cta.href, cta.label) : '',
+    cta ? emailButton(cta.href, cta.label, cta.variant ?? 'primary') : '',
+    row.reason ? `<p class="mu" style="margin:12px 0 0;font-family:${EMAIL_FONT};font-size:13px;line-height:1.45;color:${EMAIL_C.muted};">${emailEscape(row.reason)}</p>` : '',
+    cta?.noteLink ? `<p class="mu" style="margin:12px 0 0;font-size:14px;line-height:1.45;color:${EMAIL_C.muted};"><a class="mu" href="${emailEscape(cta.noteLink.href)}" style="color:${EMAIL_C.muted};font-family:${EMAIL_FONT};font-weight:400;text-decoration:underline;">${emailEscape(cta.noteLink.label)}</a></p>` : '',
     paste,
     listingExtras(row, data),
   ].join('')
@@ -901,6 +903,7 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
     ...afterBullets,
     cta ? `${cta.label}: ${cta.href}` : '',
     row.reason || '',
+    cta?.noteLink ? `${cta.noteLink.label.replace(/\.$/, '')}: ${cta.noteLink.href}` : '',
     `Privacy: ${HOME}/privacy`,
     unsub ? `Unsubscribe: ${unsub}` : '',
     manage ? `Manage preferences: ${manage}` : '',
@@ -987,7 +990,7 @@ function sampleNewsletter(): { subject: string; html: string; text: string } {
     trackOpens: false,
     trackClicks: false,
   }
-  return { subject: input.subject, html: renderHtml(input), text: `${input.greeting}\n${input.intro}\n${EMAIL_ADDRESS}` }
+  return { subject: input.subject, html: renderHtml(input), text: renderText(input) }
 }
 
 function sampleReminder(): { subject: string; html: string; text: string } {

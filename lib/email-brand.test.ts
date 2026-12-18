@@ -16,20 +16,20 @@ function contrast(a: string, b: string) {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-test('the shared email pill is orange ink on orange, 44px tall', () => {
+test('the shared email pill is orange ink on orange, 46px tall', () => {
   assert.equal(EMAIL_BUTTON, '#FF7A35')
   const html = emailButton('https://vibepeep.example/verify', 'Confirm email')
   assert.match(html, /strokecolor="#FF7A35"/)
   assert.match(html, /fillcolor="#FF7A35"/)
-  assert.match(html, /height:44px;v-text-anchor:middle/)
-  assert.match(html, /height="44"/)
+  assert.match(html, /height:46px;v-text-anchor:middle/)
+  assert.match(html, /height="46"/)
   assert.match(html, /color:#1A1408/)
   assert.doesNotMatch(html, /#141414/)
   assert.doesNotMatch(html, /height:40px/)
   const pad = /padding:(\d+)px 22px/.exec(html)
   const line = /line-height:(\d+)px/.exec(html)
   assert.ok(pad && line)
-  assert.equal(Number(pad[1]) + Number(line[1]) + Number(pad[1]), 44)
+  assert.equal(Number(pad[1]) + Number(line[1]) + Number(pad[1]), 46)
   assert.ok(contrast('#1A1408', EMAIL_BUTTON) >= 7)
 })
 
@@ -124,4 +124,18 @@ test('the dark grounds carry the gradient shield Gmail dark mode cannot invert',
     meta: 'SYDNEY & THE NSW COAST · SUN, 29 NOV',
   })
   assert.match(banded, new RegExp(`class="band px"[^>]*${shield}`))
+})
+
+test('footer links and socials keep their shipped sizing and the wordmark stays image-only', () => {
+  const html = emailDocument({ title: 'Your account', rows: '', banner: 'account' })
+  // Footer text links stay inline anchors with side margins, no padded hit box.
+  assert.match(html, /class="flink"[^>]*style="color:#FFB088;[^"]*white-space:nowrap;margin:0 8px;"/)
+  assert.doesNotMatch(html, /class="flink"[^>]*padding:/)
+  // Social cells keep their 5px cell padding around a plain anchor; the 36px disc is the tap target.
+  assert.match(html, /<td style="padding:0 5px;"><a href="[^"]*" style="text-decoration:none;"><img src="[^"]*\/email-icons\/instagram@3x\.png"/)
+  assert.doesNotMatch(html, /style="display:block;padding:4px;text-decoration:none;"/)
+  // The footer link row keeps its shipped 26px line height.
+  assert.match(html, /font-size:13px;line-height:26px;padding-top:14px;text-align:center;/)
+  // No visually-hidden live-text wordmark: the footer lockup is the image alone.
+  assert.doesNotMatch(html, /aria-hidden="true" style="display:block;width:1px;height:1px/)
 })
