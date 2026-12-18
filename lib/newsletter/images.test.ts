@@ -73,18 +73,40 @@ test('the email image URL carries the manifest hash as its version', () => {
     imageDisplay: { v: 1, hash: 'abc123hash', base: 'https://cdn.example.com/d/', widths: [480, 600] },
     updatedAt: new Date('2026-12-01T00:00:00.000Z'),
   }
-  assert.equal(emailImageVersion(ev), 'abc123hash')
-  assert.equal(emailImageSrc(ev, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=abc123hash`)
+  assert.equal(emailImageVersion(ev), 'r2.abc123hash')
+  assert.equal(emailImageSrc(ev, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=r2.abc123hash`)
 })
 
-test('the version falls back to the stored width, then the update stamp, then nothing', () => {
-  assert.equal(emailImageVersion({ ...base, imageWidth: 140 }), 'w140')
+test('the version falls back to the stored width, then the update stamp, then the render version alone', () => {
+  assert.equal(emailImageVersion({ ...base, imageWidth: 140 }), 'r2.w140')
   assert.equal(
     emailImageSrc({ ...base, imageWidth: 140 }, 'thumb'),
-    `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=thumb&v=w140`,
+    `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=thumb&v=r2.w140`,
   )
   const stamped: ImgSource = { ...base, updatedAt: new Date('2026-12-01T00:00:00.000Z') }
-  assert.equal(emailImageVersion(stamped), `u${new Date('2026-12-01T00:00:00.000Z').getTime()}`)
-  assert.equal(emailImageVersion(base), null)
-  assert.equal(emailImageSrc(base, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero`)
+  assert.equal(emailImageVersion(stamped), `r2.u${new Date('2026-12-01T00:00:00.000Z').getTime()}`)
+  // No stored signal at all still versions: the render version alone
+  // separates these URLs from every pre-versioning send.
+  assert.equal(emailImageVersion(base), 'r2')
+  assert.equal(emailImageSrc(base, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=r2`)
+})
+
+test('the gate boundary: a 300px long edge renders, a 299px one is refused', async () => {
+  const ok = stubFetch(await noiseJpeg(300, 200))
+  try {
+    const rendered = await renderEmailImageWithMeta(SRC, 'thumb')
+    assert.ok(rendered?.body)
+    assert.equal(rendered.inputWidth, 300)
+  } finally {
+    ok()
+  }
+  const no = stubFetch(await noiseJpeg(299, 200))
+  try {
+    const rendered = await renderEmailImageWithMeta(SRC, 'thumb')
+    assert.ok(rendered)
+    assert.equal(rendered.body, null)
+    assert.equal(rendered.inputWidth, 299)
+  } finally {
+    no()
+  }
 })

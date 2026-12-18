@@ -721,7 +721,11 @@ export function rankDigest<T extends DigestEvent>(events: T[], profile: TastePro
   const swapPictured = pictured[0] ?? anyPictured[0]
   if (hero && !hero.hasImage && swapPictured && hero.score - swapPictured.score < 12) hero = swapPictured
   if (!hero && saved.length) {
-    const next = saved.shift()
+    // The low-quality rule covers this path too: promote the first saved
+    // event that is not known low-quality; a known low-quality saved
+    // event headlines only when every saved event is one.
+    const cleanIdx = saved.findIndex((e) => !e.imageLowQuality)
+    const next = cleanIdx >= 0 ? saved.splice(cleanIdx, 1)[0] : saved.shift()
     if (next) hero = next
   }
   if (hero) {

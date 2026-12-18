@@ -29,21 +29,26 @@ export const MASCOT_EMAIL_URL = `${CANONICAL_SITE_URL}${BRAND_MASCOT_EMAIL}`
 export interface ImgSource { id?: string; category?: string | null; subTags?: string[] | null; imageUrl: string | null; imageWidth?: number | null; imageDisplay?: unknown; updatedAt?: Date | string | null; imageAsset?: { id?: string; originalPath?: string | null; sourceUrl: string; isPublic?: boolean; status: string } | null }
 
 /**
- * Version token for the email image URL: the derivative manifest hash when
- * one is stored, else the stored source width, else the row's update stamp.
- * A changed source produces a changed URL, so a corrected image busts the
- * CDN and email-proxy caches on the next send instead of re-serving the
- * stale render for a day.
+ * Version token for the email image URL. It leads with a render version,
+ * bumped whenever the serving pipeline changes what a URL returns (the
+ * Moshtix x600 upgrade changed the route's input without touching any
+ * stored field, so a stored-field token alone would have kept serving
+ * the cached blurry render). Then the derivative manifest hash when one
+ * is stored, else the stored source width, else the row's update stamp.
+ * A changed token produces a changed URL, so a corrected image busts the
+ * CDN and email-proxy caches on the next send.
  */
-export function emailImageVersion(ev: ImgSource): string | null {
+const EMAIL_IMAGE_RENDER_VERSION = 'r2'
+
+export function emailImageVersion(ev: ImgSource): string {
   const manifest = parseDisplayManifest(ev.imageDisplay)
-  if (manifest?.hash) return manifest.hash
-  if (typeof ev.imageWidth === 'number' && ev.imageWidth > 0) return `w${ev.imageWidth}`
+  if (manifest?.hash) return `${EMAIL_IMAGE_RENDER_VERSION}.${manifest.hash}`
+  if (typeof ev.imageWidth === 'number' && ev.imageWidth > 0) return `${EMAIL_IMAGE_RENDER_VERSION}.w${ev.imageWidth}`
   if (ev.updatedAt) {
     const ts = new Date(ev.updatedAt).getTime()
-    if (Number.isFinite(ts) && ts > 0) return `u${ts}`
+    if (Number.isFinite(ts) && ts > 0) return `${EMAIL_IMAGE_RENDER_VERSION}.u${ts}`
   }
-  return null
+  return EMAIL_IMAGE_RENDER_VERSION
 }
 
 /** Absolute https URL. Source art is resized to JPEG; a missing picture uses the genre placeholder. */

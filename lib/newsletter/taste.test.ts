@@ -304,6 +304,19 @@ test('a low-quality picture still headlines the personalised issue when it is th
   assert.equal(picked.hero?.id, 'ev-lowq')
 })
 
+test('hero: the saved-event promotion also skips a known low-quality picture', () => {
+  const lowSaved = event({ id: 'ev-saved-low', title: 'Saved Low', date: new Date('2026-12-05T00:00:00.000Z'), imageLowQuality: true })
+  const cleanSaved = event({ id: 'ev-saved-clean', title: 'Saved Clean', date: new Date('2026-12-06T00:00:00.000Z') })
+  const anchors = [
+    { id: 'ev-saved-low', title: 'Saved Low', category: 'Music', venueName: 'Enmore Theatre', suburb: 'Enmore', subTags: [] },
+    { id: 'ev-saved-clean', title: 'Saved Clean', category: 'Music', venueName: 'Enmore Theatre', suburb: 'Enmore', subTags: [] },
+  ]
+  const picked = rankDigest([lowSaved, cleanSaved], buildProfile(source({ saved: anchors })), opts)
+  assert.equal(picked.fallback, false)
+  assert.equal(picked.hero?.id, 'ev-saved-clean')
+  assert.deepEqual(picked.saved.map((e) => e.id), ['ev-saved-low'])
+})
+
 test('the popularity first-issue hero skips a known low-quality picture for a clean one', () => {
   const nobody = buildProfile(source())
   const lowQ = event({ id: 'ev-lowq', title: 'Tiny Poster Show', popularity: 50, imageLowQuality: true })

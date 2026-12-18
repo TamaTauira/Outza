@@ -62,6 +62,21 @@ test('Moshtix thumbnails are upgraded to the x600x600 platform ceiling', () => {
     bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx600x600'),
     'https://images.moshtix.com.au/uploads/efd6875b-posterx600x600',
   )
+  // Past the ceiling: never shrunk back to the menu size.
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx1200x1200'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx1200x1200',
+  )
+  // Non-square suffix: never reshaped into a square rendition.
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx600x400'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx600x400',
+  )
+  // Extension-bearing suffix upgrades, keeping the extension.
+  assert.equal(
+    bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-posterx140x140.jpg'),
+    'https://images.moshtix.com.au/uploads/efd6875b-posterx600x600.jpg',
+  )
   // No size suffix: unchanged (there is nothing to upgrade from).
   assert.equal(
     bestSourceUrl('https://images.moshtix.com.au/uploads/efd6875b-poster'),
