@@ -158,11 +158,17 @@ test('removalNoticeDue: only the removal that takes a listing down is due the P5
 
 test('the P5 guard reads state before the moderation write, and the token mint sits inside it', () => {
   const source = src('./community.ts')
-  const readAt = source.indexOf('const noticeDue = removalNoticeDue(ev)')
-  const writeAt = source.indexOf('approvalState: next.approvalState')
-  const gateAt = source.indexOf("action === 'remove' && noticeDue")
-  const mintAt = source.indexOf('manageTokenHash: hashCommunitySecret(manageToken)', gateAt)
-  const sendAt = source.indexOf("renderTemplate('P5'", gateAt)
+  // Scope every anchor to moderateCommunity itself: the same write string
+  // appears earlier in the file (the poster's own remove action), and a
+  // file-wide indexOf would compare the read against that unrelated write.
+  const fnStart = source.indexOf('export async function moderateCommunity')
+  assert.ok(fnStart >= 0, 'moderateCommunity must exist in community.ts')
+  const fn = source.slice(fnStart)
+  const readAt = fn.indexOf('const noticeDue = removalNoticeDue(ev)')
+  const writeAt = fn.indexOf('approvalState: next.approvalState')
+  const gateAt = fn.indexOf("action === 'remove' && noticeDue")
+  const mintAt = fn.indexOf('manageTokenHash: hashCommunitySecret(manageToken)', gateAt)
+  const sendAt = fn.indexOf("renderTemplate('P5'", gateAt)
   assert.ok(readAt >= 0, 'moderateCommunity must capture noticeDue from the pre-write state')
   assert.ok(writeAt > readAt, 'the state read must precede the moderation write')
   assert.ok(gateAt > writeAt, 'the P5 block must be gated on noticeDue')
