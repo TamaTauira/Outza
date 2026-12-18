@@ -736,9 +736,9 @@ test('the totals scan reads its statement budget from the threaded context; no o
   const start = src.indexOf('async function queryCitySuburbTotals')
   assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbTotals is where this test expects it')
   const region = src.slice(start, src.indexOf('export interface SuburbTotalsPayload', start))
-  const threaded = region.match(/withStatementTimeout\(totalsScanStatementTimeoutMs\(\)/g) ?? []
+  const threaded = region.match(/withServerStatementTimeout\(totalsScanStatementTimeoutMs\(\)/g) ?? []
   assert.equal(threaded.length, 2, 'both reads of the totals scan take the threaded budget')
-  assert.doesNotMatch(region, /withStatementTimeout\(8_000/, 'no read in the totals scan hard-codes the render budget')
+  assert.doesNotMatch(region, /withServerStatementTimeout\(8_000/, 'no read in the totals scan hard-codes the render budget')
 })
 
 test('the totals fill fetches its set in one statement, with the walk’s where, select and order', () => {
@@ -754,7 +754,7 @@ test('the totals fill fetches its set in one statement, with the walk’s where,
   const start = src.indexOf('async function queryCitySuburbTotals')
   assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbTotals is where this test expects it')
   const region = src.slice(start, src.indexOf('export interface SuburbTotalsPayload', start))
-  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout/, 'the event set is fetched in one statement under the threaded budget')
+  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withServerStatementTimeout/, 'the event set is fetched in one statement under the threaded budget')
   assert.doesNotMatch(region, /scanTotalsInChunks\(/, 'the fill no longer walks its set in chunks')
   assert.match(region, /where: totalsWhere/, 'the one fetch uses the totals scan’s where')
   assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')
@@ -864,8 +864,8 @@ test('the suburbs fill fetches its set in one statement, with the walk’s where
   const start = src.indexOf('async function queryCitySuburbs')
   assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbs is where this test expects it')
   const region = src.slice(start, src.indexOf('const cachedSuburbs', start))
-  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withStatementTimeout\(totalsScanStatementTimeoutMs\(\)/, 'the suburbs set is fetched in one statement at the threaded budget')
-  assert.doesNotMatch(region, /withStatementTimeout\(8_000/, 'the suburbs fill does not hard-code the old render budget')
+  assert.match(region, /scanTotalsInOneStatement\(\(take\) => withServerStatementTimeout\(totalsScanStatementTimeoutMs\(\)/, 'the suburbs set is fetched in one statement at the threaded budget')
+  assert.doesNotMatch(region, /withServerStatementTimeout\(8_000/, 'the suburbs fill does not hard-code the old render budget')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the suburbs fill no longer walks its set in chunks')
   assert.match(region, /boardCitiesFor\(city\.name\)/, 'the one fetch reads the board’s member cities, as the walk did')
   assert.match(region, /duplicateOfId: null/, 'the one fetch keeps the walk’s duplicate filter')

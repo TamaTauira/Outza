@@ -427,6 +427,29 @@ export function evaluateGuides(city: CityDef, rows: InvRow[], now = new Date()):
     freshUntil: addDaysKey(today, INDEX_FRESH_DAYS),
     windows: new Map(WHEN_KEYS.map((key) => [key, whenRange(city, key, now)])),
   }
+  // Rows partitioned by suburb slug, for the tally below. This is an
+  // exact partition, not an approximation: rowMatches opens with
+  // `if (spec.suburbSlug && row.suburbSlug !== spec.suburbSlug) return
+  // false`, and nothing else in rowMatches or rowIsFresh reads a row's
+  // suburb in any other form — the comparison is exact equality on the
+  // row's precomputed suburbSlug (slugified once, when the row was
+  // built in queryGuideRows), never on the raw suburb name. So a
+  // suburb-scoped spec can match only the rows in its own slug's
+  // bucket: rows with a null suburbSlug match no suburb spec (null is
+  // never a spec slug — suburbDirectory only mints slugs from rows
+  // that carry one), rows whose slug differs only by case are a
+  // different bucket exactly as they are a failed equality, and rows
+  // sharing a slug share a bucket however their raw names are cased.
+  // Specs without a suburbSlug — every citywide/topic/when spec, and
+  // every parent spec parentSpecs derives by dropping the suburb —
+  // still tally over the full row set, unchanged.
+  const rowsBySuburbSlug = new Map<string, InvRow[]>()
+  for (const row of rows) {
+    if (!row.suburbSlug) continue
+    const bucket = rowsBySuburbSlug.get(row.suburbSlug)
+    if (bucket) bucket.push(row)
+    else rowsBySuburbSlug.set(row.suburbSlug, [row])
+  }
   const tallies = new Map<string, { total: number; fresh: number }>()
   const tally = (spec: GuideSpec) => {
     const key = specKey(spec)
@@ -434,7 +457,8 @@ export function evaluateGuides(city: CityDef, rows: InvRow[], now = new Date()):
     if (hit) return hit
     let total = 0
     let fresh = 0
-    for (const row of rows) {
+    const pool = spec.suburbSlug ? rowsBySuburbSlug.get(spec.suburbSlug) ?? [] : rows
+    for (const row of pool) {
       if (!rowMatches(row, spec, ctx)) continue
       total++
       if (rowIsFresh(row, spec, ctx)) fresh++
