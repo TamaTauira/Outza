@@ -130,7 +130,7 @@ test('footer links and socials meet the 44px tap target and the wordmark has liv
   const html = emailDocument({ title: 'Your account', rows: '', banner: 'account' })
   assert.match(html, /class="flink"[^>]*display:inline-block;padding:9px 8px/)
   assert.match(html, /<a href="[^"]*" style="display:block;padding:4px;text-decoration:none;"><img src="[^"]*\/email-icons\/instagram@3x\.png"/)
-  assert.match(html, /vibepeep-lockup-dark@3x\.png"[\s\S]*?<span style="display:block;width:1px;height:1px;overflow:hidden;[^"]*">VibePeep<\/span>/)
+  assert.match(html, /vibepeep-lockup-dark@3x\.png"[\s\S]*?<span[^>]*style="display:block;width:1px;height:1px;overflow:hidden;[^"]*">VibePeep<\/span>/)
   assert.match(html, /<td style="padding:0;"><a href="[^"]*" style="display:block;padding:4px;text-decoration:none;"><img src="[^"]*\/email-icons\/instagram@3x\.png"/)
   assert.match(html, /font-size:13px;line-height:44px;padding-top:14px;text-align:center;/)
   assert.match(html, /<span aria-hidden="true" style="display:block;width:1px;height:1px;overflow:hidden;[^"]*mso-hide:all;[^"]*">VibePeep<\/span>/)
