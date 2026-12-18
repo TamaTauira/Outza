@@ -5,6 +5,8 @@ import { loadSharp } from '@/lib/images/pipeline'
 import { bestSourceUrl } from '@/lib/images/source-url'
 import { BROWSER_UA } from '@/lib/event-store'
 import { placeholderAbsolute, type PlaceholderSlot } from '@/lib/placeholders'
+import { parseDisplayManifest } from '@/lib/images/display-spec'
+import { storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
 
 /**
  * Email images are absolute https URLs on the canonical host.
@@ -24,13 +26,33 @@ export type EmailKind = keyof typeof EMAIL_SIZES
 /** Mascot PNG on the canonical host. One sign-off in the digest, never an event thumbnail. A listing with no photo uses genre placeholder art instead. */
 export const MASCOT_EMAIL_URL = `${CANONICAL_SITE_URL}${BRAND_MASCOT_EMAIL}`
 
-export interface ImgSource { id?: string; category?: string | null; subTags?: string[] | null; imageUrl: string | null; imageAsset?: { id?: string; originalPath?: string | null; sourceUrl: string; isPublic?: boolean; status: string } | null }
+export interface ImgSource { id?: string; category?: string | null; subTags?: string[] | null; imageUrl: string | null; imageWidth?: number | null; imageDisplay?: unknown; updatedAt?: Date | string | null; imageAsset?: { id?: string; originalPath?: string | null; sourceUrl: string; isPublic?: boolean; status: string } | null }
+
+/**
+ * Version token for the email image URL: the derivative manifest hash when
+ * one is stored, else the stored source width, else the row's update stamp.
+ * A changed source produces a changed URL, so a corrected image busts the
+ * CDN and email-proxy caches on the next send instead of re-serving the
+ * stale render for a day.
+ */
+export function emailImageVersion(ev: ImgSource): string | null {
+  const manifest = parseDisplayManifest(ev.imageDisplay)
+  if (manifest?.hash) return manifest.hash
+  if (typeof ev.imageWidth === 'number' && ev.imageWidth > 0) return `w${ev.imageWidth}`
+  if (ev.updatedAt) {
+    const ts = new Date(ev.updatedAt).getTime()
+    if (Number.isFinite(ts) && ts > 0) return `u${ts}`
+  }
+  return null
+}
 
 /** Absolute https URL. Source art is resized to JPEG; a missing picture uses the genre placeholder. */
 export function emailImageSrc(ev: ImgSource, kind: EmailKind): string {
   const assetOk = !!ev.imageAsset && ev.imageAsset.status !== 'FAILED'
   if (ev.id && (ev.imageUrl || assetOk)) {
     const q = new URLSearchParams({ e: ev.id, k: kind })
+    const v = emailImageVersion(ev)
+    if (v) q.set('v', v)
     return `${CANONICAL_SITE_URL}/api/nl/img?${q}`
   }
   const slot: PlaceholderSlot = kind === 'thumb' ? 'card' : 'hero'
@@ -272,6 +294,61 @@ async function renderEmailMelt(sharp: SharpFn, buf: Buffer, w: number, h: number
   return composed
 }
 
+export interface EmailImageRender {
+  /** Null when the byte-level gate refused the input (see below). */
+  body: Buffer | null
+  contentType: string
+  /** Natural size of the fetched input, after EXIF orientation. */
+  inputWidth: number
+  inputHeight: number
+}
+
+/**
+ * renderEmailImage with the input's measured size attached, and the
+ * byte-level quality gate the web already applies: an input whose long
+ * edge is under the 300px floor (storedPhotoIsLowQuality) is never
+ * upscaled into an email frame. The gate measures the fetched bytes, so
+ * it holds whatever the database believes about the source. A refused
+ * input returns body: null with its real dimensions, so the caller can
+ * fall back to another input or serve the category placeholder, exactly
+ * as web cards show holding art for the same source.
+ */
+export async function renderEmailImageWithMeta(src: string, kind: EmailKind, color?: string | null): Promise<EmailImageRender | null> {
+  let buf: Buffer
+  try {
+    buf = await fetchBytes(src)
+  } catch {
+    return null
+  }
+  if (buf.subarray(0, 300).toString('utf8').toLowerCase().includes('<svg')) return null
+  const sharp = await loadSharp()
+  if (!sharp) return null
+  let W = 0
+  let H = 0
+  try {
+    const meta = await sharp(buf).metadata()
+    W = meta.width ?? 0
+    H = meta.height ?? 0
+    if ((meta.orientation ?? 1) >= 5) [W, H] = [H, W]
+  } catch {
+    return null
+  }
+  if (!W || !H) return null
+  if (storedPhotoIsLowQuality(W, H)) return { body: null, contentType: 'image/jpeg', inputWidth: W, inputHeight: H }
+  const { w, h } = EMAIL_SIZES[kind]
+  try {
+    const melted = await renderEmailMelt(sharp, buf, w, h, color)
+    return { body: melted, contentType: 'image/jpeg', inputWidth: W, inputHeight: H }
+  } catch {
+    try {
+      const jpg = await sharp(buf).rotate().resize(w, h, { fit: 'contain', background: emailFillColor(color), position: 'centre' }).jpeg({ quality: 82 }).toBuffer()
+      return { body: jpg, contentType: 'image/jpeg', inputWidth: W, inputHeight: H }
+    } catch {
+      return null
+    }
+  }
+}
+
 /**
  * JPEG for the public email-image route.
  * The poster is shown whole and centred with the edge melt baked into
@@ -282,18 +359,8 @@ async function renderEmailMelt(sharp: SharpFn, buf: Buffer, w: number, h: number
  * to the route's category placeholder, exactly as before.
  */
 export async function renderEmailImage(src: string, kind: EmailKind, color?: string | null): Promise<{ body: Buffer; contentType: string } | null> {
-  const buf = await fetchBytes(src)
-  if (buf.subarray(0, 300).toString('utf8').toLowerCase().includes('<svg')) return null
-  const sharp = await loadSharp()
-  if (!sharp) return null
-  const { w, h } = EMAIL_SIZES[kind]
-  try {
-    const melted = await renderEmailMelt(sharp, buf, w, h, color)
-    return { body: melted, contentType: 'image/jpeg' }
-  } catch {
-    const jpg = await sharp(buf).rotate().resize(w, h, { fit: 'contain', background: emailFillColor(color), position: 'centre' }).jpeg({ quality: 82 }).toBuffer()
-    return { body: jpg, contentType: 'image/jpeg' }
-  }
+  const rendered = await renderEmailImageWithMeta(src, kind, color)
+  return rendered?.body ? { body: rendered.body, contentType: rendered.contentType } : null
 }
 
 /** @deprecated Prefer emailImageSrc. Returns the canonical route, not a data URI. */

@@ -4,6 +4,7 @@ import { putObject, publicUrl, storagePath } from '@/lib/s3'
 import { buildDisplayFromBuffer } from './display-build'
 import { DISPLAY_VERSION, displayColumnPatch, parseDisplayManifest } from './display-spec'
 import { storedPhotoIsLowQuality } from './listing-photo'
+import { bestSourceUrl } from './source-url'
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 
@@ -43,7 +44,18 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
   if (ev.imageWidth && manifest?.base && manifest.widths?.length && !manifest.pending && !manifest.failed) return 'skipped'
 
   try {
-    const bytes = await download(ev.imageUrl)
+    // Download the best source the platform serves (bestSourceUrl upgrades,
+    // e.g. a stored Moshtix x140x140 thumbnail to the x600x600 ceiling). If
+    // the upgraded URL fails, fall back to the stored URL, so an upgrade
+    // can never leave a row worse off than it was.
+    const upgraded = bestSourceUrl(ev.imageUrl)
+    let bytes: Buffer
+    try {
+      bytes = await download(upgraded ?? ev.imageUrl)
+    } catch (err) {
+      if (!upgraded || upgraded === ev.imageUrl) throw err
+      bytes = await download(ev.imageUrl)
+    }
     const hash = crypto.createHash('sha1').update(bytes).digest('hex')
     const built = await buildDisplayFromBuffer(bytes)
     const folder = storagePath(`event-display/${hash}`)

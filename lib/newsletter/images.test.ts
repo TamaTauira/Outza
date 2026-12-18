@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import sharp from 'sharp'
+import { CANONICAL_SITE_URL } from '../site-url'
+import { emailImageSrc, emailImageVersion, renderEmailImage, renderEmailImageWithMeta, type ImgSource } from './images'
+
+/**
+ * The byte-level gate and the versioned URL are the email path's half of
+ * the image-quality fix: a sub-300px input must never be upscaled into an
+ * email frame (the web has refused the same source all along), and a
+ * corrected image must produce a new URL so caches let go of the old
+ * render. Fetch is stubbed with real JPEG bytes at exact sizes.
+ */
+
+async function noiseJpeg(width: number, height: number): Promise<Buffer> {
+  const raw = Buffer.alloc(width * height * 3)
+  let x = 123456789
+  for (let i = 0; i < raw.length; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff
+    raw[i] = x % 256
+  }
+  return sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 90 }).toBuffer()
+}
+
+function stubFetch(bytes: Buffer): () => void {
+  const original = globalThis.fetch
+  globalThis.fetch = (async () =>
+    new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': 'image/jpeg' } })) as typeof fetch
+  return () => {
+    globalThis.fetch = original
+  }
+}
+
+const SRC = 'https://cdn.example.com/poster.jpg'
+
+test('the byte gate refuses a 140px input and reports its real width', async () => {
+  const restore = stubFetch(await noiseJpeg(140, 140))
+  try {
+    const rendered = await renderEmailImageWithMeta(SRC, 'hero')
+    assert.ok(rendered)
+    assert.equal(rendered.body, null)
+    assert.equal(rendered.inputWidth, 140)
+    assert.equal(rendered.inputHeight, 140)
+    // The body-only wrapper agrees: a refused input is no render.
+    assert.equal(await renderEmailImage(SRC, 'hero'), null)
+  } finally {
+    restore()
+  }
+})
+
+test('a 600px input renders at the hero frame and reports its width', async () => {
+  const restore = stubFetch(await noiseJpeg(600, 600))
+  try {
+    const rendered = await renderEmailImageWithMeta(SRC, 'hero')
+    assert.ok(rendered)
+    assert.ok(rendered.body)
+    assert.equal(rendered.inputWidth, 600)
+    assert.equal(rendered.inputHeight, 600)
+    const meta = await sharp(rendered.body).metadata()
+    assert.equal(meta.width, 1200)
+    assert.equal(meta.height, 675)
+  } finally {
+    restore()
+  }
+})
+
+const base: ImgSource = { id: 'ev1', category: 'Music', imageUrl: 'https://cdn.example.com/x.jpg', imageAsset: null }
+
+test('the email image URL carries the manifest hash as its version', () => {
+  const ev: ImgSource = {
+    ...base,
+    imageWidth: 600,
+    imageDisplay: { v: 1, hash: 'abc123hash', base: 'https://cdn.example.com/d/', widths: [480, 600] },
+    updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+  }
+  assert.equal(emailImageVersion(ev), 'abc123hash')
+  assert.equal(emailImageSrc(ev, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=abc123hash`)
+})
+
+test('the version falls back to the stored width, then the update stamp, then nothing', () => {
+  assert.equal(emailImageVersion({ ...base, imageWidth: 140 }), 'w140')
+  assert.equal(
+    emailImageSrc({ ...base, imageWidth: 140 }, 'thumb'),
+    `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=thumb&v=w140`,
+  )
+  const stamped: ImgSource = { ...base, updatedAt: new Date('2026-12-01T00:00:00.000Z') }
+  assert.equal(emailImageVersion(stamped), `u${new Date('2026-12-01T00:00:00.000Z').getTime()}`)
+  assert.equal(emailImageVersion(base), null)
+  assert.equal(emailImageSrc(base, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero`)
+})

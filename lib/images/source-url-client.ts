@@ -55,6 +55,13 @@ export function bestSourceUrl(url?: string | null): string | null {
     if (host === 'res.cloudinary.com') {
       return u.replace(/\/upload\/(?:[a-z]{1,2}_[^/]+\/)+(v\d+\/)/, '/upload/$1')
     }
+
+    // Moshtix: the CDN serves a fixed menu of renditions and x600x600 is the
+    // largest. A stored x140x140 or x300x300 thumbnail is upgraded to it; a
+    // URL with no size suffix is returned unchanged.
+    if (/(^|\.)moshtix\.com\.au$/.test(host)) {
+      return u.replace(/x\d+x\d+(\.[a-z0-9]+)?$/i, 'x600x600$1')
+    }
     return u
   } catch {
     return null

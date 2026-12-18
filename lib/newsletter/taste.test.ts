@@ -289,3 +289,34 @@ test('rankDigest composes a hero once the subscriber has an ask', () => {
   assert.equal(picked.hero?.id, 'ev-1')
   assert.equal(picked.fallback, false)
 })
+
+test('the personalised hero skips a known low-quality picture when a clean pictured alternative exists', () => {
+  const lowQ = event({ id: 'ev-lowq', promoterId: 'prom-1', imageLowQuality: true })
+  const clean = event({ id: 'ev-clean', promoterId: 'prom-1' })
+  const picked = rankDigest([lowQ, clean], follower, opts)
+  assert.equal(picked.hero?.id, 'ev-clean')
+})
+
+test('a low-quality picture still headlines the personalised issue when it is the only picture', () => {
+  const lowQ = event({ id: 'ev-lowq', promoterId: 'prom-1', imageLowQuality: true })
+  const plain = event({ id: 'ev-plain', promoterId: 'prom-1', hasImage: false, imageUrl: null })
+  const picked = rankDigest([plain, lowQ], follower, opts)
+  assert.equal(picked.hero?.id, 'ev-lowq')
+})
+
+test('the popularity first-issue hero skips a known low-quality picture for a clean one', () => {
+  const nobody = buildProfile(source())
+  const lowQ = event({ id: 'ev-lowq', title: 'Tiny Poster Show', popularity: 50, imageLowQuality: true })
+  const clean = event({ id: 'ev-clean', title: 'Clean Poster Show', popularity: 10 })
+  const picked = rankDigest([lowQ, clean], nobody, opts)
+  assert.equal(picked.fallback, true)
+  assert.equal(picked.hero?.id, 'ev-clean')
+})
+
+test('the popularity hero still uses a low-quality picture when no clean picture exists', () => {
+  const nobody = buildProfile(source())
+  const lowQ = event({ id: 'ev-lowq', title: 'Tiny Poster Show', popularity: 50, imageLowQuality: true })
+  const plain = event({ id: 'ev-plain', title: 'Huge Unpictured Show', popularity: 90, hasImage: false, imageUrl: null })
+  const picked = rankDigest([plain, lowQ], nobody, opts)
+  assert.equal(picked.hero?.id, 'ev-lowq')
+})
