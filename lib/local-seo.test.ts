@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CITIES } from './cities'
 import {
-  evaluateGuides, guideCopy, matchesTopic, parseCombo, relatedGuides, specFromParsed, whenRange,
-  type InvRow,
+  evaluateGuides, FRESH_DAYS, guideCopy, matchesTopic, parseCombo, relatedGuides, specFromParsed, whenRange,
+  type GuideSpec, type InvRow,
 } from './local-seo'
-import { isLandingSuburb, type TopicKey } from './seo'
+import { addDaysKey, cityToday, isLandingSuburb, isTonightSlot, WHEN_KEYS, type TopicKey } from './seo'
 
 const sydney = CITIES.find((c) => c.name === 'Sydney')!
 const NOW = new Date('2026-10-28T12:00:00Z') // Wednesday in Australia/Sydney
@@ -195,4 +195,89 @@ test('every supported city can host the same combination paths', () => {
     const decision = evaluateGuides(city, rows, NOW).find((d) => d.path === path)
     assert.equal(decision?.index, true, city.name)
   }
+})
+
+/**
+ * Reference tally for the partitioned-tally equivalence tests: the
+ * pre-partition full loop, written out independently here. For a spec
+ * it walks EVERY row and applies the rowMatches / rowIsFresh rules as
+ * plain per-row predicates — suburb specs included, with no bucketing
+ * — so a decision whose total/fresh agree with this reference on every
+ * path is a decision the partition inside evaluateGuides did not move.
+ */
+function referenceTally(rows: InvRow[], spec: GuideSpec): { total: number; fresh: number } {
+  const today = cityToday(sydney, NOW)
+  const freshUntil = addDaysKey(today, FRESH_DAYS)
+  let total = 0
+  let fresh = 0
+  for (const row of rows) {
+    if (spec.suburbSlug && row.suburbSlug !== spec.suburbSlug) continue
+    if (row.source === 'local') {
+      if (spec.activity) {
+        if (!row.topics.includes(spec.activity)) continue
+      } else if (!row.organiserSubmitted || (!spec.when && !spec.suburbSlug)) continue
+    } else if (spec.activity && !row.topics.includes(spec.activity)) continue
+    if (spec.when) {
+      const w = whenRange(sydney, spec.when, NOW)
+      if (!row.dates.some((d) => d >= w.from && d <= w.to)) continue
+      if (spec.when === 'tonight' && !isTonightSlot(row.time, row.endTime)) continue
+    }
+    total++
+    if (spec.when || row.dates.some((d) => d >= today && d <= freshUntil)) fresh++
+  }
+  return { total, fresh }
+}
+
+test('partitioned suburb tallies match the full-loop reference on every decision', () => {
+  const rows: InvRow[] = [
+    // Newtown markets, two raw-name casings sharing the one slug.
+    ...Array.from({ length: 3 }, (_, i) => row({ id: `nt-a-${i}`, dates: ['2026-11-01'], topics: ['markets'] as TopicKey[], suburb: 'Newtown', suburbSlug: 'newtown' })),
+    ...Array.from({ length: 3 }, (_, i) => row({ id: `nt-b-${i}`, dates: ['2026-11-01'], topics: ['markets'] as TopicKey[], suburb: 'NEWTOWN', suburbSlug: 'newtown' })),
+    // Another suburb entirely.
+    ...Array.from({ length: 6 }, (_, i) => row({ id: `mv-${i}`, dates: ['2026-10-31'], topics: ['markets'] as TopicKey[], suburb: 'Marrickville', suburbSlug: 'marrickville' })),
+    // Null-suburb rows: citywide specs count them, suburb specs never do.
+    ...Array.from({ length: 4 }, (_, i) => row({ id: `ns-${i}`, dates: ['2026-11-01'], topics: ['markets'] as TopicKey[] })),
+    // A case-variant SLUG: an exact-equality miss for 'newtown', its own bucket.
+    row({ id: 'case-slug', dates: ['2026-11-02'], topics: ['live-music'] as TopicKey[], suburb: 'Newtown', suburbSlug: 'Newtown' }),
+    // Local rows in Newtown: organiser-submitted and not.
+    ...Array.from({ length: 2 }, (_, i) => row({ id: `loc-org-${i}`, dates: ['2026-11-01'], topics: ['markets'] as TopicKey[], suburb: 'Newtown', suburbSlug: 'newtown', source: 'local', organiserSubmitted: true })),
+    row({ id: 'loc-feed', dates: ['2026-11-01'], topics: ['markets'] as TopicKey[], suburb: 'Newtown', suburbSlug: 'newtown', source: 'local', organiserSubmitted: false }),
+    // Tonight in Newtown: one in the tonight slot, one morning-only.
+    row({ id: 'ton-eve', dates: ['2026-10-28'], topics: ['live-music'] as TopicKey[], suburb: 'Newtown', suburbSlug: 'newtown', time: '19:00' }),
+    row({ id: 'ton-am', dates: ['2026-10-28'], topics: ['live-music'] as TopicKey[], suburb: 'Newtown', suburbSlug: 'newtown', time: '09:00' }),
+  ]
+  const decisions = evaluateGuides(sydney, rows, NOW)
+  assert.ok(decisions.length > 0)
+  for (const d of decisions) {
+    assert.deepEqual({ total: d.total, fresh: d.fresh }, referenceTally(rows, d.spec), d.path)
+  }
+  const byPath = new Map(decisions.map((d) => [d.path, d]))
+  // Hand-computed from the fixture, independent of either implementation:
+  // the suburb guide counts its 8 slug-matching events plus the 2
+  // organiser-submitted locals (the feed local needs an activity spec).
+  assert.equal(byPath.get('/sydney/newtown')?.total, 10)
+  assert.equal(byPath.get('/sydney/newtown')?.fresh, 10)
+  // The two name casings are one suburb: 6 events, plus all 3 locals
+  // under an activity spec.
+  assert.equal(byPath.get('/sydney/newtown/markets')?.total, 9)
+  // Null-suburb rows reach the citywide totals (19 events citywide,
+  // 19 markets citywide incl. locals) but no suburb total above.
+  assert.equal(byPath.get('/sydney/events')?.total, 19)
+  assert.equal(byPath.get('/sydney/markets')?.total, 19)
+  assert.equal(byPath.get('/sydney/marrickville')?.total, 6)
+  // The case-variant slug tallies only under its exact slug.
+  assert.equal(decisions.find((d) => d.spec.suburbSlug === 'Newtown')?.total, 1)
+  // Tonight keeps only the evening row.
+  assert.equal(byPath.get('/sydney/tonight')?.total, 1)
+  assert.equal(byPath.get('/sydney/newtown/tonight')?.total, 1)
+})
+
+test('partitioned tallies agree with the reference on an empty and a suburb-free set', () => {
+  assert.deepEqual(evaluateGuides(sydney, [], NOW), [])
+  const rows = Array.from({ length: 6 }, (_, i) => row({ id: `city-${i}`, dates: ['2026-10-31'], topics: ['markets'] as TopicKey[] }))
+  for (const d of evaluateGuides(sydney, rows, NOW)) {
+    assert.deepEqual({ total: d.total, fresh: d.fresh }, referenceTally(rows, d.spec), d.path)
+  }
+  // WHEN_KEYS windows are exercised by the reference for every city spec.
+  assert.ok(WHEN_KEYS.length > 0)
 })

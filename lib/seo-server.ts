@@ -3,7 +3,7 @@ import { unstable_cache } from 'next/cache'
 import { cache } from 'react'
 import { PUBLIC_EVENT_TAG } from '@/lib/http-cache'
 import type { Prisma } from '@prisma/client'
-import { isDbSaturation, withStatementTimeout } from '@/lib/db-guard'
+import { isDbSaturation, withServerStatementTimeout } from '@/lib/db-guard'
 import { CITIES, boardCitiesFor, cityDef, suburbIsVenueName, type CityDef } from '@/lib/cities'
 import { BOARD_SCAN_MAX_RAW, BOARD_SCAN_TAKE } from '@/lib/board-feed'
 import { imageAssetSelect, variantUrl, type VariantManifest } from '@/lib/images/spec'
@@ -44,9 +44,22 @@ export type LandingEvent = Prisma.EventGetPayload<{ select: typeof landingSelect
  * displayed slice is re-read with the full landingSelect by id
  * (at most `take` rows) before it is returned, so what renders —
  * sources and image variants included — is unchanged.
+ *
+ * Three more fields are omitted, each proven unread by every consumer
+ * of a scan row (the shaping core and its drops/collapse, the topic
+ * post-filter and slice presentation via presentListing, the tonight
+ * window, the totals and title set computed from the shaped rows, and
+ * the card/JSON-LD readers of the re-read fallback slice):
+ * lastVerifiedAt and statusSource are read by none of them, and
+ * duplicateOfId's only reader in the pipeline (listingBucket, tonight
+ * window) tests it for truthiness while this gather's where already
+ * pins it to null, so an absent field answers identically. Every
+ * other field stays, description included: presentListing refines
+ * from it, collapseShowings scores from its length, and the
+ * live-music post-filter matches on it — all three run over scan rows.
  */
 const landingScanSelect = (() => {
-  const { sources: _sources, imageAsset: _imageAsset, ...rest } = landingSelect
+  const { sources: _sources, imageAsset: _imageAsset, lastVerifiedAt: _lastVerifiedAt, statusSource: _statusSource, duplicateOfId: _duplicateOfId, ...rest } = landingSelect
   return rest
 })()
 
@@ -498,7 +511,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // the scan select carries is pure hydration cost there.
     const totalsOnly = take <= 1
     const { rows, truncated } = await scanTotalsInOneStatement((take) =>
-      withStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: totalsOnly ? totalsScanSelect : landingScanSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
+      withServerStatementTimeout(Math.max(8_000, deadlineAt - Date.now()), (tx) => tx.event.findMany({ where, select: totalsOnly ? totalsScanSelect : landingScanSelect, orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }], take })))
     const gatherFetchMs = Date.now() - gatherStartedAt
     // A capped gather holds only part of the set. Its shaped count is
     // partial, so the read degrades exactly as a saturated one does
@@ -556,7 +569,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     if (slice.length && take > 1 && Date.now() < deadlineAt) {
       try {
         const rereadStartedAt = Date.now()
-        const full = await withStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
+        const full = await withServerStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
         const byId = new Map(full.map((r) => [r.id, r]))
         events = slice.map((e) => {
           const f = byId.get(e.id)
@@ -631,7 +644,7 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   // rather than starting another raced read.
   const deadline = renderDeadlineAt()
   if (deadline !== null && Date.now() >= deadline) return []
-  const rows = await withStatementTimeout(8_000, (tx) => tx.localListing.findMany({
+  const rows = await withServerStatementTimeout(8_000, (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
     select: localSelect,
     take: 400,
@@ -718,7 +731,7 @@ export const landingData = cache(async function landingData(city: CityDef, topic
 
 /** When listings were last refreshed from sources (for visible "updated" lines and dateModified). */
 export const lastRefreshAt = cache(async function lastRefreshAt(): Promise<Date | null> {
-  const r = await withStatementTimeout(8_000, (tx) => tx.refreshLog.findFirst({ where: { status: 'completed' }, orderBy: { startedAt: 'desc' }, select: { endedAt: true, startedAt: true } })).catch(() => null)
+  const r = await withServerStatementTimeout(8_000, (tx) => tx.refreshLog.findFirst({ where: { status: 'completed' }, orderBy: { startedAt: 'desc' }, select: { endedAt: true, startedAt: true } })).catch(() => null)
   return r ? r.endedAt ?? r.startedAt : null
 })
 
@@ -818,7 +831,7 @@ async function queryCitySuburbs(city: CityDef, today: string, min: number): Prom
   // default behind totalsScanStatementTimeoutMs is unreachable
   // now that renders are refused above it).
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
-  const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
+  const { rows, truncated } = await scanTotalsInOneStatement((take) => withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] },
     select: suburbCountSelect,
     orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
@@ -1137,7 +1150,7 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
   // entry — is refused before any statement is issued.
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
   const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] }
-  const { rows, truncated } = await scanTotalsInOneStatement((take) => withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
+  const { rows, truncated } = await scanTotalsInOneStatement((take) => withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
     where: totalsWhere,
     select: suburbCountSelect,
     orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
@@ -1156,7 +1169,7 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
   // whole totals read (citySuburbTotals' fail-safe) instead — raised
   // as the same fail-safe signal a truncated event scan raises, so it
   // reaches that fail-safe rather than escaping as the render's error.
-  const localRows = await withStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.localListing.findMany({
+  const localRows = await withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, sourceName: null },
     select: localSelect,
     take: 4000,
@@ -1414,7 +1427,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   const localUntil = addDaysKey(today, 60)
   // One connection for both reads. Two parallel checkouts were enough, with the
   // other page queries, to fill the interactive pool of 10.
-  const [events, locals] = await withStatementTimeout(8_000, (tx) => Promise.all([
+  const [events, locals] = await withServerStatementTimeout(8_000, (tx) => Promise.all([
     tx.event.findMany({
       where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(until) }, AND: [...PUBLIC_EVENT_AND] },
       select: {
