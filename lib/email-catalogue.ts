@@ -768,7 +768,7 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
     bullets.length ? `<ul style="margin:0 0 16px;padding-left:18px;">${bullets.map((item) => `<li class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};">${emailEscape(item)}</li>`).join('')}</ul>` : '',
     cta ? emailButton(cta.href, cta.label, cta.variant ?? 'primary') : '',
     row.reason ? `<p class="mu" style="margin:12px 0 0;font-family:${EMAIL_FONT};font-size:13px;line-height:1.45;color:${EMAIL_C.muted};">${emailEscape(row.reason)}</p>` : '',
-    cta?.noteLink ? `<p class="mu" style="margin:12px 0 0;font-size:14px;line-height:1.45;color:${EMAIL_C.muted};">${emailLink(cta.noteLink.href, cta.noteLink.label)}</p>` : '',
+    cta?.noteLink ? `<p class="mu" style="margin:12px 0 0;font-size:14px;line-height:1.45;color:${EMAIL_C.muted};"><a class="mu" href="${emailEscape(cta.noteLink.href)}" style="color:${EMAIL_C.muted};font-family:${EMAIL_FONT};font-weight:400;text-decoration:underline;">${emailEscape(cta.noteLink.label)}</a></p>` : '',
     paste,
     listingExtras(row, data),
   ].join('')
@@ -790,8 +790,8 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
     code ? `Code: ${data.code}` : '',
     ...bullets.map((item) => `- ${item}`),
     cta ? `${cta.label}: ${cta.href}` : '',
-    cta?.noteLink ? `${cta.noteLink.label}: ${cta.noteLink.href}` : '',
     row.reason || '',
+    cta?.noteLink ? `${cta.noteLink.label.replace(/\.$/, '')}: ${cta.noteLink.href}` : '',
     `Privacy: ${HOME}/privacy`,
     unsub ? `Unsubscribe: ${unsub}` : '',
     manage ? `Manage preferences: ${manage}` : '',

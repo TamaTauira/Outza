@@ -59,6 +59,8 @@ test('C6 leads with what else is on and demotes the cancelled listing to a text 
   assert.match(mail.html, /See what else is on/)
   assert.match(mail.html, /The cancelled listing stays up with its details marked as cancelled\./)
   assert.match(mail.text, /See what else is on:/)
+  assert.match(mail.html, /<a class="mu" href="https:\/\/vibepeep\.example\/events\/sample" style="color:#5c615c;[^"]*font-weight:400;text-decoration:underline;">The cancelled listing stays up/)
+  assert.doesNotMatch(mail.text, /\.:/)
 })
 
 test('P4 without a manage link falls back to /local as Fix and resubmit; with one it uses it', () => {

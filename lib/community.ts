@@ -520,6 +520,7 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
         const manageToken = mintManageToken()
         await prisma.event.update({ where: { id: ev.id }, data: { manageTokenHash: hashCommunitySecret(manageToken) } })
         manageHref = `${siteUrl()}/local/manage/${manageToken}`
+        await audit(ev.id, 'REJECT', 'manage link re-issued on rejection', actorId)
       } catch (err) {
         console.error('[email] manage link re-issue on reject failed', err instanceof Error ? err.message : err)
       }
