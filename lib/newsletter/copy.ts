@@ -71,7 +71,6 @@ const FALLBACK_POOL: Record<SubjectStyle, { subject: string; preview: string }[]
   playful: [
     { subject: `Your couch can wait. {city} can't.`, preview: `Gigs, markets and gems worth leaving the house for.` },
     { subject: `Pants on. {city}'s putting on a show.`, preview: `Your shortlist of good times is ready and waiting.` },
-    { subject: `Warning: may cause spontaneous plans`, preview: `A few picks for you, plus a wildcard. Proceed with enthusiasm.` },
     { subject: `Your weekend called. It wants a glow-up.`, preview: `We've lined up the plans. You bring the energy.` },
     { subject: `Plot twist: you're going out this week`, preview: `Handpicked gigs, markets and surprises around {city}.` },
     { subject: `Leave the group chat on read. Go out.`, preview: `Then tell them all about it. Your picks are inside.` },

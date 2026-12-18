@@ -6,6 +6,7 @@ import { queueTrustItem } from '@/lib/ops/queue'
 import { noteCommunityReport } from '@/lib/community'
 import { bumpCounter } from '@/lib/data-health'
 import { checkReportRateLimit, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
+import { sendReportThanks } from '@/lib/customer-mail'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,6 +51,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       targetId: report.id,
       summary: `Listing report: ${reportReasonLabel(reason)} — ${ev.title.slice(0, 80)}`,
     })
+    // S4 (board email audit P2-7): thank the reporter at submission. Only
+    // on a created report (duplicates return earlier and send nothing),
+    // only to the reporter's own address — the one stored on the report —
+    // and the rate limit above has already bounded how often anyone can
+    // trigger it. sendTemplate excludes QA/fixture addresses.
+    const reporterEmail = email || me?.email || null
+    if (reporterEmail) {
+      await sendReportThanks(reporterEmail).catch((err) => console.error('[email] report thanks', err instanceof Error ? err.message : err))
+    }
     return NextResponse.json({ ok: true })
   } catch (err: any) {
     console.error('Report failed:', err?.message)

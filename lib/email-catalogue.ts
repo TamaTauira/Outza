@@ -1,4 +1,4 @@
-import { EMAIL_ADDRESS, EMAIL_C, EMAIL_OPT_OUT_LINE, emailBodyCell, emailButton, emailCode, emailDocument, emailEscape, emailLink, emailPasteLink, emailPlainFooter, emailSentence, emailVenueName } from '@/lib/email-brand'
+import { EMAIL_ADDRESS, EMAIL_C, EMAIL_OPT_OUT_LINE, emailBodyCell, emailButton, emailCode, emailDocument, emailEscape, emailEventCard, emailLink, emailPasteLink, emailPlainFooter, emailSentence, emailVenueName, type EmailCardInput } from '@/lib/email-brand'
 import { listUnsubscribeHeaders, type MailKind } from '@/lib/email'
 import { CANONICAL_SITE_URL } from '@/lib/site-url'
 import { sampleWatchEmail } from '@/lib/email-preview'
@@ -12,7 +12,7 @@ export type TemplateId =
   | 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'A6' | 'A7' | 'A8'
   | 'L1' | 'L2' | 'L3'
   | 'C1' | 'C2' | 'C3' | 'C4' | 'C5' | 'C6' | 'C7' | 'C8' | 'C9' | 'C10' | 'C11'
-  | 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7' | 'P8' | 'P9' | 'P10' | 'P11' | 'P12' | 'P13' | 'P14' | 'P15' | 'P16' | 'P17' | 'P18' | 'P19'
+  | 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7' | 'P8' | 'P9' | 'P10' | 'P11' | 'P12' | 'P13' | 'P14' | 'P15' | 'P16' | 'P17' | 'P18' | 'P19' | 'P20'
   | 'S1' | 'S2' | 'S3' | 'S4'
   | 'B1' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6'
 
@@ -38,6 +38,21 @@ export type MailData = {
   unsubscribeHref?: string
   who?: string
   plan?: string
+  /** What changed on a Together plan (C10). */
+  change?: string
+  /** Reader's city (C11). */
+  city?: string
+  /** Sign-in context (A6): where the sign-in came from, and the device. */
+  where?: string
+  device?: string
+  /** Venue-report outcome (P20): 'up' | 'changed' | 'down'. */
+  outcome?: string
+  /** C11 top pick, rendered as a single event card under the body. */
+  pickTitle?: string
+  pickWhen?: string
+  pickPlace?: string
+  pickHref?: string
+  pickCategory?: string
   code?: string
   when?: string
   amount?: string
@@ -74,6 +89,12 @@ export type CatalogueEntry = {
    * Preview/fixture rendering stays possible behind the preview flag.
    */
   blocked?: string
+  /**
+   * Wiring gate (not a block): the conditions that must all hold before a
+   * caller may send this template. Recorded on the spec so the gate travels
+   * with the template instead of living in a report nobody re-reads.
+   */
+  gate?: string
 }
 
 type Spec = CatalogueEntry & {
@@ -82,6 +103,12 @@ type Spec = CatalogueEntry & {
   ctaOf?: (d: MailData) => { href: string; label: string }
   bulletsOf?: (d: MailData) => string[]
   composer?: 'newsletter' | 'watch' | 'reminder'
+  /** Render the CTA as the secondary (outline) button variant. */
+  ctaVariant?: 'primary' | 'secondary'
+  /** A plain text link rendered directly beneath the CTA button. */
+  belowCtaOf?: (d: MailData) => { href: string; label: string } | null
+  /** An event-card row rendered under the body cell (C11's top pick). */
+  cardOf?: (d: MailData) => EmailCardInput | null
 }
 
 const HOME = CANONICAL_SITE_URL
@@ -100,6 +127,16 @@ export const SAMPLE_MAIL: MailData = {
   reason: 'the details don’t match the organiser’s site',
   who: 'Sam',
   plan: 'Saturday in Newtown',
+  change: 'the second stop moved to 8pm',
+  city: 'Sydney',
+  where: 'Sydney, NSW',
+  device: 'iPhone · Safari',
+  outcome: 'up',
+  pickTitle: 'Friday night at The Imperial',
+  pickWhen: 'Sat 7 Nov · 7:30pm',
+  pickPlace: 'The Imperial, Newtown',
+  pickHref: `${CANONICAL_SITE_URL}/events/sample`,
+  pickCategory: 'Music',
   code: '482913',
   when: '27 November 2026',
   amount: '$19',
@@ -132,6 +169,7 @@ function fill(template: string, data: MailData): string {
  * them. Preview/fixture rendering stays possible behind the preview flag.
  */
 const BLOCKED_TEMPLATES: Partial<Record<TemplateId, string>> = {
+  P14: 'Retired (board email audit P2-7): folded into P7 — the claimed-tick sentence ships inside the claim-approved mail. Never wire P14 standalone.',
   A5: 'Do not wire: the email-changed alarm is not to spec — it needs oldEmail/newEmail fields, a send to the old address, and a signed secure-account CTA (today its CTA links to the homepage).',
   C5: 'Do not wire: the price-or-time changed template cannot express a price change at all, and the live C7 path already covers time/date changes.',
 }
@@ -155,13 +193,13 @@ const REQUIRED_FIELDS: Partial<Record<TemplateId, (keyof MailData)[]>> = {
   C6: ['event', 'date', 'time'],
   C7: ['event', 'oldDate', 'oldTime'],
   C8: ['event', 'time'],
-  C9: ['who', 'plan'],
-  C10: ['plan'],
+  A6: ['when', 'where', 'device'],
+  A8: ['href'],
   P1: ['event', 'code', 'href'],
   P2: ['event', 'href', 'manageHref', 'posterHref'],
   P3: ['event', 'href'],
   P4: ['event', 'reason'],
-  P5: ['event', 'reason'],
+  P5: ['event', 'reason', 'manageHref'],
   P6: ['event'],
   P7: ['event'],
   P8: ['event', 'reason'],
@@ -174,6 +212,7 @@ const REQUIRED_FIELDS: Partial<Record<TemplateId, (keyof MailData)[]>> = {
   P17: ['event', 'endDate'],
   P18: ['endDate', 'amount'],
   P19: ['when'],
+  P20: ['event', 'outcome'],
   S2: ['reason'],
   B1: ['amount'],
   B2: ['amount'],
@@ -212,8 +251,13 @@ const SPECS: Spec[] = [
   }),
   account('A2', {
     name: 'Magic link', priority: 'later', wired: false, needsNewBanner: false, banner: 'account-security',
-    subject: 'Your VibePeep sign-in link', title: 'Your sign-in link', cta: 'Sign in',
-    paragraphs: ['This link signs you in once and then stops working. If you didn’t ask for it, you can ignore this email.'],
+    // 15 minutes is the lifetime a magic-link issuer must use: no MAGIC_LINK
+    // token purpose exists in lib/account-trust.ts yet (AuthPurpose is
+    // PASSWORD_RESET | EMAIL_VERIFY only), so there is no live expiresAt()
+    // value to read. Whoever wires A2 must issue the token with a 15-minute
+    // life so this copy stays true (board email audit A2).
+    subject: 'Your VibePeep sign-in link — good for 15 minutes', title: 'Your sign-in link', cta: 'Sign in',
+    paragraphs: ['Use this link once in the next 15 minutes to sign in — it stops working after that, or as soon as you use it. If you didn’t ask for it, you can ignore this email; nobody can sign in from it but you.'],
     ctaOf: (d) => ({ href: d.href || `${HOME}/login?token=${'c'.repeat(43)}`, label: 'Sign in' }),
   }),
   account('A3', {
@@ -236,7 +280,11 @@ const SPECS: Spec[] = [
   account('A6', {
     name: 'New sign-in', priority: 'soon', wired: false, needsNewBanner: false, banner: 'account-security',
     subject: 'New sign-in on your VibePeep account', title: 'New sign-in', cta: 'Review your account',
-    paragraphs: ['There was a new sign-in on your VibePeep account. If this was you, no need to do anything. If it wasn’t, reset your password.'],
+    paragraphs: ['There was a new sign-in on your VibePeep account on {when} from {where} ({device}). If this was you, no need to do anything. If it wasn’t, reset your password now and we’ll sign out everywhere else.'],
+    paragraphsOf: (d) => [fill('There was a new sign-in on your VibePeep account on {when} from {where} ({device}). If this was you, no need to do anything. If it wasn’t, reset your password now and we’ll sign out everywhere else.', d)],
+    ctaOf: () => ({ href: `${HOME}/account`, label: 'Review your account' }),
+    ctaVariant: 'secondary',
+    belowCtaOf: () => ({ href: `${HOME}/forgot-password`, label: 'Reset your password' }),
   }),
   account('A7', {
     name: 'Account closed', priority: 'launch-must', wired: true, needsNewBanner: false, banner: 'account-closed',
@@ -246,7 +294,16 @@ const SPECS: Spec[] = [
   account('A8', {
     name: 'Data export ready', priority: 'later', wired: false, needsNewBanner: false, banner: 'account-security',
     subject: 'Your VibePeep data is ready', title: 'Your data export is ready', cta: 'Download your data',
-    paragraphs: ['A copy of your VibePeep data is ready. The link expires. Don’t forward it.'],
+    // 48 hours is the audit-specified link life: no signed export link exists
+    // in the code today (the export is a signed-in download), so whoever
+    // wires A8 must issue the download link with a 48-hour life to match.
+    // The audit's "let us know at {support email}" clause names the contact
+    // page instead: no support email address exists in the product (that is
+    // P2-9, gated on the excluded sender-identification item), and /contact
+    // is the real route.
+    paragraphs: ['A copy of your VibePeep data is ready to download. The link works for 48 hours and only from this email — don’t forward it. If you didn’t ask for an export, ignore this email and let us know on the contact page; nobody has downloaded anything yet.'],
+    paragraphsOf: () => [`A copy of your VibePeep data is ready to download. The link works for 48 hours and only from this email — don’t forward it. If you didn’t ask for an export, ignore this email and let us know on the contact page (${HOME}/contact); nobody has downloaded anything yet.`],
+    ctaOf: (d) => ({ href: d.href || HOME, label: 'Download your data' }),
   }),
   spec({
     id: 'L1', name: 'Updated terms', group: 'Legal', priority: 'launch-must', kind: 'transactional', wired: true,
@@ -271,13 +328,16 @@ const SPECS: Spec[] = [
   }),
   spec({
     id: 'L3', name: 'Cookie changes', group: 'Legal', priority: 'later', kind: 'transactional', wired: false,
-    banner: 'legal-update', needsNewBanner: false, cta: 'Manage cookies',
+    banner: 'legal-update', needsNewBanner: false, cta: 'Review cookie choices',
     subject: 'A quick update on cookies at VibePeep', title: 'A cookie update',
     reason: 'This is a notice about cookies on VibePeep.',
-    paragraphs: ['We’ve changed how cookies and similar tools are described. You can review the detail and your preferences on the privacy page.'],
+    // No cookie-preferences surface or privacy-page cookie anchor exists
+    // today (the privacy page's only section anchor is #audience), so the
+    // CTA links the privacy page itself until one exists.
+    paragraphs: ['We’ve changed how cookies and similar tools are described in our privacy policy. You can review the detail and change your preferences any time.'],
     subjectOf: () => 'A quick update on cookies at VibePeep',
-    paragraphsOf: () => ['We’ve changed how cookies and similar tools are described. You can review the detail and your preferences on the privacy page.'],
-    ctaOf: (d) => ({ href: d.href || `${HOME}/privacy`, label: 'Manage cookies' }),
+    paragraphsOf: () => ['We’ve changed how cookies and similar tools are described in our privacy policy. You can review the detail and change your preferences any time.'],
+    ctaOf: (d) => ({ href: d.href || `${HOME}/privacy`, label: 'Review cookie choices' }),
   }),
   account('C1', {
     name: 'Welcome', priority: 'launch-must', wired: true, needsNewBanner: false, banner: 'welcome',
@@ -356,9 +416,9 @@ const SPECS: Spec[] = [
     banner: 'together', needsNewBanner: false, cta: 'Open the plan',
     subject: '{who} invited you to a plan on VibePeep', title: 'You’re invited',
     reason: 'Someone sent you a Together plan.',
-    paragraphs: ['{who} invited you to {plan}. Open it to see the stops and add your own.'],
-    subjectOf: (d) => fill('{who} invited you to a plan on VibePeep', d),
-    paragraphsOf: (d) => [fill('{who} invited you to {plan}. Open it to see the stops and add your own.', d)],
+    paragraphs: ['{who} invited you to {plan}. Open it to see the stops and add your own — you’ll need a free VibePeep account to join in. Not for you? You can ignore this email; we won’t chase you.'],
+    subjectOf: (d) => `${d.who?.trim() || 'A friend'} invited you to a plan on VibePeep`,
+    paragraphsOf: (d) => [`${d.who?.trim() || 'A friend'} invited you to ${d.plan?.trim() || 'a plan'}. Open it to see the stops and add your own — you’ll need a free VibePeep account to join in. Not for you? You can ignore this email; we won’t chase you.`],
     ctaOf: (d) => ({ href: d.href || `${HOME}/together`, label: 'Open the plan' }),
   }),
   spec({
@@ -366,20 +426,39 @@ const SPECS: Spec[] = [
     banner: 'together', needsNewBanner: false, cta: 'Vote on the plan',
     subject: 'Your group needs a vote on {plan}', title: 'Your group needs a vote',
     reason: 'You’re on this Together plan.',
-    paragraphs: ['{plan} has a change waiting. Open the plan to vote or see what moved.'],
-    subjectOf: (d) => fill('Your group needs a vote on {plan}', d),
-    paragraphsOf: (d) => [fill('{plan} has a change waiting. Open the plan to vote or see what moved.', d)],
+    paragraphs: ['{plan} has a change waiting: {change}. Open the plan to vote, or just see what moved.'],
+    subjectOf: (d) => `Your group needs a vote on ${d.plan?.trim() || 'your plan'}`,
+    paragraphsOf: (d) => {
+      const plan = d.plan?.trim() || 'your plan'
+      const change = d.change?.trim()
+      return [change
+        ? `${plan} has a change waiting: ${change}. Open the plan to vote, or just see what moved.`
+        : `${plan} has a change waiting. Open the plan to vote or see what moved.`]
+    },
     ctaOf: (d) => ({ href: d.href || `${HOME}/together`, label: 'Vote on the plan' }),
   }),
   spec({
     id: 'C11', name: 'Re-engagement', group: 'Consumer', priority: 'later', kind: 'marketing', wired: false,
-    banner: 'newsletter', needsNewBanner: false, cta: 'Take a peep',
+    banner: 'newsletter', needsNewBanner: false, cta: 'See what’s on',
     subject: 'Your city has been busy. Take a peep?', title: 'Your city has been busy',
     reason: 'You asked for VibePeep emails. You can unsubscribe any time.',
-    paragraphs: ['It’s been a while. There’s a fresh shortlist whenever you want it, and the unsubscribe link is in the footer if you’d rather stop.'],
+    // Wiring gate (board email audit C11 / P2-6): send only via
+    // sendTemplate('C11', …, userId) so the per-user unsubscribe is injected;
+    // only to accounts with a recorded emailOptIn; and only under a sunset
+    // rule — no C11 to anyone who has not opened or clicked within the
+    // board-set window (the window is a board parameter, not set here).
+    gate: 'sendTemplate-only (per-user unsubscribe via userId); emailOptIn accounts only; sunset rule — no send to anyone who has not opened or clicked within the board-set window.',
+    paragraphs: ['It’s been a while, {name}. {city} hasn’t slowed down — there’s a fresh shortlist of what’s on whenever you want it. And if you’d rather stop hearing from us, the unsubscribe link is right there in the footer; no hard feelings.'],
     subjectOf: () => 'Your city has been busy. Take a peep?',
-    paragraphsOf: () => ['It’s been a while. There’s a fresh shortlist whenever you want it, and the unsubscribe link is in the footer if you’d rather stop.'],
-    ctaOf: (d) => ({ href: d.href || HOME, label: 'Take a peep' }),
+    paragraphsOf: (d) => {
+      const name = d.name?.trim() || 'there'
+      const city = d.city?.trim() || 'Your city'
+      return [`It’s been a while, ${name}. ${city} hasn’t slowed down — there’s a fresh shortlist of what’s on whenever you want it. And if you’d rather stop hearing from us, the unsubscribe link is right there in the footer; no hard feelings.`]
+    },
+    ctaOf: (d) => ({ href: d.href || HOME, label: `See what’s on in ${d.city?.trim() || 'your city'}` }),
+    cardOf: (d) => (d.pickTitle?.trim() && d.pickHref?.trim()
+      ? { href: d.pickHref, title: d.pickTitle, when: d.pickWhen || '', place: d.pickPlace || '', category: d.pickCategory }
+      : null),
   }),
   spec({
     id: 'P1', name: 'Listing verification code', group: 'Promoter', priority: 'launch-must', kind: 'transactional', wired: true,
@@ -393,22 +472,22 @@ const SPECS: Spec[] = [
   }),
   spec({
     id: 'P2', name: 'Listing in review', group: 'Promoter', priority: 'launch-must', kind: 'transactional', wired: true,
-    banner: 'community-listing', needsNewBanner: false, cta: 'Review your listing',
+    banner: 'community-listing', needsNewBanner: false, cta: 'Open your manage page',
     subject: 'VibePeep has your listing', title: 'VibePeep has your listing',
     reason: 'You submitted this listing.',
-    paragraphs: ['Got it. A person will check “{event}” before it goes public. Keep the manage link. It’s the key to the listing.'],
+    paragraphs: ['Got it. A person will check “{event}” before it goes public — usually within a day. Keep the manage link in this email. It’s the key to the listing: it edits, postpones or takes it down.'],
     subjectOf: () => 'VibePeep has your listing',
-    paragraphsOf: (d) => [fill('Got it. A person will check “{event}” before it goes public. Keep the manage link. It’s the key to the listing.', d)],
-    ctaOf: (d) => ({ href: d.manageHref || d.href || HOME, label: 'Review your listing' }),
+    paragraphsOf: (d) => [fill('Got it. A person will check “{event}” before it goes public — usually within a day. Keep the manage link in this email. It’s the key to the listing: it edits, postpones or takes it down.', d)],
+    ctaOf: (d) => ({ href: d.manageHref || d.href || HOME, label: 'Open your manage page' }),
   }),
   spec({
     id: 'P3', name: 'Listing live', group: 'Promoter', priority: 'launch-must', kind: 'transactional', wired: true,
     banner: 'community-listing', needsNewBanner: false, cta: 'View the listing',
     subject: 'Your VibePeep listing is live', title: 'It’s up',
     reason: 'You submitted this listing.',
-    paragraphs: ['It’s up. Neighbours can peep “{event}” now. The manage link from your earlier email still edits, postpones or takes it down. A printable poster is on the listing tools.'],
+    paragraphs: ['It’s up. Neighbours can peep “{event}” now. The manage link from your earlier email still edits, postpones or takes it down. A printable poster is on the listing tools. Want more eyes on it? The printable poster is in your listing tools — it carries a code neighbours can scan straight to this listing.'],
     subjectOf: () => 'Your VibePeep listing is live',
-    paragraphsOf: (d) => [fill('It’s up. Neighbours can peep “{event}” now. The manage link from your earlier email still edits, postpones or takes it down. A printable poster is on the listing tools.', d)],
+    paragraphsOf: (d) => [fill('It’s up. Neighbours can peep “{event}” now. The manage link from your earlier email still edits, postpones or takes it down. A printable poster is on the listing tools. Want more eyes on it? The printable poster is in your listing tools — it carries a code neighbours can scan straight to this listing.', d)],
     ctaOf: (d) => ({ href: d.href || HOME, label: 'View the listing' }),
   }),
   spec({
@@ -422,7 +501,7 @@ const SPECS: Spec[] = [
     ctaOf: (d) => ({ href: d.manageHref || d.href || `${HOME}/local`, label: 'Review your listing' }),
   }),
   spec({
-    id: 'P5', name: 'Listing removed', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: false,
+    id: 'P5', name: 'Listing removed', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: true,
     banner: 'needs-changes', needsNewBanner: false, cta: 'Review your listing',
     subject: 'We took {event} off VibePeep', title: 'This listing was removed',
     reason: 'You submitted this listing.',
@@ -432,7 +511,7 @@ const SPECS: Spec[] = [
     ctaOf: (d) => ({ href: d.manageHref || HOME, label: 'Review your listing' }),
   }),
   spec({
-    id: 'P6', name: 'Event claim received', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: false,
+    id: 'P6', name: 'Event claim received', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: true,
     banner: 'claim-approved', needsNewBanner: false, cta: 'Learn how claims work',
     subject: 'We’ve got your claim for {event}', title: 'We’ve got your claim',
     reason: 'You submitted an organiser claim.',
@@ -446,9 +525,9 @@ const SPECS: Spec[] = [
     banner: 'claim-approved', needsNewBanner: false, cta: 'Open promoter tools',
     subject: 'You’re down as the organiser for {event}', title: 'You can manage this listing',
     reason: 'Your organiser claim was approved.',
-    paragraphs: ['Your claim for {event} is in. You can update the listing and see how it’s tracking from your promoter tools.'],
+    paragraphs: ['Your claim for {event} is in. You can update the listing and see how it’s tracking from your promoter tools. The claimed tick now shows on the listing. It means you manage it — it isn’t a verification of the event.'],
     subjectOf: (d) => fill('You’re down as the organiser for {event}', d),
-    paragraphsOf: (d) => [fill('Your claim for {event} is in. You can update the listing and see how it’s tracking from your promoter tools.', d)],
+    paragraphsOf: (d) => [fill('Your claim for {event} is in. You can update the listing and see how it’s tracking from your promoter tools. The claimed tick now shows on the listing. It means you manage it — it isn’t a verification of the event.', d)],
     ctaOf: (d) => ({ href: d.href || `${HOME}/promoter`, label: 'Open promoter tools' }),
   }),
   spec({
@@ -572,6 +651,21 @@ const SPECS: Spec[] = [
     ctaOf: (d) => ({ href: d.href || `${HOME}/promoter`, label: 'Open billing' }),
   }),
   spec({
+    id: 'P20', name: 'Venue report outcome', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: false,
+    banner: 'venue-check', needsNewBanner: false, cta: 'View the listing',
+    subject: 'We’ve checked {event}', title: 'We’ve checked this listing',
+    reason: 'A venue reported this listing and we said we would email the outcome.',
+    paragraphs: ['We checked {event} after the venue report.'],
+    subjectOf: (d) => fill('We’ve checked {event}', d),
+    paragraphsOf: (d) => {
+      const event = d.event?.trim() || 'your listing'
+      if (d.outcome === 'changed') return [`We checked ${event} after the venue report, and we’ve changed the listing. Open it to see what’s different now. If you think we’ve got it wrong, reply to this email and tell us why.`]
+      if (d.outcome === 'down') return [`We checked ${event} after the venue report, and we’ve taken the listing down. The manage link from your earlier emails still shows what we have on file. If you think we’ve got it wrong, reply to this email and tell us why.`]
+      return [`We checked ${event} after the venue report. The listing stays up as it is — we didn’t find a reason to change it. Thanks for keeping its details accurate.`]
+    },
+    ctaOf: (d) => ({ href: d.href || HOME, label: 'View the listing' }),
+  }),
+  spec({
     id: 'S1', name: 'Query received', group: 'Support', priority: 'launch-must', kind: 'transactional', wired: true,
     banner: 'support', needsNewBanner: false, cta: 'Visit VibePeep',
     subject: 'We’ve got your note', title: 'We’ve got your note',
@@ -592,7 +686,7 @@ const SPECS: Spec[] = [
     ctaOf: () => ({ href: HOME, label: 'Visit VibePeep' }),
   }),
   spec({
-    id: 'S3', name: 'Suggestion thanks', group: 'Support', priority: 'soon', kind: 'transactional', wired: false,
+    id: 'S3', name: 'Suggestion thanks', group: 'Support', priority: 'soon', kind: 'transactional', wired: true,
     banner: 'support', needsNewBanner: false, cta: 'Take a peep',
     subject: 'Thanks — we read every idea', title: 'Thanks for the idea',
     reason: 'You sent VibePeep an idea. This isn’t a newsletter.',
@@ -602,7 +696,7 @@ const SPECS: Spec[] = [
     ctaOf: () => ({ href: HOME, label: 'Take a peep' }),
   }),
   spec({
-    id: 'S4', name: 'Report thank-you', group: 'Support', priority: 'soon', kind: 'transactional', wired: false,
+    id: 'S4', name: 'Report thank-you', group: 'Support', priority: 'soon', kind: 'transactional', wired: true,
     banner: 'support', needsNewBanner: false, cta: 'Back to VibePeep',
     subject: 'Thanks for the heads-up', title: 'Thanks for the heads-up',
     reason: 'You reported a listing. This isn’t a newsletter.',
@@ -678,15 +772,15 @@ function merged(data?: MailData): MailData {
   return { ...SAMPLE_MAIL, ...data, name: name || 'there' }
 }
 
-const PREHEADER: Record<TemplateId, string> = {
+const PREHEADER: Record<TemplateId, string | ((d: MailData) => string)> = {
   A1: 'One link, good for a day, confirms this inbox is yours.',
-  A2: 'One-time sign-in. Ignore it if you didn’t ask for a link.',
+  A2: 'One link, one sign-in, then it stops working. Ignore it if you didn’t ask.',
   A3: 'One link, good for an hour, to choose a new password.',
   A4: 'If you didn’t change it, reset the password from here.',
   A5: 'If you didn’t change the email, contact us straight away.',
-  A6: 'If this sign-in wasn’t you, reset your password.',
+  A6: (d) => `A new sign-in from ${d.where?.trim() || 'a new place'}. If it wasn’t you, reset your password.`,
   A7: 'The account is closed. Saved events on this inbox are gone.',
-  A8: 'Your export is ready. The download link is inside.',
+  A8: 'Your data export is ready — the download link works for 48 hours.',
   L1: 'The terms changed. The short version is in this note.',
   L2: 'The privacy policy changed. Here’s what that means for you.',
   L3: 'A small change to how cookies work on VibePeep.',
@@ -698,11 +792,11 @@ const PREHEADER: Record<TemplateId, string> = {
   C6: 'A saved event was cancelled. The details are inside.',
   C7: 'A saved event has a new date. The details are inside.',
   C8: 'A stop on your Itinerary is happening tonight.',
-  C9: 'Someone invited you onto a plan. Open it when you’re free.',
+  C9: (d) => `${d.who?.trim() || 'A friend'} wants you in on ${d.plan?.trim() || 'a plan'}. Open it when you’re free.`,
   C10: 'Your group is waiting on a vote for this plan.',
   C11: 'It’s been a while. There’s a fresh shortlist when you want it.',
   P1: 'The six-digit code for your listing is inside this note.',
-  P2: 'A person will check the listing before it goes public.',
+  P2: 'A person will check it before it goes public — usually within a day.',
   P3: 'Neighbours can peep the listing now.',
   P4: 'It needs a change before it can go on VibePeep.',
   P5: 'The listing is no longer on VibePeep.',
@@ -720,6 +814,7 @@ const PREHEADER: Record<TemplateId, string> = {
   P17: 'Spotlight is on. This note is the purchase record.',
   P18: 'Pro is active. This note is the purchase record.',
   P19: 'The free month ends soon. Cancel from billing if you want to.',
+  P20: 'The venue report has been checked. The outcome is inside.',
   S1: 'It arrived. We’ll reply in this thread if a straight answer will do.',
   S2: 'We’ve closed the note. Reply if something’s still stuck.',
   S3: 'We read ideas monthly. This isn’t a promise to build it.',
@@ -757,23 +852,28 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
   const cta = row.ctaOf?.(data)
   const unsub = row.kind === 'transactional' ? undefined : (data.unsubscribeHref || `${HOME}/unsubscribe`)
   const manage = row.kind === 'transactional' ? `${HOME}/account` : (data.manageHref || `${HOME}/account`)
-  const preheader = PREHEADER[row.id]
+  const preheaderRaw = PREHEADER[row.id]
+  const preheader = typeof preheaderRaw === 'function' ? preheaderRaw(data) : preheaderRaw
   const code = (row.id === 'P1' || row.id === 'P9') && data.code ? emailCode(data.code, 30) : ''
-  const paste = cta && (row.id === 'A1' || row.id === 'A2' || row.id === 'A3') ? emailPasteLink(cta.href) : ''
+  const paste = cta && (row.id === 'A1' || row.id === 'A2' || row.id === 'A3' || row.id === 'A8') ? emailPasteLink(cta.href) : ''
+  const belowCta = row.belowCtaOf?.(data) ?? null
+  const belowCtaHtml = belowCta ? `<p style="margin:12px 0 0;">${emailLink(belowCta.href, belowCta.label)}</p>` : ''
+  const card = row.cardOf?.(data) ?? null
   const body = [
     row.kicker ? `<p class="accent" style="margin:0 0 8px;font-size:12px;letter-spacing:0.8px;font-weight:800;text-transform:uppercase;color:${EMAIL_C.accentText};">${emailEscape(row.kicker)}</p>` : '',
     `<h1 class="tx" style="margin:0 0 16px;font-size:26px;line-height:1.2;font-weight:800;color:${EMAIL_C.ink};">${emailEscape(title)}</h1>`,
     ...paragraphs.map((line) => `<p class="tx" style="margin:0 0 16px;color:${EMAIL_C.ink};">${emailEscape(line)}</p>`),
     code,
     bullets.length ? `<ul style="margin:0 0 16px;padding-left:18px;">${bullets.map((item) => `<li class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};">${emailEscape(item)}</li>`).join('')}</ul>` : '',
-    cta ? emailButton(cta.href, cta.label) : '',
+    cta ? emailButton(cta.href, cta.label, row.ctaVariant ?? 'primary') : '',
+    belowCtaHtml,
     paste,
     listingExtras(row, data),
   ].join('')
   const html = emailDocument({
     title,
     preheader,
-    rows: emailBodyCell(body),
+    rows: emailBodyCell(body) + (card ? emailEventCard(card) : ''),
     homeHref: HOME,
     manageHref: manage,
     unsubscribeHref: unsub,
@@ -788,6 +888,8 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
     code ? `Code: ${data.code}` : '',
     ...bullets.map((item) => `- ${item}`),
     cta ? `${cta.label}: ${cta.href}` : '',
+    belowCta ? `${belowCta.label}: ${belowCta.href}` : '',
+    card ? `Top pick: ${card.title}${card.when ? ` — ${card.when}` : ''}${card.place ? ` — ${card.place}` : ''}` : '',
     row.reason || '',
     `Privacy: ${HOME}/privacy`,
     unsub ? `Unsubscribe: ${unsub}` : '',

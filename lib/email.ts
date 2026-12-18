@@ -399,7 +399,6 @@ export async function sendEmail(opts: {
   subject: string
   html: string
   text?: string
-  senderAlias?: string
   tags?: MailTag[]
   /** Marketing and report mail pass an unsubscribe URL. Verify and reset stay transactional and omit it. */
   kind?: MailKind

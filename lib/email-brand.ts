@@ -1,4 +1,4 @@
-import { BRAND_ICON_512, BRAND_TAGLINE, BRAND_WORDMARK_DARK_SRC, BRAND_WORDMARK_HEIGHT, BRAND_WORDMARK_SRC, BRAND_WORDMARK_WIDTH } from '@/lib/brand'
+import { BRAND_TAGLINE, BRAND_WORDMARK_HEIGHT, BRAND_WORDMARK_WIDTH } from '@/lib/brand'
 import { categoryColor, categoryInk } from '@/lib/categories'
 import headerCopy from '@/lib/email-header-copy.json'
 import { CLAIMED_TICK_COPY } from '@/lib/ownership'
@@ -180,11 +180,6 @@ export function emailSenderLine(): string {
   return [name, abn, 'Australia'].filter(Boolean).join(', ')
 }
 
-/** @deprecated The footer prints emailSenderLine. Kept so older callers still compile. */
-export function emailSenderHtml(_home?: string): string {
-  return emailEscape(emailSenderLine())
-}
-
 /** Plain-text sender line. The acknowledgement stays on the website, not in mail. */
 export function emailPlainFooter(_home?: string, _acknowledgement?: string): string {
   return emailSenderLine()
@@ -194,22 +189,6 @@ function img(src: string, alt: string, w: number, h: number): string {
   const url = emailEscape(src)
   const label = emailEscape(alt)
   return `<img src="${url}" alt="${label}" width="${w}" height="${h}" style="display:block;width:${w}px;height:${h}px;border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic;"/>`
-}
-
-/** Icon, wordmark and tagline. Emails do not use this. The header image carries the logo once. */
-export function emailLockup(opts: { dark?: boolean } = {}): string {
-  const wordSrc = emailAssetUrl(opts.dark ? BRAND_WORDMARK_DARK_SRC : BRAND_WORDMARK_SRC)
-  const iconSrc = emailAssetUrl(BRAND_ICON_512.split('?')[0])
-  const tagline = opts.dark ? EMAIL_C.onDarkMuted : '#6b6b6b'
-  return `<table ${T}><tr>
-<td width="${MARK}" style="width:${MARK}px;padding-right:9px;vertical-align:top;line-height:0;font-size:0;">${img(iconSrc, 'VibePeep', MARK, MARK)}</td>
-<td style="vertical-align:top;">
-<div style="height:${MARK}px;">
-<img src="${emailEscape(wordSrc)}" alt="VibePeep" width="${WORD_W}" height="${WORD_H}" style="display:block;width:${WORD_W}px;height:${WORD_H}px;border:0;margin-top:-${WORD_TOP}px;"/>
-<div style="font-family:${EMAIL_FONT};font-size:12px;line-height:12px;color:${tagline};margin-top:2px;">${emailEscape(BRAND_TAGLINE)}</div>
-</div>
-</td>
-</tr></table>`
 }
 
 export function emailTick(kind: keyof typeof CLAIMED_TICK_COPY): string {
@@ -301,11 +280,6 @@ export function emailHeader(opts: { kind?: string | null; homeHref: string; city
   const curve = opts.roundedBottom ? `${EMAIL_RADIUS.container}px` : `${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px 0 0`
   const inner = `<img src="${emailEscape(emailAssetUrl(`/email-headers/${file}.png`))}" alt="${emailEscape(alt)}" width="${EMAIL_HEADER_W}" height="${EMAIL_HEADER_H}" style="display:block;width:100%;max-width:${EMAIL_HEADER_W}px;height:auto;border:0;border-radius:${curve};outline:none;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:24px;font-weight:700;color:#F7F7F7;-ms-interpolation-mode:bicubic;"/>`
   return `<a href="${emailEscape(opts.homeHref)}" style="text-decoration:none;color:#F7F7F7;font-family:${EMAIL_FONT};">${inner}</a>`
-}
-
-/** @deprecated The shell uses emailHeader. Kept so a missing call site still compiles. */
-export function emailBanner(kind: string): string {
-  return emailHeader({ kind, homeHref: CANONICAL_SITE_URL })
 }
 
 export function emailBodyCell(html: string): string {

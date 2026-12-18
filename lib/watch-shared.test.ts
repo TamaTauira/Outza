@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emailLockup } from './email-brand'
 import { composeWatchEmail, emailWhen, followedCities, prepareWatchLists, stillAhead, type WatchRow } from './watch-shared'
 
 /** 11:15am NZDT on Sunday 1 Nov 2026. Sydney is already Sunday morning. */
@@ -18,26 +17,6 @@ function row(over: Partial<WatchRow> & { id: string; title: string; date: string
     ...over,
   }
 }
-
-test('the lockup is one icon and one wordmark, both PNG on the production host', () => {
-  const html = emailLockup({ dark: true })
-  const imgs = [...html.matchAll(/<img\b[^>]*>/g)].map((match) => match[0])
-  assert.equal(imgs.length, 2)
-  assert.equal(imgs.filter((tag) => tag.includes('icon-512.png')).length, 1)
-  assert.equal(imgs.filter((tag) => tag.includes('vibepeep-wordmark-ondark.png')).length, 1)
-  assert.equal(html.includes('icon-192'), false)
-  assert.equal(html.includes('.svg'), false)
-  assert.equal(html.includes('.webp'), false)
-  assert.match(html, /Take a peep at what(?:'|&#39;)s happening\./)
-  for (const tag of imgs) {
-    const src = /src="([^"]+)"/.exec(tag)?.[1] ?? ''
-    assert.match(src, /^https:\/\/outza-outza\.vercel\.app\//)
-    assert.match(src, /\.png$/)
-    assert.match(tag, /\bwidth="\d+"/)
-    assert.match(tag, /\bheight="\d+"/)
-    assert.match(tag, /\balt="[^"]+"/)
-  }
-})
 
 test('a Saturday noon start reads the way the board does', () => {
   const when = emailWhen(row({ id: 'boat', title: 'Harbour Hoopla', date: '2026-11-07T00:00:00.000Z', time: '12:00', endTime: '16:00', city: 'Sydney', category: 'Community' }))

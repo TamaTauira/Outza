@@ -8,7 +8,7 @@ function visible(value: string) {
 }
 
 test('every catalogue template has html and text, a logo, and no brand slip', () => {
-  assert.equal(CATALOGUE_IDS.length, 51)
+  assert.equal(CATALOGUE_IDS.length, 52)
   for (const id of CATALOGUE_IDS) {
     const mail = renderTemplate(id as TemplateId, undefined, { preview: true })
     const entry = catalogueEntry(id)

@@ -1,6 +1,5 @@
 import { prisma } from '@/lib/db'
 import { sendEmail } from '@/lib/email'
-import { emailBodyCell, emailButton, emailDocument } from '@/lib/email-brand'
 import { renderTemplate, type TemplateId } from '@/lib/email-catalogue'
 import { sendPasswordChanged, sendWelcome } from '@/lib/customer-mail'
 import { siteUrl } from '@/lib/site-url'
@@ -19,21 +18,6 @@ import {
 
 const HOUR_MS = 60 * 60 * 1000
 
-function linkMail(to: string, subject: string, title: string, body: string, href: string, label: string) {
-  const home = siteUrl()
-  const html = emailDocument({
-    title,
-    preheader: title,
-    manageHref: `${home}/account`,
-    banner: 'account',
-    homeHref: home,
-    reason: 'This message is about your VibePeep account.',
-    rows: emailBodyCell(`<p style="margin:0 0 16px;">${body}</p>${emailButton(href, label)}`),
-  })
-  const text = `${title}\n\n${body}\n${href}\n`
-  return sendEmail({ to, subject, html, text, kind: 'transactional' })
-}
-
 async function recentCount(userId: string, purpose: AuthPurpose): Promise<number> {
   return prisma.authToken.count({
     where: { userId, purpose, createdAt: { gt: new Date(Date.now() - HOUR_MS) } },
@@ -41,7 +25,7 @@ async function recentCount(userId: string, purpose: AuthPurpose): Promise<number
 }
 
 /** Creates a single-use link. Returns null when the hourly cap is already used. */
-export async function issueAuthLink(userId: string, email: string, purpose: AuthPurpose, path: string, subject: string, title: string, body: string, label: string, templateId?: TemplateId) {
+export async function issueAuthLink(userId: string, email: string, purpose: AuthPurpose, path: string, templateId: TemplateId) {
   if (isQaAccountEmail(email)) {
     console.error(`[account] not emailing a QA login for ${purpose}`)
     return { sent: false as const, limited: false as const }
@@ -57,12 +41,8 @@ export async function issueAuthLink(userId: string, email: string, purpose: Auth
   let result: { ok: boolean; disabled?: boolean; error?: string }
   try {
     const href = `${siteUrl()}${path}${raw}`
-    if (templateId) {
-      const mail = renderTemplate(templateId, { href, email })
-      result = await sendEmail({ to: email, subject: mail.subject, html: mail.html, text: mail.text, kind: 'transactional' })
-    } else {
-      result = await linkMail(email, subject, title, body, href, label)
-    }
+    const mail = renderTemplate(templateId, { href, email })
+    result = await sendEmail({ to: email, subject: mail.subject, html: mail.html, text: mail.text, kind: 'transactional' })
   } catch (err) {
     console.error(`[account] ${purpose} mail threw`, err instanceof Error ? err.message : err)
     result = { ok: false, error: 'send threw' }
@@ -85,10 +65,6 @@ export async function requestPasswordReset(emailRaw: string) {
       user.email,
       'PASSWORD_RESET',
       '/reset-password?token=',
-      'Reset your VibePeep password',
-      'Reset your password',
-      'Use this link once in the next hour to choose a new password. If you didn’t ask for this, you can ignore it — your password stays as it is.',
-      'Choose a new password',
       'A3',
     ).catch((err) => {
       console.error('[account] reset failed', err instanceof Error ? err.message : err)
@@ -138,10 +114,6 @@ export async function sendVerification(userId: string, email: string) {
     email,
     'EMAIL_VERIFY',
     '/verify-email?token=',
-    'Confirm it’s you, then come peep',
-    'Confirm your email',
-    'Open the link in the next day so we know this inbox is yours. Saving events and your account work once it’s confirmed.',
-    'Confirm email',
     'A1',
   )
 }

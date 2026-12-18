@@ -141,12 +141,21 @@ export async function sendWatchDigest(userId: string, opts: { test?: boolean } =
     where: { id: userId },
     select: {
       id: true, email: true, emailOptIn: true, emailFrequency: true, lastWatchDigestAt: true, preferredCategories: true,
-      preferredCities: true, homeCity: true,
+      preferredCities: true, homeCity: true, birthYear: true,
       venueFollows: { select: { venueName: true, city: true } },
     },
   })
   if (!user) return { ok: false as const, error: 'Account not found' }
   if (isQaAccountEmail(user.email)) return { ok: false as const, skipped: true as const, reason: 'qa-account' }
+  // Children's Code birth-year invariant, held inside the function itself
+  // (board email audit P2-8): the watch digest is marketing mail, so an
+  // account with no birth year on record never receives one — no caller,
+  // cron or otherwise, can bypass this by forgetting the filter on its own
+  // query. The gate is unconditional: the self-only test previews go through
+  // the same door, so a preview for an unascertained account returns this
+  // skip instead of sending. Production behaviour is unchanged — every
+  // production caller already filters birthYear: { not: null }.
+  if (user.birthYear == null) return { ok: false as const, skipped: true as const, reason: 'birth-year-unascertained' }
   const now = new Date()
   const saved = await savedUpcoming(user.id, now)
   const cities = followedCities(user.preferredCities, user.homeCity)

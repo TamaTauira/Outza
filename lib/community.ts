@@ -6,6 +6,7 @@ import { cache } from 'react'
 import { createHash, randomBytes, randomInt } from 'crypto'
 import { prisma } from '@/lib/db'
 import { sendEmail } from '@/lib/email'
+import { isQaAccountEmail } from '@/lib/qa-account'
 import { renderTemplate } from '@/lib/email-catalogue'
 import { siteUrl } from '@/lib/site-url'
 import { cityDef, CITIES } from '@/lib/cities'
@@ -512,6 +513,32 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
       ? sendListingLive(ev.contactEmail, ev.title, href)
       : sendListingRejected(ev.contactEmail, ev.title, note?.trim() || 'it needs a change before it can go up', href)
     await send.catch((err) => console.error('[email] listing decision', err instanceof Error ? err.message : err))
+  }
+  if (action === 'remove' && ev.contactEmail && !isQaAccountEmail(ev.contactEmail)) {
+    // P5 (board email audit P2-7): a moderation removal mails the poster.
+    // Reason and manage link are both mandatory — the render throws without
+    // them (fail closed) rather than substituting sample data, so a removal
+    // with no recorded reason sends nothing and logs why. The manage link
+    // is re-issued fresh, on the acceptVerification convention: the raw
+    // token is never stored, so a new one is minted and its hash replaces
+    // the old (the previous link dies in the same write).
+    const reason = note?.trim()
+    if (!reason) {
+      console.error('[email] listing removed without a recorded reason; P5 not sent', ev.id)
+    } else {
+      try {
+        const manageToken = mintManageToken()
+        await prisma.event.update({ where: { id: ev.id }, data: { manageTokenHash: hashCommunitySecret(manageToken) } })
+        const mail = renderTemplate('P5', {
+          event: ev.title,
+          reason,
+          manageHref: `${siteUrl()}/local/manage/${manageToken}`,
+        })
+        await sendEmail({ to: ev.contactEmail, subject: mail.subject, html: mail.html, text: mail.text, kind: 'transactional' })
+      } catch (err) {
+        console.error('[email] listing removed notice', err instanceof Error ? err.message : err)
+      }
+    }
   }
   return { ok: true as const, status: 200, approvalState: next.approvalState, kept: true }
 }
