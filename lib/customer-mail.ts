@@ -49,8 +49,8 @@ export function sendListingLive(email: string, event: string, href: string) {
   return sendTemplate('P3', email, { event, href })
 }
 
-export function sendListingRejected(email: string, event: string, reason: string, href?: string | null) {
-  return sendTemplate('P4', email, { event, reason: reason.trim() || 'it needs a change before it can go up', href: href || `${siteUrl()}/local` })
+export function sendListingRejected(email: string, event: string, reason: string, manageHref?: string | null) {
+  return sendTemplate('P4', email, { event, reason: reason.trim() || 'it needs a change before it can go up', ...(manageHref ? { manageHref } : {}) })
 }
 
 export function sendEventClaimApproved(email: string, event: string) {

@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db'
 import { sendEmail, emailSendingEnabled, escapeHtml, siteUrl, DEFAULT_FROM_EMAIL, activeMailTransport } from '@/lib/email'
-import { EMAIL_C, emailBodyCell, emailDocument, emailLink, emailPlainFooter, emailStatTable } from '@/lib/email-brand'
+import { EMAIL_C, emailBodyCell, emailButton, emailDocument, emailLink, emailPlainFooter, emailStatTable } from '@/lib/email-brand'
 import { sign } from '@/lib/newsletter/links'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { loadVenueActivity } from '@/lib/venue-activity-load'
@@ -42,6 +42,7 @@ export function venueMonthlyLetter(input: { greeting: string; venues: VenueMonth
     'Here is the last 30 days for your venue.',
     ...input.venues.map((venue) => `${venue.name}: views ${cell(venue.views)}, saves ${cell(venue.saves)}, itinerary adds ${cell(venue.itineraryAdds)}, ticket clicks ${cell(venue.ticketClicks)}, followers ${venue.followers}.`),
     'Views and clicks are not attendance. Home areas are not in this note.',
+    `Open the venue dashboard: ${siteUrl()}/venue`,
     `Turn this note off: ${input.unsubUrl}`,
     'That does not change your newsletter.',
     emailPlainFooter(siteUrl()),
@@ -57,6 +58,7 @@ export function venueMonthlyLetter(input: { greeting: string; venues: VenueMonth
     rows: emailBodyCell(`<h1 class="tx" style="font-size:20px;margin:0 0 8px;color:${EMAIL_C.ink}">Your venue month</h1>
       <p class="tx" style="font-size:14px;margin:0 0 12px;color:${EMAIL_C.ink}">Hi ${escapeHtml(input.greeting)}, here is the last 30 days. A blank count means it didn’t load. We don’t fill one in.</p>
       ${table}
+      <p style="margin:0 0 16px;">${emailButton(`${siteUrl()}/venue`, 'Open the venue dashboard')}</p>
       <p class="mu" style="font-size:12px;color:${EMAIL_C.muted}">Views and clicks are not attendance.</p>
       <p style="font-size:14px">${emailLink(input.unsubUrl, 'Turn off this monthly note')}. Your newsletter choice stays as it is.</p>`),
   })

@@ -508,9 +508,25 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
   if (ev.contactEmail && (action === 'approve' || action === 'reject')) {
     const { sendListingLive, sendListingRejected } = await import('@/lib/customer-mail')
     const href = `${siteUrl()}${eventPath(ev)}`
+    // A rejected lister needs the manage page, not the unpublished public
+    // page: mint a fresh manage token (the stored hash means the original
+    // link's plaintext is unrecoverable — the same re-issue pattern as
+    // acceptVerification, so the rejection email becomes the live record
+    // of the link). If the mint fails, manageHref stays undefined and the
+    // P4 CTA falls back to /local with the 'Fix and resubmit' label.
+    let manageHref: string | undefined
+    if (action === 'reject') {
+      try {
+        const manageToken = mintManageToken()
+        await prisma.event.update({ where: { id: ev.id }, data: { manageTokenHash: hashCommunitySecret(manageToken) } })
+        manageHref = `${siteUrl()}/local/manage/${manageToken}`
+      } catch (err) {
+        console.error('[email] manage link re-issue on reject failed', err instanceof Error ? err.message : err)
+      }
+    }
     const send = action === 'approve'
       ? sendListingLive(ev.contactEmail, ev.title, href)
-      : sendListingRejected(ev.contactEmail, ev.title, note?.trim() || 'it needs a change before it can go up', href)
+      : sendListingRejected(ev.contactEmail, ev.title, note?.trim() || 'it needs a change before it can go up', manageHref)
     await send.catch((err) => console.error('[email] listing decision', err instanceof Error ? err.message : err))
   }
   return { ok: true as const, status: 200, approvalState: next.approvalState, kept: true }
