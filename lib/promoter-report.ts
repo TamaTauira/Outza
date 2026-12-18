@@ -49,6 +49,28 @@ export function weekFiguresByEvent(
   return out
 }
 
+export type PromoterReportWeekRow = { eventId: string; day: string; kind: string; count: number }
+
+/**
+ * Load the week's engagementDay rows, failing the send on any load
+ * error. Silently treating a failed load as an empty week would mail
+ * false zeroes in every "This week" column and the recap, so the
+ * failure is returned to the caller, which must not send. The loader
+ * is injected so the failure path is executed by the unit suite, not
+ * merely grepped for.
+ */
+export async function loadPromoterReportWeekRows(
+  load: () => Promise<PromoterReportWeekRow[]>,
+  userId: string,
+): Promise<{ ok: true; rows: PromoterReportWeekRow[] } | { ok: false; error: string }> {
+  try {
+    return { ok: true, rows: await load() }
+  } catch (err) {
+    console.error('[promoter-report] report not sent: week figures failed to load for user', userId, err instanceof Error ? err.message : err)
+    return { ok: false, error: 'Week figures failed to load; report not sent' }
+  }
+}
+
 /** One document for the weekly report. The send path and the admin preview both call this. */
 export function assemblePromoterReport(input: {
   greeting: string
@@ -207,16 +229,15 @@ export async function sendPromoterReport(userId: string): Promise<{ ok: boolean;
   // load failure fails the send loudly — silently treating it as an
   // empty week would mail false zeroes in every This week column and
   // the recap.
-  let weekRows: { eventId: string; day: string; kind: string; count: number }[]
-  try {
-    weekRows = await prisma.engagementDay.findMany({
+  const weekLoad = await loadPromoterReportWeekRows(
+    () => prisma.engagementDay.findMany({
       where: { eventId: { in: events.map((event) => event.id) }, day: { gte: fromDay, lte: today }, kind: { in: ['VIEW', 'TICKET', 'SAVE', 'REACTION'] } },
       select: { eventId: true, day: true, kind: true, count: true },
-    })
-  } catch (err) {
-    console.error('[promoter-report] report not sent: week figures failed to load for user', userId, err instanceof Error ? err.message : err)
-    return { ok: false, error: 'Week figures failed to load; report not sent' }
-  }
+    }),
+    userId,
+  )
+  if (!weekLoad.ok) return weekLoad
+  const weekRows = weekLoad.rows
   const weekByEvent = weekFiguresByEvent(weekRows, unlockedIds)
   const rowsTextLines: string[] = []
   const rowsStackCards: string[] = []

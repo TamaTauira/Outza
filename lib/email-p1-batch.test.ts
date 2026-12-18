@@ -18,7 +18,7 @@ import { emailDay, movedMailData } from './listing-change-mail'
 import { siteUrl } from './site-url'
 import { LEGAL_DOCS } from './legal-docs'
 import { PRIVACY_CHANGE_NOTES, TERMS_CHANGE_NOTES, changeNotesFor } from './legal-notice'
-import { assemblePromoterReport, previewPromoterReport, weekFiguresByEvent } from './promoter-report'
+import { assemblePromoterReport, loadPromoterReportWeekRows, previewPromoterReport, weekFiguresByEvent } from './promoter-report'
 
 // ---------------------------------------------------------------------------
 // P1-1 — legal notices say what changed (L1, L2)
@@ -190,12 +190,29 @@ test('the catalogue preview of P15 shows the week columns and the text table', (
   assert.equal(derived.split('Friday night').length - 1, 1)
 })
 
-test('the promoter report week load fails the send instead of mailing false zeroes', () => {
+test('the promoter report week load fails the send instead of mailing false zeroes', async () => {
+  // Executed, not grepped: a rejecting week load returns the failure the
+  // send path returns verbatim, so no false-zeroes mail can be assembled.
+  const failed = await loadPromoterReportWeekRows(
+    () => Promise.reject(new Error('engagementDay unavailable')),
+    'user-1',
+  )
+  assert.deepEqual(failed, { ok: false, error: 'Week figures failed to load; report not sent' })
+  const rows = [{ eventId: 'e1', day: '2026-12-18', kind: 'VIEW', count: 3 }]
+  assert.deepEqual(await loadPromoterReportWeekRows(() => Promise.resolve(rows), 'user-1'), { ok: true, rows })
+  // The send path is wired through that seam and returns its failure
+  // before any mail is assembled or sent; the week window stays bounded
+  // at both ends. (Scoped to the week-load block: an unrelated
+  // `.catch(() => [])` later in the file, on the audience-insights
+  // event lookup, is not this guarantee's business.)
   const src = readFileSync(new URL('./promoter-report.ts', import.meta.url), 'utf8')
-  // Bounded window at both ends, and no silent empty-week fallback.
-  assert.match(src, /day: \{ gte: fromDay, lte: today \}/)
-  assert.equal(/engagementDay\.findMany\(\{[\s\S]*?\}\)\.catch\(\(\) => \[\]\)/.test(src), false)
-  assert.match(src, /report not sent: week figures failed to load/)
+  const loadAt = src.indexOf('const weekLoad = await loadPromoterReportWeekRows(')
+  assert.ok(loadAt >= 0)
+  const block = src.slice(loadAt, src.indexOf('const weekByEvent', loadAt))
+  assert.match(block, /day: \{ gte: fromDay, lte: today \}/)
+  assert.match(block, /if \(!weekLoad\.ok\) return weekLoad/)
+  assert.equal(block.includes('.catch('), false)
+  assert.ok(loadAt < src.indexOf('const letter = assemblePromoterReport('))
   assert.match(src, /rowsStackHtml: rowsStackCards\.join\(''\)/)
 })
 
