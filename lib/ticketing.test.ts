@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { oztixFeedPrice } from './sources/ticketing'
+import { largestMoshtixImage, oztixFeedPrice } from './sources/ticketing'
 
 test('oztix zero-only amounts without the IsFree signal are unknown, not free (P1-014)', () => {
   // The Savoy signature: a door-only event whose feed carries 0 placeholder
@@ -65,4 +65,34 @@ test('oztix positive amounts are unchanged (P1-014)', () => {
   const signalledPaid = oztixFeedPrice({ PriceFrom: 15, MaxPrice: 20, IsFree: true })
   assert.equal(signalledPaid.price, '$15 – $20')
   assert.equal(signalledPaid.isFree, false)
+})
+
+test('largestMoshtixImage picks the largest size-suffixed rendition', () => {
+  const items = [
+    { url: 'https://images.moshtix.com.au/uploads/ax140x140' },
+    { url: 'https://images.moshtix.com.au/uploads/ax600x600' },
+    { url: 'https://images.moshtix.com.au/uploads/ax300x300' },
+  ]
+  assert.equal(largestMoshtixImage(items), 'https://images.moshtix.com.au/uploads/ax600x600')
+})
+
+test('largestMoshtixImage falls back to the first usable item when none are suffixed', () => {
+  const items = [
+    { url: 'https://images.moshtix.com.au/uploads/plain-poster' },
+    { url: 'https://images.moshtix.com.au/uploads/other-poster' },
+  ]
+  assert.equal(largestMoshtixImage(items), 'https://images.moshtix.com.au/uploads/plain-poster')
+  // Suffixed items still win over an earlier un-suffixed one.
+  const mixed = [
+    { url: 'https://images.moshtix.com.au/uploads/plain-poster' },
+    { url: 'https://images.moshtix.com.au/uploads/ax300x300' },
+  ]
+  assert.equal(largestMoshtixImage(mixed), 'https://images.moshtix.com.au/uploads/ax300x300')
+})
+
+test('largestMoshtixImage returns null when there is nothing usable', () => {
+  assert.equal(largestMoshtixImage([]), null)
+  assert.equal(largestMoshtixImage(null), null)
+  assert.equal(largestMoshtixImage(undefined), null)
+  assert.equal(largestMoshtixImage([{ url: '' }, {}]), null)
 })

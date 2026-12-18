@@ -46,6 +46,8 @@ export interface DigestEvent {
   priceMin: number | null
   imageUrl: string | null
   hasImage: boolean
+  /** True when the image is known to be under the 300px quality floor. Optional: only rank.ts computes it. */
+  imageLowQuality?: boolean
   ageRestriction: string | null
   latitude: number | null
   longitude: number | null
@@ -671,8 +673,11 @@ function popularitySelection<T extends DigestEvent>(events: T[], profile: TasteP
   if (!pool.length) return empty
   const used = new Set<string>()
   const series = new Set<string>()
-  const pictured = pool.filter((e) => e.hasImage)
-  const hero = pictured[0] ?? pool[0]
+  // A known low-quality picture cannot headline while a clean pictured
+  // alternative exists; it still headlines when it is the only picture.
+  const pictured = pool.filter((e) => e.hasImage && !e.imageLowQuality)
+  const anyPictured = pool.filter((e) => e.hasImage)
+  const hero = pictured[0] ?? anyPictured[0] ?? pool[0]
   used.add(hero.id)
   series.add(titleKey(hero.title))
   const weekend = takeVaried(pool.filter((e) => inWeekend(e, opts.weekend)), 3, used, series, () => true)
@@ -707,11 +712,20 @@ export function rankDigest<T extends DigestEvent>(events: T[], profile: TastePro
   const saved = takeVaried(savedPool, 3, used, series, () => true).sort(byWhen)
 
   const heroPool = editorial.filter((e) => !used.has(e.id))
-  const pictured = heroPool.filter((e) => e.hasImage)
-  let hero = pictured[0] ?? heroPool[0] ?? null
-  if (hero && !hero.hasImage && pictured[0] && hero.score - pictured[0].score < 12) hero = pictured[0]
+  // Same low-quality rule as the fallback path: a known low-quality
+  // picture yields the hero slot to a clean pictured event when one
+  // exists, and is only used when it is the only picture on offer.
+  const pictured = heroPool.filter((e) => e.hasImage && !e.imageLowQuality)
+  const anyPictured = heroPool.filter((e) => e.hasImage)
+  let hero = pictured[0] ?? anyPictured[0] ?? heroPool[0] ?? null
+  const swapPictured = pictured[0] ?? anyPictured[0]
+  if (hero && !hero.hasImage && swapPictured && hero.score - swapPictured.score < 12) hero = swapPictured
   if (!hero && saved.length) {
-    const next = saved.shift()
+    // The low-quality rule covers this path too: promote the first saved
+    // event that is not known low-quality; a known low-quality saved
+    // event headlines only when every saved event is one.
+    const cleanIdx = saved.findIndex((e) => !e.imageLowQuality)
+    const next = cleanIdx >= 0 ? saved.splice(cleanIdx, 1)[0] : saved.shift()
     if (next) hero = next
   }
   if (hero) {

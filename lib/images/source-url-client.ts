@@ -55,6 +55,17 @@ export function bestSourceUrl(url?: string | null): string | null {
     if (host === 'res.cloudinary.com') {
       return u.replace(/\/upload\/(?:[a-z]{1,2}_[^/]+\/)+(v\d+\/)/, '/upload/$1')
     }
+
+    // Moshtix: the CDN serves a fixed menu of square renditions and
+    // x600x600 is the largest. A smaller SQUARE suffix (x140x140,
+    // x300x300) is upgraded to it. A suffix already at or past the
+    // ceiling, a non-square suffix, or no suffix at all is returned
+    // unchanged — the upgrade never shrinks or reshapes a rendition.
+    if (/(^|\.)moshtix\.com\.au$/.test(host)) {
+      const m = u.match(/x(\d+)x(\d+)(\.[a-z0-9]+)?$/i)
+      if (m && m[1] === m[2] && Number(m[1]) < 600) return u.replace(/x\d+x\d+(\.[a-z0-9]+)?$/i, 'x600x600$1')
+      return u
+    }
     return u
   } catch {
     return null
