@@ -1425,22 +1425,26 @@ function localTopics(l: { category: string; title: string; description: string }
 async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   const until = addDaysKey(today, 120)
   const localUntil = addDaysKey(today, 60)
-  // One connection for both reads. Two parallel checkouts were enough, with the
-  // other page queries, to fill the interactive pool of 10.
-  const [events, locals] = await withServerStatementTimeout(8_000, (tx) => Promise.all([
-    tx.event.findMany({
+  // Two parallel reads, each in its own single-statement transaction with
+  // its own SET LOCAL and its own outer race at the same 8s budget. They
+  // must not share one transaction: inside a transaction both queries run
+  // serially on one connection, so the pair would take
+  // t_events + t_locals under the same 8s race instead of
+  // max(t_events, t_locals) as parallel reads.
+  const [events, locals] = await Promise.all([
+    withServerStatementTimeout(8_000, (tx) => tx.event.findMany({
       where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(until) }, AND: [...PUBLIC_EVENT_AND] },
       select: {
         id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, venueName: true, venueAddress: true, suburb: true,
         category: true, subTags: true, isFree: true, isLGBTI: true,
         occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
       },
-    }),
-    tx.localListing.findMany({
+    })),
+    withServerStatementTimeout(8_000, (tx) => tx.localListing.findMany({
       where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT },
       select: { id: true, title: true, description: true, category: true, suburb: true, address: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true, sourceName: true },
-    }),
-  ]))
+    })),
+  ])
   const eventRows: InvRow[] = []
   const titles = new Set<string>()
   for (const raw of events) {
