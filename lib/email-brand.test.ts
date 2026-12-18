@@ -33,9 +33,15 @@ test('the shared email pill is orange ink on orange, 46px tall', () => {
   assert.ok(contrast('#1A1408', EMAIL_BUTTON) >= 7)
 })
 
-test('the email meta line names the board, not the stored city', () => {
-  assert.equal(emailMetaLine('Sydney', 'THIS WEEK'), 'SYDNEY & THE NSW COAST · THIS WEEK')
-  assert.equal(emailMetaLine('Melbourne', 'THIS WEEK'), 'MELBOURNE · THIS WEEK')
+test('the email meta line carries the date range only for a city the banner already names', () => {
+  // City-baked banners carry the city in their area locator, so the band
+  // must not print it a second time.
+  assert.equal(emailMetaLine('Sydney', 'THIS WEEK'), 'THIS WEEK')
+  assert.equal(emailMetaLine('Melbourne', 'THIS WEEK'), 'THIS WEEK')
+  assert.equal(emailMetaLine('Gold Coast', 'THIS WEEK'), 'THIS WEEK')
+  // A city with no baked banner variant keeps its label in the band: it is
+  // the only place the header names it.
+  assert.equal(emailMetaLine('Newcastle', 'THIS WEEK'), 'NEWCASTLE · THIS WEEK')
 })
 
 test('dark-mode shell rules keep the pill orange', () => {
@@ -79,7 +85,7 @@ test('with a meta band, the header image rounds its top corners and the band rou
     rows: '',
     banner: 'daily-drop',
     bannerCity: 'Sydney',
-    meta: 'SYDNEY & THE NSW COAST · SUN, 29 NOV',
+    meta: 'SUN, 29 NOV',
   })
   assert.match(html, /email-headers\/daily-drop-sydney\.png"[^>]*border-radius:12px 12px 0 0;/)
   assert.match(html, /class="hdr"[^>]*border-radius:12px 12px 0 0;/)
@@ -121,7 +127,7 @@ test('the dark grounds carry the gradient shield Gmail dark mode cannot invert',
     rows: '',
     banner: 'daily-drop',
     bannerCity: 'Sydney',
-    meta: 'SYDNEY & THE NSW COAST · SUN, 29 NOV',
+    meta: 'SUN, 29 NOV',
   })
   assert.match(banded, new RegExp(`class="band px"[^>]*${shield}`))
 })

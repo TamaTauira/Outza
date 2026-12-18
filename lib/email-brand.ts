@@ -146,9 +146,17 @@ export function emailDateRange(from: Date, toExclusive: Date): string {
   return start === end ? start : `${start} – ${end}`
 }
 
-/** "SYDNEY & THE NSW COAST · WED, 25 NOV – THU, 26 NOV". Sits directly under the banner. */
+/**
+ * The date line on the black band under the banner. The city-baked banner
+ * already names the city in its area locator, so for a catalogue city the
+ * band carries the date range only — naming the city again would print it
+ * twice in the one header. A city with no baked variant (an ingest-only
+ * area reached through watch mail) keeps its label here: the band is then
+ * the only place the header names it. catalogueCity is the same test
+ * emailHeader uses to pick the city-baked file, so the two never disagree.
+ */
 export function emailMetaLine(city: string, range: string): string {
-  return `${boardDisplayName(city.trim()).toUpperCase()} · ${range}`
+  return catalogueCity(city) ? range : `${boardDisplayName(city.trim()).toUpperCase()} · ${range}`
 }
 
 /** "The Imperial" stays as it is. "Enmore Theatre" gains one "the". */
@@ -562,7 +570,7 @@ export function emailDocument(opts: {
   banner?: string | null
   /** Reader's city, when the send knows it. City-baked kinds show that city's header; anything else keeps the plain banner. */
   bannerCity?: string | null
-  /** City and date line, on the black band under the header. */
+  /** Date line on the black band under the header (see emailMetaLine). */
   meta?: string
   manageLabel?: string
   /** Markup after the document, such as an open pixel. */
