@@ -14,6 +14,7 @@
 import { createHash } from 'crypto'
 import nodemailer from 'nodemailer'
 import type { Transporter } from 'nodemailer'
+import { emailPlain } from '@/lib/email-brand'
 
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails'
 
@@ -47,20 +48,25 @@ export type MailTag = { name: string; value: string }
 export type MailKind = 'marketing' | 'report' | 'transactional'
 
 /**
- * RFC 8058 one-click headers.
- * Added when an https unsubscribe URL is already available.
- * Marketing and promoter reports pass that URL. Pure transactional mail does not, unless a caller already has one.
+ * RFC 8058 one-click headers — the single kind→List-Unsubscribe policy.
+ * Added when an https unsubscribe URL is available and the kind carries one:
+ * marketing and promoter/venue reports do. Transactional mail never does,
+ * even when a caller happens to hold a URL, unless the caller passes the
+ * explicit `force` flag (a deliberate, visible exception — not a default).
  */
 export function listUnsubscribeHeaders(opts: {
   kind?: MailKind | null
   unsubscribeUrl?: string | null
   /** Mailto fallback. Omitted when unset, or when the address would show the old product name. */
   mailto?: string | null
+  /** Explicit exception: attach the headers to transactional mail anyway. */
+  force?: boolean
 }): Record<string, string> {
-  const url = opts.unsubscribeUrl?.trim() ?? ''
-  if (!/^https:\/\/[^\s>]+$/i.test(url)) return {}
   const kind = opts.kind ?? 'transactional'
   if (kind !== 'marketing' && kind !== 'report' && kind !== 'transactional') return {}
+  if (kind === 'transactional' && !opts.force) return {}
+  const url = opts.unsubscribeUrl?.trim() ?? ''
+  if (!/^https:\/\/[^\s>]+$/i.test(url)) return {}
   const mail = opts.mailto?.trim() ?? ''
   const mailtoOk = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(mail) && !/outza/i.test(mail)
   const list = mailtoOk ? `<mailto:${mail}?subject=unsubscribe>, <${url}>` : `<${url}>`
@@ -404,6 +410,12 @@ export async function sendEmail(opts: {
   /** Marketing and report mail pass an unsubscribe URL. Verify and reset stay transactional and omit it. */
   kind?: MailKind
   unsubscribeUrl?: string
+  /**
+   * Pre-built headers from the one header policy (templateMailHeaders for
+   * catalogue mail). When passed, these are used as-is instead of deriving
+   * headers from kind/unsubscribeUrl here.
+   */
+  headers?: Record<string, string>
   /** Defaults to the From mailbox. Contact mail sets this to the person who wrote in. */
   replyTo?: string
 }): Promise<SendEmailResult> {
@@ -417,16 +429,22 @@ export async function sendEmail(opts: {
   const { emailSuppressed } = await import('@/lib/email-suppression')
   if (await emailSuppressed(to)) return { ok: false, error: 'This address is suppressed after a bounce or complaint' }
   const { supportEmail } = await import('@/lib/site')
-  const headers = listUnsubscribeHeaders({
+  const headers = opts.headers ?? listUnsubscribeHeaders({
     kind: opts.kind,
     unsubscribeUrl: opts.unsubscribeUrl,
     mailto: supportEmail(),
   })
+  // Plain text is guaranteed here, not by caller discipline: a caller that
+  // supplies no text (or an empty one) gets a part derived from the HTML via
+  // emailPlain, so both transports always receive a non-empty text part. A
+  // supplied text part passes through untouched.
+  const derivedText = emailPlain(opts.html).replace(/\n{3,}/g, '\n\n').trim()
+  const text = opts.text?.trim() ? opts.text : derivedText || opts.subject
   const message = {
     to,
     subject: opts.subject,
     html: opts.html,
-    text: opts.text,
+    text,
     ...(opts.replyTo?.trim() ? { replyTo: opts.replyTo.trim() } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
   }

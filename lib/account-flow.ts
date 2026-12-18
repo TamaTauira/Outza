@@ -3,6 +3,7 @@ import { sendEmail } from '@/lib/email'
 import { emailBodyCell, emailButton, emailDocument } from '@/lib/email-brand'
 import { renderTemplate, type TemplateId } from '@/lib/email-catalogue'
 import { sendPasswordChanged, sendWelcome } from '@/lib/customer-mail'
+import { formatAud } from '@/lib/tiers'
 import { siteUrl } from '@/lib/site-url'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import {
@@ -185,7 +186,7 @@ export async function runTrialReminders() {
       trialRemindedAt: null,
       currentPeriodEnd: { gt: now, lte: horizon },
     },
-    include: { user: { select: { email: true, name: true } }, plan: { select: { name: true } } },
+    include: { user: { select: { email: true, name: true } }, plan: { select: { name: true, monthlyCents: true } } },
     take: 50,
   })
   let sent = 0
@@ -193,11 +194,25 @@ export async function runTrialReminders() {
   for (const row of rows) {
     if (!row.currentPeriodEnd || !trialReminderDue(row.currentPeriodEnd, now)) { skipped++; continue }
     if (isQaAccountEmail(row.user.email)) { skipped++; continue }
+    // The reminder exists to state the coming charge, so the amount must be
+    // known: the plan price, falling back to the amount recorded on the
+    // subscription itself. No determinable amount → no send (fail closed,
+    // the catalogue's required-field behaviour), never a blank or guessed
+    // figure in front of a first charge.
+    const cents = row.plan?.monthlyCents ?? row.amountCents
+    const amount = typeof cents === 'number' && cents > 0 ? formatAud(cents) : null
+    if (!amount) {
+      console.error('[trial] reminder skipped: no plan price for subscription', row.id)
+      skipped++
+      continue
+    }
     const when = row.currentPeriodEnd.toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Australia/Sydney' })
     try {
       const { sendTemplate } = await import('@/lib/customer-mail')
       const result = await sendTemplate('P19', row.user.email, {
         when,
+        amount,
+        plan: row.plan.name,
         href: `${siteUrl()}/promoter?tab=billing`,
       }, row.userId)
       if (!result.ok) {

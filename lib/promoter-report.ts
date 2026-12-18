@@ -23,10 +23,37 @@ export function reportUnsubscribeApiUrl(userId: string) {
   return `${siteUrl()}/api/promoter/report/unsubscribe?${q}`
 }
 
+export type WeekFigures = { views: number; ticketClicks: number; saves: number }
+
+/**
+ * Per-event "This week" figures from engagementDay rows — the same rows and
+ * the same week window the recap below is built from, so the table and the
+ * recap can never describe different weeks. The recap's own counting rules
+ * apply: views and ticket clicks are private figures, counted only for
+ * unlocked events; saves are counted for every event.
+ */
+export function weekFiguresByEvent(
+  rows: { eventId: string; kind: string; count: number }[],
+  unlockedIds: Set<string>,
+): Map<string, WeekFigures> {
+  const out = new Map<string, WeekFigures>()
+  for (const row of rows) {
+    if ((row.kind === 'VIEW' || row.kind === 'TICKET') && !unlockedIds.has(row.eventId)) continue
+    const figures = out.get(row.eventId) ?? { views: 0, ticketClicks: 0, saves: 0 }
+    if (row.kind === 'VIEW') figures.views += row.count
+    else if (row.kind === 'TICKET') figures.ticketClicks += row.count
+    else if (row.kind === 'SAVE') figures.saves += row.count
+    else continue
+    out.set(row.eventId, figures)
+  }
+  return out
+}
+
 /** One document for the weekly report. The send path and the admin preview both call this. */
 export function assemblePromoterReport(input: {
   greeting: string
   rowsHtml: string
+  rowsText: string
   referralBlock: string
   recapHtml: string
   recapText: string
@@ -36,27 +63,30 @@ export function assemblePromoterReport(input: {
   unsub: string
 }): { subject: string; html: string; text: string } {
   const subject = 'Your VibePeep week, in one note'
+  const intro = `Hi ${input.greeting}, here's the read on your listings. The recap is this week; the table shows totals since each listing went live.`
+  const introHtml = `Hi ${escapeHtml(input.greeting)}, here's the read on your listings. The recap is this week; the table shows totals since each listing went live.`
   const html = emailDocument({
     title: 'Your VibePeep event performance report',
-    preheader: 'How your listings are tracking on VibePeep.',
+    preheader: 'Views, clicks and saves from the week, as we recorded them.',
     manageHref: `${input.home}/promoter`,
     banner: 'promoter-report',
     homeHref: input.home,
     unsubscribeHref: input.unsub,
     reason: 'You turned on weekly recaps in the Promoter dashboard. The unsubscribe link in this email turns them off straight away and leaves your newsletter choice alone.',
     rows: emailBodyCell(`<h1 class="tx" style="font-size:20px;margin:0 0 6px;color:${EMAIL_C.ink}">Your event performance report</h1>
-  <p class="tx" style="font-size:14px;color:${EMAIL_C.ink};margin:0 0 16px">Hi ${escapeHtml(input.greeting)}, here's the read on your listings. Figures are totals since each one went live.</p>
-  <table class="stats" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr class="mu" style="color:${EMAIL_C.muted};font-size:12px;text-align:left"><th style="padding:6px">Event</th><th style="padding:6px;text-align:right">Views</th><th style="padding:6px;text-align:right">Ticket clicks</th><th style="padding:6px;text-align:right">CTR</th><th style="padding:6px;text-align:right">Saves / going</th></tr></thead><tbody>${input.rowsHtml}</tbody></table>
+  <p class="tx" style="font-size:14px;color:${EMAIL_C.ink};margin:0 0 16px">${introHtml}</p>
+  <table class="stats" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr class="mu" style="color:${EMAIL_C.muted};font-size:12px;text-align:left"><th style="padding:6px">Event</th><th style="padding:6px;text-align:right" colspan="4">Totals since each listing went live</th><th style="padding:6px;text-align:right" colspan="3">This week</th></tr><tr class="mu" style="color:${EMAIL_C.muted};font-size:12px;text-align:left"><th style="padding:6px"></th><th style="padding:6px;text-align:right">Views</th><th style="padding:6px;text-align:right">Ticket clicks</th><th style="padding:6px;text-align:right">CTR</th><th style="padding:6px;text-align:right">Saves / going</th><th style="padding:6px;text-align:right">Views</th><th style="padding:6px;text-align:right">Ticket clicks</th><th style="padding:6px;text-align:right">Saves</th></tr></thead><tbody>${input.rowsHtml}</tbody></table>
   ${input.referralBlock}
   ${input.recapHtml}
   ${input.audience}
   ${input.pro ? '' : `<p class="mu" style="font-size:12px;color:${EMAIL_C.muted};margin-top:12px">"Locked" figures unlock when an event is promoted, or for every event with Promoter Pro.</p>`}
-  <div style="margin:24px 0">${emailButton(`${input.home}/promoter`, 'Open Promoter Dashboard')}</div>
+  <div style="margin:24px 0">${emailButton(`${input.home}/promoter`, 'Open promoter tools')}</div>
   `),
   })
   const text = [
     'Your event performance report',
-    `Hi ${input.greeting}, here's the read on your listings. Figures are totals since each one went live.`,
+    intro,
+    input.rowsText,
     input.recapText,
     emailPlainFooter(input.home),
   ].join('\n\n')
@@ -66,10 +96,12 @@ export function assemblePromoterReport(input: {
 /** Fixture of the real weekly report, so the admin catalogue matches a send. */
 export function previewPromoterReport() {
   const home = siteUrl()
-  const row = `<tr><td style="padding:8px 6px">Friday night<br><span class="mu" style="color:${EMAIL_C.muted};font-size:12px">7 Nov 2026</span></td><td class="tx" style="padding:8px 6px;text-align:right;color:${EMAIL_C.ink}">120</td><td class="tx" style="padding:8px 6px;text-align:right;color:${EMAIL_C.ink}">14</td><td class="tx" style="padding:8px 6px;text-align:right;color:${EMAIL_C.ink}">11.7%</td><td class="tx" style="padding:8px 6px;text-align:right;color:${EMAIL_C.ink}">8 / 3</td></tr>`
+  const cell = (v: string) => `<td class="tx" style="padding:8px 6px;text-align:right;color:${EMAIL_C.ink}">${v}</td>`
+  const row = `<tr><td style="padding:8px 6px">Friday night<br><span class="mu" style="color:${EMAIL_C.muted};font-size:12px">7 Nov 2026</span></td>${cell('120')}${cell('14')}${cell('11.7%')}${cell('8 / 3')}${cell('40')}${cell('6')}${cell('8')}</tr>`
   return assemblePromoterReport({
     greeting: 'Sam',
     rowsHtml: row,
+    rowsText: 'Friday night (7 Nov 2026)\n  Totals since it went live: 120 views, 14 ticket clicks, CTR 11.7%, 8 saves / 3 going\n  This week: 40 views, 6 ticket clicks, 8 saves',
     referralBlock: `<p class="mu" style="font-size:13px;margin:24px 0 0;color:${EMAIL_C.muted}">No tracked visits yet.</p>`,
     recapHtml: `<h2 class="tx" style="font-size:15px;margin:24px 0 8px">This week on VibePeep</h2><p class="tx" style="font-size:13px;margin:0">Opens 40. Get tickets 6. Saves 8. Reactions 2.</p>`,
     recapText: 'This week on VibePeep\nOpens: 40\nGet tickets: 6\nSaves: 8\nReactions: 2',
@@ -139,12 +171,30 @@ export async function sendPromoterReport(userId: string): Promise<{ ok: boolean;
     const href = hrefFor.get(id)
     return href ? emailLink(href, title) : `<span class="tx" style="color:${EMAIL_C.ink};font-weight:600;">${escapeHtml(title)}</span>`
   }
+  // The week's engagementDay rows are loaded once, up front: the recap and
+  // the table's "This week" columns are both built from them (same rows,
+  // same window — the 7 days to today, the recap's own week definition).
+  const fromDay = shiftDay(metricDay(), -6)
+  const unlockedIds = new Set(events.filter((event) => pro || event.promotions.length > 0).map((event) => event.id))
+  const weekRows = await prisma.engagementDay.findMany({
+    where: { eventId: { in: events.map((event) => event.id) }, day: { gte: fromDay }, kind: { in: ['VIEW', 'TICKET', 'SAVE', 'REACTION'] } },
+    select: { eventId: true, day: true, kind: true, count: true },
+  }).catch(() => [])
+  const weekByEvent = weekFiguresByEvent(weekRows, unlockedIds)
+  const rowsTextLines: string[] = []
   const rows = events.map((e) => {
     const unlocked = pro || e.promotions.length > 0
     if (unlocked) for (const r of e.referrals) totals[r.source] = (totals[r.source] ?? 0) + r.count
     const ctr = unlocked && e.views ? `${((e.ticketClicks / e.views) * 100).toFixed(1)}%` : '-'
     const cell = (v: string) => `<td class="tx" style="padding:8px 6px;text-align:right;font-variant-numeric:tabular-nums;color:${EMAIL_C.ink}">${v}</td>`
-    return `<tr style="border-top:1px solid #eee"><td style="padding:8px 6px">${titleLink(e.id, e.title)}<br><span class="mu" style="color:${EMAIL_C.muted};font-size:12px">${e.date.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}</span></td>${cell(unlocked ? n(e.views) : 'Locked')}${cell(unlocked ? n(e.ticketClicks) : 'Locked')}${cell(ctr)}${cell(`${e._count.savedBy} / ${e._count.attendees}`)}</tr>`
+    const week = weekByEvent.get(e.id) ?? { views: 0, ticketClicks: 0, saves: 0 }
+    const dateLabel = e.date.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    rowsTextLines.push(
+      `${e.title} (${dateLabel})`,
+      `  Totals since it went live: ${unlocked ? `${n(e.views)} views, ${n(e.ticketClicks)} ticket clicks, CTR ${ctr}, ` : 'Locked, '}${e._count.savedBy} saves / ${e._count.attendees} going`,
+      `  This week: ${unlocked ? `${n(week.views)} views, ${n(week.ticketClicks)} ticket clicks, ` : 'Locked, '}${n(week.saves)} saves`,
+    )
+    return `<tr style="border-top:1px solid #eee"><td style="padding:8px 6px">${titleLink(e.id, e.title)}<br><span class="mu" style="color:${EMAIL_C.muted};font-size:12px">${dateLabel}</span></td>${cell(unlocked ? n(e.views) : 'Locked')}${cell(unlocked ? n(e.ticketClicks) : 'Locked')}${cell(ctr)}${cell(`${e._count.savedBy} / ${e._count.attendees}`)}${cell(unlocked ? n(week.views) : 'Locked')}${cell(unlocked ? n(week.ticketClicks) : 'Locked')}${cell(n(week.saves))}</tr>`
   }).join('')
   const refTotal = Object.values(totals).reduce((s, v) => s + v, 0)
   const refRows = REFERRAL_SOURCES.filter((s) => totals[s]).map((s) => `<tr><td class="tx" style="padding:4px 6px;color:${EMAIL_C.ink}">${REFERRAL_LABELS[s as ReferralSource]}</td><td class="tx" style="padding:4px 6px;text-align:right;color:${EMAIL_C.ink}">${n(totals[s])} (${Math.round((totals[s] / refTotal) * 100)}%)</td></tr>`).join('')
@@ -160,12 +210,6 @@ export async function sendPromoterReport(userId: string): Promise<{ ok: boolean;
   const topRows = (title: string, list: TopEvent[], unit: string) => list.length
     ? `<p class="tx" style="font-size:13px;font-weight:700;margin:12px 0 4px;color:${EMAIL_C.ink}">${title}</p><table style="width:100%;border-collapse:collapse;font-size:13px">${list.map((e) => `<tr><td style="padding:3px 6px">${titleLink(e.id, e.title)}</td><td class="tx" style="padding:3px 6px;text-align:right;width:90px;color:${EMAIL_C.ink}">${n(e.count)} ${unit}</td></tr>`).join('')}</table>`
     : ''
-  const fromDay = shiftDay(metricDay(), -6)
-  const unlockedIds = new Set(events.filter((event) => pro || event.promotions.length > 0).map((event) => event.id))
-  const weekRows = await prisma.engagementDay.findMany({
-    where: { eventId: { in: events.map((event) => event.id) }, day: { gte: fromDay }, kind: { in: ['VIEW', 'TICKET', 'SAVE', 'REACTION'] } },
-    select: { eventId: true, day: true, kind: true, count: true },
-  }).catch(() => [])
   let weekOpened = 0
   let weekTicket = 0
   let weekSaves = 0
@@ -227,6 +271,7 @@ export async function sendPromoterReport(userId: string): Promise<{ ok: boolean;
   const letter = assemblePromoterReport({
     greeting: user.orgName || user.name || 'there',
     rowsHtml: rows,
+    rowsText: rowsTextLines.join('\n'),
     referralBlock,
     recapHtml: recap.html,
     recapText: recap.text,

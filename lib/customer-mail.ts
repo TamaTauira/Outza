@@ -1,6 +1,6 @@
 import { sendEmail } from '@/lib/email'
-import { catalogueEntry, renderTemplate, type MailData, type TemplateId } from '@/lib/email-catalogue'
-import { unsubscribeApiUrl, unsubscribeUrl } from '@/lib/newsletter/links'
+import { catalogueEntry, renderTemplate, templateMailHeaders, type MailData, type TemplateId } from '@/lib/email-catalogue'
+import { unsubscribeUrl } from '@/lib/newsletter/links'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { siteUrl } from '@/lib/site-url'
@@ -9,19 +9,24 @@ export async function sendTemplate(id: TemplateId, to: string, data?: MailData, 
   const email = to.trim().toLowerCase()
   if (!email || isQaAccountEmail(email)) return { ok: false as const, skipped: true as const }
   const row = catalogueEntry(id)
-  const marketing = row?.kind === 'marketing'
+  const kind = row?.kind ?? 'transactional'
   const mail = renderTemplate(id, {
     ...data,
     email: data?.email || email,
-    ...(marketing && userId ? { unsubscribeHref: unsubscribeUrl(userId) } : {}),
+    // Marketing mail always carries a footer unsubscribe that resolves:
+    // the signed per-user link when we know the user, the generic
+    // unsubscribe page when we do not.
+    ...(kind === 'marketing' ? { unsubscribeHref: userId ? unsubscribeUrl(userId) : `${siteUrl()}/unsubscribe` } : {}),
   })
   const result = await sendEmail({
     to: email,
     subject: mail.subject.slice(0, 120),
     html: mail.html,
     text: mail.text,
-    kind: row?.kind ?? 'transactional',
-    ...(marketing ? { unsubscribeUrl: userId ? unsubscribeApiUrl(userId) : `${siteUrl()}/api/nl/unsubscribe` } : {}),
+    kind,
+    // The one header policy: templateMailHeaders decides the one-click
+    // unsubscribe headers for every kind — marketing and report included.
+    headers: templateMailHeaders(id, userId),
   })
   await recordMailDelivery({
     kind: `template-${id}`,

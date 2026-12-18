@@ -7,10 +7,34 @@ import { isQaOrFixtureEmail } from '@/lib/qa-account'
 
 const DOCS: LegalDocId[] = ['terms', 'privacy']
 
-export const PRIVACY_CHANGE_NOTES = [
-  'The policy explains more clearly what we collect and why.',
-  'It applies to your account when you accept the new version.',
-]
+/**
+ * What actually changed in each legal version, in plain words — the bullets
+ * the L1/L2 notices carry. Keyed by the version being sent: a version bump
+ * with no entry here must never send (see runLegalNotices), because a notice
+ * that cannot say what changed is worse than no notice. Entries are seeded
+ * from the documents themselves; keep them minimal and strictly true.
+ */
+export const TERMS_CHANGE_NOTES: Record<string, string[]> = {
+  '2026-12-14': [
+    'You now need to be 15 or older to hold a VibePeep account — the minimum age was 13 before.',
+    'The terms now apply from the moment an account is created and the acceptance is recorded; browsing the site on its own does not make you a party to them.',
+    'If a change affects promoters, we now email the account address at least 14 days before it takes effect, and a promoter who rejects it can cancel for a pro-rata refund of prepaid fees.',
+  ],
+}
+
+export const PRIVACY_CHANGE_NOTES: Record<string, string[]> = {
+  '2026-12-14': [
+    'We now share only grouped percentages about adults with organisers in audience insights, so no organiser sees your birth year, postcode, name or email, and any group under 10 people stays hidden.',
+    'Your controls: the “Store my email opens and clicks, and use my clicks to rank my picks” setting in your account’s email settings now lets you switch off open and click tracking in our emails.',
+    'We now stop collecting the vibe answers, browsing and email clicks of anyone who might be under 18 for newsletter profiling — they no longer rank what that person sees.',
+  ],
+}
+
+/** The change notes for the version being sent, or null when none exist. */
+export function changeNotesFor(doc: LegalDocId, version: string): string[] | null {
+  const notes = (doc === 'terms' ? TERMS_CHANGE_NOTES : PRIVACY_CHANGE_NOTES)[version]
+  return notes && notes.length ? notes : null
+}
 
 /** First sight of a version anchors it and does not email. A later version sends once. */
 export function legalNoticeAction(markerVersion: string | null, current: string): 'anchor' | 'send' | 'skip' {
@@ -243,6 +267,29 @@ export async function runLegalNotices() {
       results.push({ doc, action })
       continue
     }
+    // A version with no change notes anchors instead of sending: the notice
+    // exists to say what changed, so a bump nobody wrote notes for produces
+    // zero sends and a loud, durable anchor record — never a send with
+    // empty or boilerplate bullets. The version marker stays on the old
+    // version, so every later run re-checks (and re-logs) until notes land.
+    const notes = changeNotesFor(doc, version)
+    if (!notes) {
+      console.error(`[legal-notice] no change notes for ${doc} ${version} — anchored, not sending`)
+      await prisma.ownerAlert
+        .create({
+          data: {
+            key: `legal-notice:${doc}:no-notes:${version}`,
+            kind: 'LEGAL_NOTICE',
+            title: `${doc} ${version} has no change notes — notice held`,
+            detail: version,
+          },
+        })
+        .catch((err: unknown) => {
+          if (!isUniqueViolation(err)) throw err
+        })
+      results.push({ doc, action: 'anchored-no-notes' })
+      continue
+    }
     if (isResendTestSender()) {
       results.push({ doc, action: 'held' })
       continue
@@ -286,8 +333,8 @@ export async function runLegalNotices() {
         try {
           const result =
             doc === 'terms'
-              ? await sendTemplate('L1', user.email, { href }, user.id)
-              : await sendTemplate('L2', user.email, { href, bullets: PRIVACY_CHANGE_NOTES }, user.id)
+              ? await sendTemplate('L1', user.email, { href, bullets: notes }, user.id)
+              : await sendTemplate('L2', user.email, { href, bullets: notes }, user.id)
           delivered = result.ok
         } catch (err) {
           console.error(
