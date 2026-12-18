@@ -149,7 +149,8 @@ test('the digest html is personal, table-based, and Gmail-safe', () => {
   }
   assert.match(html, /<table/)
   assert.match(html, /max-width:620px/)
-  assert.match(html, /SYDNEY &amp; THE NSW COAST · THU, 29 OCT – WED, 4 NOV/)
+  assert.match(html, /THU, 29 OCT – WED, 4 NOV/)
+  assert.doesNotMatch(html, /SYDNEY &amp; THE NSW COAST · THU, 29 OCT/)
   assert.match(html, /fillcolor="#FF7A35"/)
   assert.match(html, /strokecolor="#FF7A35"/)
   assert.match(html, /height:46px;v-text-anchor:middle/)
@@ -161,6 +162,7 @@ test('the digest html is personal, table-based, and Gmail-safe', () => {
   assert.equal(html.includes('width="28"'), false)
   assert.match(html, /VibePeep, Australia/)
   assert.equal(html.includes('fonts.googleapis.com'), false)
+  assert.match(text, /^The Weekender - Sydney\n\nTHU, 29 OCT – WED, 4 NOV/)
   assert.match(text, /Hey Sam,/)
   assert.match(text, /Unsubscribe:/)
   assert.match(text, /About 18 min walk/)

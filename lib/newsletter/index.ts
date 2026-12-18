@@ -82,7 +82,14 @@ export async function buildNewsletter(userId: string, opts: { mode: Mode; city?:
   const cta: CtaVariant = Math.random() < 0.5 ? 'A' : 'B'
   const sponsoredPos = Math.random() < 0.5 ? 'mid' : 'end'
 
-  const preview = clipPreview(`${picked.greeting.replace(/,$/, '')} — ${picked.intro}`)
+  // The preheader is the chosen subject style's own preview line, written
+  // to complement the subject. Clipping the greeting + intro here instead
+  // would print the body's opening lines twice — once as the inbox preview,
+  // once at the top of the mail. The clip remains only as the fallback for
+  // an empty preview line.
+  const preview = chosen.preview?.trim()
+    ? clipPreview(chosen.preview)
+    : clipPreview(`${picked.greeting.replace(/,$/, '')} — ${picked.intro}`)
   const sendId = opts.mode === 'preview'
     ? 'preview'
     : (await prisma.newsletterSend.create({ data: { userId, city: picked.city, edition, subject: chosen.subject, preview, variant: chosen.style, cta, headline: picked.greeting, status: 'PENDING' } })).id

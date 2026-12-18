@@ -104,3 +104,33 @@ test('C2 catalogue copy describes the live composer and its sample text is the r
   assert.match(mail.text, /VibePeep, Australia/)
   assert.doesNotMatch(mail.text, /See you out there\./)
 })
+
+test('header facts are stated once: no verbatim repeats across art, band, preheader and first paragraph', () => {
+  // C6: the cancelled-listing kicker repeated the banner art headline
+  // ("Listing update") as a live-text eyebrow directly under the banner.
+  const c6 = renderTemplate('C6', { event: 'Friday night at The Imperial', date: 'Sat 7 Nov', time: '7:30pm', href: 'https://vibepeep.example/events/sample' })
+  assert.doesNotMatch(c6.html, />Listing update<\/p>/)
+  // P3: the printable-poster sentence appeared twice in the first paragraph.
+  const p3 = renderTemplate('P3', { event: 'Friday night at The Imperial', href: 'https://vibepeep.example/events/sample' })
+  assert.doesNotMatch(p3.text, /A printable poster is on the listing tools/)
+  assert.match(p3.text, /The printable poster is in your listing tools/)
+  // P19: the trial end date belongs in the subject and once in the body —
+  // the body's second mention is now "before then".
+  const p19 = renderTemplate('P19', { when: '27 November 2026', amount: '$19' })
+  assert.equal((p19.text.match(/27 November 2026/g) ?? []).length, 1)
+  assert.match(p19.text, /cancel before then from Promoter billing/)
+  // A7/A8: the preheader no longer restates the title verbatim (the plain
+  // text part prints title and preheader on adjacent lines).
+  const a7 = renderTemplate('A7', { email: 'sam@example.com' })
+  assert.doesNotMatch(a7.text, /The account is closed\./)
+  const a8 = renderTemplate('A8', { href: 'https://vibepeep.example/export' })
+  assert.doesNotMatch(a8.text, /Your data export is ready —/)
+  // B2/B3: the preheader no longer repeats a whole paragraph sentence.
+  const b2 = renderTemplate('B2', { amount: '$19' })
+  assert.equal((b2.text.match(/Nothing new was switched on/g) ?? []).length, 1)
+  const b3 = renderTemplate('B3', { endDate: 'Sat 27 Dec' })
+  assert.equal((b3.text.match(/The plan is cancelled/g) ?? []).length, 1)
+  // C11: the preheader no longer opens with the first paragraph's greeting.
+  const c11 = renderTemplate('C11', undefined, { preview: true })
+  assert.equal((c11.text.match(/It’s been a while/g) ?? []).length, 1)
+})
