@@ -471,14 +471,14 @@ ${facts}${whyBlock(row.why, row.travel)}${note}${blurb}${cta}${tickets}
 }
 
 function footerLink(href: string, label: string): string {
-  return `<a class="flink" href="${emailEscape(href)}" style="display:inline-block;padding:9px 8px;color:#FFB088;font-family:${EMAIL_FONT};font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;margin:0 8px;">${emailEscape(label)}</a>`
+  return `<a class="flink" href="${emailEscape(href)}" style="color:#FFB088;font-family:${EMAIL_FONT};font-size:13px;font-weight:600;text-decoration:none;white-space:nowrap;margin:0 8px;">${emailEscape(label)}</a>`
 }
 
 function socialRow(): string {
   const cells = SITE_SOCIAL.map((item) => {
     // @3x assets (108px) behind the pinned 36px display size, so the discs stay crisp in retina inboxes.
     const src = emailAssetUrl(`/email-icons/${item.id}@3x.png`)
-    return `<td style="padding:0;"><a href="${emailEscape(item.href)}" style="display:block;padding:4px;text-decoration:none;"><img src="${emailEscape(src)}" alt="${emailEscape(item.label)}" width="36" height="36" style="display:block;width:36px;height:36px;border:0;outline:none;text-decoration:none;"/></a></td>`
+    return `<td style="padding:0 5px;"><a href="${emailEscape(item.href)}" style="text-decoration:none;"><img src="${emailEscape(src)}" alt="${emailEscape(item.label)}" width="36" height="36" style="display:block;width:36px;height:36px;border:0;outline:none;text-decoration:none;"/></a></td>`
   }).join('')
   return `<table ${T} align="center" style="margin:20px auto 0;"><tr>${cells}</tr></table>`
 }
@@ -499,11 +499,10 @@ function emailFooter(opts: { home: string; manageHref?: string; unsubscribeHref?
   const closing = opts.unsubscribeHref ? `${emailSenderLine()} · ${EMAIL_OPT_OUT_LINE}` : emailSenderLine()
   const inner = `<table ${T} width="100%" style="width:100%;"><tr><td align="center" style="padding:28px 24px 26px;">
 <img src="${emailEscape(emailAssetUrl('/brand/vibepeep-lockup-dark@3x.png'))}" alt="VibePeep" width="108" height="28" style="display:block;width:108px;height:28px;border:0;margin:0 auto;outline:none;text-decoration:none;"/>
-<span aria-hidden="true" style="display:block;width:1px;height:1px;overflow:hidden;font-size:1px;line-height:1px;color:#141414;white-space:nowrap;mso-hide:all;">VibePeep</span>
 <div style="font-family:${EMAIL_FONT};font-size:13px;line-height:1.4;color:#a1a1a6;padding-top:4px;">${emailEscape(BRAND_TAGLINE)}</div>
 ${socialRow()}
 <table ${T} width="100%" style="width:100%;margin:22px 0 0;"><tr><td height="1" bgcolor="#2c2c2e" style="height:1px;background:#2c2c2e;font-size:0;line-height:1px;">&nbsp;</td></tr></table>
-<div style="font-family:${EMAIL_FONT};font-size:13px;line-height:44px;padding-top:14px;text-align:center;">${links}</div>
+<div style="font-family:${EMAIL_FONT};font-size:13px;line-height:26px;padding-top:14px;text-align:center;">${links}</div>
 <div style="font-family:${EMAIL_FONT};font-size:12px;line-height:18px;color:#a1a1a6;padding-top:12px;">${emailEscape(EMAIL_DISCLAIMER)}</div>
 <div style="font-family:${EMAIL_FONT};font-size:12px;line-height:18px;color:#8e8e93;padding-top:10px;">${emailEscape(closing)}</div>
 </td></tr></table>`

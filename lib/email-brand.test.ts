@@ -126,12 +126,16 @@ test('the dark grounds carry the gradient shield Gmail dark mode cannot invert',
   assert.match(banded, new RegExp(`class="band px"[^>]*${shield}`))
 })
 
-test('footer links and socials meet the 44px tap target and the wordmark has live text', () => {
+test('footer links and socials keep their shipped sizing and the wordmark stays image-only', () => {
   const html = emailDocument({ title: 'Your account', rows: '', banner: 'account' })
-  assert.match(html, /class="flink"[^>]*display:inline-block;padding:9px 8px/)
-  assert.match(html, /<a href="[^"]*" style="display:block;padding:4px;text-decoration:none;"><img src="[^"]*\/email-icons\/instagram@3x\.png"/)
-  assert.match(html, /vibepeep-lockup-dark@3x\.png"[\s\S]*?<span[^>]*style="display:block;width:1px;height:1px;overflow:hidden;[^"]*">VibePeep<\/span>/)
-  assert.match(html, /<td style="padding:0;"><a href="[^"]*" style="display:block;padding:4px;text-decoration:none;"><img src="[^"]*\/email-icons\/instagram@3x\.png"/)
-  assert.match(html, /font-size:13px;line-height:44px;padding-top:14px;text-align:center;/)
-  assert.match(html, /<span aria-hidden="true" style="display:block;width:1px;height:1px;overflow:hidden;[^"]*mso-hide:all;[^"]*">VibePeep<\/span>/)
+  // Footer text links stay inline anchors with side margins, no padded hit box.
+  assert.match(html, /class="flink"[^>]*style="color:#FFB088;[^"]*white-space:nowrap;margin:0 8px;"/)
+  assert.doesNotMatch(html, /class="flink"[^>]*padding:/)
+  // Social cells keep their 5px cell padding around a plain anchor; the 36px disc is the tap target.
+  assert.match(html, /<td style="padding:0 5px;"><a href="[^"]*" style="text-decoration:none;"><img src="[^"]*\/email-icons\/instagram@3x\.png"/)
+  assert.doesNotMatch(html, /style="display:block;padding:4px;text-decoration:none;"/)
+  // The footer link row keeps its shipped 26px line height.
+  assert.match(html, /font-size:13px;line-height:26px;padding-top:14px;text-align:center;/)
+  // No visually-hidden live-text wordmark: the footer lockup is the image alone.
+  assert.doesNotMatch(html, /aria-hidden="true" style="display:block;width:1px;height:1px/)
 })

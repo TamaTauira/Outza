@@ -29,16 +29,20 @@ const UA = () => `VibePeepEventsBot/1.0 (+${siteUrl()})`
 const title = (s: string) => (s === s.toUpperCase() && /[A-Z]{3}/.test(s) ? s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : s)
 
 /** Includes $0 tickets. Complimentary-only lists are free. Hidden, donation and add-on tickets are ignored. */
-function largestMoshtixImage(items: { type?: string; url?: string }[] | null | undefined): string | null {
+export function largestMoshtixImage(items: { type?: string; url?: string }[] | null | undefined): string | null {
   let best: { url: string; area: number } | null = null
+  let firstUsable: string | null = null
   for (const item of items ?? []) {
     const url = item?.url ?? ''
+    if (url && !firstUsable) firstUsable = url
     const match = url.match(/x(\d+)x(\d+)$/)
     if (!match) continue
     const area = Number(match[1]) * Number(match[2])
     if (!best || area > best.area) best = { url, area }
   }
-  return best?.url ?? null
+  // No size-suffixed item at all: take the first usable URL rather than
+  // leaving the event with no image.
+  return best?.url ?? firstUsable
 }
 
 function moshtixPrice(tickets: { ticketPrice?: unknown; name?: string | null; hidden?: boolean; complimentary?: boolean; donation?: boolean; addOn?: boolean }[]): PriceRead {
