@@ -33,7 +33,11 @@ export const PRIVACY_CHANGE_NOTES: Record<string, string[]> = {
 /** The change notes for the version being sent, or null when none exist. */
 export function changeNotesFor(doc: LegalDocId, version: string): string[] | null {
   const notes = (doc === 'terms' ? TERMS_CHANGE_NOTES : PRIVACY_CHANGE_NOTES)[version]
-  return notes && notes.length ? notes : null
+  // Blank bullets are not notes: [''] must fail closed (anchor, no
+  // send) exactly like a missing entry, never mail an empty short
+  // version.
+  const cleaned = (notes ?? []).map((note) => note.trim()).filter(Boolean)
+  return cleaned.length ? cleaned : null
 }
 
 /** First sight of a version anchors it and does not email. A later version sends once. */

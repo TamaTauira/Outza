@@ -53,6 +53,8 @@ export function weekFiguresByEvent(
 export function assemblePromoterReport(input: {
   greeting: string
   rowsHtml: string
+  /** Phone-width stat cards (the statsStack half); the 8-column table is statsWide. */
+  rowsStackHtml?: string
   rowsText: string
   referralBlock: string
   recapHtml: string
@@ -63,8 +65,8 @@ export function assemblePromoterReport(input: {
   unsub: string
 }): { subject: string; html: string; text: string } {
   const subject = 'Your VibePeep week, in one note'
-  const intro = `Hi ${input.greeting}, here's the read on your listings. The recap is this week; the table shows totals since each listing went live.`
-  const introHtml = `Hi ${escapeHtml(input.greeting)}, here's the read on your listings. The recap is this week; the table shows totals since each listing went live.`
+  const intro = `Hi ${input.greeting}, here's the read on your listings. The table shows totals since each listing went live alongside this week's figures; the recap below is this week too.`
+  const introHtml = `Hi ${escapeHtml(input.greeting)}, here's the read on your listings. The table shows totals since each listing went live alongside this week's figures; the recap below is this week too.`
   const html = emailDocument({
     title: 'Your VibePeep event performance report',
     preheader: 'Views, clicks and saves from the week, as we recorded them.',
@@ -75,7 +77,7 @@ export function assemblePromoterReport(input: {
     reason: 'You turned on weekly recaps in the Promoter dashboard. The unsubscribe link in this email turns them off straight away and leaves your newsletter choice alone.',
     rows: emailBodyCell(`<h1 class="tx" style="font-size:20px;margin:0 0 6px;color:${EMAIL_C.ink}">Your event performance report</h1>
   <p class="tx" style="font-size:14px;color:${EMAIL_C.ink};margin:0 0 16px">${introHtml}</p>
-  <table class="stats" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr class="mu" style="color:${EMAIL_C.muted};font-size:12px;text-align:left"><th style="padding:6px">Event</th><th style="padding:6px;text-align:right" colspan="4">Totals since each listing went live</th><th style="padding:6px;text-align:right" colspan="3">This week</th></tr><tr class="mu" style="color:${EMAIL_C.muted};font-size:12px;text-align:left"><th style="padding:6px"></th><th style="padding:6px;text-align:right">Views</th><th style="padding:6px;text-align:right">Ticket clicks</th><th style="padding:6px;text-align:right">CTR</th><th style="padding:6px;text-align:right">Saves / going</th><th style="padding:6px;text-align:right">Views</th><th style="padding:6px;text-align:right">Ticket clicks</th><th style="padding:6px;text-align:right">Saves</th></tr></thead><tbody>${input.rowsHtml}</tbody></table>
+  <div class="statsWide"><table class="stats" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr class="mu" style="color:${EMAIL_C.muted};font-size:12px;text-align:left"><th style="padding:6px">Event</th><th style="padding:6px;text-align:right" colspan="4">Totals since each listing went live</th><th style="padding:6px;text-align:right" colspan="3">This week</th></tr><tr class="mu" style="color:${EMAIL_C.muted};font-size:12px;text-align:left"><th style="padding:6px"></th><th style="padding:6px;text-align:right">Views</th><th style="padding:6px;text-align:right">Ticket clicks</th><th style="padding:6px;text-align:right">CTR</th><th style="padding:6px;text-align:right">Saves / going</th><th style="padding:6px;text-align:right">Views</th><th style="padding:6px;text-align:right">Ticket clicks</th><th style="padding:6px;text-align:right">Saves</th></tr></thead><tbody>${input.rowsHtml}</tbody></table></div><!--[if !mso]><!--><div class="statsStack">${input.rowsStackHtml ?? ''}</div><!--<![endif]-->
   ${input.referralBlock}
   ${input.recapHtml}
   ${input.audience}
@@ -93,6 +95,23 @@ export function assemblePromoterReport(input: {
   return { subject, html, text }
 }
 
+/**
+ * One phone-width stat card for the report table (the statsStack half of
+ * the shared responsive mechanism: statsWide shows the 8-column table,
+ * statsStack shows these cards under 620px). Facts arrive pre-formatted
+ * so the card and the table can never disagree.
+ */
+export function promoterReportStackCard(input: {
+  titleHtml: string
+  dateLabel: string
+  totals: string
+  week: string
+}): string {
+  const fact = (label: string, value: string) =>
+    `<div style="padding:3px 0;font-size:14px;line-height:1.4;"><span class="mu" style="color:${EMAIL_C.muted};">${label}: </span><span class="tx" style="color:${EMAIL_C.ink};font-weight:700;">${escapeHtml(value)}</span></div>`
+  return `<div class="statCard card" style="border:1px solid ${EMAIL_C.line};border-radius:12px;padding:12px;margin:0 0 10px;"><div class="tx" style="font-size:15px;line-height:1.3;font-weight:800;color:${EMAIL_C.ink};">${input.titleHtml}</div><div class="mu" style="color:${EMAIL_C.muted};font-size:12px;padding-bottom:4px;">${escapeHtml(input.dateLabel)}</div>${fact('Totals since it went live', input.totals)}${fact('This week', input.week)}</div>`
+}
+
 /** Fixture of the real weekly report, so the admin catalogue matches a send. */
 export function previewPromoterReport() {
   const home = siteUrl()
@@ -101,6 +120,12 @@ export function previewPromoterReport() {
   return assemblePromoterReport({
     greeting: 'Sam',
     rowsHtml: row,
+    rowsStackHtml: promoterReportStackCard({
+      titleHtml: 'Friday night',
+      dateLabel: '7 Nov 2026',
+      totals: '120 views, 14 ticket clicks, CTR 11.7%, 8 saves / 3 going',
+      week: '40 views, 6 ticket clicks, 8 saves',
+    }),
     rowsText: 'Friday night (7 Nov 2026)\n  Totals since it went live: 120 views, 14 ticket clicks, CTR 11.7%, 8 saves / 3 going\n  This week: 40 views, 6 ticket clicks, 8 saves',
     referralBlock: `<p class="mu" style="font-size:13px;margin:24px 0 0;color:${EMAIL_C.muted}">No tracked visits yet.</p>`,
     recapHtml: `<h2 class="tx" style="font-size:15px;margin:24px 0 8px">This week on VibePeep</h2><p class="tx" style="font-size:13px;margin:0">Opens 40. Get tickets 6. Saves 8. Reactions 2.</p>`,
@@ -174,14 +199,27 @@ export async function sendPromoterReport(userId: string): Promise<{ ok: boolean;
   // The week's engagementDay rows are loaded once, up front: the recap and
   // the table's "This week" columns are both built from them (same rows,
   // same window — the 7 days to today, the recap's own week definition).
-  const fromDay = shiftDay(metricDay(), -6)
+  const today = metricDay()
+  const fromDay = shiftDay(today, -6)
   const unlockedIds = new Set(events.filter((event) => pro || event.promotions.length > 0).map((event) => event.id))
-  const weekRows = await prisma.engagementDay.findMany({
-    where: { eventId: { in: events.map((event) => event.id) }, day: { gte: fromDay }, kind: { in: ['VIEW', 'TICKET', 'SAVE', 'REACTION'] } },
-    select: { eventId: true, day: true, kind: true, count: true },
-  }).catch(() => [])
+  // The week window is bounded at both ends (the 7 days to today): an
+  // open upper bound would fold future-dated rows into "this week". A
+  // load failure fails the send loudly — silently treating it as an
+  // empty week would mail false zeroes in every This week column and
+  // the recap.
+  let weekRows: { eventId: string; day: string; kind: string; count: number }[]
+  try {
+    weekRows = await prisma.engagementDay.findMany({
+      where: { eventId: { in: events.map((event) => event.id) }, day: { gte: fromDay, lte: today }, kind: { in: ['VIEW', 'TICKET', 'SAVE', 'REACTION'] } },
+      select: { eventId: true, day: true, kind: true, count: true },
+    })
+  } catch (err) {
+    console.error('[promoter-report] report not sent: week figures failed to load for user', userId, err instanceof Error ? err.message : err)
+    return { ok: false, error: 'Week figures failed to load; report not sent' }
+  }
   const weekByEvent = weekFiguresByEvent(weekRows, unlockedIds)
   const rowsTextLines: string[] = []
+  const rowsStackCards: string[] = []
   const rows = events.map((e) => {
     const unlocked = pro || e.promotions.length > 0
     if (unlocked) for (const r of e.referrals) totals[r.source] = (totals[r.source] ?? 0) + r.count
@@ -189,11 +227,19 @@ export async function sendPromoterReport(userId: string): Promise<{ ok: boolean;
     const cell = (v: string) => `<td class="tx" style="padding:8px 6px;text-align:right;font-variant-numeric:tabular-nums;color:${EMAIL_C.ink}">${v}</td>`
     const week = weekByEvent.get(e.id) ?? { views: 0, ticketClicks: 0, saves: 0 }
     const dateLabel = e.date.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    const totalsLine = `${unlocked ? `${n(e.views)} views, ${n(e.ticketClicks)} ticket clicks, CTR ${ctr}, ` : 'Locked, '}${e._count.savedBy} saves / ${e._count.attendees} going`
+    const weekLine = `${unlocked ? `${n(week.views)} views, ${n(week.ticketClicks)} ticket clicks, ` : 'Locked, '}${n(week.saves)} saves`
     rowsTextLines.push(
       `${e.title} (${dateLabel})`,
-      `  Totals since it went live: ${unlocked ? `${n(e.views)} views, ${n(e.ticketClicks)} ticket clicks, CTR ${ctr}, ` : 'Locked, '}${e._count.savedBy} saves / ${e._count.attendees} going`,
-      `  This week: ${unlocked ? `${n(week.views)} views, ${n(week.ticketClicks)} ticket clicks, ` : 'Locked, '}${n(week.saves)} saves`,
+      `  Totals since it went live: ${totalsLine}`,
+      `  This week: ${weekLine}`,
     )
+    rowsStackCards.push(promoterReportStackCard({
+      titleHtml: titleLink(e.id, e.title),
+      dateLabel,
+      totals: totalsLine,
+      week: weekLine,
+    }))
     return `<tr style="border-top:1px solid #eee"><td style="padding:8px 6px">${titleLink(e.id, e.title)}<br><span class="mu" style="color:${EMAIL_C.muted};font-size:12px">${dateLabel}</span></td>${cell(unlocked ? n(e.views) : 'Locked')}${cell(unlocked ? n(e.ticketClicks) : 'Locked')}${cell(ctr)}${cell(`${e._count.savedBy} / ${e._count.attendees}`)}${cell(unlocked ? n(week.views) : 'Locked')}${cell(unlocked ? n(week.ticketClicks) : 'Locked')}${cell(n(week.saves))}</tr>`
   }).join('')
   const refTotal = Object.values(totals).reduce((s, v) => s + v, 0)
@@ -271,6 +317,7 @@ export async function sendPromoterReport(userId: string): Promise<{ ok: boolean;
   const letter = assemblePromoterReport({
     greeting: user.orgName || user.name || 'there',
     rowsHtml: rows,
+    rowsStackHtml: rowsStackCards.join(''),
     rowsText: rowsTextLines.join('\n'),
     referralBlock,
     recapHtml: recap.html,

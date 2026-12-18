@@ -34,9 +34,12 @@ export function movedMailData(event: { title: string; venueName?: string | null 
     event: event.title,
     venue: event.venueName || undefined,
     oldDate: emailDay(move.oldDate),
-    oldTime: emailClock(move.oldTime),
+    // A missing start time stays missing: emailClock's "the listed
+    // time" fallback would dress a removed time up as a new time. The
+    // C7 copy branches on the absence (added/removed start time).
+    oldTime: move.oldTime ? emailClock(move.oldTime) : undefined,
     newDate: emailDay(move.newDate),
-    newTime: emailClock(move.newTime),
+    newTime: move.newTime ? emailClock(move.newTime) : undefined,
     dayChanged: move.dayChanged,
     href,
   }
@@ -120,10 +123,17 @@ export async function notifyEventStatusChange(
   const people = await loadRecipients(eventId)
   const oldDate = previous?.date ?? event.date
   const oldTime = previous?.time ?? event.time
-  const moved = nextStatus !== 'CANCELLED' && (
-    nextStatus === 'RESCHEDULED'
-    || (previous?.date != null && previous.date.toISOString().slice(0, 10) !== event.date.toISOString().slice(0, 10))
-  )
+  // A move is claimed only when the date/time actually changed against
+  // known previous values. A RESCHEDULED flip on its own — no previous
+  // values supplied, or the same date/time — must not render "has
+  // moved… was 8, now 8": it falls to the generic listing-updated copy
+  // naming the current listed date/time.
+  const dayChanged = previous?.date != null
+    && previous.date.toISOString().slice(0, 10) !== event.date.toISOString().slice(0, 10)
+  const timeChanged = previous?.time !== undefined
+    && (previous.time ?? null) !== (event.time ?? null)
+  const moved = nextStatus !== 'CANCELLED' && (dayChanged || timeChanged)
+  const genericUpdate = nextStatus === 'RESCHEDULED' && !moved
   const href = `${siteUrl()}${eventPath(event)}`
   let sent = 0
   for (const person of people) {
@@ -146,12 +156,13 @@ export async function notifyEventStatusChange(
         event: event.title,
         venue: event.venueName,
         oldDate: emailDay(oldDate),
-        oldTime: emailClock(oldTime),
-        newDate: moved ? emailDay(event.date) : undefined,
-        newTime: moved ? emailClock(event.time) : undefined,
+        oldTime: oldTime ? emailClock(oldTime) : undefined,
+        newDate: moved || genericUpdate ? emailDay(event.date) : undefined,
+        newTime: (moved || genericUpdate) && event.time ? emailClock(event.time) : undefined,
         // Real-date day comparison (never the formatted strings), so a
         // reschedule whose formatted day matches still says "new date".
-        dayChanged: moved ? oldDate.toISOString().slice(0, 10) !== event.date.toISOString().slice(0, 10) : undefined,
+        dayChanged: moved ? dayChanged : undefined,
+        detailsUpdated: genericUpdate || undefined,
         href,
       }, person.userId)
     if (!result.ok) {

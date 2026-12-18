@@ -6,7 +6,7 @@ import { composeWatchEmail } from '@/lib/watch-shared'
 import { previewPromoterReport, reportUnsubscribeApiUrl } from '@/lib/promoter-report'
 import { unsubscribeApiUrl } from '@/lib/newsletter/links'
 import { supportEmail } from '@/lib/site'
-import { previewVenueMonthly } from '@/lib/venue-monthly'
+import { previewVenueMonthly, venueReportUnsubscribeApiUrl } from '@/lib/venue-monthly'
 import { renderHtml, renderText, type RenderInput, type Slot } from '@/lib/newsletter/render'
 import type { NlEvent } from '@/lib/newsletter/rank'
 
@@ -38,6 +38,12 @@ export type MailData = {
    * and two different years can share a weekday/day/month string.
    */
   dayChanged?: boolean
+  /**
+   * C7 generic-update signal: the listing's status/details changed but no
+   * actual date/time move is known (a RESCHEDULED flip with no previous
+   * values, or the same date/time). The copy must not claim a move.
+   */
+  detailsUpdated?: boolean
   reason?: string
   href?: string
   manageHref?: string
@@ -104,6 +110,8 @@ type Spec = CatalogueEntry & {
   paragraphsAfterBulletsOf?: (d: MailData) => string[]
   /** Overrides the static PREHEADER entry when the copy branches on the data (C7's time-only move). */
   preheaderOf?: (d: MailData) => string
+  /** Overrides the static title when the copy branches on the data (C7). */
+  titleOf?: (d: MailData) => string
   composer?: 'newsletter' | 'watch' | 'reminder'
 }
 
@@ -141,6 +149,82 @@ export const SAMPLE_MAIL: MailData = {
 function timeOnlyMove(d: MailData): boolean {
   if (d.dayChanged !== undefined) return !d.dayChanged
   return !!d.oldDate && d.oldDate === d.newDate
+}
+
+type C7Branch = 'moved' | 'time' | 'time-removed' | 'time-added' | 'postponed' | 'updated'
+
+/** Which truthful C7 story the data supports — see the C7 spec comment. */
+function c7Branch(d: MailData): C7Branch {
+  if (d.detailsUpdated) return 'updated'
+  if (!d.newDate) return 'postponed'
+  if (!timeOnlyMove(d)) return 'moved'
+  if (d.oldTime && d.newTime) return d.oldTime === d.newTime ? 'updated' : 'time'
+  if (d.oldTime && !d.newTime) return 'time-removed'
+  if (!d.oldTime && d.newTime) return 'time-added'
+  return 'updated'
+}
+
+function c7Subject(d: MailData): string {
+  switch (c7Branch(d)) {
+    case 'moved': return fill('{event} has a new date', d)
+    case 'time': return fill('{event} has a new time', d)
+    case 'time-removed':
+    case 'time-added': return fill('{event} has a time update', d)
+    case 'postponed': return fill('{event} has been postponed', d)
+    case 'updated': return fill('{event} has an update', d)
+  }
+}
+
+function c7Title(d: MailData): string {
+  switch (c7Branch(d)) {
+    case 'moved': return 'This event has been rescheduled'
+    case 'time': return 'This event has a new time'
+    case 'time-removed':
+    case 'time-added': return 'This event has a time update'
+    case 'postponed': return 'This event has been postponed'
+    case 'updated': return 'This listing has been updated'
+  }
+}
+
+function c7Preheader(d: MailData): string {
+  switch (c7Branch(d)) {
+    case 'time': return 'A saved event has a new time. The details are inside.'
+    case 'time-removed':
+    case 'time-added': return 'A saved event has a time update. The details are inside.'
+    case 'updated': return 'A saved event listing has an update. The details are inside.'
+    case 'postponed': return 'A saved event has been postponed. The details are inside.'
+    case 'moved': return PREHEADER.C7
+  }
+}
+
+function c7Paragraph(d: MailData): string {
+  const event = d.event || 'This event'
+  const tail = 'We’ve updated it on your Saved list and any Itinerary it was on. Double-check the new details before you go.'
+  switch (c7Branch(d)) {
+    case 'moved': {
+      const was = d.oldTime ? `${d.oldDate || 'the old day'} at ${d.oldTime}` : (d.oldDate || 'the old day')
+      const now = d.newTime ? `${d.newDate} at ${d.newTime}` : `${d.newDate}, with no start time shown`
+      return `${event} has moved. It was ${was}. It’s now ${now}${placeClause(d)}. ${tail}`
+    }
+    case 'time':
+      // Day/date and venue ride along so the recipient knows which day
+      // the new time belongs to.
+      return `${event} has a new time on ${d.newDate}${placeClause(d)}. It was ${d.oldTime}. It’s now ${d.newTime}. ${tail}`
+    case 'time-removed':
+      return `${event} no longer shows a start time on ${d.newDate}${placeClause(d)}. It was listed at ${d.oldTime}. ${tail}`
+    case 'time-added':
+      return `${event} now shows a start time on ${d.newDate}${placeClause(d)}: ${d.newTime}. It didn’t show one before. ${tail}`
+    case 'postponed': {
+      const listed = d.oldTime ? `${d.oldDate || 'the old day'} at ${d.oldTime}` : (d.oldDate || 'the old day')
+      return `${event} has been postponed. It was listed for ${listed}${placeClause(d)}. The listing will show the new date when it’s set.`
+    }
+    case 'updated': {
+      const listed = d.newDate
+        ? (d.newTime ? `${d.newDate} at ${d.newTime}` : d.newDate)
+        : (d.oldDate || 'the listed day')
+      return `The listing for ${event} has been updated. It’s listed for ${listed}${placeClause(d)}. ${tail}`
+    }
+  }
 }
 
 /**
@@ -199,7 +283,9 @@ const REQUIRED_FIELDS: Partial<Record<TemplateId, (keyof MailData)[]>> = {
   C1: ['name'],
   C5: ['event', 'oldTime', 'time'],
   C6: ['event', 'date', 'time'],
-  C7: ['event', 'oldDate', 'oldTime'],
+  // oldTime is not required: a move can add or remove the start time,
+  // and the C7 copy branches truthfully on its absence.
+  C7: ['event', 'oldDate'],
   C8: ['event', 'time'],
   C9: ['who', 'plan'],
   C10: ['plan'],
@@ -401,28 +487,28 @@ const SPECS: Spec[] = [
     subject: '{event} has a new date', title: 'This event has been rescheduled',
     reason: 'You saved this event or added it to an Itinerary. This is a service update, not a newsletter.',
     paragraphs: ['{event} has moved. It was {oldDate} at {oldTime}. It’s now {newDate} at {newTime}. We’ve updated it on your Saved list and any Itinerary it was on. Double-check the new details before you go.'],
-    // A move within the same calendar day is a time change, not a new date:
-    // the branch lives here in C7 (C5 stays guard-blocked and unwired). The
+    // A move is only claimed when the date/time actually changed. The
     // day comparison comes from eventMove's dayChanged (real ISO dates)
-    // whenever the caller supplies it — the formatted day strings drop the
-    // year, so string equality would misfire on a same-weekday/day/month
-    // move in a different year. The string comparison remains only as the
-    // fallback for callers that cannot supply the signal (previews).
-    subjectOf: (d) => !d.newDate ? fill('{event} has been postponed', d) : timeOnlyMove(d) ? fill('{event} has a new time', d) : fill('{event} has a new date', d),
-    paragraphsOf: (d) => [d.newDate && timeOnlyMove(d)
-      ? `${d.event || 'This event'} has a new time. It was ${d.oldTime || 'the old time'}. It’s now ${d.newTime || 'the new time'}. We’ve updated it on your Saved list and any Itinerary it was on. Double-check the new details before you go.`
-      : d.newDate
-        ? `${d.event || 'This event'} has moved. It was ${d.oldDate || 'the old day'} at ${d.oldTime || 'the old time'}. It’s now ${d.newDate} at ${d.newTime || 'the new time'}${placeClause(d)}. We’ve updated it on your Saved list and any Itinerary it was on. Double-check the new details before you go.`
-        : `${d.event || 'This event'} has been postponed. It was listed for ${d.oldDate || 'the old day'} at ${d.oldTime || 'the old time'}${placeClause(d)}. The listing will show the new date when it’s set.`],
-    preheaderOf: (d) => d.newDate && timeOnlyMove(d) ? 'A saved event has a new time. The details are inside.' : PREHEADER.C7,
-    ctaOf: (d) => ({ href: d.href || HOME, label: 'View the new details' }),
+    // whenever the caller supplies it — the formatted day strings drop
+    // the year, so string equality would misfire on a same-weekday/day/
+    // month move in a different year; the string comparison remains only
+    // as the fallback for callers that cannot supply the signal
+    // (previews). Same date/time, a removed or added start time, and a
+    // status flip with no known previous values each get copy that says
+    // only what is known — never "new time… was 8, now 8", never a
+    // removed time dressed up as "now the listed time".
+    subjectOf: (d) => c7Subject(d),
+    titleOf: (d) => c7Title(d),
+    paragraphsOf: (d) => [c7Paragraph(d)],
+    preheaderOf: (d) => c7Preheader(d),
+    ctaOf: (d) => ({ href: d.href || HOME, label: c7Branch(d) === 'updated' ? 'View the listing' : 'View the new details' }),
   }),
   spec({
     id: 'C8', name: 'Itinerary reminder', group: 'Consumer', priority: 'soon', kind: 'marketing', wired: false,
-    classification: 'Marketing — a reminder nudge about the user’s own Itinerary, not a change notice (the reminder rule: reminders are marketing, per C4). Pre-wiring gates: must be gated on reminderOptIn + birthYear: { not: null } exactly as sendDueReminders does, before any wiring.',
+    classification: 'Marketing — a reminder nudge about the user’s own Itinerary, not a change notice (the reminder rule: reminders are marketing, per C4). Pre-wiring gates: must be gated on reminderOptIn + birthYear: { not: null } exactly as sendDueReminders does, before any wiring. Opt-out gate: the newsletter unsubscribe targets emailOptIn, not reminderOptIn, so C8 carries no one-click header and no footer unsubscribe until a reminder-specific signed target exists — the footer points at the account email settings instead.',
     banner: 'reminder', needsNewBanner: false, cta: 'Open your Itinerary',
     subject: 'Tonight’s on your Itinerary', title: 'Tonight’s on your Itinerary',
-    reason: 'This note is about a stop on your Itinerary.',
+    reason: 'You asked for itinerary reminders. You can turn them off in your account email settings — that does not change your newsletter.',
     paragraphs: ['You’ve got stops lined up for tonight, starting with {event} at {time}. They’re in order on your Itinerary.'],
     subjectOf: () => 'Tonight’s on your Itinerary',
     paragraphsOf: (d) => [fill('You’ve got stops lined up for tonight, starting with {event} at {time}. They’re in order on your Itinerary.', d)],
@@ -621,14 +707,14 @@ const SPECS: Spec[] = [
     banner: 'promoter-report', needsNewBanner: false, cta: 'Open promoter tools',
     subject: 'Your VibePeep week, in one note', title: 'Your week, in one note',
     reason: 'You manage listings. Turning this note off does not change your newsletter.',
-    paragraphs: ['Here’s how your listings tracked this week. Counts are the ones we actually recorded. Nothing here is an estimate.'],
+    paragraphs: ['Here’s how your listings tracked: totals since each listing went live, with this week’s figures alongside. Counts are the ones we actually recorded. Nothing here is an estimate.'],
     subjectOf: () => 'Your VibePeep week, in one note',
-    paragraphsOf: () => ['Here’s how your listings tracked this week. Counts are the ones we actually recorded. Nothing here is an estimate.'],
+    paragraphsOf: () => ['Here’s how your listings tracked: totals since each listing went live, with this week’s figures alongside. Counts are the ones we actually recorded. Nothing here is an estimate.'],
     ctaOf: (d) => ({ href: d.href || `${HOME}/promoter`, label: 'Open promoter tools' }),
   }),
   spec({
     id: 'P16', name: 'Venue monthly stats', group: 'Promoter', priority: 'soon', kind: 'report', wired: true,
-    classification: 'Report — the opted-in monthly performance report on the manager’s own venue.',
+    classification: 'Report — the monthly performance report on the manager’s own venue, sent unless the manager has opted out (venueMonthlyOptOut); turning it off does not change the newsletter.',
     banner: 'venue-monthly', needsNewBanner: false, cta: 'Open the venue dashboard',
     subject: 'Your month at {venue}: views, saves and clicks', title: 'Your venue month',
     reason: 'You manage a venue. Turning this note off does not change your newsletter.',
@@ -860,13 +946,17 @@ function listingExtras(row: Spec, data: MailData): string {
 
 function shell(row: Spec, data: MailData): { subject: string; html: string; text: string } {
   const subject = row.subjectOf(data)
-  const title = fill(row.title, data)
+  const title = row.titleOf ? row.titleOf(data) : fill(row.title, data)
   const paragraphs = row.paragraphsOf(data).filter(Boolean)
   const bullets = row.bulletsOf?.(data) ?? []
   const afterBullets = row.paragraphsAfterBulletsOf?.(data).filter(Boolean) ?? []
   const cta = row.ctaOf?.(data)
-  const unsub = row.kind === 'transactional' ? undefined : (data.unsubscribeHref || `${HOME}/unsubscribe`)
-  const manage = row.kind === 'transactional' ? `${HOME}/account` : (data.manageHref || `${HOME}/account`)
+  // C8 (itinerary reminder) never carries the newsletter unsubscribe:
+  // that target withdraws emailOptIn, not reminderOptIn. Its opt-out
+  // surface is the account email settings, until a reminder-specific
+  // signed unsubscribe target exists.
+  const unsub = row.kind === 'transactional' || row.id === 'C8' ? undefined : (data.unsubscribeHref || `${HOME}/unsubscribe`)
+  const manage = row.kind === 'transactional' || row.id === 'C8' ? `${HOME}/account` : (data.manageHref || `${HOME}/account`)
   const preheader = row.preheaderOf?.(data) ?? PREHEADER[row.id]
   const code = (row.id === 'P1' || row.id === 'P9') && data.code ? emailCode(data.code, 30) : ''
   const paste = cta && (row.id === 'A1' || row.id === 'A2' || row.id === 'A3') ? emailPasteLink(cta.href) : ''
@@ -1020,7 +1110,7 @@ export function catalogueSpecs(): Spec[] {
 export function catalogueEntry(id: string): CatalogueEntry | null {
   const row = SPECS.find((item) => item.id === id)
   if (!row) return null
-  const { subjectOf: _s, paragraphsOf: _p, ctaOf: _c, bulletsOf: _b, composer: _o, preheaderOf: _h, paragraphsAfterBulletsOf: _a, ...entry } = row
+  const { subjectOf: _s, paragraphsOf: _p, ctaOf: _c, bulletsOf: _b, composer: _o, preheaderOf: _h, titleOf: _t, paragraphsAfterBulletsOf: _a, ...entry } = row
   return entry
 }
 
@@ -1077,12 +1167,18 @@ export function renderTemplate(id: TemplateId, data?: MailData, opts?: RenderOpt
   const filled: MailData = { ...(data ?? {}) }
   const missing = row.required.filter((key) => {
     const value = filled[key]
-    return Array.isArray(value) ? value.length === 0 : typeof value !== 'string' || value.trim() === ''
+    // An array of blanks (['']) is as missing as an empty array: a legal
+    // notice whose change bullets are blank must fail closed, not send
+    // an empty short version.
+    return Array.isArray(value)
+      ? value.every((item) => typeof item !== 'string' || item.trim() === '')
+      : typeof value !== 'string' || value.trim() === ''
   })
   if (missing.length) {
     console.error(`[email] template ${id} missing required field(s) in production render: ${missing.join(', ')}`)
     throw new Error(`Email template ${id} is missing required field(s): ${missing.join(', ')}`)
   }
+  if (filled.bullets) filled.bullets = filled.bullets.map((item) => item.trim()).filter(Boolean)
   return shell(row, filled)
 }
 
@@ -1090,10 +1186,16 @@ export function renderTemplate(id: TemplateId, data?: MailData, opts?: RenderOpt
  * The one header policy for catalogue mail, called by sendTemplate for
  * every kind. Transactional templates get no List-Unsubscribe headers
  * (listUnsubscribeHeaders refuses that kind without an explicit force
- * flag, which no caller here passes). Marketing templates get the signed
- * per-user one-click URL when the user is known and the generic endpoint
- * otherwise; report templates get their report one-click endpoint (the
- * signed per-user URL for the promoter report when the user is known).
+ * flag, which no caller here passes). A one-click URL is advertised
+ * only when a signed, valid target exists for this recipient: marketing
+ * with a known user gets the signed newsletter endpoint, P15/P16 with a
+ * known user get their signed report endpoints. Without a user there is
+ * no signed target — the generic unsigned endpoints 400 on the missing
+ * u/k, so they are never minted; a mailto entry may remain on its own.
+ * C8 never gets the newsletter one-click even with a user: that target
+ * withdraws emailOptIn, not the reminderOptIn consent C8 is sent under,
+ * and no reminder-specific signed target exists yet (see the C8
+ * classification gate).
  */
 export function templateMailHeaders(id: TemplateId, userId?: string | null): Record<string, string> {
   const row = SPECS.find((item) => item.id === id)
@@ -1102,19 +1204,13 @@ export function templateMailHeaders(id: TemplateId, userId?: string | null): Rec
   // before the header policy moved here.
   const mailto = supportEmail()
   if (!row || row.kind === 'transactional') return listUnsubscribeHeaders({ kind: 'transactional' })
-  if (row.kind === 'report') {
-    const unsubscribeUrl = row.id === 'P16'
-      ? `${HOME}/api/venues/report/unsubscribe`
-      : userId
-        ? reportUnsubscribeApiUrl(userId)
-        : `${HOME}/api/promoter/report/unsubscribe`
-    return listUnsubscribeHeaders({ kind: 'report', unsubscribeUrl, mailto })
+  let unsubscribeUrl: string | null = null
+  if (userId && row.kind === 'report') {
+    unsubscribeUrl = row.id === 'P16' ? venueReportUnsubscribeApiUrl(userId) : reportUnsubscribeApiUrl(userId)
+  } else if (userId && row.kind === 'marketing' && row.id !== 'C8') {
+    unsubscribeUrl = unsubscribeApiUrl(userId)
   }
-  return listUnsubscribeHeaders({
-    kind: 'marketing',
-    unsubscribeUrl: userId ? unsubscribeApiUrl(userId) : `${HOME}/api/nl/unsubscribe`,
-    mailto,
-  })
+  return listUnsubscribeHeaders({ kind: row.kind, unsubscribeUrl, mailto })
 }
 
 export const CATALOGUE_IDS = SPECS.map((row) => row.id)

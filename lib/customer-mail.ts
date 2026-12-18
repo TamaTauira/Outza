@@ -13,10 +13,15 @@ export async function sendTemplate(id: TemplateId, to: string, data?: MailData, 
   const mail = renderTemplate(id, {
     ...data,
     email: data?.email || email,
-    // Marketing mail always carries a footer unsubscribe that resolves:
-    // the signed per-user link when we know the user, the generic
-    // unsubscribe page when we do not.
-    ...(kind === 'marketing' ? { unsubscribeHref: userId ? unsubscribeUrl(userId) : `${siteUrl()}/unsubscribe` } : {}),
+    // Marketing mail carries a footer unsubscribe that resolves: the
+    // signed per-user link when we know the user, the generic
+    // unsubscribe page when we do not. C8 is the exception: the
+    // newsletter unsubscribe withdraws emailOptIn, not the
+    // reminderOptIn consent the reminder is sent under, so its footer
+    // points at the account email settings instead (the shell enforces
+    // the same rule for direct renders).
+    ...(kind === 'marketing' && id !== 'C8' ? { unsubscribeHref: userId ? unsubscribeUrl(userId) : `${siteUrl()}/unsubscribe` } : {}),
+    ...(id === 'C8' ? { manageHref: `${siteUrl()}/account` } : {}),
   })
   const result = await sendEmail({
     to: email,

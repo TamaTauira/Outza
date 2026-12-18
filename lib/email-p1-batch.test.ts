@@ -73,6 +73,21 @@ test('L1 without bullets fails closed in production, like L2 always did', () => 
   assert.throws(() => renderTemplate('L2', { href: 'https://example.com/privacy' }), /missing required field\(s\): bullets/)
 })
 
+test('blank bullets fail closed too — an empty short version never sends', () => {
+  assert.throws(
+    () => renderTemplate('L1', { href: 'https://example.com/terms', bullets: [''] }),
+    /missing required field\(s\): bullets/,
+  )
+  assert.throws(
+    () => renderTemplate('L2', { href: 'https://example.com/privacy', bullets: ['  ', ''] }),
+    /missing required field\(s\): bullets/,
+  )
+  // A blank among real bullets is dropped, not rendered as an empty item.
+  const mail = renderTemplate('L1', { href: 'https://example.com/terms', bullets: ['', 'A real change.'] })
+  assert.match(mail.text, /- A real change\./)
+  assert.equal(mail.html.split('<li ').length - 1, 1)
+})
+
 test('the seeded privacy notes are the changes genuinely new in 2026-12-14', () => {
   // Seeded from a sentence-level diff of app/privacy/page.tsx against the
   // 2026-11-01 archive (lib/legal-previous.ts): grouped-percentage sharing
@@ -129,14 +144,14 @@ test('promoter report: new intro, catalogue preheader, aligned CTA, table in the
   })
   assert.equal(mail.subject, 'Your VibePeep week, in one note')
   assert.match(mail.html, /Views, clicks and saves from the week, as we recorded them\./)
-  assert.match(mail.html, /Hi Sam, here's the read on your listings\. The recap is this week; the table shows totals since each listing went live\./)
+  assert.match(mail.html, /Hi Sam, here's the read on your listings\. The table shows totals since each listing went live alongside this week's figures; the recap below is this week too\./)
   assert.match(mail.html, /Open promoter tools/)
   assert.equal(mail.html.includes('Open Promoter Dashboard'), false)
   assert.equal(mail.html.includes('Figures are totals since each one went live'), false)
   // The plain-text part carries the per-event table again, not just the recap.
   assert.match(mail.text, /Friday night \(7 Nov 2026\)/)
   assert.match(mail.text, /This week: 40 views, 6 ticket clicks, 8 saves/)
-  assert.match(mail.text, /Hi Sam, here's the read on your listings\. The recap is this week/)
+  assert.match(mail.text, /Hi Sam, here's the read on your listings\. The table shows totals since each listing went live alongside this week's figures/)
 })
 
 test('week figures come from engagementDay rows and follow the recap counting rules', () => {
@@ -163,6 +178,25 @@ test('the catalogue preview of P15 shows the week columns and the text table', (
   const mail = previewPromoterReport()
   assert.match(mail.html, /This week/)
   assert.match(mail.text, /This week: 40 views, 6 ticket clicks, 8 saves/)
+  // The 8-column table rides the shared responsive mechanism: wide table
+  // for desktop, stacked stat cards at phone width.
+  assert.match(mail.html, /class="statsWide"/)
+  assert.match(mail.html, /class="statsStack"/)
+  assert.match(mail.html, /class="statCard card"/)
+  assert.match(mail.html, /Totals since it went live: <\/span>/)
+  // Derived plain text keeps the table once — the phone cards are the
+  // hidden duplicate and must not double the figures.
+  const derived = plainTextFromHtml(mail.html)
+  assert.equal(derived.split('Friday night').length - 1, 1)
+})
+
+test('the promoter report week load fails the send instead of mailing false zeroes', () => {
+  const src = readFileSync(new URL('./promoter-report.ts', import.meta.url), 'utf8')
+  // Bounded window at both ends, and no silent empty-week fallback.
+  assert.match(src, /day: \{ gte: fromDay, lte: today \}/)
+  assert.equal(/engagementDay\.findMany\(\{[\s\S]*?\}\)\.catch\(\(\) => \[\]\)/.test(src), false)
+  assert.match(src, /report not sent: week figures failed to load/)
+  assert.match(src, /rowsStackHtml: rowsStackCards\.join\(''\)/)
 })
 
 // ---------------------------------------------------------------------------
@@ -201,6 +235,18 @@ test('the trial-reminder caller states the amount the subscription will be charg
   assert.match(src, /cents = row\.amountCents \?\? row\.plan\?\.monthlyCents \?\? null/)
   // The fallback path must not throw on a null plan.
   assert.match(src, /plan: row\.plan\?\.name/)
+  // Already-cancelled trials are excluded in the query and in the loop:
+  // no false coming-charge claim.
+  assert.match(src, /cancelAtPeriodEnd: false/)
+  assert.match(src, /if \(row\.cancelAtPeriodEnd\)/)
+  // A pending-plan lookup error or missing plan fails closed — it never
+  // falls back to the old amount.
+  assert.match(src, /pending plan lookup failed for subscription/)
+  assert.match(src, /pending plan not found for subscription/)
+  assert.equal(src.includes('.catch(() => null)'), false)
+  // A $0 pending plan is an explicit logged skip, not a silent vanish
+  // and not a false charge claim.
+  assert.match(src, /pending plan is \$0, no charge coming for subscription/)
 })
 
 // ---------------------------------------------------------------------------
@@ -220,20 +266,59 @@ test('templateMailHeaders is the policy for every kind', () => {
   // Transactional: no one-click headers.
   assert.deepEqual(templateMailHeaders('A1'), {})
   assert.deepEqual(templateMailHeaders('L1'), {})
-  // Marketing without a user: the generic one-click endpoint.
-  assert.match(templateMailHeaders('C11')['List-Unsubscribe'] ?? '', /\/api\/nl\/unsubscribe/)
   // Marketing with a user: the signed per-user one-click URL.
   assert.match(templateMailHeaders('C11', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/nl\/unsubscribe\?u=user-1&k=/)
-  // Report kinds carry a one-click header through the hub too.
-  assert.match(templateMailHeaders('P15')['List-Unsubscribe'] ?? '', /\/api\/promoter\/report\/unsubscribe/)
+  assert.equal(templateMailHeaders('C11', 'user-1')['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click')
+  // Report kinds with a user carry their signed one-click URLs.
   assert.match(templateMailHeaders('P15', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/promoter\/report\/unsubscribe\?u=user-1&k=/)
-  assert.match(templateMailHeaders('P16')['List-Unsubscribe'] ?? '', /\/api\/venues\/report\/unsubscribe/)
+  assert.match(templateMailHeaders('P16', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/venues\/report\/unsubscribe\?u=user-1&k=/)
+})
+
+test('no signed target means no one-click claim — never an unsigned endpoint', () => {
+  const saved = process.env.SUPPORT_EMAIL
+  delete process.env.SUPPORT_EMAIL
+  try {
+    // Without a user there is no signed URL, and the generic unsigned
+    // endpoints 400 on the missing u/k: no List-Unsubscribe-Post and no
+    // https endpoint may be advertised, for any kind.
+    for (const id of ['C11', 'C8', 'P15', 'P16'] as TemplateId[]) {
+      const headers = templateMailHeaders(id)
+      assert.equal(headers['List-Unsubscribe-Post'], undefined, id)
+      assert.equal((headers['List-Unsubscribe'] ?? '').includes('https://'), false, id)
+    }
+    // C8 with a user still gets no newsletter one-click: that target
+    // withdraws emailOptIn, not reminderOptIn.
+    const c8 = templateMailHeaders('C8', 'user-1')
+    assert.equal(c8['List-Unsubscribe-Post'], undefined)
+    assert.equal((c8['List-Unsubscribe'] ?? '').includes('/api/nl/unsubscribe'), false)
+  } finally {
+    if (saved === undefined) delete process.env.SUPPORT_EMAIL
+    else process.env.SUPPORT_EMAIL = saved
+  }
+})
+
+test('a mailto entry may remain on its own, without a one-click claim', () => {
+  const saved = process.env.SUPPORT_EMAIL
+  process.env.SUPPORT_EMAIL = 'help@example.com'
+  try {
+    const headers = templateMailHeaders('C11')
+    assert.equal(headers['List-Unsubscribe'], '<mailto:help@example.com?subject=unsubscribe>')
+    assert.equal(headers['List-Unsubscribe-Post'], undefined)
+    const c8 = templateMailHeaders('C8', 'user-1')
+    assert.equal(c8['List-Unsubscribe'], '<mailto:help@example.com?subject=unsubscribe>')
+    assert.equal(c8['List-Unsubscribe-Post'], undefined)
+  } finally {
+    if (saved === undefined) delete process.env.SUPPORT_EMAIL
+    else process.env.SUPPORT_EMAIL = saved
+  }
 })
 
 test('sendTemplate routes every kind through templateMailHeaders', () => {
   const src = readFileSync(new URL('./customer-mail.ts', import.meta.url), 'utf8')
   assert.match(src, /headers: templateMailHeaders\(id, userId\)/)
   assert.equal(src.includes('unsubscribeApiUrl'), false)
+  // C8 never receives the newsletter footer unsubscribe via sendTemplate.
+  assert.match(src, /kind === 'marketing' && id !== 'C8'/)
 })
 
 test('marketing mail without a user still resolves a footer unsubscribe', () => {
@@ -277,7 +362,10 @@ describe('sendTemplate end to end', { concurrency: 1 }, () => {
       // signed link, and not an empty href).
       assert.ok(sent[0].html?.includes(`${siteUrl()}/unsubscribe`), 'generic footer unsubscribe present')
       assert.equal(sent[0].html?.includes('/unsubscribe?u='), false)
-      assert.match(sent[0].headers?.['List-Unsubscribe'] ?? '', /\/api\/nl\/unsubscribe/)
+      // No user means no signed one-click target: the unsigned endpoint
+      // (which would 400) is not advertised.
+      assert.equal(sent[0].headers?.['List-Unsubscribe-Post'], undefined)
+      assert.equal((sent[0].headers?.['List-Unsubscribe'] ?? '').includes('/api/nl/unsubscribe'), false)
     } finally {
       restoreEnv(saved)
     }
@@ -293,7 +381,7 @@ const C7_BASE = { event: 'Gig', venue: 'The Imperial', href: 'https://example.co
 test('C7: a same-day time-only move uses the new-time copy, never "new date"', () => {
   const mail = renderTemplate('C7', { ...C7_BASE, oldDate: 'Sat 7 Nov', oldTime: '8:00pm', newDate: 'Sat 7 Nov', newTime: '7:30pm' })
   assert.equal(mail.subject, 'Gig has a new time')
-  assert.match(mail.text, /Gig has a new time\. It was 8:00pm\. It’s now 7:30pm\. We’ve updated it on your Saved list and any Itinerary it was on\. Double-check the new details before you go\./)
+  assert.match(mail.text, /Gig has a new time on Sat 7 Nov at The Imperial\. It was 8:00pm\. It’s now 7:30pm\. We’ve updated it on your Saved list and any Itinerary it was on\. Double-check the new details before you go\./)
   assert.equal(mail.text.includes('new date'), false)
   assert.match(mail.html, /A saved event has a new time\. The details are inside\./)
 })
@@ -335,7 +423,53 @@ test('C7 through the eventMove path: a same-day time change is a new time', () =
   assert.equal(move.dayChanged, false)
   const mail = renderTemplate('C7', movedMailData({ title: 'Gig', venueName: 'The Imperial' }, move, 'https://example.com/events/1'))
   assert.equal(mail.subject, 'Gig has a new time')
-  assert.match(mail.text, /Gig has a new time\. It was 8:00pm\. It’s now 7:30pm\./)
+  assert.match(mail.text, /Gig has a new time on Sat 7 Nov at The Imperial\. It was 8:00pm\. It’s now 7:30pm\./)
+})
+
+test('C7: the same date and time never renders a false moved claim', () => {
+  const mail = renderTemplate('C7', { ...C7_BASE, oldDate: 'Sat 7 Nov', oldTime: '8:00pm', newDate: 'Sat 7 Nov', newTime: '8:00pm' })
+  assert.equal(mail.subject, 'Gig has an update')
+  assert.equal(mail.text.includes('has moved'), false)
+  assert.equal(mail.text.includes('new time'), false)
+  assert.match(mail.text, /The listing for Gig has been updated\. It’s listed for Sat 7 Nov at 8:00pm at The Imperial\./)
+})
+
+test('C7: a generic update (status flip, no known previous values) claims no move', () => {
+  const mail = renderTemplate('C7', { ...C7_BASE, oldDate: 'Sat 7 Nov', newDate: 'Sat 7 Nov', newTime: '8:00pm', detailsUpdated: true })
+  assert.equal(mail.subject, 'Gig has an update')
+  assert.equal(mail.text.includes('has moved'), false)
+  assert.match(mail.text, /It’s listed for Sat 7 Nov at 8:00pm at The Imperial\./)
+})
+
+test('C7: a removed start time is stated as removed, never "now the listed time"', () => {
+  const move = eventMove(
+    { date: new Date('2026-11-07T00:00:00.000Z'), time: '20:00' },
+    { date: new Date('2026-11-07T00:00:00.000Z'), time: null },
+  )
+  assert.ok(move)
+  const data = movedMailData({ title: 'Gig', venueName: 'The Imperial' }, move, 'https://example.com/events/1')
+  assert.equal(data.newTime, undefined)
+  const mail = renderTemplate('C7', data)
+  assert.equal(mail.subject, 'Gig has a time update')
+  assert.match(mail.text, /Gig no longer shows a start time on Sat 7 Nov at The Imperial\. It was listed at 8:00pm\./)
+  assert.equal(mail.text.includes('the listed time'), false)
+})
+
+test('C7: an added start time and a day move with the time removed stay truthful', () => {
+  const added = renderTemplate('C7', { ...C7_BASE, oldDate: 'Sat 7 Nov', newDate: 'Sat 7 Nov', newTime: '8:00pm', dayChanged: false })
+  assert.equal(added.subject, 'Gig has a time update')
+  assert.match(added.text, /Gig now shows a start time on Sat 7 Nov at The Imperial: 8:00pm\./)
+  const movedNoTime = renderTemplate('C7', { ...C7_BASE, oldDate: 'Fri 6 Nov', oldTime: '8:00pm', newDate: 'Sat 7 Nov', dayChanged: true })
+  assert.equal(movedNoTime.subject, 'Gig has a new date')
+  assert.match(movedNoTime.text, /It’s now Sat 7 Nov, with no start time shown at The Imperial\./)
+  assert.equal(movedNoTime.text.includes('the listed time'), false)
+})
+
+test('the status path only claims a move on an actual date/time change', () => {
+  const src = readFileSync(new URL('./listing-change-mail.ts', import.meta.url), 'utf8')
+  assert.match(src, /const moved = nextStatus !== 'CANCELLED' && \(dayChanged \|\| timeChanged\)/)
+  assert.match(src, /const genericUpdate = nextStatus === 'RESCHEDULED' && !moved/)
+  assert.equal(src.includes("nextStatus === 'RESCHEDULED'\n    ||"), false)
 })
 
 // ---------------------------------------------------------------------------
@@ -416,12 +550,19 @@ describe('sendEmail plain-text guarantee', { concurrency: 1 }, () => {
       assert.equal(result.ok, true)
       const text = sent[0].text ?? ''
       assert.match(text, /The body copy sentence readers should see\./)
+      // The CTA survives derivation: label and URL, from the real
+      // non-MSO button table.
+      assert.match(text, /Open the guide \(https:\/\/example\.com\/go\)/)
+      // The hidden preheader does not leak into the text part.
+      assert.equal(text.includes('A preheader line'), false)
       assert.equal(text.includes('ZZZ Unique Document Title'), false)
       assert.equal(/color-scheme|@media|mso-|font-family\s*:/.test(text), false)
       assert.equal(text.trimStart().startsWith('{'), false)
       // The pure derivation agrees.
       assert.equal(plainTextFromHtml(html).includes('ZZZ Unique Document Title'), false)
       assert.match(plainTextFromHtml(html), /The body copy sentence readers should see\./)
+      assert.match(plainTextFromHtml(html), /Open the guide \(https:\/\/example\.com\/go\)/)
+      assert.equal(plainTextFromHtml(html).includes('A preheader line'), false)
     } finally {
       restoreEnv(saved)
     }
@@ -469,6 +610,23 @@ test('C8 is reclassified as marketing, with its pre-wiring gates recorded', () =
   assert.match(entry?.classification ?? '', /reminderOptIn/)
   assert.match(entry?.classification ?? '', /birthYear: \{ not: null \}/)
   assert.match(entry?.classification ?? '', /sendDueReminders/)
+  // The opt-out gate is recorded with the classification.
+  assert.match(entry?.classification ?? '', /no one-click header and no footer unsubscribe/)
+})
+
+test('C8 render carries no newsletter unsubscribe — its opt-out is account settings', () => {
+  const mail = renderTemplate('C8', { event: 'Gig', time: '8:00pm', href: 'https://example.com/itinerary', unsubscribeHref: 'https://example.com/unsubscribe?u=1&k=x' })
+  assert.equal(mail.html.includes('/unsubscribe'), false)
+  assert.equal(mail.text.includes('Unsubscribe:'), false)
+  assert.match(mail.html, /\/account/)
+  assert.match(mail.text, /Manage preferences: .*\/account/)
+  assert.match(mail.text, /turn them off in your account email settings/)
+})
+
+test('P16 rationale states the opt-out model accurately', () => {
+  const entry = catalogueEntry('P16')
+  assert.match(entry?.classification ?? '', /sent unless the manager has opted out \(venueMonthlyOptOut\)/)
+  assert.equal((entry?.classification ?? '').includes('opted-in'), false)
 })
 
 test('no other spec changes kind in this batch', () => {

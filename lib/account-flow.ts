@@ -183,6 +183,9 @@ export async function runTrialReminders() {
   const rows = await prisma.organiserSubscription.findMany({
     where: {
       status: 'TRIALING',
+      // Already-cancelled trials will not be charged: reminding them of
+      // a coming charge would be a false claim.
+      cancelAtPeriodEnd: false,
       trialRemindedAt: null,
       currentPeriodEnd: { gt: now, lte: horizon },
     },
@@ -193,6 +196,7 @@ export async function runTrialReminders() {
   let skipped = 0
   for (const row of rows) {
     if (!row.currentPeriodEnd || !trialReminderDue(row.currentPeriodEnd, now)) { skipped++; continue }
+    if (row.cancelAtPeriodEnd) { skipped++; continue }
     if (isQaAccountEmail(row.user.email)) { skipped++; continue }
     // The reminder exists to state the coming charge, so the amount must be
     // the amount this subscription will actually be charged when the trial
@@ -207,10 +211,35 @@ export async function runTrialReminders() {
     // of a first charge.
     let cents: number | null = null
     if (row.pendingPlanId && row.pendingPlanAt && row.pendingPlanAt.getTime() <= row.currentPeriodEnd.getTime()) {
-      const pending = await prisma.subscriptionPlan
-        .findUnique({ where: { id: row.pendingPlanId }, select: { monthlyCents: true } })
-        .catch(() => null)
-      cents = pending?.monthlyCents ?? null
+      // The pending plan IS the coming charge, so its price must be
+      // known exactly: a lookup error or a missing plan fails closed —
+      // never fall back to the old amount, which would state a charge
+      // that will not happen.
+      let pending: { monthlyCents: number } | null = null
+      try {
+        pending = await prisma.subscriptionPlan.findUnique({
+          where: { id: row.pendingPlanId },
+          select: { monthlyCents: true },
+        })
+      } catch (err) {
+        console.error('[trial] reminder skipped: pending plan lookup failed for subscription', row.id, err instanceof Error ? err.message : err)
+        skipped++
+        continue
+      }
+      if (!pending) {
+        console.error('[trial] reminder skipped: pending plan not found for subscription', row.id, row.pendingPlanId)
+        skipped++
+        continue
+      }
+      if (pending.monthlyCents <= 0) {
+        // A $0 pending plan means no charge is coming. The P19 copy
+        // states a charge, so it must not send — and the skip is logged
+        // with its reason, never a silent vanish.
+        console.error('[trial] reminder skipped: pending plan is $0, no charge coming for subscription', row.id)
+        skipped++
+        continue
+      }
+      cents = pending.monthlyCents
     }
     if (cents === null) cents = row.amountCents ?? row.plan?.monthlyCents ?? null
     const amount = typeof cents === 'number' && cents > 0 ? formatAud(cents) : null
