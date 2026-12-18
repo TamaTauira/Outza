@@ -4,6 +4,9 @@ import { queueTrustItem } from '@/lib/ops/queue'
 import { assessEventClaim, claimRateLimited, registrableDomain } from '@/lib/ownership'
 import { verifiedOrganiserDomain } from '@/lib/event-overrides'
 import { unverifiedGate } from '@/lib/account-flow'
+import { renderTemplate } from '@/lib/email-catalogue'
+import { sendEmail } from '@/lib/email'
+import { isQaAccountEmail } from '@/lib/qa-account'
 
 type Me = { id: string; role: string; email: string; name: string }
 const clean = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max) || null
@@ -66,6 +69,18 @@ export async function submitClaim(me: Me, eventId: string, b: Record<string, unk
       targetId: claim.id,
       summary: `Listing claim to review: ${ev.title.slice(0, 80)}`,
     })
+    // P6 (board email audit P2-7): the claimant hears that the claim
+    // arrived, alongside the owner notice above — silence here is what
+    // produced duplicate claims. Auto-approved claims skip P6: the
+    // claimant gets the P7 decision mail from approveClaim instead.
+    if (!isQaAccountEmail(me.email)) {
+      try {
+        const mail = renderTemplate('P6', { event: ev.title })
+        await sendEmail({ to: me.email, subject: mail.subject, html: mail.html, text: mail.text, kind: 'transactional' })
+      } catch (err) {
+        console.error('[email] claim received notice', err instanceof Error ? err.message : err)
+      }
+    }
   }
   return { status: 200, body: { ok: true, status: auto ? 'APPROVED' : 'PENDING', created: !existing } }
 }

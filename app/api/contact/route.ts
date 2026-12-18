@@ -111,7 +111,10 @@ export async function POST(req: Request) {
       kind: 'transactional',
     })
     if (limits.sendAck) {
-      const ack = renderTemplate('S1', { email })
+      // Suggestion-category contacts get the S3 acknowledgement, whose
+      // expectation (ideas are read in a monthly bundle, no promise to
+      // build) is the true one; everything else keeps S1 (P2-7).
+      const ack = renderTemplate(triage.category === 'feature request' ? 'S3' : 'S1', { email })
       await sendEmail({
         to: email,
         subject: ack.subject,

@@ -614,11 +614,14 @@ describe('sendEmail plain-text guarantee', { concurrency: 1 }, () => {
 test('the registry records the reminder rule and a rationale on every spec', () => {
   assert.match(REMINDER_CLASSIFICATION_RULE, /Reminders are marketing/)
   const specs = catalogueSpecs()
-  assert.equal(specs.length, 51)
-  assert.equal(CATALOGUE_IDS.length, 51)
+  assert.equal(specs.length, 52)
+  assert.equal(CATALOGUE_IDS.length, 52)
   for (const row of specs) {
     assert.ok(typeof row.classification === 'string' && row.classification.trim().length > 10, row.id)
   }
+  const p20 = catalogueEntry('P20')
+  assert.equal(p20?.kind, 'transactional')
+  assert.match(p20?.classification ?? '', /outcome of a venue report/)
 })
 
 test('C8 is reclassified as marketing, with its pre-wiring gates recorded', () => {
@@ -658,7 +661,7 @@ test('no other spec changes kind in this batch', () => {
     P5: 'transactional', P6: 'transactional', P7: 'transactional', P8: 'transactional',
     P9: 'transactional', P10: 'transactional', P11: 'transactional', P12: 'transactional',
     P13: 'transactional', P14: 'transactional', P15: 'report', P16: 'report',
-    P17: 'transactional', P18: 'transactional', P19: 'transactional',
+    P17: 'transactional', P18: 'transactional', P19: 'transactional', P20: 'transactional',
     S1: 'transactional', S2: 'transactional', S3: 'transactional', S4: 'transactional',
     B1: 'transactional', B2: 'transactional', B3: 'transactional', B4: 'transactional',
     B5: 'transactional', B6: 'transactional',
@@ -668,5 +671,5 @@ test('no other spec changes kind in this batch', () => {
   }
   // The template id type stays the full registry.
   const ids: TemplateId[] = [...CATALOGUE_IDS] as TemplateId[]
-  assert.equal(ids.length, 51)
+  assert.equal(ids.length, 52)
 })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emailLockup } from '../email-brand'
+import { emailDocument } from '../email-brand'
 import { runQa } from './qa'
 
 function report(html: string) {
@@ -41,8 +41,8 @@ test('an image with no alt attribute still blocks a digest', () => {
   assert.match(qa.errors.join(' '), /alt attribute/)
 })
 
-test('the email lockup gives every image an alt attribute', () => {
-  const html = emailLockup()
+test('the email shell gives every image an alt attribute', () => {
+  const html = emailDocument({ title: 'This week in Sydney', rows: '' })
   const imgs = [...html.matchAll(/<img\b[^>]*>/g)].map((match) => match[0])
   assert.ok(imgs.length >= 2)
   for (const tag of imgs) assert.match(tag, /\balt="/)

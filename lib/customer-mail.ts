@@ -75,6 +75,10 @@ export function sendVenueClaimApproved(email: string, venue: string, href: strin
   return sendTemplate('P10', email, { venue, href })
 }
 
+export function sendReportThanks(email: string) {
+  return sendTemplate('S4', email, { email })
+}
+
 export function sendVenueClaimRejected(email: string, venue: string, reason: string) {
   return sendTemplate('P11', email, { venue, reason: reason.trim() || 'we couldn’t confirm you manage this venue', href: `${siteUrl()}/venue` })
 }
