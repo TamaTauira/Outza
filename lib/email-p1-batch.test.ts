@@ -229,7 +229,7 @@ test('P19 states the amount in the body and the end date in the subject', () => 
   assert.equal(mail.subject, 'Your VibePeep free month ends on 27 November 2026')
   assert.match(
     mail.text,
-    /The free month ends on 27 November 2026\. After that, \$29 a month is charged to your card unless you cancel before 27 November 2026 from Promoter billing\. Nothing is charged if you cancel in time\./,
+    /The free month ends on 27 November 2026\. After that, \$29 a month is charged to your card unless you cancel before then from Promoter billing\. Nothing is charged if you cancel in time\./,
   )
 })
 
