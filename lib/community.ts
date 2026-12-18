@@ -16,7 +16,7 @@ import { mintGuestUploadToken } from '@/lib/guest-upload-token'
 import { manageTokenExpired, mintManageToken } from '@/lib/manage-token'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
-  defaultWindow, filterCommunityListings, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, sectionByKey, suburbMatches,
+  defaultWindow, filterCommunityListings, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, removalNoticeDue, sectionByKey, suburbMatches,
   type CommunityInput, type CommunityOccurrence, type CommunityPageKind,
 } from '@/lib/community-shared'
 
@@ -492,8 +492,12 @@ export async function noteCommunityReport(eventId: string) {
 }
 
 export async function moderateCommunity(eventId: string, action: 'approve' | 'reject' | 'remove', actorId: string, note?: string | null) {
-  const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, communityKey: true, title: true, city: true, suburb: true, ticketUrl: true, organiserUrl: true, contactEmail: true } })
+  const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, communityKey: true, title: true, city: true, suburb: true, ticketUrl: true, organiserUrl: true, contactEmail: true, approvalState: true, deletedAt: true } })
   if (!ev?.communityKey) return { ok: false as const, status: 404, error: 'Listing not found.' }
+  // State before send (M1): capture whether this call is the removal that
+  // notifies the poster BEFORE the state write below lands. A repeat
+  // removal of an already-removed listing is not due the P5 notice.
+  const noticeDue = removalNoticeDue(ev)
   const next = moderationResult(action)
   await prisma.event.update({
     where: { id: ev.id },
@@ -514,14 +518,21 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
       : sendListingRejected(ev.contactEmail, ev.title, note?.trim() || 'it needs a change before it can go up', href)
     await send.catch((err) => console.error('[email] listing decision', err instanceof Error ? err.message : err))
   }
-  if (action === 'remove' && ev.contactEmail && !isQaAccountEmail(ev.contactEmail)) {
+  if (action === 'remove' && noticeDue && ev.contactEmail && !isQaAccountEmail(ev.contactEmail)) {
     // P5 (board email audit P2-7): a moderation removal mails the poster.
-    // Reason and manage link are both mandatory — the render throws without
-    // them (fail closed) rather than substituting sample data, so a removal
-    // with no recorded reason sends nothing and logs why. The manage link
-    // is re-issued fresh, on the acceptVerification convention: the raw
-    // token is never stored, so a new one is minted and its hash replaces
-    // the old (the previous link dies in the same write).
+    // The noticeDue guard (state read before this call's write) is the
+    // claim: only the removal that takes the listing down notifies, so a
+    // repeat removal sends nothing and — just as important — does not
+    // re-issue the manage token under a notice already sent. Reason and
+    // manage link are both mandatory inputs — the render throws without
+    // them (fail closed) rather than substituting sample data, so a
+    // removal with no recorded reason sends nothing and logs why. The
+    // token is still minted fresh here because the catalogue contract
+    // requires the field, on the acceptVerification convention (raw token
+    // never stored; its hash replaces the old in the same write) — but
+    // the mail itself deliberately carries no manage link: the manage
+    // page rejects deleted listings, so the copy never promises it
+    // (Tama's call, 18 Dec 2026).
     const reason = note?.trim()
     if (!reason) {
       console.error('[email] listing removed without a recorded reason; P5 not sent', ev.id)

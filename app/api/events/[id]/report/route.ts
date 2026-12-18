@@ -53,10 +53,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     })
     // S4 (board email audit P2-7): thank the reporter at submission. Only
     // on a created report (duplicates return earlier and send nothing),
-    // only to the reporter's own address — the one stored on the report —
-    // and the rate limit above has already bounded how often anyone can
-    // trigger it. sendTemplate excludes QA/fixture addresses.
-    const reporterEmail = email || me?.email || null
+    // and only to a signed-in reporter's account address — the address on
+    // file for the session, never the address typed into the form. A
+    // body-supplied address is unverified: anyone could name a third
+    // party and have the thanks mail sent to them, so it is stored on the
+    // report for follow-up but never mailed (red M2). Anonymous reporters
+    // still get the in-response acknowledgement; they just get no email.
+    // The rate limit above bounds how often anyone can trigger a send,
+    // and sendTemplate excludes QA/fixture addresses.
+    const reporterEmail = me?.email ?? null
     if (reporterEmail) {
       await sendReportThanks(reporterEmail).catch((err) => console.error('[email] report thanks', err instanceof Error ? err.message : err))
     }

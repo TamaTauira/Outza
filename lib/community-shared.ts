@@ -443,6 +443,19 @@ export function moderationResult(action: 'approve' | 'reject' | 'remove' | 'hold
   }
 }
 
+/**
+ * Whether a moderation 'remove' is the removal that notifies the poster
+ * (the P5 mail). Due only when the listing is not already in the removed
+ * state when the moderator acts: a repeat removal must neither re-send
+ * the notice nor re-issue the poster's manage token under a mail that
+ * has already gone out (state-before-send, the programme's claim rule).
+ * A listing that was removed, restored and removed again is due a fresh
+ * notice, because its state at the second removal is not removed.
+ */
+export function removalNoticeDue(prior: { approvalState: string | null; deletedAt: Date | null }): boolean {
+  return prior.approvalState !== 'REMOVED' && prior.deletedAt == null
+}
+
 export interface CommunityOccurrence {
   id: string
   communityKey: string

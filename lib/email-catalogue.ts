@@ -502,13 +502,18 @@ const SPECS: Spec[] = [
   }),
   spec({
     id: 'P5', name: 'Listing removed', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: true,
-    banner: 'needs-changes', needsNewBanner: false, cta: 'Review your listing',
+    banner: 'needs-changes', needsNewBanner: false, cta: 'Post a new listing',
     subject: 'We took {event} off VibePeep', title: 'This listing was removed',
     reason: 'You submitted this listing.',
-    paragraphs: ['{event} is no longer on VibePeep, because {reason}. The manage link still shows what we have on file.'],
+    // Notification + reason only (Tama's call, 18 Dec 2026): the mail must
+    // not promise the manage link — the manage page rejects deleted
+    // listings, so every recipient's link would be dead. manageHref stays
+    // a required input (the wiring contract is unchanged); the copy simply
+    // never renders it. The working next step is a fresh listing.
+    paragraphs: ['{event} is no longer on VibePeep, because {reason}. If you can fix that, you’re welcome to post it again as a new listing. If you think we’ve got it wrong, reply to this email and tell us why.'],
     subjectOf: (d) => fill('We took {event} off VibePeep', d),
-    paragraphsOf: (d) => [fill('{event} is no longer on VibePeep, because {reason}. The manage link still shows what we have on file.', d)],
-    ctaOf: (d) => ({ href: d.manageHref || HOME, label: 'Review your listing' }),
+    paragraphsOf: (d) => [fill('{event} is no longer on VibePeep, because {reason}. If you can fix that, you’re welcome to post it again as a new listing. If you think we’ve got it wrong, reply to this email and tell us why.', d)],
+    ctaOf: () => ({ href: `${HOME}/local`, label: 'Post a new listing' }),
   }),
   spec({
     id: 'P6', name: 'Event claim received', group: 'Promoter', priority: 'soon', kind: 'transactional', wired: true,
@@ -660,10 +665,13 @@ const SPECS: Spec[] = [
     paragraphsOf: (d) => {
       const event = d.event?.trim() || 'your listing'
       if (d.outcome === 'changed') return [`We checked ${event} after the venue report, and we’ve changed the listing. Open it to see what’s different now. If you think we’ve got it wrong, reply to this email and tell us why.`]
-      if (d.outcome === 'down') return [`We checked ${event} after the venue report, and we’ve taken the listing down. The manage link from your earlier emails still shows what we have on file. If you think we’ve got it wrong, reply to this email and tell us why.`]
+      if (d.outcome === 'down') return [`We checked ${event} after the venue report, and we’ve taken the listing down. If you think we’ve got it wrong, reply to this email and tell us why.`]
       return [`We checked ${event} after the venue report. The listing stays up as it is — we didn’t find a reason to change it. Thanks for keeping its details accurate.`]
     },
-    ctaOf: (d) => ({ href: d.href || HOME, label: 'View the listing' }),
+    // The 'down' outcome has no listing left to view and the manage page
+    // rejects deleted listings, so its CTA falls back to the homepage
+    // rather than promising a page that cannot open.
+    ctaOf: (d) => (d.outcome === 'down' ? { href: HOME, label: 'Visit VibePeep' } : { href: d.href || HOME, label: 'View the listing' }),
   }),
   spec({
     id: 'S1', name: 'Query received', group: 'Support', priority: 'launch-must', kind: 'transactional', wired: true,

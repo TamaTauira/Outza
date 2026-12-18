@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { catalogueEntry, renderTemplate } from './email-catalogue'
+import { removalNoticeDue } from './community-shared'
 
 const src = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -120,17 +121,52 @@ test('P3 carries the poster-as-growth line', () => {
   assert.match(mail.text, /Want more eyes on it\? The printable poster is in your listing tools/)
 })
 
-test('P5 requires reason and manageHref, and renders both', () => {
+test('P5 requires reason and manageHref, renders the reason, and never promises the manage link', () => {
   assert.throws(() => renderTemplate('P5', { event: 'Gig', reason: 'a real reason' }), /manageHref/)
   assert.throws(() => renderTemplate('P5', { event: 'Gig', manageHref: 'https://example.com/local/manage/t' }), /reason/)
   const mail = renderTemplate('P5', { event: 'Gig', reason: 'the details were wrong', manageHref: 'https://example.com/local/manage/t' })
   assert.match(mail.text, /because the details were wrong\./)
+  assert.match(mail.text, /post it again as a new listing/)
+  assert.match(mail.text, /reply to this email and tell us why/)
+  // The manage page rejects deleted listings, so the rendered mail must
+  // not mention the manage link, claim it shows anything, or link to it —
+  // even though manageHref is still a required input.
+  assert.equal(mail.text.includes('manage link'), false)
+  assert.equal(mail.html.includes('manage link'), false)
+  assert.equal(mail.text.includes('what we have on file'), false)
+  assert.equal(mail.text.includes('example.com/local/manage'), false)
+  assert.equal(mail.html.includes('example.com/local/manage'), false)
+  assert.equal(mail.text.includes('Review your listing'), false)
+  assert.match(mail.text, /Post a new listing: \S+\/local/)
 })
 
 test('P5 is wired into the moderation remove path in community.ts', () => {
   const source = src('./community.ts')
   assert.match(source, /action === 'remove'/)
   assert.match(source, /renderTemplate\('P5'/)
+})
+
+test('removalNoticeDue: only the removal that takes a listing down is due the P5 notice', () => {
+  assert.equal(removalNoticeDue({ approvalState: 'APPROVED', deletedAt: null }), true)
+  assert.equal(removalNoticeDue({ approvalState: 'PENDING', deletedAt: null }), true)
+  assert.equal(removalNoticeDue({ approvalState: 'REJECTED', deletedAt: null }), true)
+  assert.equal(removalNoticeDue({ approvalState: null, deletedAt: null }), true)
+  assert.equal(removalNoticeDue({ approvalState: 'REMOVED', deletedAt: new Date() }), false)
+  assert.equal(removalNoticeDue({ approvalState: 'REMOVED', deletedAt: null }), false)
+  assert.equal(removalNoticeDue({ approvalState: 'APPROVED', deletedAt: new Date() }), false)
+})
+
+test('the P5 guard reads state before the moderation write, and the token mint sits inside it', () => {
+  const source = src('./community.ts')
+  const readAt = source.indexOf('const noticeDue = removalNoticeDue(ev)')
+  const writeAt = source.indexOf('approvalState: next.approvalState')
+  const gateAt = source.indexOf("action === 'remove' && noticeDue")
+  const mintAt = source.indexOf('manageTokenHash: hashCommunitySecret(manageToken)', gateAt)
+  const sendAt = source.indexOf("renderTemplate('P5'", gateAt)
+  assert.ok(readAt >= 0, 'moderateCommunity must capture noticeDue from the pre-write state')
+  assert.ok(writeAt > readAt, 'the state read must precede the moderation write')
+  assert.ok(gateAt > writeAt, 'the P5 block must be gated on noticeDue')
+  assert.ok(mintAt > gateAt && sendAt > gateAt, 'the token mint and the render must sit inside the guard')
 })
 
 test('P6 is sent to the claimant from the claim-submit path', () => {
@@ -154,6 +190,12 @@ test('P20 renders its three outcome branches and fails closed without an outcome
   assert.match(changed.text, /we’ve changed the listing/)
   const down = renderTemplate('P20', { event: 'Gig', outcome: 'down', href: 'https://example.com/events/1' })
   assert.match(down.text, /we’ve taken the listing down/)
+  // The down branch must not promise the manage link (it rejects deleted
+  // listings) nor link to a listing that no longer exists.
+  assert.equal(down.text.includes('manage link'), false)
+  assert.equal(down.text.includes('what we have on file'), false)
+  assert.equal(down.text.includes('example.com/events/1'), false)
+  assert.equal(down.html.includes('example.com/events/1'), false)
   assert.equal(catalogueEntry('P20')?.wired, false)
 })
 
@@ -168,9 +210,18 @@ test('S3 is chosen for suggestion-category contacts in the contact route', () =>
   assert.match(source, /'feature request' \? 'S3' : 'S1'/)
 })
 
-test('S4 fires from both report routes via the shared helper', () => {
-  assert.match(src('../app/api/events/[id]/report/route.ts'), /sendReportThanks\(reporterEmail\)/)
-  assert.match(src('../app/api/local/[id]/report/route.ts'), /sendReportThanks\(reporterEmail\)/)
+test('S4 fires from both report routes via the shared helper, to the signed-in account address only', () => {
+  for (const rel of ['../app/api/events/[id]/report/route.ts', '../app/api/local/[id]/report/route.ts']) {
+    const route = src(rel)
+    assert.match(route, /sendReportThanks\(reporterEmail\)/)
+    // Red M2: the thanks mail goes to the session account's address on
+    // file, never to the unverified address typed into the form…
+    assert.match(route, /const reporterEmail = me\?\.email \?\? null/)
+    assert.equal(route.includes('sendReportThanks(email)'), false)
+    // …while the report itself still stores the supplied address for
+    // follow-up and dedupe.
+    assert.match(route, /email: email \|\| me\?\.email/)
+  }
   assert.match(src('./customer-mail.ts'), /sendTemplate\('S4'/)
 })
 
