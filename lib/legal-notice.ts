@@ -24,9 +24,9 @@ export const TERMS_CHANGE_NOTES: Record<string, string[]> = {
 
 export const PRIVACY_CHANGE_NOTES: Record<string, string[]> = {
   '2026-12-14': [
-    'We now share only grouped percentages about adults with organisers in audience insights, so no organiser sees your birth year, postcode, name or email, and any group under 10 people stays hidden.',
+    'We now ask everyone for their year of birth when they join, whichever way they sign up, so we can confirm you are 15 or over — the minimum age has risen from 13 to 15, and under-18s get extra privacy protections.',
     'Your controls: the “Store my email opens and clicks, and use my clicks to rank my picks” setting in your account’s email settings now lets you switch off open and click tracking in our emails.',
-    'We now stop collecting the vibe answers, browsing and email clicks of anyone who might be under 18 for newsletter profiling — they no longer rank what that person sees.',
+    'Your controls: the newsletter box now starts unticked at signup and everywhere else we offer the newsletter, so you are only subscribed when you tick it yourself.',
   ],
 }
 
@@ -275,8 +275,12 @@ export async function runLegalNotices() {
     const notes = changeNotesFor(doc, version)
     if (!notes) {
       console.error(`[legal-notice] no change notes for ${doc} ${version} — anchored, not sending`)
-      await prisma.ownerAlert
-        .create({
+      // The anchor record is bookkeeping: a failure to write it (beyond the
+      // expected already-recorded unique violation) must not abort the run
+      // — the zero-send guarantee comes from this check's position, not
+      // from the record. Log and continue.
+      try {
+        await prisma.ownerAlert.create({
           data: {
             key: `legal-notice:${doc}:no-notes:${version}`,
             kind: 'LEGAL_NOTICE',
@@ -284,9 +288,11 @@ export async function runLegalNotices() {
             detail: version,
           },
         })
-        .catch((err: unknown) => {
-          if (!isUniqueViolation(err)) throw err
-        })
+      } catch (err) {
+        if (!isUniqueViolation(err)) {
+          console.error('[legal-notice] no-notes anchor record failed', doc, version, err instanceof Error ? err.message : err)
+        }
+      }
       results.push({ doc, action: 'anchored-no-notes' })
       continue
     }

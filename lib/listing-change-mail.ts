@@ -3,7 +3,7 @@ import { sendTemplate } from '@/lib/customer-mail'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { eventPath } from '@/lib/seo'
 import { siteUrl } from '@/lib/site-url'
-import { eventMove, movedNoticeKind } from '@/lib/event-move'
+import { eventMove, movedNoticeKind, type EventMove } from '@/lib/event-move'
 import { ageState } from '@/lib/profile-shared'
 import { cleanItineraryItems, cleanTombstones, isTombstoned } from '@/lib/itinerary-sync'
 
@@ -20,6 +20,26 @@ export function emailClock(t: string | null | undefined): string {
   const hour = Number(match[1])
   const h12 = hour % 12 === 0 ? 12 : hour % 12
   return `${h12}:${match[2]}${hour < 12 ? 'am' : 'pm'}`
+}
+
+/**
+ * The C7 data for a detected move. The day-change signal is eventMove's
+ * own dayChanged, computed from the real ISO dates — the catalogue's
+ * time-only branch keys on it, never on the formatted day strings (they
+ * drop the year, so a same-weekday/day/month move in a different year
+ * would read as a time-only move).
+ */
+export function movedMailData(event: { title: string; venueName?: string | null }, move: EventMove, href: string) {
+  return {
+    event: event.title,
+    venue: event.venueName || undefined,
+    oldDate: emailDay(move.oldDate),
+    oldTime: emailClock(move.oldTime),
+    newDate: emailDay(move.newDate),
+    newTime: emailClock(move.newTime),
+    dayChanged: move.dayChanged,
+    href,
+  }
 }
 
 export function uniqueRecipients(people: { userId: string; email: string; name: string | null }[]) {
@@ -129,6 +149,9 @@ export async function notifyEventStatusChange(
         oldTime: emailClock(oldTime),
         newDate: moved ? emailDay(event.date) : undefined,
         newTime: moved ? emailClock(event.time) : undefined,
+        // Real-date day comparison (never the formatted strings), so a
+        // reschedule whose formatted day matches still says "new date".
+        dayChanged: moved ? oldDate.toISOString().slice(0, 10) !== event.date.toISOString().slice(0, 10) : undefined,
         href,
       }, person.userId)
     if (!result.ok) {
@@ -186,15 +209,7 @@ export async function notifyEventMoved(
     }
     let result: Awaited<ReturnType<typeof sendTemplate>> | null = null
     try {
-      result = await sendTemplate('C7', person.email, {
-        event: event.title,
-        venue: event.venueName,
-        oldDate: emailDay(move.oldDate),
-        oldTime: emailClock(move.oldTime),
-        newDate: emailDay(move.newDate),
-        newTime: emailClock(move.newTime),
-        href,
-      }, person.userId)
+      result = await sendTemplate('C7', person.email, movedMailData(event, move, href), person.userId)
     } catch (err) {
       console.error('[email] listing moved send', err instanceof Error ? err.message : err)
     }

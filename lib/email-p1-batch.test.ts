@@ -10,7 +10,12 @@ import {
   templateMailHeaders,
   type TemplateId,
 } from './email-catalogue'
-import { listUnsubscribeHeaders, resetEmailTransportForTests, sendEmail, setEmailTestAdapters } from './email'
+import { listUnsubscribeHeaders, plainTextFromHtml, resetEmailTransportForTests, sendEmail, setEmailTestAdapters } from './email'
+import { emailBodyCell, emailButton, emailDocument } from './email-brand'
+import { sendTemplate } from './customer-mail'
+import { eventMove } from './event-move'
+import { emailDay, movedMailData } from './listing-change-mail'
+import { siteUrl } from './site-url'
 import { LEGAL_DOCS } from './legal-docs'
 import { PRIVACY_CHANGE_NOTES, TERMS_CHANGE_NOTES, changeNotesFor } from './legal-notice'
 import { assemblePromoterReport, previewPromoterReport, weekFiguresByEvent } from './promoter-report'
@@ -66,6 +71,43 @@ test('L2 renders its change bullets in HTML and text, with the new preheader', (
 test('L1 without bullets fails closed in production, like L2 always did', () => {
   assert.throws(() => renderTemplate('L1', { href: 'https://example.com/terms' }), /missing required field\(s\): bullets/)
   assert.throws(() => renderTemplate('L2', { href: 'https://example.com/privacy' }), /missing required field\(s\): bullets/)
+})
+
+test('the seeded privacy notes are the changes genuinely new in 2026-12-14', () => {
+  // Seeded from a sentence-level diff of app/privacy/page.tsx against the
+  // 2026-11-01 archive (lib/legal-previous.ts): grouped-percentage sharing
+  // with the under-10 suppression and the under-18 insights/profiling
+  // exclusion already existed in the prior version and must NOT be claimed
+  // as new. What is new: the 15+ minimum (was 13) with the birth year asked
+  // on every signup path, the tracking-controls setting, and the
+  // always-unticked newsletter box.
+  assert.deepEqual(PRIVACY_CHANGE_NOTES['2026-12-14'], [
+    'We now ask everyone for their year of birth when they join, whichever way they sign up, so we can confirm you are 15 or over — the minimum age has risen from 13 to 15, and under-18s get extra privacy protections.',
+    'Your controls: the “Store my email opens and clicks, and use my clicks to rank my picks” setting in your account’s email settings now lets you switch off open and click tracking in our emails.',
+    'Your controls: the newsletter box now starts unticked at signup and everywhere else we offer the newsletter, so you are only subscribed when you tick it yourself.',
+  ])
+})
+
+test('L1 body order: short version, then the bullets, then the acceptance sentences', () => {
+  const mail = renderTemplate('L1', {
+    href: 'https://example.com/terms',
+    bullets: ['Bullet one for the order check.', 'Bullet two for the order check.'],
+  })
+  for (const part of [mail.html, mail.text]) {
+    const intro = part.indexOf('The short version:')
+    const firstBullet = part.indexOf('Bullet one for the order check.')
+    const acceptance = part.indexOf('They apply to your account when you accept the new version')
+    assert.ok(intro >= 0 && firstBullet > intro && acceptance > firstBullet, 'L1 must read intro → bullets → acceptance in both parts')
+    assert.ok(part.indexOf('The current terms stay in place until you accept.') > acceptance)
+  }
+})
+
+test('each legal doc preview shows its own sample bullets, not the other doc’s', () => {
+  const l1 = renderTemplate('L1', undefined, { preview: true })
+  assert.match(l1.text, /15 or older to hold a VibePeep account/)
+  assert.equal(l1.text.includes('year of birth when they join'), false)
+  const l2 = renderTemplate('L2', undefined, { preview: true })
+  assert.match(l2.text, /year of birth when they join/)
 })
 
 // ---------------------------------------------------------------------------
@@ -147,11 +189,18 @@ test('P19 without an amount fails closed in production — no blank-amount send'
   )
 })
 
-test('the trial-reminder caller formats the plan price and skips when it cannot be determined', () => {
+test('the trial-reminder caller states the amount the subscription will be charged', () => {
   const src = readFileSync(new URL('./account-flow.ts', import.meta.url), 'utf8')
   assert.match(src, /formatAud\(cents\)/)
   assert.match(src, /reminder skipped: no plan price for subscription/)
   assert.match(src, /amount,/)
+  // Charge precedence: a pending plan effective on or before the charge
+  // date wins; then the subscription's own recorded amount; the current
+  // plan's catalogue price is only the fallback.
+  assert.match(src, /row\.pendingPlanAt\.getTime\(\) <= row\.currentPeriodEnd\.getTime\(\)/)
+  assert.match(src, /cents = row\.amountCents \?\? row\.plan\?\.monthlyCents \?\? null/)
+  // The fallback path must not throw on a null plan.
+  assert.match(src, /plan: row\.plan\?\.name/)
 })
 
 // ---------------------------------------------------------------------------
@@ -193,6 +242,48 @@ test('marketing mail without a user still resolves a footer unsubscribe', () => 
   assert.match(mail.text, /Unsubscribe: /)
 })
 
+test('template mail keeps its mailto List-Unsubscribe entry when a support address is set', () => {
+  const saved = process.env.SUPPORT_EMAIL
+  process.env.SUPPORT_EMAIL = 'help@example.com'
+  try {
+    const marketing = templateMailHeaders('C11', 'user-1')['List-Unsubscribe'] ?? ''
+    assert.ok(marketing.startsWith('<mailto:help@example.com?subject=unsubscribe>, <https://'), marketing)
+    const report = templateMailHeaders('P15', 'user-1')['List-Unsubscribe'] ?? ''
+    assert.ok(report.startsWith('<mailto:help@example.com?subject=unsubscribe>, <https://'), report)
+  } finally {
+    if (saved === undefined) delete process.env.SUPPORT_EMAIL
+    else process.env.SUPPORT_EMAIL = saved
+  }
+})
+
+describe('sendTemplate end to end', { concurrency: 1 }, () => {
+  test('a marketing send without a user carries the generic footer unsubscribe', async () => {
+    const saved = saveEnv()
+    clearMailEnv()
+    process.env.SMTP_HOST = 'smtp.mail.yahoo.com'
+    process.env.SMTP_USER = 'outza.promoter@yahoo.com'
+    process.env.SMTP_PASS = 'app-password'
+    const sent: { html?: string; headers?: Record<string, string> }[] = []
+    setEmailTestAdapters({
+      gapMs: 0,
+      sentToday: async () => 0,
+      sender: { sendMail: async (message) => { sent.push(message) } },
+    })
+    try {
+      const result = await sendTemplate('C11', 'person@example.com', { href: 'https://example.com/' })
+      assert.equal(result.ok, true)
+      assert.equal(sent.length, 1)
+      // The footer carries the generic unsubscribe page (not a per-user
+      // signed link, and not an empty href).
+      assert.ok(sent[0].html?.includes(`${siteUrl()}/unsubscribe`), 'generic footer unsubscribe present')
+      assert.equal(sent[0].html?.includes('/unsubscribe?u='), false)
+      assert.match(sent[0].headers?.['List-Unsubscribe'] ?? '', /\/api\/nl\/unsubscribe/)
+    } finally {
+      restoreEnv(saved)
+    }
+  })
+})
+
 // ---------------------------------------------------------------------------
 // P1-8 — time-only moves stop announcing a "new date"
 // ---------------------------------------------------------------------------
@@ -218,6 +309,33 @@ test('C7: a postponed event with no new date keeps the existing copy', () => {
   const mail = renderTemplate('C7', { ...C7_BASE, oldDate: 'Fri 6 Nov', oldTime: '8:00pm' })
   assert.equal(mail.subject, 'Gig has been postponed')
   assert.match(mail.text, /Gig has been postponed\. It was listed for Fri 6 Nov at 8:00pm/)
+})
+
+test('C7 through the eventMove path: a different-year move with identical formatted days is a new date', () => {
+  // 2 Nov 2024 and 2 Nov 2030 both format as "Sat 2 Nov" — the old
+  // string-equality branch would have called this a time-only move.
+  const previous = { date: new Date('2024-11-02T00:00:00.000Z'), time: '20:00' }
+  const current = { date: new Date('2030-11-02T00:00:00.000Z'), time: '19:30' }
+  const move = eventMove(previous, current)
+  assert.ok(move)
+  assert.equal(move.dayChanged, true)
+  const data = movedMailData({ title: 'Gig', venueName: 'The Imperial' }, move, 'https://example.com/events/1')
+  assert.equal(data.oldDate, emailDay(previous.date))
+  assert.equal(data.oldDate, data.newDate) // identical strings — the trap
+  const mail = renderTemplate('C7', data)
+  assert.equal(mail.subject, 'Gig has a new date')
+  assert.match(mail.text, /Gig has moved\./)
+})
+
+test('C7 through the eventMove path: a same-day time change is a new time', () => {
+  const previous = { date: new Date('2026-11-07T00:00:00.000Z'), time: '20:00' }
+  const current = { date: new Date('2026-11-07T00:00:00.000Z'), time: '19:30' }
+  const move = eventMove(previous, current)
+  assert.ok(move)
+  assert.equal(move.dayChanged, false)
+  const mail = renderTemplate('C7', movedMailData({ title: 'Gig', venueName: 'The Imperial' }, move, 'https://example.com/events/1'))
+  assert.equal(mail.subject, 'Gig has a new time')
+  assert.match(mail.text, /Gig has a new time\. It was 8:00pm\. It’s now 7:30pm\./)
 })
 
 // ---------------------------------------------------------------------------
@@ -269,6 +387,41 @@ describe('sendEmail plain-text guarantee', { concurrency: 1 }, () => {
       const given = await sendEmail({ to: 'person@example.com', subject: 'Hello', html: '<p>Hi</p>', text: 'Given text, kept exactly.' })
       assert.equal(given.ok, true)
       assert.equal(sent[2].text, 'Given text, kept exactly.')
+    } finally {
+      restoreEnv(saved)
+    }
+  })
+
+  test('a real emailDocument derives readable text — no CSS, no title junk', async () => {
+    const saved = saveEnv()
+    clearMailEnv()
+    process.env.SMTP_HOST = 'smtp.mail.yahoo.com'
+    process.env.SMTP_USER = 'outza.promoter@yahoo.com'
+    process.env.SMTP_PASS = 'app-password'
+    const sent: { text?: string }[] = []
+    setEmailTestAdapters({
+      gapMs: 0,
+      sentToday: async () => 0,
+      sender: { sendMail: async (message) => { sent.push(message) } },
+    })
+    try {
+      const html = emailDocument({
+        title: 'ZZZ Unique Document Title',
+        preheader: 'A preheader line',
+        rows: emailBodyCell('<h1>Your night, sorted</h1><p>The body copy sentence readers should see.</p>' + emailButton('https://example.com/go', 'Open the guide')),
+        homeHref: 'https://example.com',
+        banner: 'account',
+      })
+      const result = await sendEmail({ to: 'person@example.com', subject: 'Your night, sorted', html })
+      assert.equal(result.ok, true)
+      const text = sent[0].text ?? ''
+      assert.match(text, /The body copy sentence readers should see\./)
+      assert.equal(text.includes('ZZZ Unique Document Title'), false)
+      assert.equal(/color-scheme|@media|mso-|font-family\s*:/.test(text), false)
+      assert.equal(text.trimStart().startsWith('{'), false)
+      // The pure derivation agrees.
+      assert.equal(plainTextFromHtml(html).includes('ZZZ Unique Document Title'), false)
+      assert.match(plainTextFromHtml(html), /The body copy sentence readers should see\./)
     } finally {
       restoreEnv(saved)
     }

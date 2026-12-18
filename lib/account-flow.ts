@@ -195,11 +195,24 @@ export async function runTrialReminders() {
     if (!row.currentPeriodEnd || !trialReminderDue(row.currentPeriodEnd, now)) { skipped++; continue }
     if (isQaAccountEmail(row.user.email)) { skipped++; continue }
     // The reminder exists to state the coming charge, so the amount must be
-    // known: the plan price, falling back to the amount recorded on the
-    // subscription itself. No determinable amount → no send (fail closed,
-    // the catalogue's required-field behaviour), never a blank or guessed
-    // figure in front of a first charge.
-    const cents = row.plan?.monthlyCents ?? row.amountCents
+    // the amount this subscription will actually be charged when the trial
+    // ends:
+    // - a pending plan change that takes effect on or before the charge
+    //   date (the period end) makes the PENDING plan's price the charge;
+    // - otherwise the amount recorded on the subscription itself is the
+    //   charge (it was copied from the plan price when the plan was set);
+    // - the current plan's catalogue price is only a last-resort fallback.
+    // No determinable amount → no send (fail closed, the catalogue's
+    // required-field behaviour), never a blank or guessed figure in front
+    // of a first charge.
+    let cents: number | null = null
+    if (row.pendingPlanId && row.pendingPlanAt && row.pendingPlanAt.getTime() <= row.currentPeriodEnd.getTime()) {
+      const pending = await prisma.subscriptionPlan
+        .findUnique({ where: { id: row.pendingPlanId }, select: { monthlyCents: true } })
+        .catch(() => null)
+      cents = pending?.monthlyCents ?? null
+    }
+    if (cents === null) cents = row.amountCents ?? row.plan?.monthlyCents ?? null
     const amount = typeof cents === 'number' && cents > 0 ? formatAud(cents) : null
     if (!amount) {
       console.error('[trial] reminder skipped: no plan price for subscription', row.id)
@@ -212,7 +225,7 @@ export async function runTrialReminders() {
       const result = await sendTemplate('P19', row.user.email, {
         when,
         amount,
-        plan: row.plan.name,
+        plan: row.plan?.name,
         href: `${siteUrl()}/promoter?tab=billing`,
       }, row.userId)
       if (!result.ok) {

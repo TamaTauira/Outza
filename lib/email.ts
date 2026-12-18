@@ -400,6 +400,28 @@ async function deliverResend(opts: { to: string; subject: string; html: string; 
   }
 }
 
+/**
+ * Derive a READABLE plain-text part from an email HTML document. Head-only
+ * material must never leak into the text part: <style>, <script> and
+ * <title> contents and MSO conditional comments are removed first, then
+ * block-level structure becomes line breaks, and only then are the
+ * remaining tags stripped (emailPlain). Deriving straight from the raw
+ * document would hand text-only readers the page title followed by the
+ * stylesheet.
+ */
+export function plainTextFromHtml(html: string): string {
+  const withoutHead = html
+    .replace(/<!--\[if[\s\S]*?<!\[endif\]-->/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<title[\s\S]*?<\/title>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+  const withBreaks = withoutHead
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|table|h[1-6]|li|ul|ol|section|header|footer)>/gi, '\n')
+  return emailPlain(withBreaks).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 export async function sendEmail(opts: {
   to: string
   subject: string
@@ -435,10 +457,10 @@ export async function sendEmail(opts: {
     mailto: supportEmail(),
   })
   // Plain text is guaranteed here, not by caller discipline: a caller that
-  // supplies no text (or an empty one) gets a part derived from the HTML via
-  // emailPlain, so both transports always receive a non-empty text part. A
-  // supplied text part passes through untouched.
-  const derivedText = emailPlain(opts.html).replace(/\n{3,}/g, '\n\n').trim()
+  // supplies no text (or an empty one) gets a part derived from the HTML,
+  // so both transports always receive a non-empty text part. A supplied
+  // text part passes through untouched.
+  const derivedText = plainTextFromHtml(opts.html)
   const text = opts.text?.trim() ? opts.text : derivedText || opts.subject
   const message = {
     to,

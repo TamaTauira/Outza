@@ -5,6 +5,7 @@ import { sampleWatchEmail } from '@/lib/email-preview'
 import { composeWatchEmail } from '@/lib/watch-shared'
 import { previewPromoterReport, reportUnsubscribeApiUrl } from '@/lib/promoter-report'
 import { unsubscribeApiUrl } from '@/lib/newsletter/links'
+import { supportEmail } from '@/lib/site'
 import { previewVenueMonthly } from '@/lib/venue-monthly'
 import { renderHtml, type RenderInput, type Slot } from '@/lib/newsletter/render'
 import type { NlEvent } from '@/lib/newsletter/rank'
@@ -31,6 +32,12 @@ export type MailData = {
   oldTime?: string
   newDate?: string
   newTime?: string
+  /**
+   * Authoritative day-change signal from eventMove (real ISO dates), so the
+   * C7 branch never keys on formatted day strings — emailDay drops the year,
+   * and two different years can share a weekday/day/month string.
+   */
+  dayChanged?: boolean
   reason?: string
   href?: string
   manageHref?: string
@@ -93,6 +100,8 @@ type Spec = CatalogueEntry & {
   paragraphsOf: (d: MailData) => string[]
   ctaOf?: (d: MailData) => { href: string; label: string }
   bulletsOf?: (d: MailData) => string[]
+  /** Paragraphs rendered after the bullet list (L1's acceptance copy, so the short version sits between the two halves of the sentence flow). */
+  paragraphsAfterBulletsOf?: (d: MailData) => string[]
   /** Overrides the static PREHEADER entry when the copy branches on the data (C7's time-only move). */
   preheaderOf?: (d: MailData) => string
   composer?: 'newsletter' | 'watch' | 'reminder'
@@ -119,10 +128,32 @@ export const SAMPLE_MAIL: MailData = {
   amount: '$19',
   endDate: 'Sat 27 Dec',
   bullets: [
-    'We now share only grouped percentages about adults with organisers in audience insights, so no organiser sees your birth year, postcode, name or email, and any group under 10 people stays hidden.',
+    'We now ask everyone for their year of birth when they join, whichever way they sign up, so we can confirm you are 15 or over — the minimum age has risen from 13 to 15, and under-18s get extra privacy protections.',
     'Your controls: the “Store my email opens and clicks, and use my clicks to rank my picks” setting in your account’s email settings now lets you switch off open and click tracking in our emails.',
   ],
 }
+
+/**
+ * Is this C7 render a time-only move (same calendar day, new start time)?
+ * The authoritative signal is eventMove's dayChanged when the caller
+ * supplies it; formatted-string equality is the fallback only.
+ */
+function timeOnlyMove(d: MailData): boolean {
+  if (d.dayChanged !== undefined) return !d.dayChanged
+  return !!d.oldDate && d.oldDate === d.newDate
+}
+
+/**
+ * Preview/sample bullets for the terms notice (L1) — each legal doc's
+ * preview shows its OWN change notes, never the other doc's. Mirrors the
+ * seeded TERMS_CHANGE_NOTES for the live terms version; production renders
+ * require real bullets and never reach this fallback.
+ */
+const SAMPLE_TERMS_BULLETS = [
+  'You now need to be 15 or older to hold a VibePeep account — the minimum age was 13 before.',
+  'The terms now apply from the moment an account is created and the acceptance is recorded; browsing the site on its own does not make you a party to them.',
+  'If a change affects promoters, we now email the account address at least 14 days before it takes effect, and a promoter who rejects it can cancel for a pro-rata refund of prepaid fees.',
+]
 
 /** Drop a second "at {venue}" when the title already names that venue. */
 function placeClause(data: MailData): string {
@@ -277,10 +308,11 @@ const SPECS: Spec[] = [
     banner: 'legal-update', needsNewBanner: false, cta: 'Read the updated terms',
     subject: 'We’ve updated our terms — please take a look', title: 'We’ve updated our terms',
     reason: 'This is a notice about the VibePeep terms of use.',
-    paragraphs: ['A few things in the VibePeep terms of use have changed. They apply to your account when you accept the new version — we won’t treat you just keeping the tab open as a yes. The current terms stay in place until you accept. The short version:'],
+    paragraphs: ['A few things in the VibePeep terms of use have changed. The short version:', 'They apply to your account when you accept the new version — we won’t treat you just keeping the tab open as a yes. The current terms stay in place until you accept.'],
     subjectOf: (d) => fill('We’ve updated our terms — please take a look', d),
-    paragraphsOf: (d) => ['A few things in the VibePeep terms of use have changed. They apply to your account when you accept the new version — we won’t treat you just keeping the tab open as a yes. The current terms stay in place until you accept. The short version:'].map((line) => fill(line, d)),
-    bulletsOf: (d) => d.bullets?.length ? d.bullets : SAMPLE_MAIL.bullets || [],
+    paragraphsOf: (d) => ['A few things in the VibePeep terms of use have changed. The short version:'].map((line) => fill(line, d)),
+    bulletsOf: (d) => d.bullets?.length ? d.bullets : SAMPLE_TERMS_BULLETS,
+    paragraphsAfterBulletsOf: (d) => ['They apply to your account when you accept the new version — we won’t treat you just keeping the tab open as a yes. The current terms stay in place until you accept.'].map((line) => fill(line, d)),
     ctaOf: (d) => ({ href: d.href || `${HOME}/terms`, label: 'Read the updated terms' }),
   }),
   spec({
@@ -370,14 +402,19 @@ const SPECS: Spec[] = [
     reason: 'You saved this event or added it to an Itinerary. This is a service update, not a newsletter.',
     paragraphs: ['{event} has moved. It was {oldDate} at {oldTime}. It’s now {newDate} at {newTime}. We’ve updated it on your Saved list and any Itinerary it was on. Double-check the new details before you go.'],
     // A move within the same calendar day is a time change, not a new date:
-    // the branch lives here in C7 (C5 stays guard-blocked and unwired).
-    subjectOf: (d) => !d.newDate ? fill('{event} has been postponed', d) : (d.oldDate && d.oldDate === d.newDate) ? fill('{event} has a new time', d) : fill('{event} has a new date', d),
-    paragraphsOf: (d) => [d.newDate && d.oldDate && d.oldDate === d.newDate
+    // the branch lives here in C7 (C5 stays guard-blocked and unwired). The
+    // day comparison comes from eventMove's dayChanged (real ISO dates)
+    // whenever the caller supplies it — the formatted day strings drop the
+    // year, so string equality would misfire on a same-weekday/day/month
+    // move in a different year. The string comparison remains only as the
+    // fallback for callers that cannot supply the signal (previews).
+    subjectOf: (d) => !d.newDate ? fill('{event} has been postponed', d) : timeOnlyMove(d) ? fill('{event} has a new time', d) : fill('{event} has a new date', d),
+    paragraphsOf: (d) => [d.newDate && timeOnlyMove(d)
       ? `${d.event || 'This event'} has a new time. It was ${d.oldTime || 'the old time'}. It’s now ${d.newTime || 'the new time'}. We’ve updated it on your Saved list and any Itinerary it was on. Double-check the new details before you go.`
       : d.newDate
         ? `${d.event || 'This event'} has moved. It was ${d.oldDate || 'the old day'} at ${d.oldTime || 'the old time'}. It’s now ${d.newDate} at ${d.newTime || 'the new time'}${placeClause(d)}. We’ve updated it on your Saved list and any Itinerary it was on. Double-check the new details before you go.`
         : `${d.event || 'This event'} has been postponed. It was listed for ${d.oldDate || 'the old day'} at ${d.oldTime || 'the old time'}${placeClause(d)}. The listing will show the new date when it’s set.`],
-    preheaderOf: (d) => d.newDate && d.oldDate && d.oldDate === d.newDate ? 'A saved event has a new time. The details are inside.' : PREHEADER.C7,
+    preheaderOf: (d) => d.newDate && timeOnlyMove(d) ? 'A saved event has a new time. The details are inside.' : PREHEADER.C7,
     ctaOf: (d) => ({ href: d.href || HOME, label: 'View the new details' }),
   }),
   spec({
@@ -826,6 +863,7 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
   const title = fill(row.title, data)
   const paragraphs = row.paragraphsOf(data).filter(Boolean)
   const bullets = row.bulletsOf?.(data) ?? []
+  const afterBullets = row.paragraphsAfterBulletsOf?.(data).filter(Boolean) ?? []
   const cta = row.ctaOf?.(data)
   const unsub = row.kind === 'transactional' ? undefined : (data.unsubscribeHref || `${HOME}/unsubscribe`)
   const manage = row.kind === 'transactional' ? `${HOME}/account` : (data.manageHref || `${HOME}/account`)
@@ -838,6 +876,7 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
     ...paragraphs.map((line) => `<p class="tx" style="margin:0 0 16px;color:${EMAIL_C.ink};">${emailEscape(line)}</p>`),
     code,
     bullets.length ? `<ul style="margin:0 0 16px;padding-left:18px;">${bullets.map((item) => `<li class="tx" style="margin:0 0 8px;color:${EMAIL_C.ink};">${emailEscape(item)}</li>`).join('')}</ul>` : '',
+    ...afterBullets.map((line) => `<p class="tx" style="margin:0 0 16px;color:${EMAIL_C.ink};">${emailEscape(line)}</p>`),
     cta ? emailButton(cta.href, cta.label) : '',
     paste,
     listingExtras(row, data),
@@ -859,6 +898,7 @@ function shell(row: Spec, data: MailData): { subject: string; html: string; text
     ...paragraphs,
     code ? `Code: ${data.code}` : '',
     ...bullets.map((item) => `- ${item}`),
+    ...afterBullets,
     cta ? `${cta.label}: ${cta.href}` : '',
     row.reason || '',
     `Privacy: ${HOME}/privacy`,
@@ -977,7 +1017,7 @@ export function catalogueSpecs(): Spec[] {
 export function catalogueEntry(id: string): CatalogueEntry | null {
   const row = SPECS.find((item) => item.id === id)
   if (!row) return null
-  const { subjectOf: _s, paragraphsOf: _p, ctaOf: _c, bulletsOf: _b, composer: _o, preheaderOf: _h, ...entry } = row
+  const { subjectOf: _s, paragraphsOf: _p, ctaOf: _c, bulletsOf: _b, composer: _o, preheaderOf: _h, paragraphsAfterBulletsOf: _a, ...entry } = row
   return entry
 }
 
@@ -1017,6 +1057,11 @@ export function renderTemplate(id: TemplateId, data?: MailData, opts?: RenderOpt
   }
   if (preview) {
     const filled = merged(data)
+    if ((id === 'L1' || id === 'L2') && !data?.bullets?.length) {
+      // Each legal doc's preview shows its OWN sample change notes — the
+      // shared SAMPLE_MAIL bullets are the privacy ones.
+      filled.bullets = id === 'L1' ? SAMPLE_TERMS_BULLETS : SAMPLE_MAIL.bullets
+    }
     if (id === 'C1' && !data?.name) filled.name = 'there'
     if (id === 'P2' || id === 'P3') {
       // The sample composition keeps its manage/poster links; production
@@ -1049,6 +1094,10 @@ export function renderTemplate(id: TemplateId, data?: MailData, opts?: RenderOpt
  */
 export function templateMailHeaders(id: TemplateId, userId?: string | null): Record<string, string> {
   const row = SPECS.find((item) => item.id === id)
+  // The mailto: entry sendEmail used to compute for these sends rides
+  // along whenever a support address is configured, exactly as it did
+  // before the header policy moved here.
+  const mailto = supportEmail()
   if (!row || row.kind === 'transactional') return listUnsubscribeHeaders({ kind: 'transactional' })
   if (row.kind === 'report') {
     const unsubscribeUrl = row.id === 'P16'
@@ -1056,11 +1105,12 @@ export function templateMailHeaders(id: TemplateId, userId?: string | null): Rec
       : userId
         ? reportUnsubscribeApiUrl(userId)
         : `${HOME}/api/promoter/report/unsubscribe`
-    return listUnsubscribeHeaders({ kind: 'report', unsubscribeUrl })
+    return listUnsubscribeHeaders({ kind: 'report', unsubscribeUrl, mailto })
   }
   return listUnsubscribeHeaders({
     kind: 'marketing',
     unsubscribeUrl: userId ? unsubscribeApiUrl(userId) : `${HOME}/api/nl/unsubscribe`,
+    mailto,
   })
 }
 
