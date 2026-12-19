@@ -14,7 +14,7 @@ function secretMatches(presented: string | null, secret: string): boolean {
 /** True when the request carries CRON_SECRET as a bearer token or the `x-cron-secret` header. */
 export function cronSecretAuthorized(req: HeaderSource): boolean {
   const secret = process.env.CRON_SECRET?.trim()
-  if (!secret) return false
+  if (!secret || secret.length < 16) return false
   const bearer = req.headers.get('authorization')
   const bearerToken = bearer?.startsWith('Bearer ') ? bearer.slice('Bearer '.length) : null
   return secretMatches(bearerToken, secret) || secretMatches(req.headers.get('x-cron-secret'), secret)

@@ -35,7 +35,7 @@ export async function handleRefreshRequest(req: Request, chunkId: string | null)
 }
 
 async function dispatchChunk(req: Request, chunkId: string): Promise<boolean> {
-  const secret = process.env.CRON_SECRET
+  const secret = process.env.CRON_SECRET?.trim()
   if (!secret) {
     console.error('[refresh] not chaining: CRON_SECRET is not set')
     return false

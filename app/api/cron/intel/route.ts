@@ -13,7 +13,7 @@ export const maxDuration = 300
 async function run(req: Request) {
   const started = Date.now()
   const url = new URL(req.url)
-  const secret = process.env.CRON_SECRET
+  const secret = process.env.CRON_SECRET?.trim()
   const me = await getSessionUser().catch(() => null)
   if (!cronAuthorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
 
@@ -41,7 +41,7 @@ async function pokeNext(origin: string, secret: string, ran: Record<string, stri
   if (!shouldResumeImport(ran, step)) return
   const next = new URL('/api/cron/intel', origin)
   next.searchParams.set('resume', String(step + 1))
-  await fetch(next, { headers: { authorization: `Bearer ${secret}` } }).catch(() => {})
+  await fetch(next, { headers: { authorization: `Bearer ${secret.trim()}` } }).catch(() => {})
 }
 
 export async function GET(req: Request) { return run(req) }
