@@ -33,7 +33,7 @@ const nextConfig = {
       { protocol: 'https', hostname: 'assets.oztix.com.au' },
       { protocol: 'https', hostname: 'whatson.cityofsydney.nsw.gov.au' },
       { protocol: 'https', hostname: '**.amazonaws.com' },
-      { protocol: 'https', hostname: 'pub-ca96fea36b1d4ad0aa0942a80a1fb8c2.r2.dev' },
+      { protocol: 'https', hostname: '**.r2.dev' },
     ],
   },
   // 308 the legacy production alias onto the canonical host. Vercel serves this

@@ -10,9 +10,13 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 // gate in lib/images/source-url-client.ts plus a 1,624-page production crawl).
 // Widening this list — a new host, or any new `**.` platform wildcard — must be
 // a deliberate, reviewed change, so this test fails on any drift from the
-// pinned list. The single surviving wildcard is `**.amazonaws.com`: lib/s3.ts
-// builds the fallback public URL as <bucket>.s3.<region>.amazonaws.com for an
-// env-named bucket, so no named host exists in evidence to tighten it to.
+// pinned list. Two wildcards survive deliberately, both for the project's own
+// storage (lib/s3.ts): `**.amazonaws.com`, because the fallback public URL is
+// <bucket>.s3.<region>.amazonaws.com for an env-named bucket, so no named host
+// exists in evidence to tighten it to; and `**.r2.dev`, because the public
+// base (S3_PUBLIC_BASE_URL) is env-configured and can move to another
+// pub-*.r2.dev host without a code change — lib/s3.test.ts pins the same
+// wildcard for exactly that reason.
 const PINNED_REMOTE_PATTERNS = [
   'images.humanitix.com',
   's1.ticketm.net',
@@ -28,7 +32,7 @@ const PINNED_REMOTE_PATTERNS = [
   'assets.oztix.com.au',
   'whatson.cityofsydney.nsw.gov.au',
   '**.amazonaws.com',
-  'pub-ca96fea36b1d4ad0aa0942a80a1fb8c2.r2.dev',
+  '**.r2.dev',
 ]
 
 function remotePatternHostnames(): string[] {
@@ -42,11 +46,11 @@ test('next.config images.remotePatterns matches the pinned F-11 host list exactl
   assert.deepEqual(remotePatternHostnames(), PINNED_REMOTE_PATTERNS)
 })
 
-test('remotePatterns are https-only with no bare or platform wildcards beyond the pinned S3 fallback', () => {
+test('remotePatterns are https-only with no wildcards beyond the two pinned own-storage wildcards', () => {
   const config = read('../next.config.js')
   const block = config.slice(config.indexOf('remotePatterns: ['), config.indexOf('],', config.indexOf('remotePatterns: [')))
   const protocols = [...block.matchAll(/protocol: '([^']+)'/g)].map((m) => m[1])
   assert.ok(protocols.length > 0 && protocols.every((p) => p === 'https'))
   const wildcards = remotePatternHostnames().filter((h) => h.includes('*'))
-  assert.deepEqual(wildcards, ['**.amazonaws.com'])
+  assert.deepEqual(wildcards, ['**.amazonaws.com', '**.r2.dev'])
 })
