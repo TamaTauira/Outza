@@ -1854,6 +1854,15 @@ model EmailWebhookEvent {
   createdAt DateTime @default(now())
 }
 
+/// Stripe webhook event id, so a redelivery does not re-run activation twice.
+/// Mirrors EmailWebhookEvent (the Resend dedupe store); the event type is
+/// kept alongside the id for operability.
+model StripeWebhookEvent {
+  id        String   @id
+  type      String
+  createdAt DateTime @default(now())
+}
+
 /// A ticketing platform or other source. Read-only. One login, one or more sources.
 model PartnerAccount {
   id          String          @id @default(cuid())
