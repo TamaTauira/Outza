@@ -71,3 +71,26 @@ export function pooledDatabaseUrl(raw: string | undefined, opts: PooledUrlOption
   if (!/[?&]sslmode=/.test(next)) next += `${next.includes('?') ? '&' : '?'}sslmode=require`
   return next
 }
+
+/**
+ * F-13 / B-1 stage 1 (Job 13): which URL the app's primary clients
+ * connect with. When DATABASE_URL_RUNTIME is set (non-empty after
+ * trimming), it wins; otherwise DATABASE_URL is returned untouched —
+ * the exact value, so with the variable unset the primary connection
+ * is byte-for-byte what it was before the role split existed.
+ *
+ * DATABASE_URL_RUNTIME is the inert enablement for the least-privilege
+ * runtime role (prisma/sql/20261219_runtime_role.sql, prepared not
+ * run; design in the Phase 2 workspace doc job13-rls-design.md). The
+ * pooled-URL rewriting above applies to whichever URL is chosen, so a
+ * runtime URL gets the same pooler treatment. This helper never sees
+ * the read-only ops path: lib/ops/summary.ts keeps its own
+ * DATABASE_URL_READONLY-first selection.
+ */
+export function primaryDatabaseUrl(env: {
+  DATABASE_URL_RUNTIME?: string | undefined
+  DATABASE_URL?: string | undefined
+}): string | undefined {
+  const runtime = env.DATABASE_URL_RUNTIME?.trim()
+  return runtime ? runtime : env.DATABASE_URL
+}
