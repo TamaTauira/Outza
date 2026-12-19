@@ -153,6 +153,18 @@ test('non-brace placeholder spellings of a template key are rejected', () => {
   // The other fallback-pool template key is covered too.
   assert.equal(hasPlaceholderSyntax('[title] leads the charge'), true)
   assert.equal(goodPreview('[title] leads the charge', { subject: SUBJECT, city: 'Sydney' }), false)
+  // N-2: the same spellings of OTHER plausible template keys are rejected
+  // too — the fields of an event/listing/digest template, not just the two
+  // keys the fallback pool fills in.
+  assert.equal(hasPlaceholderSyntax('Live from [venue] this Friday'), true)
+  assert.equal(goodPreview('Live from [venue] this Friday', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(hasPlaceholderSyntax('Your %event% picks are in'), true)
+  assert.equal(goodPreview('Your %event% picks are in', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(hasPlaceholderSyntax('Happening on <date> near you'), true)
+  assert.equal(goodPreview('Happening on <date> near you', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(hasPlaceholderSyntax('Gigs around [suburb] this week'), true)
+  assert.equal(hasPlaceholderSyntax('Dear %name%, your week in gigs'), true)
+  assert.equal(hasPlaceholderSyntax('Meet you at <location> tonight'), true)
   // Brackets around an ordinary word are not a placeholder.
   assert.equal(hasPlaceholderSyntax('Gigs [live] and markets around Sydney this week'), false)
 })

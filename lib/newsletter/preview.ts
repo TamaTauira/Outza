@@ -14,9 +14,10 @@ import { CITIES, CITY_LABELS } from '@/lib/cities'
  *  - placeholder syntax: any `{` or `}` (e.g. a literal `{city}` the model
  *    copied from the fallback templates instead of writing real copy), the
  *    full-width brace forms (folded to `{}` by NFKC before the check), and
- *    the common non-brace placeholder spellings of a known template key —
- *    `[city]`, `%city%`, `<city>` (likewise for the other fallback-pool key,
- *    `title`);
+ *    the common non-brace placeholder spellings of a plausible template
+ *    key — `[city]`, `%city%`, `<city>`, and likewise for the other
+ *    fallback-pool key `title` and the other event/listing/digest template
+ *    fields (`venue`, `event`, `date`, `suburb`, `name`, …);
  *  - subject echo: the preview repeats the subject line it ships with —
  *    normalised (case/punctuation-insensitive) equality, containment either
  *    way of a 12+ character normalised line, or >= 60% shared significant
@@ -103,15 +104,31 @@ function tokensSpellPhrase(normText: string, squashedPhrase: string): boolean {
 const mentionsPhrase = (normText: string, normPhrase: string) =>
   containsPhrase(normText, normPhrase) || tokensSpellPhrase(normText, squash(normPhrase))
 
-/** Template keys the hand-written fallback pool fills in (see FALLBACK_POOL in copy.ts: {city} and {title}). */
-const TEMPLATE_KEYS = ['city', 'title']
+/**
+ * Template keys whose non-brace spellings (`[key]`, `%key%`, `<key>`) count
+ * as placeholder syntax. `city` and `title` are the keys the hand-written
+ * fallback pool actually fills in (see FALLBACK_POOL in copy.ts); the rest
+ * are the other plausible template keys a poisoned or confused model could
+ * copy into a preview line — the fields of an event/listing/digest template
+ * (verification finding N-2 named `[venue]`, `%event%`, `<date>`, `[suburb]`
+ * escaping when only the two real keys were enumerated). Ordinary bracketed
+ * words that are not template keys (e.g. `[live]`) are still not
+ * placeholders.
+ */
+const PLACEHOLDER_KEYS = [
+  'city', 'title',
+  'venue', 'event', 'date', 'suburb', 'name', 'day', 'time', 'location',
+  'area', 'region', 'neighbourhood', 'neighborhood', 'category', 'price',
+  'artist', 'performer', 'headline', 'subject', 'preview', 'description',
+  'address', 'month', 'year', 'listing', 'place',
+]
 
 /** True when the text carries placeholder syntax: `{…}` braces (ASCII or full-width) or a `[key]` / `%key%` / `<key>` spelling of a known template key. */
 export function hasPlaceholderSyntax(text: string): boolean {
   // NFKC folds the full-width braces ｛ ｝ (U+FF5B/U+FF5D) to { } before the check.
   const folded = text.normalize('NFKC')
   if (/[{}]/.test(folded)) return true
-  const keys = TEMPLATE_KEYS.join('|')
+  const keys = PLACEHOLDER_KEYS.join('|')
   return new RegExp(`(?:\\[\\s*(?:${keys})\\s*\\]|%\\s*(?:${keys})\\s*%|<\\s*(?:${keys})\\s*>)`, 'i').test(folded)
 }
 
