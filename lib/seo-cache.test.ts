@@ -131,6 +131,8 @@ test('a deadline- or saturation-truncated gather is marked partial, never stored
   const gather = src.slice(src.indexOf('async function gatherLandingData'), src.indexOf('export const lastRefreshAt'))
   assert.match(gather, /partial: ev\.rereadNulled \|\| localArmPartial/)
   assert.match(gather, /renderDeadline !== null && Date\.now\(\) >= renderDeadline/)
+  assert.match(gather, /localArmPartial = localArmRan &&/, 'the partial legs only count when the local arm actually ran')
+  assert.match(gather, /!cityCoolingAtStart && cityCoolingDown\(city\.name, Date\.now\(\)\)/, 'the saturation leg counts only a mark gained during this gather')
   const localRegion = src.slice(src.indexOf('export async function landingLocal'), src.indexOf('export const landingData'))
   assert.match(localRegion, /noteCitySaturation\(city\.name, Date\.now\(\)\)/, 'a saturated local read marks the city, so the gather can tell its arm was cut short')
 })
