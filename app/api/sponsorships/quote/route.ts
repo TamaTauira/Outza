@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getSessionUser } from '@/lib/session'
 import { isBoostId, isPlanId } from '@/lib/sponsorship'
 import { missingTable, saveLead } from '@/lib/sponsorship-store'
+import { PUBLIC_WINDOW_HOUR_MS, SPONSORSHIP_QUOTE_LIMIT_PER_HOUR, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,6 +10,11 @@ const emailOk = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 
 /** Lead capture when card billing is off. This never creates a charge or a live boost. */
 export async function POST(req: Request) {
+  // Per-IP limit (Phase 2 Job 4): public by design, but each call writes a
+  // sales lead and nobody legitimately requests ten quotes an hour
+  // (lib/public-rate-limit).
+  const limit = await takePublicIpLimit(req, 'sponsorship-quote', [{ limit: SPONSORSHIP_QUOTE_LIMIT_PER_HOUR, windowMs: PUBLIC_WINDOW_HOUR_MS, label: 'hour' }])
+  if (!limit.allowed) return publicRateLimitResponse('Too many quote requests in a short time. Please try again later.', limit.retryAfterSec)
   const me = await getSessionUser().catch(() => null)
   const body = await req.json().catch(() => ({}))
   const kind = body?.kind === 'PLAN' ? 'PLAN' : body?.kind === 'BOOST' ? 'BOOST' : null

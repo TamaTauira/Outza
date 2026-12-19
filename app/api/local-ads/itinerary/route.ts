@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { analyticsAllowed } from '@/lib/audience-track'
+import { BEACON_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +30,12 @@ export async function GET(req: Request) {
 
 /** POST { ids: adIds } -> counts one impression when a visitor opens the suggestions between their stops. */
 export async function POST(req: Request) {
+  // Sibling-beacon controls (Phase 2 Job 4): the shared analytics gate the
+  // analytics beacons use — bot/prefetch user agents and cross-site calls
+  // never reach the counter — plus a per-IP limit (lib/public-rate-limit).
+  if (!analyticsAllowed(req)) return new NextResponse(null, { status: 204 })
+  const limit = await takePublicIpLimit(req, 'local-ads-itinerary', [{ limit: BEACON_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
+  if (!limit.allowed) return publicRateLimitResponse('Too many requests', limit.retryAfterSec)
   const body = await req.json().catch(() => ({}))
   const ids = idsFrom(body?.ids)
   if (ids.length) await prisma.localAd.updateMany({ where: { id: { in: ids }, ...live() }, data: { views: { increment: 1 } } }).catch((e) => console.error('itinerary local-ad views', e))
