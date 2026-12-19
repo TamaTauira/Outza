@@ -11,7 +11,9 @@ function text(result: Parameters<typeof digestResultPage>[0], status = 200) {
 }
 
 function html(body: string, status = 200) {
-  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'x-robots-tag': 'noindex' } })
+  // The confirmation page carries the single-use token in its form, so its
+  // response is no-store (verification finding N-3 follow-up).
+  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'x-robots-tag': 'noindex', 'cache-control': 'no-store' } })
 }
 
 /**
