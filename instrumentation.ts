@@ -1,3 +1,4 @@
+import { assertCriticalEnv } from '@/lib/env-check'
 import { inProcessSchedulerEnabled } from '@/lib/scheduler-gate'
 
 /** Any uncaught server error (pages, API routes, server actions) emails the owner immediately. */
@@ -21,6 +22,12 @@ export async function onRequestError(err: unknown, request: { path: string; meth
 
 export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
+  // F-18: fail closed at boot when a security-critical env var is missing
+  // or weak in a real production runtime (VERCEL_ENV=production). Everywhere
+  // else this logs a warning and never throws, so CI and previews are inert.
+  // It runs before the scheduler gate on purpose: on Vercel the in-process
+  // scheduler is off, and the env check must still run there.
+  assertCriticalEnv()
   // On Vercel these jobs are the cron routes in vercel.json (digest at 21:00 UTC,
   // plus refresh, watchlist, quality, intel and owner alerts). Running them in
   // this process shares the database pool with page traffic. Off Vercel the
