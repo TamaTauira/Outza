@@ -1,6 +1,5 @@
 {
   "ignoreCommand": "bash scripts/vercel-ignore.sh",
-  "regions": ["syd1"],
   "crons": [
     {
       "path": "/api/cron/intel",
