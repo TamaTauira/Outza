@@ -124,14 +124,15 @@ const PLACEHOLDER_KEYS = [
   'area', 'region', 'neighbourhood', 'neighborhood', 'category', 'price',
   'artist', 'performer', 'headline', 'subject', 'preview', 'description',
   'address', 'month', 'year', 'listing', 'place',
-  'first_name', 'link', 'url', 'image', 'genre', 'summary',
-  'organiser', 'organizer', 'lineup', 'weekend', 'edition',
+  'first_name', 'first-name', 'link', 'url', 'image', 'genre', 'summary',
+  'organiser', 'organizer', 'lineup', 'line-up', 'line_up', 'weekend', 'edition',
   'cities', 'titles', 'venues', 'events', 'dates', 'suburbs', 'names',
   'days', 'times', 'locations', 'areas', 'regions', 'categories', 'prices',
   'artists', 'performers', 'headlines', 'subjects', 'previews',
   'descriptions', 'addresses', 'months', 'years', 'listings', 'places',
   'genres', 'images', 'links', 'summaries', 'organisers', 'organizers',
-  'lineups', 'weekends', 'editions',
+  'lineups', 'weekends', 'editions', 'neighbourhoods', 'neighborhoods',
+  'urls', 'ids', 'first_names',
 ]
 
 /** True when the text carries placeholder syntax: `{…}` braces (ASCII or full-width) or a `[key]` / `%key%` / `<key>` spelling of a known template key (or a `.`/`_`/`-`-joined path of keys). */

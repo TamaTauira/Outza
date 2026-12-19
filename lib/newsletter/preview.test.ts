@@ -180,6 +180,15 @@ test('non-brace placeholder spellings of a template key are rejected', () => {
   assert.equal(hasPlaceholderSyntax('Now showing: <venue.name>'), true)
   assert.equal(hasPlaceholderSyntax('Dear [first_name], your week in gigs'), true)
   assert.equal(hasPlaceholderSyntax('Live from [venue-name] this Friday'), true)
+  // Mechanical completions: the plurals of every listed singular, and the
+  // hyphenated/underscored spellings of the closed-compound keys.
+  assert.equal(hasPlaceholderSyntax('Gigs around [neighbourhoods] this week'), true)
+  assert.equal(hasPlaceholderSyntax('Your %urls% are in'), true)
+  assert.equal(hasPlaceholderSyntax('Rows [ids] and counting'), true)
+  assert.equal(hasPlaceholderSyntax('Dear [first_names], your week in gigs'), true)
+  assert.equal(hasPlaceholderSyntax('Dear [first-name], your week in gigs'), true)
+  assert.equal(hasPlaceholderSyntax('The [line-up] just dropped'), true)
+  assert.equal(hasPlaceholderSyntax('The [line_up] just dropped'), true)
   // A compound whose second segment is not a template key is not a placeholder.
   assert.equal(hasPlaceholderSyntax('Your [city-guide] to the weekend'), false)
   // Brackets around an ordinary word are not a placeholder.
