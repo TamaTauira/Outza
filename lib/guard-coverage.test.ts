@@ -10,11 +10,20 @@ import test from 'node:test'
 // with nothing behind it. This test is that net: every route handler in the
 // repo must land in exactly one of two classifications —
 //
-//   1. ENFORCED-GUARD: the handler's own source (or the one lib handler it
+//   1. GUARD-CALLED: the handler's own source (or the one lib handler it
 //      delegates to) CALLS a recognised guard. A guard pattern only matches
 //      a call site in real code: comments and import statements are stripped
-//      before matching, and every pattern is anchored to a call (`name(`),
-//      so merely mentioning or importing a guard never counts.
+//      before matching, and the CONTENTS of string and template literals
+//      are blanked before matching (code inside a template `${...}`
+//      expression is real code and is still scanned), and every pattern is
+//      anchored to a call (`name(`), so merely mentioning or importing a
+//      guard never counts — and neither does naming one inside a string
+//      or template literal.
+//      What this classification proves, and what it does not: it proves a
+//      guard is CALLED in the file (or delegated to as pinned below). It
+//      does NOT prove every exported method branches on the guard's
+//      result — per-method enforcement is reviewer territory, not
+//      something this census claims.
 //   2. PUBLIC_WITH_REASONS: the handler is intentionally public and sits on
 //      the explicit list below, where each entry carries the reason a
 //      reviewer can check — including, honestly, the abuse controls it does
@@ -25,6 +34,17 @@ import test from 'node:test'
 // Adding a route? Either guard it with one of the patterns below, or add a
 // PUBLIC_WITH_REASONS entry with a checkable reason. Adding a new KIND of
 // guard? Add its pattern here in the same PR, named for the real helper.
+//
+// Known scanner bound (honest limitation): the stripper below is
+// regex-literal-blind. A regex literal containing `//`, a quote or a
+// backtick can desync the stripping state machine and cause real code
+// after it to be blanked or a comment/string boundary to be misread.
+// That failure is fail-CLOSED: it can make a genuinely guarded route
+// look unguarded (this test fails and a human looks), never the reverse
+// — a desync cannot manufacture a guard call in an unguarded route, so
+// no unguarded route passes because of it. Making the scanner fully
+// regex-aware was not attempted here; the documented bound above is
+// the accepted trade-off.
 
 type Guard = { name: string; pattern: RegExp }
 
@@ -37,7 +57,8 @@ const GUARDS: Guard[] = [
   // Cron secret (lib/cron-auth.ts, or the inline CRON_SECRET comparison a
   // few cron routes still roll themselves). CRON_SECRET is a value compared
   // against the request, not a callable, so it stays a bare identifier — but
-  // it is matched only in stripped code, never in a comment or an import.
+  // it is matched only in stripped code, never in a comment, an import,
+  // or a string/template literal (their contents are blanked).
   { name: 'cron secret (cronAuthorized)', pattern: /(?<![\w.])cronAuthorized\s*\(/ },
   { name: 'cron secret (inline CRON_SECRET check)', pattern: /\bCRON_SECRET\b/ },
   // Webhook signatures.
@@ -64,7 +85,8 @@ const GUARDS: Guard[] = [
   { name: 'guest upload token (lib/guest-upload-token)', pattern: /(?<![\w.])(?:peek|consume|hash)GuestUploadToken\s*\(/ },
   // Shared-secret header (client-error reporter: the key when set, else the
   // route's own same-origin check — lib/../app/api/alerts/client-error).
-  // A configuration value, not a callable: bare identifier, stripped code only.
+  // A configuration value, not a callable: bare identifier, stripped code
+  // only (never a comment, import or string/template literal).
   { name: 'client-error shared key (CLIENT_ERROR_TOKEN)', pattern: /\bCLIENT_ERROR_TOKEN\b/ },
   // The credential door itself: bcrypt compare behind the shared login
   // throttle (lib/login-rate-limit).
@@ -77,9 +99,15 @@ const GUARDS: Guard[] = [
 ]
 
 // ---------------------------------------------------------------------------
-// Source normalisation: strip comments and import/export-from statements so
-// a guard pattern can only match a real call site in real code. String and
-// template literals are preserved (a `//` inside a string is not a comment).
+// Source normalisation: strip comments and import/export-from statements,
+// and blank the CONTENTS of string and template literals, so a guard
+// pattern can only match a real call site in real code. A `//` inside a
+// string is not a comment (the scanner tracks string state first), and a
+// guard named inside a string or template literal no longer counts.
+// Code inside a template `${...}` expression IS real code: it is kept
+// and scanned, so a real guard call there still counts. Literal
+// delimiters (quotes / backticks / `${` / `}`) are preserved and blanked
+// contents keep their newlines, so positions and line numbers survive.
 // ---------------------------------------------------------------------------
 
 export function stripCommentsAndImports(source: string): string {
@@ -95,34 +123,39 @@ export function stripCommentsAndImports(source: string): string {
     const state = top()
     if (state.kind === 'sq' || state.kind === 'dq') {
       const quote = state.kind === 'sq' ? "'" : '"'
-      out += c
       if (c === '\\') {
-        out += next
+        out += '  '
         i += 2
         continue
       }
-      if (c === quote) stack.pop()
+      if (c === quote) {
+        out += c
+        stack.pop()
+      } else {
+        out += c === '\n' ? '\n' : ' '
+      }
       i += 1
       continue
     }
     if (state.kind === 'tpl') {
-      out += c
       if (c === '\\') {
-        out += next
+        out += '  '
         i += 2
         continue
       }
       if (c === '`') {
+        out += c
         stack.pop()
         i += 1
         continue
       }
       if (c === '$' && next === '{') {
-        out += next
+        out += c + next
         stack.push({ kind: 'code', braces: 0 })
         i += 2
         continue
       }
+      out += c === '\n' ? '\n' : ' '
       i += 1
       continue
     }
@@ -566,9 +599,11 @@ test('every route handler is guard-classified or public-with-reasons — nothing
     `route handlers with no recognised guard and no public-with-reasons entry:\n${unguarded.join('\n')}\n` +
       'Guard the route, or add it to PUBLIC_WITH_REASONS in lib/guard-coverage.test.ts with a checkable reason.',
   )
-  // Census: enforced-guard routes and public-with-reasons routes are
+  // Census: guard-called routes and public-with-reasons routes are
   // reported separately — an optional session call never inflates the
-  // guarded count.
+  // guard-called count. ("Guard-called" is exactly what is proven: a
+  // guard is called in the file or delegated to — see the header on
+  // what this does NOT prove about per-method enforcement.)
   const byGuard = new Map<string, number>()
   let guardedCount = 0
   let publicCount = 0
@@ -580,8 +615,13 @@ test('every route handler is guard-classified or public-with-reasons — nothing
     } else if (c.kind === 'public') publicCount += 1
   }
   assert.equal(guardedCount + publicCount, routes.length, 'census must account for every route handler')
+  // Pinned category counts. Updating either pin is a deliberate, reviewed
+  // act: it must happen in the same change that adds/removes a route or
+  // reclassifies one, never as a drive-by to make this test pass.
+  assert.equal(guardedCount, 132, 'guard-called count changed — see the pin comment above')
+  assert.equal(publicCount, 38, 'public-with-reasons count changed — see the pin comment above')
   console.log(
-    `guard census: ${routes.length} route handlers — ${guardedCount} enforced-guard, ${publicCount} public-with-reasons`,
+    `guard census: ${routes.length} route handlers — ${guardedCount} guard-called, ${publicCount} public-with-reasons`,
   )
   for (const [name, n] of [...byGuard.entries()].sort((a, b) => b[1] - a[1])) {
     console.log(`  guarded by ${name}: ${n}`)
@@ -687,6 +727,60 @@ test('self-check: a comment-only or import-only guard mention does NOT classify 
   assert.equal(stripCommentsAndImports(importOnly.source).includes('getSessionUser'), false)
 })
 
+test('self-check: a guard named only inside a string or template literal does NOT classify a route as guarded', () => {
+  const noLib = () => null
+  const stringMention = {
+    route: 'app/api/fake-string-mention/route.ts',
+    source: [
+      `const help = "call getSessionUser() first"`,
+      `export async function GET() { return Response.json({ help }) }`,
+    ].join('\n'),
+  }
+  const templateMention = {
+    route: 'app/api/fake-template-mention/route.ts',
+    source: [
+      'const help = `call getSessionUser() first`',
+      `export async function GET() { return Response.json({ help }) }`,
+    ].join('\n'),
+  }
+  const cronSecretString = {
+    route: 'app/api/fake-cron-string/route.ts',
+    source: `export async function GET() { return Response.json({ error: 'CRON_SECRET missing' }) }`,
+  }
+  const clientErrorTokenString = {
+    route: 'app/api/fake-client-error-string/route.ts',
+    source: `export async function GET() { return Response.json({ error: "CLIENT_ERROR_TOKEN not configured" }) }`,
+  }
+  const handlersString = {
+    route: 'app/api/fake-handlers-string/route.ts',
+    source: [
+      `const note = "the auth routes are exported as = handlers from auth.ts"`,
+      `export async function GET() { return Response.json({ note }) }`,
+    ].join('\n'),
+  }
+  assert.deepEqual(
+    unguardedRoutes([stringMention, templateMention, cronSecretString, clientErrorTokenString, handlersString], noLib),
+    [stringMention.route, templateMention.route, cronSecretString.route, clientErrorTokenString.route, handlersString.route],
+  )
+  // The stripped source really has the literal contents blanked.
+  assert.equal(stripCommentsAndImports(stringMention.source).includes('getSessionUser'), false)
+  assert.equal(stripCommentsAndImports(templateMention.source).includes('getSessionUser'), false)
+  assert.equal(stripCommentsAndImports(cronSecretString.source).includes('CRON_SECRET'), false)
+  // But a REAL guard call inside a template ${...} expression still counts:
+  // that part of a template is code, not literal text.
+  const templateExpressionCall = {
+    route: 'app/api/fake-template-call/route.ts',
+    source: [
+      'export async function GET() {',
+      '  const label = `user: ${await getSessionUser()}`',
+      '  return Response.json({ label })',
+      '}',
+    ].join('\n'),
+  }
+  assert.deepEqual(unguardedRoutes([templateExpressionCall], noLib), [])
+  assert.equal(stripCommentsAndImports(templateExpressionCall.source).includes('getSessionUser'), true)
+})
+
 test('self-check: a guard called only optionally is public-with-reasons, never guarded', () => {
   const noLib = () => null
   // Mirrors the real optional-session beacons: the handler fully works
@@ -771,6 +865,7 @@ test('self-check: the walk sees route.js and pages/api handlers, not just route.
   assert.equal(isRouteFile('app/things/page.tsx'), false)
   assert.equal(isRouteFile('pages/apiary/hello.ts'), false)
   assert.equal(isRouteFile('pages/hello.ts'), false)
-  // None exist in the tree today; the census floor must still hold without them.
-  assert.equal(routeFiles().some((p) => p.endsWith('route.js') || p.startsWith('pages/api/')), false)
+  // Fixture-only: no assertion about what the real tree contains today.
+  // A legitimate route.js or pages/api handler added tomorrow must be
+  // picked up by the census, not fail this self-check for existing.
 })
