@@ -1,5 +1,27 @@
 {
   "ignoreCommand": "bash scripts/vercel-ignore.sh",
+  "functions": {
+    "app/page.tsx": {
+      "regions": [
+        "syd1"
+      ]
+    },
+    "app/**/page.tsx": {
+      "regions": [
+        "syd1"
+      ]
+    },
+    "app/route.ts": {
+      "regions": [
+        "syd1"
+      ]
+    },
+    "app/**/route.ts": {
+      "regions": [
+        "syd1"
+      ]
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/intel",
