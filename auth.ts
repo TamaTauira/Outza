@@ -9,6 +9,7 @@ import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
 import { creationStampDue } from '@/lib/google-onboarding'
+import { withAccountTokensStripped } from '@/lib/auth-adapter'
 import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent } from '@/lib/google-link'
 
 /** How often a live session re-checks its user row (revocation, role, name). */
@@ -18,7 +19,10 @@ const secureCookies = process.env.NODE_ENV === 'production'
 const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, path: '/', secure: secureCookies }
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: PrismaAdapter(prisma),
+  // F-07: the wrapper stops the adapter persisting the Account
+  // table's OAuth tokens (refresh/access/id), which nothing in the
+  // app ever reads back — see lib/auth-adapter.ts.
+  adapter: withAccountTokensStripped(PrismaAdapter(prisma)),
   session: { strategy: 'jwt' },
   trustHost: true,
   pages: { signIn: '/login' },
