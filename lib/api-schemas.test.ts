@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   aiSearchBody,
@@ -163,6 +164,31 @@ test('local extract form fields', () => {
   assert.equal(parseSchema(localExtractForm, { url: 'https://example.com/x', city: 'Sydney' }).ok, true)
   assert.equal(parseSchema(localExtractForm, { city: 'Sydney', tracking: 'y' }).ok, true)
   assert.equal(parseSchema(localExtractForm, { url: 42 }).ok, false)
+})
+
+test('wiring: handlers consume the parsed query/form, never a raw re-read of the same fields', () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+
+  // (a) GET /api/local: free/lgbti come from the localQuery parse, so a
+  // repeated param cannot disagree between the validation and the filter.
+  const localRoute = read('../app/api/local/route.ts')
+  assert.ok(!/searchParams\.get\('free'\)/.test(localRoute), "app/api/local/route.ts must not re-read searchParams.get('free')")
+  assert.ok(!/searchParams\.get\('lgbti'\)/.test(localRoute), "app/api/local/route.ts must not re-read searchParams.get('lgbti')")
+  assert.match(localRoute, /query\.free === '1' \|\| query\.free === 'true'/, 'the free filter is derived from the parsed query')
+  assert.match(localRoute, /query\.lgbti === '1' \|\| query\.lgbti === 'true'/, 'the lgbti filter is derived from the parsed query')
+
+  // (b) POST /api/local/extract: url/city come from parsedForm.data. The
+  // form.get('url')/form.get('city') reads that feed the parse itself are
+  // the only permitted ones — nothing after the parse statement may
+  // re-read them (the file field's form.get('file') is untouched).
+  const extractRoute = read('../app/api/local/extract/route.ts')
+  assert.match(extractRoute, /parsedForm\.data\.url/, 'the extract route consumes parsedForm.data.url')
+  assert.match(extractRoute, /parsedForm\.data\.city/, 'the extract route consumes parsedForm.data.city')
+  const parseIdx = extractRoute.indexOf('parseSchema(localExtractForm')
+  assert.ok(parseIdx >= 0, 'the extract route parses through localExtractForm')
+  const afterParse = extractRoute.slice(extractRoute.indexOf('\n', parseIdx))
+  assert.ok(!afterParse.includes("form.get('url')"), "no form.get('url') re-read after the localExtractForm parse")
+  assert.ok(!afterParse.includes("form.get('city')"), "no form.get('city') re-read after the localExtractForm parse")
 })
 
 test('outings edit body', () => {

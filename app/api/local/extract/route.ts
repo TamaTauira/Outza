@@ -27,8 +27,8 @@ export async function POST(req: Request) {
     // the file itself keeps the route's own size/type rules below.
     const parsedForm = parseSchema(localExtractForm, { url: form.get('url'), city: form.get('city') })
     if (!parsedForm.ok) return NextResponse.json({ error: 'Paste a link or attach a document.' }, { status: 400 })
-    const today = todayIn(cityDef(String(form.get('city') ?? 'Sydney')).tz)
-    const url = String(form.get('url') ?? '').trim()
+    const today = todayIn(cityDef(parsedForm.data.city ?? 'Sydney').tz)
+    const url = (parsedForm.data.url ?? '').trim()
     const file = form.get('file')
 
     let fields

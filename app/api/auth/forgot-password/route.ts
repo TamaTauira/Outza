@@ -10,9 +10,9 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request) {
   const rawBody = await req.json().catch(() => ({}))
   const parsedBody = parseSchema(forgotPasswordBody, rawBody)
-  // Schema failure gets the same generic body as every other answer from
-  // this door (no account-existence oracle); only the status differs.
-  if (!parsedBody.ok) return NextResponse.json({ message: GENERIC_RESET_MESSAGE }, { status: 400 })
+  // Schema failure gets the same generic body and the same status as
+  // every other answer from this door (no account-existence oracle).
+  if (!parsedBody.ok) return NextResponse.json({ message: GENERIC_RESET_MESSAGE })
   const email = parsedBody.data.email ?? ''
   // RT-C29 family: cap reset requests per IP and per email (issuance
   // itself stays capped per account inside lib/account-flow). A capped
