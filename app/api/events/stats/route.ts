@@ -4,6 +4,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { prisma } from '@/lib/prisma'
 import { sydneyToday } from '@/lib/event-store'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
+import { cityQuery, parseSchema } from '@/lib/api-schemas'
 
 export const revalidate = 600
 
@@ -33,7 +34,9 @@ const cachedStats = unstable_cache(async (city: string, day: string) => {
 
 export async function GET(request: NextRequest) {
   try {
-    const city = request.nextUrl.searchParams.get('city') ?? ''
+    const parsedQuery = parseSchema(cityQuery, { city: request.nextUrl.searchParams.get('city') })
+    if (!parsedQuery.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+    const city = parsedQuery.data.city ?? ''
     const day = sydneyToday().toISOString().slice(0, 10)
     const stats = await cachedStats(city, day)
     return NextResponse.json(stats, { headers: publicCacheHeaders(PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS) })

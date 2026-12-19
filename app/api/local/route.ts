@@ -20,6 +20,7 @@ import { placeFromText } from '@/lib/venue-place'
 import { aiModeration, expiryFor, findDuplicate, hardBlock, ipHash, parseLocal, recentCount, spamSignals, validateAddress } from '@/lib/local'
 import { unverifiedGate } from '@/lib/account-flow'
 import { mintGuestUploadToken } from '@/lib/guest-upload-token'
+import { localCreateBody, localQuery, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -109,7 +110,10 @@ function range(tz: string, when: string) {
 /** GET ?city=&category=<key>[,<key>…]&when=today|weekend|7|30&suburb=&q=&free=1&lgbti=1&from=&to= · ?mine=1 for the signed-in user's own listings */
 export async function GET(req: Request) {
   const u = new URL(req.url)
-  if (u.searchParams.get('mine') === '1') {
+  const parsedQuery = parseSchema(localQuery, Object.fromEntries(u.searchParams))
+  if (!parsedQuery.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  const query = parsedQuery.data
+  if (query.mine === '1') {
     const me = await getSessionUser()
     if (!me) return NextResponse.json({ error: 'Please sign in to do that.' }, { status: 401 })
     const mine = await prisma.localListing.findMany({ where: { userId: me.id, status: { not: 'REMOVED' } }, orderBy: { createdAt: 'desc' }, take: 50, select: { ...PUBLIC, status: true, expiresAt: true, flags: true, reviewNote: true } })
@@ -142,16 +146,16 @@ export async function GET(req: Request) {
       })),
     })
   }
-  const city = u.searchParams.get('city') ?? ''
+  const city = query.city ?? ''
   // The type pick travels as one comma-joined `category` value: a single
   // key is the long-standing form, several keys are the multi-select the
   // board's categories already had — the feed unions them (filterFeed).
-  const sections = [...new Set((u.searchParams.get('category') ?? '').split(',').map((s) => s.trim()).filter(Boolean))]
-  const suburb = u.searchParams.get('suburb') ?? ''
-  const isFree = u.searchParams.get('free') === '1' || u.searchParams.get('free') === 'true'
-  const isLGBTI = u.searchParams.get('lgbti') === '1' || u.searchParams.get('lgbti') === 'true'
-  const q = (u.searchParams.get('q') ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
-  const when = u.searchParams.get('when') ?? '30'
+  const sections = [...new Set((query.category ?? '').split(',').map((s) => s.trim()).filter(Boolean))]
+  const suburb = query.suburb ?? ''
+  const isFree = query.free === '1' || query.free === 'true'
+  const isLGBTI = query.lgbti === '1' || query.lgbti === 'true'
+  const q = (query.q ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+  const when = query.when ?? '30'
   const validCity = CITIES.some((c) => c.name === city)
   const zone = cityDef(validCity ? city : 'Sydney')
   const today = todayIn(zone.tz)
@@ -163,8 +167,8 @@ export async function GET(req: Request) {
   // filterLocalSearch still applies them as its own filter below, which
   // makes the two intersect. A preset range keeps the long-standing
   // union with search bounds.
-  const rangeFrom = u.searchParams.get('from') ?? ''
-  const rangeTo = u.searchParams.get('to') ?? ''
+  const rangeFrom = query.from ?? ''
+  const rangeTo = query.to ?? ''
   const explicitRange = /^\d{4}-\d{2}-\d{2}$/.test(rangeFrom) && /^\d{4}-\d{2}-\d{2}$/.test(rangeTo) && rangeFrom <= rangeTo ? { from: rangeFrom, to: rangeTo } : null
   const { from, to } = localOccurrenceWindow(explicitRange ?? range(zone.tz, when), explicitRange ? null : parsed ? localDateBounds(q, parsed, today) : null, today)
   try {
@@ -322,7 +326,10 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const b = await req.json().catch(() => ({}))
+    const rawBody = await req.json().catch(() => ({}))
+    const parsedBody = parseSchema(localCreateBody, rawBody)
+    if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+    const b = parsedBody.data as Record<string, unknown>
     // Honeypot: real people never fill this hidden field. Pretend success so bots learn nothing.
     if (typeof b.company === 'string' && b.company.trim()) return NextResponse.json({ ok: true, status: 'PENDING', notes: [] })
     const parsed = parseLocal(b)

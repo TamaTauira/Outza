@@ -1,9 +1,13 @@
 import { eventsSitemapXml, xmlHeaders } from '@/lib/sitemap-data'
+import { pageParam, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(_req: Request, ctx: { params: Promise<{ page: string }> }) {
-  const { page } = await ctx.params
+  const { page: rawPage } = await ctx.params
+  const parsedParam = parseSchema(pageParam, { page: rawPage })
+  if (!parsedParam.ok) return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } })
+  const page = parsedParam.data.page
   const n = Number(page.replace(/\.xml$/, ''))
   if (!Number.isInteger(n) || n < 1 || n > 50) {
     return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } })

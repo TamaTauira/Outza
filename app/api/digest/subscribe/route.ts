@@ -4,6 +4,7 @@ import { recordMailDelivery } from '@/lib/mail-log'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { captureCity, composeDigestConfirmEmail, digestConfirmUrl } from '@/lib/digest-capture'
 import { parseBirthYear, under16GeoBlock } from '@/lib/profile-shared'
+import { digestSubscribeBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +38,10 @@ function cooledDown(key: string): boolean {
 }
 
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => ({}))
+  const rawBody = await req.json().catch(() => ({}))
+  const parsedBody = parseSchema(digestSubscribeBody, rawBody)
+  if (!parsedBody.ok) return NextResponse.json({ error: 'Enter a valid email' }, { status: 400 })
+  const body = parsedBody.data
   const email = String(body.email ?? '').trim().toLowerCase()
   if (!/^\S+@\S+\.\S+$/.test(email)) {
     return NextResponse.json({ error: 'Enter a valid email' }, { status: 400 })

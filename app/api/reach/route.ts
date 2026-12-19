@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { isSurface, normalizeSearchTerm } from '@/lib/organiser-reach'
 import { recordSeen } from '@/lib/product-metrics'
+import { parseSchema, reachBody } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,10 @@ export async function POST(req: Request) {
   if (site && site !== 'same-origin' && site !== 'same-site' && site !== 'none') {
     return NextResponse.json({ ok: false }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as { surface?: unknown; ids?: unknown; term?: unknown; spotlightIds?: unknown } | null
+  const rawBody = await req.json().catch(() => null)
+  const parsedBody = rawBody == null ? null : parseSchema(reachBody, rawBody)
+  if (parsedBody && !parsedBody.ok) return NextResponse.json({ ok: false }, { status: 400 })
+  const body = parsedBody?.ok ? parsedBody.data : null
   const surface = typeof body?.surface === 'string' && isSurface(body.surface) ? body.surface : null
   if (!surface) return NextResponse.json({ ok: false }, { status: 400 })
   const ids = Array.isArray(body?.ids) ? body.ids.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length < 80).slice(0, 12) : []

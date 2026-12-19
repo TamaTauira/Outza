@@ -2,12 +2,16 @@ import { NextResponse } from 'next/server'
 import { submitCommunity } from '@/lib/community'
 import { getSessionUser } from '@/lib/session'
 import { unverifiedGate } from '@/lib/account-flow'
+import { communityBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => ({}))
+    const rawBody = await req.json().catch(() => ({}))
+    const parsedBody = parseSchema(communityBody, rawBody)
+    if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+    const body = parsedBody.data as Record<string, unknown>
     const me = await getSessionUser().catch(() => null)
     if (me) {
       const gate = await unverifiedGate(me.id)

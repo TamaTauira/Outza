@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { coordsFitCity } from '@/lib/travel'
 import { geocode, geocodeCached, simplifyQuery, type Geo } from '@/lib/geocode'
+import { itineraryLocateBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,10 @@ const ok = (lat: number | null | undefined, lng: number | null | undefined): Geo
 /** Resolves coordinates for itinerary stops: VibePeep events and Local listings from the database, custom stops by address. */
 export async function POST(req: Request) {
   try {
-    const body = await req.json().catch(() => ({}))
+    const rawBody = await req.json().catch(() => ({}))
+    const parsedBody = parseSchema(itineraryLocateBody, rawBody)
+    if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+    const body = parsedBody.data
     const stops: Stop[] = (Array.isArray(body?.stops) ? body.stops : []).filter((s: Stop) => typeof s?.id === 'string').slice(0, 20)
     const out: Record<string, Geo> = {}
 

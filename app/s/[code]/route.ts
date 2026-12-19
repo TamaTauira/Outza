@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { eventPath } from '@/lib/seo'
 import { siteUrl } from '@/lib/site-url'
 import { METRIC, recordProductMetrics } from '@/lib/product-metrics'
+import { codeParam, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,7 +11,10 @@ const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|embedly/i
 
 /** Tracked promoter link. Counts the visit, then opens the event. */
 export async function GET(req: Request, { params }: { params: Promise<{ code: string }> }) {
-  const { code } = await params
+  const { code: rawCode } = await params
+  const parsedParam = parseSchema(codeParam, { code: rawCode })
+  if (!parsedParam.ok) return NextResponse.redirect(siteUrl())
+  const code = parsedParam.data.code
   if (!/^[a-z0-9]{6,12}$/.test(code)) return NextResponse.redirect(siteUrl())
   const link = await prisma.shareLink.findUnique({
     where: { code },

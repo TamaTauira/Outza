@@ -3,6 +3,7 @@ import { cookies } from 'next/headers'
 import { isLandingPath } from '@/lib/landing-attribution'
 import { classifyLandingReferrer, recordLandingHit, type LandingHitKind } from '@/lib/landing-stats'
 import { REFERRAL_SOURCES, type ReferralSource } from '@/lib/referral-labels'
+import { landingHitBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,7 +34,10 @@ export async function POST(req: Request) {
   if (site && site !== 'same-origin' && site !== 'same-site' && site !== 'none') {
     return NextResponse.json({ ok: false }, { status: 403 })
   }
-  const body = await req.json().catch(() => null) as { path?: unknown; kind?: unknown; referrer?: unknown; utmSource?: unknown; utmMedium?: unknown } | null
+  const rawBody = await req.json().catch(() => null)
+  const parsedBody = rawBody == null ? null : parseSchema(landingHitBody, rawBody)
+  if (parsedBody && !parsedBody.ok) return NextResponse.json({ ok: false }, { status: 400 })
+  const body = parsedBody?.ok ? parsedBody.data : null
   const kind = typeof body?.kind === 'string' && PUBLIC_KINDS.has(body.kind as LandingHitKind) ? body.kind as LandingHitKind : null
   if (!kind) return NextResponse.json({ ok: false }, { status: 400 })
 

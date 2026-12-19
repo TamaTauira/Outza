@@ -5,6 +5,7 @@ import { recordSignal } from '@/lib/event-signals'
 import { metricSurface } from '@/lib/organiser-reach'
 import { analyticsAllowed } from '@/lib/audience-track'
 import { BEACON_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
+import { eventSignalBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,7 +20,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const limit = await takePublicIpLimit(req, 'event-signal', [{ limit: BEACON_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
   if (!limit.allowed) return publicRateLimitResponse('Too many requests', limit.retryAfterSec)
   const { id } = await params
-  const b = await req.json().catch(() => ({}))
+  const rawBody = await req.json().catch(() => ({}))
+  const parsedBody = parseSchema(eventSignalBody, rawBody)
+  if (!parsedBody.ok) return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
+  const b = parsedBody.data
   const kind = b?.kind === 'SHARE' || b?.kind === 'ITINERARY' ? (b.kind as keyof typeof COUNTER) : null
   if (!kind) return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
   const exists = await prisma.event.findUnique({ where: { id }, select: { id: true } })

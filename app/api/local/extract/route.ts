@@ -3,6 +3,7 @@ import { cityDef } from '@/lib/cities'
 import { todayIn } from '@/lib/local-shared'
 import { ExtractError, REQUIRED_FIELDS, extractListing, readDocx, readPage } from '@/lib/local-extract'
 import { LOCAL_EXTRACT_LIMIT_PER_HOUR, LOCAL_EXTRACT_LIMIT_PER_MINUTE, PUBLIC_WINDOW_HOUR_MS, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
+import { localExtractForm, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 90
@@ -22,8 +23,12 @@ export async function POST(req: Request) {
   try {
     const form = await req.formData().catch(() => null)
     if (!form) return NextResponse.json({ error: 'Paste a link or attach a document.' }, { status: 400 })
-    const today = todayIn(cityDef(String(form.get('city') ?? 'Sydney')).tz)
-    const url = String(form.get('url') ?? '').trim()
+    // The form's text fields go through the shared schema (lib/api-schemas);
+    // the file itself keeps the route's own size/type rules below.
+    const parsedForm = parseSchema(localExtractForm, { url: form.get('url'), city: form.get('city') })
+    if (!parsedForm.ok) return NextResponse.json({ error: 'Paste a link or attach a document.' }, { status: 400 })
+    const today = todayIn(cityDef(parsedForm.data.city ?? 'Sydney').tz)
+    const url = (parsedForm.data.url ?? '').trim()
     const file = form.get('file')
 
     let fields

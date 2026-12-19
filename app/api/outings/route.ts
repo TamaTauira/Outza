@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { legsBetween, outingTemplate, type OutingEdit, type OutingStop } from '@/lib/outings'
 import { editOuting, outingBySlug, outingCity } from '@/lib/outings-data'
 import type { PlanView, PlanViewStop } from '@/lib/plan-picks'
+import { outingsEditBody, outingsQuery, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,9 +29,11 @@ function viewStop(stop: OutingStop): PlanViewStop {
 
 /** One ready-made day plan for the city, with a travel line between event stops. */
 export async function GET(req: NextRequest) {
-  const slug = req.nextUrl.searchParams.get('slug') ?? ''
+  const parsedQuery = parseSchema(outingsQuery, { slug: req.nextUrl.searchParams.get('slug'), city: req.nextUrl.searchParams.get('city') })
+  if (!parsedQuery.ok) return NextResponse.json({ error: 'That plan is not on the menu.' }, { status: 404 })
+  const slug = parsedQuery.data.slug ?? ''
   if (!outingTemplate(slug)) return NextResponse.json({ error: 'That plan is not on the menu.' }, { status: 404 })
-  const city = outingCity(req.nextUrl.searchParams.get('city'))
+  const city = outingCity(parsedQuery.data.city)
   try {
     const plan = await outingBySlug(slug, city)
     if (!plan) return NextResponse.json({ error: 'That plan is not on the menu.' }, { status: 404 })
@@ -71,7 +74,10 @@ function planBody(plan: NonNullable<Awaited<ReturnType<typeof editOuting>>>) {
 
 /** Swap a stop, add one, shuffle or remove one. Hops are recomputed from the new order. */
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => ({}))
+  const rawBody = await req.json().catch(() => ({}))
+  const parsedBody = parseSchema(outingsEditBody, rawBody)
+  if (!parsedBody.ok) return NextResponse.json({ error: 'That plan is not on the menu.' }, { status: 400 })
+  const body = parsedBody.data
   const slug = String(body?.slug ?? '')
   const action = body?.action as OutingEdit
   if (!outingTemplate(slug) || !EDITS.has(action)) {

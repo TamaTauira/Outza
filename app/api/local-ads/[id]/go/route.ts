@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { idParam, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
 /** Click-through for a recommendation: counts the click, then forwards to the business's site with UTM tags. */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params
+  const { id: rawId } = await params
+  const parsedParam = parseSchema(idParam, { id: rawId })
+  if (!parsedParam.ok) return NextResponse.redirect(new URL('/', req.url))
+  const id = parsedParam.data.id
   const ad = await prisma.localAd.findUnique({ where: { id }, select: { url: true, status: true, eventId: true } })
   if (!ad) return NextResponse.redirect(new URL('/', req.url))
   if (ad.status === 'ACTIVE') await prisma.localAd.update({ where: { id }, data: { clicks: { increment: 1 } } }).catch((e) => console.error('local-ad click', e))

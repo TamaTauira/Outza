@@ -7,6 +7,7 @@ import { queueTrustItem } from '@/lib/ops/queue'
 import { bumpCounter } from '@/lib/data-health'
 import { checkReportRateLimit, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
 import { sendReportThanks } from '@/lib/customer-mail'
+import { parseSchema, reportBody } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,10 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
-    const b = await req.json().catch(() => ({}))
+    const rawBody = await req.json().catch(() => ({}))
+    const parsedBody = parseSchema(reportBody, rawBody)
+    if (!parsedBody.ok) return NextResponse.json({ error: 'Please choose what is wrong.' }, { status: 400 })
+    const b = parsedBody.data
     const parsed = parseLocalReportInput(b)
     if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 })
     const { reason, details, email } = parsed
