@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import sharp from 'sharp'
 import { CANONICAL_SITE_URL } from '../site-url'
+import { setSafeFetchLookupForTests } from '../safe-fetch'
 import { emailImageSrc, emailImageVersion, renderEmailImage, renderEmailImageWithMeta, type ImgSource } from './images'
 
 /**
@@ -26,8 +27,13 @@ function stubFetch(bytes: Buffer): () => void {
   const original = globalThis.fetch
   globalThis.fetch = (async () =>
     new Response(new Uint8Array(bytes), { status: 200, headers: { 'content-type': 'image/jpeg' } })) as typeof fetch
+  // The SSRF guard (lib/safe-fetch) resolves the host before fetching, and
+  // cdn.example.com does not exist in public DNS — stub resolution to a
+  // public address too, or the guard would (correctly) fail closed.
+  setSafeFetchLookupForTests(async () => ['93.184.216.34'])
   return () => {
     globalThis.fetch = original
+    setSafeFetchLookupForTests(null)
   }
 }
 

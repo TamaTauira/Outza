@@ -2,6 +2,7 @@ import { JOB_CONNECTION_LIMIT } from '@/lib/db-url'
 import { prisma } from '@/lib/prisma'
 import { sydneyToday } from '@/lib/event-store'
 import { sourceFetchSignal } from '@/lib/source-budget'
+import { safeFetch } from '@/lib/safe-fetch'
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
 const RETRY_DAYS = 3
@@ -60,7 +61,9 @@ export function extractPageImage(html: string, pageUrl: string): string | null {
 
 async function isImage(url: string): Promise<boolean> {
   try {
-    const r = await fetch(url, { headers: { 'User-Agent': UA, Range: 'bytes=0-2047' }, signal: sourceFetchSignal(10000) })
+    // SSRF guard (F-02): the og:image URL comes from a fetched page, so it is
+    // validated (and its redirects re-validated) by lib/safe-fetch.
+    const r = await safeFetch(url, { headers: { 'User-Agent': UA, Range: 'bytes=0-2047' }, signal: sourceFetchSignal(10000) })
     const ok = (r.ok || r.status === 206) && /^image\/(jpe?g|png|webp|avif|gif)/i.test(r.headers.get('content-type') ?? '')
     await r.body?.cancel().catch(() => {})
     return ok
@@ -71,7 +74,9 @@ async function isImage(url: string): Promise<boolean> {
 
 export async function findImageForPage(pageUrl: string): Promise<string | null> {
   try {
-    const r = await fetch(pageUrl, { headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' }, redirect: 'follow', signal: sourceFetchSignal(12000) })
+    // SSRF guard (F-02): the ticket URL is source-supplied; safeFetch checks
+    // its DNS answers and re-validates every redirect hop. http and https, as before.
+    const r = await safeFetch(pageUrl, { headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' }, signal: sourceFetchSignal(12000) })
     if (!r.ok || !/html/i.test(r.headers.get('content-type') ?? 'text/html')) return null
     const img = extractPageImage(await r.text(), r.url || pageUrl)
     return img && (await isImage(img)) ? img : null

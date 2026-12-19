@@ -4,6 +4,7 @@ import { putObject, publicUrl, storagePath } from '@/lib/s3'
 import { buildDisplayFromBuffer } from './display-build'
 import { DISPLAY_VERSION, displayColumnPatch, parseDisplayManifest } from './display-spec'
 import { storedPhotoIsLowQuality } from './listing-photo'
+import { safeFetch } from '@/lib/safe-fetch'
 import { bestSourceUrl } from './source-url'
 
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
@@ -12,10 +13,11 @@ const MAX_BYTES = 20 * 1024 * 1024
 const MAX_ATTEMPTS = 3
 
 async function download(url: string): Promise<Buffer> {
-  const res = await fetch(url, {
+  // SSRF guard (F-02): see pipeline.ts — same shared safeFetch, same scheme
+  // policy (http and https, as before).
+  const res = await safeFetch(url, {
     headers: { 'User-Agent': BROWSER_UA, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     signal: AbortSignal.timeout(20000),
-    redirect: 'follow',
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const len = Number(res.headers.get('content-length') ?? 0)

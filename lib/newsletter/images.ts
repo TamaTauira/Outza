@@ -7,6 +7,7 @@ import { BROWSER_UA } from '@/lib/event-store'
 import { placeholderAbsolute, type PlaceholderSlot } from '@/lib/placeholders'
 import { parseDisplayManifest } from '@/lib/images/display-spec'
 import { storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
+import { safeFetch } from '@/lib/safe-fetch'
 
 /**
  * Email images are absolute https URLs on the canonical host.
@@ -94,9 +95,19 @@ export function assertPublicImageUrl(raw: string | null | undefined): string | n
 
 async function fetchBytes(url: string) {
   if (!assertPublicImageUrl(url)) throw new Error('blocked image url')
-  const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA, Accept: 'image/jpeg,image/png,image/webp,image/*' }, signal: AbortSignal.timeout(15000), redirect: 'follow' })
+  // SSRF guard (F-03): assertPublicImageUrl above only checks the literal
+  // URL. safeFetch adds what it could not do: resolve the hostname and
+  // reject private answers (or rebinding to one), and re-run BOTH checks —
+  // DNS and the assertPublicImageUrl rules (https-only, no credentials,
+  // .svg block, literal-IP ranges) via extraCheck — on every redirect hop,
+  // not just the final URL. Scheme policy stays https-only, as before.
+  const res = await safeFetch(url, {
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'image/jpeg,image/png,image/webp,image/*' },
+    signal: AbortSignal.timeout(15000),
+    schemes: ['https:'],
+    extraCheck: (u) => assertPublicImageUrl(u.toString()) !== null,
+  })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  if (!assertPublicImageUrl(res.url || url)) throw new Error('redirect blocked')
   const buf = Buffer.from(await res.arrayBuffer())
   if (buf.length < 512 || buf.length > 8 * 1024 * 1024) throw new Error('bad size')
   return buf
