@@ -786,6 +786,13 @@ export type SerializedLandingData = {
   degraded: boolean
 }
 
+/** Next.js refuses to store an unstable_cache value over 2MB, silently:
+ * an oversize landing payload would make the page a permanent cache
+ * miss with no signal. The guard keeps headroom under that limit and
+ * makes the miss deliberate and logged instead of silent (see
+ * cachedLandingData). */
+export const LANDING_CACHE_BYTES = 1_500_000
+
 export function serializeLandingData(data: LandingData): SerializedLandingData {
   return {
     events: data.events.map((e) => ({
@@ -1035,16 +1042,23 @@ class DegradedTopicTotal extends Error {
 /** One real gather of a topic total: the landingEvents total plus
  * the page's own local arm, exactly as topicTotal has always
  * computed it. */
-async function gatherTopicTotal(city: CityDef, topic: TopicDef): Promise<{ total: number; local: number; degraded: boolean }> {
+async function gatherTopicTotal(city: CityDef, topic: TopicDef): Promise<{ total: number; local: number; degraded: boolean; partial: boolean }> {
   const ev = await landingEvents(city, { topic: topic.key }, 1)
   // The local arm counts what the topic page itself lists: landingLocal's
   // next-occurrence, deduped rows, minus any whose title a board event
   // already covers — the same construction landingData totals with, not a
   // raw count of approved listings in the category.
-  const local = topic.local
-    ? (await landingLocal(city, topic)).filter((l) => !ev.titles.has(normTitle(l.title))).length
-    : 0
-  return { total: ev.total, local, degraded: ev.degraded }
+  let partial = false
+  let local = 0
+  if (topic.local) {
+    local = (await landingLocal(city, topic)).filter((l) => !ev.titles.has(normTitle(l.title))).length
+    // The arm's truncations are silent in its return value, so the
+    // gather reads the arm's own report from the tracking context:
+    // a partial total is served to its computing caller but never
+    // stored (see cachedTopicTotal).
+    partial = localArmWasCutShort()
+  }
+  return { total: ev.total, local, degraded: ev.degraded, partial }
 }
 
 /** A degraded or partial gather's result, carried out of the
@@ -1077,7 +1091,16 @@ const cachedLandingData = unstable_cache(
     const topic = topicKey ? TOPICS.find((t) => t.key === topicKey) ?? null : null
     const gathered = await gatherLandingData(city, topic, suburb ?? undefined, take, when ?? undefined, rangeFrom !== null && rangeTo !== null ? { from: rangeFrom, to: rangeTo } : undefined)
     if (gathered.data.degraded || gathered.partial) throw new DegradedLandingData(gathered.data)
-    return serializeLandingData(gathered.data)
+    const serialized = serializeLandingData(gathered.data)
+    const bytes = JSON.stringify(serialized).length
+    if (bytes > LANDING_CACHE_BYTES) {
+      // The data is complete — it rides the carry-out error because
+      // the semantics are identical (serve the computing caller the
+      // exact result, store nothing).
+      console.warn('[seo] landing payload over the cache size guard; served uncached', { city: cityName, topic: topicKey, take, bytes })
+      throw new DegradedLandingData(gathered.data)
+    }
+    return serialized
   },
   ['landing-data-v1'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
@@ -1094,8 +1117,8 @@ const cachedLandingData = unstable_cache(
  * fills these entries hourly; a render that finds one missing
  * fills it the way topicTotal always has, and the in-process
  * totalsCache still fronts every read at ten minutes. A degraded
- * gather throws out of the fill, so it is never the value the
- * cache stores.
+ * or partial gather throws out of the fill, so it is never the
+ * value the cache stores.
  */
 const cachedTopicTotal = unstable_cache(
   async (cityName: string, topicKey: string, today: string): Promise<{ total: number; local: number }> => {
@@ -1103,7 +1126,7 @@ const cachedTopicTotal = unstable_cache(
     const topic = TOPICS.find((t) => t.key === topicKey)
     if (!city || !topic) return { total: 0, local: 0 }
     const gathered = await gatherTopicTotal(city, topic)
-    if (gathered.degraded) throw new DegradedTopicTotal(gathered.total, gathered.local)
+    if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
   ['topic-total-v1'],
@@ -1122,7 +1145,7 @@ export const topicTotal = cache(async function topicTotal(city: CityDef, topic: 
     // reads: the totals are date-windowed (tonight's window most
     // sharply), so yesterday's entry must not be the one a render
     // just past midnight is served from the shared cache.
-    const filled = await cachedTopicTotal(city.name, topic.key, cityToday(city))
+    const filled = await runWithLocalArmTracking(() => cachedTopicTotal(city.name, topic.key, cityToday(city)))
     ev = { total: filled.total, degraded: false }
     local = filled.local
   } catch (err) {
