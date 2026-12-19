@@ -128,9 +128,16 @@ test('route wiring: claim sits after config + signature checks, before the handl
   const claim = route.indexOf('claimStripeEvent(prisma.stripeWebhookEvent, event)')
   const duplicate = route.indexOf("claim === 'duplicate'")
   const handler = route.indexOf('handleSponsorshipStripeEvent(event)')
+  const activateOrder = route.indexOf('activateOrder(orderId)')
+  const activatePromotion = route.indexOf('activatePromotion(promotionId)')
+  const activateProPass = route.indexOf('activateProPass(proPassId)')
+  const activateLocalAd = route.indexOf('activateLocalAd(localAdId)')
+  const expiredBranch = route.indexOf("'checkout.session.expired'")
+  const expiredUpdate = route.indexOf('updateMany', expiredBranch)
+  const handlerTry = route.indexOf('try {', duplicate)
   const release = route.indexOf('releaseStripeEvent(prisma.stripeWebhookEvent, event.id)')
   const handlerError = route.indexOf("console.error('Stripe webhook handling error:'")
-  for (const idx of [unconfigured, construct, badSig, claim, duplicate, handler, release]) {
+  for (const idx of [unconfigured, construct, badSig, claim, duplicate, handler, activateOrder, activatePromotion, activateProPass, activateLocalAd, expiredBranch, expiredUpdate, handlerTry, release]) {
     assert.notEqual(idx, -1)
   }
   // Unconfigured and bad-signature requests write NO dedupe row: both
@@ -140,6 +147,21 @@ test('route wiring: claim sits after config + signature checks, before the handl
   assert.ok(badSig < claim)
   // Duplicates short-circuit before any handler runs.
   assert.ok(claim < duplicate && duplicate < handler)
+  // The duplicate short-circuit return sits before the handler try
+  // block, so a duplicate delivery never enters handler code at all.
+  assert.ok(duplicate < handlerTry && handlerTry < activateOrder)
+  assert.ok(duplicate < activateOrder && duplicate < activatePromotion && duplicate < activateProPass && duplicate < activateLocalAd && duplicate < expiredUpdate)
+  // The claim precedes EVERY handler entry point in the route, not
+  // just the sponsorship handler: the checkout.session.completed
+  // activation handlers and the expired branch's first updateMany.
+  // Moving the claim to just before handleSponsorshipStripeEvent
+  // would put it after all of these and fail these assertions.
+  assert.ok(claim < activateOrder)
+  assert.ok(claim < activatePromotion)
+  assert.ok(claim < activateProPass)
+  assert.ok(claim < activateLocalAd)
+  assert.ok(claim < expiredBranch)
+  assert.ok(claim < expiredUpdate)
   // The release sits inside the handler catch, after the error log and
   // before the block's 500 return.
   assert.ok(handler < handlerError && handlerError < release)
