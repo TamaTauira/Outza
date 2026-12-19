@@ -14,6 +14,7 @@ import { isLgbtiTerm } from '@/lib/search-fold'
 import { isPaidListing } from '@/lib/quality'
 import { nearestCity } from '@/lib/travel'
 import { completeJson, llmConfigured } from '@/lib/llm'
+import { AI_SEARCH_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 
 export const dynamic = 'force-dynamic'
 export type { AiFilters }
@@ -56,6 +57,11 @@ function lowestPrice(isFree: boolean, priceMin: number | null, price: string | n
 }
 
 export async function POST(req: NextRequest) {
+  // F-06 (Phase 2 Job 4): per-IP limit before the LLM call below — a person
+  // refining a search sends a handful of queries a minute; 30 bounds a
+  // script at 30 LLM calls a minute per address (lib/public-rate-limit).
+  const limit = await takePublicIpLimit(req, 'ai-search', [{ limit: AI_SEARCH_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
+  if (!limit.allowed) return publicRateLimitResponse('Too many searches in a short time. Give it a moment, then try again.', limit.retryAfterSec)
   try {
     const body = await req.json().catch(() => ({}))
     const q = String(body?.q ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)

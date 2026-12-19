@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { cityDef } from '@/lib/cities'
 import { todayIn } from '@/lib/local-shared'
 import { ExtractError, REQUIRED_FIELDS, extractListing, readDocx, readPage } from '@/lib/local-extract'
+import { LOCAL_EXTRACT_LIMIT_PER_HOUR, LOCAL_EXTRACT_LIMIT_PER_MINUTE, PUBLIC_WINDOW_HOUR_MS, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 90
@@ -10,6 +11,14 @@ const MAX_BYTES = 10 * 1024 * 1024
 
 /** POST multipart: `url` (public web page) or `file` (PDF / Word .docx / .txt), plus `city` for date context. */
 export async function POST(req: Request) {
+  // F-06 (Phase 2 Job 4): per-IP limit before any fetch, parse or LLM work —
+  // each call can cost all three, and a genuine lister imports one listing
+  // at a time (lib/public-rate-limit).
+  const limit = await takePublicIpLimit(req, 'local-extract', [
+    { limit: LOCAL_EXTRACT_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' },
+    { limit: LOCAL_EXTRACT_LIMIT_PER_HOUR, windowMs: PUBLIC_WINDOW_HOUR_MS, label: 'hour' },
+  ])
+  if (!limit.allowed) return publicRateLimitResponse('Too many imports in a short time. Give it a moment, then try again.', limit.retryAfterSec)
   try {
     const form = await req.formData().catch(() => null)
     if (!form) return NextResponse.json({ error: 'Paste a link or attach a document.' }, { status: 400 })
