@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { assertCriticalEnv, isProductionRuntime, validateCriticalEnv } from './env-check'
 
 const CANARY = 'canary-secret-value-9f8e7d6c5b'
+const WARN_CANARY = 'canary-warn-1'
 
 function completeEnv(): Record<string, string | undefined> {
   return {
@@ -14,97 +15,197 @@ function completeEnv(): Record<string, string | undefined> {
   }
 }
 
-test('a complete env passes with no findings', () => {
-  assert.deepEqual(validateCriticalEnv(completeEnv()), { missing: [], weak: [], shared: [] })
+function captureConsole<T>(fn: () => T): { result: T; warns: string[]; errors: string[] } {
+  const warns: string[] = []
+  const errors: string[] = []
+  const originalWarn = console.warn
+  const originalError = console.error
+  console.warn = (...args: unknown[]) => {
+    warns.push(args.map(String).join(' '))
+  }
+  console.error = (...args: unknown[]) => {
+    errors.push(args.map(String).join(' '))
+  }
+  try {
+    return { result: fn(), warns, errors }
+  } finally {
+    console.warn = originalWarn
+    console.error = originalError
+  }
+}
+
+test('a complete env passes with no findings in either tier', () => {
+  assert.deepEqual(validateCriticalEnv(completeEnv()), { fatal: [], warnings: [] })
 })
 
 test('NEXTAUTH_SECRET alone satisfies the auth-secret requirement (documented alias)', () => {
   const env = completeEnv()
   delete env.AUTH_SECRET
   env.NEXTAUTH_SECRET = 'nextauth-secret-value-012345'
-  assert.deepEqual(validateCriticalEnv(env), { missing: [], weak: [], shared: [] })
+  assert.deepEqual(validateCriticalEnv(env), { fatal: [], warnings: [] })
 })
 
-test('each required name missing is reported by name', () => {
+test('each fatal condition is reported by name in the fatal tier', () => {
   for (const name of ['DATABASE_URL', 'CRON_SECRET', 'OPS_DIGEST_SECRET']) {
     const env = completeEnv()
     delete env[name]
     const result = validateCriticalEnv(env)
-    assert.ok(result.missing.includes(name), `${name} should be reported missing, got ${JSON.stringify(result)}`)
+    assert.ok(result.fatal.includes(name), `${name} missing should be fatal, got ${JSON.stringify(result)}`)
+    assert.deepEqual(result.warnings, [])
   }
   const noAuth = completeEnv()
   delete noAuth.AUTH_SECRET
   const result = validateCriticalEnv(noAuth)
   assert.ok(
-    result.missing.some((entry) => entry.includes('AUTH_SECRET') && entry.includes('NEXTAUTH_SECRET')),
-    `auth group should be reported missing, got ${JSON.stringify(result)}`,
+    result.fatal.some((entry) => entry.includes('AUTH_SECRET') && entry.includes('NEXTAUTH_SECRET')),
+    `auth group missing should be fatal, got ${JSON.stringify(result)}`,
   )
 })
 
-test('empty and whitespace-only values count as missing', () => {
+test('empty and whitespace-only values count as missing (fatal)', () => {
   const env = completeEnv()
   env.CRON_SECRET = '   '
-  assert.ok(validateCriticalEnv(env).missing.includes('CRON_SECRET'))
+  assert.ok(validateCriticalEnv(env).fatal.includes('CRON_SECRET'))
 })
 
-test('a short secret is reported weak, by name, at the Job 1 floor of 16', () => {
+test('a short CRON_SECRET is fatal: its floor is proven at its use site', () => {
+  const env = completeEnv()
+  env.CRON_SECRET = 'short'
+  const result = validateCriticalEnv(env)
+  assert.deepEqual(result.fatal, ['CRON_SECRET'])
+  assert.deepEqual(result.warnings, [])
+})
+
+test('a short OPS_DIGEST_SECRET is a warning only: its length is unproven', () => {
   const env = completeEnv()
   env.OPS_DIGEST_SECRET = 'short'
   const result = validateCriticalEnv(env)
-  assert.deepEqual(result.weak, ['OPS_DIGEST_SECRET'])
-  assert.deepEqual(result.missing, [])
+  assert.deepEqual(result.fatal, [])
+  assert.deepEqual(result.warnings, ['OPS_DIGEST_SECRET'])
 })
 
-test('distinct-purpose secrets sharing one value are reported as a name pair', () => {
+test('auth weakness is assessed on the strongest present alias', () => {
+  // One present alias, short: the group is weak.
+  const single = completeEnv()
+  single.AUTH_SECRET = 'short'
+  assert.deepEqual(validateCriticalEnv(single).fatal, [])
+  assert.deepEqual(validateCriticalEnv(single).warnings, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+
+  // Both aliases short: the group is weak.
+  const bothShort = completeEnv()
+  bothShort.AUTH_SECRET = 'short-a'
+  bothShort.NEXTAUTH_SECRET = 'short-b'
+  assert.deepEqual(validateCriticalEnv(bothShort).fatal, [])
+  assert.deepEqual(validateCriticalEnv(bothShort).warnings, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+
+  // AUTH_SECRET short + NEXTAUTH_SECRET strong: the strongest alias is
+  // at the floor, so there is no weak report at all.
+  const mixed = completeEnv()
+  mixed.AUTH_SECRET = 'short'
+  mixed.NEXTAUTH_SECRET = 'nextauth-secret-value-012345'
+  assert.deepEqual(validateCriticalEnv(mixed), { fatal: [], warnings: [] })
+
+  // The mirror image (strong AUTH_SECRET, short NEXTAUTH_SECRET) is
+  // likewise not weak.
+  const mixedMirror = completeEnv()
+  mixedMirror.NEXTAUTH_SECRET = 'short'
+  assert.deepEqual(validateCriticalEnv(mixedMirror), { fatal: [], warnings: [] })
+})
+
+test('distinct-purpose secrets sharing one value are a warning pair, names only', () => {
   const env = completeEnv()
   env.OPS_DIGEST_SECRET = env.CRON_SECRET
   const result = validateCriticalEnv(env)
-  assert.deepEqual(result.shared, ['CRON_SECRET+OPS_DIGEST_SECRET'])
+  assert.deepEqual(result.fatal, [])
+  assert.deepEqual(result.warnings, ['CRON_SECRET+OPS_DIGEST_SECRET'])
   assert.ok(!JSON.stringify(result).includes(env.CRON_SECRET!), 'the shared value must never be reported')
 })
 
-test('production mode throws, naming variables and never values', () => {
-  const env: Record<string, string | undefined> = {
-    VERCEL_ENV: 'production',
-    DATABASE_URL: 'postgres://user:pass@host.example/db',
-    AUTH_SECRET: CANARY,
-    // CRON_SECRET missing entirely; OPS_DIGEST_SECRET present but weak.
-    OPS_DIGEST_SECRET: 'weak-canary-1',
+test('shared check catches NEXTAUTH_SECRET == CRON_SECRET even when AUTH_SECRET is also set and distinct', () => {
+  const env = completeEnv()
+  env.NEXTAUTH_SECRET = env.CRON_SECRET
+  const result = validateCriticalEnv(env)
+  assert.deepEqual(result.fatal, [])
+  assert.deepEqual(result.warnings, ['CRON_SECRET+NEXTAUTH_SECRET'])
+})
+
+test('production mode throws for each fatal condition, naming variables and never values', () => {
+  const cases: { mutate: (env: Record<string, string | undefined>) => void; named: string }[] = [
+    { mutate: (env) => delete env.DATABASE_URL, named: 'DATABASE_URL' },
+    { mutate: (env) => delete env.CRON_SECRET, named: 'CRON_SECRET' },
+    {
+      mutate: (env) => {
+        env.CRON_SECRET = 'short'
+      },
+      named: 'CRON_SECRET',
+    },
+    { mutate: (env) => delete env.OPS_DIGEST_SECRET, named: 'OPS_DIGEST_SECRET' },
+    { mutate: (env) => delete env.AUTH_SECRET, named: 'AUTH_SECRET/NEXTAUTH_SECRET' },
+  ]
+  for (const { mutate, named } of cases) {
+    const env: Record<string, string | undefined> = { ...completeEnv(), VERCEL_ENV: 'production', AUTH_SECRET: CANARY }
+    if (named === 'AUTH_SECRET/NEXTAUTH_SECRET') env.AUTH_SECRET = CANARY
+    mutate(env)
+    // Keep the canary in play where the mutation did not remove it, so a
+    // value leak would be caught; where it was removed it cannot leak.
+    let thrown: Error | undefined
+    try {
+      assertCriticalEnv(env)
+    } catch (err) {
+      thrown = err as Error
+    }
+    assert.ok(thrown, `assertCriticalEnv must throw in production for fatal: ${named}`)
+    assert.ok(thrown.message.includes(named), `the fatal name ${named} must be in the message, got: ${thrown.message}`)
+    assert.ok(!thrown.message.includes(CANARY), 'no env value may appear in the error message')
   }
-  let thrown: Error | undefined
-  try {
-    assertCriticalEnv(env)
-  } catch (err) {
-    thrown = err as Error
-  }
-  assert.ok(thrown, 'assertCriticalEnv must throw in production when the critical set is incomplete')
-  assert.ok(thrown.message.includes('CRON_SECRET'), 'the missing name must be in the message')
-  assert.ok(thrown.message.includes('OPS_DIGEST_SECRET'), 'the weak name must be in the message')
-  assert.ok(!thrown.message.includes(CANARY), 'no env value may appear in the error message')
-  assert.ok(!thrown.message.includes('weak-canary-1'), 'no env value may appear in the error message')
+})
+
+test('production mode does NOT throw for a short OPS_DIGEST_SECRET — it warns by name, canary-free', () => {
+  const env = { ...completeEnv(), VERCEL_ENV: 'production', OPS_DIGEST_SECRET: WARN_CANARY }
+  const { result, errors } = captureConsole(() => assertCriticalEnv(env))
+  assert.deepEqual(result.fatal, [])
+  assert.deepEqual(result.warnings, ['OPS_DIGEST_SECRET'])
+  assert.equal(errors.length, 1, 'the warning is logged loudly (console.error) in production')
+  assert.ok(errors[0].includes('OPS_DIGEST_SECRET'), 'the warning names the variable')
+  assert.ok(!errors[0].includes(WARN_CANARY), 'no env value may appear in the warning output')
+})
+
+test('production mode does NOT throw for a weak auth group — it warns by name, canary-free', () => {
+  const env = { ...completeEnv(), VERCEL_ENV: 'production', AUTH_SECRET: WARN_CANARY, NEXTAUTH_SECRET: 'canary-warn-2' }
+  const { result, errors } = captureConsole(() => assertCriticalEnv(env))
+  assert.deepEqual(result.fatal, [])
+  assert.deepEqual(result.warnings, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+  assert.equal(errors.length, 1)
+  assert.ok(errors[0].includes('AUTH_SECRET'), 'the warning names the auth group')
+  assert.ok(!errors[0].includes(WARN_CANARY), 'no env value may appear in the warning output')
+  assert.ok(!errors[0].includes('canary-warn-2'), 'no env value may appear in the warning output')
+})
+
+test('production mode does NOT throw for a shared pair — it warns by name pair, canary-free', () => {
+  const env = { ...completeEnv(), VERCEL_ENV: 'production', CRON_SECRET: CANARY, OPS_DIGEST_SECRET: CANARY }
+  const { result, errors } = captureConsole(() => assertCriticalEnv(env))
+  assert.deepEqual(result.fatal, [])
+  assert.deepEqual(result.warnings, ['CRON_SECRET+OPS_DIGEST_SECRET'])
+  assert.equal(errors.length, 1)
+  assert.ok(errors[0].includes('CRON_SECRET+OPS_DIGEST_SECRET'), 'the warning names the pair')
+  assert.ok(!errors[0].includes(CANARY), 'the shared canary value must never appear in the warning output')
 })
 
 test('production mode passes silently on a complete env', () => {
   const env = { ...completeEnv(), VERCEL_ENV: 'production' }
-  assert.deepEqual(assertCriticalEnv(env), { missing: [], weak: [], shared: [] })
+  const { result, warns, errors } = captureConsole(() => assertCriticalEnv(env))
+  assert.deepEqual(result, { fatal: [], warnings: [] })
+  assert.deepEqual(warns, [])
+  assert.deepEqual(errors, [])
 })
 
 test('non-production modes never throw, even with an empty env', () => {
   for (const vercelEnv of [undefined, 'preview', 'development']) {
     const env: Record<string, string | undefined> = { VERCEL_ENV: vercelEnv }
-    const warnings: string[] = []
-    const originalWarn = console.warn
-    console.warn = (...args: unknown[]) => {
-      warnings.push(args.map(String).join(' '))
-    }
-    try {
-      const result = assertCriticalEnv(env)
-      assert.ok(result.missing.length > 0, 'the findings are still reported outside production')
-    } finally {
-      console.warn = originalWarn
-    }
-    assert.equal(warnings.length, 1, 'exactly one warning is logged outside production')
-    assert.ok(warnings[0].includes('CRON_SECRET'), 'the warning names the missing variables')
+    const { result, warns } = captureConsole(() => assertCriticalEnv(env))
+    assert.ok(result.fatal.length > 0, 'the fatal-tier findings are still reported outside production')
+    assert.equal(warns.length, 1, 'exactly one warning is logged outside production')
+    assert.ok(warns[0].includes('CRON_SECRET'), 'the warning names the missing variables')
   }
 })
 
