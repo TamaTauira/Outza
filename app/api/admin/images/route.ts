@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getSessionUser, unauthorized, forbidden } from '@/lib/session'
+import { requireAdmin } from '@/lib/session'
 import { assetIdFor, bestSourceUrl } from '@/lib/images/source-url'
 import { processAsset } from '@/lib/images/pipeline'
 import { linkEventImage, runImagePass } from '@/lib/images/runner'
@@ -9,13 +9,14 @@ import { imageAssetSelect } from '@/lib/images/spec'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
-async function guard(req: Request) {
-  const secret = process.env.CRON_SECRET
-  if (secret && req.headers.get('authorization') === `Bearer ${secret}`) return null
-  const me = await getSessionUser()
-  if (!me) return unauthorized()
-  if (me.role !== 'ADMIN') return forbidden()
-  return null
+/**
+ * Admin session ONLY. The CRON_SECRET branch was removed in the Phase 2
+ * secret split (F-01): nothing legitimate called this API with the cron
+ * secret — image passes are triggered by the cron routes directly, and the
+ * only caller is the admin UI, which sends the session cookie.
+ */
+async function guard() {
+  return requireAdmin()
 }
 
 const eventSelect = {
@@ -25,7 +26,7 @@ const eventSelect = {
 
 /** Pipeline stats, recent runs and the manual-review queue */
 export async function GET(req: Request) {
-  const denied = await guard(req)
+  const denied = await guard()
   if (denied) return denied
   const [byStatus, runs, totals, review, noImage, history, localReview] = await Promise.all([
     prisma.imageAsset.groupBy({ by: ['status'], _count: { _all: true } }),
@@ -57,7 +58,7 @@ export async function GET(req: Request) {
  * { action: 'unlock', eventId }             let source refreshes manage the artwork again
  */
 export async function POST(req: Request) {
-  const denied = await guard(req)
+  const denied = await guard()
   if (denied) return denied
   const b = await req.json().catch(() => ({}))
   if (b.action === 'run') {

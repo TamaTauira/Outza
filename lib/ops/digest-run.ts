@@ -77,7 +77,7 @@ export async function runWeeklyDigest(now = new Date()) {
   })
   if (!waiting && !summary?.total) return { sent: false, reason: 'nothing-to-approve', waiting: 0 }
   if (!emailSendingEnabled()) return { sent: false, reason: 'email off', waiting }
-  if (!digestTokenSecretConfigured()) return { sent: false, reason: 'OPS_DIGEST_SECRET or CRON_SECRET is not set', waiting }
+  if (!digestTokenSecretConfigured()) return { sent: false, reason: 'OPS_DIGEST_SECRET is not set', waiting }
 
   const home = siteUrl()
   const described = await describeDigestItems(items)

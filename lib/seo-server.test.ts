@@ -998,7 +998,7 @@ test('the landing gather runs under a deadline and the landing read under the re
   const localStart = src.indexOf('export async function landingLocal')
   assert.notEqual(localStart, -1, 'seo-server.ts: landingLocal is where this test expects it')
   const localRegion = src.slice(localStart, src.indexOf('export const landingData', localStart))
-  assert.match(localRegion, /if \(deadline !== null && Date\.now\(\) >= deadline\) \{ markLocalArmCutShort\(\); return \[\] \}/, 'the local arm is skipped, not raced, past the render deadline — and the skip is marked in the same evaluation, so a truncated arm can never slip past the mark')
+  assert.match(localRegion, /if \(deadline !== null && Date\.now\(\) >= deadline\) return \[\]/, 'the local arm is skipped, not raced, past the render deadline')
   const dataStart = src.indexOf('export const landingData')
   assert.notEqual(dataStart, -1, 'seo-server.ts: landingData is where this test expects it')
   const dataRegion = src.slice(dataStart, src.indexOf('const totalsCache', dataStart))

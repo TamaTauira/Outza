@@ -1,17 +1,10 @@
 import { NextResponse } from 'next/server'
+import { cronAuthorized } from '@/lib/cron-auth'
 import { getSessionUser } from '@/lib/session'
 import { REFRESH_CHUNKS, chunkById } from '@/lib/refresh-plan'
 import { runRefreshChunk } from '@/lib/refresh'
 import { writeHeartbeat } from '@/lib/job-watermark'
 import { withStatementTimeout } from '@/lib/db-guard'
-
-function authorized(req: Request, role?: string | null) {
-  const secret = process.env.CRON_SECRET
-  const bearer = req.headers.get('authorization')
-  const header = req.headers.get('x-cron-secret')
-  const authed = !!secret && (bearer === `Bearer ${secret}` || header === secret)
-  return authed || role === 'ADMIN'
-}
 
 /**
  * One chunk per invocation. Crons call `/api/cron/refresh/<id>` with no chain.
@@ -20,7 +13,7 @@ function authorized(req: Request, role?: string | null) {
  */
 export async function handleRefreshRequest(req: Request, chunkId: string | null) {
   const me = await getSessionUser().catch(() => null)
-  if (!authorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
+  if (!cronAuthorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
 
   const url = new URL(req.url)
   const chain = url.searchParams.get('chain') === '1' || !chunkId
@@ -42,7 +35,7 @@ export async function handleRefreshRequest(req: Request, chunkId: string | null)
 }
 
 async function dispatchChunk(req: Request, chunkId: string): Promise<boolean> {
-  const secret = process.env.CRON_SECRET
+  const secret = process.env.CRON_SECRET?.trim()
   if (!secret) {
     console.error('[refresh] not chaining: CRON_SECRET is not set')
     return false

@@ -10,12 +10,15 @@ export type DigestPayload = {
   nonce: string
 }
 
+/**
+ * The ops decision-token HMAC key is OPS_DIGEST_SECRET only. The old
+ * CRON_SECRET fallback was deleted in the Phase 2 secret split (F-01):
+ * when OPS_DIGEST_SECRET is unset, signing throws and verification
+ * reports 'unconfigured' — the tokens fail closed, never under the
+ * widely-distributed scheduler secret.
+ */
 function secret(): string {
-  const dedicated = process.env.OPS_DIGEST_SECRET?.trim()
-  if (dedicated) return dedicated
-  const cron = process.env.CRON_SECRET?.trim()
-  if (cron) return cron
-  return ''
+  return process.env.OPS_DIGEST_SECRET?.trim() ?? ''
 }
 
 function b64url(buf: Buffer): string {
@@ -27,7 +30,7 @@ export function digestTokenSecretConfigured(): boolean {
 }
 
 export function signDigestToken(payload: DigestPayload, key = secret()): string {
-  if (key.length < 16) throw new Error('OPS_DIGEST_SECRET or CRON_SECRET must be at least 16 characters')
+  if (key.length < 16) throw new Error('OPS_DIGEST_SECRET must be at least 16 characters')
   const body = b64url(Buffer.from(JSON.stringify(payload)))
   const sig = b64url(createHmac('sha256', key).update(body).digest())
   return `${body}.${sig}`
