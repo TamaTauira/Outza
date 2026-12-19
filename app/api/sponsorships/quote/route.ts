@@ -3,6 +3,7 @@ import { getSessionUser } from '@/lib/session'
 import { isBoostId, isPlanId } from '@/lib/sponsorship'
 import { missingTable, saveLead } from '@/lib/sponsorship-store'
 import { PUBLIC_WINDOW_HOUR_MS, SPONSORSHIP_QUOTE_LIMIT_PER_HOUR, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
+import { parseSchema, sponsorshipQuoteBody } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,7 +17,10 @@ export async function POST(req: Request) {
   const limit = await takePublicIpLimit(req, 'sponsorship-quote', [{ limit: SPONSORSHIP_QUOTE_LIMIT_PER_HOUR, windowMs: PUBLIC_WINDOW_HOUR_MS, label: 'hour' }])
   if (!limit.allowed) return publicRateLimitResponse('Too many quote requests in a short time. Please try again later.', limit.retryAfterSec)
   const me = await getSessionUser().catch(() => null)
-  const body = await req.json().catch(() => ({}))
+  const rawBody = await req.json().catch(() => ({}))
+  const parsedBody = parseSchema(sponsorshipQuoteBody, rawBody)
+  if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  const body = parsedBody.data
   const kind = body?.kind === 'PLAN' ? 'PLAN' : body?.kind === 'BOOST' ? 'BOOST' : null
   if (!kind) return NextResponse.json({ error: 'Say whether this is a boost or a plan.' }, { status: 400 })
   const email = (typeof body?.email === 'string' && body.email.trim()) || me?.email || ''

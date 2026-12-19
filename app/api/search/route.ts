@@ -4,6 +4,7 @@ import { cityToday } from '@/lib/seo'
 import { hintsFromParams, pickedHints } from '@/lib/search-hints'
 import { loadSearchResults } from '@/lib/search-feed'
 import { SEARCH_PAGE_SIZE } from '@/lib/search-rank'
+import { parseSchema, searchQuery } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,20 +19,23 @@ export const dynamic = 'force-dynamic'
  */
 export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams
-  const q = (sp.get('q') ?? '').trim().slice(0, 200)
+  const parsedQuery = parseSchema(searchQuery, { q: sp.get('q'), city: sp.get('city'), when: sp.get('when'), budget: sp.get('budget'), vibe: sp.get('vibe'), suburb: sp.get('suburb'), from: sp.get('from') })
+  if (!parsedQuery.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  const query = parsedQuery.data
+  const q = (query.q ?? '').trim().slice(0, 200)
   const hints = hintsFromParams({
-    when: sp.get('when') ?? undefined,
-    budget: sp.get('budget') ?? undefined,
-    vibe: sp.get('vibe') ?? undefined,
-    suburb: sp.get('suburb') ?? undefined,
+    when: query.when ?? undefined,
+    budget: query.budget ?? undefined,
+    vibe: query.vibe ?? undefined,
+    suburb: query.suburb ?? undefined,
   })
   if (!q && !pickedHints(hints)) {
     return NextResponse.json({ events: [], looseStart: null, looseTag: '', listTotal: 0, total: 0, totalExact: true })
   }
-  const requested = sp.get('city') && CITY_NAMES.includes(sp.get('city')!) ? sp.get('city')! : ''
+  const requested = query.city && CITY_NAMES.includes(query.city) ? query.city : ''
   const cityName = requested || DEFAULT_CITY
   const today = cityToday(cityDef(cityName))
-  const fromRaw = Number.parseInt(sp.get('from') ?? '0', 10)
+  const fromRaw = Number.parseInt(query.from ?? '0', 10)
   const from = Number.isFinite(fromRaw) && fromRaw > 0 ? fromRaw : 0
   try {
     const results = await loadSearchResults(q, cityName, today, hints)

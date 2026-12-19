@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { displayMasterUrl, eventPictureFrom } from '@/lib/images/display-spec'
 import { assertPublicImageUrl, categoryFillJpeg, renderEmailImageWithMeta, sourceForEmail, type EmailKind } from '@/lib/newsletter/images'
+import { nlImgQuery, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -25,9 +26,10 @@ async function placeholder(category: string, kind: EmailKind, inputWidth = 0) {
 
 /** Public JPEG for digest emails; k=og renders the same pipeline at the 1200×630 share-image size for event pages. Gmail fetches this with no cookies. Missing art is a category block, never the mascot. */
 export async function GET(req: NextRequest) {
-  const k = req.nextUrl.searchParams.get('k')
+  const parsedQuery = parseSchema(nlImgQuery, { e: req.nextUrl.searchParams.get('e'), k: req.nextUrl.searchParams.get('k') })
+  const k = parsedQuery.ok ? parsedQuery.data.k : null
   const kind: EmailKind = k === 'hero' ? 'hero' : k === 'og' ? 'og' : 'thumb'
-  const id = req.nextUrl.searchParams.get('e') ?? ''
+  const id = parsedQuery.ok ? parsedQuery.data.e ?? '' : ''
   if (!/^[\w-]{8,40}$/.test(id)) return placeholder('Event', kind)
   try {
     const event = await prisma.event.findUnique({

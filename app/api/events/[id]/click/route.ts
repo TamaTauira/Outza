@@ -5,6 +5,7 @@ import { recordSignal } from '@/lib/event-signals'
 import { recordCampaignConversion } from '@/lib/sponsorship-store'
 import { analyticsAllowed } from '@/lib/audience-track'
 import { BEACON_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
+import { eventClickBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,8 +21,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const raw = await req.text().catch(() => '')
   let info = false
   try {
-    const body = raw ? JSON.parse(raw) as { kind?: string } : {}
-    info = body?.kind === 'info'
+    const parsedBody = parseSchema(eventClickBody, raw ? JSON.parse(raw) : {})
+    info = parsedBody.ok && parsedBody.data.kind === 'info'
   } catch { /* older beacons send no body and stay Get tickets */ }
   if (info) {
     const exists = await prisma.event.findUnique({ where: { id }, select: { id: true } })

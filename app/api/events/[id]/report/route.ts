@@ -7,6 +7,7 @@ import { noteCommunityReport } from '@/lib/community'
 import { bumpCounter } from '@/lib/data-health'
 import { checkReportRateLimit, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
 import { sendReportThanks } from '@/lib/customer-mail'
+import { parseSchema, reportBody } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,10 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
-    const b = await req.json().catch(() => ({}))
+    const rawBody = await req.json().catch(() => ({}))
+    const parsedBody = parseSchema(reportBody, rawBody)
+    if (!parsedBody.ok) return NextResponse.json({ error: 'Please choose what is wrong.' }, { status: 400 })
+    const b = parsedBody.data
     const reason = REPORT_REASONS.some((r) => r.key === b.reason) ? String(b.reason) : null
     if (!reason) return NextResponse.json({ error: 'Please choose what is wrong.' }, { status: 400 })
     const details = String(b.details ?? '').trim().slice(0, 2000) || null

@@ -10,6 +10,7 @@ import { consumerAcceptance, promoterAcceptance, signupTermsError } from '@/lib/
 import { recordAcceptance } from '@/lib/terms-accept'
 import { passwordError } from '@/lib/passwords'
 import { loginRequestIp, signupIpKey, takeAuthAttempt, SIGNUP_IP_LIMIT_PER_HOUR } from '@/lib/login-rate-limit'
+import { parseSchema, signupBody } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,10 @@ export async function POST(req: Request) {
         )
       }
     }
-    const body = await req.json().catch(() => ({}))
+    const rawBody = await req.json().catch(() => ({}))
+    const parsedBody = parseSchema(signupBody, rawBody)
+    if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+    const body = parsedBody.data
     const email = String(body.email ?? '').trim().toLowerCase()
     const password = String(body.password ?? '')
     const name = String(body.name ?? body.fullName ?? '').trim() || null

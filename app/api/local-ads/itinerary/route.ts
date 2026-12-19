@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { analyticsAllowed } from '@/lib/audience-track'
 import { LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
+import { localAdsIdsQuery, localAdsItineraryBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,7 +14,9 @@ const live = () => ({ status: 'ACTIVE', endsAt: { gt: new Date() } })
 /** GET ?ids=eventA,eventB -> live paid local recommendations attached to those itinerary events, grouped by event.
  *  Doesn't count impressions: the itinerary keeps them collapsed until the visitor opens them (see POST). */
 export async function GET(req: Request) {
-  const ids = idsFrom(new URL(req.url).searchParams.get('ids'))
+  const parsedQuery = parseSchema(localAdsIdsQuery, { ids: new URL(req.url).searchParams.get('ids') })
+  if (!parsedQuery.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  const ids = idsFrom(parsedQuery.data.ids)
   if (!ids.length) return NextResponse.json({ picks: {} })
   const ads = await prisma.localAd.findMany({
     where: { eventId: { in: ids }, ...live() }, orderBy: { startsAt: 'asc' },
@@ -38,8 +41,10 @@ export async function POST(req: Request) {
   if (!analyticsAllowed(req)) return new NextResponse(null, { status: 204 })
   const limit = await takePublicIpLimit(req, 'local-ads-itinerary', [{ limit: LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
   if (!limit.allowed) return publicRateLimitResponse('Too many requests', limit.retryAfterSec)
-  const body = await req.json().catch(() => ({}))
-  const ids = idsFrom(body?.ids)
+  const rawBody = await req.json().catch(() => ({}))
+  const parsedBody = parseSchema(localAdsItineraryBody, rawBody)
+  if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  const ids = idsFrom(parsedBody.data.ids)
   if (ids.length) await prisma.localAd.updateMany({ where: { id: { in: ids }, ...live() }, data: { views: { increment: 1 } } }).catch((e) => console.error('itinerary local-ad views', e))
   return NextResponse.json({ ok: true })
 }

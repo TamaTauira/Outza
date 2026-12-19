@@ -14,6 +14,7 @@ import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
 import { fakePublicUrl, isRally } from '@/lib/listing-moderation'
+import { cityQuery, parseSchema } from '@/lib/api-schemas'
 
 export const revalidate = 600
 
@@ -264,7 +265,9 @@ const cachedFeatured = unstable_cache(queryFeatured, ['featured-v12'], { revalid
 
 export async function GET(req: NextRequest) {
   try {
-    const city = req.nextUrl.searchParams.get('city') ?? ''
+    const parsedQuery = parseSchema(cityQuery, { city: req.nextUrl.searchParams.get('city') })
+    if (!parsedQuery.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+    const city = parsedQuery.data.city ?? ''
     const validCity = CITY_NAMES.includes(city) ? city : ''
     const day = sydneyToday().toISOString().slice(0, 10)
     const body = await cachedFeatured(validCity, day)

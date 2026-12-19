@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { bumpVenueMetric } from '@/lib/venue-access'
 import { analyticsAllowed } from '@/lib/audience-track'
 import { BEACON_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
+import { parseSchema, venueSignalBody } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const limit = await takePublicIpLimit(req, 'venue-signal', [{ limit: BEACON_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
   if (!limit.allowed) return publicRateLimitResponse('Too many requests', limit.retryAfterSec)
   const { id } = await params
-  const body = await req.json().catch(() => ({}))
+  const rawBody = await req.json().catch(() => ({}))
+  const parsedBody = parseSchema(venueSignalBody, rawBody)
+  if (!parsedBody.ok) return NextResponse.json({ error: 'Unknown signal' }, { status: 400 })
+  const body = parsedBody.data
   const metric = KINDS[String(body?.kind || '')]
   if (!metric) return NextResponse.json({ error: 'Unknown signal' }, { status: 400 })
   await bumpVenueMetric(id, metric).catch(() => {})

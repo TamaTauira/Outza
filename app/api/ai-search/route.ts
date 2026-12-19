@@ -15,6 +15,7 @@ import { isPaidListing } from '@/lib/quality'
 import { nearestCity } from '@/lib/travel'
 import { completeJson, llmConfigured } from '@/lib/llm'
 import { AI_SEARCH_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
+import { aiSearchBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 export type { AiFilters }
@@ -63,7 +64,10 @@ export async function POST(req: NextRequest) {
   const limit = await takePublicIpLimit(req, 'ai-search', [{ limit: AI_SEARCH_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
   if (!limit.allowed) return publicRateLimitResponse('Too many searches in a short time. Give it a moment, then try again.', limit.retryAfterSec)
   try {
-    const body = await req.json().catch(() => ({}))
+    const rawBody = await req.json().catch(() => ({}))
+    const parsedBody = parseSchema(aiSearchBody, rawBody)
+    if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+    const body = parsedBody.data
     const q = String(body?.q ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
     const city = CITY_NAMES.includes(body?.city) ? body.city : ''
     const hints = body?.hints && typeof body.hints === 'object' ? body.hints : null
