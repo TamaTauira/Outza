@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { GUIDE_CACHE_BYTES, guideModelForCache } from './seo-server'
+import { GUIDE_CACHE_BYTES, guideModelForCache, reviveLandingData, serializeLandingData } from './seo-server'
+import type { LandingData, LandingEvent, LandingLocal } from './seo-server'
 import type { GuideDecision } from './local-seo'
 import type { SeasonDecision } from './seasons'
 
@@ -44,4 +45,94 @@ test('guide inventory is cached as the model, under the 2MB data-cache limit', (
   assert.ok(JSON.stringify(bulky).length <= GUIDE_CACHE_BYTES)
   assert.ok(bulky.decisions.length < 8000)
   assert.ok(bulky.decisions.every((d) => d.index))
+})
+
+function landingEvent(i: number): LandingEvent {
+  return {
+    id: `ev-${i}`,
+    title: `Event ${i}`,
+    date: new Date('2026-12-20T00:00:00.000Z'),
+    endDate: i % 2 ? new Date('2026-12-20T03:00:00.000Z') : null,
+    endsAt: i % 2 ? null : new Date('2026-12-20T05:00:00.000Z'),
+    lastVerifiedAt: i % 2 ? new Date('2026-12-19T01:02:03.000Z') : null,
+    imageAsset: null,
+  } as unknown as LandingEvent
+}
+
+function landingLocalRow(): LandingLocal {
+  return {
+    id: 'loc-1', title: 'Local thing', category: 'markets', description: 'A local listing', suburb: 'Newtown',
+    address: '1 King St', startTime: '09:00', endTime: '14:00', priceNote: null, date: '2026-12-20',
+    schedule: 'Weekly', recurring: true, organiserName: 'Someone',
+  }
+}
+
+test('landing data survives the data-cache round trip with real Dates', () => {
+  const data: LandingData = {
+    events: [landingEvent(1), landingEvent(2)],
+    local: [landingLocalRow()],
+    total: 3,
+    from: '2026-12-19',
+    to: '2027-02-17',
+    degraded: false,
+  }
+  const payload = serializeLandingData(data)
+  // The stored payload is plain JSON: a JSON round trip changes nothing.
+  assert.deepEqual(JSON.parse(JSON.stringify(payload)), payload)
+  const revived = reviveLandingData(JSON.parse(JSON.stringify(payload)) as typeof payload)
+  assert.deepEqual(revived, data)
+  assert.ok(revived.events[0].date instanceof Date)
+  assert.equal(revived.events[0].date.toISOString(), '2026-12-20T00:00:00.000Z')
+  assert.ok(revived.events[0].endDate instanceof Date)
+  assert.equal(revived.events[1].endDate, null)
+  assert.ok(revived.events[1].endsAt instanceof Date)
+  assert.equal(revived.events[0].lastVerifiedAt?.toISOString(), '2026-12-19T01:02:03.000Z')
+  assert.equal(revived.events[1].lastVerifiedAt, null)
+})
+
+test('landingData reads through the shared data cache on the totals pattern', () => {
+  const src = read('./seo-server.ts')
+  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
+  assert.match(fill, /\['landing-data-v1'\]/)
+  assert.match(fill, /revalidate: WARMED_READ_REVALIDATE_SECONDS/)
+  assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/)
+  assert.match(fill, /if \(gathered\.data\.degraded \|\| gathered\.partial\) throw new DegradedLandingData\(gathered\.data\)/, 'a degraded or partial gather throws out of the fill, so it is never the value the cache stores')
+  assert.match(fill, /return serializeLandingData\(gathered\.data\)/)
+  const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
+  assert.match(wrapper, /cachedLandingData\(city\.name/)
+  assert.match(wrapper, /reviveLandingData\(filled\)/)
+  assert.match(wrapper, /return err\.data/)
+})
+
+test('the landing gather shares the totals tag and its one invalidation chain', () => {
+  const httpCache = read('./http-cache.ts')
+  assert.match(httpCache, /PUBLIC_EVENT_TAG = 'events-public'/)
+  const pub = read('./public-cache.ts')
+  assert.match(pub, /import \{ PUBLIC_EVENT_TAG \} from '@\/lib\/http-cache'/)
+  assert.match(pub, /revalidateTag\(PUBLIC_EVENT_TAG, 'max'\)/)
+  const refresh = read('./refresh.ts')
+  assert.match(refresh, /async function invalidatePublicListings\(\)/)
+  assert.ok((refresh.match(/await invalidatePublicListings\(\)/g) ?? []).length >= 3, 'finalize, the totals warm and the full cycle all invalidate through the one helper')
+  const src = read('./seo-server.ts')
+  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
+  assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/, 'the gather tags with the same constant the invalidation chain drops')
+})
+
+test('a deadline- or saturation-truncated gather is marked partial, never stored as complete', () => {
+  const src = read('./seo-server.ts')
+  // The slice re-read's nulled fallback is tracked where it happens.
+  const evRegion = src.slice(src.indexOf('export async function landingEvents'), src.indexOf('export type LandingLocal'))
+  assert.match(evRegion, /let rereadNulled = slice\.length > 0/)
+  assert.match(evRegion, /degraded: truncated, rereadNulled/)
+  assert.match(evRegion, /if \(!missing\) rereadNulled = false/, 'only a complete re-read clears the flag')
+  // The local arm's silent skip/saturation is caught in the
+  // composition: the arm marks both itself in the read's tracking
+  // context, and the composition reads exactly that mark.
+  const gather = src.slice(src.indexOf('async function gatherLandingData'), src.indexOf('export const lastRefreshAt'))
+  assert.match(gather, /partial: ev\.rereadNulled \|\| localArmPartial/)
+  assert.match(gather, /localArmPartial = localArmRan && localArmWasCutShort\(\)/, 'the local leg is the arm reporting its own truncation, gated on the arm having run: a late-but-complete arm cannot set it, and neither can saturation in other reads')
+  const localRegion = src.slice(src.indexOf('export async function landingLocal'), src.indexOf('export const landingData'))
+  assert.match(localRegion, /markLocalArmCutShort\(\)/, 'the local arm marks its own silent truncations (the deadline skip and the saturation catch) in the tracking context of the read')
+  const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
+  assert.match(wrapper, /runWithLocalArmTracking/, 'landingData runs its cached read inside the tracking context the arm reports into')
 })
