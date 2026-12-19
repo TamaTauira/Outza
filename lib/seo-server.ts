@@ -303,7 +303,7 @@ export function shapeLandingEvents(rows: LandingEvent[], city: CityDef): Landing
  * exactly what the saturation path already renders through all of them.
  */
 export function degradedLandingResult(from: string, to: string | null) {
-  return { events: [] as LandingEvent[], total: 0, from, to, titles: new Set<string>(), degraded: true }
+  return { events: [] as LandingEvent[], total: 0, from, to, titles: new Set<string>(), degraded: true, rereadNulled: false }
 }
 
 /**
@@ -562,6 +562,12 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // imageUrl, as asset-less rows already do.
     const nulled = (e: LandingEvent) => ({ ...e, sources: null, imageAsset: null, availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent)
     let events: LandingEvent[] = slice.map(nulled)
+    // Whether the returned rows are the nulled fallback rather than
+    // the re-read's full rows: the re-read was skipped (deadline
+    // spent), saturated, or missed a row. A caller that caches (the
+    // landing data cache) must not store the fallback as if it were
+    // the complete gather — see gatherLandingData's partial flag.
+    let rereadNulled = slice.length > 0 && take > 1
     let gatherRereadMs = 0
     // The re-read is gated like every other statement in the gather:
     // not for a totals-only caller (take of 1 — topicTotal never
@@ -571,11 +577,13 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
         const rereadStartedAt = Date.now()
         const full = await withServerStatementTimeout(8_000, (tx) => tx.event.findMany({ where: { id: { in: slice.map((e) => e.id) } }, select: landingSelect }))
         const byId = new Map(full.map((r) => [r.id, r]))
+        let missing = false
         events = slice.map((e) => {
           const f = byId.get(e.id)
-          if (!f) return nulled(e)
+          if (!f) { missing = true; return nulled(e) }
           return { ...presentListing(f), availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent
         })
+        if (!missing) rereadNulled = false
         gatherRereadMs = Date.now() - rereadStartedAt
       } catch (err) {
         if (!isDbSaturation(err)) throw err
@@ -595,7 +603,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // a gather under the threshold is a healthy read and stays silent.
     const gatherTotalMs = Date.now() - gatherStartedAt
     if (gatherTotalMs >= 250) console.info('[guide-gather]', JSON.stringify({ city: city.name, topic: opts.topic ?? null, suburb: opts.suburb ?? null, take, rows: rows.length, total, fetchMs: gatherFetchMs, shapeMs: gatherShapeMs, rereadMs: gatherRereadMs, titlesMs: Date.now() - titlesStartedAt, totalMs: gatherTotalMs }))
-    return { events, total, from, to, titles, degraded: truncated }
+    return { events, total, from, to, titles, degraded: truncated, rereadNulled }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
@@ -651,6 +659,11 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   })).catch((err) => {
     if (!isDbSaturation(err)) throw err
     console.error('landing local skipped, database saturated', city.name, err instanceof Error ? err.message : err)
+    // Saturation is a database condition, not a read condition: a
+    // saturated local read sets the same city mark as a saturated
+    // gather (see the city-cooldown contract in landingEvents), so
+    // gatherLandingData can tell its local arm was cut short.
+    noteCitySaturation(city.name, Date.now())
     return []
   })
   const filter = topic && topic.key !== 'markets' ? TOPIC_FILTER[topic.key] : undefined
@@ -782,23 +795,40 @@ export function reviveLandingData(payload: SerializedLandingData): LandingData {
 /** One real gather of a landing page's data: the landingEvents
  * gather plus the page's local arm, composed exactly as landingData
  * has always composed it. landingData reads it through
- * cachedLandingData; nothing else calls it. */
-async function gatherLandingData(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }): Promise<LandingData> {
+ * cachedLandingData; nothing else calls it.
+ *
+ * The result carries a `partial` flag beside the data: the gather
+ * completed, but a deadline or saturation cut one of its arms short
+ * in a way the result itself does not flag — the local arm skipped
+ * past the render deadline (or saturated) and so contributed
+ * nothing, or the slice re-read fell back to the nulled scan rows.
+ * The computing caller is served the data exactly as the uncached
+ * gather always served it; `partial` exists so the data cache can
+ * refuse to STORE such a result as if it were a complete gather
+ * (a transient single-render degradation must not become an
+ * hour-long cached one). */
+async function gatherLandingData(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }): Promise<{ data: LandingData; partial: boolean }> {
+  const cityCoolingAtStart = cityCoolingDown(city.name, Date.now())
   const ev = await landingEvents(city, { topic: topic?.key, suburb, when, range }, take)
   const datedTopic = !when && (topic?.key === 'tonight' || topic?.key === 'this-weekend')
   const activity = !!topic && topic.key !== 'events' && topic.key !== 'tonight' && topic.key !== 'this-weekend'
   let raw: LandingLocal[] = []
+  let localArmRan = false
   if (range && !topic?.local) {
+    localArmRan = true
     raw = await landingLocal(city, topic, { from: range.from, to: range.to, ...(suburb ? { suburb } : {}) })
   } else if (topic?.local) {
+    localArmRan = true
     raw = await landingLocal(city, topic, {
       ...(suburb ? { suburb } : {}),
       ...(when ? { from: ev.from, to: ev.to ?? ev.from } : {}),
     })
   } else if (!activity && (when || datedTopic)) {
+    localArmRan = true
     raw = await landingLocal(city, null, { from: ev.from, to: ev.to ?? ev.from, ownOnly: true, ...(suburb ? { suburb } : {}) })
   } else if (!topic && !when && suburb) {
     // Organiser-submitted sales and gatherings that never arrived via a ticket feed.
+    localArmRan = true
     raw = await landingLocal(city, null, { suburb, ownOnly: true, from: ev.from, to: addDaysKey(ev.from, 60) })
   }
   // Imported community listings mirror board events; never show the same thing twice.
@@ -815,7 +845,18 @@ async function gatherLandingData(city: CityDef, topic: TopicDef | null, suburb?:
   // alone as the page's total (owner, 2026-12-02: render the
   // page, drop the total when unverified). Zero is the dropped
   // form every total surface already suppresses on.
-  return { events: ev.events, from: ev.from, to: ev.to, local, total: ev.degraded ? 0 : ev.total + local.length, degraded: ev.degraded }
+  const data: LandingData = { events: ev.events, from: ev.from, to: ev.to, local, total: ev.degraded ? 0 : ev.total + local.length, degraded: ev.degraded }
+  // The local arm was cut short if the render deadline is spent by
+  // the time it has run (its skip is silent: it returns [] exactly
+  // as an empty arm does) or if the city picked up a saturation
+  // mark during this gather that it did not start with (the local
+  // arm's own catch sets one, as does the re-read's — the re-read
+  // case is already covered by ev.rereadNulled; a mark set by a
+  // concurrent request can only cost a cache fill, never serve a
+  // wrong result).
+  const renderDeadline = renderDeadlineAt()
+  const localArmPartial = localArmRan && ((renderDeadline !== null && Date.now() >= renderDeadline) || (!cityCoolingAtStart && cityCoolingDown(city.name, Date.now())))
+  return { data, partial: ev.rereadNulled || localArmPartial }
 }
 
 /** When listings were last refreshed from sources (for visible "updated" lines and dateModified). */
@@ -982,11 +1023,11 @@ async function gatherTopicTotal(city: CityDef, topic: TopicDef): Promise<{ total
   return { total: ev.total, local, degraded: ev.degraded }
 }
 
-/** A degraded gather's result, carried out of the data-cache fill
- * as an error: the result is still served to the caller that
- * computed it, but a fill that throws stores nothing, so a degraded
- * result is never the one the shared cache holds (see
- * DegradedTopicTotal). */
+/** A degraded or partial gather's result, carried out of the
+ * data-cache fill as an error: the result is still served to the
+ * caller that computed it, but a fill that throws stores nothing,
+ * so a degraded (or deadline/saturation-truncated) result is never
+ * the one the shared cache holds (see DegradedTopicTotal). */
 class DegradedLandingData extends Error {
   constructor(readonly data: LandingData) {
     super('degraded landing data')
@@ -999,9 +1040,11 @@ class DegradedLandingData extends Error {
  * re-resolves the city and topic inside, and the key carries the
  * city's today — the gather's windows are date-windowed (tonight
  * most sharply, via minutesNow), so yesterday's entry must not be
- * the one a render just past midnight is served. A degraded gather
- * throws out of the fill, so it is never the value the cache
- * stores.
+ * the one a render just past midnight is served. The key scopes
+ * the day, not the minute: within the day a tonight entry ages
+ * under the same one-hour bound the totals' tonight entry already
+ * ages under. A degraded or partial gather throws out of the
+ * fill, so it is never the value the cache stores.
  */
 const cachedLandingData = unstable_cache(
   async (cityName: string, topicKey: string | null, suburb: string | null, take: number, when: WhenKey | null, rangeFrom: string | null, rangeTo: string | null, today: string): Promise<SerializedLandingData> => {
@@ -1009,8 +1052,8 @@ const cachedLandingData = unstable_cache(
     if (!city) return { events: [], local: [], total: 0, from: rangeFrom ?? today, to: rangeTo, degraded: false }
     const topic = topicKey ? TOPICS.find((t) => t.key === topicKey) ?? null : null
     const gathered = await gatherLandingData(city, topic, suburb ?? undefined, take, when ?? undefined, rangeFrom !== null && rangeTo !== null ? { from: rangeFrom, to: rangeTo } : undefined)
-    if (gathered.degraded) throw new DegradedLandingData(gathered)
-    return serializeLandingData(gathered)
+    if (gathered.data.degraded || gathered.partial) throw new DegradedLandingData(gathered.data)
+    return serializeLandingData(gathered.data)
   },
   ['landing-data-v1'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },

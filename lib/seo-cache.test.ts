@@ -96,8 +96,8 @@ test('landingData reads through the shared data cache on the totals pattern', ()
   assert.match(fill, /\['landing-data-v1'\]/)
   assert.match(fill, /revalidate: WARMED_READ_REVALIDATE_SECONDS/)
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/)
-  assert.match(fill, /if \(gathered\.degraded\) throw new DegradedLandingData\(gathered\)/, 'a degraded gather throws out of the fill, so it is never the value the cache stores')
-  assert.match(fill, /return serializeLandingData\(gathered\)/)
+  assert.match(fill, /if \(gathered\.data\.degraded \|\| gathered\.partial\) throw new DegradedLandingData\(gathered\.data\)/, 'a degraded or partial gather throws out of the fill, so it is never the value the cache stores')
+  assert.match(fill, /return serializeLandingData\(gathered\.data\)/)
   const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
   assert.match(wrapper, /cachedLandingData\(city\.name/)
   assert.match(wrapper, /reviveLandingData\(filled\)/)
@@ -116,4 +116,21 @@ test('the landing gather shares the totals tag and its one invalidation chain', 
   const src = read('./seo-server.ts')
   const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/, 'the gather tags with the same constant the invalidation chain drops')
+})
+
+test('a deadline- or saturation-truncated gather is marked partial, never stored as complete', () => {
+  const src = read('./seo-server.ts')
+  // The slice re-read's nulled fallback is tracked where it happens.
+  const evRegion = src.slice(src.indexOf('export async function landingEvents'), src.indexOf('export type LandingLocal'))
+  assert.match(evRegion, /let rereadNulled = slice\.length > 0 && take > 1/)
+  assert.match(evRegion, /degraded: truncated, rereadNulled/)
+  assert.match(evRegion, /if \(!missing\) rereadNulled = false/, 'only a complete re-read clears the flag')
+  // The local arm's silent skip/saturation is caught in the composition:
+  // the deadline check after the arm, and the city saturation mark the
+  // local arm's own catch now sets.
+  const gather = src.slice(src.indexOf('async function gatherLandingData'), src.indexOf('export const lastRefreshAt'))
+  assert.match(gather, /partial: ev\.rereadNulled \|\| localArmPartial/)
+  assert.match(gather, /renderDeadline !== null && Date\.now\(\) >= renderDeadline/)
+  const localRegion = src.slice(src.indexOf('export async function landingLocal'), src.indexOf('export const landingData'))
+  assert.match(localRegion, /noteCitySaturation\(city\.name, Date\.now\(\)\)/, 'a saturated local read marks the city, so the gather can tell its arm was cut short')
 })
