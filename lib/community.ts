@@ -2,6 +2,7 @@
  * Community hub server actions: submit, verify, edit, moderate, count.
  * Mail goes through lib/email.ts. Nothing here invents a From address.
  */
+import 'server-only'
 import { cache } from 'react'
 import { createHash, randomBytes, randomInt } from 'crypto'
 import { prisma } from '@/lib/db'

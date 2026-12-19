@@ -1,3 +1,4 @@
+import 'server-only'
 import Stripe from 'stripe'
 import { prisma } from '@/lib/db'
 import { planDef, priceEnvForBoost, stripeRefundBlocked, type BoostId, type PlanId, ORGANISER_PLANS, PLAN_RANK } from '@/lib/sponsorship'
