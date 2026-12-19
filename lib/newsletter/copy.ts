@@ -4,6 +4,8 @@ import { completeJson, gatewayModel, llmConfiguredAsync } from '@/lib/llm'
 import { priceSummary } from '@/lib/quality'
 import { suburbIsVenueName } from '@/lib/cities'
 import type { NlEvent } from './rank'
+import { firstGoodPreviewOption, hasPlaceholderSyntax, wrongCityMention } from './preview'
+export { goodPreview } from './preview'
 export const SUBJECT_STYLES = ['playful', 'curious', 'event-led'] as const
 export type SubjectStyle = (typeof SUBJECT_STYLES)[number]
 export interface SubjectLine { style: SubjectStyle; subject: string; preview: string }
@@ -174,7 +176,17 @@ JSON shape: {"headline":"max 45 chars","intro":"one or two sentences, max 170 ch
     if (Array.isArray(out.subjects)) {
       const options = out.subjects.filter((x: any) => x && typeof x.subject === 'string' && SUBJECT_STYLES.includes(x.style))
       subjects = SUBJECT_STYLES.map((style) => {
-        const s = options.find((x: any) => x.style === style && goodSubject(x.subject, ctx.recentSubjects, sponsoredTitles, events.map((e) => e.title))
+        // Preview hardening (F-20 / A-8): firstGoodPreviewOption rejects a preview with
+        // placeholder syntax, a subject echo or a wrong-city mention (see ./preview);
+        // the existing banned-word and sponsored-title checks still apply on top. A
+        // style with no usable option stays null and is filled from the fallback pool below.
+        const s = firstGoodPreviewOption(options.filter((x: any) => x.style === style), ctx.city, (x: any) =>
+          goodSubject(x.subject, ctx.recentSubjects, sponsoredTitles, events.map((e) => e.title))
+          // The subject itself must clear the same placeholder and wrong-city
+          // rules as the preview (it does not need the echo check — it IS the
+          // subject): a poisoned option must not smuggle "{city}" or another
+          // city's name in through the subject while its preview stays clean.
+          && !hasPlaceholderSyntax(x.subject) && !wrongCityMention(x.subject, ctx.city)
           && !BANNED.test(String(x.preview ?? '')) && !sponsoredTitles.some((t) => String(x.preview ?? '').includes(t)))
         return s ? { style, subject: s.subject.trim(), preview: String(s.preview ?? '').trim().slice(0, 110) } : null
       }).filter(Boolean) as SubjectLine[]
