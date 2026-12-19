@@ -1,7 +1,7 @@
 import 'server-only'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PrismaClient } from '@prisma/client'
-import { INTERACTIVE_CONNECTION_LIMIT, JOB_CONNECTION_LIMIT, POOL_TIMEOUT_SECONDS, pooledDatabaseUrl } from './db-url'
+import { INTERACTIVE_CONNECTION_LIMIT, JOB_CONNECTION_LIMIT, POOL_TIMEOUT_SECONDS, pooledDatabaseUrl, primaryDatabaseUrl } from './db-url'
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient
@@ -9,7 +9,11 @@ const globalForPrisma = globalThis as unknown as {
 }
 
 function clientFor(connectionLimit: number): PrismaClient {
-  const url = pooledDatabaseUrl(process.env.DATABASE_URL, {
+  // F-13 / B-1 stage 1: prefer DATABASE_URL_RUNTIME (the least-privilege
+  // runtime role) when it is set; primaryDatabaseUrl returns
+  // DATABASE_URL untouched when it is not, so the fallback path is the
+  // pre-split behaviour exactly. See lib/db-url.ts.
+  const url = pooledDatabaseUrl(primaryDatabaseUrl(process.env), {
     connectionLimit,
     poolTimeoutSeconds: POOL_TIMEOUT_SECONDS,
   })
