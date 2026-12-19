@@ -28,6 +28,14 @@ import { takeRateLimit } from '@/lib/upload-rate-limit'
  * there is nothing trustworthy to key on and the bound is skipped, again
  * mirroring the report limiter.
  *
+ * Header trust (latent, re-check before any hosting move): the client-IP
+ * trust order above is safe because Vercel overwrites/sets those headers
+ * at its edge, so a client cannot spoof the values this module keys on.
+ * If the app is ever served off Vercel, or behind an appending proxy/CDN,
+ * the fallback headers (x-forwarded-for, x-real-ip) become
+ * client-influenceable and every limit in this module must be re-checked
+ * before the move ships.
+ *
  * Thresholds sit comfortably above any plausible human use and low
  * enough to bound scripted abuse:
  *
@@ -42,6 +50,13 @@ import { takeRateLimit } from '@/lib/upload-rate-limit'
  *   board fires a few of these a minute across all four beacon routes
  *   combined per route scope; 120 leaves large headroom while stopping
  *   a loop from inflating engagement counters by thousands an hour.
+ * - local-ads itinerary, 10/minute/IP (its own limit, not the shared
+ *   beacon limit): a genuine itinerary view fires ONE call, but each
+ *   call increments views for up to 40 caller-supplied ad ids, so the
+ *   shared 120/minute would allow 120 x 40 = 4,800 increments a minute
+ *   per IP. At 10/minute the ceiling is 10 x 40 = 400 increments a
+ *   minute per IP — still generous headroom for a human opening
+ *   itinerary suggestions.
  * - suggestions and sponsorship quote, 10/hour/IP: both are hand-typed
  *   forms (a suggestion is up to 4,000 chars, a quote request needs a
  *   considered note); nobody legitimately submits either ten times an
@@ -55,6 +70,7 @@ export const AI_SEARCH_LIMIT_PER_MINUTE = 30
 export const LOCAL_EXTRACT_LIMIT_PER_MINUTE = 10
 export const LOCAL_EXTRACT_LIMIT_PER_HOUR = 60
 export const BEACON_LIMIT_PER_MINUTE = 120
+export const LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE = 10
 export const SUGGESTION_LIMIT_PER_HOUR = 10
 export const SPONSORSHIP_QUOTE_LIMIT_PER_HOUR = 10
 

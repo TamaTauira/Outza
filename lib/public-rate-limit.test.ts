@@ -5,6 +5,7 @@ import {
   AI_SEARCH_LIMIT_PER_MINUTE,
   BEACON_LIMIT_PER_MINUTE,
   LOCAL_EXTRACT_LIMIT_PER_HOUR,
+  LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE,
   LOCAL_EXTRACT_LIMIT_PER_MINUTE,
   PUBLIC_WINDOW_HOUR_MS,
   PUBLIC_WINDOW_MINUTE_MS,
@@ -28,9 +29,23 @@ const LIMITS: [string, number, number][] = [
   ['local extract per minute', LOCAL_EXTRACT_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS],
   ['local extract per hour', LOCAL_EXTRACT_LIMIT_PER_HOUR, PUBLIC_WINDOW_HOUR_MS],
   ['beacon per minute', BEACON_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS],
+  ['local-ads itinerary per minute', LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS],
   ['suggestions per hour', SUGGESTION_LIMIT_PER_HOUR, PUBLIC_WINDOW_HOUR_MS],
   ['sponsorship quote per hour', SPONSORSHIP_QUOTE_LIMIT_PER_HOUR, PUBLIC_WINDOW_HOUR_MS],
 ]
+
+test('the exported limit constants equal their intended literal values', () => {
+  // Pin the literals themselves: the threshold tests below feed the
+  // constants in as their own expectations, so a drifted constant would
+  // otherwise pass unnoticed.
+  assert.equal(AI_SEARCH_LIMIT_PER_MINUTE, 30)
+  assert.equal(LOCAL_EXTRACT_LIMIT_PER_MINUTE, 10)
+  assert.equal(LOCAL_EXTRACT_LIMIT_PER_HOUR, 60)
+  assert.equal(BEACON_LIMIT_PER_MINUTE, 120)
+  assert.equal(LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE, 10)
+  assert.equal(SUGGESTION_LIMIT_PER_HOUR, 10)
+  assert.equal(SPONSORSHIP_QUOTE_LIMIT_PER_HOUR, 10)
+})
 
 for (const [name, limit, windowMs] of LIMITS) {
   test(`${name}: the limit trips after N calls in the window and resets when the window expires`, () => {
