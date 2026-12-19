@@ -426,7 +426,7 @@ const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
   'app/api/events/[id]/click/route.ts': {
     sessionUse: 'optional',
     reason:
-      'Public click beacon with OPTIONAL session use: it records an outbound ticket/info click and fully works signed-out; getSessionUser() only adds personalisation/attribution when a session exists (a per-user signal and the campaign-conversion user id) and never gates the handler. Abuse controls (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match the landing/reach beacons' checks: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
+      'Public click beacon with OPTIONAL session use: it records an outbound ticket/info click and fully works signed-out; getSessionUser() only adds personalisation/attribution when a session exists (a per-user signal and the campaign-conversion user id) and never gates the handler. Abuse controls (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match those of the landing/reach beacons: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
   },
   'app/api/events/[id]/report/route.ts': {
     sessionUse: 'optional',
@@ -440,7 +440,7 @@ const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
   'app/api/events/[id]/signal/route.ts': {
     sessionUse: 'optional',
     reason:
-      'Public signal beacon with OPTIONAL session use: it counts a share or itinerary add and fully works signed-out (guests add to the total only and are not de-duplicated); getSessionUser() only de-duplicates signed-in users (counted once per event) and never gates the handler. Abuse controls (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match the landing/reach beacons' checks: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
+      'Public signal beacon with OPTIONAL session use: it counts a share or itinerary add and fully works signed-out (guests add to the total only and are not de-duplicated); getSessionUser() only de-duplicates signed-in users (counted once per event) and never gates the handler. Abuse controls (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match those of the landing/reach beacons: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
   },
   'app/api/events/stats/route.ts': {
     reason: 'Public aggregate catalogue counts, served cached; no account or personal data.',
@@ -476,7 +476,7 @@ const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
   },
   'app/api/local-ads/itinerary/route.ts': {
     reason:
-      'Public local-ad picks are advertising content attached to public itinerary events; the POST only counts impressions of live ads (ids bounded to 40 in the route). Abuse controls on the POST (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match the landing/reach beacons' checks: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus its own per-IP rate limit of 10 calls a minute via takePublicIpLimit (lib/public-rate-limit; each call can increment up to 40 ad ids). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited. The GET is a read of public picks and takes no counter.',
+      'Public local-ad picks are advertising content attached to public itinerary events; the POST only counts impressions of live ads (ids bounded to 40 in the route). Abuse controls on the POST (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match those of the landing/reach beacons: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus its own per-IP rate limit of 10 calls a minute via takePublicIpLimit (lib/public-rate-limit; each call can increment up to 40 ad ids). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited. The GET is a read of public picks and takes no counter.',
   },
   'app/api/local/extract/route.ts': {
     reason:
@@ -522,7 +522,7 @@ const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
   },
   'app/api/venues/[id]/signal/route.ts': {
     reason:
-      'Public venue-profile signal beacon: it only increments the allowlisted metric kinds named in the route. Abuse controls (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match the landing/reach beacons' checks: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
+      'Public venue-profile signal beacon: it only increments the allowlisted metric kinds named in the route. Abuse controls (Phase 2 Job 4): the shared beacon gate analyticsAllowed (lib/audience-track — its checks match those of the landing/reach beacons: bot/prefetch user-agent rejection and the same-origin sec-fetch-site check; gated requests here get a silent 204) plus a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit). Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
   },
   'app/s/[code]/route.ts': {
     reason:
