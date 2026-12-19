@@ -27,8 +27,10 @@ import { CITIES, CITY_LABELS } from '@/lib/cities'
  *    label, or an alternate/Indigenous name (Naarm, Meanjin, Boorloo,
  *    Tarntanya, Nipaluna, Garramilla, Fremantle, …), plus Sydney's region
  *    fragment "NSW Coast" on its own. Matching runs on text that is
- *    NFKC-normalised and confusable-folded (Cyrillic look-alikes for Latin
- *    letters fold to the Latin letter), and a space-squashed form is also
+ *    NFKC-normalised, confusable-folded (Cyrillic/Greek/Armenian look-alikes
+ *    for Latin letters fold to the Latin letter) and diacritic-stripped
+ *    (NFD-decomposed, combining marks removed, so "Mélbourne" normalises to
+ *    "melbourne"), and a space-squashed form is also
  *    tested, so a name split by punctuation or spacing ("Mel-bourne",
  *    "Mel Bourne") still matches. The digest's own city — by plain name,
  *    public label or alias — is fine, as are non-catalogue places in its
@@ -38,23 +40,42 @@ import { CITIES, CITY_LABELS } from '@/lib/cities'
  */
 
 /**
- * Cyrillic (and a few Greek) letters that look like Latin letters, folded to
- * the Latin letter before matching so a confusable spelling of a city name
- * ("Mеlbourne" with a Cyrillic е) cannot slip past the plain-name check.
- * Keys are lowercase; the input is lowercased before folding.
+ * Cyrillic, Greek and Armenian letters that look like (or sound out) Latin
+ * letters, folded to the Latin letter before matching so a confusable
+ * spelling of a city name ("Mеlbourne" with a Cyrillic е) cannot slip past
+ * the plain-name check. Keys are lowercase; the input is lowercased before
+ * folding. The map carries at least one source for every Latin letter a
+ * catalogue city name or alias uses: a b c d e f g h i j k l m n o p r s t
+ * u v w x y.
  */
 const CONFUSABLES: Record<string, string> = {
   'а': 'a', 'в': 'b', 'с': 'c', 'ԁ': 'd', 'е': 'e', 'һ': 'h', 'н': 'h',
   'і': 'i', 'ј': 'j', 'к': 'k', 'м': 'm', 'о': 'o', 'р': 'p', 'ѕ': 's',
-  'т': 't', 'х': 'x', 'у': 'y',
-  'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p',
-  'τ': 't', 'χ': 'x',
+  'т': 't', 'х': 'x', 'у': 'y', 'я': 'r',
+  'α': 'a', 'ε': 'e', 'γ': 'g', 'η': 'n', 'ι': 'i', 'κ': 'k', 'λ': 'l',
+  'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'φ': 'f', 'χ': 'x', 'ω': 'w',
+  'ɡ': 'g', 'ӏ': 'l',
+  'ս': 'u', 'ր': 'r', 'օ': 'o',
 }
-const foldConfusables = (s: string) => s.replace(/[а-яԁα-ω]/g, (ch) => CONFUSABLES[ch] ?? ch)
+const foldConfusables = (s: string) => s.replace(/[а-яԁα-ωɡӏա-ֆ]/g, (ch) => CONFUSABLES[ch] ?? ch)
 
-/** Unicode-normalise (NFKC folds full-width forms like ｛｝ to {}), fold confusables, then strip to [a-z0-9 ]. */
+/**
+ * Unicode-normalise, fold confusables, strip diacritics, then strip to
+ * [a-z0-9 ]. Order: NFKC first (folds full-width forms like ｛｝ to {} and
+ * compatibility characters to their plain forms), then the confusable fold
+ * (its keys are the post-NFKC lowercase forms), then NFD decomposition with
+ * the combining marks (U+0300–U+036F) removed, so an accented spelling of a
+ * city name ("Mélbourne", "Melbourné") normalises to the plain name and is
+ * caught by the city check. The strip is internal to matching only — the
+ * caller's string is never modified or shipped in normalised form.
+ */
 const norm = (s: string) =>
-  foldConfusables(s.normalize('NFKC').toLowerCase()).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()
+  foldConfusables(s.normalize('NFKC').toLowerCase())
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 const words = (s: string) => new Set(norm(s).split(' ').filter((w) => w.length > 2))
 const containsPhrase = (normText: string, normPhrase: string) => !!normPhrase && ` ${normText} `.includes(` ${normPhrase} `)
 const squash = (normText: string) => normText.replace(/ /g, '')

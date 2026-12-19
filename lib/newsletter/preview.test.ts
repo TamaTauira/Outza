@@ -181,3 +181,39 @@ test('longer words that merely contain a city name still pass', () => {
   assert.equal(wrongCityMention('Darwinism on display at the gallery', 'Sydney'), null)
   assert.equal(goodPreview('Darwinism on display at the gallery', { subject: SUBJECT, city: 'Sydney' }), true)
 })
+
+test('a city name with diacritics still matches (diacritic evasion)', () => {
+  // norm() strips diacritics (NFD + combining-mark removal) before matching,
+  // so an accented spelling of another city normalises to the plain name.
+  assert.equal(wrongCityMention('Mélbourne is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Mélbourne is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(wrongCityMention('Melbourné is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Melbourné is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  // Diacritics and a Cyrillic look-alike in the same spelling are both folded.
+  assert.equal(wrongCityMention('Mеlbourné is calling with gigs all week', 'Sydney'), 'Melbourne')
+  // The digest's own city spelled with a diacritic is still its own city.
+  assert.equal(goodPreview('Handpicked gigs around Mélbourne this week', { subject: SUBJECT, city: 'Melbourne' }), true)
+})
+
+test('Greek upsilon and Armenian look-alikes fold to Latin (fold-map gaps)', () => {
+  // υ = U+03C5 (Greek upsilon) folds to u.
+  assert.equal(wrongCityMention('Melboυrne is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Melboυrne is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  // օ = U+0585 (Armenian oh) folds to o.
+  assert.equal(wrongCityMention('Melbօurne is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Melbօurne is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  // ս = U+057D (Armenian seh) folds to u.
+  assert.equal(wrongCityMention('Melboսrne is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Melboսrne is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+})
+
+test('legitimate accented copy is not broken by diacritic stripping', () => {
+  // Diacritic stripping is internal to matching only: accented everyday words
+  // name no catalogue city, pass clean, and the shipped string is the
+  // original — goodPreview only ever returns a boolean, never a normalised
+  // copy of the preview.
+  const accented = 'Café nights, naïve pop and crème brûlée worth leaving the house for'
+  assert.equal(wrongCityMention(accented, 'Sydney'), null)
+  assert.equal(goodPreview(accented, { subject: SUBJECT, city: 'Sydney' }), true)
+  assert.equal(previewEchoesSubject(accented, SUBJECT), false)
+})
