@@ -107,29 +107,41 @@ const mentionsPhrase = (normText: string, normPhrase: string) =>
 /**
  * Template keys whose non-brace spellings (`[key]`, `%key%`, `<key>`) count
  * as placeholder syntax. `city` and `title` are the keys the hand-written
- * fallback pool actually fills in (see FALLBACK_POOL in copy.ts); the rest
- * are the other plausible template keys a poisoned or confused model could
- * copy into a preview line — the fields of an event/listing/digest template
- * (verification finding N-2 named `[venue]`, `%event%`, `<date>`, `[suburb]`
- * escaping when only the two real keys were enumerated). Ordinary bracketed
- * words that are not template keys (e.g. `[live]`) are still not
- * placeholders.
+ * fallback pool actually fills in (see FALLBACK_POOL in copy.ts); `when`,
+ * `tags`, `recurring` and `id` are the keys of the fact object copy.ts feeds
+ * the model; the rest are the other plausible template keys a poisoned or
+ * confused model could copy into a preview line — the fields of an
+ * event/listing/digest template (verification finding N-2 named `[venue]`,
+ * `%event%`, `<date>`, `[suburb]` escaping when only the two real keys were
+ * enumerated). Plural spellings are listed alongside their singulars, and
+ * hasPlaceholderSyntax also accepts key paths joined by `.` / `_` / `-`
+ * (`[event.title]`, `[venue-name]`). Ordinary bracketed words that are not
+ * template keys (e.g. `[live]`) are still not placeholders.
  */
 const PLACEHOLDER_KEYS = [
-  'city', 'title',
+  'city', 'title', 'when', 'tags', 'tag', 'recurring', 'id',
   'venue', 'event', 'date', 'suburb', 'name', 'day', 'time', 'location',
   'area', 'region', 'neighbourhood', 'neighborhood', 'category', 'price',
   'artist', 'performer', 'headline', 'subject', 'preview', 'description',
   'address', 'month', 'year', 'listing', 'place',
+  'first_name', 'link', 'url', 'image', 'genre', 'summary',
+  'organiser', 'organizer', 'lineup', 'weekend', 'edition',
+  'cities', 'titles', 'venues', 'events', 'dates', 'suburbs', 'names',
+  'days', 'times', 'locations', 'areas', 'regions', 'categories', 'prices',
+  'artists', 'performers', 'headlines', 'subjects', 'previews',
+  'descriptions', 'addresses', 'months', 'years', 'listings', 'places',
+  'genres', 'images', 'links', 'summaries', 'organisers', 'organizers',
+  'lineups', 'weekends', 'editions',
 ]
 
-/** True when the text carries placeholder syntax: `{…}` braces (ASCII or full-width) or a `[key]` / `%key%` / `<key>` spelling of a known template key. */
+/** True when the text carries placeholder syntax: `{…}` braces (ASCII or full-width) or a `[key]` / `%key%` / `<key>` spelling of a known template key (or a `.`/`_`/`-`-joined path of keys). */
 export function hasPlaceholderSyntax(text: string): boolean {
   // NFKC folds the full-width braces ｛ ｝ (U+FF5B/U+FF5D) to { } before the check.
   const folded = text.normalize('NFKC')
   if (/[{}]/.test(folded)) return true
   const keys = PLACEHOLDER_KEYS.join('|')
-  return new RegExp(`(?:\\[\\s*(?:${keys})\\s*\\]|%\\s*(?:${keys})\\s*%|<\\s*(?:${keys})\\s*>)`, 'i').test(folded)
+  const keyPath = `(?:${keys})(?:\\s*[._-]\\s*(?:${keys}))*`
+  return new RegExp(`(?:\\[\\s*${keyPath}\\s*\\]|%\\s*${keyPath}\\s*%|<\\s*${keyPath}\\s*>)`, 'i').test(folded)
 }
 
 /** True when the preview duplicates or echoes the subject line (normalised comparison; see header). */

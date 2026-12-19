@@ -165,6 +165,23 @@ test('non-brace placeholder spellings of a template key are rejected', () => {
   assert.equal(hasPlaceholderSyntax('Gigs around [suburb] this week'), true)
   assert.equal(hasPlaceholderSyntax('Dear %name%, your week in gigs'), true)
   assert.equal(hasPlaceholderSyntax('Meet you at <location> tonight'), true)
+  // The keys of the fact object copy.ts feeds the model are covered too.
+  assert.equal(hasPlaceholderSyntax('Happening [when] near you'), true)
+  assert.equal(hasPlaceholderSyntax('Your %tags% picks are in'), true)
+  assert.equal(hasPlaceholderSyntax('A [recurring] favourite returns'), true)
+  // Plural spellings of the keys are placeholders too.
+  assert.equal(hasPlaceholderSyntax('Live from [venues] this Friday'), true)
+  assert.equal(hasPlaceholderSyntax('Your %events% this week'), true)
+  assert.equal(hasPlaceholderSyntax('Happening on <dates> near you'), true)
+  assert.equal(hasPlaceholderSyntax('Gigs across [categories] this week'), true)
+  // Dotted / underscored / hyphenated key paths are placeholders too.
+  assert.equal(hasPlaceholderSyntax('Now showing: [event.title]'), true)
+  assert.equal(hasPlaceholderSyntax('Now showing: %event.date%'), true)
+  assert.equal(hasPlaceholderSyntax('Now showing: <venue.name>'), true)
+  assert.equal(hasPlaceholderSyntax('Dear [first_name], your week in gigs'), true)
+  assert.equal(hasPlaceholderSyntax('Live from [venue-name] this Friday'), true)
+  // A compound whose second segment is not a template key is not a placeholder.
+  assert.equal(hasPlaceholderSyntax('Your [city-guide] to the weekend'), false)
   // Brackets around an ordinary word are not a placeholder.
   assert.equal(hasPlaceholderSyntax('Gigs [live] and markets around Sydney this week'), false)
 })
