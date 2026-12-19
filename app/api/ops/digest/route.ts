@@ -1,4 +1,4 @@
-import { consumeDigestLink, digestDecidedPath, digestResultPage } from '@/lib/ops/digest-link'
+import { consumeDigestLink, digestConfirmPage, digestDecidedPath, digestResultPage, verifyDigestLink } from '@/lib/ops/digest-link'
 import { applyDigestDecision } from '@/lib/ops/decide-item'
 import { prismaDigestStore } from '@/lib/ops/digest-store'
 import { ensureOpsTables } from '@/lib/ops/ensure'
@@ -10,14 +10,47 @@ function text(result: Parameters<typeof digestResultPage>[0], status = 200) {
   return new Response(digestResultPage(result), { status, headers: { 'content-type': 'text/html; charset=utf-8' } })
 }
 
+function html(body: string, status = 200) {
+  return new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'x-robots-tag': 'noindex' } })
+}
+
 /**
- * One-click approve or decline from the weekly email. Each link works once.
- * An applied decision lands on the Operations queue with the item marked as
- * decided, so the owner keeps working there instead of returning to the
- * email. Signed out, the same destination rides through the login page.
+ * Confirm-then-apply for the weekly email's approve/decline links (F-05).
+ *
+ * GET only VERIFIES the token (signature, expiry, stored-hash match,
+ * still unused, item still OPEN) and renders a confirmation page naming
+ * the action and the item. It consumes nothing and applies nothing, so a
+ * mail scanner or link prefetcher following the link cannot decide the
+ * item — and cannot burn the token either.
+ *
+ * POST performs the decision: the same single-use consume path as before
+ * (atomic claim on the token and a conditional OPEN → decided claim on
+ * the item). The token is read from the confirmation form's body; a
+ * ?token= query value is also accepted on POST, because the POST itself
+ * is the deliberate apply step and the single-use claims are unchanged.
+ * An applied decision lands on the Operations queue with the item marked
+ * as decided; signed out, the same destination rides through login.
  */
 export async function GET(req: Request) {
   const token = new URL(req.url).searchParams.get('token') ?? ''
+  if (!token) return text({ status: 'invalid' }, 400)
+  try {
+    await ensureOpsTables()
+  } catch {
+    return text({ status: 'invalid' }, 500)
+  }
+  const verified = await verifyDigestLink({ token, store: prismaDigestStore() })
+  if (verified.status === 'ready') {
+    return html(digestConfirmPage({ action: verified.action, item: verified.item, token }))
+  }
+  const status = verified.status === 'used' ? 409 : 400
+  return text(verified, status)
+}
+
+export async function POST(req: Request) {
+  const form = await req.formData().catch(() => null)
+  const fromForm = form ? String(form.get('token') ?? '') : ''
+  const token = fromForm || new URL(req.url).searchParams.get('token') || ''
   if (!token) return text({ status: 'invalid' }, 400)
   try {
     await ensureOpsTables()
