@@ -1,3 +1,4 @@
+import 'server-only'
 import { saveEvent, sleep } from '@/lib/event-store'
 import { usableUrl } from '@/lib/listing-link'
 import { noteSourceSaved, sourceFetchSignal, yieldIfBudget } from '@/lib/source-budget'

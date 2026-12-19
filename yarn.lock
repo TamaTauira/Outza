@@ -4859,6 +4859,7 @@ __metadata:
     react-select: "npm:5.10.2"
     react-use: "npm:17.6.1"
     recharts: "npm:2.15.3"
+    server-only: "npm:^0.0.1"
     sharp: "npm:0.35.5"
     sonner: "npm:1.5.0"
     stripe: "npm:18.5.0"
@@ -10196,6 +10197,13 @@ __metadata:
   bin:
     sentry: dist/bin.cjs
   checksum: 10c0/053293ad91e10547ab558cce478602c29df0b236cab5b59b62c02d9283d862f427d8d30fef969c7ea019eb954025772ac0b74fb7b8c43c4d00d4caa404bfeb68
+  languageName: node
+  linkType: hard
+
+"server-only@npm:^0.0.1":
+  version: 0.0.1
+  resolution: "server-only@npm:0.0.1"
+  checksum: 10c0/4704f0ef85da0be981af6d4ed8e739d39bcfd265b9c246a684060acda5642d0fdc6daffc2308e71e2682c5f508090978802eae0a77623c9b90a49f9ae68048d6
   languageName: node
   linkType: hard
 

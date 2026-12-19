@@ -1,3 +1,4 @@
+import 'server-only'
 import { timingSafeEqual } from 'crypto'
 
 type HeaderSource = { headers: { get(name: string): string | null } }

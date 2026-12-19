@@ -1,3 +1,4 @@
+import 'server-only'
 import { createGateway } from '@ai-sdk/gateway'
 import { getVercelOidcToken } from '@vercel/oidc'
 import { generateText, Output, type ModelMessage } from 'ai'

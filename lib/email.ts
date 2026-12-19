@@ -11,6 +11,7 @@
  * Yahoo allows about 500 messages a day. SMTP sends are queued one at a time
  * with a short gap, and further sends stop once that cap is hit.
  */
+import 'server-only'
 import { createHash } from 'crypto'
 import nodemailer from 'nodemailer'
 import type { Transporter } from 'nodemailer'

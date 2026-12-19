@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": [
+        "./*"
+      ],
+      "server-only": [
+        "./lib/test-stubs/server-only.ts"
+      ]
+    }
+  }
+}
