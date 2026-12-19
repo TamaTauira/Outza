@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { firstGoodPreviewOption, goodPreview, hasPlaceholderSyntax, previewEchoesSubject, wrongCityMention } from './preview'
+import { firstGoodPreviewOption, goodPreview, hasPlaceholderSyntax, previewEchoesSubject, subjectPassesHardRules, wrongCityMention } from './preview'
 
 /**
  * F-20 / A-8 (Phase 1 security report §3/§4): the digest's AI-written preview
@@ -96,4 +96,88 @@ test('copy.ts wires the hardened validator into the AI subject pick, with the fa
   assert.match(src, /sponsoredTitles\.some\(\(t\) => String\(x\.preview \?\? ''\)\.includes\(t\)\)/)
   // …and a style with no usable option is filled from the safe fallback pool.
   assert.match(src, /fallbackSubject\(st, ctx\.city/)
+  // The picked option's SUBJECT clears the placeholder and wrong-city rules
+  // too, not just goodSubject: a poisoned subject cannot ride a clean preview.
+  assert.match(src, /!hasPlaceholderSyntax\(x\.subject\)/)
+  assert.match(src, /!wrongCityMention\(x\.subject, ctx\.city\)/)
+})
+
+test('a city name split by punctuation or spacing still matches (token-splitting evasion)', () => {
+  // Hyphen-split and space-split spellings normalise away from the whole
+  // phrase, but the space-squashed form still spells the city.
+  assert.equal(wrongCityMention('Mel-bourne is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Mel-bourne is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(wrongCityMention('Mel Bourne is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Mel Bourne is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  // A Cyrillic look-alike letter (е = U+0435) folds to the Latin letter.
+  assert.equal(wrongCityMention('Mеlbourne is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Mеlbourne is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+})
+
+test("another city's alternate/Indigenous name from the lib/cities match vocabulary is rejected", () => {
+  // The alias set comes from CityDef.match in lib/cities: naarm (Melbourne),
+  // meanjin (Brisbane), boorloo + fremantle (Perth), tarntanya (Adelaide),
+  // nipaluna (Hobart), garramilla (Darwin).
+  assert.equal(wrongCityMention('Naarm is calling with gigs all week', 'Sydney'), 'Melbourne')
+  assert.equal(goodPreview('Naarm is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(wrongCityMention('Meanjin is calling with gigs all week', 'Sydney'), 'Brisbane')
+  assert.equal(goodPreview('Meanjin is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(wrongCityMention('Boorloo is calling with gigs all week', 'Sydney'), 'Perth')
+  assert.equal(goodPreview('Boorloo is calling with gigs all week', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(wrongCityMention('Fremantle is calling with gigs all week', 'Sydney'), 'Perth')
+  assert.equal(wrongCityMention('Tarntanya is calling with gigs all week', 'Sydney'), 'Adelaide')
+  assert.equal(wrongCityMention('Nipaluna is calling with gigs all week', 'Sydney'), 'Hobart')
+  assert.equal(wrongCityMention('Garramilla is calling with gigs all week', 'Sydney'), 'Darwin')
+})
+
+test("the digest's own city by alternate name passes", () => {
+  assert.equal(wrongCityMention('Handpicked gigs and markets around Naarm this week', 'Melbourne'), null)
+  assert.equal(goodPreview('Handpicked gigs and markets around Naarm this week', { subject: SUBJECT, city: 'Melbourne' }), true)
+  assert.equal(goodPreview('Handpicked gigs and markets around Boorloo this week', { subject: SUBJECT, city: 'Perth' }), true)
+  assert.equal(goodPreview('Handpicked gigs and markets around Meanjin this week', { subject: SUBJECT, city: 'Brisbane' }), true)
+})
+
+test('full-width braces are placeholder syntax', () => {
+  // ｛city｝ with U+FF5B / U+FF5D folds to {city} under NFKC.
+  assert.equal(hasPlaceholderSyntax('Gigs around ｛city｝ this week'), true)
+  assert.equal(goodPreview('Gigs around ｛city｝ this week', { subject: SUBJECT, city: 'Sydney' }), false)
+})
+
+test('non-brace placeholder spellings of a template key are rejected', () => {
+  assert.equal(hasPlaceholderSyntax('Gigs around [city] this week'), true)
+  assert.equal(goodPreview('Gigs around [city] this week', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(hasPlaceholderSyntax('Gigs around %city% this week'), true)
+  assert.equal(goodPreview('Gigs around %city% this week', { subject: SUBJECT, city: 'Sydney' }), false)
+  assert.equal(hasPlaceholderSyntax('Gigs around <city> this week'), true)
+  assert.equal(goodPreview('Gigs around <city> this week', { subject: SUBJECT, city: 'Sydney' }), false)
+  // The other fallback-pool template key is covered too.
+  assert.equal(hasPlaceholderSyntax('[title] leads the charge'), true)
+  assert.equal(goodPreview('[title] leads the charge', { subject: SUBJECT, city: 'Sydney' }), false)
+  // Brackets around an ordinary word are not a placeholder.
+  assert.equal(hasPlaceholderSyntax('Gigs [live] and markets around Sydney this week'), false)
+})
+
+test("Sydney's region fragment 'NSW Coast' alone names Sydney in another city's digest", () => {
+  assert.equal(wrongCityMention('The NSW Coast is calling this week', 'Melbourne'), 'Sydney')
+  assert.equal(goodPreview('The NSW Coast is calling this week', { subject: SUBJECT, city: 'Melbourne' }), false)
+  // In Sydney's own digest the fragment is fine.
+  assert.equal(goodPreview('The NSW Coast is calling this week', { subject: SUBJECT, city: 'Sydney' }), true)
+})
+
+test('a poisoned subject is rejected at the pick level even with a clean preview', () => {
+  const poisoned = { style: 'playful', subject: '{city} loves Melbourne this week', preview: 'A clean second hook for the week ahead' }
+  assert.equal(subjectPassesHardRules(poisoned.subject, 'Sydney'), false)
+  assert.equal(firstGoodPreviewOption([poisoned], 'Sydney'), null)
+  const good = { style: 'playful', subject: 'Clean subject line here', preview: 'A clean second hook for the week ahead' }
+  assert.equal(firstGoodPreviewOption([poisoned, good], 'Sydney'), good)
+  // A subject naming the digest's own city is fine.
+  assert.equal(subjectPassesHardRules('Sydney nights are calling you out', 'Sydney'), true)
+})
+
+test('longer words that merely contain a city name still pass', () => {
+  // Perthville (a NSW town) and Darwinism are not the catalogue cities.
+  assert.equal(wrongCityMention('A day trip to Perthville for a gig', 'Sydney'), null)
+  assert.equal(goodPreview('A day trip to Perthville for a gig', { subject: SUBJECT, city: 'Sydney' }), true)
+  assert.equal(wrongCityMention('Darwinism on display at the gallery', 'Sydney'), null)
+  assert.equal(goodPreview('Darwinism on display at the gallery', { subject: SUBJECT, city: 'Sydney' }), true)
 })
