@@ -43,12 +43,31 @@ import test from 'node:test'
 // routes) that would otherwise desync string tracking and blank the
 // genuine guard call that follows. Residual bound, honestly stated:
 // the regex/division decision is the standard previous-token
-// heuristic, not a full parse — a pathological case it misjudges can
-// still desync stripping. That failure remains fail-CLOSED: it can
-// make a genuinely guarded route look unguarded (this test fails and
-// a human looks), never the reverse — a desync cannot manufacture a
-// guard call in an unguarded route, so no unguarded route passes
-// because of it.
+// heuristic, not a full parse, and it can misjudge in BOTH
+// directions:
+//
+//   - Division misjudged as a regex: a `/` the heuristic takes for a
+//     regex opener (after an operator or a recognised keyword) when
+//     the code meant division swallows the following code as
+//     "regex contents" and blanks it, so a genuinely guarded route
+//     can look unguarded. This direction is fail-CLOSED — this test
+//     fails and a human looks.
+//
+//   - Regex misjudged as division: a regex literal in
+//     expression-statement position — after `)`, `]`, `}`, or a
+//     keyword outside the recognised set (the set lives in
+//     stripCommentsAndImports below) — is treated as division, so
+//     its contents are NOT blanked and stay scannable. Guard-shaped
+//     text inside such a regex could therefore in principle
+//     classify an unguarded route as guarded. This direction is
+//     NOT fail-closed, and this header does not claim otherwise.
+//     No route in the current tree uses those positions in a way
+//     that affects its classification (verified against the tree
+//     at census time, when this bound was rewritten), and the
+//     self-check fixtures at the end of this file pin the
+//     scanner's actual behaviour in those positions so the
+//     residual stays visible: if a scanner improvement changes
+//     them, the fixtures fail and must be updated deliberately.
 
 type Guard = { name: string; pattern: RegExp }
 
@@ -224,7 +243,7 @@ export function stripCommentsAndImports(source: string): string {
       const prev = j >= 0 ? out[j] : ''
       const prevWord = /[\w$]/.test(prev) ? out.slice(0, j + 1).match(/[\w$]+$/)?.[0] ?? '' : ''
       const regexKeywords = new Set([
-        'return', 'typeof', 'case', 'delete', 'void', 'in', 'instanceof', 'new', 'await', 'yield', 'else', 'do',
+        'return', 'typeof', 'case', 'delete', 'void', 'in', 'instanceof', 'new', 'await', 'yield', 'else', 'do', 'throw',
       ])
       const canStartRegex =
         prev === '' ||
@@ -961,4 +980,68 @@ test('self-check: the walk sees route.js and pages/api handlers, not just route.
   // Fixture-only: no assertion about what the real tree contains today.
   // A legitimate route.js or pages/api handler added tomorrow must be
   // picked up by the census, not fail this self-check for existing.
+})
+
+test('self-check: documented heuristic residual — a regex in expression-statement position is treated as division', () => {
+  const noLib = () => null
+  // DOCUMENTED HEURISTIC RESIDUAL (see the header bound): the
+  // previous-token heuristic treats a regex in expression-statement
+  // position — after `)`, `]`, `}`, or a keyword outside the
+  // recognised set — as division, leaving its contents scannable.
+  // These fixtures pin the classification the shipped scanner
+  // ACTUALLY produces in each position, so the residual stays
+  // visible in the suite. The `)` and `}` assertions are NOT passes
+  // to be proud of: the scanner is fooled there, and the assertions
+  // say so. If a future scanner improvement changes any position's
+  // behaviour, its assertion fails and must be updated deliberately,
+  // together with the header bound.
+
+  // Position 1: after `)` — `if (ok) /getSessionUser()/.test(x)`.
+  // KNOWN RESIDUAL: treated as division, the regex contents stay
+  // scannable, so the guard-shaped text inside the regex classifies
+  // this otherwise-unguarded route as guarded.
+  const afterParen = {
+    route: 'app/api/fake-residual-paren/route.ts',
+    source: [
+      'export async function GET() {',
+      "  const label = 'x'",
+      '  if (ok) /getSessionUser()/.test(label)',
+      '  return Response.json({ secret: true })',
+      '}',
+    ].join('\n'),
+  }
+  assert.equal(stripCommentsAndImports(afterParen.source).includes('getSessionUser'), true)
+  assert.deepEqual(unguardedRoutes([afterParen], noLib), [])
+
+  // Position 2: statement-leading regex after a block (after `}`).
+  // KNOWN RESIDUAL: the same misjudgement — treated as division, the
+  // regex contents stay scannable and classify this
+  // otherwise-unguarded route as guarded.
+  const afterBlock = {
+    route: 'app/api/fake-residual-block/route.ts',
+    source: [
+      'export async function GET() {',
+      '  if (ready) { touch() }',
+      "  /getSessionUser()/.test('x')",
+      '  return Response.json({ secret: true })',
+      '}',
+    ].join('\n'),
+  }
+  assert.equal(stripCommentsAndImports(afterBlock.source).includes('getSessionUser'), true)
+  assert.deepEqual(unguardedRoutes([afterBlock], noLib), [])
+
+  // Position 3: after `throw` — `throw` IS in the recognised keyword
+  // set, so `throw /CRON_SECRET/.test(x)` opens a real regex state:
+  // its contents are blanked, the guard-shaped text inside does NOT
+  // count, and the route is classified unguarded.
+  const afterThrow = {
+    route: 'app/api/fake-residual-throw/route.ts',
+    source: [
+      'export async function GET() {',
+      "  throw /CRON_SECRET/.test(x) ? new Error('denied') : new Error('also denied')",
+      '}',
+    ].join('\n'),
+  }
+  assert.equal(stripCommentsAndImports(afterThrow.source).includes('CRON_SECRET'), false)
+  assert.deepEqual(unguardedRoutes([afterThrow], noLib), [afterThrow.route])
 })
