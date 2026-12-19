@@ -70,7 +70,8 @@
 -- operator did not supply it via -v runtime_password=... (psql -v
 -- values are set before the file runs; an unconditional \set here
 -- would overwrite them and make the documented invocation unusable).
-\ifndef runtime_password
+\if :{?runtime_password}
+\else
 \set runtime_password 'REPLACE_ME__operator_sets_a_real_password_at_run_time'
 \endif
 
@@ -79,8 +80,8 @@ BEGIN;
 -- FAIL-SAFE GUARD (see header): raises an exception while the
 -- placeholder stands. Inside the transaction wrapper, the raise
 -- aborts the transaction and nothing in this file can commit.
-SELECT 1 / (CASE WHEN :'runtime_password' = 'REPLACE_ME__operator_sets_a_real_password_at_run_time' THEN 0 ELSE 1 END) AS password_guard;
-SELECT format('DO $$ BEGIN IF %L = %L THEN RAISE EXCEPTION %L; END IF; END $$;', :'runtime_password', 'REPLACE_ME__operator_sets_a_real_password_at_run_time', 'runtime_password is still the placeholder') \gexec
+SELECT 1 / (CASE WHEN :'runtime_password' IN ('REPLACE_ME__operator_sets_a_real_password_at_run_time', '') THEN 0 ELSE 1 END) AS password_guard;
+SELECT format('DO $$ BEGIN IF %L IN (%L, %L) THEN RAISE EXCEPTION %L; END IF; END $$;', :'runtime_password', 'REPLACE_ME__operator_sets_a_real_password_at_run_time', '', 'runtime_password is still the placeholder') \gexec
 
 -- 1. The role: LOGIN, and every dangerous attribute explicitly off.
 --    NOBYPASSRLS is what makes stage 2's RLS policies bind this role
@@ -105,7 +106,7 @@ GRANT USAGE ON SCHEMA public TO vibepeep_runtime;
 -- The invoice number sequence (lib/invoice.ts calls nextval) is granted
 -- here, BEFORE the table grants, so a failure in any later table grant
 -- cannot leave the sequence ungranted on a partial (non-transactional)
--- replay; under the transaction wrapper below it is belt-and-braces.
+-- replay; under the transaction wrapper above it is belt-and-braces.
 GRANT USAGE ON SEQUENCE invoice_number_seq TO vibepeep_runtime;
 
 
