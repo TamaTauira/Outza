@@ -3,6 +3,7 @@ import type sharpDefault from 'sharp'
 import { prisma } from '@/lib/prisma'
 import { putObject, publicUrl, storagePath } from '@/lib/s3'
 import { BROWSER_UA } from '@/lib/event-store'
+import { safeFetch } from '@/lib/safe-fetch'
 import { FORMATS, VARIANTS, type VariantKind, type VariantManifest } from './spec'
 import { blockiness, dHash, hamming, meanColourShift, psnr, sharpness } from './quality'
 
@@ -37,10 +38,13 @@ const MAX_COLOUR_SHIFT = 3
 export type Outcome = 'ok' | 'enhanced' | 'rejected' | 'review' | 'failed' | 'cached' | 'unchanged'
 
 async function download(url: string): Promise<Buffer> {
-  const res = await fetch(url, {
+  // SSRF guard (F-02): the stored source URL is promoter/feed-influenced, so the
+  // fetch goes through lib/safe-fetch — DNS resolution checked, private ranges
+  // rejected, every redirect hop re-validated. Scheme policy: http and https,
+  // as before (stored sources legitimately include http URLs).
+  const res = await safeFetch(url, {
     headers: { 'User-Agent': BROWSER_UA, Accept: 'image/avif,image/webp,image/*,*/*;q=0.8' },
     signal: AbortSignal.timeout(30000),
-    redirect: 'follow',
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const len = Number(res.headers.get('content-length') ?? 0)
