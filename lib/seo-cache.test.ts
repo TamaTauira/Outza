@@ -130,9 +130,9 @@ test('a deadline- or saturation-truncated gather is marked partial, never stored
   // context, and the composition reads exactly that mark.
   const gather = src.slice(src.indexOf('async function gatherLandingData'), src.indexOf('export const lastRefreshAt'))
   assert.match(gather, /partial: ev\.rereadNulled \|\| localArmPartial/)
-  assert.match(gather, /localArmPartial = localArmRan && localArmWasCutShort\(\)/, 'the local leg is the arm's own truncation report, gated on the arm having run — a late-but-complete arm and other reads' saturation cannot set it')
+  assert.match(gather, /localArmPartial = localArmRan && localArmWasCutShort\(\)/, 'the local leg is the arm reporting its own truncation, gated on the arm having run: a late-but-complete arm cannot set it, and neither can saturation in other reads')
   const localRegion = src.slice(src.indexOf('export async function landingLocal'), src.indexOf('export const landingData'))
-  assert.match(localRegion, /markLocalArmCutShort\(\)/, 'the local arm marks its own silent truncations (the deadline skip and the saturation catch) in the read's tracking context')
+  assert.match(localRegion, /markLocalArmCutShort\(\)/, 'the local arm marks its own silent truncations (the deadline skip and the saturation catch) in the tracking context of the read')
   const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
   assert.match(wrapper, /runWithLocalArmTracking/, 'landingData runs its cached read inside the tracking context the arm reports into')
 })
