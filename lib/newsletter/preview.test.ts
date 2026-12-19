@@ -183,6 +183,7 @@ test('non-brace placeholder spellings of a template key are rejected', () => {
   // Mechanical completions: the plurals of every listed singular, and the
   // hyphenated/underscored spellings of the closed-compound keys.
   assert.equal(hasPlaceholderSyntax('Gigs around [neighbourhoods] this week'), true)
+  assert.equal(hasPlaceholderSyntax('Gigs around [neighborhoods] this week'), true)
   assert.equal(hasPlaceholderSyntax('Your %urls% are in'), true)
   assert.equal(hasPlaceholderSyntax('Rows [ids] and counting'), true)
   assert.equal(hasPlaceholderSyntax('Dear [first_names], your week in gigs'), true)
