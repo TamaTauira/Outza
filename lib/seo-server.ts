@@ -680,8 +680,7 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   // saturation answer — so past the render deadline it is skipped
   // rather than starting another raced read.
   const deadline = renderDeadlineAt()
-  if (deadline !== null && Date.now() >= deadline) markLocalArmCutShort()
-  if (deadline !== null && Date.now() >= deadline) return []
+  if (deadline !== null && Date.now() >= deadline) { markLocalArmCutShort(); return [] }
   const rows = await withServerStatementTimeout(8_000, (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
     select: localSelect,
