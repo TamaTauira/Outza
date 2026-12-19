@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { GUIDE_CACHE_BYTES, guideModelForCache, reviveLandingData, serializeLandingData } from './seo-server'
+import { GUIDE_CACHE_BYTES, LANDING_CACHE_BYTES, guideModelForCache, reviveLandingData, serializeLandingData } from './seo-server'
 import type { LandingData, LandingEvent, LandingLocal } from './seo-server'
 import type { GuideDecision } from './local-seo'
 import type { SeasonDecision } from './seasons'
@@ -97,7 +97,8 @@ test('landingData reads through the shared data cache on the totals pattern', ()
   assert.match(fill, /revalidate: WARMED_READ_REVALIDATE_SECONDS/)
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/)
   assert.match(fill, /if \(gathered\.data\.degraded \|\| gathered\.partial\) throw new DegradedLandingData\(gathered\.data\)/, 'a degraded or partial gather throws out of the fill, so it is never the value the cache stores')
-  assert.match(fill, /return serializeLandingData\(gathered\.data\)/)
+  assert.match(fill, /const serialized = serializeLandingData\(gathered\.data\)/)
+  assert.match(fill, /return serialized/)
   const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
   assert.match(wrapper, /cachedLandingData\(city\.name/)
   assert.match(wrapper, /reviveLandingData\(filled\)/)
@@ -135,4 +136,26 @@ test('a deadline- or saturation-truncated gather is marked partial, never stored
   assert.match(localRegion, /markLocalArmCutShort\(\)/, 'the local arm marks its own silent truncations (the deadline skip and the saturation catch) in the tracking context of the read')
   const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
   assert.match(wrapper, /runWithLocalArmTracking/, 'landingData runs its cached read inside the tracking context the arm reports into')
+})
+
+test('a local-truncated topic total is marked partial, never stored as complete', () => {
+  const src = read('./seo-server.ts')
+  const gather = src.slice(src.indexOf('async function gatherTopicTotal'), src.indexOf('class DegradedLandingData'))
+  assert.match(gather, /localArmWasCutShort\(\)/, 'the totals gather reads the local arm\'s own truncation report after the arm completes')
+  assert.match(gather, /return \{ total: ev\.total, local, degraded: ev\.degraded, partial \}/, 'the gather returns the partial flag beside the total')
+  const fill = src.slice(src.indexOf('const cachedTopicTotal'), src.indexOf('export const topicTotal'))
+  assert.match(fill, /gathered\.degraded \|\| gathered\.partial/, 'a degraded or partial gather throws out of the totals fill, so it is never the value the cache stores')
+  assert.match(fill, /throw new DegradedTopicTotal\(gathered\.total, gathered\.local\)/)
+  const wrapper = src.slice(src.indexOf('export const topicTotal'), src.indexOf('export async function topicTotals'))
+  assert.match(wrapper, /runWithLocalArmTracking/, 'topicTotal runs its cached read inside the tracking context the arm reports into')
+})
+
+test('a landing payload over the cache size guard is served uncached, never stored', () => {
+  assert.equal(LANDING_CACHE_BYTES, 1_500_000)
+  const src = read('./seo-server.ts')
+  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
+  assert.match(fill, /JSON\.stringify\(serialized\)\.length/, 'the fill measures the serialized payload it would store')
+  assert.match(fill, /> LANDING_CACHE_BYTES/)
+  const oversize = fill.slice(fill.indexOf('if (bytes > LANDING_CACHE_BYTES)'))
+  assert.match(oversize, /throw new DegradedLandingData\(gathered\.data\)/, 'the oversize branch throws the complete data out of the fill, so it is served to its caller but never stored')
 })
