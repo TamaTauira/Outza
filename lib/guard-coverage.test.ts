@@ -35,16 +35,20 @@ import test from 'node:test'
 // PUBLIC_WITH_REASONS entry with a checkable reason. Adding a new KIND of
 // guard? Add its pattern here in the same PR, named for the real helper.
 //
-// Known scanner bound (honest limitation): the stripper below is
-// regex-literal-blind. A regex literal containing `//`, a quote or a
-// backtick can desync the stripping state machine and cause real code
-// after it to be blanked or a comment/string boundary to be misread.
-// That failure is fail-CLOSED: it can make a genuinely guarded route
-// look unguarded (this test fails and a human looks), never the reverse
-// — a desync cannot manufacture a guard call in an unguarded route, so
-// no unguarded route passes because of it. Making the scanner fully
-// regex-aware was not attempted here; the documented bound above is
-// the accepted trade-off.
+// Regex literals: the stripper IS regex-aware (a `/` that can start a
+// regex — judged from the previous significant token — opens a regex
+// state whose contents are blanked, character classes and escapes
+// honoured), because real routes contain regexes holding quote
+// characters (e.g. the CSV-cell quoting regex in the promoter export
+// routes) that would otherwise desync string tracking and blank the
+// genuine guard call that follows. Residual bound, honestly stated:
+// the regex/division decision is the standard previous-token
+// heuristic, not a full parse — a pathological case it misjudges can
+// still desync stripping. That failure remains fail-CLOSED: it can
+// make a genuinely guarded route look unguarded (this test fails and
+// a human looks), never the reverse — a desync cannot manufacture a
+// guard call in an unguarded route, so no unguarded route passes
+// because of it.
 
 type Guard = { name: string; pattern: RegExp }
 
@@ -115,12 +119,44 @@ export function stripCommentsAndImports(source: string): string {
   let i = 0
   // Stack of scanner states. 'code' frames carry a brace depth so a `}` that
   // closes a template `${ … }` returns to the template, not to plain code.
-  const stack: { kind: 'code' | 'sq' | 'dq' | 'tpl'; braces: number }[] = [{ kind: 'code', braces: 0 }]
+  const stack: { kind: 'code' | 'sq' | 'dq' | 'tpl' | 're'; braces: number; inClass?: boolean }[] = [
+    { kind: 'code', braces: 0 },
+  ]
   const top = () => stack[stack.length - 1]
   while (i < source.length) {
     const c = source[i]
     const next = source[i + 1] ?? ''
     const state = top()
+    if (state.kind === 're') {
+      if (c === '\\') {
+        out += '  '
+        i += 2
+        continue
+      }
+      if (c === '\n') {
+        // Unterminated regex (cannot happen in valid code): bail to code.
+        stack.pop()
+        out += c
+        i += 1
+        continue
+      }
+      if (c === '[') state.inClass = true
+      else if (c === ']') state.inClass = false
+      else if (c === '/' && !state.inClass) {
+        out += c
+        stack.pop()
+        i += 1
+        // Consume the flag letters (g, i, m, ...) as ordinary code.
+        while (i < source.length && /[a-z]/.test(source[i])) {
+          out += source[i]
+          i += 1
+        }
+        continue
+      }
+      out += ' '
+      i += 1
+      continue
+    }
     if (state.kind === 'sq' || state.kind === 'dq') {
       const quote = state.kind === 'sq' ? "'" : '"'
       if (c === '\\') {
@@ -177,6 +213,29 @@ export function stripCommentsAndImports(source: string): string {
       out += '  '
       i += 2
       continue
+    }
+    if (c === '/') {
+      // A `/` starts a regex literal when the previous significant token
+      // cannot end an expression (standard heuristic); otherwise it is
+      // division and stays ordinary code. Regex contents are blanked
+      // like string contents: a guard named in a regex is a mention.
+      let j = out.length - 1
+      while (j >= 0 && (out[j] === ' ' || out[j] === '\n' || out[j] === '\t')) j -= 1
+      const prev = j >= 0 ? out[j] : ''
+      const prevWord = /[\w$]/.test(prev) ? out.slice(0, j + 1).match(/[\w$]+$/)?.[0] ?? '' : ''
+      const regexKeywords = new Set([
+        'return', 'typeof', 'case', 'delete', 'void', 'in', 'instanceof', 'new', 'await', 'yield', 'else', 'do',
+      ])
+      const canStartRegex =
+        prev === '' ||
+        regexKeywords.has(prevWord) ||
+        (!/[\w$)"'`\]]/.test(prev) && prev !== '}')
+      if (canStartRegex) {
+        stack.push({ kind: 're', braces: 0 })
+        out += c
+        i += 1
+        continue
+      }
     }
     if (c === "'") stack.push({ kind: 'sq', braces: 0 })
     else if (c === '"') stack.push({ kind: 'dq', braces: 0 })
@@ -779,6 +838,40 @@ test('self-check: a guard named only inside a string or template literal does NO
   }
   assert.deepEqual(unguardedRoutes([templateExpressionCall], noLib), [])
   assert.equal(stripCommentsAndImports(templateExpressionCall.source).includes('getSessionUser'), true)
+})
+
+test('self-check: a regex literal holding a quote does not desync stripping, and a guard named in a regex does not count', () => {
+  const noLib = () => null
+  // Mirrors the promoter CSV export routes: the cell-quoting regex and
+  // template contain quote characters, and the REAL getSessionUser()
+  // call after them must still be seen.
+  const regexQuoteGuarded = {
+    route: 'app/api/fake-regex-quote/route.ts',
+    source: [
+      'const cell = (value: unknown) => {',
+      '  const text = value == null ? \'\' : String(value)',
+      '  return /[",\\n\\r]/.test(text) ? `\"${text.replace(/\"/g, \'""\')}\"` : text',
+      '}',
+      'export async function GET() { const me = await getSessionUser(); if (!me) return new Response(null, { status: 401 }); return Response.json({}) }',
+    ].join('\n'),
+  }
+  assert.deepEqual(unguardedRoutes([regexQuoteGuarded], noLib), [])
+  // A guard named only inside a regex literal is a mention, not a call.
+  const regexMention = {
+    route: 'app/api/fake-regex-mention/route.ts',
+    source: [
+      'const pattern = /getSessionUser\\(\\)/',
+      'export async function GET() { return Response.json({ pattern: String(pattern) }) }',
+    ].join('\n'),
+  }
+  assert.deepEqual(unguardedRoutes([regexMention], noLib), [regexMention.route])
+  assert.equal(stripCommentsAndImports(regexMention.source).includes('getSessionUser'), false)
+  // Division is not a regex: code after it is still scanned.
+  const division = {
+    route: 'app/api/fake-division/route.ts',
+    source: 'export async function GET() { const half = 10 / 2; const me = await getSessionUser(); return Response.json({ half, me }) }',
+  }
+  assert.deepEqual(unguardedRoutes([division], noLib), [])
 })
 
 test('self-check: a guard called only optionally is public-with-reasons, never guarded', () => {
