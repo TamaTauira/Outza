@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 -- F-13 / B-1 STAGE 1 (Security Hardening Phase 2, Job 13): create the
 -- least-privilege RUNTIME role for the web app and grant it exactly the
 -- DML the app uses today — no DDL, no ownership, no superuser, no
@@ -20,26 +21,38 @@
 --     the operator's terminal into Neon, never through git, chat, or
 --     this programme.
 --
--- HOW TO RUN (operator, stage 2): with psql, connected as the existing
--- owner role (the role in DATABASE_URL), against the production branch,
--- AFTER a Neon snapshot:
---   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v runtime_password='<operator-chosen password>' -f prisma/sql/20261219_runtime_role.sql
--- or edit the \set line below before running. Do NOT run this file in
--- the Neon web SQL editor: it has no \set / \gexec support, so the
--- file stops there — that is intentional (see the fail-safe).
+-- HOW TO RUN (operator, stage 2) — the ONE supported invocation, with
+-- psql, connected as the existing owner role (the role in
+-- DATABASE_URL), against the production branch, AFTER a Neon snapshot:
+--   psql "$DATABASE_URL" -v runtime_password='<operator-chosen>' -f prisma/sql/20261219_runtime_role.sql
+-- That is the only invocation method: the password is supplied ONLY via
+-- the -v runtime_password variable above. Do NOT edit a \set line in
+-- this file to set it, and do NOT add -v ON_ERROR_STOP: the file's
+-- first line (\set ON_ERROR_STOP on) already enables it, so a plain
+-- default `psql` run is protected too. Do NOT run this file in the
+-- Neon web SQL editor: it has no \set / \gexec support, so the file
+-- stops there — that is intentional (see the fail-safe).
 --
--- FAIL-SAFE: if the password variable still holds the placeholder, the
--- guard SELECT below divides by zero and, with ON_ERROR_STOP, psql
--- aborts BEFORE any role is created. Running this file verbatim can
--- therefore never create a role with a known password. The guard is
--- the second statement in the file and nothing before it changes
--- anything.
+-- FAIL-SAFE: the whole file runs inside one transaction (BEGIN …
+-- COMMIT) with ON_ERROR_STOP set on the first line. If the password
+-- variable still holds the placeholder, the DO-block guard below
+-- raises an exception inside that transaction, psql aborts, and the
+-- transaction rolls back — so no later statement can commit. Running
+-- this file verbatim can therefore never create a role with the
+-- repo-published placeholder password, even under default psql
+-- settings (no -v ON_ERROR_STOP on the command line).
 --
--- IDEMPOTENCY: safe to re-run. Role creation is existence-guarded and
--- the follow-up ALTER re-asserts the same attributes (and re-sets the
--- password to whatever the operator passes); every GRANT is naturally
--- re-runnable; the role-level statement_timeout mirrors the cap the
--- owner role already carries (prisma/sql/20261129_role_statement_timeout.sql).
+-- IDEMPOTENCY: safe to re-run, with one qualification. Role creation
+-- is existence-guarded and the follow-up ALTER re-asserts the same
+-- attributes (and re-sets the password to whatever the operator
+-- passes); every GRANT is naturally re-runnable; the role-level
+-- statement_timeout mirrors the cap the owner role already carries
+-- (prisma/sql/20261129_role_statement_timeout.sql). Qualification:
+-- the "StripeWebhookEvent" grant is existence-guarded (see the
+-- Commercial family below) — if that table does not exist yet it is
+-- skipped, and this file must be re-run after
+-- prisma/sql/20261219_stripe_webhook_event.sql has run for that one
+-- grant to apply.
 --
 -- KNOWN STAGE-2 PREREQUISITE (design doc, section 2.4): five modules still run
 -- CREATE TABLE / CREATE INDEX IF NOT EXISTS through the app client at
@@ -53,10 +66,21 @@
 -- call sites will throw on a cold process. That code change is stage
 -- 2's first step, NOT part of stage 1.
 
+-- Default the password variable to the placeholder ONLY if the
+-- operator did not supply it via -v runtime_password=... (psql -v
+-- values are set before the file runs; an unconditional \set here
+-- would overwrite them and make the documented invocation unusable).
+\ifndef runtime_password
 \set runtime_password 'REPLACE_ME__operator_sets_a_real_password_at_run_time'
+\endif
 
--- FAIL-SAFE GUARD (see header): errors out while the placeholder stands.
+BEGIN;
+
+-- FAIL-SAFE GUARD (see header): raises an exception while the
+-- placeholder stands. Inside the transaction wrapper, the raise
+-- aborts the transaction and nothing in this file can commit.
 SELECT 1 / (CASE WHEN :'runtime_password' = 'REPLACE_ME__operator_sets_a_real_password_at_run_time' THEN 0 ELSE 1 END) AS password_guard;
+SELECT format('DO $$ BEGIN IF %L = %L THEN RAISE EXCEPTION %L; END IF; END $$;', :'runtime_password', 'REPLACE_ME__operator_sets_a_real_password_at_run_time', 'runtime_password is still the placeholder') \gexec
 
 -- 1. The role: LOGIN, and every dangerous attribute explicitly off.
 --    NOBYPASSRLS is what makes stage 2's RLS policies bind this role
@@ -77,6 +101,12 @@ ALTER ROLE vibepeep_runtime SET statement_timeout = '30s';
 --    role can never make, alter, or drop an object.
 SELECT format('GRANT CONNECT ON DATABASE %I TO vibepeep_runtime', current_database()) \gexec
 GRANT USAGE ON SCHEMA public TO vibepeep_runtime;
+
+-- The invoice number sequence (lib/invoice.ts calls nextval) is granted
+-- here, BEFORE the table grants, so a failure in any later table grant
+-- cannot leave the sequence ungranted on a partial (non-transactional)
+-- replay; under the transaction wrapper below it is belt-and-braces.
+GRANT USAGE ON SEQUENCE invoice_number_seq TO vibepeep_runtime;
 
 
 -- 3. Table grants — Catalogue core (public listings data).
@@ -105,7 +135,7 @@ GRANT SELECT, INSERT, DELETE ON TABLE "VerificationToken" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "AuthToken" TO vibepeep_runtime;
 GRANT SELECT, INSERT ON TABLE "TermsAcceptance" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "EmailVerificationCode" TO vibepeep_runtime;
-GRANT INSERT ON TABLE "SecurityAudit" TO vibepeep_runtime;
+GRANT SELECT, INSERT ON TABLE "SecurityAudit" TO vibepeep_runtime;
 
 -- 3. Table grants — User-owned engagement (per-user rows).
 --    Privileges are the union of the Prisma delegate + raw-SQL
@@ -129,11 +159,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TogetherVote" TO vibepeep_runtime
 -- 3. Table grants — Promoter & venue management.
 --    Privileges are the union of the Prisma delegate + raw-SQL
 --    operations found in the codebase (design doc, sections 2.2-2.3).
-GRANT INSERT, UPDATE ON TABLE "Organisation" TO vibepeep_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE "Organisation" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "OrganisationMembership" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "VenueManagementGrant" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "VenueClaimRequest" TO vibepeep_runtime;
-GRANT INSERT ON TABLE "VenueAuditLog" TO vibepeep_runtime;
+GRANT SELECT, INSERT ON TABLE "VenueAuditLog" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "VenueAnalyticsAggregate" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "VenueEventReport" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "VenueProfileChange" TO vibepeep_runtime;
@@ -143,14 +173,14 @@ GRANT SELECT, INSERT, UPDATE ON TABLE "EventFieldOverride" TO vibepeep_runtime;
 GRANT SELECT, INSERT ON TABLE "EventOverrideHistory" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "EventEditAck" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "PartnerAccount" TO vibepeep_runtime;
-GRANT INSERT, DELETE ON TABLE "PartnerSource" TO vibepeep_runtime;
+GRANT SELECT, INSERT, DELETE ON TABLE "PartnerSource" TO vibepeep_runtime;
 
 -- 3. Table grants — Community & local listings.
 --    Privileges are the union of the Prisma delegate + raw-SQL
 --    operations found in the codebase (design doc, sections 2.2-2.3).
 GRANT SELECT, INSERT, UPDATE ON TABLE "LocalListing" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "LocalListingReport" TO vibepeep_runtime;
-GRANT INSERT ON TABLE "CommunityAudit" TO vibepeep_runtime;
+GRANT SELECT, INSERT ON TABLE "CommunityAudit" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "CommunityCode" TO vibepeep_runtime;
 GRANT SELECT, INSERT ON TABLE "CommunityMetric" TO vibepeep_runtime;
 GRANT SELECT, INSERT, DELETE ON TABLE "CommunityTemplate" TO vibepeep_runtime;
@@ -170,7 +200,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE "EventBlurb" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "MailDelivery" TO vibepeep_runtime;
 GRANT SELECT, INSERT, DELETE ON TABLE "ContactMessage" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "EmailSuppression" TO vibepeep_runtime;
-GRANT INSERT, DELETE ON TABLE "EmailWebhookEvent" TO vibepeep_runtime;
+GRANT SELECT, INSERT, DELETE ON TABLE "EmailWebhookEvent" TO vibepeep_runtime;
 --    "DailyBriefing": NO GRANT — no code path in the tree reads or writes this model (dormant; grant when a feature lands).
 
 -- 3. Table grants — Commercial & sponsorships (payments dormant).
@@ -179,8 +209,8 @@ GRANT INSERT, DELETE ON TABLE "EmailWebhookEvent" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "Promotion" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "LocalAd" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "ProPass" TO vibepeep_runtime;
-GRANT INSERT, UPDATE ON TABLE "InvoiceSeq" TO vibepeep_runtime;
-GRANT INSERT, UPDATE ON TABLE "PlacementInventory" TO vibepeep_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE "InvoiceSeq" TO vibepeep_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE "PlacementInventory" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "SubscriptionPlan" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "OrganiserSubscription" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "SubscriptionCharge" TO vibepeep_runtime;
@@ -189,11 +219,20 @@ GRANT SELECT, INSERT ON TABLE "Creative" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "Impression" TO vibepeep_runtime;
 GRANT SELECT, INSERT ON TABLE "ConversionEvent" TO vibepeep_runtime;
 GRANT SELECT, INSERT, DELETE ON TABLE "SponsorshipLead" TO vibepeep_runtime;
-GRANT INSERT, DELETE ON TABLE "PaymentEvent" TO vibepeep_runtime;
-GRANT INSERT, DELETE ON TABLE "StripeWebhookEvent" TO vibepeep_runtime;
---    The invoice number sequence (lib/invoice.ts calls nextval).
-GRANT USAGE ON SEQUENCE invoice_number_seq TO vibepeep_runtime;
-
+GRANT SELECT, INSERT, DELETE ON TABLE "PaymentEvent" TO vibepeep_runtime;
+--    "StripeWebhookEvent" is created ONLY by
+--    prisma/sql/20261219_stripe_webhook_event.sql (Job 10, prepared, NOT
+--    run, and NOT bundled into this stage) — the table may not exist yet.
+--    This grant is therefore existence-guarded: it is skipped when the
+--    table is absent and applies when this file is re-run after the
+--    Job 10 file has run. An unguarded GRANT here would error and, with
+--    ON_ERROR_STOP, abort the file before later grants.
+DO $$
+BEGIN
+  IF to_regclass('"StripeWebhookEvent"') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT, INSERT, DELETE ON TABLE "StripeWebhookEvent" TO vibepeep_runtime';
+  END IF;
+END $$;
 -- 3. Table grants — Intel (crawled datasets & Google Business).
 --    Privileges are the union of the Prisma delegate + raw-SQL
 --    operations found in the codebase (design doc, sections 2.2-2.3).
@@ -201,14 +240,14 @@ GRANT SELECT, INSERT, UPDATE ON TABLE "IntelSource" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "IntelIngestJob" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "IntelDataset" TO vibepeep_runtime;
 GRANT SELECT, INSERT, DELETE ON TABLE "IntelObservation" TO vibepeep_runtime;
-GRANT INSERT, UPDATE ON TABLE "IntelArea" TO vibepeep_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE "IntelArea" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "IntelTransportStop" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE ON TABLE "IntelVenueGeo" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "IntelCache" TO vibepeep_runtime;
 GRANT SELECT, UPDATE, DELETE ON TABLE "GoogleBusinessConnection" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "GoogleBusinessMetric" TO vibepeep_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "GoogleBusinessKeyword" TO vibepeep_runtime;
-GRANT INSERT, UPDATE ON TABLE "IntelAuditLog" TO vibepeep_runtime;
+GRANT SELECT, INSERT, UPDATE ON TABLE "IntelAuditLog" TO vibepeep_runtime;
 
 -- 3. Table grants — Ops & quality queues.
 --    Privileges are the union of the Prisma delegate + raw-SQL
@@ -255,6 +294,8 @@ FROM pg_roles WHERE rolname = 'vibepeep_runtime';
 SELECT privilege_type, COUNT(*) AS grants
 FROM information_schema.role_table_grants
 WHERE grantee = 'vibepeep_runtime' GROUP BY privilege_type ORDER BY privilege_type;
+
+COMMIT;
 
 -- Rollback: the role is additive. Unset DATABASE_URL_RUNTIME in
 -- Vercel and redeploy (the app falls back to DATABASE_URL); leave the
