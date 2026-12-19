@@ -129,7 +129,7 @@
     "qrcode": "1.5.4",
     "react": "19.3.1",
     "react-datepicker": "6.1.0",
-    "react-day-picker": "8.10.1",
+    "react-day-picker": "10.0.2",
     "react-dom": "19.3.1",
     "react-hook-form": "7.92.0",
     "react-hot-toast": "2.6.1",
