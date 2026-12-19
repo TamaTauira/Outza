@@ -44,6 +44,10 @@ test('isPrivateAddress covers the blocked ranges and lets public addresses throu
     '169.254.169.254', '100.64.0.0', '100.127.255.255', '224.0.0.1', '255.255.255.255',
     '192.0.2.1', '198.51.100.1', '203.0.113.1', '198.18.0.1',
     '::1', '::', 'fe80::1', 'fd00::1', 'fc00::1', 'ff02::1', '::ffff:10.0.0.1', '2001:db8::1',
+    // IPv6 translation/encapsulation forms that embed an IPv4 address, and
+    // deprecated site-local: the embedded/encapsulated target can be
+    // private even though the outer address looks like public unicast.
+    '64:ff9b::a9fe:a9fe', '64:ff9b::7f00:1', '2002:a9fe:a9fe::', '2001::a9fe:a9fe', 'fec0::1',
   ]) assert.equal(isPrivateAddress(ip), true, ip)
   for (const ip of [
     '8.8.8.8', '93.184.216.34', '172.15.0.1', '172.32.0.1', '100.63.255.255', '100.128.0.0',
@@ -154,6 +158,81 @@ test('a redirect loop is stopped by the hop cap', async () => {
     /too many redirects/,
   )
   assert.equal(calls.length, 4) // initial fetch + 3 followed hops, then refusal
+})
+
+test('a rejection message names the host but never leaks the resolved non-public address', async () => {
+  const calls: string[] = []
+  const fetchFn = stubFetch({}, calls)
+  await assert.rejects(
+    safeFetch('https://private.example/x.jpg', { fetchFn, lookupFn: stubLookup }),
+    (err: unknown) => {
+      assert.ok(err instanceof SafeFetchError)
+      assert.match(err.message, /private\.example/)
+      assert.ok(!err.message.includes('10.0.0.5'), err.message)
+      return true
+    },
+  )
+  await assert.rejects(
+    safeFetch('https://mixed.example/x.jpg', { fetchFn, lookupFn: stubLookup }),
+    (err: unknown) => {
+      assert.ok(err instanceof SafeFetchError)
+      assert.ok(!err.message.includes('192.168.1.1'), err.message)
+      return true
+    },
+  )
+  assert.deepEqual(calls, [])
+})
+
+test('an already-aborted signal rejects before any DNS lookup or fetch', async () => {
+  const calls: string[] = []
+  let lookups = 0
+  const countingLookup: SafeFetchLookup = async (host) => {
+    lookups++
+    return stubLookup(host)
+  }
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    safeFetch('https://public.example/x.jpg', { fetchFn: stubFetch({}, calls), lookupFn: countingLookup, signal: controller.signal }),
+    (err: unknown) => (err as { name?: string })?.name === 'AbortError',
+  )
+  assert.equal(lookups, 0)
+  assert.deepEqual(calls, [])
+})
+
+test('an abort during DNS resolution rejects promptly instead of waiting for the lookup', async () => {
+  const calls: string[] = []
+  const hangingLookup: SafeFetchLookup = () => new Promise<string[]>(() => {})
+  const controller = new AbortController()
+  const pending = safeFetch('https://public.example/x.jpg', {
+    fetchFn: stubFetch({}, calls),
+    lookupFn: hangingLookup,
+    signal: controller.signal,
+  })
+  setTimeout(() => controller.abort(), 10)
+  await assert.rejects(pending, (err: unknown) => (err as { name?: string })?.name === 'AbortError')
+  assert.deepEqual(calls, [])
+})
+
+test('an abort between redirect hops stops re-validation of the next hop', async () => {
+  const calls: string[] = []
+  let lookups = 0
+  const countingLookup: SafeFetchLookup = async (host) => {
+    lookups++
+    return stubLookup(host)
+  }
+  const controller = new AbortController()
+  const abortingFetch: SafeFetchFn = async (url) => {
+    calls.push(url.toString())
+    controller.abort()
+    return new Response(null, { status: 302, headers: { location: 'https://also-public.example/b.jpg' } })
+  }
+  await assert.rejects(
+    safeFetch('https://public.example/a.jpg', { fetchFn: abortingFetch, lookupFn: countingLookup, signal: controller.signal }),
+    (err: unknown) => (err as { name?: string })?.name === 'AbortError',
+  )
+  assert.equal(lookups, 1) // only the initial hop was validated
+  assert.deepEqual(calls, ['https://public.example/a.jpg'])
 })
 
 test('assertPublicFetchUrl returns the URL for a public host and honours the extra per-hop check', async () => {

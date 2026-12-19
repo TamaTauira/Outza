@@ -65,6 +65,9 @@ let lookupOverride: SafeFetchLookup | null = null
  * where a call site is written for it.
  */
 export function setSafeFetchLookupForTests(fn: SafeFetchLookup | null): void {
+  // Test-only seam: a no-op in production, so no production code path (or a
+  // compromised caller) can swap out DNS resolution at runtime.
+  if (process.env.NODE_ENV === 'production') return
   lookupOverride = fn
 }
 
@@ -115,11 +118,18 @@ export function isPrivateAddress(raw: string): boolean {
     return v4 ? isPrivateIpv4(v4) : true
   }
   if (ip.startsWith('::')) return true // remaining ::/96 space is reserved, not public unicast
-  const first = parseInt(ip.split(':')[0] || '0', 16)
-  if (Number.isNaN(first)) return true
+  const hextets = ip.split(':')
+  const first = parseInt(hextets[0] || '0', 16)
+  // Second hextet; an empty group is a "::" compression gap, i.e. 0.
+  const second = hextets.length > 1 && hextets[1] !== '' ? parseInt(hextets[1]!, 16) : 0
+  if (Number.isNaN(first) || Number.isNaN(second)) return true
   if (first >= 0xfe80 && first <= 0xfebf) return true // link-local fe80::/10
   if (first >= 0xfc00 && first <= 0xfdff) return true // unique-local fc00::/7
+  if (first >= 0xfec0 && first <= 0xfeff) return true // deprecated site-local fec0::/10
   if (first >= 0xff00) return true // multicast ff00::/8
+  if (first === 0x0064 && second === 0xff9b) return true // NAT64 well-known prefix 64:ff9b::/96 — embeds an IPv4 address (possibly private) in the tail
+  if (first === 0x2002) return true // 6to4 2002::/16 — embeds an IPv4 address in the next hextets
+  if (first === 0x2001 && second === 0x0000) return true // Teredo 2001::/32 — encapsulates IPv4, incl. private client addresses
   if (ip.startsWith('2001:db8:') || ip === '2001:db8::') return true // documentation 2001:db8::/32
   if (ip.startsWith('100:')) return true // discard-only 100::/64 (first hextet is 0x0100 = "100")
   return false
@@ -138,6 +148,42 @@ export interface PublicUrlOptions {
   lookupFn?: SafeFetchLookup
   /** Extra per-URL policy, applied to the initial URL and every redirect hop (e.g. the nl/img .svg block). Returning false rejects the URL. */
   extraCheck?: (url: URL) => boolean
+  /**
+   * Caller's abort signal (safeFetch passes `init.signal` through). DNS
+   * resolution counts against the caller's timeout budget: an already-
+   * aborted signal rejects before any lookup, and an abort during a
+   * lookup rejects promptly instead of waiting for DNS to settle.
+   */
+  signal?: AbortSignal | null
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new SafeFetchError('fetch aborted')
+}
+
+function throwIfAborted(signal: AbortSignal | null | undefined): void {
+  if (signal?.aborted) throw abortReason(signal)
+}
+
+/** Races a DNS lookup against the caller's signal; without a signal the lookup runs exactly as before. */
+function lookupWithSignal(lookupFn: SafeFetchLookup, host: string, signal: AbortSignal | null | undefined): Promise<string[]> {
+  throwIfAborted(signal)
+  const pending = lookupFn(host)
+  if (!signal) return pending
+  return new Promise<string[]>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    pending.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
 }
 
 const BLOCKED_HOST_SUFFIXES = ['.local', '.localhost', '.internal']
@@ -150,6 +196,7 @@ const BLOCKED_HOST_SUFFIXES = ['.local', '.localhost', '.internal']
  * URL on success.
  */
 export async function assertPublicFetchUrl(raw: string | URL, opts: PublicUrlOptions = {}): Promise<URL> {
+  throwIfAborted(opts.signal)
   let u: URL
   try {
     u = raw instanceof URL ? new URL(raw.toString()) : new URL(raw)
@@ -172,13 +219,21 @@ export async function assertPublicFetchUrl(raw: string | URL, opts: PublicUrlOpt
   const lookupFn = opts.lookupFn ?? lookupOverride ?? defaultLookup
   let addresses: string[]
   try {
-    addresses = await lookupFn(host)
+    addresses = await lookupWithSignal(lookupFn, host, opts.signal)
   } catch {
+    // An abort is the caller's timeout/cancellation, not a resolution
+    // failure — propagate it as-is instead of masking it as SafeFetchError.
+    if (opts.signal?.aborted) throw abortReason(opts.signal)
     throw new SafeFetchError(`could not resolve host: ${host}`)
   }
   if (!addresses.length) throw new SafeFetchError(`could not resolve host: ${host}`)
-  const bad = addresses.find((a) => isPrivateAddress(a))
-  if (bad) throw new SafeFetchError(`host ${host} resolves to a non-public address: ${bad}`)
+  // Do not include the resolved address in the message: rejections are
+  // persisted in DB notes / logs at call sites, and a resolved non-public
+  // address is internal network detail that must not leak there. The
+  // host (caller-supplied) is enough to diagnose the rejection.
+  if (addresses.some((a) => isPrivateAddress(a))) {
+    throw new SafeFetchError(`host ${host} resolves to a non-public address`)
+  }
   return u
 }
 
@@ -202,7 +257,9 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
  */
 export async function safeFetch(raw: string | URL, options: SafeFetchOptions = {}): Promise<Response> {
   const { schemes, lookupFn, extraCheck, fetchFn, maxRedirects = 5, ...init } = options
-  const guardOpts: PublicUrlOptions = { schemes, lookupFn, extraCheck }
+  // The caller's signal (their timeout budget) governs validation too, on
+  // the initial URL and on every redirect hop's re-validation below.
+  const guardOpts: PublicUrlOptions = { schemes, lookupFn, extraCheck, signal: init.signal ?? null }
   const doFetch: SafeFetchFn = fetchFn ?? ((url, initArg) => fetch(url, initArg))
   let current = await assertPublicFetchUrl(raw, guardOpts)
   for (let hop = 0; ; hop++) {
