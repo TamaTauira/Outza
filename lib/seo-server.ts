@@ -779,40 +779,6 @@ export function reviveLandingData(payload: SerializedLandingData): LandingData {
   }
 }
 
-/** A degraded gather's result, carried out of the data-cache fill
- * as an error: the result is still served to the caller that
- * computed it, but a fill that throws stores nothing, so a degraded
- * result is never the one the shared cache holds (see
- * DegradedTopicTotal). */
-class DegradedLandingData extends Error {
-  constructor(readonly data: LandingData) {
-    super('degraded landing data')
-  }
-}
-
-/**
- * The landing gather in the shared data cache, on the warmed-read
- * pattern the totals use: the fill takes primitives only and
- * re-resolves the city and topic inside, and the key carries the
- * city's today — the gather's windows are date-windowed (tonight
- * most sharply, via minutesNow), so yesterday's entry must not be
- * the one a render just past midnight is served. A degraded gather
- * throws out of the fill, so it is never the value the cache
- * stores.
- */
-const cachedLandingData = unstable_cache(
-  async (cityName: string, topicKey: string | null, suburb: string | null, take: number, when: WhenKey | null, rangeFrom: string | null, rangeTo: string | null, today: string): Promise<SerializedLandingData> => {
-    const city = CITIES.find((c) => c.name === cityName)
-    if (!city) return { events: [], local: [], total: 0, from: rangeFrom ?? today, to: rangeTo, degraded: false }
-    const topic = topicKey ? TOPICS.find((t) => t.key === topicKey) ?? null : null
-    const gathered = await gatherLandingData(city, topic, suburb ?? undefined, take, when ?? undefined, rangeFrom !== null && rangeTo !== null ? { from: rangeFrom, to: rangeTo } : undefined)
-    if (gathered.degraded) throw new DegradedLandingData(gathered)
-    return serializeLandingData(gathered)
-  },
-  ['landing-data-v1'],
-  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
-)
-
 /** One real gather of a landing page's data: the landingEvents
  * gather plus the page's local arm, composed exactly as landingData
  * has always composed it. landingData reads it through
@@ -1015,6 +981,40 @@ async function gatherTopicTotal(city: CityDef, topic: TopicDef): Promise<{ total
     : 0
   return { total: ev.total, local, degraded: ev.degraded }
 }
+
+/** A degraded gather's result, carried out of the data-cache fill
+ * as an error: the result is still served to the caller that
+ * computed it, but a fill that throws stores nothing, so a degraded
+ * result is never the one the shared cache holds (see
+ * DegradedTopicTotal). */
+class DegradedLandingData extends Error {
+  constructor(readonly data: LandingData) {
+    super('degraded landing data')
+  }
+}
+
+/**
+ * The landing gather in the shared data cache, on the warmed-read
+ * pattern the totals use: the fill takes primitives only and
+ * re-resolves the city and topic inside, and the key carries the
+ * city's today — the gather's windows are date-windowed (tonight
+ * most sharply, via minutesNow), so yesterday's entry must not be
+ * the one a render just past midnight is served. A degraded gather
+ * throws out of the fill, so it is never the value the cache
+ * stores.
+ */
+const cachedLandingData = unstable_cache(
+  async (cityName: string, topicKey: string | null, suburb: string | null, take: number, when: WhenKey | null, rangeFrom: string | null, rangeTo: string | null, today: string): Promise<SerializedLandingData> => {
+    const city = CITIES.find((c) => c.name === cityName)
+    if (!city) return { events: [], local: [], total: 0, from: rangeFrom ?? today, to: rangeTo, degraded: false }
+    const topic = topicKey ? TOPICS.find((t) => t.key === topicKey) ?? null : null
+    const gathered = await gatherLandingData(city, topic, suburb ?? undefined, take, when ?? undefined, rangeFrom !== null && rangeTo !== null ? { from: rangeFrom, to: rangeTo } : undefined)
+    if (gathered.degraded) throw new DegradedLandingData(gathered)
+    return serializeLandingData(gathered)
+  },
+  ['landing-data-v1'],
+  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+)
 
 /**
  * The topic total in the shared data cache, on the warmed-read

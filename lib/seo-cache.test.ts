@@ -92,7 +92,7 @@ test('landing data survives the data-cache round trip with real Dates', () => {
 
 test('landingData reads through the shared data cache on the totals pattern', () => {
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('async function gatherLandingData'))
+  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
   assert.match(fill, /\['landing-data-v1'\]/)
   assert.match(fill, /revalidate: WARMED_READ_REVALIDATE_SECONDS/)
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/)
@@ -114,6 +114,6 @@ test('the landing gather shares the totals tag and its one invalidation chain', 
   assert.match(refresh, /async function invalidatePublicListings\(\)/)
   assert.ok((refresh.match(/await invalidatePublicListings\(\)/g) ?? []).length >= 3, 'finalize, the totals warm and the full cycle all invalidate through the one helper')
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('async function gatherLandingData'))
+  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/, 'the gather tags with the same constant the invalidation chain drops')
 })
