@@ -122,17 +122,17 @@ test('a deadline- or saturation-truncated gather is marked partial, never stored
   const src = read('./seo-server.ts')
   // The slice re-read's nulled fallback is tracked where it happens.
   const evRegion = src.slice(src.indexOf('export async function landingEvents'), src.indexOf('export type LandingLocal'))
-  assert.match(evRegion, /let rereadNulled = slice\.length > 0 && take > 1/)
+  assert.match(evRegion, /let rereadNulled = slice\.length > 0/)
   assert.match(evRegion, /degraded: truncated, rereadNulled/)
   assert.match(evRegion, /if \(!missing\) rereadNulled = false/, 'only a complete re-read clears the flag')
-  // The local arm's silent skip/saturation is caught in the composition:
-  // the deadline check after the arm, and the city saturation mark the
-  // local arm's own catch now sets.
+  // The local arm's silent skip/saturation is caught in the
+  // composition: the arm marks both itself in the read's tracking
+  // context, and the composition reads exactly that mark.
   const gather = src.slice(src.indexOf('async function gatherLandingData'), src.indexOf('export const lastRefreshAt'))
   assert.match(gather, /partial: ev\.rereadNulled \|\| localArmPartial/)
-  assert.match(gather, /renderDeadline !== null && Date\.now\(\) >= renderDeadline/)
-  assert.match(gather, /localArmPartial = localArmRan &&/, 'the partial legs only count when the local arm actually ran')
-  assert.match(gather, /!cityCoolingAtStart && cityCoolingDown\(city\.name, Date\.now\(\)\)/, 'the saturation leg counts only a mark gained during this gather')
+  assert.match(gather, /localArmPartial = localArmRan && localArmWasCutShort\(\)/, 'the local leg is the arm's own truncation report, gated on the arm having run — a late-but-complete arm and other reads' saturation cannot set it')
   const localRegion = src.slice(src.indexOf('export async function landingLocal'), src.indexOf('export const landingData'))
-  assert.match(localRegion, /noteCitySaturation\(city\.name, Date\.now\(\)\)/, 'a saturated local read marks the city, so the gather can tell its arm was cut short')
+  assert.match(localRegion, /markLocalArmCutShort\(\)/, 'the local arm marks its own silent truncations (the deadline skip and the saturation catch) in the read's tracking context')
+  const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
+  assert.match(wrapper, /runWithLocalArmTracking/, 'landingData runs its cached read inside the tracking context the arm reports into')
 })

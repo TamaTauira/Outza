@@ -422,6 +422,34 @@ export function runWithRenderDeadline<T>(budgetMs: number, fn: () => Promise<T>)
   return renderDeadline.run(outer === undefined ? at : Math.min(outer, at), fn)
 }
 
+const localArmCutShort = new AsyncLocalStorage<{ cut: boolean }>()
+
+/**
+ * Mark, in the enclosing tracked read, that the local arm was cut
+ * short — skipped past the render deadline, or its read saturated.
+ * Both outcomes are silent in landingLocal's return value ([] reads
+ * exactly like a genuinely empty arm), so the gather composition
+ * learns about them here instead of inferring them from deadlines
+ * or shared saturation marks after the fact — an inference that
+ * cannot tell a skipped arm from one that merely finished late,
+ * and that other reads' saturation would poison. A no-op outside
+ * a tracked read.
+ */
+export function markLocalArmCutShort(): void {
+  const store = localArmCutShort.getStore()
+  if (store) store.cut = true
+}
+
+/** Whether the local arm was marked cut short in this tracked read. */
+export function localArmWasCutShort(): boolean {
+  return localArmCutShort.getStore()?.cut ?? false
+}
+
+/** Run `fn` with a fresh local-arm tracking context (landingData wraps its cached read in one). */
+export function runWithLocalArmTracking<T>(fn: () => Promise<T>): Promise<T> {
+  return localArmCutShort.run({ cut: false }, fn)
+}
+
 /** Upcoming, non-duplicate, non-cancelled events for a landing page. */
 export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; suburb?: string; when?: WhenKey; range?: { from: string; to: string } }, take = 60) {
   const today = cityToday(city)
@@ -564,10 +592,11 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     let events: LandingEvent[] = slice.map(nulled)
     // Whether the returned rows are the nulled fallback rather than
     // the re-read's full rows: the re-read was skipped (deadline
-    // spent), saturated, or missed a row. A caller that caches (the
+    // spent, or a totals-sized take the re-read gate excludes),
+    // saturated, or missed a row. A caller that caches (the
     // landing data cache) must not store the fallback as if it were
     // the complete gather — see gatherLandingData's partial flag.
-    let rereadNulled = slice.length > 0 && take > 1
+    let rereadNulled = slice.length > 0
     let gatherRereadMs = 0
     // The re-read is gated like every other statement in the gather:
     // not for a totals-only caller (take of 1 — topicTotal never
@@ -651,6 +680,7 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   // saturation answer — so past the render deadline it is skipped
   // rather than starting another raced read.
   const deadline = renderDeadlineAt()
+  if (deadline !== null && Date.now() >= deadline) markLocalArmCutShort()
   if (deadline !== null && Date.now() >= deadline) return []
   const rows = await withServerStatementTimeout(8_000, (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
@@ -659,11 +689,10 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   })).catch((err) => {
     if (!isDbSaturation(err)) throw err
     console.error('landing local skipped, database saturated', city.name, err instanceof Error ? err.message : err)
-    // Saturation is a database condition, not a read condition: a
-    // saturated local read sets the same city mark as a saturated
-    // gather (see the city-cooldown contract in landingEvents), so
-    // gatherLandingData can tell its local arm was cut short.
-    noteCitySaturation(city.name, Date.now())
+    // The truncation is silent in the return value, so mark it in
+    // the read's tracking context (see markLocalArmCutShort): a
+    // gather this arm was cut out of must not be stored as complete.
+    markLocalArmCutShort()
     return []
   })
   const filter = topic && topic.key !== 'markets' ? TOPIC_FILTER[topic.key] : undefined
@@ -719,7 +748,7 @@ export function guideListMode(input: { events: number; local: number; total: num
  * gather below.
  */
 export const landingData = cache(async function landingData(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }): Promise<LandingData> {
-  return runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, async () => {
+  return runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => runWithLocalArmTracking(async () => {
     try {
       const filled = await cachedLandingData(city.name, topic?.key ?? null, suburb ?? null, take, when ?? null, range?.from ?? null, range?.to ?? null, cityToday(city))
       return reviveLandingData(filled)
@@ -727,7 +756,7 @@ export const landingData = cache(async function landingData(city: CityDef, topic
       if (!(err instanceof DegradedLandingData)) throw err
       return err.data
     }
-  })
+  }))
 })
 
 /**
@@ -801,14 +830,14 @@ export function reviveLandingData(payload: SerializedLandingData): LandingData {
  * completed, but a deadline or saturation cut one of its arms short
  * in a way the result itself does not flag — the local arm skipped
  * past the render deadline (or saturated) and so contributed
- * nothing, or the slice re-read fell back to the nulled scan rows.
+ * nothing (it reports that itself, via markLocalArmCutShort), or
+ * the slice re-read fell back to the nulled scan rows.
  * The computing caller is served the data exactly as the uncached
  * gather always served it; `partial` exists so the data cache can
  * refuse to STORE such a result as if it were a complete gather
  * (a transient single-render degradation must not become an
  * hour-long cached one). */
 async function gatherLandingData(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }): Promise<{ data: LandingData; partial: boolean }> {
-  const cityCoolingAtStart = cityCoolingDown(city.name, Date.now())
   const ev = await landingEvents(city, { topic: topic?.key, suburb, when, range }, take)
   const datedTopic = !when && (topic?.key === 'tonight' || topic?.key === 'this-weekend')
   const activity = !!topic && topic.key !== 'events' && topic.key !== 'tonight' && topic.key !== 'this-weekend'
@@ -846,16 +875,12 @@ async function gatherLandingData(city: CityDef, topic: TopicDef | null, suburb?:
   // page, drop the total when unverified). Zero is the dropped
   // form every total surface already suppresses on.
   const data: LandingData = { events: ev.events, from: ev.from, to: ev.to, local, total: ev.degraded ? 0 : ev.total + local.length, degraded: ev.degraded }
-  // The local arm was cut short if the render deadline is spent by
-  // the time it has run (its skip is silent: it returns [] exactly
-  // as an empty arm does) or if the city picked up a saturation
-  // mark during this gather that it did not start with (the local
-  // arm's own catch sets one, as does the re-read's — the re-read
-  // case is already covered by ev.rereadNulled; a mark set by a
-  // concurrent request can only cost a cache fill, never serve a
-  // wrong result).
-  const renderDeadline = renderDeadlineAt()
-  const localArmPartial = localArmRan && ((renderDeadline !== null && Date.now() >= renderDeadline) || (!cityCoolingAtStart && cityCoolingDown(city.name, Date.now())))
+  // The local arm reports its own truncations in the read's
+  // tracking context (markLocalArmCutShort): an arm that ran to
+  // completion — however late — leaves the flag clear, and no other
+  // read's saturation can set it, so a complete gather is never
+  // refused the cache and a truncated one is never stored.
+  const localArmPartial = localArmRan && localArmWasCutShort()
   return { data, partial: ev.rereadNulled || localArmPartial }
 }
 
