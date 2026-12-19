@@ -152,8 +152,8 @@ export async function GET(req: Request) {
   // board's categories already had — the feed unions them (filterFeed).
   const sections = [...new Set((query.category ?? '').split(',').map((s) => s.trim()).filter(Boolean))]
   const suburb = query.suburb ?? ''
-  const isFree = query.free === '1' || query.free === 'true'
-  const isLGBTI = query.lgbti === '1' || query.lgbti === 'true'
+  const isFree = u.searchParams.get('free') === '1' || u.searchParams.get('free') === 'true'
+  const isLGBTI = u.searchParams.get('lgbti') === '1' || u.searchParams.get('lgbti') === 'true'
   const q = (query.q ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
   const when = query.when ?? '30'
   const validCity = CITIES.some((c) => c.name === city)
