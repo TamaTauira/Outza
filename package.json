@@ -18,6 +18,7 @@
     "dry-run:category-relabel": "tsx --tsconfig tsconfig.test.json scripts/dry-run-category-relabel.ts",
     "dry-run:local-images": "tsx --tsconfig tsconfig.test.json scripts/dry-run-local-images.ts",
     "import:crowd": "tsx --tsconfig tsconfig.test.json scripts/import-crowd.ts",
+    "measure:source-audit": "tsx --tsconfig tsconfig.test.json scripts/measure-source-audit.ts",
     "ops:backlog-dryrun": "tsx --tsconfig tsconfig.test.json scripts/ops-backlog-dryrun.ts",
     "preview:emails": "tsx --tsconfig tsconfig.test.json scripts/preview-emails.ts",
     "repair:catalogue": "tsx --tsconfig tsconfig.test.json scripts/repair-catalogue.ts",
