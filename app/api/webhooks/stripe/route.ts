@@ -5,6 +5,7 @@ import { activateOrder, activatePromotion, activateProPass } from '@/lib/promoti
 import { notifyPromotionPurchased, notifyProPurchased } from '@/lib/promotion-email'
 import { activateLocalAd } from '@/lib/local-ads'
 import { handleSponsorshipStripeEvent } from '@/lib/sponsorship-billing'
+import { claimStripeEvent, releaseStripeEvent } from '@/lib/stripe-webhook'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +23,30 @@ export async function POST(req: Request) {
     console.error('Stripe webhook signature failed:', e?.message)
     return NextResponse.json({ error: 'Invalid signature' }, { status: 400 })
   }
+
+  // F-09 (Job 10 / B-3): claim the event id BEFORE any handler runs,
+  // mirroring the Resend webhook's EmailWebhookEvent dedupe. The claim
+  // sits after constructEvent on purpose: an unauthenticated caller
+  // must not be able to burn event ids, so the unconfigured (400) and
+  // bad-signature (400) paths above stay ahead of any dedupe write.
+  // A duplicate delivery answers 200 without re-running activation;
+  // any other claim error answers 500 with nothing processed, so
+  // Stripe retries — fail-closed, never double-processed.
+  //
+  // LAUNCH GATE: prisma/sql/20261219_stripe_webhook_event.sql must be
+  // run against production BEFORE any Stripe keys are set. If keys
+  // were set with the StripeWebhookEvent table missing, the claim
+  // would throw a non-P2002 error -> 500 -> no processing (fail-closed,
+  // no double-activation; payments stay dormant until then anyway,
+  // since STRIPE_SECRET_KEY is absent in production today).
+  let claim: Awaited<ReturnType<typeof claimStripeEvent>>
+  try {
+    claim = await claimStripeEvent(prisma.stripeWebhookEvent, event)
+  } catch (e: any) {
+    console.error('Stripe webhook dedupe claim failed:', e?.message)
+    return NextResponse.json({ error: 'Handler error' }, { status: 500 })
+  }
+  if (claim === 'duplicate') return NextResponse.json({ received: true, duplicate: true })
 
   try {
     const session = event.data.object as Stripe.Checkout.Session
@@ -48,6 +73,8 @@ export async function POST(req: Request) {
     await handleSponsorshipStripeEvent(event)
   } catch (e: any) {
     console.error('Stripe webhook handling error:', e?.message)
+    // Release the dedupe claim so Stripe's redelivery is processed.
+    await releaseStripeEvent(prisma.stripeWebhookEvent, event.id)
     return NextResponse.json({ error: 'Handler error' }, { status: 500 })
   }
   return NextResponse.json({ received: true })
