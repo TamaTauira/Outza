@@ -12,25 +12,86 @@ import { CITIES, CITY_LABELS } from '@/lib/cities'
  *
  * Reject rules, on top of copy.ts's existing banned-word / sponsored checks:
  *  - placeholder syntax: any `{` or `}` (e.g. a literal `{city}` the model
- *    copied from the fallback templates instead of writing real copy);
+ *    copied from the fallback templates instead of writing real copy), the
+ *    full-width brace forms (folded to `{}` by NFKC before the check), and
+ *    the common non-brace placeholder spellings of a known template key —
+ *    `[city]`, `%city%`, `<city>` (likewise for the other fallback-pool key,
+ *    `title`);
  *  - subject echo: the preview repeats the subject line it ships with —
  *    normalised (case/punctuation-insensitive) equality, containment either
  *    way of a 12+ character normalised line, or >= 60% shared significant
  *    words (the same threshold tooSimilar() uses for subject freshness);
  *  - wrong city: the preview names a catalogue city (CITIES / CITY_LABELS in
- *    lib/cities) other than the digest's own city. The digest's own city —
- *    by plain name or public label, e.g. Sydney / "Sydney & the NSW Coast" —
- *    is fine, as are non-catalogue places in its region (Newcastle rides the
- *    Sydney board and is not a catalogue city).
+ *    lib/cities) other than the digest's own city, by any name that
+ *    lib/cities' CityDef.match vocabulary uses for it — plain name, public
+ *    label, or an alternate/Indigenous name (Naarm, Meanjin, Boorloo,
+ *    Tarntanya, Nipaluna, Garramilla, Fremantle, …), plus Sydney's region
+ *    fragment "NSW Coast" on its own. Matching runs on text that is
+ *    NFKC-normalised and confusable-folded (Cyrillic look-alikes for Latin
+ *    letters fold to the Latin letter), and a space-squashed form is also
+ *    tested, so a name split by punctuation or spacing ("Mel-bourne",
+ *    "Mel Bourne") still matches. The digest's own city — by plain name,
+ *    public label or alias — is fine, as are non-catalogue places in its
+ *    region (Newcastle rides the Sydney board and is not a catalogue city)
+ *    and longer words that merely contain a city name (Perthville,
+ *    Darwinism).
  */
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()
+/**
+ * Cyrillic (and a few Greek) letters that look like Latin letters, folded to
+ * the Latin letter before matching so a confusable spelling of a city name
+ * ("Mеlbourne" with a Cyrillic е) cannot slip past the plain-name check.
+ * Keys are lowercase; the input is lowercased before folding.
+ */
+const CONFUSABLES: Record<string, string> = {
+  'а': 'a', 'в': 'b', 'с': 'c', 'ԁ': 'd', 'е': 'e', 'һ': 'h', 'н': 'h',
+  'і': 'i', 'ј': 'j', 'к': 'k', 'м': 'm', 'о': 'o', 'р': 'p', 'ѕ': 's',
+  'т': 't', 'х': 'x', 'у': 'y',
+  'α': 'a', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p',
+  'τ': 't', 'χ': 'x',
+}
+const foldConfusables = (s: string) => s.replace(/[а-яԁα-ω]/g, (ch) => CONFUSABLES[ch] ?? ch)
+
+/** Unicode-normalise (NFKC folds full-width forms like ｛｝ to {}), fold confusables, then strip to [a-z0-9 ]. */
+const norm = (s: string) =>
+  foldConfusables(s.normalize('NFKC').toLowerCase()).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()
 const words = (s: string) => new Set(norm(s).split(' ').filter((w) => w.length > 2))
 const containsPhrase = (normText: string, normPhrase: string) => !!normPhrase && ` ${normText} `.includes(` ${normPhrase} `)
+const squash = (normText: string) => normText.replace(/ /g, '')
 
-/** True when the text carries `{…}` placeholder syntax (or a stray brace from one). */
+/**
+ * True when a space-squashed phrase is spelled out by two or more consecutive
+ * whole tokens of the normalised text ("mel" + "bourne" -> "melbourne").
+ * Requiring whole tokens keeps longer words that merely contain a city name
+ * (Perthville, Darwinism) from matching.
+ */
+function tokensSpellPhrase(normText: string, squashedPhrase: string): boolean {
+  if (!squashedPhrase) return false
+  const tokens = normText.split(' ').filter(Boolean)
+  for (let i = 0; i < tokens.length; i++) {
+    let joined = ''
+    for (let j = i; j < tokens.length && joined.length < squashedPhrase.length; j++) {
+      joined += tokens[j]
+      if (j > i && joined === squashedPhrase) return true
+    }
+  }
+  return false
+}
+
+/** True when the normalised text names the normalised phrase, whole-phrase or split across tokens. */
+const mentionsPhrase = (normText: string, normPhrase: string) =>
+  containsPhrase(normText, normPhrase) || tokensSpellPhrase(normText, squash(normPhrase))
+
+/** Template keys the hand-written fallback pool fills in (see FALLBACK_POOL in copy.ts: {city} and {title}). */
+const TEMPLATE_KEYS = ['city', 'title']
+
+/** True when the text carries placeholder syntax: `{…}` braces (ASCII or full-width) or a `[key]` / `%key%` / `<key>` spelling of a known template key. */
 export function hasPlaceholderSyntax(text: string): boolean {
-  return /[{}]/.test(text)
+  // NFKC folds the full-width braces ｛ ｝ (U+FF5B/U+FF5D) to { } before the check.
+  const folded = text.normalize('NFKC')
+  if (/[{}]/.test(folded)) return true
+  const keys = TEMPLATE_KEYS.join('|')
+  return new RegExp(`(?:\\[\\s*(?:${keys})\\s*\\]|%\\s*(?:${keys})\\s*%|<\\s*(?:${keys})\\s*>)`, 'i').test(folded)
 }
 
 /** True when the preview duplicates or echoes the subject line (normalised comparison; see header). */
@@ -48,15 +109,39 @@ export function previewEchoesSubject(preview: string, subject: string): boolean 
   return shared / Math.min(wp.size, ws.size) >= 0.6
 }
 
-/** The catalogue entry a digest city string refers to, by plain name or public label; null when it names none. */
+/**
+ * The names a catalogue city answers to, derived from the same vocabulary
+ * lib/cities uses to file listings: the alternatives of the city's
+ * CityDef.match pattern (plain name plus alternate/Indigenous names such as
+ * naarm, meanjin, boorloo, fremantle, tarntanya, nipaluna, garramilla), so
+ * this list cannot drift from lib/cities' own. Regex fragments in a pattern
+ * alternative (e.g. Canberra's `austl\.?\s*cap\.?\s*terr`) are flattened to
+ * their literal spelling before normalising.
+ */
+function matchAliases(def: (typeof CITIES)[number]): string[] {
+  return def.match.source
+    .split('|')
+    .map((alt) => alt.replace(/\\s[*+]/g, ' ').replace(/\\(.)/g, '$1').replace(/[.?*+^${}()[\]\\]/g, ''))
+}
+
+/** Extra region fragments that name a city on their own, beyond its name/label/match vocabulary. */
+const EXTRA_CITY_PHRASES: Record<string, string[]> = {
+  // Sydney's board is "Sydney & the NSW Coast"; the region fragment alone
+  // still names Sydney's board in another city's digest.
+  Sydney: ['NSW Coast'],
+}
+
+/** Every normalised phrase that names this catalogue city: plain name, public label, match-vocabulary aliases, extras. */
+function cityPhrases(def: (typeof CITIES)[number]): string[] {
+  const raw = [def.name, CITY_LABELS[def.name]?.label ?? '', ...matchAliases(def), ...(EXTRA_CITY_PHRASES[def.name] ?? [])]
+  return [...new Set(raw.map(norm).filter(Boolean))]
+}
+
+/** The catalogue entry a digest city string refers to, by plain name, public label or alias; null when it names none. */
 function ownCityDef(city: string) {
   const c = norm(city)
   if (!c) return null
-  return CITIES.find((def) => {
-    const name = norm(def.name)
-    const label = norm(CITY_LABELS[def.name]?.label ?? def.name)
-    return c === name || c === label || containsPhrase(c, name)
-  }) ?? null
+  return CITIES.find((def) => cityPhrases(def).some((phrase) => c === phrase || containsPhrase(c, phrase))) ?? null
 }
 
 /** The catalogue city a preview wrongly names for this digest, or null when it names none / only its own. */
@@ -66,10 +151,23 @@ export function wrongCityMention(preview: string, city: string): string | null {
   const own = ownCityDef(city)
   for (const def of CITIES) {
     if (own && def.name === own.name) continue
-    const phrases = [norm(def.name), norm(CITY_LABELS[def.name]?.label ?? '')]
-    if (phrases.some((phrase) => containsPhrase(p, phrase))) return def.name
+    if (cityPhrases(def).some((phrase) => mentionsPhrase(p, phrase))) return def.name
   }
   return null
+}
+
+/**
+ * True when an AI subject line itself carries no placeholder syntax and names
+ * no wrong city for this digest. The preview's echo check does not apply to
+ * the subject — it IS the subject — but a poisoned option must not be able to
+ * smuggle `{city}` or another city's name past the preview checks by putting
+ * them in the subject instead (copy.ts applies this to the pick; see
+ * firstGoodPreviewOption, which enforces it for every option too).
+ */
+export function subjectPassesHardRules(subject: string, city: string): boolean {
+  const t = subject.trim()
+  if (!t) return false
+  return !hasPlaceholderSyntax(t) && !wrongCityMention(t, city)
 }
 
 /**
@@ -86,7 +184,8 @@ export function goodPreview(preview: string, ctx: { subject: string; city: strin
 
 /**
  * The first AI subject option whose preview passes goodPreview() for the
- * issue's city (and the caller's remaining checks, e.g. copy.ts's subject,
+ * issue's city, whose subject passes subjectPassesHardRules() for it, and
+ * which passes the caller's remaining checks (e.g. copy.ts's subject,
  * banned-word and sponsored-title rules). Null when no option passes — the
  * caller then falls back to the safe hand-written pool for that style.
  */
@@ -95,5 +194,5 @@ export function firstGoodPreviewOption<T extends { subject: string; preview?: un
   city: string,
   alsoOk: (option: T) => boolean = () => true,
 ): T | null {
-  return options.find((o) => goodPreview(String(o.preview ?? ''), { subject: o.subject, city }) && alsoOk(o)) ?? null
+  return options.find((o) => subjectPassesHardRules(o.subject, city) && goodPreview(String(o.preview ?? ''), { subject: o.subject, city }) && alsoOk(o)) ?? null
 }
