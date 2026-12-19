@@ -1,3 +1,4 @@
+import 'server-only'
 import { timingSafeEqual } from 'crypto'
 
 /** True when the request presents OPS_READ_TOKEN. The token is never logged. */
