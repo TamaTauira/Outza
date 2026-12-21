@@ -24,8 +24,9 @@ locator under the title: the city's eyebrow from CITY_LABELS in
 lib/cities.ts (Manrope bold 17px, letter-spaced, peach #FFB088, at
 (44, 252)), the area name in Manrope extrabold 36px at (42, 282) — for
 Sydney "Sydney & " in white and "the NSW Coast" in the orange-to-pink
-gradient, other cities all white — and a 5px gradient underline at
-(44, 336), about 55% of the name's width. Keep CITY_LABELS below in sync
+gradient, other cities all white. (A 5px gradient underline under the
+name was removed 21 Dec 2026 at the owner's direction — do not re-add
+it.) Keep CITY_LABELS below in sync
 with lib/cities.ts.
 
 Every kind has its own plate. A missing file stops the build.
@@ -78,7 +79,6 @@ PLATE_H = 356
 PLATE_FADE = 100
 EYEBROW_X, EYEBROW_Y, EYEBROW_SIZE = 44, 252, 17
 AREA_X, AREA_Y, AREA_SIZE = 42, 282, 36
-UNDERLINE_X, UNDERLINE_Y, UNDERLINE_H = 44, 336, 5
 STRIP_H = 8
 
 # Kinds whose send path knows the reader's city. Mirrors
@@ -184,7 +184,7 @@ def fit_title(text: str) -> ImageFont.FreeTypeFont:
 
 
 def draw_area_locator(canvas: Image.Image, city: str) -> None:
-    """Eyebrow + area name + gradient underline, under the title."""
+    """Eyebrow + area name, under the title."""
     eyebrow, label = CITY_LABELS[city]
     draw = ImageDraw.Draw(canvas)
     font_e = load_font(EYEBROW_SIZE * SS, 700)
@@ -202,12 +202,8 @@ def draw_area_locator(canvas: Image.Image, city: str) -> None:
         draw.text((AREA_X * SS, y), head, font=font_a, fill=INK)
         head_w = draw.textlength(head, font=font_a)
         gradient_text(canvas, (AREA_X * SS + head_w, y), tail, font_a)
-        name_w = head_w + draw.textlength(tail, font=font_a)
     else:
         draw.text((AREA_X * SS, y), label, font=font_a, fill=INK)
-        name_w = draw.textlength(label, font=font_a)
-    underline_w = int(name_w * 0.55)
-    canvas.paste(gradient_strip(underline_w, UNDERLINE_H * SS), (UNDERLINE_X * SS, UNDERLINE_Y * SS))
 
 
 def build_header(kind: str, headline: str, lockup: Image.Image, city: str | None = None) -> Image.Image:

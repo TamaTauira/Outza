@@ -583,7 +583,7 @@ export function emailDocument(opts: {
     ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;">${emailEscape(opts.preheader)}${'&#8204;&nbsp;'.repeat(24)}</div>`
     : ''
   const meta = opts.meta
-    ? `<tr><td class="band px" bgcolor="#141414" style="background:#141414;background-image:${EMAIL_DARK_GROUND};border-radius:0 0 ${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px;padding:4px 28px 20px;"><div class="bandtxt" style="font-family:${EMAIL_FONT};font-size:12px;line-height:1.3;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.82);">${emailEscape(opts.meta)}</div></td></tr>`
+    ? `<tr><td class="band px" bgcolor="#141414" style="background:#141414;background-image:${EMAIL_DARK_GROUND};border-radius:0 0 ${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px;padding:12px 28px 12px;"><div class="bandtxt" style="font-family:${EMAIL_FONT};font-size:12px;line-height:1.3;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:rgba(255,255,255,0.82);">${emailEscape(opts.meta)}</div></td></tr>`
     : ''
   const headerRadius = opts.meta ? `${EMAIL_RADIUS.container}px ${EMAIL_RADIUS.container}px 0 0` : `${EMAIL_RADIUS.container}px`
   const header = opts.banner === null
