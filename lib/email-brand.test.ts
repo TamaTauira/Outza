@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
-import { EMAIL_BUTTON, emailButton, emailDocument, emailMetaLine } from './email-brand'
+import { EMAIL_BUTTON, EMAIL_SPACE, emailButton, emailDocument, emailMetaLine } from './email-brand'
 
 function channel(hex: string, index: number) {
   const n = parseInt(hex.slice(1), 16)
@@ -77,6 +77,18 @@ test('the footer carries the real lockup image, not a text wordmark', () => {
   assert.doesNotMatch(html, /background-clip:text/)
   assert.doesNotMatch(html, /-webkit-text-fill-color/)
   assert.doesNotMatch(html, />Vibe<span/)
+})
+
+test('the shell leaves a full section gap before the footer', () => {
+  const html = emailDocument({ title: 'Your account', rows: '<tr><td>Body</td></tr>', banner: 'account' })
+  // The value is pinned literally, not derived from EMAIL_SPACE.lg, so a
+  // change to the spacing scale cannot silently change the footer gap.
+  const spacer = '<tr><td height="20" style="height:20px;font-size:0;line-height:0;">&nbsp;</td></tr>'
+  assert.equal(EMAIL_SPACE.lg, 20)
+  assert.ok(html.includes(spacer), 'document carries the pre-footer spacer row')
+  assert.equal(html.split(spacer).length - 1, 1, 'exactly one spacer row')
+  assert.ok(html.indexOf(spacer) > html.indexOf('Body'), 'spacer follows the body rows')
+  assert.ok(html.indexOf(spacer) < html.indexOf('class="footbg"'), 'spacer precedes the footer cell')
 })
 
 test('with a meta band, the header image rounds its top corners and the band rounds the bottom', () => {
