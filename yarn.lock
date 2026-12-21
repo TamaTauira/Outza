@@ -4557,13 +4557,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@vercel/oidc@npm:3.2.0":
-  version: 3.2.0
-  resolution: "@vercel/oidc@npm:3.2.0"
-  checksum: 10c0/98318d3236f58c296616c8c2e1655b268c7bf58525bcd985adac7af6d900e05fc610f6f03ce2ff4bdcd3df7885a40c0ca44fdc761f122dcfe15a78c2756b0243
-  languageName: node
-  linkType: hard
-
 "@vercel/oidc@npm:6.0.3":
   version: 6.0.3
   resolution: "@vercel/oidc@npm:6.0.3"
@@ -4571,6 +4564,16 @@ __metadata:
     "@vercel/cli-config": "npm:0.6.1"
     "@vercel/cli-exec": "npm:2.0.2"
   checksum: 10c0/8871f46946345126561eafb8a9ab47c931d00431bf083764187fb2d5153ed1924434009522560195ff52e9726accb66ddcf88947b141bc342d3fd9bfe23b7c13
+  languageName: node
+  linkType: hard
+
+"@vercel/oidc@npm:6.0.5":
+  version: 6.0.5
+  resolution: "@vercel/oidc@npm:6.0.5"
+  dependencies:
+    "@vercel/cli-config": "npm:0.6.1"
+    "@vercel/cli-exec": "npm:2.0.2"
+  checksum: 10c0/651a099780b136823240fe8755da73547fa3b90d49e36f32025d0b0f8b1ec1e56ac46df50f6fb830e1790be0d7ca72a3c83f46ed49e48904b1f189df8d851a0b
   languageName: node
   linkType: hard
 
@@ -4967,7 +4970,7 @@ __metadata:
     "@types/react-plotly.js": "npm:2.6.4"
     "@typescript-eslint/eslint-plugin": "npm:8.76.0"
     "@typescript-eslint/parser": "npm:8.76.0"
-    "@vercel/oidc": "npm:3.2.0"
+    "@vercel/oidc": "npm:6.0.5"
     ai: "npm:7.1.14"
     autoprefixer: "npm:10.7.1"
     bcryptjs: "npm:2.4.3"
