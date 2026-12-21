@@ -590,6 +590,12 @@ export function emailDocument(opts: {
     ? ''
     : `<tr><td class="hdr" bgcolor="${EMAIL_C.head}" style="background:${EMAIL_C.head};background-image:${EMAIL_DARK_GROUND};border-radius:${headerRadius};padding:0;line-height:0;font-size:0;">${emailHeader({ kind: opts.banner ?? 'general', homeHref: home, city: opts.bannerCity, roundedBottom: !opts.meta })}</td></tr>`
 
+  // A full section gap before the footer, on the page ground: body cells
+  // end 8px short and card rows 12px, so this spacer lifts every tail to
+  // the shell's own section rhythm (28px / 32px) instead of leaving the
+  // last block flush on the black. The footer itself is untouched.
+  const preFooterGap = `<tr><td height="${EMAIL_SPACE.lg}" style="height:${EMAIL_SPACE.lg}px;font-size:0;line-height:0;">&nbsp;</td></tr>`
+
   return `<!DOCTYPE html><html lang="en-AU" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta http-equiv="X-UA-Compatible" content="IE=edge"/>
 <meta name="color-scheme" content="light dark"/><meta name="supported-color-schemes" content="light dark"/><title>${emailEscape(opts.title)}</title>
 <!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
@@ -603,6 +609,7 @@ ${pre}
 ${header}
 ${meta}
 ${opts.rows}
+${preFooterGap}
 ${emailFooter({ home, manageHref: opts.manageHref, unsubscribeHref: opts.unsubscribeHref, manageLabel: opts.manageLabel })}
 </table></td></tr></table>
 ${opts.after ?? ''}
