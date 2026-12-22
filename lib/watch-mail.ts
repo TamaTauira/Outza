@@ -16,7 +16,9 @@ import {
   followedCities,
   inReminderWindow,
   mailDue,
+  matchCandidateFloor,
   prepareWatchLists,
+  watchBandRange,
   type MailEvent,
   type WatchRow,
 } from '@/lib/watch-shared'
@@ -41,12 +43,15 @@ function watchCity(events: { city?: string | null }[], cities: string[]): string
   return cities.find(Boolean) || events.find((event) => event.city)?.city || ''
 }
 
-function watchMeta(events: { date: Date | string; city?: string | null }[], cities: string[]): string | undefined {
-  const times = events.map((event) => new Date(event.date).getTime()).filter((time) => Number.isFinite(time))
-  if (!times.length) return undefined
+function watchMeta(events: { date: Date | string; city?: string | null }[], cities: string[], now = new Date()): string | undefined {
   const city = watchCity(events, cities)
   if (!city) return undefined
-  return emailMetaLine(city, emailDateRange(new Date(Math.min(...times)), new Date(Math.max(...times) + 86400000)))
+  // Band start clamped to today in the band city (watchBandRange), so a
+  // saved ongoing span that started yesterday cannot band today's email
+  // with yesterday. The saved row itself is unchanged.
+  const band = watchBandRange(events, city, now)
+  if (!band) return undefined
+  return emailMetaLine(city, emailDateRange(band.from, band.toExclusive))
 }
 
 function cardImage(ev: { id: string; imageUrl: string | null; imageAsset: { status: string } | null }): string | null {
@@ -118,7 +123,12 @@ async function matchingNew(
       deletedAt: null,
       status: { in: ['SCHEDULED', 'RESCHEDULED'] },
       city: { in: cities },
-      date: { gte: new Date(now.getTime() - 36 * 3600_000) },
+      // Start-day floor in the query, not now-36h: yesterday-starting rows
+      // sort first and would crowd today's rows out of take: 80 before
+      // prepareWatchLists filters them. Floor is the earliest followed
+      // city's today, so a city still on yesterday (Perth on Monday
+      // evening) keeps its listings; the per-event filter judges exactly.
+      date: { gte: matchCandidateFloor(cities, now) },
       OR: or,
     },
     orderBy: [{ date: 'asc' }, { time: 'asc' }],
@@ -174,7 +184,7 @@ export async function sendWatchDigest(userId: string, opts: { test?: boolean } =
     manageHref: `${home}/account`,
     unsubscribeHref: unsubscribeUrl(user.id),
     homeHref: home,
-    meta: watchMeta(listed, cities),
+    meta: watchMeta(listed, cities, now),
     city: watchCity(listed, cities),
   })
   if (!mail) return { ok: false as const, skipped: true as const, reason: 'empty' }
