@@ -118,6 +118,79 @@ export function stillAhead(ev: WatchRow, now = new Date()): boolean {
   return !scheduleFinished(sched, nowMin)
 }
 
+/**
+ * The listing's printed start day is today or later in its own city.
+ * "New listings" matches must pass this as well as stillAhead: a multi-day
+ * listing that started yesterday is still running, but it is not new, and
+ * printing yesterday's start day and clock under upcoming copy reads as a
+ * stale email. Saved rows are not held to this — an ongoing listing the
+ * person saved on purpose stays on their list while it runs.
+ */
+export function startsTodayOrLater(ev: WatchRow, now = new Date()): boolean {
+  const startKey = dateKeyOf(ev.date)
+  if (!startKey) return false
+  return startKey >= cityToday(cityDef(ev.city), now)
+}
+
+/**
+ * For a listing starting today in its own city, today's session has not
+ * already finished. stillAhead alone keeps a span whose endDate is later
+ * without consulting today's clock, so a Tuesday 07:30–08:30 span ending
+ * Friday would print as a new listing in a Tuesday 09:22 send. Future
+ * starts pass (their session is not today); past starts are judged by
+ * startsTodayOrLater. All-day rows and the lone-midnight placeholder are
+ * not a finished timed session.
+ */
+export function todaysSessionAhead(ev: WatchRow, now = new Date()): boolean {
+  const startKey = dateKeyOf(ev.date)
+  if (!startKey) return false
+  if (startKey !== cityToday(cityDef(ev.city), now)) return true
+  if (ev.allDay) return true
+  const sched = resolveSchedule(ev, startKey)
+  if (sched.dropIn && sched.start === 0 && (sched.end == null || sched.end === 0)) return true
+  return !scheduleFinished(sched, minutesNow(ev.city, now))
+}
+
+/**
+ * Earliest candidate start day for matchingNew, as a stored-date floor.
+ * Stored dates are UTC midnight of the local date key (dateKeyOf and the
+ * printed day both read the UTC date), so the floor is UTC midnight of
+ * the earliest today among the followed cities. A Perth Monday-evening
+ * listing still passes while Perth is on Monday and Sydney is already
+ * Tuesday; per-event startsTodayOrLater remains the exact judge. Pushing
+ * this into the query stops yesterday-starting rows crowding today's
+ * rows out of the take: 80 candidate window.
+ */
+export function matchCandidateFloor(cities: string[], now = new Date()): Date {
+  const keys = cities.filter(Boolean).map((city) => cityToday(cityDef(city), now))
+  const earliest = keys.length ? keys.sort()[0] : cityToday(cityDef(''), now)
+  return new Date(`${earliest}T00:00:00.000Z`)
+}
+
+/**
+ * Date-band range for a watch send, clamped so the band never starts
+ * before today in the band city. The band derives from the listed
+ * events' stored dates, so a saved ongoing span that started Monday
+ * would otherwise band a Tuesday email MON even though the send is
+ * Tuesday's. Saved rows themselves are unchanged. `toExclusive` is the
+ * day after the latest listed start, as emailDateRange expects; when
+ * every listed start is before today it falls on/before `from` and
+ * emailDateRange renders the single clamped day.
+ */
+export function watchBandRange(
+  events: { date: Date | string }[],
+  city: string,
+  now = new Date(),
+): { from: Date; toExclusive: Date } | null {
+  const times = events.map((event) => new Date(event.date).getTime()).filter((time) => Number.isFinite(time))
+  if (!times.length || !city) return null
+  const floor = Date.parse(`${cityToday(cityDef(city), now)}T00:00:00.000Z`)
+  return {
+    from: new Date(Math.max(Math.min(...times), floor)),
+    toExclusive: new Date(Math.max(...times) + 86400000),
+  }
+}
+
 /** Stored series id, otherwise the same title, venue and city. */
 export function seriesIdentity(ev: Pick<WatchRow, 'seriesKey' | 'title' | 'venueName' | 'city'>): string {
   const series = ev.seriesKey?.trim()
@@ -144,7 +217,11 @@ function bySoonest(a: WatchRow, b: WatchRow): number {
 
 /**
  * Upcoming rows only, soonest first, one row per series.
- * Matches must sit in a followed city and match an interest or a followed venue.
+ * Matches must sit in a followed city, match an interest or a followed venue,
+ * start today or later in their own city (startsTodayOrLater), and — when
+ * they start today — today's session must not already have finished
+ * (todaysSessionAhead). A span that began on an earlier day, or whose
+ * session today is over, never fills a "new listings" slot.
  * A series already represented by an earlier row is not listed again.
  */
 export function prepareWatchLists<T extends WatchRow>(input: {
@@ -159,7 +236,7 @@ export function prepareWatchLists<T extends WatchRow>(input: {
   const follow = { cities: input.cities, interests: input.interests, venues: input.venues }
   const saved = input.saved.filter((ev) => stillAhead(ev, now))
   const savedIds = new Set(saved.map((ev) => ev.id))
-  const matches = input.matches.filter((ev) => !savedIds.has(ev.id) && stillAhead(ev, now) && matchesFollow(ev, follow))
+  const matches = input.matches.filter((ev) => !savedIds.has(ev.id) && stillAhead(ev, now) && startsTodayOrLater(ev, now) && todaysSessionAhead(ev, now) && matchesFollow(ev, follow))
   const tagged = [
     ...saved.map((ev) => ({ ev, kind: 'saved' as const })),
     ...matches.map((ev) => ({ ev, kind: 'match' as const })),
