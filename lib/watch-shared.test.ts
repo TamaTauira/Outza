@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { composeWatchEmail, emailWhen, followedCities, prepareWatchLists, stillAhead, type WatchRow } from './watch-shared'
+import { composeWatchEmail, emailWhen, followedCities, matchCandidateFloor, prepareWatchLists, startsTodayOrLater, stillAhead, todaysSessionAhead, watchBandRange, type WatchRow } from './watch-shared'
 
 /** 11:15am NZDT on Sunday 1 Nov 2026. Sydney is already Sunday morning. */
 const SENT = new Date('2026-10-31T22:15:00.000Z')
@@ -115,4 +115,123 @@ test('a claimed venue uses the tick image and not the word verified', () => {
   assert.match(mail.html, /Don.t forget these/)
   assert.equal(/\bverified\b/i.test(`${mail.html}\n${mail.text}`), false)
   assert.match(mail.text, /Claimed by the venue/)
+})
+
+/** 09:22am AEDT on Tuesday 22 Dec 2026 — the watchlist cron instant (22:22 UTC Monday). */
+const TUE_SEND = new Date('2026-12-21T22:22:00.000Z')
+
+test('a Tuesday morning send never lists Monday-starting spans as new listings', () => {
+  // Multi-day listings that began Monday daytime and run past Tuesday:
+  // stillAhead keeps them (the span has not finished), which is exactly how
+  // Monday daytime events filled a Tuesday 09:22 email. As matches they must go.
+  const monSpanToTue = row({ id: 'mon-span-tue', title: 'Santa Photos', date: '2026-12-21T00:00:00.000Z', endDate: '2026-12-22T00:00:00.000Z', time: '10:00', endTime: '16:00', city: 'Sydney' })
+  const monSpanToFri = row({ id: 'mon-span-fri', title: 'Summer Camp', date: '2026-12-21T00:00:00.000Z', endDate: '2026-12-25T00:00:00.000Z', time: '09:00', endTime: '13:00', city: 'Sydney' })
+  const monSingle = row({ id: 'mon-single', title: 'Monday only', date: '2026-12-21T00:00:00.000Z', time: '10:00', endTime: '12:30', city: 'Sydney' })
+  const tueEnded = row({ id: 'tue-ended', title: 'Early Tuesday', date: '2026-12-22T00:00:00.000Z', time: '07:30', endTime: '08:30', city: 'Sydney' })
+  const tueUpcoming = row({ id: 'tue-upcoming', title: 'Tuesday night', date: '2026-12-22T00:00:00.000Z', time: '19:00', endTime: '22:00', city: 'Sydney' })
+  const wedSpan = row({ id: 'wed-span', title: 'Starts Wednesday', date: '2026-12-23T00:00:00.000Z', endDate: '2026-12-27T00:00:00.000Z', time: '10:00', endTime: '16:00', city: 'Sydney' })
+
+  assert.equal(stillAhead(monSpanToTue, TUE_SEND), true)
+  assert.equal(stillAhead(monSpanToFri, TUE_SEND), true)
+  assert.equal(startsTodayOrLater(monSpanToTue, TUE_SEND), false)
+  assert.equal(startsTodayOrLater(tueUpcoming, TUE_SEND), true)
+  assert.equal(startsTodayOrLater(wedSpan, TUE_SEND), true)
+
+  const picked = prepareWatchLists({
+    // The same Monday span, saved on purpose, stays on the saved list while it runs.
+    saved: [monSpanToFri],
+    matches: [monSpanToTue, monSpanToFri, monSingle, tueEnded, tueUpcoming, wedSpan],
+    cities: ['Sydney'],
+    interests: ['Nightlife'],
+    venues: [],
+    now: TUE_SEND,
+  })
+  assert.deepEqual(picked.saved.map((ev) => ev.id), ['mon-span-fri'])
+  assert.deepEqual(picked.matches.map((ev) => ev.id), ['tue-upcoming', 'wed-span'])
+})
+
+test('the new-listing start day is judged in the event city, not the send city', () => {
+  // 14:30 UTC Monday 21 Dec 2026 is 01:30 Tuesday in Sydney but still
+  // 22:30 Monday in Perth, so a Monday-starting Perth listing is starting
+  // today where it happens, while the same start day in Sydney is past.
+  const instant = new Date('2026-12-21T14:30:00.000Z')
+  const perthMon = row({ id: 'perth-mon', title: 'Perth late show', date: '2026-12-21T00:00:00.000Z', time: '23:00', endTime: '23:59', city: 'Perth' })
+  const sydneyMonSpan = row({ id: 'sydney-mon-span', title: 'Sydney span', date: '2026-12-21T00:00:00.000Z', endDate: '2026-12-24T00:00:00.000Z', time: '10:00', endTime: '16:00', city: 'Sydney' })
+  assert.equal(startsTodayOrLater(perthMon, instant), true)
+  assert.equal(startsTodayOrLater(sydneyMonSpan, instant), false)
+  const picked = prepareWatchLists({
+    saved: [],
+    matches: [sydneyMonSpan, perthMon],
+    cities: ['Sydney', 'Perth'],
+    interests: ['Nightlife'],
+    venues: [],
+    now: instant,
+  })
+  assert.deepEqual(picked.matches.map((ev) => ev.id), ['perth-mon'])
+})
+
+test('a span starting today whose session already ended is not a new listing', () => {
+  // Tuesday 09:22 Sydney. stillAhead keeps all three spans (endDate Friday);
+  // only the already-finished Tuesday session must go.
+  const tueEarlySpan = row({ id: 'tue-early-span', title: 'Early span', date: '2026-12-22T00:00:00.000Z', endDate: '2026-12-25T00:00:00.000Z', time: '07:30', endTime: '08:30', city: 'Sydney' })
+  const tueOngoingSpan = row({ id: 'tue-ongoing-span', title: 'Ongoing span', date: '2026-12-22T00:00:00.000Z', endDate: '2026-12-25T00:00:00.000Z', time: '08:00', endTime: '16:00', city: 'Sydney' })
+  const tueAllDay = row({ id: 'tue-all-day', title: 'All day span', date: '2026-12-22T00:00:00.000Z', endDate: '2026-12-25T00:00:00.000Z', time: null, endTime: null, allDay: true, city: 'Sydney' })
+  const tueMidnightPlaceholder = row({ id: 'tue-midnight-placeholder', title: 'Placeholder span', date: '2026-12-22T00:00:00.000Z', endDate: '2026-12-25T00:00:00.000Z', time: '00:00', endTime: '00:00', city: 'Sydney' })
+
+  assert.equal(stillAhead(tueEarlySpan, TUE_SEND), true)
+  assert.equal(startsTodayOrLater(tueEarlySpan, TUE_SEND), true)
+  assert.equal(todaysSessionAhead(tueEarlySpan, TUE_SEND), false)
+  assert.equal(todaysSessionAhead(tueOngoingSpan, TUE_SEND), true)
+  assert.equal(todaysSessionAhead(tueAllDay, TUE_SEND), true)
+  assert.equal(todaysSessionAhead(tueMidnightPlaceholder, TUE_SEND), true)
+
+  const picked = prepareWatchLists({
+    saved: [],
+    matches: [tueEarlySpan, tueOngoingSpan, tueAllDay, tueMidnightPlaceholder],
+    cities: ['Sydney'],
+    interests: ['Nightlife'],
+    venues: [],
+    now: TUE_SEND,
+  })
+  assert.deepEqual(picked.matches.map((ev) => ev.id), ['tue-midnight-placeholder', 'tue-ongoing-span', 'tue-all-day'])
+})
+
+test('the candidate floor is the earliest followed city today, stored-date midnight', () => {
+  // Tuesday 09:22 Sydney is Tuesday 06:22 Perth: Monday rows are below
+  // the floor for either city, so they cannot crowd take: 80.
+  assert.equal(matchCandidateFloor(['Sydney'], TUE_SEND).toISOString(), '2026-12-22T00:00:00.000Z')
+  assert.equal(matchCandidateFloor(['Sydney', 'Perth'], TUE_SEND).toISOString(), '2026-12-22T00:00:00.000Z')
+  // 14:30 UTC Monday is Tuesday 01:30 Sydney but Monday 22:30 Perth:
+  // following Perth keeps the floor on Monday so Perth Monday-evening
+  // listings are still candidates; Sydney-only floors on Tuesday.
+  const instant = new Date('2026-12-21T14:30:00.000Z')
+  assert.equal(matchCandidateFloor(['Sydney'], instant).toISOString(), '2026-12-22T00:00:00.000Z')
+  assert.equal(matchCandidateFloor(['Sydney', 'Perth'], instant).toISOString(), '2026-12-21T00:00:00.000Z')
+  assert.equal(matchCandidateFloor(['Perth'], instant).toISOString(), '2026-12-21T00:00:00.000Z')
+})
+
+test('the date band never starts before today in the band city', () => {
+  // A saved Monday span plus a Tuesday match bands Tuesday, not MON–TUE.
+  const mixed = watchBandRange(
+    [{ date: '2026-12-21T00:00:00.000Z' }, { date: '2026-12-22T00:00:00.000Z' }],
+    'Sydney',
+    TUE_SEND,
+  )
+  assert.equal(mixed?.from.toISOString(), '2026-12-22T00:00:00.000Z')
+  assert.equal(mixed?.toExclusive.toISOString(), '2026-12-23T00:00:00.000Z')
+  // Saved Monday span alone: band clamps to Tuesday (single day via
+  // emailDateRange, whose last day never precedes its first).
+  const savedOnly = watchBandRange([{ date: '2026-12-21T00:00:00.000Z' }], 'Sydney', TUE_SEND)
+  assert.equal(savedOnly?.from.toISOString(), '2026-12-22T00:00:00.000Z')
+  assert.equal(savedOnly?.toExclusive.toISOString(), '2026-12-22T00:00:00.000Z')
+  // Future starts are untouched.
+  const future = watchBandRange(
+    [{ date: '2026-12-23T00:00:00.000Z' }, { date: '2026-12-25T00:00:00.000Z' }],
+    'Sydney',
+    TUE_SEND,
+  )
+  assert.equal(future?.from.toISOString(), '2026-12-23T00:00:00.000Z')
+  assert.equal(future?.toExclusive.toISOString(), '2026-12-26T00:00:00.000Z')
+  assert.equal(watchBandRange([], 'Sydney', TUE_SEND), null)
+  assert.equal(watchBandRange([{ date: '2026-12-22T00:00:00.000Z' }], '', TUE_SEND), null)
 })
