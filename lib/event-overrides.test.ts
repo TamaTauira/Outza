@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DOCUMENTED_EVENT_STATUSES, normaliseEventStatus } from './event-overrides'
+import { columnPatch, DOCUMENTED_EVENT_STATUSES, normaliseEventStatus } from './event-overrides'
 import { liveListingForMovedMail } from './promoter-listing'
 
 /**
@@ -63,12 +63,25 @@ test('P1-028: the overrides writer stores SCHEDULED when the panel sends PUBLISH
   assert.equal(normaliseEventStatus('published'), 'SCHEDULED')
 })
 
-test('the overrides writer passes documented statuses through, canonicalised', () => {
-  for (const status of DOCUMENTED_EVENT_STATUSES) {
-    assert.equal(normaliseEventStatus(status), status)
+test('the overrides writer passes each documented status through unchanged, named literally', () => {
+  // The documented set is pinned by naming the five literals here, not by
+  // iterating DOCUMENTED_EVENT_STATUSES — a wrong constant must fail this.
+  assert.equal(normaliseEventStatus('SCHEDULED'), 'SCHEDULED')
+  assert.equal(normaliseEventStatus('CANCELLED'), 'CANCELLED')
+  assert.equal(normaliseEventStatus('POSTPONED'), 'POSTPONED')
+  assert.equal(normaliseEventStatus('RESCHEDULED'), 'RESCHEDULED')
+  assert.equal(normaliseEventStatus('SOLD_OUT'), 'SOLD_OUT')
+})
+
+test('case/whitespace variants are NOT canonicalised to a mailer-active status', () => {
+  // B.1: canonicalising 'cancelled' to 'CANCELLED' would newly fire the
+  // status-change mailer (C6 mail to all savers, saved-row deletion and
+  // the LISTING_CANCELLED dedupe slot) where the pre-normalisation
+  // verbatim store sent nothing. Every non-exact value maps to
+  // SCHEDULED, a target the mailer sends nothing for.
+  for (const value of ['cancelled', ' cancelled ', 'CANCELED', 'postponed', 'rescheduled', 'sold_out']) {
+    assert.equal(normaliseEventStatus(value), 'SCHEDULED', `${value} must map to SCHEDULED`)
   }
-  assert.equal(normaliseEventStatus(' cancelled '), 'CANCELLED')
-  assert.equal(normaliseEventStatus('rescheduled'), 'RESCHEDULED')
 })
 
 test('the overrides writer can never store an undocumented status', () => {
@@ -77,4 +90,15 @@ test('the overrides writer can never store an undocumented status', () => {
     assert.ok((DOCUMENTED_EVENT_STATUSES as readonly string[]).includes(stored), `${String(value)} -> ${stored}`)
     assert.equal(stored, 'SCHEDULED')
   }
+})
+
+test('columnPatch wiring: the Event column receives the normalised status', () => {
+  // Pins the actual wiring (columnPatch is where saveOverrides,
+  // restoreOverride and venue corrections write the Event column):
+  // deleting the normaliseEventStatus call from columnPatch must fail
+  // these, even if the helper itself still works.
+  const event = { status: 'SCHEDULED' } as unknown as Parameters<typeof columnPatch>[0]
+  assert.deepEqual(columnPatch(event, 'status', 'PUBLISHED'), { status: 'SCHEDULED', statusSource: 'organiser' })
+  assert.deepEqual(columnPatch(event, 'status', 'cancelled'), { status: 'SCHEDULED', statusSource: 'organiser' })
+  assert.deepEqual(columnPatch(event, 'status', 'CANCELLED'), { status: 'CANCELLED', statusSource: 'organiser' })
 })
