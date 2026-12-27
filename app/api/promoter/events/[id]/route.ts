@@ -4,7 +4,7 @@ import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/sessi
 import { makeSeriesKey } from '@/lib/event-store'
 import { promoterCanEditEvent, sourceLabel } from '@/lib/quality'
 import { queueEventImage } from '@/lib/images/runner'
-import { listingAlreadyOver, parsePromoterListing } from '@/lib/promoter-listing'
+import { listingAlreadyOver, liveListingForMovedMail, parsePromoterListing } from '@/lib/promoter-listing'
 import { cityDef } from '@/lib/cities'
 import { cityToday } from '@/lib/seo'
 import { resolveListingPlace } from '@/lib/venue-place'
@@ -109,17 +109,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (listing.imageUrl && listing.imageUrl !== ev.imageUrl) queueEventImage(id)
   // Tell savers and Itinerary adders when a live listing moves. The status
   // mailer only speaks on status transitions, so a date/time edit needs its
-  // own call — gated to live listings (not hidden, not deleted, scheduled)
+  // own call — gated to live listings (see liveListingForMovedMail)
   // whose day or start time genuinely changed and which have not already
   // ended (parsePromoterListing refuses ended listings; listingAlreadyOver
   // restates that gate at the call site). Fire-and-forget, like the DELETE
   // route's cancellation call, so an edit can never fail on mail.
   const movedDay = ev.date.toISOString().slice(0, 10) !== listing.date
   const movedTime = (ev.time ?? null) !== (listing.time ?? null)
-  const liveListing = !ev.hidden && !ev.deletedAt
-    && ev.moderationStatus !== 'review' && ev.moderationStatus !== 'hidden'
-    && (!ev.approvalState || ev.approvalState === 'APPROVED')
-    && (ev.status === 'SCHEDULED' || ev.status === 'RESCHEDULED')
+  const liveListing = liveListingForMovedMail(ev)
   if (liveListing && (movedDay || movedTime) && !listingAlreadyOver(listing)) {
     const { notifyEventMoved } = await import('@/lib/listing-change-mail')
     await notifyEventMoved(id, { date: ev.date, time: ev.time }).catch((err) => console.error('[email] listing moved', err instanceof Error ? err.message : err))

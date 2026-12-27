@@ -26,6 +26,30 @@ import {
 
 const FIELD_LIST = [...OVERRIDE_FIELDS]
 
+/** The documented Event.status values (prisma/schema.prisma). Nothing outside this set may be stored on Event.status. */
+export const DOCUMENTED_EVENT_STATUSES = ['SCHEDULED', 'CANCELLED', 'POSTPONED', 'RESCHEDULED', 'SOLD_OUT'] as const
+
+/**
+ * Normalise a status coming from the manage panel before it is stored.
+ * The panel's status field is free text, and re-publishing a listing was
+ * done by typing PUBLISHED — an undocumented value the promoter PATCH
+ * route's moved-event gate did not recognise, so re-published listings
+ * silently stopped sending moved-event (C7) mail while their date/time
+ * edits persisted (P1-028). PUBLISHED means "live", which the documented
+ * vocabulary spells SCHEDULED; any other undocumented value maps to
+ * SCHEDULED too rather than being rejected — this writer stores one
+ * field at a time and has no per-field error channel in columnPatch,
+ * and rejecting would strand the re-publish the organiser asked for,
+ * while mapping can never store a value downstream gates do not
+ * understand. (notifyEventStatusChange sends nothing for a SCHEDULED
+ * target, so the mapping creates no spurious status mail.) Documented
+ * values pass through, with case/whitespace variants canonicalised.
+ */
+export function normaliseEventStatus(value: string | null | undefined): string {
+  const v = (value ?? '').trim().toUpperCase()
+  return (DOCUMENTED_EVENT_STATUSES as readonly string[]).includes(v) ? v : 'SCHEDULED'
+}
+
 function missingRelation(err: unknown): boolean {
   const code = (err as { code?: string })?.code
   return code === 'P2021' || code === 'P2022'
@@ -129,7 +153,7 @@ function columnPatch(event: AccessEvent, field: string, value: string | null): R
     return { [field]: value, timezone: sched.timezone, allDay: sched.allDay, startsAt: sched.startsAt, endsAt: sched.endsAt }
   }
   if (field === 'status') {
-    return { status: value || 'SCHEDULED', statusSource: 'organiser' }
+    return { status: normaliseEventStatus(value), statusSource: 'organiser' }
   }
   if (field === 'price') {
     const free = !value || /^(free|0|\$0)$/i.test(value.trim())
@@ -219,8 +243,9 @@ export async function saveOverrides(userId: string, eventId: string, body: { fie
     : null
   const applied: string[] = []
   for (const field of Object.keys(incoming)) {
-    const value = String(incoming[field] ?? '').trim()
-    if (!value) continue
+    const rawValue = String(incoming[field] ?? '').trim()
+    if (!rawValue) continue
+    const value = field === 'status' ? normaliseEventStatus(rawValue) : rawValue
     const row = existing.find((item) => item.fieldName === field) ?? null
     const result = applyOverride({
       current,
