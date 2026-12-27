@@ -8,6 +8,9 @@ import {
 } from './age-gate-shared'
 
 const noSleep = async () => {}
+// Mirrors OPEN_PATHS in components/age-gate.tsx: the legal pages, the
+// auth doors and the age step itself stay open to a gated account.
+const OPEN_PATHS = ['/age-check', '/login', '/signup', '/terms', '/privacy', '/disclaimer', '/legal', '/refunds', '/unsubscribe', '/digest/confirm', '/verify-email']
 const sessionWith = (ageState: string, role = 'CONSUMER') => ({ user: { ageState, role } })
 
 test('only an unascertained consumer or promoter needs the gate', () => {
@@ -27,12 +30,12 @@ test('only an unascertained consumer or promoter needs the gate', () => {
 
 test('the legal pages, the auth doors and the age step itself stay open', () => {
   for (const p of ['/age-check', '/login', '/signup', '/terms', '/privacy', '/legal', '/refunds', '/unsubscribe', '/digest/confirm', '/verify-email']) {
-    assert.equal(isAgeGateOpenPath(p), true, p)
+    assert.equal(isAgeGateOpenPath(p, OPEN_PATHS), true, p)
   }
-  assert.equal(isAgeGateOpenPath('/terms/promoters'), true)
-  assert.equal(isAgeGateOpenPath('/'), false)
-  assert.equal(isAgeGateOpenPath('/events'), false)
-  assert.equal(isAgeGateOpenPath('/account'), false)
+  assert.equal(isAgeGateOpenPath('/terms/promoters', OPEN_PATHS), true)
+  assert.equal(isAgeGateOpenPath('/', OPEN_PATHS), false)
+  assert.equal(isAgeGateOpenPath('/events', OPEN_PATHS), false)
+  assert.equal(isAgeGateOpenPath('/account', OPEN_PATHS), false)
 })
 
 test('the guard revalidates at most once per pathname', () => {

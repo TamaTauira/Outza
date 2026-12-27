@@ -31,17 +31,13 @@ export type AgeSessionSnapshot = {
 } | null | undefined
 
 /**
- * Paths that stay open to an unascertained signed-in account: the
- * legal pages (a person must be able to read what they are agreeing
- * to), the auth doors and the age step itself.
+ * Whether a pathname stays open to an unascertained signed-in
+ * account. The list itself lives with the guard in
+ * components/age-gate.tsx (the legal pages, the auth doors and the
+ * age step itself) and is passed in, so there is one source for it.
  */
-export const AGE_GATE_OPEN_PATHS = [
-  '/age-check', '/login', '/signup', '/terms', '/privacy', '/disclaimer',
-  '/legal', '/refunds', '/unsubscribe', '/digest/confirm', '/verify-email',
-]
-
-export function isAgeGateOpenPath(pathname: string): boolean {
-  return AGE_GATE_OPEN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))
+export function isAgeGateOpenPath(pathname: string, openPaths: readonly string[]): boolean {
+  return openPaths.some((p) => pathname === p || pathname.startsWith(`${p}/`))
 }
 
 /**

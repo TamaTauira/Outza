@@ -32,6 +32,8 @@ import { safeNextPath } from '@/lib/safe-next'
  * stored year server-side, so a session that never renders this
  * component is still child-grade everywhere it matters.
  */
+const OPEN_PATHS = ['/age-check', '/login', '/signup', '/terms', '/privacy', '/disclaimer', '/legal', '/refunds', '/unsubscribe', '/digest/confirm', '/verify-email']
+
 export function AgeGateGuard() {
   const { data, status, update } = useSession()
   const pathname = usePathname()
@@ -56,7 +58,7 @@ export function AgeGateGuard() {
     if (status !== 'authenticated') return
     const user = data?.user
     if (!sessionUserNeedsAgeGate(user)) return
-    if (isAgeGateOpenPath(pathname)) return
+    if (isAgeGateOpenPath(pathname, OPEN_PATHS)) return
     if (bouncedFrom.current === pathname) return
     // The session copy of the age state can be stale: auth.ts caches
     // it in the JWT for a minute, so a declaration that has already
