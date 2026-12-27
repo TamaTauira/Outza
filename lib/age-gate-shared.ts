@@ -6,8 +6,11 @@
 // SESSION copy of the age state, while the /age-check server page
 // reads the account row. The session copy is cached in the JWT for
 // SESSION_REVALIDATE_MS (auth.ts) unless the session is refreshed
-// through NextAuth's update() — the trigger-'update' path that
-// bypasses the cache and re-reads the row. When a declaration had
+// through NextAuth's update() CALLED WITH DATA — update({}) is the
+// trigger-'update' path that bypasses the cache and re-reads the
+// row, while a bare update() is only a GET refetch that the cache
+// answers (next-auth 5.0.0-beta.32 SessionProvider: data ===
+// undefined skips the POST body entirely). When a declaration had
 // saved to the row but the session still said 'unascertained', the
 // server page forwarded the person on and the guard bounced them
 // straight back, ~3 times a second, forever. Both ends now confirm
@@ -52,11 +55,17 @@ export function sessionUserNeedsAgeGate(user: AgeGateSessionUser): boolean {
 }
 
 /**
- * Whether the guard may start its ONE forced revalidation for a
- * pathname. Bounded by construction: at most one revalidation per
- * pathname per mount — the caller records the pathname before
- * starting and this stays false for it afterwards, whether the
- * revalidation settles the state, confirms the gate, or fails.
+ * Whether the guard may start a forced revalidation for a pathname.
+ * Bounded per EPISODE: at most one revalidation is in flight or
+ * completed-with-a-definitive-answer for a pathname at a time — the
+ * caller records the pathname while one is in flight, and keeps it
+ * recorded once a revalidation returns a session carrying a user.
+ * The bound is NOT once per mount: a failed or empty revalidation
+ * records nothing, so a later effect run (session or pathname
+ * change only — no timers, no polling) may retry; and arriving at
+ * /age-check resets the record, deliberately re-arming the guard so
+ * a still-unascertained account returning to a gated page is
+ * checked — and bounced — again (A -> B -> A revalidates).
  */
 export function guardShouldRevalidate(input: {
   pathname: string
@@ -82,18 +91,30 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
  * the trigger-'update' path (which re-reads the account row) and
  * CONFIRM the refreshed age state before the caller navigates.
  *
+ * The injected update is ALWAYS called with a defined argument
+ * (update({})): in next-auth 5.0.0-beta.32 a bare update() performs
+ * a plain GET refetch of /api/auth/session, which the JWT cache in
+ * auth.ts answers without re-reading the row — only the
+ * data-carrying call POSTs and runs the jwt callback with trigger
+ * 'update', bypassing the cache. The empty object is safe to send:
+ * auth.ts's jwt callback never reads the client-supplied session
+ * payload; on trigger 'update' it re-reads the account row and
+ * rebuilds every token field from it.
+ *
  * A single update() whose result is never read is what allowed the
  * bounce loop: the refresh could race or fail silently and the
  * navigation happened anyway. Here the returned session is the
- * evidence: 'ascertained' only when a refreshed session reports a
- * settled state. A still-'unascertained' answer is retried a bounded
- * number of times (the first refresh can race the write's
- * visibility); a rejected update() counts as an attempt. After the
- * attempts are spent the caller stays put — it never navigates on an
- * unconfirmed state.
+ * evidence: 'ascertained' only when a refreshed session reports one
+ * of the settled states the server actually issues ('adult' or
+ * 'child', per AgeState in lib/profile-shared.ts) — any other string
+ * is not trusted as settled. A still-'unascertained' answer is
+ * retried a bounded number of times (the first refresh can race the
+ * write's visibility); a rejected update() counts as an attempt.
+ * After the attempts are spent the caller stays put — it never
+ * navigates on an unconfirmed state.
  */
 export async function refreshAgeStateAfterDeclaration(
-  update: () => Promise<AgeSessionSnapshot>,
+  update: (data: Record<string, unknown>) => Promise<AgeSessionSnapshot>,
   opts: {
     maxAttempts?: number
     delaysMs?: number[]
@@ -108,14 +129,14 @@ export async function refreshAgeStateAfterDeclaration(
     if (attempt > 1) await sleep(delaysMs[attempt - 2] ?? delaysMs[delaysMs.length - 1] ?? 0)
     let session: AgeSessionSnapshot
     try {
-      session = await update()
+      session = await update({})
     } catch {
       continue
     }
     if (session?.user) {
       sawSession = true
       const state = session.user.ageState
-      if (typeof state === 'string' && state !== 'unascertained') {
+      if (state === 'adult' || state === 'child') {
         return { outcome: 'ascertained', ageState: state, attempts: attempt }
       }
     }
