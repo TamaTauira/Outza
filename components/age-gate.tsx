@@ -7,6 +7,7 @@ import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ProfileFields } from '@/components/profile-fields'
 import { MIN_AGE, parseBirthYear, visibleAboutErrors } from '@/lib/profile-shared'
+import { guardShouldRevalidate, isAgeGateOpenPath, refreshAgeStateAfterDeclaration, sessionUserNeedsAgeGate } from '@/lib/age-gate-shared'
 import { safeNextPath } from '@/lib/safe-next'
 
 /**
@@ -34,28 +35,86 @@ import { safeNextPath } from '@/lib/safe-next'
 const OPEN_PATHS = ['/age-check', '/login', '/signup', '/terms', '/privacy', '/disclaimer', '/legal', '/refunds', '/unsubscribe', '/digest/confirm', '/verify-email']
 
 export function AgeGateGuard() {
-  const { data, status } = useSession()
+  const { data, status, update } = useSession()
   const pathname = usePathname()
   const router = useRouter()
   const bouncedFrom = useRef<string | null>(null)
+  // The pathname the guard has already force-revalidated to a
+  // definitive answer (and the one a revalidation is in flight for).
+  // The bound is once per pathname per EPISODE, not per mount: a
+  // failed or empty revalidation is not recorded (see below), and
+  // arriving at /age-check resets the record, re-arming the guard —
+  // so A -> B -> A can revalidate, which is what keeps a
+  // still-unascertained account bounced on its return. Retries only
+  // ever happen on an effect re-run (session/pathname change), never
+  // on a timer, so this cannot spin into a loop on its own.
+  const revalidatedFor = useRef<string | null>(null)
+  const revalidatingFor = useRef<string | null>(null)
+  const pathnameRef = useRef<string | null>(null)
 
   useEffect(() => {
+    pathnameRef.current = pathname
     if (!pathname) return
     // Arriving at the age step re-arms the guard: the bounce ref only
     // suppresses a duplicate redirect while the navigation it started
     // is still in flight. Without the reset, one Back press to a
     // previously bounced page would leave that page ungated for the
     // life of the mount (red review H3).
-    if (pathname === '/age-check') { bouncedFrom.current = null; return }
+    if (pathname === '/age-check') { bouncedFrom.current = null; revalidatedFor.current = null; return }
     if (status !== 'authenticated') return
     const user = data?.user
-    if (!user || user.ageState !== 'unascertained') return
-    if (user.role !== 'CONSUMER' && user.role !== 'PROMOTER') return
-    if (OPEN_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return
+    if (!sessionUserNeedsAgeGate(user)) return
+    if (isAgeGateOpenPath(pathname, OPEN_PATHS)) return
     if (bouncedFrom.current === pathname) return
-    bouncedFrom.current = pathname
-    router.replace(`/age-check?next=${encodeURIComponent(pathname)}`)
-  }, [data, status, pathname, router])
+    // The session copy of the age state can be stale: auth.ts caches
+    // it in the JWT for a minute, so a declaration that has already
+    // saved to the account row can still read 'unascertained' here —
+    // while the /age-check server page, reading the row, forwards the
+    // person straight back. Bouncing on the stale copy alone was the
+    // split-brain loop (home <-> age-check, ~3 times a second). So
+    // before bouncing, force a revalidation through update({}) —
+    // the DATA-CARRYING form: in next-auth 5.0.0-beta.32 a bare
+    // update() is a plain GET refetch that the JWT cache answers,
+    // while update({}) POSTs and runs the jwt callback with trigger
+    // 'update', bypassing the cache and re-reading the row (the
+    // empty object cannot inject token data: auth.ts's jwt callback
+    // never reads the client-supplied payload and rebuilds the
+    // token from the row). Bounce only if the FRESH state is still
+    // 'unascertained'. A failed revalidation proves nothing either
+    // way, so it never bounces — and it is NOT recorded as done
+    // (M1): only a revalidation that returns a session carrying a
+    // user retires this pathname. A failed one can be retried by a
+    // later effect run when the session or pathname changes (no
+    // timers, no polling, so no autonomous spin), and every
+    // protective gate still keys off the stored year server-side,
+    // so the account stays child-grade in the meantime — the guard
+    // never fails open permanently.
+    if (!guardShouldRevalidate({ pathname, revalidatedPathname: revalidatedFor.current, revalidatingPathname: revalidatingFor.current, bouncedPathname: bouncedFrom.current })) return
+    revalidatingFor.current = pathname
+    const target = pathname
+    void (async () => {
+      let freshUser: typeof user
+      try {
+        const fresh = await update({})
+        freshUser = fresh?.user
+      } catch {
+        freshUser = undefined
+      }
+      if (revalidatingFor.current === target) revalidatingFor.current = null
+      // M1: record the pathname ONLY on a definitive answer (a
+      // session with a user). Failure/empty leaves it unrecorded so
+      // a later effect run may retry instead of the guard staying
+      // disarmed for this pathname for the life of the mount.
+      if (freshUser) revalidatedFor.current = target
+      // The person has moved on while the revalidation was in flight:
+      // the new page's own effect run owns the decision now.
+      if (pathnameRef.current !== target) return
+      if (!sessionUserNeedsAgeGate(freshUser)) return
+      if (bouncedFrom.current === target) return
+      bouncedFrom.current = target
+      router.replace(`/age-check?next=${encodeURIComponent(target)}`)
+    })()
+  }, [data, status, pathname, router, update])
 
   return null
 }
@@ -132,8 +191,29 @@ function AgeGateFormInner() {
       document.cookie = 'vp-auth-role=; Path=/; Max-Age=0'
       // Refresh the session so the new age state is what the guard
       // (and every client gate) sees, then carry on to the page the
-      // person was headed for.
-      await update().catch(() => {})
+      // person was headed for. The refresh must be CONFIRMED, not
+      // just requested: a single update whose result is never read
+      // can race or fail silently, and navigating on the stale
+      // 'unascertained' session let the guard bounce the person
+      // straight back here while the server page (reading the saved
+      // row) forwarded them on — the home <-> age-check loop. Only a
+      // refreshed session reporting a settled state earns the
+      // navigation; otherwise the person stays on the form, year
+      // already saved, and pressing the button again re-checks.
+      const refresh = await refreshAgeStateAfterDeclaration(update)
+      if (refresh.outcome === 'no-session') {
+        // The session is gone (destroyed or expired): pressing the
+        // button again can never refresh a session that no longer
+        // exists, so send the person to sign in again instead. Their
+        // year is already saved, so signing back in lands them
+        // straight through.
+        setError('Your year is saved, but your sign-in has ended. Please sign in again to continue.')
+        return
+      }
+      if (refresh.outcome !== 'ascertained') {
+        setError('Your year is saved, but we couldn’t refresh your sign-in just yet. Please press Save and continue again.')
+        return
+      }
       router.replace(next)
     } catch (err) {
       console.error('Age step save failed:', err)
