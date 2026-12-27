@@ -98,6 +98,37 @@ export function listingAlreadyOver(input: { date: string; time?: string | null; 
   return zonedWallTime(lastDay, endWall, def.tz).getTime() <= now.getTime()
 }
 
+/**
+ * The live-listing gate for the moved-event (C7) mail in the promoter
+ * PATCH route: every conjunct that must hold before savers are told a
+ * listing moved. Extracted from the route so the gate is testable —
+ * the route itself has no test harness.
+ *
+ * Statuses: SCHEDULED and RESCHEDULED are the documented live values.
+ * PUBLISHED is accepted as well: it is not a documented stored value,
+ * but listings re-published through the manage/overrides path carried
+ * it (P1-028), and those rows are live in every other respect —
+ * visibility is governed by 'hidden', not by this string. Excluding
+ * them silently dropped every moved-event mail for re-published
+ * listings while their edits persisted. CANCELLED, POSTPONED and
+ * SOLD_OUT stay excluded, exactly as the route always intended: a
+ * cancelled listing's edit must not send a moved mail, and postponed /
+ * sold-out listings are spoken for by the status-change mailer at
+ * transition time, not by the moved mailer.
+ */
+export function liveListingForMovedMail(ev: {
+  hidden: boolean
+  deletedAt: Date | string | null
+  moderationStatus: string | null
+  approvalState: string | null
+  status: string
+}): boolean {
+  return !ev.hidden && !ev.deletedAt
+    && ev.moderationStatus !== 'review' && ev.moderationStatus !== 'hidden'
+    && (!ev.approvalState || ev.approvalState === 'APPROVED')
+    && (ev.status === 'SCHEDULED' || ev.status === 'RESCHEDULED' || ev.status === 'PUBLISHED')
+}
+
 export function parsePromoterListing(b: Record<string, unknown>, now = new Date(), opts: { currentImageUrl?: string | null } = {}): ParseResult {
   const title = String(b.title ?? '').trim().replace(/\s+/g, ' ')
   if (!title) return { ok: false, error: 'Title is required' }

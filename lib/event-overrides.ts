@@ -26,6 +26,47 @@ import {
 
 const FIELD_LIST = [...OVERRIDE_FIELDS]
 
+/** The documented Event.status values (prisma/schema.prisma). Nothing outside this set may be stored on Event.status. */
+export const DOCUMENTED_EVENT_STATUSES = ['SCHEDULED', 'CANCELLED', 'POSTPONED', 'RESCHEDULED', 'SOLD_OUT'] as const
+
+/**
+ * Normalise a status coming from the manage panel before it is stored.
+ * The panel's status field is free text, and re-publishing a listing was
+ * done by typing PUBLISHED — an undocumented value the promoter PATCH
+ * route's moved-event gate did not recognise, so re-published listings
+ * silently stopped sending moved-event (C7) mail while their date/time
+ * edits persisted (P1-028). PUBLISHED means "live", which the documented
+ * vocabulary spells SCHEDULED; any other undocumented value maps to
+ * SCHEDULED too rather than being rejected — this writer stores one
+ * field at a time and has no per-field error channel in columnPatch,
+ * and rejecting would strand the re-publish the organiser asked for,
+ * while mapping can never store a value downstream gates do not
+ * understand. (notifyEventStatusChange sends nothing for a SCHEDULED
+ * target, so the mapping creates no spurious status mail.)
+ *
+ * Matching is EXACT — deliberately no case/whitespace canonicalisation.
+ * The status-change mailer (notifyEventStatusChange) and its dedupe
+ * fire on the exact documented values CANCELLED / POSTPONED /
+ * RESCHEDULED, so canonicalising a free-text 'cancelled' (lowercase,
+ * padded, …) to 'CANCELLED' would newly send C6 mail to every saver,
+ * delete their saved rows and consume the LISTING_CANCELLED dedupe
+ * slot, where before this writer existed the verbatim value was stored
+ * and the mailer's exact-match gate sent nothing. Mapping every
+ * non-exact value to SCHEDULED — a target the mailer sends nothing
+ * for — keeps every case/whitespace variant's mail outcome identical
+ * to the pre-normalisation behaviour while still guaranteeing only
+ * documented values are ever stored. Only an exact documented value
+ * (SCHEDULED / CANCELLED / POSTPONED / RESCHEDULED / SOLD_OUT, exact
+ * string) passes through unchanged; 'PUBLISHED' and any other value
+ * ('cancelled', ' cancelled ', 'CANCELED', 'LIVE', '', null, undefined)
+ * map to SCHEDULED.
+ */
+export function normaliseEventStatus(value: string | null | undefined): string {
+  return value !== null && value !== undefined && (DOCUMENTED_EVENT_STATUSES as readonly string[]).includes(value)
+    ? value
+    : 'SCHEDULED'
+}
+
 function missingRelation(err: unknown): boolean {
   const code = (err as { code?: string })?.code
   return code === 'P2021' || code === 'P2022'
@@ -116,7 +157,10 @@ function currentMap(event: AccessEvent): Record<string, string | null> {
   }
 }
 
-function columnPatch(event: AccessEvent, field: string, value: string | null): Record<string, unknown> {
+// Exported for tests: this is the wiring that applies normaliseEventStatus
+// to the Event column (saveOverrides, restoreOverride and venue corrections
+// all write through here), so the tests pin the wiring, not just the helper.
+export function columnPatch(event: AccessEvent, field: string, value: string | null): Record<string, unknown> {
   if (field === 'date') {
     const date = value ? new Date(`${value.slice(0, 10)}T00:00:00.000Z`) : event.date
     const sched = scheduleFields({ ...event, date, time: event.time, endTime: event.endTime, status: event.status })
@@ -129,7 +173,7 @@ function columnPatch(event: AccessEvent, field: string, value: string | null): R
     return { [field]: value, timezone: sched.timezone, allDay: sched.allDay, startsAt: sched.startsAt, endsAt: sched.endsAt }
   }
   if (field === 'status') {
-    return { status: value || 'SCHEDULED', statusSource: 'organiser' }
+    return { status: normaliseEventStatus(value), statusSource: 'organiser' }
   }
   if (field === 'price') {
     const free = !value || /^(free|0|\$0)$/i.test(value.trim())
@@ -218,9 +262,27 @@ export async function saveOverrides(userId: string, eventId: string, body: { fie
     ? (await prisma.eventManagementGrant.findFirst({ where: { eventId, status: 'APPROVED' }, select: { organisationId: true } }))?.organisationId ?? null
     : null
   const applied: string[] = []
+  let statusNoop = false
   for (const field of Object.keys(incoming)) {
-    const value = String(incoming[field] ?? '').trim()
-    if (!value) continue
+    const rawValue = String(incoming[field] ?? '').trim()
+    if (!rawValue) continue
+    const value = field === 'status' ? normaliseEventStatus(rawValue) : rawValue
+    // A status that normalises to the event's current status is a no-op
+    // for this save, not an error: e.g. the panel sends PUBLISHED for a
+    // listing already SCHEDULED, which normalises to SCHEDULED. Without
+    // this skip, applyOverride would return "That already matches the
+    // listing." and abort the whole save mid-loop — earlier fields
+    // already persisted, later fields silently dropped — where before
+    // normalisation existed that save completed. Equality uses the
+    // same norm() semantics as lib/ownership.ts (trim + lowercase),
+    // applied to the normalised value and the current status
+    // (current.status, from currentMap(loaded.event) above). Scoped to
+    // the status field only; every other field keeps applyOverride's
+    // existing behaviour.
+    if (field === 'status' && value.trim().toLowerCase() === (current.status ?? '').trim().toLowerCase()) {
+      statusNoop = true
+      continue
+    }
     const row = existing.find((item) => item.fieldName === field) ?? null
     const result = applyOverride({
       current,
@@ -269,7 +331,9 @@ export async function saveOverrides(userId: string, eventId: string, body: { fie
     }
     applied.push(field)
   }
-  if (!applied.length) return { status: 400 as const, error: 'Change a field first.' }
+  // A save whose only field was the no-op status above still succeeds:
+  // the listing already carries the status the organiser asked for.
+  if (!applied.length && !statusNoop) return { status: 400 as const, error: 'Change a field first.' }
   return { status: 200 as const, ok: true, fields: applied }
 }
 
