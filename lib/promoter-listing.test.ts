@@ -1,34 +1,42 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { PUBLIC_EVENT_AND } from './community-shared'
 import { firstListingHoldApplies, priorLiveListingWhere } from './promoter-listing'
 
-test('first-listing hold bites only on a publish with no previously-live listing', () => {
+// First-listing hold (RT-C39): only a real publish action with zero
+// previously-live listings is held. The string 'true' must not count —
+// the routes have always required the JSON boolean.
+test('firstListingHoldApplies holds only a first publish', () => {
   assert.equal(firstListingHoldApplies(true, 0), true)
   assert.equal(firstListingHoldApplies(true, 1), false)
-  assert.equal(firstListingHoldApplies(true, 12), false)
-  // Saving a draft never holds: drafts are already off the board, and
-  // the hold is applied when the draft is published instead.
+  assert.equal(firstListingHoldApplies(true, 7), false)
+  assert.equal(firstListingHoldApplies(true, -1), false)
   assert.equal(firstListingHoldApplies(false, 0), false)
   assert.equal(firstListingHoldApplies(undefined, 0), false)
-  // The publish flag is the JSON boolean, matching listingHiddenOnCreate:
-  // a truthy string is not a publish.
   assert.equal(firstListingHoldApplies('true', 0), false)
 })
 
-test('prior-live filter counts only listings that are or were on the board', () => {
+// The prior-live count must match the board's own definition of public,
+// by construction: PUBLIC_EVENT_AND (not deleted, not hidden, moderation
+// clear, approval clear, title not held back) plus the board query's
+// not-cancelled and not-duplicate-linked arms. A cancelled or
+// duplicate-linked row — e.g. one picked up through an event claim —
+// was never public and must never exempt an account from the hold. The
+// deepEqual is on the whole filter, so dropping or weakening any arm
+// fails here.
+test('priorLiveListingWhere is the board public definition scoped to the promoter', () => {
   const where = priorLiveListingWhere('promoter-1')
-  assert.equal(where.promoterId, 'promoter-1')
-  assert.equal(where.deletedAt, null)
-  assert.equal(where.hidden, false)
-  assert.equal('id' in where, false)
-  const [moderation, approval] = where.AND
-  // Null moderation status is an older public row; only an explicit
-  // review/hidden hold keeps a listing from counting as live.
-  assert.deepEqual(moderation, { OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }] })
-  assert.deepEqual(approval, { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] })
+  assert.deepEqual(where, {
+    promoterId: 'promoter-1',
+    duplicateOfId: null,
+    status: { not: 'CANCELLED' },
+    AND: [...PUBLIC_EVENT_AND],
+  })
+  assert.deepEqual(where.AND, PUBLIC_EVENT_AND)
 })
 
-test('prior-live filter can exclude the listing being published', () => {
+test('priorLiveListingWhere excludes the listing being published when asked', () => {
   const where = priorLiveListingWhere('promoter-1', 'event-9')
   assert.deepEqual(where.id, { not: 'event-9' })
+  assert.equal('id' in priorLiveListingWhere('promoter-1'), false)
 })
