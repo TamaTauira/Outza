@@ -5,7 +5,8 @@ import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/sessi
 import { makeSeriesKey } from '@/lib/event-store'
 import { isSameEvent } from '@/lib/quality'
 import { queueEventImage } from '@/lib/images/runner'
-import { listingHiddenOnCreate, parsePromoterListing } from '@/lib/promoter-listing'
+import { firstListingHoldApplies, listingHiddenOnCreate, parsePromoterListing, priorLiveListingWhere } from '@/lib/promoter-listing'
+import { queueHeldEventItem } from '@/lib/ops/queue'
 import { resolveListingPlace } from '@/lib/venue-place'
 import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 import { listingWriteNeedsVerification } from '@/lib/account-trust'
@@ -17,7 +18,7 @@ const eventSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
   suburb: true, city: true, price: true, isFree: true, category: true, subTags: true, isLGBTI: true, source: true,
   views: true, ticketClicks: true, ticketUrl: true, imageUrl: true, description: true, organiserName: true, organiserUrl: true,
-        accessibilityInfo: true, ageRestriction: true, transportInfo: true, capacity: true, organiserEditedAt: true, status: true, hidden: true,
+        accessibilityInfo: true, ageRestriction: true, transportInfo: true, capacity: true, organiserEditedAt: true, status: true, hidden: true, moderationStatus: true,
   referrals: { select: { source: true, count: true } },
   promotions: { orderBy: { createdAt: 'desc' as const }, select: { id: true, tier: true, days: true, orderId: true, status: true, amountCents: true, paymentMode: true, startsAt: true, endsAt: true, createdAt: true } },
   _count: { select: { savedBy: true, attendees: true } },
@@ -147,6 +148,12 @@ export async function POST(req: Request) {
   if (dup) return NextResponse.json({ error: `This looks like “${dup.title}”, already on your dashboard for that day. Edit that listing instead of creating another.`, existingId: dup.id }, { status: 409 })
 
   const place = await resolveListingPlace({ venueAddress: listing.venueAddress, venueName: listing.venueName, city: listing.city })
+  // First-listing hold (RT-C39): a promoter publishing with no
+  // previously-live listing does not go public — the listing is held
+  // for review and queued for the ops resolver at hold time. Drafts
+  // skip the count entirely; they are already off the board.
+  const priorLive = b.publish === true ? await prisma.event.count({ where: priorLiveListingWhere(me.id) }) : 0
+  const holdFirst = firstListingHoldApplies(b.publish, priorLive)
   const event = await prisma.event.create({
     data: {
       title: listing.title,
@@ -180,7 +187,8 @@ export async function POST(req: Request) {
       longitude: place.lng,
       source: 'promoter',
       sources: ['promoter'],
-      hidden: listingHiddenOnCreate(b.publish),
+      hidden: holdFirst ? true : listingHiddenOnCreate(b.publish),
+      ...(holdFirst ? { moderationStatus: 'review' } : {}),
       promoterId: me.id,
       lastVerifiedAt: new Date(),
       seriesKey: makeSeriesKey(listing.title, listing.venueName, listing.city),
@@ -189,5 +197,11 @@ export async function POST(req: Request) {
     select: { id: true, imageUrl: true },
   })
   if (event.imageUrl) queueEventImage(event.id)
-  return NextResponse.json({ ok: true, id: event.id })
+  if (holdFirst) {
+    await queueHeldEventItem({
+      eventId: event.id,
+      summary: `First listing held for review: ${listing.title.slice(0, 80)} (${listing.venueName}, ${listing.city})`,
+    })
+  }
+  return NextResponse.json({ ok: true, id: event.id, ...(holdFirst ? { held: true } : {}) })
 }

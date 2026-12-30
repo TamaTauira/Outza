@@ -320,6 +320,36 @@ export function listingHiddenOnCreate(publish: unknown): boolean {
   return publish !== true
 }
 
+/**
+ * First-listing hold (RT-C39, owner decision 2026-12-30): a promoter's
+ * first-ever published listing is held for review instead of going
+ * public, so a brand-new account's first act gets one look from the
+ * ops resolver (or the owner) before it reaches the board. Every later
+ * listing publishes instantly, exactly as today. A listing counts as
+ * previously live when it is on the board now or was before: not
+ * deleted, not hidden, and not held back by moderation or by the
+ * community approval state. Drafts and listings still in review have
+ * never been live, so they do not count — a promoter whose first
+ * listing is still waiting on its review has the next one held too.
+ */
+export function firstListingHoldApplies(publish: unknown, priorLiveCount: number): boolean {
+  return publish === true && priorLiveCount <= 0
+}
+
+/** Prisma filter matching a promoter's previously-live listings (see above). */
+export function priorLiveListingWhere(promoterId: string, excludeEventId?: string) {
+  return {
+    promoterId,
+    deletedAt: null,
+    hidden: false,
+    AND: [
+      { OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }] },
+      { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
+    ],
+    ...(excludeEventId ? { id: { not: excludeEventId } } : {}),
+  }
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** UTC day the campaign clock stops. Same sum the early-finish check uses. */
