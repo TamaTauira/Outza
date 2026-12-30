@@ -559,7 +559,7 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
                             {(live.paymentMode === 'test' || heldTier) && <span className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</span>}
                             <EndCampaignButton eventId={e.id} label={productName(live.tier)} test={live.paymentMode === 'test'} onEnded={onEnded} />
                           </span>
-                        ) : <button onClick={() => onPromote(e.id)} className="shrink-0 text-xs font-semibold text-primary hover:underline">Promote</button>}
+                        ) : e.moderationStatus === 'review' ? null : <button onClick={() => onPromote(e.id)} className="shrink-0 text-xs font-semibold text-primary hover:underline">Promote</button>}
                       </div>
                     )
                   })}
