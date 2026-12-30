@@ -6,6 +6,7 @@ import { formatAud } from '@/lib/tiers'
 import { siteUrl } from '@/lib/site-url'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { promoterAgeGateApplies } from '@/lib/profile-shared'
+import { APP_REFRESH_PURPOSE } from '@/lib/app-auth-core'
 import {
   AGE_GATE_MESSAGE,
   GENERIC_RESET_MESSAGE,
@@ -97,6 +98,15 @@ export async function resetPassword(rawToken: string, nextPassword: string) {
     prisma.authToken.updateMany({
       where: { userId: row.userId, purpose: 'PASSWORD_RESET', usedAt: null },
       data: { usedAt: new Date() },
+    }),
+    // The sessionVersion bump in this same transaction kills native-app
+    // ACCESS tokens on their next call; the app REFRESH tokens
+    // (lib/app-auth) die in the same write, or a stolen phone session
+    // would outlive the account reclaim. Deleted, not marked used:
+    // usedAt means "consumed by a rotation" and nothing else, so a
+    // burned token presented later reads as unknown, never as reuse.
+    prisma.authToken.deleteMany({
+      where: { userId: row.userId, purpose: APP_REFRESH_PURPOSE, usedAt: null },
     }),
     // A password reset is the account-reclaim path, so it also severs
     // any connected Google identity in the same transaction: an

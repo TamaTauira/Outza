@@ -100,6 +100,10 @@ const GUARDS: Guard[] = [
   { name: 'community manage token (delegated to lib/community)', pattern: /(?<![\w.])(?:updateManagedListing|loadManagedListing)\s*\(/ },
   { name: 'venue ownership code (verifyVenueCode)', pattern: /(?<![\w.])verifyVenueCode\s*\(/ },
   { name: 'account token (verifyEmail / resetPassword)', pattern: /(?<![\w.])(?:verifyEmail|resetPassword)\s*\(/ },
+  // Native-app bearer tokens (lib/app-auth): authenticateAppRequest
+  // verifies the HS256 access token and compares its sessionVersion
+  // claim with the live user row on every call.
+  { name: 'app bearer token (authenticateAppRequest)', pattern: /(?<![\w.])authenticateAppRequest\s*\(/ },
   { name: 'Together plan capability token (validToken)', pattern: /(?<![\w.])validToken\s*\(/ },
   // Only the CHECKING side of the guest upload token is a guard
   // (peek/consume, or hashing a presented token to compare it).
@@ -339,6 +343,14 @@ const DELEGATED_GUARDS: {
     guard: /(?<![\w.])cronAuthorized\s*\(/,
     name: 'cron secret (cronAuthorized in lib/cron-refresh handleRefreshRequest)',
   },
+  {
+    route: 'app/api/app/v1/auth/login/route.ts',
+    call: /(?<![\w.])loginWithPassword\s*\(/,
+    file: 'lib/app-auth.ts',
+    fn: 'loginWithPassword',
+    guard: /(?<![\w.])checkLoginThrottle\s*\(/,
+    name: 'credential check with login throttle (delegated to lib/app-auth loginWithPassword)',
+  },
 ]
 
 // Pins on lib functions whose callers rely on what the function does with
@@ -409,6 +421,14 @@ const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
   'app/api/auth/forgot-password/route.ts': {
     reason:
       'Public password-reset request door: it must work signed-out, always answers the same generic message, and is rate-limited per IP and per email in the route (lib/login-rate-limit).',
+  },
+  'app/api/app/v1/auth/google/route.ts': {
+    reason:
+      'Public Google sign-in exchange for the native app (lib/app-auth): it must work signed-out. It verifies the presented ID token with Google (tokeninfo, 5s timeout), requires the audience to be one of the configured native client ids (GOOGLE_APP_CLIENT_IDS), a Google issuer, and email_verified strictly true; it resolves only an already-linked Google account (no email matching, no account creation) and is attempt-capped per IP (takeGoogleAttempt, 60/hour). Until the client ids are configured it answers 501 and verifies nothing.',
+  },
+  'app/api/app/v1/auth/refresh/route.ts': {
+    reason:
+      'Public refresh-token door for the native app (lib/app-auth): it must work without a session because it IS the session renewal. The credential is an opaque 256-bit token stored only as a peppered hash (AuthToken, purpose APP_REFRESH); rotation is single-use, reuse of a live consumed token burns every live app session for the account, and failed presentations are capped per IP (600/hour, failures only) through the shared limiter. No data is served and nothing is minted without a valid token.',
   },
   'app/api/community/route.ts': {
     sessionUse: 'optional',
@@ -696,8 +716,8 @@ test('every route handler is guard-classified or public-with-reasons — nothing
   // Pinned category counts. Updating either pin is a deliberate, reviewed
   // act: it must happen in the same change that adds/removes a route or
   // reclassifies one, never as a drive-by to make this test pass.
-  assert.equal(guardedCount, 132, 'guard-called count changed — see the pin comment above')
-  assert.equal(publicCount, 38, 'public-with-reasons count changed — see the pin comment above')
+  assert.equal(guardedCount, 136, 'guard-called count changed — see the pin comment above')
+  assert.equal(publicCount, 40, 'public-with-reasons count changed — see the pin comment above')
   console.log(
     `guard census: ${routes.length} route handlers — ${guardedCount} guard-called, ${publicCount} public-with-reasons`,
   )
