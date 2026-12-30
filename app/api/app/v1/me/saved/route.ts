@@ -19,12 +19,16 @@ function json(body: unknown, init?: { status?: number }) {
 
 /**
  * The native app's saved-events surface. This mirrors the web
- * /api/me/saved route's semantics exactly — same tombstones for
+ * /api/me/saved route's semantics — same tombstones for
  * no-longer-public listings, same per-event reminder markers, same
  * first-save reminder arm with all its guards, same engagement and
  * product-metric side effects — behind the app bearer token instead of
  * the web cookie. The two routes must stay in step: a behaviour change
- * to one is a behaviour change to the other.
+ * to one is a behaviour change to the other. One deliberate difference:
+ * landing attribution. The web route reads the vp_src/vp_lp cookies;
+ * the app has no landing cookies, so the same helper is called with an
+ * empty getter and records nothing — app saves are absent from
+ * landing-source stats rather than misattributed.
  *
  * Audit v5 H1: a save whose listing is no longer public (hidden, or in
  * review / hidden moderation) still belongs to the member. The list
