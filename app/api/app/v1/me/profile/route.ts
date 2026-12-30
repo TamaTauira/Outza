@@ -64,7 +64,12 @@ function profilePayload(u: ProfileRow) {
     reminderOptIn: u.reminderOptIn,
     venueMonthlyOptOut: u.venueMonthlyOptOut,
     homePostcode: u.homePostcode,
-    createdAt: u.createdAt.toISOString(),
+    // Fail-safe: serialise defensively so a driver quirk can never
+    // turn a successful update into a thrown 500.
+    createdAt:
+      u.createdAt instanceof Date
+        ? u.createdAt.toISOString()
+        : new Date(u.createdAt as unknown as string).toISOString(),
   }
 }
 
@@ -79,6 +84,13 @@ function profilePayload(u: ProfileRow) {
  * promoter role upgrade (a legal-acceptance flow that stays on the
  * website; the app's promoter surface is read-only). Bodies carrying
  * either are refused explicitly rather than silently ignored.
+ *
+ * Two smaller notes. (1) venueMonthlyOptOut: the web PATCH accepts
+ * the flag from any signed-in account; this route additionally lets
+ * the QA forcing override it (as it does emailOptIn/reminderOptIn) —
+ * QA rows end in the same forced state either way. (2) The `image`
+ * field is validated and returned for payload parity with the web,
+ * but the app has no avatar/logo UI yet, so nothing sends it today.
  */
 export async function GET(req: Request) {
   const me = await authenticateAppRequest(req)
@@ -128,11 +140,19 @@ export async function PATCH(req: Request) {
   // Children's Code gate, as on the web: an unascertained account
   // (no birth year on record) cannot arm marketing opt-ins or email
   // personalisation before declaring — the app routes it to the age
-  // step first.
+  // step first. One deliberate hardening over the web route: if the
+  // birth-year lookup itself fails, this route fails CLOSED (500)
+  // rather than proceeding unproven; the web route proceeds (and in
+  // practice its update would fail against the same database).
   {
     const sensitive = 'emailOptIn' in b || 'emailActivityPersonalisation' in b || 'reminderOptIn' in b
     if (sensitive) {
-      const currentYear = await prisma.user.findUnique({ where: { id: me.id }, select: { birthYear: true } }).catch(() => null)
+      const currentYear = await prisma.user
+        .findUnique({ where: { id: me.id }, select: { birthYear: true } })
+        .catch(() => undefined)
+      if (currentYear === undefined) {
+        return json({ error: 'Something went wrong. Please try again.' }, { status: 500 })
+      }
       if (currentYear && currentYear.birthYear == null) {
         return json({ error: 'Add your year of birth first — it takes a few seconds and unlocks the rest of your account.' }, { status: 403 })
       }
