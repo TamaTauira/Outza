@@ -47,9 +47,25 @@ export function AgeGateGuard() {
   // so A -> B -> A can revalidate, which is what keeps a
   // still-unascertained account bounced on its return. Retries only
   // ever happen on an effect re-run (session/pathname change), never
-  // on a timer, so this cannot spin into a loop on its own.
+  // on a timer, so this cannot spin into a loop on its own — and
+  // consecutive user-less answers are counted and bounded (N1), so
+  // a persistently user-less session cannot churn session POSTs
+  // either.
   const revalidatedFor = useRef<string | null>(null)
   const revalidatingFor = useRef<string | null>(null)
+  // Consecutive user-less revalidation answers (the update() call
+  // threw, or resolved without a user) for one pathname. A failed
+  // or empty revalidation deliberately records nothing in
+  // revalidatedFor, so a transient failure can be retried by a
+  // later effect run — but a session that PERSISTENTLY answers
+  // without a user would then re-fire a session POST on every
+  // effect re-run for as long as the person sits on the page (red
+  // review N1 on PR #765). This count is the bound:
+  // guardShouldRevalidate refuses once it reaches
+  // GUARD_MAX_USERLESS_REVALIDATIONS for the pathname. Arriving at
+  // /age-check resets it with the other refs, and a revalidation
+  // that returns a user never increments it.
+  const userlessRevalidations = useRef<{ pathname: string; count: number } | null>(null)
   const pathnameRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -60,7 +76,7 @@ export function AgeGateGuard() {
     // is still in flight. Without the reset, one Back press to a
     // previously bounced page would leave that page ungated for the
     // life of the mount (red review H3).
-    if (pathname === '/age-check') { bouncedFrom.current = null; revalidatedFor.current = null; return }
+    if (pathname === '/age-check') { bouncedFrom.current = null; revalidatedFor.current = null; userlessRevalidations.current = null; return }
     if (status !== 'authenticated') return
     const user = data?.user
     if (!sessionUserNeedsAgeGate(user)) return
@@ -89,7 +105,7 @@ export function AgeGateGuard() {
     // protective gate still keys off the stored year server-side,
     // so the account stays child-grade in the meantime — the guard
     // never fails open permanently.
-    if (!guardShouldRevalidate({ pathname, revalidatedPathname: revalidatedFor.current, revalidatingPathname: revalidatingFor.current, bouncedPathname: bouncedFrom.current })) return
+    if (!guardShouldRevalidate({ pathname, revalidatedPathname: revalidatedFor.current, revalidatingPathname: revalidatingFor.current, bouncedPathname: bouncedFrom.current, userlessAttempts: userlessRevalidations.current?.pathname === pathname ? userlessRevalidations.current.count : 0 })) return
     revalidatingFor.current = pathname
     const target = pathname
     void (async () => {
@@ -104,8 +120,16 @@ export function AgeGateGuard() {
       // M1: record the pathname ONLY on a definitive answer (a
       // session with a user). Failure/empty leaves it unrecorded so
       // a later effect run may retry instead of the guard staying
-      // disarmed for this pathname for the life of the mount.
+      // disarmed for this pathname for the life of the mount — but
+      // it is COUNTED (N1): once the user-less answers for this
+      // pathname reach the bound in guardShouldRevalidate, the
+      // retries stop for this episode instead of churning session
+      // POSTs on every effect re-run.
       if (freshUser) revalidatedFor.current = target
+      else {
+        const prev = userlessRevalidations.current
+        userlessRevalidations.current = { pathname: target, count: (prev?.pathname === target ? prev.count : 0) + 1 }
+      }
       // The person has moved on while the revalidation was in flight:
       // the new page's own effect run owns the decision now.
       if (pathnameRef.current !== target) return

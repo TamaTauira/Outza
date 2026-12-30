@@ -55,6 +55,39 @@ export function sessionUserNeedsAgeGate(user: AgeGateSessionUser): boolean {
 }
 
 /**
+ * How many user-less revalidations (the update() call threw, or
+ * resolved without a user) the guard tolerates for one pathname in
+ * one episode before it stops asking. A session that PERSISTENTLY
+ * answers without a user — a broken session endpoint, a cookie the
+ * server keeps half-answering — would otherwise re-fire a session
+ * POST on every effect re-run for as long as the person sits on a
+ * gated page: each POST can change the session snapshot's identity,
+ * which re-runs the effect, which POSTs again (red review N1 on
+ * PR #765: churn, though never a gate bypass and never a navigation
+ * loop). Three strikes is generous for a transient failure and
+ * final for a persistent one; arriving at /age-check re-arms the
+ * guard, and a revalidation that returns a user is recorded as
+ * before, so the bound counts a pathname's user-less answers
+ * since its last definitive answer (the caller's single-slot
+ * record means interleaved navigation between pathnames can
+ * only loosen that count, never tighten it).
+ *
+ * The bound's cost, stated plainly: if a session that has spent
+ * its three strikes later RECOVERS on the same pathname — the
+ * endpoint starts answering with a user again — and that user is
+ * still unascertained, the guard will not bounce them from this
+ * pathname for the rest of the episode (navigating elsewhere
+ * starts a fresh count there, and a visit to /age-check re-arms
+ * it). That fail-open is accepted because
+ * the alternative is the unbounded POST churn this bound exists
+ * to stop, and because the bounce is a routing convenience, not
+ * the protection itself: every protective gate keys off the
+ * stored year server-side, so the account stays child-grade
+ * whether or not it is routed to the age step.
+ */
+export const GUARD_MAX_USERLESS_REVALIDATIONS = 3
+
+/**
  * Whether the guard may start a forced revalidation for a pathname.
  * Bounded per EPISODE: at most one revalidation is in flight or
  * completed-with-a-definitive-answer for a pathname at a time — the
@@ -65,17 +98,23 @@ export function sessionUserNeedsAgeGate(user: AgeGateSessionUser): boolean {
  * change only — no timers, no polling) may retry; and arriving at
  * /age-check resets the record, deliberately re-arming the guard so
  * a still-unascertained account returning to a gated page is
- * checked — and bounced — again (A -> B -> A revalidates).
+ * checked — and bounced — again (A -> B -> A revalidates). The one
+ * hard stop is the user-less bound below: after
+ * GUARD_MAX_USERLESS_REVALIDATIONS consecutive user-less answers
+ * for the pathname, no further revalidation starts for it this
+ * episode.
  */
 export function guardShouldRevalidate(input: {
   pathname: string
   revalidatedPathname: string | null
   revalidatingPathname: string | null
   bouncedPathname: string | null
+  userlessAttempts?: number
 }): boolean {
   if (input.bouncedPathname === input.pathname) return false
   if (input.revalidatedPathname === input.pathname) return false
   if (input.revalidatingPathname === input.pathname) return false
+  if ((input.userlessAttempts ?? 0) >= GUARD_MAX_USERLESS_REVALIDATIONS) return false
   return true
 }
 
@@ -83,6 +122,7 @@ export type AgeRefreshOutcome =
   | { outcome: 'ascertained'; ageState: string; attempts: number }
   | { outcome: 'still-unascertained'; attempts: number }
   | { outcome: 'no-session'; attempts: number }
+  | { outcome: 'unreachable'; attempts: number }
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -111,7 +151,11 @@ const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
  * retried a bounded number of times (the first refresh can race the
  * write's visibility); a rejected update() counts as an attempt.
  * After the attempts are spent the caller stays put — it never
- * navigates on an unconfirmed state.
+ * navigates on an unconfirmed state. The spent outcome distinguishes
+ * WHY nothing was confirmed: 'no-session' only when an attempt
+ * resolved and no session exists (the sign-in really has ended);
+ * 'unreachable' when every attempt rejected, so the caller can ask
+ * for a retry instead of announcing a sign-in that may be fine.
  */
 export async function refreshAgeStateAfterDeclaration(
   update: (data: Record<string, unknown>) => Promise<AgeSessionSnapshot>,
@@ -125,6 +169,13 @@ export async function refreshAgeStateAfterDeclaration(
   const delaysMs = opts.delaysMs ?? [300, 700]
   const sleep = opts.sleep ?? defaultSleep
   let sawSession = false
+  // Whether any attempt RESOLVED at all. A rejected update() (a
+  // network drop, a CSRF refusal) proves nothing about the session:
+  // when every attempt rejects, the honest outcome is 'unreachable',
+  // not 'no-session' — the form's no-session copy tells the person
+  // their sign-in has ended, and showing it for a transient failure
+  // sends them to sign in again for no reason (PR #765 Low).
+  let sawResolution = false
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     if (attempt > 1) await sleep(delaysMs[attempt - 2] ?? delaysMs[delaysMs.length - 1] ?? 0)
     let session: AgeSessionSnapshot
@@ -133,6 +184,7 @@ export async function refreshAgeStateAfterDeclaration(
     } catch {
       continue
     }
+    sawResolution = true
     if (session?.user) {
       sawSession = true
       const state = session.user.ageState
@@ -141,7 +193,8 @@ export async function refreshAgeStateAfterDeclaration(
       }
     }
   }
-  return sawSession
-    ? { outcome: 'still-unascertained', attempts: maxAttempts }
-    : { outcome: 'no-session', attempts: maxAttempts }
+  if (sawSession) return { outcome: 'still-unascertained', attempts: maxAttempts }
+  return sawResolution
+    ? { outcome: 'no-session', attempts: maxAttempts }
+    : { outcome: 'unreachable', attempts: maxAttempts }
 }
