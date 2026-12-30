@@ -8,7 +8,7 @@ import { listingAlreadyOver, liveListingForMovedMail, parsePromoterListing } fro
 import { cityDef } from '@/lib/cities'
 import { cityToday } from '@/lib/seo'
 import { resolveListingPlace } from '@/lib/venue-place'
-import { unverifiedGate } from '@/lib/account-flow'
+import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 import { listingWriteNeedsVerification } from '@/lib/account-trust'
 
 export const dynamic = 'force-dynamic'
@@ -18,6 +18,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const { id } = await params
   const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, city: true, imageUrl: true, source: true, hidden: true, moderationStatus: true, approvalState: true, status: true, deletedAt: true, date: true, time: true, endDate: true, endTime: true } })
   if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
@@ -130,6 +132,8 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const { id } = await params
   const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, source: true, status: true, date: true, time: true } })
   if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })

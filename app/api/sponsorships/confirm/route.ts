@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSessionUser, unauthorized } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 import { confirmCheckoutSession } from '@/lib/sponsorship-billing'
 
 export const dynamic = 'force-dynamic'
@@ -8,6 +9,8 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const body = await req.json().catch(() => ({}))
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
   if (!sessionId.startsWith('cs_')) return NextResponse.json({ error: 'Missing checkout session.' }, { status: 400 })

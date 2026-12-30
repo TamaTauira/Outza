@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { missingRelation } from '@/lib/engagement-store'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 import { siteUrl } from '@/lib/site-url'
 
 export const dynamic = 'force-dynamic'
@@ -17,6 +18,8 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const body = await req.json().catch(() => ({})) as { eventId?: unknown; label?: unknown; channel?: unknown }
   const eventId = typeof body.eventId === 'string' ? body.eventId : ''
   const label = typeof body.label === 'string' ? body.label.trim().slice(0, 40) : ''

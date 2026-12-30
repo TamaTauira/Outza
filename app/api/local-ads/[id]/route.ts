@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 import { normaliseUrl } from '@/lib/local-ads'
 import { LIMITS } from '@/lib/local-ads-shared'
 
@@ -18,6 +19,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const { id } = await params
   const found = await owned(id, me.id)
   if ('error' in found && found.error) return found.error
@@ -49,6 +52,8 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const { id } = await params
   const found = await owned(id, me.id)
   if ('error' in found && found.error) return found.error

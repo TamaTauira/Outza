@@ -3,6 +3,7 @@ import { createHash } from 'crypto'
 import sharp from 'sharp'
 import { publicUrl, putObject, storagePath } from '@/lib/s3'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 import { takeEventImageUpload } from '@/lib/upload-rate-limit'
 
 export const dynamic = 'force-dynamic'
@@ -22,6 +23,8 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   try {
     const form = await req.formData().catch(() => null)
     const file = form?.get('image')
