@@ -60,7 +60,7 @@ export function AgeGateGuard() {
   // later effect run — but a session that PERSISTENTLY answers
   // without a user would then re-fire a session POST on every
   // effect re-run for as long as the person sits on the page (red
-  // review N1 on PR #765). This count is the bound:
+  // review N1 on PR 765). This count is the bound:
   // guardShouldRevalidate refuses once it reaches
   // GUARD_MAX_USERLESS_REVALIDATIONS for the pathname. Arriving at
   // /age-check resets it with the other refs, and a revalidation
