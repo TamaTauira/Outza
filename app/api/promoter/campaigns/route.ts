@@ -5,7 +5,7 @@ import { isProActive } from '@/lib/promotions'
 import { canPauseBoosts, refundEligible, refundWindowHours } from '@/lib/sponsorship'
 import { refundCampaign } from '@/lib/sponsorship-billing'
 import { activePlan, impressionTotals, listPromoterCampaigns, missingTable, planKeyOf } from '@/lib/sponsorship-store'
-import { unverifiedGate } from '@/lib/account-flow'
+import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,6 +13,8 @@ export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   try {
     const user = await prisma.user.findUnique({ where: { id: me.id }, select: { proUntil: true } })
     const body = await listPromoterCampaigns(me.id, isProActive(user?.proUntil))
@@ -28,6 +30,8 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   // RT-C12: same missing gate as sponsorships/checkout — campaign
   // actions include refunds, a pay path, so POST runs the verification
   // gate in the sibling position (GET stays ungated, like every read).

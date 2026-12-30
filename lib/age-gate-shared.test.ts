@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import {
+  GUARD_MAX_USERLESS_REVALIDATIONS,
   guardShouldRevalidate,
   isAgeGateOpenPath,
   refreshAgeStateAfterDeclaration,
@@ -66,6 +68,26 @@ test('the guard revalidates at most once per pathname per episode', () => {
   assert.equal(guardShouldRevalidate({ ...base, bouncedPathname: '/events' }), false)
   // A different pathname gets its own single revalidation.
   assert.equal(guardShouldRevalidate({ ...base, pathname: '/local', revalidatedPathname: '/events' }), true)
+})
+
+test('the guard stops revalidating after the user-less bound for a pathname (N1)', () => {
+  const base = { pathname: '/events', revalidatedPathname: null, revalidatingPathname: null, bouncedPathname: null }
+  // Below the bound, a user-less answer may still be retried by a
+  // later effect run (the M1 design); at the bound, the retries
+  // stop for this episode, so a persistently user-less session
+  // cannot churn session POSTs from a gated page.
+  for (let n = 0; n < GUARD_MAX_USERLESS_REVALIDATIONS; n += 1) {
+    assert.equal(guardShouldRevalidate({ ...base, userlessAttempts: n }), true, `attempts ${n}`)
+  }
+  assert.equal(guardShouldRevalidate({ ...base, userlessAttempts: GUARD_MAX_USERLESS_REVALIDATIONS }), false)
+  assert.equal(guardShouldRevalidate({ ...base, userlessAttempts: GUARD_MAX_USERLESS_REVALIDATIONS + 5 }), false)
+  // The count is per pathname: another page starts from zero.
+  assert.equal(guardShouldRevalidate({ ...base, pathname: '/local', userlessAttempts: 0 }), true)
+  // The older blocks still dominate at any count.
+  assert.equal(guardShouldRevalidate({ ...base, revalidatedPathname: '/events', userlessAttempts: 0 }), false)
+  assert.equal(guardShouldRevalidate({ ...base, bouncedPathname: '/events', userlessAttempts: 0 }), false)
+  // An omitted count is the pre-N1 behaviour (no bound applied).
+  assert.equal(guardShouldRevalidate(base), true)
 })
 
 test('guard: a revalidation that returns adult means no bounce', async () => {
@@ -139,6 +161,31 @@ test('the refresh survives a rejected update() and still confirms a later one', 
   assertAllCallsCarriedData(rec.args)
 })
 
+test('a refresh whose every attempt rejects reports unreachable, not no-session', async () => {
+  // A network drop or a CSRF refusal on every attempt proves
+  // nothing about the session: the outcome must not be the one the
+  // form answers with "your sign-in has ended" (PR #765 Low).
+  const rec = recordingUpdate(async () => { throw new Error('network drop') })
+  const outcome = await refreshAgeStateAfterDeclaration(rec.update, { sleep: noSleep })
+  assert.equal(outcome.outcome, 'unreachable')
+  assert.equal(outcome.attempts, 3)
+  assertAllCallsCarriedData(rec.args)
+})
+
+test('a resolved-but-user-less refresh still reports no-session even if later attempts reject', async () => {
+  // The session endpoint ANSWERED once and there was no session:
+  // that is the genuine no-session case, and later rejections do
+  // not downgrade it to unreachable.
+  const rec = recordingUpdate(async (call) => {
+    if (call === 1) return null
+    throw new Error('network drop')
+  })
+  const outcome = await refreshAgeStateAfterDeclaration(rec.update, { sleep: noSleep })
+  assert.equal(outcome.outcome, 'no-session')
+  assert.equal(outcome.attempts, 3)
+  assertAllCallsCarriedData(rec.args)
+})
+
 test('a refresh that never yields a session reports no-session, never ascertained', async () => {
   const rec = recordingUpdate(async () => null)
   const outcome = await refreshAgeStateAfterDeclaration(rec.update, { sleep: noSleep })
@@ -175,4 +222,24 @@ test('only the settled states the server issues (adult, child) count as ascertai
     const outcome = await refreshAgeStateAfterDeclaration(async () => sessionWith(settled), { sleep: noSleep })
     assert.equal(outcome.outcome, 'ascertained', `state ${settled} must ascertain`)
   }
+})
+
+// The guard's call site (components/age-gate.tsx) previously had no
+// unit coverage: the pure functions were pinned, but nothing checked
+// the component actually wires them — that the revalidation goes
+// through update({}) (never a bare update(), the H1 regression),
+// that the user-less count reaches guardShouldRevalidate (N1), and
+// that the form branches on 'no-session' explicitly, so an
+// 'unreachable' refresh lands on the retry copy rather than the
+// sign-in-ended copy. These pins read the component source; they
+// fail if the wiring is removed or reshaped.
+test('guard call site: the component wires the shared decisions as designed', () => {
+  const source = readFileSync(new URL('../components/age-gate.tsx', import.meta.url), 'utf8')
+  assert.match(source, /guardShouldRevalidate\(\{[^}]*userlessAttempts: userlessRevalidations\.current\?\.pathname === pathname \? userlessRevalidations\.current\.count : 0/, 'the guard call passes the live per-pathname count, not a constant')
+  assert.match(source, /userlessRevalidations\.current = \{ pathname: target, count: \(prev\?\.pathname === target \? prev\.count : 0\) \+ 1 \}/, 'a user-less answer increments the count by one for its own pathname')
+  assert.match(source, /pathname === '\/age-check'\) \{[^}]*userlessRevalidations\.current = null/, 'arriving at /age-check resets the count with the other guard refs')
+  assert.match(source, /await update\(\{\}\)/, 'the guard revalidates through update({})')
+  assert.doesNotMatch(source, /await update\(\s*\)/, 'no bare await update() call in the component')
+  assert.match(source, /refresh\.outcome === 'no-session'/, "the form branches on 'no-session' explicitly")
+  assert.match(source, /refreshAgeStateAfterDeclaration\(update\)/, 'the form refresh goes through the shared helper')
 })

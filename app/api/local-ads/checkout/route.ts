@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
 import { LOCAL_AD } from '@/lib/tiers'
 import { activateLocalAd, kindLabel, validateLocalAd } from '@/lib/local-ads'
-import { unverifiedGate } from '@/lib/account-flow'
+import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 import { unpaidTestCheckoutAllowed } from '@/lib/checkout-gate'
 import { enforcePromoterCheckout } from '@/lib/terms-accept'
 
@@ -15,6 +15,8 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const gate = await unverifiedGate(me.id)
   if (gate) return NextResponse.json({ error: gate.error }, { status: gate.status })
   const body = await req.json().catch(() => ({}))

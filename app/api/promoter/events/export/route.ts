@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { csvWithBom } from '@/lib/organiser-reach'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +16,8 @@ export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const events = await prisma.event.findMany({
     where: { promoterId: me.id },
     orderBy: { date: 'asc' },

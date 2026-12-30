@@ -86,6 +86,30 @@ export function includeInAudience(birthYear: number | null | undefined, now = ne
   return ageState(birthYear, now) === 'adult'
 }
 
+/**
+ * Whether a promoter API call must stop for the mandatory age step.
+ * The gap this closes (F1 register candidate, 2026-12-14): promoter
+ * routes check role and (on pay paths) email verification, but never
+ * the age declaration — so a legacy promoter account created before
+ * the year became mandatory at sign-up (PR #716), with a verified
+ * email and no birth year on record, could use every promoter API
+ * without ever declaring. The client route guard already sends such
+ * an account to /age-check from every page; this is the same rule
+ * for the API door the guard cannot see.
+ *
+ * PROMOTER only, mirroring the client guard's population
+ * (sessionUserNeedsAgeGate in lib/age-gate-shared.ts): operator
+ * roles are not consumer doors. A declared 15–17 year old ('child')
+ * has made the declaration the step exists to collect — protective
+ * data gates still treat them child-grade — so only the MISSING
+ * declaration gates. The year is read from the account row at call
+ * time, never from the session copy, whose JWT cache can lag a
+ * fresh declaration by up to a minute (the PR #765 split-brain).
+ */
+export function promoterAgeGateApplies(role: string | null | undefined, birthYear: number | null | undefined, now = new Date()): boolean {
+  return role === 'PROMOTER' && ageState(birthYear, now) === 'unascertained'
+}
+
 /** Parses a four-digit birth year. The 15+ check uses the youngest age that year could be. */
 export function parseBirthYear(v: unknown, now = new Date()): { year?: number; error?: string } {
   const raw = typeof v === 'number' ? String(v) : typeof v === 'string' ? v.trim() : ''

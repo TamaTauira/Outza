@@ -4,7 +4,7 @@ import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/sessi
 import { ORGANISER_PLANS, isPlanId, refundEligible, refundWindowHours } from '@/lib/sponsorship'
 import { cancelPlan, changePlan, createPlanSession, payments, planPriceId, prepareCatalog, refundSubscription, trialAlreadyUsed } from '@/lib/sponsorship-billing'
 import { activePlan, missingTable, planKeyOf } from '@/lib/sponsorship-store'
-import { unverifiedGate } from '@/lib/account-flow'
+import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 import { trialConsentCopy, trialPeriodDays } from '@/lib/account-trust'
 import { enforcePromoterCheckout } from '@/lib/terms-accept'
 
@@ -14,6 +14,8 @@ export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const gate = payments()
   try {
     await prepareCatalog()
@@ -87,6 +89,8 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const body = await req.json().catch(() => ({}))
   const action = body?.action
   if (action === 'checkout' || action === 'change') {

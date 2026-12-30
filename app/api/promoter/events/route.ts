@@ -7,7 +7,7 @@ import { isSameEvent } from '@/lib/quality'
 import { queueEventImage } from '@/lib/images/runner'
 import { listingHiddenOnCreate, parsePromoterListing } from '@/lib/promoter-listing'
 import { resolveListingPlace } from '@/lib/venue-place'
-import { unverifiedGate } from '@/lib/account-flow'
+import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 import { listingWriteNeedsVerification } from '@/lib/account-trust'
 import { gatePromoterEventCounters } from '@/lib/promoter-events-payload'
 
@@ -28,6 +28,8 @@ export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const [events, user, passes, ads, claims, pendingEventClaims, pendingVenueClaims] = await Promise.all([
     prisma.event.findMany({
       where: { promoterId: me.id },
@@ -123,6 +125,8 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const b = await req.json().catch(() => ({}))
   // The verification gate bites on publishing, not on saving a draft: a
   // create without publish is stored hidden, off the public board.

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { publicEmailError } from '@/lib/email'
 import { sendPromoterReport } from '@/lib/promoter-report'
@@ -12,6 +13,8 @@ export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const u = await prisma.user.findUnique({ where: { id: me.id }, select: { weeklyReport: true, lastReportAt: true } })
   return NextResponse.json({ weeklyReport: !!u?.weeklyReport, lastReportAt: u?.lastReportAt ?? null })
 }
@@ -21,6 +24,8 @@ export async function POST() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const u = await prisma.user.findUnique({ where: { id: me.id }, select: { lastReportAt: true } })
   if (u?.lastReportAt && Date.now() - u.lastReportAt.getTime() < 10 * 60000) {
     return NextResponse.json({ error: 'A report was sent a few minutes ago. Check your inbox.' }, { status: 429 })
@@ -38,6 +43,8 @@ export async function PATCH(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const b = await req.json().catch(() => ({}))
   const weeklyReport = isQaAccountEmail(me.email) ? false : !!b.weeklyReport
   await prisma.user.update({ where: { id: me.id }, data: { weeklyReport } })

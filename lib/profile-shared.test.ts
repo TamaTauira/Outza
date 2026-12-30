@@ -7,7 +7,7 @@ import { NextRequest } from 'next/server'
 import { POST } from '../app/api/signup/route'
 import { ProfileFields } from '../components/profile-fields'
 import {
-  aboutYouStatus, ageBandForYear, ageState, conservativeAge, includeInAudience, parseBirthYear, POSTCODE_ERROR, profileDigits,
+  aboutYouStatus, ageBandForYear, ageState, conservativeAge, includeInAudience, parseBirthYear, POSTCODE_ERROR, profileDigits, promoterAgeGateApplies,
   under16GeoBlock, UNDER16_BLOCK_MESSAGE, visibleAboutErrors,
 } from './profile-shared'
 
@@ -42,6 +42,25 @@ test('age state: a missing year is unascertained, never adult (Children’s Code
   assert.equal(ageState(2008, OCT), 'child')
   assert.equal(ageState(2007, OCT), 'adult')
   assert.equal(ageState(1990, OCT), 'adult')
+})
+
+test('promoter age gate: only a promoter with no declared year is gated (F1 legacy gap)', () => {
+  // The legacy population: PROMOTER role, verified email, no birth
+  // year — the gate fires on the missing declaration alone.
+  assert.equal(promoterAgeGateApplies('PROMOTER', null, OCT), true)
+  assert.equal(promoterAgeGateApplies('PROMOTER', undefined, OCT), true)
+  // A declared year ends the gate at any settled state: an adult,
+  // and a declared 15–17 year old ('child'), who has made the
+  // declaration the step exists to collect.
+  assert.equal(promoterAgeGateApplies('PROMOTER', 1990, OCT), false)
+  assert.equal(promoterAgeGateApplies('PROMOTER', 2010, OCT), false)
+  // Operator roles and consumers are outside the promoter-API
+  // population, declared or not (the client guard's population rule).
+  assert.equal(promoterAgeGateApplies('ADMIN', null, OCT), false)
+  assert.equal(promoterAgeGateApplies('CONSUMER', null, OCT), false)
+  assert.equal(promoterAgeGateApplies('PARTNER', null, OCT), false)
+  assert.equal(promoterAgeGateApplies(null, null, OCT), false)
+  assert.equal(promoterAgeGateApplies(undefined, null, OCT), false)
 })
 
 test('EU, EEA and UK under-16s are blocked from the country header only', () => {

@@ -5,7 +5,9 @@ import { sendPasswordChanged, sendWelcome } from '@/lib/customer-mail'
 import { formatAud } from '@/lib/tiers'
 import { siteUrl } from '@/lib/site-url'
 import { isQaAccountEmail } from '@/lib/qa-account'
+import { promoterAgeGateApplies } from '@/lib/profile-shared'
 import {
+  AGE_GATE_MESSAGE,
   GENERIC_RESET_MESSAGE,
   VERIFY_GATE_MESSAGE,
   type AuthPurpose,
@@ -147,6 +149,24 @@ export async function unverifiedGate(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { emailVerified: true } })
   if (accountIsVerified(user?.emailVerified)) return null
   return { status: 403 as const, error: VERIFY_GATE_MESSAGE }
+}
+
+/**
+ * The mandatory-age-step gate for promoter APIs (Children's Code
+ * P0-PLAN §1.4: the floor applies to the person, not the role).
+ * Mirrors unverifiedGate's shape and, like it, reads the account
+ * row fresh — the session's cached ageState can lag a declaration
+ * by up to a minute, and gating on it would bounce a promoter who
+ * has just declared (the PR #765 split-brain class). Returns null
+ * when the call may proceed: anyone who has declared a year, and
+ * operator roles acting through these routes (promoterAgeGateApplies
+ * carries the population rule).
+ */
+export async function ageDeclarationGate(user: { id: string; role?: string | null }) {
+  if (user.role !== 'PROMOTER') return null
+  const row = await prisma.user.findUnique({ where: { id: user.id }, select: { birthYear: true } })
+  if (!promoterAgeGateApplies(user.role, row?.birthYear)) return null
+  return { status: 403 as const, error: AGE_GATE_MESSAGE }
 }
 
 export async function runTrialReminders() {

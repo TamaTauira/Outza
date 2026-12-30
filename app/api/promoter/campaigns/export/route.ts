@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 import { listPromoterCampaigns, missingTable } from '@/lib/sponsorship-store'
 import { prisma } from '@/lib/db'
 import { csvWithBom } from '@/lib/organiser-reach'
@@ -17,6 +18,8 @@ export async function GET() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   try {
     const user = await prisma.user.findUnique({ where: { id: me.id }, select: { proUntil: true } })
     const report = await listPromoterCampaigns(me.id, isProActive(user?.proUntil))

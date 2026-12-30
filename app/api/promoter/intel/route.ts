@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSessionUser, isPromoter, unauthorized, forbidden } from '@/lib/session'
+import { ageDeclarationGate } from '@/lib/account-flow'
 import { getVenueIntelCached } from '@/lib/intel/analytics'
 
 export const dynamic = 'force-dynamic'
@@ -11,6 +12,8 @@ export async function GET(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const eventId = new URL(req.url).searchParams.get('eventId') ?? ''
   if (!eventId) return NextResponse.json({ error: 'Pick an event' }, { status: 400 })
   const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { promoterId: true } })

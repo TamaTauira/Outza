@@ -7,7 +7,7 @@ import { createBoostSession, payments, prepareCatalog } from '@/lib/sponsorship-
 import { activePlan, holdingBoostCount, missingTable, planKeyOf } from '@/lib/sponsorship-store'
 import { scheduleHorizonDays, boostSlots } from '@/lib/sponsorship'
 import { enforcePromoterCheckout } from '@/lib/terms-accept'
-import { unverifiedGate } from '@/lib/account-flow'
+import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +19,8 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (!isPromoter(me.role)) return forbidden()
+  const ageGate = await ageDeclarationGate(me)
+  if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   // RT-C12: the verification gate every sibling pay route runs
   // (promotions/checkout, local-ads/checkout) was missing here. It sits
   // in the same position they use — ahead of the body, the terms check
