@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { passwordError } from '@/lib/passwords'
+import { APP_REFRESH_PURPOSE } from '@/lib/app-auth-core'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,18 @@ export async function POST(req: Request) {
   if (!user?.password) return NextResponse.json({ error: 'This account signs in with Google, so there is no password to change' }, { status: 400 })
   const ok = await bcrypt.compare(current, user.password)
   if (!ok) return NextResponse.json({ error: 'Current password doesn’t match' }, { status: 400 })
-  await prisma.user.update({ where: { id: me.id }, data: { password: await bcrypt.hash(next, 10), sessionVersion: { increment: 1 } } })
+  // The password update and the native-app refresh burn land in ONE
+  // transaction: the sessionVersion bump kills app access tokens on
+  // their next call, and the app REFRESH tokens (lib/app-auth) are
+  // deleted in the same write — deleted, not marked used, because
+  // usedAt means "consumed by a rotation" and nothing else, so a
+  // burned token presented later reads as unknown, never as reuse.
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: me.id }, data: { password: await bcrypt.hash(next, 10), sessionVersion: { increment: 1 } } }),
+    prisma.authToken.deleteMany({
+      where: { userId: me.id, purpose: APP_REFRESH_PURPOSE, usedAt: null },
+    }),
+  ])
   const { sendPasswordChanged } = await import('@/lib/customer-mail')
   await sendPasswordChanged(me.email).catch((err) => console.error('[account] password-changed mail', err instanceof Error ? err.message : err))
   return NextResponse.json({ ok: true })
