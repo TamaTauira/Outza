@@ -16,6 +16,7 @@ export type EditableEvent = {
   category?: string; subTags?: string[]; isLGBTI?: boolean
   time?: string | null; endTime?: string | null; venueAddress?: string | null; price?: string | null; isFree?: boolean; ticketUrl?: string | null; imageUrl?: string | null; description?: string | null
   hidden?: boolean
+  moderationStatus?: string | null
   organiserName?: string | null; organiserUrl?: string | null; accessibilityInfo?: string | null; ageRestriction?: string | null; transportInfo?: string | null; capacity?: number | null
 }
 
@@ -74,7 +75,7 @@ export function EditEventPanel({ event, onClose, onSaved }: { event: EditableEve
   return (
     <form onSubmit={save} className="rounded-lg border border-primary/40 bg-background p-4 grid sm:grid-cols-2 gap-3">
       <div className="sm:col-span-2 flex items-start justify-between gap-3">
-        <div><p className="font-semibold text-sm">Edit listing</p><p className="text-xs text-muted-foreground">{event.hidden ? 'This is a draft. It stays off the public board until you publish it. Automatic source updates won’t overwrite your edits.' : 'Your changes go live straight away, and automatic source updates won’t overwrite them.'}</p></div>
+        <div><p className="font-semibold text-sm">Edit listing</p><p className="text-xs text-muted-foreground">{event.moderationStatus === 'review' ? 'This listing is in review. It stays off the public board until the check is done, and there’s nothing else you need to do. You can still fix the details here, and automatic source updates won’t overwrite your edits.' : event.hidden ? 'This is a draft. It stays off the public board until you publish it. Automatic source updates won’t overwrite your edits.' : 'Your changes go live straight away, and automatic source updates won’t overwrite them.'}</p></div>
         <button type="button" onClick={onClose} aria-label="Close editor" className="p-1 rounded hover:bg-muted"><X className="w-4 h-4" /></button>
       </div>
       <input required value={f.title} onChange={set('title')} placeholder="Event title" aria-label="Event title" className={`${field} sm:col-span-2`} />

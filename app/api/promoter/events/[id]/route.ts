@@ -4,7 +4,8 @@ import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/sessi
 import { makeSeriesKey } from '@/lib/event-store'
 import { promoterCanEditEvent, sourceLabel } from '@/lib/quality'
 import { queueEventImage } from '@/lib/images/runner'
-import { listingAlreadyOver, liveListingForMovedMail, parsePromoterListing } from '@/lib/promoter-listing'
+import { firstListingHoldApplies, listingAlreadyOver, liveListingForMovedMail, parsePromoterListing, priorLiveListingWhere } from '@/lib/promoter-listing'
+import { markDigestItem, queueHeldEventItem } from '@/lib/ops/queue'
 import { cityDef } from '@/lib/cities'
 import { cityToday } from '@/lib/seo'
 import { resolveListingPlace } from '@/lib/venue-place'
@@ -21,7 +22,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   const ageGate = await ageDeclarationGate(me)
   if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const { id } = await params
-  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, city: true, imageUrl: true, source: true, hidden: true, moderationStatus: true, approvalState: true, status: true, deletedAt: true, date: true, time: true, endDate: true, endTime: true } })
+  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, city: true, imageUrl: true, source: true, hidden: true, moderationStatus: true, approvalState: true, status: true, deletedAt: true, date: true, time: true, endDate: true, endTime: true, title: true, venueName: true } })
   if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
   if (ev.promoterId !== me.id && me.role !== 'ADMIN') return forbidden()
   if (!promoterCanEditEvent(ev.source)) {
@@ -62,6 +63,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
     if (listingAlreadyOver(stored)) {
       return NextResponse.json({ error: `That start time has already passed in ${ev.city}.` }, { status: 400 })
+    }
+    // First-listing hold (RT-C39): a promoter whose first-ever listing
+    // was saved as a draft reaches publish here, and the same hold the
+    // create-with-publish path applies must bite — otherwise the draft
+    // door is a way around it. The count excludes this listing; an
+    // already-live listing re-publishing is not a first listing and
+    // never reaches the count.
+    if (ev.hidden) {
+      const priorLive = await prisma.event.count({ where: priorLiveListingWhere(ev.promoterId ?? me.id, id) })
+      if (firstListingHoldApplies(true, priorLive)) {
+        await prisma.event.update({ where: { id }, data: { hidden: true, moderationStatus: 'review', organiserEditedAt: new Date() } })
+        await queueHeldEventItem({
+          eventId: id,
+          summary: `First listing held for review: ${ev.title.slice(0, 80)} (${ev.venueName}, ${ev.city})`,
+        })
+        return NextResponse.json({ ok: true, held: true })
+      }
     }
     await prisma.event.update({ where: { id }, data: { hidden: false, organiserEditedAt: new Date() } })
     return NextResponse.json({ ok: true, hidden: false })
@@ -135,16 +153,22 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   const ageGate = await ageDeclarationGate(me)
   if (ageGate) return NextResponse.json({ error: ageGate.error }, { status: ageGate.status })
   const { id } = await params
-  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, source: true, status: true, date: true, time: true } })
+  const ev = await prisma.event.findUnique({ where: { id }, select: { id: true, promoterId: true, source: true, status: true, date: true, time: true, moderationStatus: true } })
   if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
   if (ev.promoterId !== me.id && me.role !== 'ADMIN') return forbidden()
   if (!promoterCanEditEvent(ev.source)) {
     return NextResponse.json({ error: 'Only listings you created can be unpublished.' }, { status: 403 })
   }
+  // Unpublishing a listing that is still in review withdraws it from the
+  // review: the moderation hold is closed out with the cancellation, so
+  // the resolver never loads the row again and flips a listing its owner
+  // deleted back to live-shaped state, and its digest item is closed.
+  const withdrawingHeld = ev.moderationStatus === 'review'
   await prisma.event.update({
     where: { id },
-    data: { status: 'CANCELLED', statusSource: 'promoter', organiserEditedAt: new Date() },
+    data: { status: 'CANCELLED', statusSource: 'promoter', organiserEditedAt: new Date(), ...(withdrawingHeld ? { moderationStatus: 'hidden' } : {}) },
   })
+  if (withdrawingHeld) await markDigestItem('event', id, 'HANDLED').catch((err) => console.error('[ops] held item close on unpublish failed', err instanceof Error ? err.message : err))
   const { notifyEventStatusChange } = await import('@/lib/listing-change-mail')
   await notifyEventStatusChange(id, ev.status, 'CANCELLED', { date: ev.date, time: ev.time }).catch((err) => console.error('[email] listing change', err instanceof Error ? err.message : err))
   return NextResponse.json({ ok: true })

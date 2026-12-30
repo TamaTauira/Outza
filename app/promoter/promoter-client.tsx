@@ -39,7 +39,7 @@ type Promo = { id: string; tier: string; days?: number | null; orderId?: string 
 type MyEvent = {
   id: string; title: string; date: string; endDate?: string | null; city?: string; venueName: string; suburb?: string | null; views?: number | null; ticketClicks?: number | null; reactionCount?: number; promotions?: Promo[]; _count?: { savedBy: number; attendees: number }
   time?: string | null; endTime?: string | null; allDay?: boolean | null; venueAddress?: string | null; price?: string | null; isFree?: boolean; isLGBTI?: boolean; category?: string; subTags?: string[]; ticketUrl?: string | null; imageUrl?: string | null; description?: string | null
-  organiserName?: string | null; organiserUrl?: string | null; accessibilityInfo?: string | null; ageRestriction?: string | null; transportInfo?: string | null; capacity?: number | null; organiserEditedAt?: string | null; source?: string | null; status?: string | null; hidden?: boolean
+  organiserName?: string | null; organiserUrl?: string | null; accessibilityInfo?: string | null; ageRestriction?: string | null; transportInfo?: string | null; capacity?: number | null; organiserEditedAt?: string | null; source?: string | null; status?: string | null; hidden?: boolean; moderationStatus?: string | null
   referrals?: { source: string; count: number }[]
 }
 type Pass = { id: string; status: string; amountCents: number; paymentMode: string; endsAt?: string | null; createdAt: string }
@@ -157,6 +157,9 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
   // its table applies the same filter — and Billing keeps the full list
   // for purchase history.
   const dashboardEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
+  // A listing in review is not public and may never be, so it is never
+  // offered for paid promotion (row button, campaign builder, boosts).
+  const promotableEvents = dashboardEvents.filter((ev) => ev.moderationStatus !== 'review')
 
   // Claims still waiting on review, across both kinds. Intelligence keys
   // its empty state off these: a promoter whose only activity is a claim
@@ -226,12 +229,12 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
             {tab === 'insights' && <InsightsPanel />}
             {tab === 'boosts' && (
               <section className={card}>
-                <BoostStudio events={dashboardEvents} pro={account.pro} cardsLive={stripeEnabled} />
+                <BoostStudio events={promotableEvents} pro={account.pro} cardsLive={stripeEnabled} />
               </section>
             )}
             {tab === 'promote' && (
               <section className={card}>
-                <CampaignBuilder events={dashboardEvents} pro={account.pro} stripeEnabled={stripeEnabled} eventId={promoteId} initialTier={promoteTier} initialDays={promoteDays ?? undefined} onEventChange={setPromoteId} onDone={() => { load(); selectTab('events') }} />
+                <CampaignBuilder events={promotableEvents} pro={account.pro} stripeEnabled={stripeEnabled} eventId={promoteId} initialTier={promoteTier} initialDays={promoteDays ?? undefined} onEventChange={setPromoteId} onDone={() => { load(); selectTab('events') }} />
               </section>
             )}
             {tab === 'events' && <EventsTab events={events} claims={claims} pro={account.pro} homeCity={account.homeCity || 'Sydney'} onPromote={startPromote} reload={load} />}
@@ -413,7 +416,7 @@ function ListingHealth({ events, pro, onPromote, goEvents }: { events: MyEvent[]
   }
   const cities = [...byCity.entries()].sort((a, b) => b[1].views - a[1].views)
   const actions: { title: string; body: string; cta: string; go: () => void }[] = []
-  const unboosted = upcoming.find((e) => !e.promotions?.some((p) => isLive(p)))
+  const unboosted = upcoming.find((e) => e.moderationStatus !== 'review' && !e.promotions?.some((p) => isLive(p)))
   if (unboosted) actions.push({ title: `Boost “${unboosted.title}”`, body: 'This upcoming listing has no live campaign. Views and clicks are counted once people open it.', cta: 'Promote', go: () => onPromote(unboosted.id) })
   const missingOf = (e: MyEvent) => [!e.ticketUrl && 'a ticket link', !e.isFree && !e.price && 'a price', !e.imageUrl && 'an image'].filter(Boolean)
   const incomplete = events.find((e) => promoterCanEditEvent(e.source) && new Date(e.endDate ?? e.date).getTime() >= cutoff && missingOf(e).length)
@@ -549,14 +552,14 @@ function Overview({ stats, account, events, onPromote, onPro, proBusy, cardsLive
                     const heldTier = (e.promotions ?? []).some((p) => isLive(p) && tierDef(p.tier) && p.paymentMode === 'test')
                     return (
                       <div key={e.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
-                        <span className="min-w-0 truncate">{e.hidden ? <span className="font-medium">{e.title}</span> : <Link href={`/events/${e.id}`} className="font-medium hover:text-primary">{e.title}</Link>} <span className="text-xs text-muted-foreground">· {fmt(e.date)}{e.hidden ? ' · Draft' : ''}</span></span>
+                        <span className="min-w-0 truncate">{e.hidden ? <span className="font-medium">{e.title}</span> : <Link href={`/events/${e.id}`} className="font-medium hover:text-primary">{e.title}</Link>} <span className="text-xs text-muted-foreground">· {fmt(e.date)}{e.moderationStatus === 'review' ? ' · In review' : e.hidden ? ' · Draft' : ''}</span></span>
                         {live ? (
                           <span className="flex shrink-0 items-center gap-2">
                             <TierBadge tier={live.tier} />
                             {(live.paymentMode === 'test' || heldTier) && <span className="text-xs font-medium text-amber-700 dark:text-amber-400">In your dashboard — not public yet</span>}
                             <EndCampaignButton eventId={e.id} label={productName(live.tier)} test={live.paymentMode === 'test'} onEnded={onEnded} />
                           </span>
-                        ) : <button onClick={() => onPromote(e.id)} className="shrink-0 text-xs font-semibold text-primary hover:underline">Promote</button>}
+                        ) : e.moderationStatus === 'review' ? null : <button onClick={() => onPromote(e.id)} className="shrink-0 text-xs font-semibold text-primary hover:underline">Promote</button>}
                       </div>
                     )
                   })}
@@ -644,7 +647,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   const publishListing = async (eventId: string) => {
     const res = await fetch(`/api/promoter/events/${eventId}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ publish: true }) })
     const d = await res.json().catch(() => ({}))
-    if (res.ok) { toast.success('Published. It’s on the public board.'); reload() }
+    if (res.ok) { toast.success(d?.held ? 'In review. First listings get a quick check before they go live.' : 'Published. It’s on the public board.'); reload() }
     else toast.error(d?.error ?? 'Could not publish')
   }
   const create = async (e: React.FormEvent) => {
@@ -667,7 +670,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
       const res = await fetch('/api/promoter/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...form, imageRights, date, endDate: endDate || '', time: startTime ?? '', endTime: finishTime ?? '', price: listingPayloadPrice(form.isFree, form.price), subTags: form.subTag ? [form.subTag] : [], publish }) })
       const d = await res.json().catch(() => ({}))
       if (res.ok) {
-        toast.success(publish ? 'Published. It’s on the public board.' : 'Draft saved. It stays off the public board until you publish it.')
+        toast.success(publish ? (d?.held ? 'In review. First listings get a quick check before they go live.' : 'Published. It’s on the public board.') : 'Draft saved. It stays off the public board until you publish it.')
         setForm(blankListing(form.city))
         setUploadedImageUrl(null)
         setImageRights(false)
@@ -726,7 +729,14 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     </>
   )
   const eventStatusBlock = (ev: MyEvent, d: ReturnType<typeof eventRowData>) => (
-    ev.status === 'CANCELLED' ? <span className="text-xs text-muted-foreground">Unpublished</span> : ev.hidden ? <span className="text-xs font-semibold">Draft</span> : d.past ? <span className="text-xs text-muted-foreground">Finished</span> : d.liveTier ? (
+    ev.status === 'CANCELLED' ? <span className="text-xs text-muted-foreground">Unpublished</span> : ev.moderationStatus === 'review' ? (
+      d.past ? <span className="text-xs text-muted-foreground">Finished</span> : (
+        <div className="space-y-1">
+          <span className="text-xs font-semibold">In review</span>
+          <p className="text-xs text-muted-foreground">First listings get a quick check before they go live. Once yours is approved it will appear on the board automatically — there’s nothing else you need to do.</p>
+        </div>
+      )
+    ) : ev.hidden ? <span className="text-xs font-semibold">Draft</span> : d.past ? <span className="text-xs text-muted-foreground">Finished</span> : d.liveTier ? (
       <div className="space-y-1">
         <div className="flex flex-wrap gap-1"><TierBadge tier={d.liveTier.tier} />{d.liveAddons.map((a) => <span key={a.id} className="rounded px-1.5 py-0.5 text-xs font-bold bg-primary/15 text-primary">{productName(a.tier).toUpperCase()}</span>)}</div>
         <p className="text-xs text-muted-foreground">until {fmt(d.liveTier.endsAt)}</p>
@@ -736,12 +746,12 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   )
   const eventActions = (ev: MyEvent, d: ReturnType<typeof eventRowData>, labelled: boolean) => (
     <>
-      {ev.hidden && ev.status !== 'CANCELLED' && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
+      {ev.hidden && ev.moderationStatus !== 'review' && ev.status !== 'CANCELLED' && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
       {promoterCanEditEvent(ev.source) ? <button onClick={() => setEditing(editing === ev.id ? null : ev.id)} className="h-8 px-3 rounded-md border border-border text-xs font-medium flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</button> : <Link href={`/events/${ev.id}/manage`} className="h-8 px-3 rounded-md border border-border text-xs font-medium inline-flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</Link>}
       {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && (ev.hidden
         ? <button onClick={() => setDeleteEv(ev)} className={labelled ? 'h-8 px-3 rounded-md border border-border text-xs text-muted-foreground flex items-center gap-1 hover:bg-muted' : 'h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted'} aria-label={`Delete draft ${ev.title}`}><Trash2 className="w-3.5 h-3.5" />{labelled ? 'Delete draft' : null}</button>
         : <button onClick={() => setUnpublishEv(ev)} className={labelled ? 'h-8 px-3 rounded-md border border-border text-xs text-muted-foreground flex items-center gap-1 hover:bg-muted' : 'h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted'} aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" />{labelled ? 'Unpublish' : null}</button>)}
-      {!d.past && ev.status !== 'CANCELLED' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{d.liveTier ? productName(d.liveTier.tier) : 'Promote'}</button>}
+      {!d.past && ev.status !== 'CANCELLED' && ev.moderationStatus !== 'review' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{d.liveTier ? productName(d.liveTier.tier) : 'Promote'}</button>}
       {d.liveTier && <EndCampaignButton eventId={ev.id} label={productName(d.liveTier.tier)} test={d.liveTier.paymentMode === 'test'} onEnded={reload} />}
     </>
   )

@@ -4,6 +4,7 @@
  */
 import { CATEGORIES } from '@/lib/categories'
 import { CITY_NAMES, cityDef } from '@/lib/cities'
+import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { readPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { bestSourceUrl } from '@/lib/images/source-url-client'
@@ -318,6 +319,44 @@ export function applyListingField<T extends { isFree: boolean; price: string }>(
  */
 export function listingHiddenOnCreate(publish: unknown): boolean {
   return publish !== true
+}
+
+/**
+ * First-listing hold (RT-C39, owner decision 2026-12-30): a promoter's
+ * first-ever published listing is held for review instead of going
+ * public, so a brand-new account's first act gets one look from the
+ * ops resolver (or the owner) before it reaches the board. Every later
+ * listing publishes instantly, exactly as today. Drafts and listings
+ * still in review have never been live, so they do not count — a
+ * promoter whose first listing is still waiting on its review has the
+ * next one held too.
+ */
+export function firstListingHoldApplies(publish: unknown, priorLiveCount: number): boolean {
+  return publish === true && priorLiveCount === 0
+}
+
+/**
+ * Prisma filter matching a promoter's previously-live listings (see
+ * above). "Previously live" is defined by the board's own public
+ * criteria, reused by construction so the two can never drift apart:
+ * PUBLIC_EVENT_AND (not deleted, not hidden, moderation clear,
+ * community approval clear, title not held back) plus the board
+ * query's own not-cancelled and not-duplicate-linked arms. Past
+ * listings count — having been on the board before is what lifts the
+ * hold. The deliberate cost is fail-safe: a promoter whose earlier
+ * listings were all cancelled, duplicate-linked or taken down counts
+ * as never-live and is held again, never the reverse — a row that was
+ * never public (a cancelled or duplicate-linked listing picked up
+ * through a claim, say) can never exempt an account from the check.
+ */
+export function priorLiveListingWhere(promoterId: string, excludeEventId?: string) {
+  return {
+    promoterId,
+    duplicateOfId: null,
+    status: { not: 'CANCELLED' },
+    AND: [...PUBLIC_EVENT_AND],
+    ...(excludeEventId ? { id: { not: excludeEventId } } : {}),
+  }
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']

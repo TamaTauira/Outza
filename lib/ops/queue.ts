@@ -89,6 +89,35 @@ export async function openDigestItemExistsForPair(input: {
   return !!item
 }
 
+/**
+ * The digest item for a listing held for review, written at hold time
+ * (the way Local queues its PENDING listings) rather than left for the
+ * resolver to mint: the item exists from the moment of the hold, so a
+ * held listing can never be stranded by the resolver's live-since gate
+ * or a future rule change. The resolver still judges the held listing
+ * itself in its held-events phase and marks this item HANDLED when it
+ * acts; if it routes the listing to the owner instead, its own upsert
+ * refreshes this same item (one open item per target). The payload
+ * carries the held-event decision actions from birth, so the item is
+ * decidable whenever it surfaces: approve publishes, decline keeps
+ * hidden.
+ */
+export async function queueHeldEventItem(input: { eventId: string; summary: string }): Promise<void> {
+  try {
+    await upsertDigestItem({
+      kind: 'HELD_EVENT',
+      targetType: 'event',
+      targetId: input.eventId,
+      summary: input.summary,
+      confidence: 0,
+      status: 'QUEUED',
+      payload: { eventId: input.eventId, approveAction: 'publish', declineAction: 'keep-hidden' },
+    })
+  } catch (err) {
+    console.error('[ops] held-event queue write failed', err instanceof Error ? err.message : err)
+  }
+}
+
 /** Replaces a one-by-one trust email. Disputes and payments still email separately. */
 export async function queueTrustItem(input: {
   kind: string
