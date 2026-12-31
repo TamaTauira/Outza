@@ -2,7 +2,7 @@ import { ageState, areaForPostcode } from '@/lib/profile-shared'
 import { sourceLabel } from '@/lib/quality'
 import { coordsFitCity, estimateLeg, fmtMin } from '@/lib/travel'
 import { VIBE_CATEGORIES, asVibe, type VibeProfile } from '@/lib/vibe-shared'
-import { heldBackTitle } from '@/lib/community-shared'
+import { titleHeldBack } from '@/lib/community-shared'
 
 /**
  * Pure personalisation for one digest. No database, no confidence scores, no "Verified" wording.
@@ -323,7 +323,7 @@ export function inDigestScope(event: ScopeEvent, profile: TasteProfile): boolean
 export function digestPlacementAllowed(profile: TasteProfile, event: ScopeEvent, fallback: boolean): boolean {
   // Paid placement buys position, never a public-judgement bypass:
   // a private-gathering title rides in no issue, sponsored or not.
-  if (heldBackTitle(event.title)) return false
+  if (titleHeldBack(event.title)) return false
   if (profile.minor) return false
   if (profile.family && adultsOnly(event)) return false
   if (fallback) return true
@@ -550,7 +550,7 @@ function startedTooSoon(e: DigestEvent, opts: RankOpts): boolean {
 }
 
 function eligible<T extends DigestEvent>(e: T, profile: TasteProfile, opts: RankOpts, saved: boolean): boolean {
-  if (!BOOKABLE.has(e.status) || e.duplicateOfId || heldBackTitle(e.title)) return false
+  if (!BOOKABLE.has(e.status) || e.duplicateOfId || titleHeldBack(e.title)) return false
   if (!e.title.trim() || !e.venueName.trim() || SOLD.test(e.title)) return false
   const last = dayKey(e.endDate ?? e.date)
   if (last < opts.todayKey) return false

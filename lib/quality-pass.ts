@@ -301,6 +301,7 @@ async function runQualityPassInner() {
       await prisma.event.update({ where: { id: primary.id }, data: fill })
       await prisma.event.updateMany({ where: { id: { in: dups.map((d) => d.id) } }, data: { duplicateOfId: primary.id } })
       merged += dups.length
+      await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
     }
   }
   if (scanned.resumeAfter) {

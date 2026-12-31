@@ -11,7 +11,7 @@ export function outingCity(raw: string | undefined | null): string {
 }
 
 const OUTING_SELECT = {
-  id: true, title: true, date: true, time: true, endTime: true, venueName: true, suburb: true, city: true,
+  id: true, title: true, date: true, time: true, endTime: true, venueName: true, venueAddress: true, organiserName: true, suburb: true, city: true,
   category: true, isFree: true, price: true, priceMin: true, priceMax: true, ticketUrl: true, latitude: true, longitude: true,
   status: true, duplicateOfId: true, venueAddress: true, description: true, imageUrl: true, ...COMMUNITY_REDACTION_SELECT,
 } as const
@@ -66,7 +66,7 @@ export async function loadOutingEvents(city: string, template?: OutingTemplate):
   })
   return filterPublicEventRows(rows).map((row) => {
     const opened = redactCommunityPublic(row)
-    const { venueAddress: _va, description: _d, imageUrl: _i, status: _s, duplicateOfId: _dup, communityKey: _ck, locationVisibility: _lv, childrenInImage: _ci, imageKidSafe: _ks, communityFlags: _cf, ...rest } = opened
+    const { venueAddress: _va, organiserName: _on, description: _d, imageUrl: _i, status: _s, duplicateOfId: _dup, communityKey: _ck, locationVisibility: _lv, childrenInImage: _ci, imageKidSafe: _ks, communityFlags: _cf, ...rest } = opened
     return { ...rest, date: row.date.toISOString().slice(0, 10) }
   })
 }

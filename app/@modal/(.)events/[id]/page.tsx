@@ -1,5 +1,6 @@
 import { headers } from 'next/headers'
-import { notFound } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
+import { eventPath } from '@/lib/seo'
 import { EventPeek } from '@/components/event-peek'
 import { getPublicEvent, personalizeEvent } from '@/lib/event-detail'
 import { classifyReferral } from '@/lib/referrals'
@@ -11,6 +12,7 @@ export default async function EventPeekPage({ params, searchParams }: Props) {
   const { id: param } = await params
   const core = await getPublicEvent(param)
   if (!core?.event) notFound()
+  if (core.duplicateTarget) permanentRedirect(eventPath(core.duplicateTarget))
   const h = await headers()
   const ua = h.get('user-agent') ?? ''
   const isHuman = !/bot|crawl|spider|slurp|preview|facebookexternalhit|embedly/i.test(ua)

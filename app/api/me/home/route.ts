@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { BOARD_SELECT } from '@/lib/board-feed'
 import { sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_DISCOVERY_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, titleHeldBack, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { presentListing } from '@/lib/categories'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 import { isPastEvent } from '@/lib/seo'
@@ -44,10 +44,10 @@ function shapePublic(rows: PoolRow[]) {
       const opened = redactCommunityPublic(row)
       const listed = sanitisePublicImage(presentListing(opened))
       const hidePin = (!!listed.communityKey && listed.locationVisibility !== 'PRECISE') || !!listed.isOnline
-      const shaped = stripCommunityGateFields(listed)
+      const { description: _description, organiserName: _organiserName, ...shaped } = stripCommunityGateFields(listed)
       return hidePin ? { ...shaped, latitude: null, longitude: null } : shaped
     })
-    .filter((row) => !isPastEvent(row) && !hiddenFromPublic(row) && !heldBackTitle(row.title))
+    .filter((row) => !isPastEvent(row) && !hiddenFromPublic(row) && !titleHeldBack(row.title))
   return collapseShowings(presented)
 }
 
@@ -84,6 +84,7 @@ export async function GET(request: NextRequest) {
   const savedEventSelect = {
     id: true, title: true, date: true, endDate: true, time: true, endTime: true,
     startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true,
+    description: true, organiserName: true,
     suburb: true, city: true, isOnline: true, category: true,
     subTags: true, status: true, duplicateOfId: true, deletedAt: true,
     communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
@@ -186,7 +187,7 @@ export async function GET(request: NextRequest) {
   const picks = savedDayPicks(
     pickRows
       .map(presentSaved)
-      .filter((e) => !e.deletedAt && !isPastEvent(e) && !hiddenFromPublic(e) && !heldBackTitle(e.title))
+      .filter((e) => !e.deletedAt && !isPastEvent(e) && !hiddenFromPublic(e) && !titleHeldBack(e.title))
       .map((e) => ({
         eventId: e.id,
         title: e.title,

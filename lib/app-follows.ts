@@ -39,7 +39,7 @@ import type { PrismaClient } from '@prisma/client'
 import { ageState, conservativeAge, MIN_AGE, type AgeState } from '@/lib/profile-shared'
 import { venueHoursLine } from '@/lib/venue-profile'
 import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
-import { heldBackTitle, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
+import { titleHeldBack, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { publicDisplayManifest } from '@/lib/images/display-spec'
 import { publicImageAsset } from '@/lib/images/spec'
@@ -225,6 +225,8 @@ export type BoardCardRow = {
   endsAt: string | null
   venueName: string
   venueAddress: string | null
+  description?: string | null
+  organiserName?: string | null
   suburb: string | null
   city: string
   isOnline: boolean
@@ -279,7 +281,7 @@ export function boardCardPayload(event: BoardCardRow) {
     price: event.price,
     priceMin: event.priceMin,
     priceMax: event.priceMax,
-    ticketUrl: safeHttpUrl(event.ticketUrl),
+    ticketUrl: safeHttpUrl((event as {ticketUrl?:string|null}).ticketUrl),
     sourceUrl: safeHttpUrl(event.sourceUrl),
     imageUrl,
     // Picture-derived fields clear with a redacted/absent picture:
@@ -291,8 +293,8 @@ export function boardCardPayload(event: BoardCardRow) {
     // A redacted/absent image must not survive through a derivative
     // manifest, and pipeline internals never leave (board-feed
     // shaping already sanitises; this is the door-side twin).
-    imageDisplay: imageUrl ? publicDisplayManifest(event.imageDisplay) : null,
-    imageAsset: imageUrl ? publicImageAsset(event.imageAsset as Parameters<typeof publicImageAsset>[0]) : null,
+    imageDisplay: imageUrl ? publicDisplayManifest(event.imageDisplay, imageUrl) : null,
+    imageAsset: imageUrl ? publicImageAsset(event.imageAsset as Parameters<typeof publicImageAsset>[0], imageUrl) : null,
     latitude: event.latitude,
     longitude: event.longitude,
   }
@@ -669,7 +671,7 @@ export type NextEventRow = {
  */
 export function nextEventPayload(event: NextEventRow | undefined, now = new Date()) {
   if (!event) return null
-  if (heldBackTitle(event.title) || hiddenFromPublic(event, now)) return null
+  if (titleHeldBack(event.title) || hiddenFromPublic(event, now)) return null
   const opened = redactCommunityPublic(event)
   return {
     id: opened.id,

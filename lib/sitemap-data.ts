@@ -6,7 +6,7 @@ import { resolveEventEnded } from '@/lib/event-ended'
 import { loadCityGuideModels } from '@/lib/seo-server'
 import { siteUrl } from '@/lib/site-url'
 import { addDaysStr, localPath, occurrences, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
-import { HELD_BACK_TITLE_NOT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, heldBackTitle } from '@/lib/community-shared'
+import { HELD_BACK_TITLE_NOT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, titleHeldBack } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { communitySitemapPaths } from '@/lib/community'
 import { footerPaths } from '@/lib/site-links'
@@ -155,7 +155,7 @@ export function guidesSitemapXml() {
       urls.push({ loc: `${origin}${path}` })
     }
     for (const l of locals) {
-      if (heldBackTitle(l.title)) continue
+      if (titleHeldBack(l.title)) continue
       const today = todayIn(cityDef(l.city).tz)
       if (!occurrences(l, today, addDaysStr(today, MAX_AHEAD_DAYS)).length) continue
       urls.push({ loc: `${origin}${localPath(l)}`, lastmod: l.updatedAt })

@@ -70,6 +70,13 @@ export function parseDisplayManifest(value: unknown): DisplayManifest | null {
   return row
 }
 
+/** A manifest serves only bound to the current imageUrl,
+ * trimmed both sides; legacy unbound never serves (RED #790 M2). */
+export function displayManifestBound(manifest: DisplayManifest | null, imageUrl: string | null | undefined): boolean {
+  return !!manifest?.sourceUrl?.trim() && !!imageUrl?.trim()
+    && manifest.sourceUrl.trim() === imageUrl.trim()
+}
+
 export function eventPictureFrom(row: {
   imageUrl?: string | null
   imageWidth?: number | null
@@ -79,11 +86,10 @@ export function eventPictureFrom(row: {
   imageDisplay?: unknown
 } | null | undefined): EventPicture | null {
   const manifest = parseDisplayManifest(row?.imageDisplay)
-  // Bound manifests verify against the current imageUrl; a
-  // mismatch is a replaced picture's derivative and never serves.
-  // Legacy unbound manifests (no sourceUrl) still resolve here —
-  // the email door orders them after the source (nl/img M-B).
-  if (manifest?.sourceUrl && row?.imageUrl && manifest.sourceUrl !== row.imageUrl.trim()) return null
+  // Bound only: mismatch is a replaced picture's derivative,
+  // legacy unbound is unverifiable, and an omitted imageUrl
+  // fails closed — none of them serve (RED #790 M2).
+  if (!displayManifestBound(manifest, row?.imageUrl)) return null
   const widths = (manifest?.widths ?? []).filter((w) => Number.isFinite(w) && w > 0)
   if (!manifest || manifest.pending || !manifest.base || !widths.length) return null
   const width = row?.imageWidth ?? null
@@ -144,8 +150,9 @@ export function estimateDisplayStorage(uniqueImages: number): { files: number; b
  * with no servable base (still pending, or failed) is null, exactly
  * as eventPictureFrom already treats it.
  */
-export function publicDisplayManifest(value: unknown): DisplayManifest | null {
+export function publicDisplayManifest(value: unknown, imageUrl?: string | null): DisplayManifest | null {
   const manifest = parseDisplayManifest(value)
+  if (!displayManifestBound(manifest, imageUrl)) return null
   if (!manifest || manifest.pending || manifest.failed || !manifest.base) return null
   const widths = (manifest.widths ?? []).filter((w) => Number.isFinite(w) && w > 0)
   if (!widths.length) return null
@@ -175,11 +182,9 @@ export function sanitisePublicImage<T extends { imageUrl?: string | null; imageD
   // A whitespace-only imageUrl is an absent image: the manifests and
   // blur are that absent picture and clear with it.
   if (!row.imageUrl?.trim()) return { ...row, imageUrl: null, imageDisplay: null, imageAsset: null, imageWidth: null, imageHeight: null, imageColor: null, imageBlur: null }
-  const manifest = parseDisplayManifest(row.imageDisplay)
-  const boundMismatch = !!manifest?.sourceUrl && manifest.sourceUrl !== row.imageUrl.trim()
   return {
     ...row,
-    imageDisplay: boundMismatch ? null : publicDisplayManifest(row.imageDisplay),
-    imageAsset: publicImageAsset(row.imageAsset as Parameters<typeof publicImageAsset>[0]),
+    imageDisplay: publicDisplayManifest(row.imageDisplay, row.imageUrl),
+    imageAsset: publicImageAsset(row.imageAsset as Parameters<typeof publicImageAsset>[0], row.imageUrl),
   }
 }

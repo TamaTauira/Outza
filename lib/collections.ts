@@ -11,8 +11,8 @@ import {
   staleUpsertIds,
 } from '@/lib/collections-scope'
 import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
-import { safeHttpUrl } from '@/lib/safe-url'
-import { titleHeldBack } from '@/lib/community-shared'
+import { decodeCollectionLink as decodeLink, encodeCollectionLink as encodeLink, sanitiseCollectionLinkEvent } from '@/lib/collection-link'
+export { snapshotStatusHeld } from '@/lib/collection-link'
 
 export type CollectionEvent = {
   id: string
@@ -41,60 +41,14 @@ export type Collection = {
 
 const EVT = 'vibepeep-collections-change'
 
-/** Share-snapshot sanitise (RED #788 M8): href/image judged, held-back titles dropped by caller. */
 export function sanitiseCollectionEvent<T extends CollectionEvent>(event: T): T {
-  const href = typeof event.href === 'string' ? event.href.trim() : null
-  return {
-    ...event,
-    imageUrl: safeHttpUrl(event.imageUrl),
-    href: href && /^\/(events|local)\//.test(href) && !href.includes('\\') ? href : null,
-  }
+  return sanitiseCollectionLinkEvent(event)
 }
-
 export function encodeCollectionLink(collection: Pick<Collection, 'name' | 'events'>): string {
-  // Cancelled/hidden/duplicate/held-back snapshots never enter a
-  // share link (RED #789 M-D); decode drops the same shapes, so a
-  // hand-built token cannot carry them either. A listing pulled
-  // after sharing still resolves through its href's own gate.
-  const events = collection.events
-    .filter((event) => event.status !== 'CANCELLED' && !event.hidden && !event.duplicateOfId && !titleHeldBack(event.title))
-    .slice(0, 40).map(sanitiseCollectionEvent)
-  const payload = { name: collection.name.slice(0, 80), events }
-  return btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return encodeLink(collection)
 }
-
 export function decodeCollectionLink(token: unknown): { name: string; events: CollectionEvent[] } | null {
-  if (typeof token !== 'string' || !token || token.length > 200_000) return null
-  try {
-    const padded = token.replace(/-/g, '+').replace(/_/g, '/')
-    const json = decodeURIComponent(escape(atob(padded)))
-    const parsed = JSON.parse(json) as { name?: unknown; events?: unknown }
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.name !== 'string' || !parsed.name.trim() || !Array.isArray(parsed.events)) return null
-    const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : null)
-    const events = parsed.events.flatMap((raw) => {
-      if (!raw || typeof raw !== 'object') return []
-      const event = raw as Record<string, unknown>
-      if (typeof event.id !== 'string' || !event.id || typeof event.title !== 'string' || titleHeldBack(event.title)) return []
-      if (event.status === 'CANCELLED' || event.hidden === true || (typeof event.duplicateOfId === 'string' && event.duplicateOfId)) return []
-      return [{
-        id: event.id.slice(0, 128),
-        title: event.title.slice(0, 300),
-        date: text(event.date, 40) ?? '',
-        time: text(event.time, 20),
-        venueName: text(event.venueName, 200) ?? '',
-        suburb: text(event.suburb, 120),
-        city: text(event.city, 80),
-        category: text(event.category, 80),
-        imageUrl: safeHttpUrl(text(event.imageUrl, 1000)),
-        isFree: event.isFree === true,
-        price: text(event.price, 80),
-        href: (() => { const h = text(event.href, 500)?.trim(); return h && /^\/(events|local)\//.test(h) && !h.includes('\\') ? h : null })(),
-      }]
-    }).slice(0, 40)
-    return { name: parsed.name.slice(0, 80), events }
-  } catch {
-    return null
-  }
+  return decodeLink(token)
 }
 
 /**
@@ -358,8 +312,32 @@ export function useCollections() {
       setCollections([])
       return
     }
-    const sync = () => setCollections(readList(activeKey))
+    const sync = () => { if (userId) setCollections(readList(activeKey)) }
     sync()
+    if (!userId) {
+      // Guest snapshots live-judge before render (RED #790 M4):
+      // raw device snapshots never render; failure hides the list
+      // for this load without overwriting the stored copy.
+      const raw = readList(activeKey)
+      if (!raw.length) setCollections([])
+      else {
+        let live = true
+        fetch('/api/collections/judge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: raw }) })
+          .then(async (res) => {
+            if (!res.ok) { if (live) setCollections([]); return }
+            const data = await res.json().catch(() => null) as { available?: boolean; collections?: Collection[] } | null
+            if (!live) return
+            if (data?.available && Array.isArray(data.collections)) {
+              const judged = saneCollections<Collection>(data.collections).map(stamp)
+              writeList(activeKey, judged)
+              setCollections(judged)
+            } else setCollections([])
+          }).catch(() => { if (live) setCollections([]) })
+        const stop = () => { live = false }
+        // Cleanup runs through the effect return below via flag.
+        ;(window as unknown as { __vpGuestJudgeStop?: () => void }).__vpGuestJudgeStop = stop
+      }
+    }
     window.addEventListener(EVT, sync)
     window.addEventListener('storage', sync)
     let stopRetry: (() => void) | undefined

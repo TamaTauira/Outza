@@ -1,0 +1,78 @@
+import { NextResponse } from 'next/server'
+import { prisma } from '@/lib/db'
+import { decodeCollectionLink, snapshotStatusHeld } from '@/lib/collection-link'
+import { titleHeldBack } from '@/lib/community-shared'
+import { isDateStr, isTimeStr } from '@/lib/local-shared'
+import { readJsonBodyCapped } from '@/lib/request-body'
+import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT, type CollectionSnapshot } from '@/lib/snapshot-judge'
+
+export const dynamic = 'force-dynamic'
+
+const MAX_COLLECTIONS = 100
+const MAX_EVENTS = 500
+
+function cleanSnapshot(raw: unknown): CollectionSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null
+  const e = raw as Record<string, unknown>
+  if (typeof e.id !== 'string' || !/^[\w-]{1,128}$/.test(e.id) || !isDateStr(e.date)) return null
+  const str = (v: unknown, max: number) => typeof v === 'string' ? v.slice(0, max) : null
+  // Held status variants collapse before judging; live judge is final.
+  const held = snapshotStatusHeld(e) || titleHeldBack(typeof e.title === 'string' ? e.title : '')
+  return {
+    id: held ? 'held-back-snapshot' : e.id,
+    title: str(e.title, 300) ?? '', date: e.date,
+    time: isTimeStr(e.time) ? e.time : null, venueName: str(e.venueName, 200) ?? '',
+    suburb: str(e.suburb, 120), city: str(e.city, 80), category: str(e.category, 80),
+    imageUrl: null, isFree: e.isFree === true, price: str(e.price, 80), href: null,
+  }
+}
+
+/**
+ * Live judge door for share-link and guest snapshots (RED #790 M4):
+ * incoming snapshots are rebuilt from live public rows before the
+ * client renders or saves them. Unknown/held ids tombstone; a
+ * lookup failure answers unavailable and the client hides rather
+ * than rendering raw snapshot fields.
+ */
+export async function POST(req: Request) {
+  const capped = await readJsonBodyCapped(req, 1_000_000)
+  if (!capped.ok) return NextResponse.json({ available: false }, { status: capped.tooLarge ? 413 : 400, headers: { 'cache-control': 'no-store' } })
+  const body = (capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, unknown>
+  let collections: { id: string; name: string; events: CollectionSnapshot[]; updatedAt?: number }[] = []
+  if (typeof body.token === 'string') {
+    const decoded = decodeCollectionLink(body.token)
+    if (!decoded) return NextResponse.json({ available: false }, { status: 400, headers: { 'cache-control': 'no-store' } })
+    collections = [{ id: 'shared', name: decoded.name, events: decoded.events.map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e) }]
+  } else if (Array.isArray(body.collections)) {
+    if (body.collections.length > MAX_COLLECTIONS) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
+    collections = body.collections.flatMap((raw) => {
+      if (!raw || typeof raw !== 'object') return []
+      const c = raw as Record<string, unknown>
+      if (typeof c.id !== 'string' || typeof c.name !== 'string' || !Array.isArray(c.events)) return []
+      return [{ id: c.id.slice(0, 80), name: titleHeldBack(c.name) ? 'Collection' : c.name.slice(0, 80),
+        events: c.events.slice(0, MAX_EVENTS).map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e),
+        updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0 }]
+    })
+  } else {
+    return NextResponse.json({ available: false }, { status: 400, headers: { 'cache-control': 'no-store' } })
+  }
+  const total = collections.reduce((n, c) => n + c.events.length, 0)
+  if (total > MAX_EVENTS * 4) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
+  const ids = [...new Set(collections.flatMap((c) => c.events.map((e) => e.id)))].slice(0, MAX_EVENTS * 4)
+  try {
+    const [rows, locals] = await Promise.all([
+      prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
+      prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
+    ])
+    const judged = collections.map((c) => ({ ...c, events: judgeCollectionSnapshots(c.events, rows as never, locals as never) }))
+    return NextResponse.json({ available: true, collections: judged, collection: judged[0] ?? null },
+      { headers: { 'cache-control': 'private, no-store' } })
+  } catch (err) {
+    console.error('Collection judge failed:', err)
+    return NextResponse.json({ available: false }, { status: 503, headers: { 'cache-control': 'no-store' } })
+  }
+}
+
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST', 'cache-control': 'no-store' } })
+}

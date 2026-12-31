@@ -5,10 +5,10 @@ import { canChangePrivateStop, cleanDisplayName, cleanPlanName, cleanPrivateStop
 import { CITY_NAMES } from '@/lib/cities'
 import { locateAddress } from '@/lib/geocode'
 import { coordsFitCity } from '@/lib/travel'
-import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic, savedRowTombstoned, titleHeldBack } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic, redactSchoolNames, savedRowTombstoned, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 
 const eventSelect = {
-  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true,
+  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, organiserName: true, suburb: true,
   city: true, category: true, isFree: true, price: true, ticketUrl: true, imageUrl: true, latitude: true, longitude: true,
   description: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, ...COMMUNITY_REDACTION_SELECT,
 } as const
@@ -53,7 +53,7 @@ export async function listMyPlans(who: Actor) {
   if (!or.length) return []
   const plans = await prisma.togetherPlan.findMany({
     where: { OR: or },
-    orderBy: { updatedAt: 'desc' },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     take: 30,
     select: { id: true, token: true, name: true, city: true, planDate: true, updatedAt: true, _count: { select: { items: true, votes: true } } },
   })
@@ -164,11 +164,14 @@ function planPayload(plan: PlanRow, who: Actor) {
         city: tombstoned ? null : event.city, category: tombstoned ? null : event.category, lat: pinned ? event.latitude : null, lng: pinned ? event.longitude : null,
       })
     } else if (item.title) {
+      const held = titleHeldBack(item.title)
+      const school = isSchoolTreatmentRow({ title: item.title, description: item.note, venueName: item.title, venueAddress: item.address })
+      const clean = (v: string | null) => v == null ? null : school ? redactSchoolNames(stripStreetAddresses(v)) : v
       rows.push({
         id: item.id, kind: 'private', votes, mine: picked, canEdit: canChangePrivateStop(who, item, isCreator), eventId: null,
-        title: item.title, date: item.stopDate ? item.stopDate.toISOString().slice(0, 10) : null, time: item.startTime, endTime: item.endTime,
-        place: item.address, note: item.note, venueName: item.title, suburb: null, city: plan.city, category: null,
-        lat: item.latitude, lng: item.longitude,
+        title: held ? 'Listing no longer available' : (clean(item.title) ?? item.title), date: held ? null : item.stopDate ? item.stopDate.toISOString().slice(0, 10) : null, time: held ? null : item.startTime, endTime: held ? null : item.endTime,
+        place: held ? null : clean(item.address), note: held ? null : clean(item.note), venueName: held ? '' : (clean(item.title) ?? item.title), suburb: null, city: held ? null : plan.city, category: null,
+        lat: held || school ? null : item.latitude, lng: held || school ? null : item.longitude,
       })
     }
   }
@@ -193,9 +196,9 @@ export async function loadPlan(token: string, who: Actor) {
   const plan = await prisma.togetherPlan.findUnique({
     where: { token },
     include: {
-      items: { orderBy: { createdAt: 'asc' }, include: { event: { select: eventSelect } } },
-      votes: { select: { itemId: true, userId: true, guestKey: true } },
-      members: { select: { name: true, userId: true, guestKey: true } },
+      items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, include: { event: { select: eventSelect } } },
+      votes: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 1000, select: { itemId: true, userId: true, guestKey: true } },
+      members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, select: { name: true, userId: true, guestKey: true } },
     },
   })
   if (!plan) return null
@@ -203,9 +206,9 @@ export async function loadPlan(token: string, who: Actor) {
   const fresh = await prisma.togetherPlan.findUnique({
     where: { id: plan.id },
     include: {
-      items: { orderBy: { createdAt: 'asc' }, include: { event: { select: eventSelect } } },
-      votes: { select: { itemId: true, userId: true, guestKey: true } },
-      members: { select: { name: true, userId: true, guestKey: true } },
+      items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, include: { event: { select: eventSelect } } },
+      votes: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 1000, select: { itemId: true, userId: true, guestKey: true } },
+      members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, select: { name: true, userId: true, guestKey: true } },
     },
   })
   if (!fresh) return null

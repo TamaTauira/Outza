@@ -7,11 +7,14 @@
  * ids (local included) fail closed. Pure: routes fetch rows.
  */
 import {
-  COMMUNITY_REDACTION_SELECT, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic,
-  savedRowTombstoned, schoolContentTreatment, titleHeldBack,
+  COMMUNITY_REDACTION_SELECT, isSchoolTreatmentRow, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic,
+  redactSchoolNames, savedRowTombstoned, stripStreetAddresses, titleHeldBack,
 } from './community-shared'
 import { safeHttpUrl } from './safe-url'
 import { eventPath } from './seo'
+import { isDateStr, isTimeStr, localPath, occurrences } from './local-shared'
+import { listingPicture } from './local-images'
+import { publicUrl } from './s3'
 
 export const SNAPSHOT_EVENT_SELECT = {
   id: true, title: true, date: true, time: true, venueName: true, venueAddress: true,
@@ -22,7 +25,9 @@ export const SNAPSHOT_EVENT_SELECT = {
 
 export const SNAPSHOT_LOCAL_SELECT = {
   id: true, title: true, description: true, category: true, address: true, suburb: true,
-  city: true, startDate: true, startTime: true, priceNote: true, organiserName: true,
+  city: true, startDate: true, endDate: true, startTime: true, recurrence: true,
+  recurUntil: true, priceNote: true, organiserName: true, websiteUrl: true,
+  sourceName: true, imagePath: true, sourceImageUrl: true, imageLocked: true,
   status: true, duplicateOfId: true, expiresAt: true,
 } as const
 
@@ -55,7 +60,10 @@ type LiveEvent = {
 type LiveLocal = {
   id: string; title: string; description: string | null; category: string
   address: string | null; suburb: string; city: string; startDate: string
-  startTime: string | null; priceNote: string | null; organiserName: string | null
+  endDate?: string | null; startTime: string | null; recurrence?: string | null
+  recurUntil?: string | null; priceNote: string | null; organiserName: string | null
+  websiteUrl?: string | null; sourceName?: string | null; imagePath?: string | null
+  sourceImageUrl?: string | null; imageLocked?: boolean | null
   status: string; duplicateOfId: string | null; expiresAt: Date
 }
 
@@ -79,29 +87,38 @@ export function judgeCollectionSnapshot(
       id: live.id, title: opened.title, date: live.date.toISOString().slice(0, 10),
       time: live.time, venueName: opened.venueName, suburb: opened.suburb,
       city: opened.city, category: opened.category,
-      imageUrl: safeHttpUrl(opened.imageUrl), isFree: live.isFree, price: live.price,
-      href: eventPath(live),
+      imageUrl: safeHttpUrl(opened.imageUrl), isFree: live.isFree, price: opened.price,
+      href: isSchoolTreatmentRow(live) ? `/events/listing-${live.id}` : eventPath(opened),
     }
   }
   if (!live && local && local.status === 'APPROVED' && !local.duplicateOfId
     && local.expiresAt >= now && !titleHeldBack(local.title)) {
-    const school = schoolContentTreatment({
+    const school = isSchoolTreatmentRow({
       title: local.title, description: local.description,
-      venueName: local.organiserName, address: local.address,
+      venueName: local.organiserName, venueAddress: local.address,
+      organiserName: local.organiserName,
     })
+    // Date is live-derived: the snapshot date survives only as a
+    // validated occurrence of the live row; anything else falls
+    // back to the live start date, never a trusted string.
+    const shape = { startDate: local.startDate, endDate: local.endDate ?? null, recurrence: local.recurrence ?? 'NONE', recurUntil: local.recurUntil ?? null }
+    const date = isDateStr(snapshot.date) && occurrences(shape, snapshot.date, snapshot.date).includes(snapshot.date)
+      ? snapshot.date : local.startDate
+    const title = school ? redactSchoolNames(stripStreetAddresses(local.title)) : local.title
+    const price = school && local.priceNote ? redactSchoolNames(stripStreetAddresses(local.priceNote)) : local.priceNote
     return {
-      id: local.id, title: local.title, date: snapshot.date, time: local.startTime,
+      id: local.id, title, date, time: isTimeStr(local.startTime) ? local.startTime : null,
       venueName: school ? local.suburb : (local.organiserName ?? ''),
       suburb: local.suburb, city: local.city, category: local.category,
-      imageUrl: school ? null : safeHttpUrl(snapshot.imageUrl),
-      isFree: !local.priceNote || /^free\b/i.test(local.priceNote.trim()),
-      price: local.priceNote,
-      href: snapshot.href?.startsWith('/local/') && !snapshot.href.includes('\\') ? snapshot.href : null,
+      imageUrl: school ? null : safeHttpUrl(listingPicture(local.imagePath, local.sourceImageUrl, publicUrl, local.imageLocked)),
+      isFree: !price || /^free\b/i.test(price.trim()),
+      price,
+      href: localPath({ id: local.id, title }, date),
     }
   }
   // Unknown (local included), pulled, cancelled, duplicate or
   // held-back: fail closed, snapshot fields do not ride along.
-  return snapshotTombstone(snapshot.id, snapshot.date)
+  return snapshotTombstone(snapshot.id, isDateStr(snapshot.date) ? snapshot.date : '1970-01-01')
 }
 
 /** Judge a list against fetched live rows, keyed by id. */

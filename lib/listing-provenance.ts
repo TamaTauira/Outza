@@ -5,6 +5,8 @@
 import { filledSourceNote } from '@/lib/linked-fill'
 import { sourceLabel } from '@/lib/quality'
 import { reportedStatusNote, sourceOutageSentence } from '@/lib/listing-freshness'
+import { safeHttpUrl } from '@/lib/safe-url'
+import { schoolContentTreatment } from '@/lib/community-shared'
 
 const FIELD_LABEL: Record<string, string> = {
   title: 'the name',
@@ -37,8 +39,12 @@ export type ListingProvenance = {
 }
 
 function httpUrl(value: string | null | undefined): string | null {
-  if (!value || !/^https?:\/\//i.test(value)) return null
-  return value
+  // Judged, not merely http-shaped (RED #790 M8): credentials,
+  // private hosts and odd ports never leave as provenance.
+  const safe = safeHttpUrl(value)
+  if (!safe || !/^https?:\/\//i.test(safe)) return null
+  try { if (new URL(safe).port) return null } catch { return null }
+  return safe
 }
 
 export function listingProvenance(input: {
@@ -56,12 +62,20 @@ export function listingProvenance(input: {
   status?: string | null
   statusSource?: string | null
   fieldSources?: Record<string, string> | null
+  description?: string | null
+  venueAddress?: string | null
+  communityKey?: string | null
+  communityFlags?: string[] | null
+  title?: string | null
 }): ListingProvenance {
-  const primary = sourceLabel(input.source).replace(/\bverified\b/ig, '').replace(/\s{2,}/g, ' ').trim() || 'a listing site'
-  const link = httpUrl(input.sourceUrl) || httpUrl(input.organiserUrl) || httpUrl(input.ticketUrl)
+  const flags = input.communityFlags ?? []
+  const school = input.communityKey === 'school-fundraisers' || flags.includes('SCHOOL') || flags.includes('SCHOOL_ADDRESS')
+    || schoolContentTreatment({ section: input.communityKey, title: input.title, description: input.description, venueName: input.venueName, address: input.venueAddress, organiserName: input.organiserName })
+  const primary = sourceLabel(school ? 'community' : input.source).replace(/\bverified\b/ig, '').replace(/\s{2,}/g, ' ').trim() || 'a listing site'
+  const link = school ? null : (httpUrl(input.sourceUrl) || httpUrl(input.organiserUrl) || httpUrl(input.ticketUrl))
   const checked = input.lastVerifiedAt ?? input.updatedAt
   const lastChecked = checked ? new Date(checked).toISOString() : null
-  const others = [...new Set((input.sources ?? []).filter((item) => item && item !== input.source))].map((item) => sourceLabel(item))
+  const others = school ? [] : [...new Set((input.sources ?? []).filter((item) => item && item !== input.source))].map((item) => sourceLabel(item))
   const labelOf = (field: string) => FIELD_LABEL[field] ?? field.replace(/([A-Z])/g, ' $1').toLowerCase()
   const fields = (input.organiserFields ?? []).map(labelOf)
   const venueFields = (input.venueFields ?? []).map(labelOf)
@@ -74,8 +88,8 @@ export function listingProvenance(input: {
   return {
     sourceLabel: primary,
     sourceUrl: link,
-    organiserName: input.organiserName?.trim() || null,
-    venueName: input.venueName?.trim() || null,
+    organiserName: school ? null : (input.organiserName?.trim() || null),
+    venueName: school ? null : (input.venueName?.trim() || null),
     lastChecked,
     checkNote: `Listings are re-checked on a schedule. This time is the last check we have stored, not a live ticket check. ${sourceOutageSentence()}`,
     otherSources: others,
@@ -84,6 +98,6 @@ export function listingProvenance(input: {
     venueFields,
     venueNote,
     statusNote: reportedStatusNote(input.status, input.statusSource ? sourceLabel(input.statusSource) : null),
-    filledNote: filledSourceNote(input.source, input.fieldSources),
+    filledNote: school ? null : filledSourceNote(input.source, input.fieldSources),
   }
 }

@@ -13,7 +13,7 @@ import { organiserNameClaimed } from '@/lib/event-overrides'
 import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
 import { boardClockLine } from '@/lib/listing-window'
 import { openGraphImage } from '@/lib/share-image'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, heldBackTitle, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, titleHeldBack, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
 import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 
@@ -60,12 +60,12 @@ export default async function OrganiserPage({ params }: Props) {
     where: { promoterId: user.id, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(new Date(sydneyToday().getTime() - 86_400_000))], status: { not: 'CANCELLED' } },
     orderBy: [{ date: 'asc' }, { startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
     take: 240,
-    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, description: true, latitude: true, longitude: true, imageUrl: true, hidden: true, moderationStatus: true, status: true, ...COMMUNITY_REDACTION_SELECT },
+    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, description: true, organiserName: true, organiserUrl: true, ticketUrl: true, source: true, latitude: true, longitude: true, imageUrl: true, hidden: true, moderationStatus: true, status: true, ...COMMUNITY_REDACTION_SELECT },
   })
   const events = eventRows
-    .filter((row) => !heldBackTitle(row.title) && !hiddenFromPublic(row))
+    .filter((row) => !titleHeldBack(row.title) && !hiddenFromPublic(row))
     .slice(0, 24)
-    .map((row) => redactCommunityPublic(row))
+    .map((row) => { const { organiserName: _on, organiserUrl: _ou, ...rest } = redactCommunityPublic(row); return rest })
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />

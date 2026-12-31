@@ -2,7 +2,7 @@ import crypto from 'crypto'
 import { prisma } from '@/lib/prisma'
 import { putObject, publicUrl, storagePath } from '@/lib/s3'
 import { buildDisplayFromBuffer } from './display-build'
-import { DISPLAY_VERSION, displayColumnPatch, parseDisplayManifest } from './display-spec'
+import { DISPLAY_VERSION, displayColumnPatch, displayManifestBound, parseDisplayManifest } from './display-spec'
 import { storedPhotoIsLowQuality } from './listing-photo'
 import { safeFetch } from '@/lib/safe-fetch'
 import { bestSourceUrl } from './source-url'
@@ -43,7 +43,7 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
   if (ev.imageLocked && !opts.evenIfLocked) return 'skipped'
   if (!opts.force && !manifest?.pending) return 'skipped'
   if (!opts.force && (manifest?.attempts ?? 0) >= MAX_ATTEMPTS) return 'skipped'
-  if (ev.imageWidth && manifest?.base && manifest.widths?.length && !manifest.pending && !manifest.failed) return 'skipped'
+  if (ev.imageWidth && manifest?.base && manifest.widths?.length && !manifest.pending && !manifest.failed && displayManifestBound(manifest, ev.imageUrl)) return 'skipped'
 
   try {
     // Download and build from the best source the platform serves
@@ -68,8 +68,8 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
       putObject(`${folder}/w${file.width}.avif`, file.avif, 'image/avif'),
       putObject(`${folder}/w${file.width}.webp`, file.webp, 'image/webp'),
     ]))
-    await prisma.event.update({
-      where: { id: eventId },
+    const written = await prisma.event.updateMany({
+      where: { id: eventId, imageUrl: ev.imageUrl },
       data: displayColumnPatch({
         width: built.width,
         height: built.height,
@@ -79,7 +79,7 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
           v: DISPLAY_VERSION,
           pending: false,
           hash,
-          sourceUrl: ev.imageUrl,
+          sourceUrl: ev.imageUrl.trim(),
           base: publicUrl(folder),
           widths: built.widths,
           attempts: (manifest?.attempts ?? 0) + 1,
@@ -87,7 +87,7 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
         },
       }),
     })
-    return 'stored'
+    return written.count ? 'stored' : 'skipped'
   } catch (err) {
     const attempts = (manifest?.attempts ?? 0) + 1
     const giveUp = opts.force || attempts >= MAX_ATTEMPTS
@@ -96,7 +96,7 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
     // a derivative for this row while this run was working, the failure
     // must not overwrite it — the row is done, not failed.
     const marked = await prisma.event.updateMany({
-      where: { id: eventId, imageWidth: null },
+      where: { id: eventId, imageUrl: ev.imageUrl, imageWidth: null },
       data: {
         imageDisplay: {
           v: DISPLAY_VERSION,

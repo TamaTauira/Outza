@@ -19,7 +19,7 @@ import { recordSignal } from '@/lib/event-signals'
 import { canManageEvent, ownershipPresentation } from '@/lib/event-overrides'
 import { VENUE_MANAGED_LABEL } from '@/lib/ownership'
 import { recordCampaignConversion } from '@/lib/sponsorship-store'
-import { filterPublicEventRows, isHiddenFromPublic, isPublicEventRow, PUBLIC_DISCOVERY_AND, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields, titleHeldBack } from '@/lib/community-shared'
+import { filterPublicEventRows, isHiddenFromPublic, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_DISCOVERY_AND, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields, titleHeldBack } from '@/lib/community-shared'
 import { listingProvenance } from '@/lib/listing-provenance'
 import { contributedFieldSources } from '@/lib/source-record'
 import { areaForPostcode, includeInAudience } from '@/lib/profile-shared'
@@ -32,7 +32,7 @@ import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promo
 const RELATED_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true,
   occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
-  venueName: true, venueAddress: true, suburb: true, city: true, isOnline: true,
+  venueName: true, venueAddress: true, description: true, organiserName: true, suburb: true, city: true, isOnline: true,
   category: true, subTags: true, isLGBTI: true, isFree: true,
   price: true, priceMin: true, priceMax: true, imageUrl: true, ...eventPictureSelect, ticketUrl: true, sourceUrl: true, organiserUrl: true, source: true,
   latitude: true, longitude: true, seriesKey: true,
@@ -161,8 +161,8 @@ async function queryEventCore(id: string) {
     event.duplicateOfId
       ? prisma.event.findUnique({
           where: { id: event.duplicateOfId },
-          select: { id: true, title: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
-        }).then((target) => (target && isPublicEventRow(target) ? { id: target.id, title: target.title } : null))
+          select: { id: true, title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, suburb: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
+        }).then((target) => (target && isPublicEventRow(target) ? { id: target.id, title: redactCommunityPublic(target).title } : null))
       : Promise.resolve(null),
     contributedFieldSources(event.id, event.source),
     prisma.event.findMany({
@@ -197,6 +197,7 @@ async function queryEventCore(id: string) {
     const shaped = stripCommunityGateFields(sanitisePublicImage(presentListing(redactCommunityPublic(row)))) as Record<string, unknown>
     delete shaped.deletedAt; delete shaped.approvalState; delete shaped.hidden
     delete shaped.moderationStatus; delete shaped.status; delete shaped.duplicateOfId
+    delete shaped.description; delete shaped.organiserName
     return shaped
   })
 
@@ -219,7 +220,7 @@ async function queryEventCore(id: string) {
       // (role + isPublicPromoterProfile over the same published count);
       // the client links "Presented by" only when it is true. The
       // promoter's email is read only for that check and never sent.
-      promoter: promoter ? { id: promoter.id, name: promoter.name, orgName: promoter.orgName, publicProfile: promoter.role === 'PROMOTER' && isPublicPromoterProfile({ orgName: promoter.orgName, name: promoter.name, email: promoter.email, publishedListings: promoterPublished }) } : null,
+      promoter: promoter && !isSchoolTreatmentRow(event) ? { id: promoter.id, name: promoter.name, orgName: promoter.orgName, publicProfile: promoter.role === 'PROMOTER' && isPublicPromoterProfile({ orgName: promoter.orgName, name: promoter.name, email: promoter.email, publishedListings: promoterPublished }) } : null,
       attendeeCount: _count.attendees,
       promoTier: tiers[event.id] ?? null,
       quality: {
@@ -250,6 +251,11 @@ async function queryEventCore(id: string) {
         status: event.status,
         statusSource: event.statusSource,
         fieldSources,
+        description: event.description,
+        venueAddress: event.venueAddress,
+        communityKey: event.communityKey,
+        communityFlags: event.communityFlags,
+        title: event.title,
       }),
     },
     related,
@@ -258,7 +264,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v24'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v25'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

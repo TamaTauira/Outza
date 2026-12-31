@@ -29,7 +29,7 @@ export interface ClientImage {
   variants: VariantManifest | null
 }
 
-export const imageAssetSelect = { status: true, width: true, height: true, variants: true } as const
+export const imageAssetSelect = { status: true, width: true, height: true, variants: true, sourceUrl: true } as const
 
 export function variantUrl(m: VariantManifest, kind: VariantKind, w: number, fmt: string) {
   return `${m.base}/${kind}-${w}.${fmt}`
@@ -48,9 +48,18 @@ export function srcSet(m: VariantManifest, kind: VariantKind, fmt: string): stri
  * asset whose variants are not ready is null.
  */
 export function publicImageAsset(
-  asset: { status?: string | null; width?: number | null; height?: number | null; variants?: unknown } | null | undefined,
+  asset: { status?: string | null; width?: number | null; height?: number | null; variants?: unknown; sourceUrl?: string | null } | null | undefined,
+  expectedSourceUrl?: string | null,
 ): { width: number | null; height: number | null; variants: VariantManifest; lowQuality?: boolean } | null {
   if (!asset || !['OK', 'ENHANCED', 'LOW_RES', 'REVIEW'].includes(asset.status ?? '')) return null
+  // Binding (RED #790 M2): when the caller names the current
+  // source, the asset must be that source's derivative, trimmed
+  // both sides; unbound/mismatched/omitted fails closed. The
+  // sourceUrl itself never rides the public shape.
+  if (expectedSourceUrl !== undefined) {
+    if (!asset.sourceUrl?.trim() || !expectedSourceUrl?.trim()
+      || asset.sourceUrl.trim() !== expectedSourceUrl.trim()) return null
+  }
   // LOW_RES is pipeline status, but the holding decision it drives is
   // public behaviour: expose it as a bare boolean (asset level, and
   // inside variants where the app resolver already reads it) with no

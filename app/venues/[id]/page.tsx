@@ -17,7 +17,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { FollowVenueButton } from './follow-button'
 import { firstHttpsShareUrl, openGraphImage } from '@/lib/share-image'
 import { VenueLinks } from './venue-links'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, heldBackTitle, publicSpanEligibility, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, titleHeldBack, publicSpanEligibility, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { sanitisePublicImage } from '@/lib/images/display-spec'
 import { safeHttpUrl } from '@/lib/safe-url'
@@ -75,14 +75,14 @@ export default async function VenueProfilePage({ params }: { params: Promise<{ i
         id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true,
         venueName: true, suburb: true, category: true,
         subTags: true, isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true,
-        imageUrl: true, venueAddress: true, city: true, ticketUrl: true, description: true,
+        imageUrl: true, venueAddress: true, city: true, ticketUrl: true, description: true, organiserName: true, organiserUrl: true,
         latitude: true, longitude: true,
         ...COMMUNITY_REDACTION_SELECT,
       },
     }).then((rows) => rows
-      .filter((row) => !heldBackTitle(row.title) && !hiddenFromPublic(row))
+      .filter((row) => !titleHeldBack(row.title) && !hiddenFromPublic(row))
       .slice(0, 6)
-      .map((row) => stripCommunityGateFields(sanitisePublicImage(redactCommunityPublic(row)))))
+      .map((row) => { const { organiserName: _on, organiserUrl: _ou, ...rest } = stripCommunityGateFields(sanitisePublicImage(redactCommunityPublic(row))); return rest }))
       .catch(() => []),
   ])
   const tools = ownershipUiEnabled()

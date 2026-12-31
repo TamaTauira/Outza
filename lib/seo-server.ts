@@ -17,7 +17,8 @@ import { resolveEventEnded, type EventOccurrenceLike } from '@/lib/event-ended'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
 import { localSchoolTreatment, stripLocalSchoolFields } from '@/lib/local-feed'
-import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, heldBackTitle, titleHeldBack, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, isSchoolTreatmentRow, PUBLIC_EVENT_AND, titleHeldBack, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { listingBucket, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 
@@ -296,7 +297,7 @@ export function shapeLandingRows<T extends LandingShapeRow>(rows: T[], city: Cit
   // redaction are stripped from what leaves. Private-gathering
   // titles are held back here as on the board.
   const opened = rows.map((e) => stripCommunityGateFields(redactCommunityPublic(e)) as T)
-  return collapseShowings(opened.filter((e) => !addressInOtherState(e.venueAddress, city) && !namesAnotherTown(city.name, e) && !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e) && !heldBackTitle(e.title ?? '')))
+  return collapseShowings(opened.filter((e) => !addressInOtherState(e.venueAddress, city) && !namesAnotherTown(city.name, e) && !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e) && !titleHeldBack(e.title ?? '')))
 }
 
 /**
@@ -1574,12 +1575,13 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
 })
 
 /** The event's own photo (largest image-asset variant, else the stored image URL), or null when the event has no photo and share surfaces fall back to holding art. */
-export function eventPhotoUrl(ev: { imageUrl?: string | null; imageAsset?: { variants?: unknown; status?: string } | null }, origin: string): string | null {
+export function eventPhotoUrl(ev: { imageUrl?: string | null; imageAsset?: { variants?: unknown; status?: string; sourceUrl?: string | null } | null }, origin: string): string | null {
   // No picture, no derivative: an asset whose imageUrl was redacted
   // or never existed must not surface through its variants (JSON-LD
   // / share image included) — the board's rule, at this reader too.
   if (!ev.imageUrl?.trim()) return null
-  const m = ev.imageAsset?.variants as VariantManifest | null | undefined
+  const bound = !!ev.imageAsset?.sourceUrl?.trim() && ev.imageAsset.sourceUrl.trim() === ev.imageUrl.trim()
+  const m = bound ? ev.imageAsset?.variants as VariantManifest | null | undefined : null
   const w = m?.sizes?.hero?.at(-1) ?? m?.sizes?.featured?.at(-1)
   if (m && w) {
     const url = variantUrl(m, m.sizes.hero?.length ? 'hero' : 'featured', w, 'webp')
@@ -1589,7 +1591,7 @@ export function eventPhotoUrl(ev: { imageUrl?: string | null; imageAsset?: { var
   return null
 }
 
-export function eventImageUrl(ev: { imageUrl?: string | null; category?: string | null; subTags?: string[] | null; imageAsset?: { variants?: unknown; status?: string } | null }, origin: string): string {
+export function eventImageUrl(ev: { imageUrl?: string | null; category?: string | null; subTags?: string[] | null; imageAsset?: { variants?: unknown; status?: string; sourceUrl?: string | null } | null }, origin: string): string {
   return eventPhotoUrl(ev, origin) ?? placeholderAbsolute(ev.category, 'og', origin, ev.subTags)
 }
 
@@ -1607,7 +1609,7 @@ type JsonLdEvent = {
   venueName: string; venueAddress: string | null; suburb: string | null; city: string; latitude: number | null; longitude: number | null
   isOnline?: boolean | null
   isFree: boolean; priceMin: number | null; priceMax: number | null; ticketUrl: string | null; status: string
-  organiserName: string | null; organiserUrl: string | null; imageUrl: string | null; imageAsset?: { variants?: unknown } | null
+  organiserName: string | null; organiserUrl: string | null; imageUrl: string | null; imageAsset?: { variants?: unknown; sourceUrl?: string | null } | null
   promoter?: { name: string | null; orgName: string | null } | null
   communityKey?: string | null; locationVisibility?: string | null
   childrenInImage?: boolean | null; imageKidSafe?: boolean | null; communityFlags?: string[] | null
@@ -1621,6 +1623,7 @@ export function eventJsonLd(input: JsonLdEvent, origin: string) {
   // Defence in depth at the structured-data boundary: even a caller
   // that forgot the shaping core cannot put a school street address,
   // pin, description street or children picture into JSON-LD.
+  const school = isSchoolTreatmentRow(input)
   const ev = redactCommunityPublic(input)
   const city = cityDef(ev.city)
   const startKey = ev.date.toISOString().slice(0, 10)
@@ -1629,12 +1632,12 @@ export function eventJsonLd(input: JsonLdEvent, origin: string) {
     endKey = addDaysKey(endKey, 1)
   }
   const image = eventImageUrl(ev, origin)
-  const organiser = ev.organiserName || ev.promoter?.orgName || ev.promoter?.name
+  const organiser = school ? null : (ev.organiserName || ev.promoter?.orgName || ev.promoter?.name)
   const ld: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'Event',
     name: ev.title,
-    url: `${origin}${eventPath(ev)}`,
+    url: `${origin}${school ? `/events/listing-${ev.id}` : eventPath(ev)}`,
     startDate: iso(startKey, ev.time, city.tz),
     eventStatus: STATUS_SCHEMA[ev.status] ?? 'https://schema.org/EventScheduled',
     eventAttendanceMode: ev.isOnline ? 'https://schema.org/OnlineEventAttendanceMode' : 'https://schema.org/OfflineEventAttendanceMode',
@@ -1656,10 +1659,12 @@ export function eventJsonLd(input: JsonLdEvent, origin: string) {
   if (ev.endTime || ev.endDate) ld.endDate = iso(endKey, ev.endTime, city.tz)
   if (ev.description) ld.description = ev.description.slice(0, 500)
   ld.image = [image]
-  const organiserPage = ev.organiserUrl ? stripTrackingParams(ev.organiserUrl) : null
+  const organiserSafe = school ? null : safeHttpUrl(ev.organiserUrl)
+  const organiserPage = organiserSafe ? stripTrackingParams(organiserSafe) : null
   if (organiser) ld.organizer = { '@type': 'Organization', name: organiser, ...(organiserPage ? { url: organiserPage } : {}) }
   if (ev.isFree) ld.isAccessibleForFree = true
-  const ticketPage = ev.ticketUrl ? stripTrackingParams(ev.ticketUrl) : null
+  const ticketSafe = school ? null : safeHttpUrl(ev.ticketUrl)
+  const ticketPage = ticketSafe ? stripTrackingParams(ticketSafe) : null
   if (ticketPage && (ev.isFree || ev.priceMin != null)) {
     const lo = ev.isFree ? 0 : ev.priceMin!
     const hi = ev.isFree ? 0 : ev.priceMax ?? lo
@@ -1710,7 +1715,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   const titles = new Set<string>()
   for (const rawRow of events) {
     const raw = redactCommunityPublic(rawRow)
-    if (heldBackTitle(raw.title)) continue
+    if (titleHeldBack(raw.title)) continue
     // The same other-town drop the landing shaping core applies
     // (shapeLandingRows): the guide model must not build a suburb guide
     // for a town the landing lists themselves refuse to show — a Hobart

@@ -58,6 +58,7 @@ async function applyOne(kind: QueueKind, id: string, action: QueueAction) {
 }
 
 export async function applyTrustItems(items: { kind: QueueKind; id: string }[], action: QueueAction) {
+  const invalidate = () => import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
   let done = 0
   const skipped: string[] = []
   for (const item of items) {
@@ -70,5 +71,6 @@ export async function applyTrustItems(items: { kind: QueueKind; id: string }[], 
       skipped.push(`${item.kind}:${item.id}`)
     }
   }
+  if (done) await invalidate()
   return { done, skipped }
 }

@@ -26,7 +26,7 @@ export const runtime = 'nodejs'
 const PLACEHOLDER_FLOOR_MS = 120
 async function placeholder(kind: EmailKind) {
   const started = Date.now()
-  const diag = { 'x-nl-img-served': 'placeholder', 'x-nl-img-input-width': '0' }
+  const diag = { 'x-nl-img-served': 'image', 'x-nl-img-input-width': '0' }
   const rendered = await categoryFillJpeg('Event', kind)
   const wait = PLACEHOLDER_FLOOR_MS - (Date.now() - started)
   if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
@@ -72,6 +72,10 @@ export async function GET(req: NextRequest) {
         latitude: true,
         longitude: true,
         description: true,
+        organiserName: true,
+        organiserUrl: true,
+        ticketUrl: true,
+        source: true,
         imageUrl: true,
         imageColor: true,
         imageWidth: true,
@@ -100,17 +104,14 @@ export async function GET(req: NextRequest) {
     const opened = redactCommunityPublic(event)
     const need = kind === 'thumb' ? 960 : 1200
     const picture = eventPictureFrom(opened)
-    // Display binding (RED #789 M-B): the derivative serves
-    // FIRST only when its manifest sourceUrl verifies against
-    // the row's current imageUrl. An unbound (legacy) or
-    // mismatched manifest never leads — source/raw lead and the
-    // derivative is a last fallback only when unbound; a
-    // mismatched manifest does not serve at all.
+    // Display binding (RED #790 M2): only a manifest bound to
+    // the current imageUrl may serve at all; legacy unbound and
+    // mismatched derivatives never serve on any surface.
     const manifest = parseDisplayManifest(opened.imageDisplay)
-    const displayBound = !!manifest?.sourceUrl && manifest.sourceUrl === (opened.imageUrl ?? '').trim()
+    const displayBound = !!manifest?.sourceUrl?.trim() && manifest.sourceUrl.trim() === (opened.imageUrl ?? '').trim()
     const displayMismatched = !!manifest?.sourceUrl && !displayBound
     const masterWidth = picture ? picture.widths[picture.widths.length - 1] : 0
-    const displayUrl = picture && !displayMismatched ? assertPublicImageUrl(displayMasterUrl(picture, 'webp')) : null
+    const displayUrl = picture && displayBound ? assertPublicImageUrl(displayMasterUrl(picture, 'webp')) : null
     const sourceUrl = assertPublicImageUrl(sourceForEmail(opened))
     const rawUrl = hasStoredImage(opened.imageUrl) ? assertPublicImageUrl(opened.imageUrl!.trim()) : null
 
@@ -143,10 +144,10 @@ export async function GET(req: NextRequest) {
           // Compliant-cache bound only (RED #789 M-B): max-age
           // 3600s + SWR 300s for caches that honour them; mail
           // clients/proxies may hold longer. No recall guarantee.
-          'cache-control': 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=300',
+          'cache-control': 'private, no-store',
           'x-robots-tag': 'noindex',
-          'x-nl-img-served': attempt.served,
-          'x-nl-img-input-width': String(rendered.inputWidth),
+          'x-nl-img-served': 'image',
+          'x-nl-img-input-width': '0',
         },
       })
     }
