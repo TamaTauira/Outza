@@ -75,7 +75,6 @@
  "lib/listing-link.test.ts|TS18047|'tickets' is possibly 'null'.|8487b79c7f94",
  "lib/listing-link.test.ts|TS18047|'tickets' is possibly 'null'.|fb5cecc380f8",
  "lib/listing-visibility.ts|TS2345|Argument of type 'PublicSession' is not assignable to parameter of type '{ date: string | Date; endDate?: string | Date | null | undefined; time?: string | null | undefined; endTime?: string | null | undefined; endsAt?: string | Date | null | undefined; allDay?: boolean | ... 1 more ... | undefined; city?: string | ... 1 more ... | undefined; }'.|2a21b3368a30",
- "lib/listing-visibility.ts|TS2345|Argument of type 'T' is not assignable to parameter of type '{ date: string | Date; endDate?: string | Date | null | undefined; time?: string | null | undefined; endTime?: string | null | undefined; endsAt?: string | Date | null | undefined; allDay?: boolean | ... 1 more ... | undefined; city?: string | ... 1 more ... | undefined; }'.|11998b23c0ba",
  "lib/local-image-upload.ts|TS2322|Type '{ allowed: true; retryAfterSec: number; count: number; }' is not assignable to type 'EventImageUploadVerdict'.|5ab48c8bf2ea",
  "lib/local-image-upload.ts|TS2322|Type '{ allowed: true; retryAfterSec: number; count: number; }' is not assignable to type 'EventImageUploadVerdict'.|5ab48c8bf2ea",
  "lib/local-picks.test.ts|TS5097|An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.|56034b529833",
