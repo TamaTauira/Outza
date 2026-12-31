@@ -23,3 +23,15 @@ for (const route of ROUTES) {
     assert.ok(duplicateAt !== -1 && sendAt !== -1 && duplicateAt < sendAt, 'duplicates return before any thanks send')
   })
 }
+
+for (const route of ROUTES) {
+  test(`guest ack in ${route} claims the ack caps; signed-in path is uncapped`, () => {
+    const source = readFileSync(new URL(route, import.meta.url), 'utf8')
+    assert.ok(source.includes('claimGuestReportAck({ email: reporterEmail, ip: reportIp })'), 'guest ack must claim the caps')
+    assert.ok(source.includes('const ackAllowed = me?.email'), 'signed-in reporters bypass the guest ack caps')
+    const claimAt = source.indexOf('claimGuestReportAck(')
+    const sendAt = source.indexOf('sendReportThanks(reporterEmail)')
+    assert.ok(claimAt !== -1 && sendAt !== -1 && claimAt < sendAt, 'caps are claimed before any send')
+    assert.ok(source.includes('normaliseEmailIdentity(email)'), 'guest dedupe keys on normalised inbox identity')
+  })
+}

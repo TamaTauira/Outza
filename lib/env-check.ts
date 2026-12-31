@@ -106,10 +106,10 @@ export interface EnvCheckResult {
  *  database. It is presence-checked (any non-empty value); the secret
  *  floor does not apply to it. OPS_DIGEST_SECRET is the sole HMAC key
  *  for ops decision tokens since the F-01 split and its production
- *  presence was verified before this check shipped — but only its
- *  presence is proven, so only presence is fatal here; its length is
- *  a warning (see validateCriticalEnv). */
-export const REQUIRED_PRESENT: readonly string[] = ['DATABASE_URL', 'OPS_DIGEST_SECRET']
+ *  presence and length are both fatal, but through REQUIRED_SECRETS
+ *  below — it is deliberately not repeated here, so a missing value
+ *  is named once in the fatal list, not twice. */
+export const REQUIRED_PRESENT: readonly string[] = ['DATABASE_URL']
 
 /** Secret-class names that must be present AND at least
  *  SECRET_MIN_LENGTH characters in production, boot-fatal on either
@@ -130,10 +130,10 @@ export const REQUIRED_SECRETS: readonly string[] = ['CRON_SECRET', 'OPS_DIGEST_S
  *  group is reported as 'AUTH_SECRET/NEXTAUTH_SECRET'. This secret
  *  signs the session JWTs — without it there is no authenticated
  *  surface at all. Presence of at least one alias is proven and
- *  therefore fatal; the group's LENGTH is unproven (no use site
- *  enforces a floor), so weakness is a warning only, assessed on the
- *  strongest present alias: the group is weak only if EVERY present
- *  alias is below the floor. */
+ *  therefore fatal; the group's LENGTH was promoted to fatal on
+ *  31 Dec 2026 on the 19 Dec production-log evidence, assessed on
+ *  the strongest present alias: the group is weak only if EVERY
+ *  present alias is below the floor. */
 export const AUTH_SECRET_NAMES: readonly string[] = ['AUTH_SECRET', 'NEXTAUTH_SECRET']
 
 function present(env: EnvMap, name: string): string | undefined {

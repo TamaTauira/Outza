@@ -20,6 +20,21 @@ test('a stored hash behaves exactly like a plain bcrypt compare', async () => {
   assert.equal(await comparePasswordOrDummy('wrong horse', stored), false)
 })
 
+test('wiring pin: empty credentials are refused before the dummy compare at every door', () => {
+  // H1: an empty-email/empty-password attempt must never reach the
+  // cost-10 dummy compare (unbounded CPU on a public endpoint); no
+  // account matches empty credentials, so early refusal enumerates
+  // nothing. auth.ts already had this shape; the other two doors now
+  // match it.
+  for (const door of ['../auth.ts', '../app/api/auth/login/route.ts', './app-auth.ts']) {
+    const source = readFileSync(new URL(door, import.meta.url), 'utf8')
+    const refusalAt = source.indexOf('if (!email || !password)')
+    const compareAt = source.indexOf('comparePasswordOrDummy(')
+    assert.ok(refusalAt !== -1, `${door} must refuse empty credentials explicitly`)
+    assert.ok(compareAt !== -1 && refusalAt < compareAt, `${door} refusal must precede the compare`)
+  }
+})
+
 test('wiring pin: all three credential doors compare through the dummy-aware helper', () => {
   const doors = ['../auth.ts', '../app/api/auth/login/route.ts', './app-auth.ts']
   for (const door of doors) {

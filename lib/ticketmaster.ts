@@ -73,10 +73,11 @@ export async function fetchTicketmasterEvents(): Promise<{ saved: number; more: 
   const stats: TicketmasterAttemptStats = { attempts: 0, failures: 0, lastStatus: null }
   if (!apiKey) throw new Error(ticketmasterFetchFailure(apiKey, 0, stats) ?? 'TICKETMASTER_API_KEY is not set')
   const coverage = { incomplete: false }
+  const warner = createTmDisagreementWarner()
   let total = 0
   for (const city of CITIES) {
     if (yieldIfBudget('cities')) break
-    total += await fetchCity(city, apiKey, stats, coverage)
+    total += await fetchCity(city, apiKey, stats, coverage, warner)
     noteSourceSaved(total)
   }
   const outage = ticketmasterFetchFailure(apiKey, total, stats)
@@ -87,6 +88,7 @@ export async function fetchTicketmasterEvents(): Promise<{ saved: number; more: 
   // flag so its refresh log reads as partial, never as a completed sweep:
   // retirement derives completed sweeps from that log.
   const incomplete = coverage.incomplete || stats.failures > 0
+  if (warner.suppressed > 0) console.warn(`[ticketmaster] ${warner.suppressed} further localTime/dateTime disagreement warning(s) suppressed this run (dedupe/cap ${TM_DISAGREEMENT_WARNING_CAP})`)
   if (incomplete) console.warn(`[ticketmaster] run under-covered (${stats.failures} failed calls, saturated window: ${coverage.incomplete}); marking the sweep partial`)
   return { saved: total, more: incomplete }
 }
@@ -116,14 +118,14 @@ async function horizonEnd(city: CityDef, apiKey: string, stats: TicketmasterAtte
   return furthest > cap ? cap : furthest
 }
 
-async function fetchCity(city: CityDef, apiKey: string, stats: TicketmasterAttemptStats, coverage: { incomplete: boolean }): Promise<number> {
+async function fetchCity(city: CityDef, apiKey: string, stats: TicketmasterAttemptStats, coverage: { incomplete: boolean }, warner: TmDisagreementWarner): Promise<number> {
   const horizon = await horizonEnd(city, apiKey, stats)
   let saved = 0
   let cursor = new Date()
   while (cursor < horizon) {
     if (yieldIfBudget('date windows')) break
     const end = new Date(Math.min(horizon.getTime(), cursor.getTime() + TM_WINDOW_MS))
-    saved += await fetchWindow(city, apiKey, cursor, end, stats, coverage)
+    saved += await fetchWindow(city, apiKey, cursor, end, stats, coverage, warner)
     cursor = end
   }
   return saved
@@ -133,7 +135,7 @@ async function fetchCity(city: CityDef, apiKey: string, stats: TicketmasterAttem
  * One [start, end) slice. Discovery only returns 1,000 rows per query, so a slice that
  * reports that many (or more) is halved until it fits, down to a single day.
  */
-async function fetchWindow(city: CityDef, apiKey: string, start: Date, end: Date, stats: TicketmasterAttemptStats, coverage: { incomplete: boolean }): Promise<number> {
+async function fetchWindow(city: CityDef, apiKey: string, start: Date, end: Date, stats: TicketmasterAttemptStats, coverage: { incomplete: boolean }, warner: TmDisagreementWarner): Promise<number> {
   if (yieldIfBudget('date windows')) return 0
   if (end.getTime() - start.getTime() < 1000) return 0
   const range = `startDateTime=${tmStamp(start)}&endDateTime=${tmStamp(end)}`
@@ -148,22 +150,22 @@ async function fetchWindow(city: CityDef, apiKey: string, start: Date, end: Date
   const saturated = total >= TM_PAGE_SIZE * TM_MAX_PAGES || totalPages > TM_MAX_PAGES
   if (saturated && span > TM_MIN_WINDOW_MS) {
     const mid = new Date(start.getTime() + Math.floor(span / 2))
-    const left = await fetchWindow(city, apiKey, start, mid, stats, coverage)
-    const right = await fetchWindow(city, apiKey, mid, end, stats, coverage)
+    const left = await fetchWindow(city, apiKey, start, mid, stats, coverage, warner)
+    const right = await fetchWindow(city, apiKey, mid, end, stats, coverage, warner)
     return left + right
   }
   if (saturated) {
     coverage.incomplete = true
     console.warn(`[ticketmaster] ${city.name} one-day window still over the 1000-result cap (${total}); taking the first ${TM_PAGE_SIZE * TM_MAX_PAGES}`)
   }
-  let saved = await saveTmEvents(events, city)
+  let saved = await saveTmEvents(events, city, warner)
   const pages = Math.min(TM_MAX_PAGES, Math.max(totalPages, 1))
   for (let page = 1; page < pages; page++) {
     const data = await tmJson(cityUrl(city, apiKey, `page=${page}&sort=date,asc&${range}`), `${city.name} page ${page}`, stats)
     await sleep(300)
     const more: any[] = data?._embedded?.events ?? []
     if (!data || more.length === 0) break
-    saved += await saveTmEvents(more, city)
+    saved += await saveTmEvents(more, city, warner)
     if (more.length < TM_PAGE_SIZE) break
   }
   return saved
@@ -173,8 +175,43 @@ async function fetchWindow(city: CityDef, apiKey: string, start: Date, end: Date
 function tmLocalTime(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
-  return m ? `${m[1]}:${m[2]}:${m[3] ?? '00'}` : null
+  if (!m) return null
+  // Shape alone is not a time: 99:99:99 must read as undecidable,
+  // not manufacture a disagreement against dateTime.
+  if (Number(m[1]) > 23 || Number(m[2]) > 59 || Number(m[3] ?? '0') > 59) return null
+  return `${m[1]}:${m[2]}:${m[3] ?? '00'}`
 }
+
+/** Per-run cap on localTime/dateTime disagreement warnings. */
+export const TM_DISAGREEMENT_WARNING_CAP = 20
+
+/**
+ * Dedupe + cap for ingest disagreement warnings within one run: the
+ * same event can surface in several city windows/pages, and a common
+ * disagreement must not log-spam every pass. shouldWarn returns
+ * true once per distinct key, up to the cap; suppressed counts the
+ * warnings withheld (duplicates and over-cap) for a single summary
+ * line at the end of the run.
+ */
+export function createTmDisagreementWarner(cap = TM_DISAGREEMENT_WARNING_CAP) {
+  const seen = new Set<string>()
+  let warned = 0
+  let suppressed = 0
+  return {
+    shouldWarn(key: string): boolean {
+      if (seen.has(key) || warned >= cap) {
+        suppressed++
+        return false
+      }
+      seen.add(key)
+      warned++
+      return true
+    },
+    get suppressed() { return suppressed },
+    get warned() { return warned },
+  }
+}
+export type TmDisagreementWarner = ReturnType<typeof createTmDisagreementWarner>
 
 export type TmTimeComparison = {
   timezone: string | null
@@ -280,7 +317,7 @@ export function ticketmasterEventDiagnostic(ev: any) {
   }
 }
 
-async function saveTmEvents(events: any[], city: CityDef): Promise<number> {
+async function saveTmEvents(events: any[], city: CityDef, warner: TmDisagreementWarner = createTmDisagreementWarner()): Promise<number> {
   let saved = 0
   for (const ev of events) {
     if (yieldIfBudget('events')) break
@@ -340,7 +377,9 @@ async function saveTmEvents(events: any[], city: CityDef): Promise<number> {
       // loudly: a silent disagreement is how a wrong start time sat
       // unproven. The admin diagnostic endpoint inspects one id live.
       const tmComparison = ticketmasterTimeComparison(ev)
-      if (tmComparison.agrees === false) {
+      if (tmComparison.agrees === false && warner.shouldWarn(
+        `${ev?.id ?? 'unknown'}:${tmComparison.localDate}:${tmComparison.localTime}:${tmComparison.dateTimeLocalDate}:${tmComparison.dateTimeLocalTime}`,
+      )) {
         console.warn(
           `[ticketmaster] localTime/dateTime disagree for event ${ev?.id ?? 'unknown'}: ` +
           `local ${tmComparison.localDate ?? '?'} ${tmComparison.localTime ?? '?'} vs ` +

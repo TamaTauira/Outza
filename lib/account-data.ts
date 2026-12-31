@@ -83,6 +83,8 @@ export interface ExportInput {
     id: string; city: string; edition: string; subject: string; status: string
     sentAt: ExportDate; openedAt: ExportDate; eventIds: string[]
     clicks: { eventId: string | null; placement: string; target: string; category: string | null; createdAt: ExportDate }[]
+    /** Full click count for this send, so per-send truncation says so. */
+    clicksTotal?: number
   }[]
   newsletterSendsTotal?: number
   newsletterClicksTotal?: number
@@ -108,6 +110,11 @@ export interface ExportInput {
 }
 
 /** One capped history section: what was returned, how much exists. */
+/** Per-send click cap in the export. With the route's send cap this
+ *  bounds the newsletter section to a sane worst case instead of
+ *  sends x clicks growing without limit. */
+export const NEWSLETTER_CLICKS_PER_SEND_CAP = 50
+
 function capped<T>(items: T[] | undefined, total: number | undefined) {
   const list = items ?? []
   const full = total ?? list.length
@@ -252,7 +259,10 @@ export function buildConsumerExport(input: ExportInput) {
           sentAt: iso(s.sentAt),
           openedAt: iso(s.openedAt),
           eventIds: s.eventIds,
-          clicks: s.clicks.slice(0, 200).map((c) => ({
+          clicksTotal: s.clicksTotal ?? s.clicks.length,
+          clicksReturned: Math.min(s.clicks.length, NEWSLETTER_CLICKS_PER_SEND_CAP),
+          clicksTruncated: (s.clicksTotal ?? s.clicks.length) > Math.min(s.clicks.length, NEWSLETTER_CLICKS_PER_SEND_CAP),
+          clicks: s.clicks.slice(0, NEWSLETTER_CLICKS_PER_SEND_CAP).map((c) => ({
             eventId: c.eventId,
             placement: c.placement,
             target: c.target,

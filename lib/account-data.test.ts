@@ -210,3 +210,30 @@ test('export history sections default to empty when a caller does not supply the
   assert.equal(out.reportsFiled.eventReports.total, 0)
   assert.equal(out.suggestions.total, 0)
 })
+
+test('per-send clicks truncation says so plainly and is capped', () => {
+  const manyClicks = Array.from({ length: 80 }, (_, i) => ({
+    eventId: `e${i}`, placement: 'picks', target: 'ticket', category: null,
+    createdAt: new Date('2026-02-03T01:05:00.000Z'),
+  }))
+  const out = buildConsumerExport({
+    ...input,
+    newsletterSends: [{
+      id: 'ns2', city: 'Sydney', edition: 'weekly', subject: 'Busy', status: 'SENT',
+      sentAt: new Date('2026-02-03T00:00:00.000Z'), openedAt: null, eventIds: [],
+      clicks: manyClicks, clicksTotal: 123,
+    }],
+    newsletterSendsTotal: 1,
+    newsletterClicksTotal: 123,
+  })
+  const send = out.newsletter.sends.items[0]
+  assert.equal(send.clicksTotal, 123)
+  assert.equal(send.clicksReturned, 50)
+  assert.equal(send.clicks.length, 50)
+  assert.equal(send.clicksTruncated, true)
+  // An untruncated send says so too.
+  const small = buildConsumerExport(input).newsletter.sends.items[0]
+  assert.equal(small.clicksTotal, 1)
+  assert.equal(small.clicksReturned, 1)
+  assert.equal(small.clicksTruncated, false)
+})

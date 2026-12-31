@@ -122,3 +122,27 @@ test('the limit messages are truthful per window', () => {
   assert.match(reportLimitMessage('hour'), /short time/)
   assert.match(reportLimitMessage('day'), /today/)
 })
+
+test('email identity is the normalised inbox: plus/dot variants share one allowance', () => {
+  const base = reportIdentity({ email: 'victim@example.com' })
+  assert.deepEqual(reportIdentity({ email: 'Victim+1@Example.com' }), base)
+  assert.deepEqual(reportIdentity({ email: 'victim+2@example.com' }), base)
+  const gmail = reportIdentity({ email: 'person@gmail.com' })
+  assert.deepEqual(reportIdentity({ email: 'p.e.r.s.o.n@googlemail.com' }), gmail)
+  assert.deepEqual(reportIdentity({ email: 'person+tag@gmail.com' }), gmail)
+  // Signed-in identity is unchanged: the account wins over any email.
+  assert.deepEqual(reportIdentity({ userId: 'user-a', email: 'victim+1@example.com' }), { type: 'user', value: 'user-a' })
+})
+
+test('guest ack caps key on the normalised recipient and the IP, never the raw address', async () => {
+  const { reportAckIpKey, reportAckRecipientKey, REPORT_ACK_RECIPIENT_LIMIT_PER_DAY } = await import('./report-rate-limit')
+  assert.equal(reportAckRecipientKey('victim+1@example.com'), reportAckRecipientKey('victim@example.com'))
+  assert.equal(reportAckRecipientKey('p.e.r.s.o.n@googlemail.com'), reportAckRecipientKey('person@gmail.com'))
+  assert.notEqual(reportAckRecipientKey('victim@example.com'), reportAckRecipientKey('other@example.com'))
+  assert.equal(reportAckRecipientKey('victim@example.com').includes('victim'), false)
+  assert.equal(reportAckIpKey('203.0.113.7'), reportAckIpKey('203.0.113.7'))
+  assert.notEqual(reportAckIpKey('203.0.113.7'), reportAckIpKey('203.0.113.8'))
+  assert.equal(reportAckIpKey('203.0.113.7').includes('203.0.113.7'), false)
+  // The per-inbox daily ack bound is a small number, not the report bound.
+  assert.ok(REPORT_ACK_RECIPIENT_LIMIT_PER_DAY <= 5)
+})

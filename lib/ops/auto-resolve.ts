@@ -14,7 +14,7 @@ import { pinFitsCity } from '@/lib/listing-venue'
 import { fakePublicUrl } from '@/lib/listing-moderation'
 import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
 import { yieldIfBudget } from '@/lib/source-budget'
-import { markDigestItem, openDigestItemExistsForPair, upsertDigestItem } from '@/lib/ops/queue'
+import { markDigestItem, openDigestItemExistsForPair, timeConflictDigestAlreadyHandled, upsertDigestItem } from '@/lib/ops/queue'
 import {
   ruleClaim,
   ruleDuplicateFlagged,
@@ -26,7 +26,9 @@ import {
   ruleTimeConflict,
   safetyHoldFamilyKey,
   ruleVenueProfile,
+  countRepeatTimeConflicts,
   shouldResolveExisting,
+  timeConflictIdentity,
   type SourceLook,
 } from '@/lib/ops/rules'
 import type { RuleKey, Ruling, Snapshot } from '@/lib/ops/types'
@@ -67,6 +69,9 @@ type Work = {
   apply: ApplyInput
   /** Dedupe key for the safety-hold email: the listing family, set for held events. */
   safetyKey?: string
+  /** TIME_CONFLICT disagreement identity (conflicting times), for
+   *  event-level digest dedupe across re-minted audit rows. */
+  timeConflictIdentity?: string
   prepare?: () => Promise<Ruling>
 }
 
@@ -133,6 +138,35 @@ async function finish(work: Work, ruling: Ruling): Promise<'acted' | 'queued' | 
       await markDigestItem(work.targetType, work.targetId, 'HANDLED')
       return 'acted'
     }
+    // Event-level TIME_CONFLICT dedupe: a re-minted audit row for a
+    // disagreement already waiting on, or recently decided by, the
+    // owner (decline included) must not mint another digest item.
+    // This row's own item means leave it as it is; a sibling row's
+    // item means close this surplus row, as with duplicate pairs.
+    if (work.kind === 'TIME_CONFLICT' && work.targetType === 'quality_audit' && work.apply.eventId && work.timeConflictIdentity) {
+      const suppression = await timeConflictDigestAlreadyHandled({
+        eventId: work.apply.eventId,
+        identity: work.timeConflictIdentity,
+        exceptTargetId: work.targetId,
+      })
+      if (suppression === 'skip-self') return 'skipped'
+      if (suppression === 'close-sibling') {
+        const applied = await applyOpsAction({ ...work.apply, action: 'close-audit' })
+        await decide({
+          kind: work.kind,
+          targetType: work.targetType,
+          targetId: work.targetId,
+          action: 'close-audit',
+          reason: 'Same time-conflict disagreement already has a digest item (waiting or recently decided); this surplus flag is closed so it is decided once.',
+          confidence: ruling.confidence,
+          actor: 'bot:rules',
+          before: applied.before as Prisma.InputJsonValue,
+          after: applied.after as Prisma.InputJsonValue,
+        })
+        await markDigestItem(work.targetType, work.targetId, 'HANDLED')
+        return 'acted'
+      }
+    }
     await upsertDigestItem({
       kind: work.kind,
       targetType: work.targetType,
@@ -144,6 +178,7 @@ async function finish(work: Work, ruling: Ruling): Promise<'acted' | 'queued' | 
         approveAction: ruling.approveAction,
         declineAction: ruling.declineAction,
         ...work.apply,
+        ...(work.timeConflictIdentity ? { timeConflictIdentity: work.timeConflictIdentity } : {}),
       } as Prisma.InputJsonValue,
     })
     await decide({
@@ -570,26 +605,38 @@ async function loadAudits(
     } else if (row.action === 'TIME_CONFLICT' && enabled.time_conflict) {
       const hours = /outside .* hours/i.test(row.detail ?? '')
       // A source dissenting on the same start time again and again was
-      // auto-dismissed unseen every time. Count the identical flags
-      // (same event, same detail) already dismissed in the last 7 days
-      // so the rule can surface a repeat dissenter in the ops digest
-      // instead of closing it a fourth time.
+      // auto-dismissed unseen every time. Count prior dismissals of
+      // the same disagreement — same event, same conflicting times
+      // (timeConflictIdentity survives title/venue/status edits to
+      // the detail text), windowed from dismissal time (reviewedAt)
+      // — so the rule can surface a repeat dissenter in the ops
+      // digest instead of closing it a fourth time.
+      const dismissedSince = new Date(today.getTime() - 7 * 86_400_000)
       const repeatCount = row.eventId
-        ? await prisma.qualityAudit.count({
-          where: {
-            action: 'TIME_CONFLICT',
-            status: 'DISMISSED',
-            eventId: row.eventId,
-            detail: row.detail,
-            id: { not: row.id },
-            createdAt: { gte: new Date(today.getTime() - 7 * 86_400_000) },
-          },
-        })
+        ? countRepeatTimeConflicts(
+          await prisma.qualityAudit.findMany({
+            where: {
+              action: 'TIME_CONFLICT',
+              status: 'DISMISSED',
+              eventId: row.eventId,
+              id: { not: row.id },
+              OR: [
+                { reviewedAt: { gte: dismissedSince } },
+                { reviewedAt: null, createdAt: { gte: dismissedSince } },
+              ],
+            },
+            select: { detail: true, createdAt: true, reviewedAt: true },
+            take: 500,
+          }),
+          row.detail,
+          today,
+        )
         : 0
       out.push({
         ...base,
         kind: 'TIME_CONFLICT',
         rule: 'time_conflict',
+        timeConflictIdentity: timeConflictIdentity(row.detail),
         summary: event?.title ?? 'Time conflict',
         ruling: ruleTimeConflict({
           kind: hours ? 'hours' : 'sources',

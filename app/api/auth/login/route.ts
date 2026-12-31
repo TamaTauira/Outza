@@ -14,6 +14,12 @@ export async function POST(req: Request) {
   const email = String(body.email ?? '').trim().toLowerCase()
   const password = String(body.password ?? '')
   const ip = loginRequestIp(req)
+  // Empty credentials are refused before any throttle or compare: no
+  // account can match them, so there is nothing to enumerate, and an
+  // unbounded dummy bcrypt compare on {} would be a CPU amplifier.
+  if (!email || !password) {
+    return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 })
+  }
   if (email) {
     const throttle = await checkLoginThrottle(email, ip)
     if (throttle.throttled) {

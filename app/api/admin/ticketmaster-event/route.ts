@@ -49,11 +49,13 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Ticketmaster diagnostic is not configured.' }, { status: 503 })
   }
 
+  // redirect:'error' below: the key rides in the URL, so a redirect
+  // must never carry it to another host; apikey is encodeURIComponent'd.
   let res: Response
   try {
     res = await fetch(
       `https://app.ticketmaster.com/discovery/v2/events/${encodeURIComponent(id)}.json?apikey=${encodeURIComponent(apiKey)}`,
-      { signal: AbortSignal.timeout(10_000), cache: 'no-store' },
+      { signal: AbortSignal.timeout(10_000), cache: 'no-store', redirect: 'error' },
     )
   } catch {
     console.error('[ticketmaster-diagnostic] upstream request failed')
@@ -66,7 +68,15 @@ export async function GET(req: Request) {
       { status: res.status === 404 ? 404 : 502 },
     )
   }
-  const ev = await res.json().catch(() => null)
+  // Bounded body read: one event payload is small; anything huge is
+  // not the diagnostic we asked for.
+  const text = await res.text().catch(() => '')
+  if (text.length > 1_000_000) {
+    console.error('[ticketmaster-diagnostic] upstream body too large')
+    return NextResponse.json({ error: 'Ticketmaster lookup failed.' }, { status: 502 })
+  }
+  let ev: unknown = null
+  try { ev = JSON.parse(text) } catch { ev = null }
   if (!ev || typeof ev !== 'object') {
     return NextResponse.json({ error: 'Ticketmaster lookup failed.' }, { status: 502 })
   }

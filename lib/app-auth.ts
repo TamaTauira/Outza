@@ -87,6 +87,12 @@ export async function loginWithPassword(
   ip: string | null,
 ): Promise<LoginWithPasswordResult> {
   const email = emailRaw.trim().toLowerCase()
+  // Empty credentials refused before throttle/compare, mirroring
+  // auth.ts: no account matches, nothing to enumerate, and the dummy
+  // bcrypt compare must not run unbounded on empty input.
+  if (!email || !password) {
+    return { ok: false, status: 401, error: INVALID_CREDENTIALS }
+  }
   if (email) {
     const throttle = await checkLoginThrottle(email, ip)
     if (throttle.throttled) {

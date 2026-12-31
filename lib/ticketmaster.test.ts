@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { sourceVolumeSignal, sweepRunFromLog } from './source-health'
-import { ticketmasterEventDiagnostic, ticketmasterFetchFailure, ticketmasterTimeComparison } from './ticketmaster'
+import { createTmDisagreementWarner, ticketmasterEventDiagnostic, ticketmasterFetchFailure, ticketmasterTimeComparison } from './ticketmaster'
+import { readFileSync } from 'node:fs'
 
 const none = { attempts: 0, failures: 0, lastStatus: null }
 
@@ -98,4 +99,38 @@ test('the diagnostic is a field pick: dates, venue timezone and comparison only'
   assert.equal(out.venue?.timezone, 'Australia/Sydney')
   assert.equal(out.comparison.agrees, true)
   assert.ok(!JSON.stringify(out).includes('must-not-ride-along'))
+})
+
+test('an invalid localTime shape is undecidable, never a manufactured disagreement', () => {
+  const c = ticketmasterTimeComparison({
+    dates: {
+      timezone: 'Australia/Brisbane',
+      start: { localDate: '2026-12-05', localTime: '99:99:99', dateTime: '2026-12-05T07:30:00Z' },
+    },
+  })
+  assert.equal(c.localTime, null)
+  assert.equal(c.timeAgrees, null)
+  assert.notEqual(c.agrees, false)
+  const c2 = ticketmasterTimeComparison({
+    dates: { timezone: 'Australia/Brisbane', start: { localDate: '2026-12-05', localTime: '24:00:00', dateTime: '2026-12-05T07:30:00Z' } },
+  })
+  assert.equal(c2.localTime, null)
+})
+
+test('ingest disagreement warnings dedupe per event and cap per run', () => {
+  const warner = createTmDisagreementWarner(3)
+  assert.equal(warner.shouldWarn('ev1:17:30vs17:45'), true)
+  assert.equal(warner.shouldWarn('ev1:17:30vs17:45'), false, 'same event across windows warns once')
+  assert.equal(warner.shouldWarn('ev2:17:30vs17:45'), true)
+  assert.equal(warner.shouldWarn('ev3:17:30vs17:45'), true)
+  assert.equal(warner.shouldWarn('ev4:17:30vs17:45'), false, 'cap reached')
+  assert.equal(warner.warned, 3)
+  assert.equal(warner.suppressed, 2)
+})
+
+test('diagnostic route wiring: encoded key, no redirects, bounded body', () => {
+  const source = readFileSync(new URL('../app/api/admin/ticketmaster-event/route.ts', import.meta.url), 'utf8')
+  assert.ok(source.includes('encodeURIComponent(apiKey)'), 'apikey must be encoded')
+  assert.ok(source.includes("redirect: 'error'"), 'redirects must not carry the key elsewhere')
+  assert.ok(source.includes('1_000_000'), 'upstream body must be bounded')
 })

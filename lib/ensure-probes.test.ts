@@ -42,3 +42,21 @@ test('the provisioning SQL file covers the retired DDL and is idempotent', () =>
   assert.ok(!/CREATE TABLE (?!IF NOT EXISTS)/.test(sql), 'every table creation must be idempotent')
   assert.ok(!/ADD COLUMN (?!IF NOT EXISTS)/.test(sql), 'every column addition must be idempotent')
 })
+
+test('aux SQL is standalone-safe, ordered, non-destructive and safe before merge', () => {
+  const sql = readFileSync(new URL('../prisma/sql/20261231_ensure_aux_tables.sql', import.meta.url), 'utf8')
+  // Standalone guard: JobWatermark is created if missing before the alters.
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS "JobWatermark"/)
+  assert.ok(
+    sql.indexOf('CREATE TABLE IF NOT EXISTS "JobWatermark"') < sql.indexOf('ALTER TABLE "JobWatermark"'),
+    'JobWatermark create must precede its alters',
+  )
+  // Header orders the full set and states pre-merge safety.
+  const order = ['20261104_job_watermark.sql', '20261124_ops.sql', '20261124_source_health.sql', '20261231_ensure_aux_tables.sql']
+  const positions = order.map((name) => sql.indexOf(name))
+  assert.ok(positions.every((pos) => pos !== -1), 'header must name every file in the set')
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'header must list the files in run order')
+  assert.match(sql, /SAFE TO RUN BEFORE MERGE/)
+  // Nothing destructive, ever.
+  assert.ok(!/\b(DROP|DELETE|TRUNCATE)\b/i.test(sql), 'aux SQL must contain no destructive statement')
+})

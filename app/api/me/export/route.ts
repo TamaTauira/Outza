@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { buildConsumerExport, secretKeyPaths } from '@/lib/account-data'
+import { buildConsumerExport, NEWSLETTER_CLICKS_PER_SEND_CAP, secretKeyPaths } from '@/lib/account-data'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +17,7 @@ const EVENT_SELECT = {
  */
 const CAPS = {
   eventSignals: 1000,
-  newsletterSends: 500,
+  newsletterSends: 200,
   termsAcceptances: 500,
   reports: 200,
   suggestions: 200,
@@ -87,9 +87,10 @@ export async function GET() {
         sentAt: true, openedAt: true, eventIds: true,
         clicks: {
           orderBy: { createdAt: 'asc' },
-          take: 200,
+          take: NEWSLETTER_CLICKS_PER_SEND_CAP,
           select: { eventId: true, placement: true, target: true, category: true, createdAt: true },
         },
+        _count: { select: { clicks: true } },
       },
     }),
     prisma.newsletterSend.count({ where: { userId: me.id } }),
@@ -155,7 +156,7 @@ export async function GET() {
     promoterFollows,
     eventSignals: eventSignals.map((s) => ({ kind: s.kind, eventId: s.eventId, eventTitle: s.event.title, createdAt: s.createdAt })),
     eventSignalsTotal,
-    newsletterSends,
+    newsletterSends: newsletterSends.map((s) => ({ ...s, clicksTotal: s._count.clicks })),
     newsletterSendsTotal,
     newsletterClicksTotal,
     termsAcceptances,

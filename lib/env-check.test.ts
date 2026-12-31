@@ -76,6 +76,12 @@ test('a short CRON_SECRET is fatal: its floor is proven at its use site', () => 
   assert.deepEqual(result.warnings, [])
 })
 
+test('a missing OPS_DIGEST_SECRET is named exactly once in the fatal list', () => {
+  const env = completeEnv()
+  delete env.OPS_DIGEST_SECRET
+  assert.deepEqual(validateCriticalEnv(env).fatal, ['OPS_DIGEST_SECRET'])
+})
+
 test('a short OPS_DIGEST_SECRET is fatal: its length was proven in production logs on 19 Dec 2026', () => {
   const env = completeEnv()
   env.OPS_DIGEST_SECRET = 'short'
