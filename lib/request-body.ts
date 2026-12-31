@@ -9,15 +9,32 @@
 
 export type CappedJsonBody =
   | { ok: true; value: unknown }
-  | { ok: false; tooLarge: boolean }
+  | {
+      ok: false
+      tooLarge: boolean
+      /** No body at all (or only whitespace): doors whose empty-body
+       *  behaviour is a deliberate default may keep it, while a
+       *  malformed or oversized body is refused honestly. */
+      empty: boolean
+      /** The first `maxBytes` of the body as text, for the one
+       *  bounded salvage (app logout's refresh token): a token that
+       *  is parseable inside the bound can still be revoked even
+       *  when junk padding pushed the whole body past the cap. */
+      prefix: string
+    }
 
 export async function readJsonBodyCapped(req: Request, maxBytes: number): Promise<CappedJsonBody> {
-  const declared = Number(req.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > maxBytes) return { ok: false, tooLarge: true }
+  // A declared oversize is NOT refused sight-unseen any more: the
+  // stream is read up to the cap (bounded either way) so the prefix
+  // is available for salvage, then cancelled. The parse still only
+  // ever runs on a body already known to fit.
   let text: string
   if (!req.body) {
     text = await req.text().catch(() => '')
-    if (new TextEncoder().encode(text).length > maxBytes) return { ok: false, tooLarge: true }
+    const bytes = new TextEncoder().encode(text)
+    if (bytes.length > maxBytes) {
+      return { ok: false, tooLarge: true, empty: false, prefix: new TextDecoder().decode(bytes.slice(0, maxBytes)) }
+    }
   } else {
     const reader = req.body.getReader()
     const chunks: Uint8Array[] = []
@@ -26,15 +43,23 @@ export async function readJsonBodyCapped(req: Request, maxBytes: number): Promis
       for (;;) {
         const { done, value } = await reader.read()
         if (done) break
-        total += value.byteLength
-        if (total > maxBytes) {
+        if (total + value.byteLength > maxBytes) {
+          const keep = value.slice(0, maxBytes - total)
+          if (keep.byteLength) chunks.push(keep)
           await reader.cancel().catch(() => {})
-          return { ok: false, tooLarge: true }
+          const bytes = new Uint8Array(maxBytes)
+          let offset = 0
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset)
+            offset += chunk.byteLength
+          }
+          return { ok: false, tooLarge: true, empty: false, prefix: new TextDecoder().decode(bytes) }
         }
+        total += value.byteLength
         chunks.push(value)
       }
     } catch {
-      return { ok: false, tooLarge: false }
+      return { ok: false, tooLarge: false, empty: false, prefix: '' }
     }
     const bytes = new Uint8Array(total)
     let offset = 0
@@ -47,8 +72,22 @@ export async function readJsonBodyCapped(req: Request, maxBytes: number): Promis
   try {
     return { ok: true, value: JSON.parse(text) }
   } catch {
-    return { ok: false, tooLarge: false }
+    return { ok: false, tooLarge: false, empty: text.trim() === '', prefix: text }
   }
+}
+
+/**
+ * Bounded salvage of one string field from a body prefix that never
+ * parsed whole (oversized logout): finds `"field": "value"` inside
+ * the already-bounded prefix and returns the value only when it is
+ * a plausible token shape. Callers must treat the result as
+ * untrusted — logout hashes it and deletes only the caller's own
+ * matching row, so a forged extraction can burn nothing but a token
+ * the caller already holds.
+ */
+export function salvageJsonStringField(prefix: string, field: string, maxLength: number): string | null {
+  const match = new RegExp(`"${field}"\\s*:\\s*"([A-Za-z0-9_\\-+/=]{8,${maxLength}})"`).exec(prefix)
+  return match ? match[1] : null
 }
 
 /** Register bodies are a handful of short fields; 16 KB is generous. */
@@ -74,3 +113,17 @@ export const REFRESH_BODY_MAX_BYTES = 8 * 1024
 export const LOGOUT_BODY_MAX_BYTES = 8 * 1024
 /** Connect-Google intent bodies are one short returnTo enum value. */
 export const GOOGLE_LINK_BODY_MAX_BYTES = 4 * 1024
+/** Account-close bodies are one confirm-email field. */
+export const CLOSE_BODY_MAX_BYTES = 8 * 1024
+/** Birth-year bodies are one year field. */
+export const BIRTH_YEAR_BODY_MAX_BYTES = 4 * 1024
+/** Profile bodies are the handful of short profile/preference
+ *  fields (bio is the longest at 1000 chars); 32 KB is generous. */
+export const PROFILE_BODY_MAX_BYTES = 32 * 1024
+/** Legal-accept bodies are one short context enum value. */
+export const LEGAL_ACCEPT_BODY_MAX_BYTES = 4 * 1024
+/** Saved/follow toggle bodies are one id/kind/value triple. */
+export const SAVED_BODY_MAX_BYTES = 8 * 1024
+export const FOLLOWS_BODY_MAX_BYTES = 8 * 1024
+/** Reaction bodies are one kind plus a boolean. */
+export const REACTION_BODY_MAX_BYTES = 4 * 1024

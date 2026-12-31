@@ -45,6 +45,15 @@ function fakeAdapter() {
       calls.push({ method: 'updateAccount', args: [account] })
       return account
     },
+    async createAccount(account: AdapterAccount) {
+      calls.push({ method: 'createAccount', args: [account] })
+      rows.push(account)
+      return account
+    },
+    async unlinkAccount(account: AdapterAccount) {
+      calls.push({ method: 'unlinkAccount', args: [account] })
+      return account
+    },
     async getAccount(providerAccountId: string, provider: string) {
       calls.push({ method: 'getAccount', args: [providerAccountId, provider] })
       // A legacy row, written before the wrapper existed.
@@ -175,16 +184,61 @@ test('a guarded link refuses a mismatched account and lands through the guarded 
     guarded.push([account, guard])
     return account
   })
+  const identity = { provider: 'google', providerAccountId: 'google-sub-123' }
   await runWithGoogleLinkGuardStore(async () => {
-    assert.equal(armGoogleLinkGuard({ userId: 'someone-else', sessionVersion: 3 }), true)
+    assert.equal(armGoogleLinkGuard({ userId: 'someone-else', sessionVersion: 3, ...identity }), true)
     await assert.rejects(() => adapter.linkAccount!({ ...GOOGLE_ACCOUNT }))
-    assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3 }), true)
+    assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity }), true)
     await adapter.linkAccount!({ ...GOOGLE_ACCOUNT })
   })
   assert.equal(rows.length, 0, 'guarded link never reaches the base adapter')
   assert.equal(guarded.length, 1)
   const [account, guard] = guarded[0] as [Record<string, unknown>, unknown]
   assert.equal(account.access_token, null, 'tokens still stripped on the guarded path')
-  assert.deepEqual(guard, { userId: 'user-1', sessionVersion: 3 })
-  assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3 }), false, 'no store, no arm')
+  assert.deepEqual(guard, { userId: 'user-1', sessionVersion: 3, ...identity })
+  assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity }), false, 'no store, no arm')
+})
+
+test('the guard binds the provider identity and is spent after one write', async () => {
+  const { base, rows } = fakeAdapter()
+  const guarded: unknown[] = []
+  const adapter = withAccountTokensStripped(base, async (account) => {
+    guarded.push(account)
+    return account
+  }) as unknown as {
+    linkAccount(a: AdapterAccount): Promise<AdapterAccount>
+    createAccount(a: AdapterAccount): Promise<AdapterAccount>
+    updateAccount(a: AdapterAccount): Promise<AdapterAccount>
+    unlinkAccount(a: AdapterAccount): Promise<AdapterAccount>
+  }
+  const identity = { provider: 'google', providerAccountId: 'google-sub-123' }
+  await runWithGoogleLinkGuardStore(async () => {
+    // A different provider identity than the one arbitrated refuses,
+    // even onto the right account.
+    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+    await assert.rejects(() => adapter.linkAccount({ ...GOOGLE_ACCOUNT, providerAccountId: 'other-sub' }))
+    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+    await assert.rejects(() => adapter.linkAccount({ ...GOOGLE_ACCOUNT, provider: 'apple' }))
+    // The arbitrated link lands once; a second write under the same
+    // arbitration refuses instead of riding it unguarded.
+    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+    await adapter.linkAccount({ ...GOOGLE_ACCOUNT })
+    await assert.rejects(() => adapter.linkAccount({ ...GOOGLE_ACCOUNT }))
+    await assert.rejects(() => adapter.createAccount({ ...GOOGLE_ACCOUNT }))
+    // A future adapter spelling creation createAccount goes through
+    // the same guarded writer, never the base adapter.
+    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+    await adapter.createAccount({ ...GOOGLE_ACCOUNT })
+    // update/unlink under an armed guard refuse outright: they can
+    // reassign or sever identities the arbitration never saw.
+    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+    await assert.rejects(() => adapter.updateAccount({ ...GOOGLE_ACCOUNT, userId: 'someone-else' }))
+    await assert.rejects(() => adapter.unlinkAccount({ ...GOOGLE_ACCOUNT }))
+  })
+  assert.equal(rows.length, 0, 'no guarded write ever reaches the base adapter')
+  assert.equal(guarded.length, 2, 'exactly the two arbitrated creations landed guarded')
+  // Unguarded, the future spellings still pass through stripped.
+  const created = await adapter.createAccount({ ...GOOGLE_ACCOUNT })
+  assert.equal(created.access_token, null)
+  assert.equal(rows.length, 1)
 })

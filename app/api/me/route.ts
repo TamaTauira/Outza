@@ -13,6 +13,7 @@ import { cleanVibe } from '@/lib/vibe-shared'
 import { promoterAcceptance, promoterUpgradeError } from '@/lib/legal-docs'
 import { recordAcceptance } from '@/lib/terms-accept'
 import { Prisma } from '@prisma/client'
+import { PROFILE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,7 +40,14 @@ export async function GET() {
 export async function PATCH(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  const b = await req.json().catch(() => ({}))
+  const capped = await readJsonBodyCapped(req, PROFILE_BODY_MAX_BYTES)
+  if (!capped.ok && !capped.empty) {
+    return NextResponse.json(
+      { error: capped.tooLarge ? 'That request is too large.' : 'Invalid request.' },
+      { status: capped.tooLarge ? 413 : 400 },
+    )
+  }
+  const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, any>
   const catNames = new Set(CATEGORIES.map((c) => c.name))
   const data: Record<string, unknown> = {}
   if (typeof b.name === 'string') data.name = b.name.trim().slice(0, 80) || null

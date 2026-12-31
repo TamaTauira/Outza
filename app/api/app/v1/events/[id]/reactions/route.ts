@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { authenticateAppRequest } from '@/lib/app-auth'
 import { isReactionKind } from '@/lib/reactions'
 import { reactionState, setReaction } from '@/lib/reactions-store'
+import { REACTION_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,8 +36,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const me = await authenticateAppRequest(req)
   if (!me) return json({ error: 'Please sign in to do that.' }, { status: 401 })
   const { id } = await params
-  const body = await req.json().catch(() => ({}))
-  if (!isReactionKind(body?.kind) || typeof body?.on !== 'boolean') {
+  const capped = await readJsonBodyCapped(req, REACTION_BODY_MAX_BYTES)
+  if (!capped.ok && capped.tooLarge) {
+    return json({ error: 'That request is too large.' }, { status: 413 })
+  }
+  const body = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as { kind?: unknown; on?: unknown }
+  if (!isReactionKind(body.kind) || typeof body.on !== 'boolean') {
     return json({ error: 'Unknown reaction' }, { status: 400 })
   }
   const result = await setReaction(me.id, id, body.kind, body.on)

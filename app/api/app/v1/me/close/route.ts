@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { authenticateAppRequest } from '@/lib/app-auth'
 import { deleteAccountWithData } from '@/lib/account-close'
+import { CLOSE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,14 @@ export async function POST(req: Request) {
       { status: 401, headers: { 'cache-control': 'no-store' } },
     )
   }
-  const b = await req.json().catch(() => ({}))
+  const capped = await readJsonBodyCapped(req, CLOSE_BODY_MAX_BYTES)
+  if (!capped.ok && capped.tooLarge) {
+    return NextResponse.json(
+      { error: 'That request is too large.' },
+      { status: 413, headers: { 'cache-control': 'no-store' } },
+    )
+  }
+  const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as { confirm?: unknown }
   const confirm = String(b.confirm ?? '').trim().toLowerCase()
   if (!me.email || confirm !== me.email.toLowerCase()) {
     return NextResponse.json(

@@ -136,19 +136,68 @@ export function validateAppleClaims(
 
 export type AppleJwk = { kid?: unknown; kty?: unknown; [key: string]: unknown }
 
-/** A JWKS entry this door can actually verify with: an RSA signing
- *  key with a kid and modulus/exponent. Anything else (an EC key, a
- *  keyless stub, an encryption-use key) must not count as a fetched
- *  set — caching it would let the refetch floor refuse the retry
- *  that could recover while verifying nothing. */
+/** Canonical base64url (no padding, no stray characters, minimal
+ *  encoding) decoded, or null. Buffer.from(..., 'base64url') alone
+ *  silently ignores junk, so a modulus spelled with padding or
+ *  invalid characters would otherwise count as usable. */
+function decodeBase64UrlStrict(value: unknown): Buffer | null {
+  if (typeof value !== 'string' || !value || value.length > 1024) return null
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) return null
+  const bytes = Buffer.from(value, 'base64url')
+  if (bytes.toString('base64url') !== value) return null
+  return bytes
+}
+
+/**
+ * A JWKS entry this door can actually verify with: a parseable RSA
+ * signing key of real strength. Anything else must not count as a
+ * fetched set — caching it would let the refetch floor refuse the
+ * retry that could recover while verifying nothing — and must
+ * never be selected for verification:
+ *
+ * - kid present and bounded; use/alg, when spelled, are sig/RS256;
+ * - key_ops, when spelled, is an array of exactly the public
+ *   'verify' operation (a bare string, a 'sign'/'encrypt' grant,
+ *   or a non-string entry is a malformed key, not a signing key);
+ * - the modulus is canonical base64url, odd, 2048–4096 bits (a
+ *   512-bit modulus is factorable, a megabyte modulus is a
+ *   verification-cost amplifier), and the exponent is canonical,
+ *   odd, at least 3, at most 8 bytes, and below the modulus
+ *   (e=1 or an even e is not an RSA public exponent);
+ * - the whole JWK actually parses as an RSA public key of at
+ *   least 2048 bits in Node's crypto — shape checks alone once let
+ *   an unparseable n/e pair count as a cacheable set.
+ */
 export function isUsableAppleJwk(key: AppleJwk): boolean {
   if (!key || typeof key !== 'object') return false
   if (key.kty !== 'RSA') return false
-  if (typeof key.kid !== 'string' || !key.kid) return false
-  if (typeof key.n !== 'string' || !key.n || typeof key.e !== 'string' || !key.e) return false
+  if (typeof key.kid !== 'string' || !key.kid || key.kid.length > 255) return false
   if (key.use !== undefined && key.use !== 'sig') return false
   if (key.alg !== undefined && key.alg !== 'RS256') return false
-  if (Array.isArray(key.key_ops) && !key.key_ops.includes('verify')) return false
+  if (key.key_ops !== undefined) {
+    if (!Array.isArray(key.key_ops) || !key.key_ops.length) return false
+    if (!key.key_ops.every((op) => op === 'verify')) return false
+  }
+  const n = decodeBase64UrlStrict(key.n)
+  const e = decodeBase64UrlStrict(key.e)
+  if (!n || !e) return false
+  if (n.length < 256 || n.length > 512) return false
+  const modulusBits = (n.length - 1) * 8 + (32 - Math.clz32(n[0]))
+  if (modulusBits < 2048 || modulusBits > 4096) return false
+  if ((n[n.length - 1] & 1) === 0) return false
+  if (e.length > 8) return false
+  const exponent = e.reduce((acc, byte) => acc * 256n + BigInt(byte), 0n)
+  if (exponent < 3n || (exponent & 1n) === 0n) return false
+  const modulus = n.reduce((acc, byte) => acc * 256n + BigInt(byte), 0n)
+  if (exponent >= modulus) return false
+  try {
+    const publicKey = createPublicKey({ key: key as never, format: 'jwk' })
+    if (publicKey.asymmetricKeyType !== 'rsa') return false
+    const details = publicKey.asymmetricKeyDetails
+    if (!details || typeof details.modulusLength !== 'number' || details.modulusLength < 2048) return false
+  } catch {
+    return false
+  }
   return true
 }
 
@@ -192,24 +241,43 @@ export function verifyAppleIdentityToken(
 ): AppleVerifyResult {
   const kid = appleTokenKid(token)
   if (!kid || !audiences.length) return { ok: false, reason: 'invalid' }
-  const jwk = keys.find((k) => k.kid === kid && isUsableAppleJwk(k))
-  if (!jwk) return { ok: false, reason: 'unknown-key' }
-  let payload: Record<string, unknown>
-  try {
-    const publicKey = createPublicKey({ key: jwk as never, format: 'jwk' })
-    const verified = jwt.verify(token, publicKey.export({ type: 'spki', format: 'pem' }) as string, {
-      algorithms: ['RS256'],
-      issuer: APPLE_ISSUER,
-      audience: [...audiences],
-    })
-    if (typeof verified === 'string') return { ok: false, reason: 'invalid' }
-    payload = verified as Record<string, unknown>
-  } catch {
-    return { ok: false, reason: 'invalid' }
+  // Every usable key carrying the kid is tried, not just the
+  // first: a set that spells a kid twice (rotation overlap, or a
+  // poisoned first entry shadowing the real key) must not lock
+  // out — or wave through — on whichever entry happens to lead.
+  const candidates = keys.filter((k) => k.kid === kid && isUsableAppleJwk(k))
+  if (!candidates.length) return { ok: false, reason: 'unknown-key' }
+  let signatureFailed = false
+  for (const jwk of candidates) {
+    let payload: Record<string, unknown>
+    try {
+      const publicKey = createPublicKey({ key: jwk as never, format: 'jwk' })
+      const verified = jwt.verify(token, publicKey.export({ type: 'spki', format: 'pem' }) as string, {
+        algorithms: ['RS256'],
+        issuer: APPLE_ISSUER,
+        audience: [...audiences],
+      })
+      if (typeof verified === 'string') return { ok: false, reason: 'invalid' }
+      payload = verified as Record<string, unknown>
+    } catch (err) {
+      // A signature failure against every candidate is reported
+      // as 'unknown-key' so the caller refetches once (floor-
+      // bounded): the cached set may hold a rotated-away key
+      // under this kid. Any other verdict (expiry, audience,
+      // issuer) means a candidate DID authenticate the token and
+      // the token itself is wrong — that is simply invalid, and
+      // no refetch can change it.
+      if (err instanceof Error && err.message === 'invalid signature') {
+        signatureFailed = true
+        continue
+      }
+      return { ok: false, reason: 'invalid' }
+    }
+    const claims = validateAppleClaims(payload, rawNonce)
+    if (!claims) return { ok: false, reason: 'invalid' }
+    return { ok: true, claims }
   }
-  const claims = validateAppleClaims(payload, rawNonce)
-  if (!claims) return { ok: false, reason: 'invalid' }
-  return { ok: true, claims }
+  return { ok: false, reason: signatureFailed ? 'unknown-key' : 'invalid' }
 }
 
 export type AppleResolution = 'sign-in' | 'email-conflict' | 'create' | 'no-email'

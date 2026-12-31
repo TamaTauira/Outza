@@ -5,6 +5,7 @@ import { authenticateAppRequest } from '@/lib/app-auth'
 import { isHiddenFromPublic, omitCommunitySecrets, redactCommunityPublic } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
+import { SAVED_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 export const dynamic = 'force-dynamic'
 
 const NO_STORE = { 'cache-control': 'no-store' }
@@ -160,7 +161,11 @@ async function savedLocalListing(eventId: string) {
 export async function POST(req: Request) {
   const me = await authenticateAppRequest(req)
   if (!me) return unauthorized()
-  const b = await req.json().catch(() => ({}))
+  const capped = await readJsonBodyCapped(req, SAVED_BODY_MAX_BYTES)
+  if (!capped.ok && capped.tooLarge) {
+    return json({ error: 'That request is too large.' }, { status: 413 })
+  }
+  const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, any>
   if (Array.isArray(b.ids)) {
     return json({ error: 'Save one event at a time.' }, { status: 400 })
   }

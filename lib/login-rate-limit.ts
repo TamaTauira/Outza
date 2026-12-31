@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { peekRateLimit, refundRateLimit, resetRateLimit, takeRateLimit } from '@/lib/upload-rate-limit'
 import { normaliseEmailIdentity } from '@/lib/email-normalise'
 import { canonicalIp, clientIpFromHeaders } from '@/lib/report-rate-limit'
@@ -197,9 +197,15 @@ export type PasswordChangeReservation =
  *  of those lock the account's change door. Never throws — the
  *  final failure is logged, as before. */
 async function refundWithRetry(key: string, windowStart: Date): Promise<void> {
+  // One id per logical refund, minted before the retry loop and
+  // reused by every attempt: refundRateLimit's marker makes the
+  // decrement land at most once however many attempts run, so an
+  // ambiguous store error (committed, then the connection dropped)
+  // cannot refund the same reservation twice.
+  const refundId = randomUUID()
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      await refundRateLimit(key, windowStart)
+      await refundRateLimit(key, windowStart, refundId)
       return
     } catch (err) {
       if (attempt === 3) {

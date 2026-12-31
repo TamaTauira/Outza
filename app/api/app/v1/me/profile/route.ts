@@ -6,6 +6,7 @@ import { CATEGORIES } from '@/lib/categories'
 import { CITY_NAMES } from '@/lib/cities'
 import { isPostcode } from '@/lib/profile-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
+import { PROFILE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -103,7 +104,14 @@ export async function GET(req: Request) {
 export async function PATCH(req: Request) {
   const me = await authenticateAppRequest(req)
   if (!me) return unauthorized()
-  const b = await req.json().catch(() => ({}))
+  const capped = await readJsonBodyCapped(req, PROFILE_BODY_MAX_BYTES)
+  if (!capped.ok && !capped.empty) {
+    return json(
+      { error: capped.tooLarge ? 'That request is too large.' : 'Invalid request.' },
+      { status: capped.tooLarge ? 413 : 400 },
+    )
+  }
+  const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, any>
   if ('birthYear' in b) {
     return json({ error: 'Your year of birth is set in the age step, not in profile settings.' }, { status: 400 })
   }

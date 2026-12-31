@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { deleteAccountWithData } from '@/lib/account-close'
+import { CLOSE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,11 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  const b = await req.json().catch(() => ({}))
+  const capped = await readJsonBodyCapped(req, CLOSE_BODY_MAX_BYTES)
+  if (!capped.ok && capped.tooLarge) {
+    return NextResponse.json({ error: 'That request is too large.' }, { status: 413 })
+  }
+  const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as { confirm?: unknown }
   const confirm = String(b.confirm ?? '').trim().toLowerCase()
   if (!me.email || confirm !== me.email.toLowerCase()) {
     return NextResponse.json({ error: 'Type your account email to close it' }, { status: 400 })

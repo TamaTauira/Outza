@@ -9,7 +9,7 @@ import { ageState } from '@/lib/profile-shared'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
 import { creationStampDue } from '@/lib/google-onboarding'
 import { armGoogleLinkGuard, runWithGoogleLinkGuardStore, withAccountTokensStripped } from '@/lib/auth-adapter'
-import { GOOGLE_LINK_COOKIE, hasSessionCookie, linkIntentOutcome, resolveGoogleLinkIntent, resolveSessionIdentity, sessionCookieNames } from '@/lib/google-link'
+import { GOOGLE_LINK_COOKIE, cookieClearOptions, hasSessionCookie, linkIntentOutcome, resolveGoogleLinkIntent, resolveSessionIdentity, sessionCookieNames } from '@/lib/google-link'
 import { comparePasswordOrDummy } from '@/lib/credential-timing'
 import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 
@@ -148,7 +148,7 @@ const nextAuth = NextAuth({
             // can never replay against a later sign-in or silently
             // re-link an identity the person just disconnected.
             try {
-              store.set(GOOGLE_LINK_COOKIE, '', { path: '/', maxAge: 0 })
+              store.set(GOOGLE_LINK_COOKIE, '', cookieClearOptions(GOOGLE_LINK_COOKIE, secureCookies))
             } catch {
               // Some callback contexts expose a read-only cookie store;
               // the settings page and disconnect also clear it.
@@ -189,7 +189,7 @@ const nextAuth = NextAuth({
             // a sever landing between here and the insert cannot be
             // re-linked over. Outside the handler store there is no
             // atomic check to arm, so the connect refuses instead.
-            if (!armGoogleLinkGuard({ userId: intent.userId, sessionVersion: intent.sessionVersion })) {
+            if (!armGoogleLinkGuard({ userId: intent.userId, sessionVersion: intent.sessionVersion, provider: 'google', providerAccountId: account.providerAccountId })) {
               return `${intent.returnTo}?google=expired`
             }
             return true
@@ -224,13 +224,18 @@ const nextAuth = NextAuth({
             : undefined
           if (!session || row === undefined || row === null || row.sessionVersion !== session.sessionVersion) {
             try {
-              for (const name of sessionCookieNames(pairs)) store.set(name, '', { path: '/', maxAge: 0 })
+              // The clear must carry the attributes the cookie was
+              // set with (cookieClearOptions): a bare clear of a
+              // __Secure- session cookie is dropped by the browser
+              // for want of Secure, the refused cookie survives,
+              // and every Google retry loops into this refusal.
+              for (const name of sessionCookieNames(pairs)) store.set(name, '', cookieClearOptions(name, secureCookies))
             } catch {
               // Read-only cookie store in some callback contexts.
             }
             return '/login?error=SessionExpired'
           }
-          if (!armGoogleLinkGuard({ userId: session.userId, sessionVersion: session.sessionVersion })) {
+          if (!armGoogleLinkGuard({ userId: session.userId, sessionVersion: session.sessionVersion, provider: 'google', providerAccountId: account.providerAccountId })) {
             return '/login?error=SessionExpired'
           }
         }

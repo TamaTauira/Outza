@@ -50,12 +50,21 @@ type AccountLike = Record<string, unknown>
  * row's lock. No store, no guard: ordinary first sign-in creation
  * is untouched.
  */
-export type GoogleLinkGuard = { userId: string; sessionVersion: number }
+export type GoogleLinkGuard = {
+  userId: string
+  sessionVersion: number
+  /** The provider identity the callback arbitrated. The guard
+   *  authorises exactly that identity's link onto exactly that
+   *  account — a linkAccount call naming any other provider
+   *  identity is not the link that was validated and refuses. */
+  provider: string
+  providerAccountId: string
+}
 
-const linkGuardStore = new AsyncLocalStorage<{ guard: GoogleLinkGuard | null }>()
+const linkGuardStore = new AsyncLocalStorage<{ guard: GoogleLinkGuard | null; consumed: boolean }>()
 
 export function runWithGoogleLinkGuardStore<T>(fn: () => Promise<T>): Promise<T> {
-  return linkGuardStore.run({ guard: null }, fn)
+  return linkGuardStore.run({ guard: null, consumed: false }, fn)
 }
 
 /** Arm the guard for this request. Returns false outside the
@@ -65,7 +74,36 @@ export function armGoogleLinkGuard(guard: GoogleLinkGuard): boolean {
   const store = linkGuardStore.getStore()
   if (!store) return false
   store.guard = guard
+  store.consumed = false
   return true
+}
+
+/**
+ * Spend the armed guard on one account write, or throw. The guard
+ * is once-only: it is consumed by the first write that presents
+ * itself under it (landed or refused), so no second write in the
+ * same request can ride the same arbitration — a later
+ * create/update/unlink under a spent guard refuses rather than
+ * falling back to the unguarded base adapter. Returns the guard
+ * when the write is the exact identity link the callback
+ * validated, null when no guard is armed (ordinary sign-in).
+ */
+function consumeGoogleLinkGuard(account: AccountLike): GoogleLinkGuard | null {
+  const store = linkGuardStore.getStore()
+  if (!store?.guard) return null
+  const guard = store.guard
+  if (store.consumed) {
+    throw new Error('[auth] google link refused: session no longer live')
+  }
+  store.consumed = true
+  if (
+    account.userId !== guard.userId ||
+    account.provider !== guard.provider ||
+    account.providerAccountId !== guard.providerAccountId
+  ) {
+    throw new Error('[auth] google link refused: session no longer live')
+  }
+  return guard
 }
 
 export function currentGoogleLinkGuard(): GoogleLinkGuard | null {
@@ -100,20 +138,30 @@ export function withAccountTokensStripped(
 ): Adapter {
   const wrapped: Adapter = { ...adapter }
 
+  // One guarded-write path for every account-creation spelling:
+  // linkAccount today, createAccount if a future adapter version
+  // routes creation through it instead. Under an armed guard the
+  // write lands only through the caller's atomic
+  // sessionVersion-checked writer, only for the exact provider
+  // identity the callback arbitrated, and only once
+  // (consumeGoogleLinkGuard) — a future adapter must not become a
+  // way around the sever check by renaming the door.
+  const guardedCreate = async (
+    account: AdapterAccount,
+  ): Promise<{ result: unknown } | null> => {
+    const guard = consumeGoogleLinkGuard(account as unknown as AccountLike)
+    if (!guard) return null
+    if (!guardedLinkAccount) {
+      throw new Error('[auth] google link refused: session no longer live')
+    }
+    return { result: stripIfAccount(await guardedLinkAccount(stripAccountTokens(account), guard)) }
+  }
+
   if (adapter.linkAccount) {
     const linkAccount = adapter.linkAccount.bind(adapter)
     wrapped.linkAccount = async (account: AdapterAccount) => {
-      const guard = currentGoogleLinkGuard()
-      if (guard) {
-        // Fail closed: a guarded link lands only through the
-        // caller's atomic sessionVersion-checked write, and only
-        // onto the very account the callback validated.
-        if (account.userId !== guard.userId || !guardedLinkAccount) {
-          throw new Error('[auth] google link refused: session no longer live')
-        }
-        const result = await guardedLinkAccount(stripAccountTokens(account), guard)
-        return stripIfAccount(result) as Awaited<ReturnType<typeof linkAccount>>
-      }
+      const guarded = await guardedCreate(account)
+      if (guarded !== null) return guarded.result as Awaited<ReturnType<typeof linkAccount>>
       const result = await linkAccount(stripAccountTokens(account))
       return stripIfAccount(result) as typeof result
     }
@@ -121,11 +169,33 @@ export function withAccountTokensStripped(
 
   const base = adapter as unknown as AccountLike
   const target = wrapped as unknown as AccountLike
-  for (const name of ['createAccount', 'updateAccount'] as const) {
+  const createAccount = base['createAccount']
+  if (typeof createAccount === 'function') {
+    target['createAccount'] = async (account: AccountLike) => {
+      const guarded = await guardedCreate(account as unknown as AdapterAccount)
+      if (guarded !== null) return guarded.result
+      return stripIfAccount(
+        await (createAccount as (a: AccountLike) => Promise<unknown>).call(adapter, stripAccountTokens(account)),
+      )
+    }
+  }
+  // updateAccount / unlinkAccount under an armed guard refuse
+  // outright: an update can reassign a provider identity to
+  // another account, and neither write can be proven inside the
+  // guard's atomic sessionVersion transaction. The callback
+  // arbitrated one identity's creation, nothing else; a future
+  // adapter calling these mid-connect fails closed instead of
+  // mutating links the arbitration never saw. Unguarded, they
+  // pass through token-stripped as before.
+  for (const name of ['updateAccount', 'unlinkAccount'] as const) {
     const fn = base[name]
     if (typeof fn === 'function') {
-      target[name] = async (account: AccountLike) =>
-        stripIfAccount(await (fn as (a: AccountLike) => Promise<unknown>).call(adapter, stripAccountTokens(account)))
+      target[name] = async (account: AccountLike) => {
+        if (linkGuardStore.getStore()?.guard) {
+          throw new Error('[auth] google link refused: session no longer live')
+        }
+        return stripIfAccount(await (fn as (a: AccountLike) => Promise<unknown>).call(adapter, stripAccountTokens(account)))
+      }
     }
   }
   const getAccount = base['getAccount']

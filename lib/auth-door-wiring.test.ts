@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 // Wiring pins for the PR #778 red follow-up: the decisions are
@@ -39,6 +41,17 @@ test('the reservation takes account then IP atomically and fails closed', () => 
   assert.ok(reserve.includes('refundWithRetry(accountKey, account.windowStart)'), 'IP refusal refunds the account take')
   assert.ok(limit.includes('async function refundWithRetry'), 'refunds retry a transient store error')
   assert.ok(limit.includes('attempt <= 3'), 'refund retry is bounded')
+  // The retry is idempotent: one refund id per logical refund,
+  // minted before the loop, and the decrement rides a one-shot
+  // marker — an ambiguous store error cannot refund twice.
+  const refundFn = limit.slice(limit.indexOf('async function refundWithRetry'))
+  assert.ok(
+    refundFn.indexOf('const refundId = randomUUID()') < refundFn.indexOf('for (let attempt'),
+    'refund id minted once, before the retry loop',
+  )
+  assert.ok(refundFn.includes('refundRateLimit(key, windowStart, refundId)'), 'every attempt reuses the id')
+  assert.ok(upload.includes('ON CONFLICT ("key") DO NOTHING'), 'marker insert is one-shot')
+  assert.ok(upload.includes('EXISTS (SELECT 1 FROM marker)'), 'only the marker winner decrements')
   assert.ok(reserve.includes('unavailable: true'), 'counter error is unavailable, never allowed')
   assert.ok(!limit.includes('export async function checkPasswordChangeThrottle'), 'peek judge removed')
   assert.ok(!limit.includes('export async function recordPasswordChangeFailure'), 'record-after removed')
@@ -47,31 +60,67 @@ test('the reservation takes account then IP atomically and fails closed', () => 
   assert.ok(upload.includes('"windowStart" = ${windowStart}'), 'refund only inside its own window')
 })
 
-test('every named account door reads its body through the capped reader before parsing', () => {
-  const doors: [string, string][] = [
-    ['../app/api/auth/forgot-password/route.ts', 'FORGOT_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/forgot-password/route.ts', 'FORGOT_BODY_MAX_BYTES'],
-    ['../app/api/me/password/route.ts', 'PASSWORD_CHANGE_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/me/password/route.ts', 'PASSWORD_CHANGE_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/apple/route.ts', 'APPLE_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/google/route.ts', 'GOOGLE_BODY_MAX_BYTES'],
-    ['../app/api/signup/route.ts', 'REGISTER_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/register/route.ts', 'REGISTER_BODY_MAX_BYTES'],
-    ['../app/api/auth/login/route.ts', 'LOGIN_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/login/route.ts', 'LOGIN_BODY_MAX_BYTES'],
-    ['../app/api/auth/reset-password/route.ts', 'RESET_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/reset-password/route.ts', 'RESET_BODY_MAX_BYTES'],
-    ['../app/api/auth/verify-email/route.ts', 'VERIFY_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/verify-email/route.ts', 'VERIFY_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/refresh/route.ts', 'REFRESH_BODY_MAX_BYTES'],
-    ['../app/api/app/v1/auth/logout/route.ts', 'LOGOUT_BODY_MAX_BYTES'],
-    ['../app/api/me/google/route.ts', 'GOOGLE_LINK_BODY_MAX_BYTES'],
-  ]
-  assert.equal(doors.length, 17, 'all sixteen auth doors plus connect-Google are capped')
-  for (const [path, cap] of doors) {
-    const route = read(path)
-    assert.ok(route.includes(`readJsonBodyCapped(req, ${cap})`), `${path} uses ${cap}`)
-    assert.ok(!route.includes('req.json()'), `${path} never buffers an unbounded body`)
+test('every account-surface door is discovered and reads its body through the capped reader', () => {
+  // Discovery, not a hardcoded door list: walk the account
+  // surfaces and classify every route found. A new authenticated
+  // door that buffers its body unbounded — or a mutating door
+  // nobody classified — fails here instead of slipping past a
+  // list that only ever asserted itself.
+  const apiRoot = fileURLToPath(new URL('../app/api/', import.meta.url))
+  const surfaces = ['auth', 'app/v1', 'me', 'legal']
+  const discovered: string[] = []
+  const walk = (dir: string, rel: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(join(dir, entry.name), childRel)
+      else if (entry.name === 'route.ts') discovered.push(childRel)
+    }
+  }
+  for (const surface of surfaces) walk(join(apiRoot, surface), surface)
+  discovered.push('signup/route.ts')
+  // Walk sanity: the enumeration really reached the known doors
+  // (a broken walk must fail, not vacuously pass).
+  for (const critical of [
+    'auth/login/route.ts',
+    'app/v1/auth/logout/route.ts',
+    'app/v1/me/close/route.ts',
+    'app/v1/me/birth-year/route.ts',
+    'app/v1/me/profile/route.ts',
+    'me/route.ts',
+    'me/close/route.ts',
+    'me/google/route.ts',
+    'legal/accept/route.ts',
+    'signup/route.ts',
+  ]) {
+    assert.ok(discovered.includes(critical), `discovery reached ${critical}`)
+  }
+  assert.ok(discovered.length >= 41, `discovery enumerated the surfaces (${discovered.length} routes)`)
+  // Mutating doors that deliberately read no body at all. Any
+  // other mutating route must go through the capped reader; a
+  // new no-body door is added here with its reason, consciously.
+  const noBodyDoors = new Map([
+    ['auth/[...nextauth]/route.ts', 'Auth.js core owns the body'],
+    ['me/google/clear/route.ts', 'burns a cookie, reads no body'],
+    ['me/profile-gate/route.ts', 'dismissal write, reads no body'],
+    ['me/verify-banner/route.ts', 'dismissal write, reads no body'],
+    ['me/digest-preview/route.ts', 'preview send, reads no body'],
+    ['me/watchlist-preview/route.ts', 'preview send, reads no body'],
+    ['app/v1/me/verify-email/route.ts', 'resend, reads no body'],
+  ])
+  for (const rel of discovered) {
+    const route = readFileSync(join(apiRoot, rel), 'utf8')
+    assert.ok(
+      !/(?:await|=|return)\s+(?:req|request)\.(?:json|text|arrayBuffer|formData)\s*\(/.test(route),
+      `${rel} never buffers an unbounded body`,
+    )
+    const mutating = /export async function (?:POST|PUT|PATCH|DELETE)\b/.test(route)
+    if (!mutating) continue
+    if (noBodyDoors.has(rel)) {
+      assert.ok(!route.includes('readJsonBodyCapped'), `${rel} stays body-free (${noBodyDoors.get(rel)})`)
+      continue
+    }
+    assert.ok(route.includes('readJsonBodyCapped(req,'), `${rel} reads through the capped reader`)
+    assert.ok(route.includes("from '@/lib/request-body'"), `${rel} caps come from lib/request-body`)
   }
   // Apple/Google: the attempt cap is taken before the body is read,
   // so an oversized flood still spends attempt allowance.
@@ -86,6 +135,29 @@ test('every named account door reads its body through the capped reader before p
   assert.ok(webPassword.indexOf('getSessionUser()') < webPassword.indexOf('readJsonBodyCapped(req,'))
   const appPassword = read('../app/api/app/v1/me/password/route.ts')
   assert.ok(appPassword.indexOf('authenticateAppRequest(req)') < appPassword.indexOf('readJsonBodyCapped(req,'))
+  // Adjacent authenticated doors refuse an oversized body honestly
+  // (413) instead of falling through as an empty-body success:
+  // a profile no-op, a defaulted legal acceptance, a close that
+  // never read its confirmation.
+  for (const path of [
+    '../app/api/me/close/route.ts',
+    '../app/api/app/v1/me/close/route.ts',
+    '../app/api/app/v1/me/birth-year/route.ts',
+    '../app/api/app/v1/me/profile/route.ts',
+    '../app/api/me/route.ts',
+    '../app/api/legal/accept/route.ts',
+    '../app/api/me/google/route.ts',
+  ]) {
+    const route = read(path)
+    assert.ok(route.includes('capped.tooLarge'), `${path} judges the oversize verdict`)
+    assert.ok(route.includes('413'), `${path} refuses oversized honestly`)
+  }
+  // Logout revokes a token parseable inside the bound and refuses
+  // honestly otherwise — never { ok: true } over a live token.
+  const logout = read('../app/api/app/v1/auth/logout/route.ts')
+  assert.ok(logout.includes("salvageJsonStringField(capped.prefix, 'refreshToken'"), 'logout salvages within the bound')
+  assert.ok(logout.includes('revokeAppRefreshToken(me.id, raw)'), 'logout revokes what it parsed')
+  assert.ok(logout.indexOf('if (!raw)') < logout.indexOf('revokeAppRefreshToken'), 'no token, no success claim')
 })
 
 test('forgot doors take both caps on every path, including schema refusal', () => {
