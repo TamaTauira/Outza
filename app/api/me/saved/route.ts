@@ -3,7 +3,7 @@ import { cookies } from 'next/headers'
 import { prisma } from '@/lib/db'
 import { recordLandingFromCookieJar } from '@/lib/landing-stats'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { hasStoredImage, isHiddenFromPublic, omitCommunitySecrets, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { hasStoredImage, omitCommunitySecrets, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { SAVED_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
@@ -84,7 +84,7 @@ async function list(userId: string) {
           imageUrl: true, latitude: true, longitude: true,
           ticketUrl: true, organiserUrl: true, source: true, status: true, statusSource: true, lastVerifiedAt: true, duplicateOfId: true, seriesKey: true,
           communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
-          hidden: true, moderationStatus: true,
+          hidden: true, moderationStatus: true, deletedAt: true, approvalState: true,
         },
       },
     },
@@ -104,14 +104,18 @@ async function list(userId: string) {
       // Audit v5 H1: a listing that is no longer public leaves a
       // tombstone in its save's place (see tombstoneOf) instead of
       // dropping the save from the list altogether.
-      if (isHiddenFromPublic(r.event)) return [tombstoneOf(r.event)]
+      // Deleted, unapproved, hidden/in-review and held-back/private
+      // rows tombstone whole; cancelled/duplicate stay full for
+      // the saver (savedRowTombstoned).
+      if (savedRowTombstoned(r.event)) return [tombstoneOf(r.event)]
       const event = r.event
       const opened = stripCommunityGateFields(omitCommunitySecrets(redactCommunityPublic({
         ...event,
         description: event.description?.slice(0, 400) ?? null,
         lastVerifiedAt: event.lastVerifiedAt?.toISOString() ?? null,
       })))
-      return [{ ...opened, imageUrl: hasStoredImage(opened.imageUrl) ? opened.imageUrl!.trim() : null }]
+      const { deletedAt: _deletedAt, approvalState: _approvalState, hidden: _hidden, moderationStatus: _moderationStatus, ...publicOpened } = opened as typeof opened & { deletedAt?: unknown; approvalState?: unknown; hidden?: unknown; moderationStatus?: unknown }
+      return [{ ...publicOpened, imageUrl: hasStoredImage(opened.imageUrl) ? opened.imageUrl!.trim() : null }]
     }),
   })
 }
@@ -239,5 +243,5 @@ export async function POST(req: Request) {
 // Explicit OPTIONS 405: the framework default carries a public
 // cache header, which no account/sensitive/write door may emit.
 export async function OPTIONS() {
-  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD, POST', 'cache-control': 'no-store' } })
 }

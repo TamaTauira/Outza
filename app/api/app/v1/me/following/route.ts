@@ -189,7 +189,10 @@ async function get(req: Request) {
       target,
     ],
   })
-  const candidateOrder = [{ date: 'asc' as const }, { time: { sort: 'asc' as const, nulls: 'last' as const } }, { id: 'asc' as const }]
+  // No lexical time in the capped order: '9:00' sorts after
+  // '10:00' as text and the take would starve it. Date, then the
+  // true start instant, then id; shaping re-sorts by minutes.
+  const candidateOrder = [{ date: 'asc' as const }, { startsAt: { sort: 'asc' as const, nulls: 'last' as const } }, { id: 'asc' as const }]
   const gather = (target: object | null) => target
     ? Promise.all((['upcoming', 'ongoing'] as const).map((window) => prisma.event.findMany({
         where: candidateWhere(target, window),
@@ -205,8 +208,19 @@ async function get(req: Request) {
   // Declared ordering: upcoming (date reaches the event's own city
   // today) before already ongoing from an earlier date; ongoing is
   // the fallback.
-  const cityTodayDate = (city: string | null | undefined) =>
-    new Date(`${cityToday(cityDef(city || 'Sydney'))}T00:00:00.000Z`)
+  // City today is judged once per city for the whole sort: a
+  // midnight rollover mid-comparison must not flip buckets
+  // between comparisons and break the ordering's transitivity.
+  const cityTodayCache = new Map<string, Date>()
+  const cityTodayDate = (city: string | null | undefined) => {
+    const key = city || 'Sydney'
+    let hit = cityTodayCache.get(key)
+    if (!hit) {
+      hit = new Date(`${cityToday(cityDef(key))}T00:00:00.000Z`)
+      cityTodayCache.set(key, hit)
+    }
+    return hit
+  }
   const upcoming = [...promoterCandidates, ...venueCandidates].sort((a, b) => compareNextEventCandidates(a, b, cityTodayDate))
   // First candidate per target that survives public shaping; a
   // held-back or hidden row never blocks the real next event.
@@ -260,4 +274,4 @@ async function get(req: Request) {
 export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
 export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
 export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
-export async function OPTIONS() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET' } }) }
+export async function OPTIONS() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD' } }) }

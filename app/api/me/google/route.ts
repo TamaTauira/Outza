@@ -90,5 +90,5 @@ export async function DELETE() {
 // Explicit OPTIONS 405: the framework default carries a public
 // cache header, which no account/sensitive/write door may emit.
 export async function OPTIONS() {
-  return new Response(null, { status: 405, headers: { Allow: 'GET, POST, DELETE', 'cache-control': 'no-store' } })
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD, POST, DELETE', 'cache-control': 'no-store' } })
 }

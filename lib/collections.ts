@@ -41,14 +41,34 @@ export function encodeCollectionLink(collection: Pick<Collection, 'name' | 'even
   return btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-export function decodeCollectionLink(token: string): { name: string; events: CollectionEvent[] } | null {
+export function decodeCollectionLink(token: unknown): { name: string; events: CollectionEvent[] } | null {
+  if (typeof token !== 'string' || !token || token.length > 200_000) return null
   try {
     const padded = token.replace(/-/g, '+').replace(/_/g, '/')
     const json = decodeURIComponent(escape(atob(padded)))
-    const parsed = JSON.parse(json) as { name?: string; events?: CollectionEvent[] }
-    if (!parsed?.name || !Array.isArray(parsed.events)) return null
-    const events = parsed.events.filter((event) => event && typeof event.id === 'string' && typeof event.title === 'string').map((event) => ({ ...event, imageUrl: event.imageUrl?.trim() || null }))
-    return { name: String(parsed.name).slice(0, 80), events }
+    const parsed = JSON.parse(json) as { name?: unknown; events?: unknown }
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.name !== 'string' || !parsed.name.trim() || !Array.isArray(parsed.events)) return null
+    const text = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : null)
+    const events = parsed.events.flatMap((raw) => {
+      if (!raw || typeof raw !== 'object') return []
+      const event = raw as Record<string, unknown>
+      if (typeof event.id !== 'string' || !event.id || typeof event.title !== 'string') return []
+      return [{
+        id: event.id.slice(0, 128),
+        title: event.title.slice(0, 300),
+        date: text(event.date, 40) ?? '',
+        time: text(event.time, 20),
+        venueName: text(event.venueName, 200) ?? '',
+        suburb: text(event.suburb, 120),
+        city: text(event.city, 80),
+        category: text(event.category, 80),
+        imageUrl: text(event.imageUrl, 1000)?.trim() || null,
+        isFree: event.isFree === true,
+        price: text(event.price, 80),
+        href: text(event.href, 500),
+      }]
+    }).slice(0, 40)
+    return { name: parsed.name.slice(0, 80), events }
   } catch {
     return null
   }

@@ -2,8 +2,9 @@ import { cache } from 'react'
 import { prisma } from '@/lib/db'
 import { cityDef } from '@/lib/cities'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, seriesSchedule, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
-import { refineStoredSection, sectionForLocal } from '@/lib/local-feed'
-import { HELD_BACK_TITLE_NOT } from '@/lib/community-shared'
+import { chooseFeedPin, refineStoredSection, sectionForLocal } from '@/lib/local-feed'
+import { placeFromText } from '@/lib/venue-place'
+import { HELD_BACK_TITLE_NOT, heldBackTitle, stripStreetAddresses } from '@/lib/community-shared'
 import { localDisplayTitle, seriesKeyNorm, titleIsVenueName, venueNameFromAddress } from '@/lib/local-display'
 import { listingPicture } from '@/lib/local-images'
 import { publicUrl } from '@/lib/s3'
@@ -15,10 +16,10 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
   const id = decodeURIComponent(param).split('-').pop() ?? ''
   if (!id) return null
   const l = await prisma.localListing.findFirst({
-    where: { id, status: 'APPROVED', expiresAt: { gte: new Date() } },
+    where: { id, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT },
     select: { id: true, title: true, category: true, description: true, address: true, suburb: true, postcode: true, city: true, lat: true, lng: true, addressVerified: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true, priceNote: true, organiserName: true, websiteUrl: true, sourceName: true, imagePath: true, sourceImageUrl: true, imageLocked: true, imageAsset: { select: imageAssetSelect }, createdAt: true },
   })
-  if (!l) return null
+  if (!l || heldBackTitle(l.title)) return null
   const today = todayIn(cityDef(l.city).tz)
   const upcoming = occurrences(l, today, addDaysStr(today, MAX_AHEAD_DAYS))
   if (!upcoming.length) return null
@@ -63,7 +64,7 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
     // same listing for display (localDupKey) — address strings vary too
     // much between imports of one series to key on.
     const siblings = await prisma.localListing.findMany({
-      where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, city: l.city },
+      where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, city: l.city, ...HELD_BACK_TITLE_NOT },
       select: { title: true, suburb: true, city: true, startDate: true },
       take: 5000,
     }).catch(() => [])
@@ -74,12 +75,25 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
     schedule = series.schedule
     recurring = series.recurring
   }
+  const school = section === 'school-fundraisers'
+  const place = placeFromText({ city: l.city, suburb: l.suburb })
+  const pin = chooseFeedPin(section, { lat: l.lat, lng: l.lng }, { lat: place.lat, lng: place.lng }, l.title)
   const imageUrl = listingPicture(imagePath, sourceImageUrl, publicUrl, imageLocked)
   // The raw asset (pipeline status + variants) never enters the RSC
   // payload: only the public reconstruction, and null when the
   // picture itself is locked/absent — variants of a locked source
   // picture are that picture.
-  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl, imageAsset: imageUrl ? publicImageAsset(imageAsset) : null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring }
+  // School treatment as on the feed: suburb only, centroid pin,
+  // street text stripped from the description.
+  return {
+    ...rest,
+    title: localDisplayTitle(l.title),
+    address: school ? l.suburb : l.address,
+    description: school ? stripStreetAddresses(l.description ?? '') : l.description,
+    lat: pin?.lat ?? null,
+    lng: pin?.lng ?? null,
+    venue, section, imageUrl, imageAsset: imageUrl ? publicImageAsset(imageAsset) : null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring,
+  }
 })
 
 /** Old links to a repeat copy of a listing go to the one we keep. */

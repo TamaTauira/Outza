@@ -6,7 +6,7 @@ import { resolveEventEnded } from '@/lib/event-ended'
 import { loadCityGuideModels } from '@/lib/seo-server'
 import { siteUrl } from '@/lib/site-url'
 import { addDaysStr, localPath, occurrences, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
-import { HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { HELD_BACK_TITLE_NOT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, heldBackTitle } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { communitySitemapPaths } from '@/lib/community'
 import { footerPaths } from '@/lib/site-links'
@@ -36,9 +36,7 @@ const day = (key: string) => new Date(`${key}T00:00:00.000Z`)
 function eventWhere() {
   const earliest = CITIES.map((c) => cityToday(c)).sort()[0]
   return {
-    duplicateOfId: null,
-    status: { not: 'CANCELLED' as const },
-    AND: [...PUBLIC_EVENT_AND, { OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] }],
+    AND: [...PUBLIC_DISCOVERY_AND, { OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] }],
     OR: [{ date: { gte: day(earliest) } }, { endDate: { gte: day(earliest) } }],
     date: { lte: day(addDaysKey(earliest, 365)) },
   }
@@ -54,8 +52,10 @@ function urlset(urls: { loc: string; lastmod?: Date | null }[]) {
 }
 
 export async function eventSitemapPages(): Promise<number> {
-  const n = await prisma.event.count({ where: eventWhere() }).catch(() => 0)
-  return Math.max(0, Math.ceil(n / PAGE))
+  // Page count through the same shaping the pages apply, so a
+  // held-back/private title cannot mint an empty sitemap page.
+  const rows = await prisma.event.findMany({ where: eventWhere(), select: { title: true } }).catch(() => [])
+  return Math.max(0, Math.ceil(filterPublicEventRows(rows).length / PAGE))
 }
 
 export function sitemapIndexXml() {
@@ -119,6 +119,7 @@ export function guidesSitemapXml() {
       urls.push({ loc: `${origin}${path}` })
     }
     for (const l of locals) {
+      if (heldBackTitle(l.title)) continue
       const today = todayIn(cityDef(l.city).tz)
       if (!occurrences(l, today, addDaysStr(today, MAX_AHEAD_DAYS)).length) continue
       urls.push({ loc: `${origin}${localPath(l)}`, lastmod: l.updatedAt })
@@ -139,7 +140,7 @@ export function eventsSitemapXml(page: number) {
       skip: (safe - 1) * PAGE,
       take: PAGE,
     }).catch(() => [])
-    const visible = events.filter((e) => !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e))
+    const visible = filterPublicEventRows(events).filter((e) => !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e))
     return urlset(visible.map((e) => ({ loc: `${origin}${eventPath(e)}`, lastmod: e.lastVerifiedAt ?? e.updatedAt })))
   })
 }

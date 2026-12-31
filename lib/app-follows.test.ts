@@ -23,7 +23,7 @@ import {
   type FollowDb,
   type PublicPromoterDb,
 } from './app-follows'
-import { withAllowanceSavepoint } from './follow-allowance'
+import { AllowanceTxAbortedError, withAllowanceSavepoint } from './follow-allowance'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -626,24 +626,25 @@ test('detail, related, home and featured shaping sanitise manifests nested', () 
   const detail = read('./event-detail.ts')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(rest))'), 'detail event sanitised')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(redactCommunityPublic(row)))'), 'related rows sanitised')
-  assert.ok(detail.includes("'event-core-v21'"), 'detail cache key bumped past raw manifests')
+  assert.ok(detail.includes("'event-core-v22'"), 'detail cache key bumped past raw manifests')
   const home = read('../app/api/me/home/route.ts')
   assert.ok(home.includes('sanitisePublicImage(presentListing(opened))'), 'home rail sanitised')
   const featured = read('../app/api/featured/route.ts')
   assert.ok(featured.includes('sanitisePublicImage(rest'), 'featured asset sanitised, null-image included')
   assert.ok(featured.includes('redactCommunityPublic(row'), 'featured redaction on every arm')
-  assert.ok(featured.includes('AND: [...PUBLIC_EVENT_AND]'), 'promotions arm public-filtered')
-  assert.ok(featured.includes("'featured-v15'"), 'featured cache key bumped')
+  assert.ok(featured.includes('AND: [...PUBLIC_DISCOVERY_AND]'), 'promotions arm discovery-filtered')
+  assert.ok(featured.includes("'featured-v16'"), 'featured cache key bumped')
   const boosts = read('./sponsorship-store.ts')
-  assert.ok(boosts.includes('AND: [...PUBLIC_EVENT_AND]'), 'featuredBoosts public-filtered')
+  assert.ok(boosts.includes('AND: [...PUBLIC_DISCOVERY_AND]'), 'featuredBoosts discovery-filtered')
   const listing = read('../app/local/listing-load.ts')
   assert.ok(listing.includes('imageUrl ? publicImageAsset(imageAsset) : null'), 'local detail asset public or null')
   assert.ok(!listing.includes('as ClientImage'), 'local detail never casts the raw asset into the payload')
   const seo = read('./seo-server.ts')
-  assert.ok(seo.includes('stripCommunityGateFields(sanitisePublicImage(redactCommunityPublic(e)))'), 'landing slice sanitised')
-  assert.ok(seo.includes("'landing-data-v3'"), 'landing cache key bumped')
+  assert.ok(seo.includes('presentListing(redactCommunityPublic(f))'), 'landing rows redacted once at construction')
+  assert.ok(seo.includes('stripCommunityGateFields(sanitisePublicImage(e))'), 'landing slice sanitised, never re-redacted')
+  assert.ok(seo.includes("'landing-data-v4'"), 'landing cache key bumped')
   const board = read('./board-feed.ts')
-  assert.ok(board.includes("'board-events-v19'"), 'board cache key bumped past blur fields')
+  assert.ok(board.includes("'board-events-v20'"), 'board cache key bumped past blur fields')
 })
 
 test('board card clears blur/colour/dims with a redacted image, keeps them when present', () => {
@@ -711,7 +712,7 @@ test('allowance counter failure inside the transaction fails open via savepoint 
 
 test('social allowlist: plausible hosts pass, http and non-profile paths refuse', () => {
   assert.equal(safeSocialUrl('https://web.facebook.com/enmore', 'facebook.com'), 'https://web.facebook.com/enmore')
-  assert.equal(safeSocialUrl('https://l.facebook.com/enmore', 'facebook.com'), 'https://l.facebook.com/enmore')
+  assert.equal(safeSocialUrl('https://l.facebook.com/enmore', 'facebook.com'), null, 'redirector host is never a profile')
   assert.equal(safeSocialUrl('https://www.threads.com/@enmore', 'threads.net'), 'https://www.threads.com/@enmore')
   assert.equal(safeSocialUrl('https://threads.net/@enmore', 'threads.net'), 'https://threads.net/@enmore')
   assert.equal(safeSocialUrl('https://youtu.be/abc123', 'youtube.com'), 'https://youtu.be/abc123')
@@ -767,4 +768,30 @@ test('allowance savepoint: every throw point fails open, cap verdict survives re
   assert.equal(await withAllowanceSavepoint(failing(['RELEASE']) as any, async () => true), true, 'release throws after allow: allow stands')
   assert.equal(await withAllowanceSavepoint(failing(['RELEASE']) as any, async () => false), false, 'release throws after cap verdict: cap stands, never bypassed')
   assert.equal(await withAllowanceSavepoint(failing(['SAVEPOINT', 'ROLLBACK', 'RELEASE']) as any, async () => false), true, 'all housekeeping throws: fail open')
+})
+
+test('social links are profile-shaped only, redirectors refused', () => {
+  assert.equal(safeSocialUrl('https://l.facebook.com/l.php?u=https://evil.example', 'facebook.com'), null, 'redirector')
+  assert.equal(safeSocialUrl('https://www.facebook.com/events/123', 'facebook.com'), null, 'event is not a profile')
+  assert.equal(safeSocialUrl('https://www.facebook.com/profile.php?id=61596638167228', 'facebook.com'), 'https://www.facebook.com/profile.php?id=61596638167228')
+  assert.equal(safeSocialUrl('https://www.instagram.com/p/ABC123/', 'instagram.com'), null, 'post is not a profile')
+  assert.equal(safeSocialUrl('https://www.instagram.com/reel/ABC123/', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('https://www.linkedin.com/in/', 'linkedin.com'), null, 'empty typed prefix')
+  assert.equal(safeSocialUrl('https://www.linkedin.com/in/jane-doe', 'linkedin.com'), 'https://www.linkedin.com/in/jane-doe')
+  assert.equal(safeSocialUrl('https://www.linkedin.com/company/', 'linkedin.com'), null)
+  assert.equal(safeSocialUrl('https://www.youtube.com/@', 'youtube.com'), null, 'bare @')
+  assert.equal(safeSocialUrl('https://www.youtube.com/@vibepeep', 'youtube.com'), 'https://www.youtube.com/@vibepeep')
+  assert.equal(safeSocialUrl('https://www.youtube.com/channel/', 'youtube.com'), null)
+  assert.equal(safeSocialUrl('https://www.youtube.com/watch?v=abc', 'youtube.com'), null)
+  assert.equal(safeSocialUrl('events', 'facebook.com'), null, 'reserved bare handle')
+})
+
+test('allowance savepoint: an unrecoverable aborted transaction is declared, not failed open', async () => {
+  const client = {
+    $executeRaw: async (strings: TemplateStringsArray) => { throw new Error(`down: ${strings.join('?')}`) },
+  }
+  await assert.rejects(
+    withAllowanceSavepoint(client as any, async () => true),
+    AllowanceTxAbortedError,
+  )
 })

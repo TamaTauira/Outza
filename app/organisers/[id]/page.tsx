@@ -13,7 +13,7 @@ import { organiserNameClaimed } from '@/lib/event-overrides'
 import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
 import { boardClockLine } from '@/lib/listing-window'
 import { openGraphImage } from '@/lib/share-image'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 
 export const dynamic = 'force-dynamic'
@@ -52,10 +52,14 @@ export default async function OrganiserPage({ params }: Props) {
   const name = user.orgName!.trim()
   const claimed = await organiserNameClaimed(user.id)
   const eventRows = await prisma.event.findMany({
-    where: { promoterId: user.id, date: { gte: sydneyToday() }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND], NOT: { status: 'CANCELLED', statusSource: 'promoter' } },
-    orderBy: { date: 'asc' },
-    take: 48,
-    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, description: true, latitude: true, longitude: true, imageUrl: true, hidden: true, moderationStatus: true, status: true, ...COMMUNITY_REDACTION_SELECT },
+    // Ongoing runs included from a floor a day behind Sydney
+    // (a lagging city's today still counts); shaping drops
+    // finished sessions. Wider take: held-back/hidden rows shape
+    // out below and must not starve the 24 shown.
+    where: { promoterId: user.id, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND, publicSpanEligibility(new Date(sydneyToday().getTime() - 86_400_000))], NOT: { status: 'CANCELLED', statusSource: 'promoter' } },
+    orderBy: [{ date: 'asc' }, { startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
+    take: 240,
+    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, description: true, latitude: true, longitude: true, imageUrl: true, hidden: true, moderationStatus: true, status: true, ...COMMUNITY_REDACTION_SELECT },
   })
   const events = eventRows
     .filter((row) => !heldBackTitle(row.title) && !hiddenFromPublic(row))

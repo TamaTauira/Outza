@@ -4,6 +4,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { addDaysKey, cityToday } from '@/lib/seo'
 import { cityDef } from '@/lib/cities'
 import { buildOuting, editOutingEvents, finishOuting, OUTING_TEMPLATES, type BuiltOuting, type OutingEdit, type OutingEvent, type OutingTemplate } from '@/lib/outings'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, redactCommunityPublic } from '@/lib/community-shared'
 
 export function outingCity(raw: string | undefined | null): string {
   return raw && CITY_NAMES.includes(raw) ? raw : 'Sydney'
@@ -12,6 +13,7 @@ export function outingCity(raw: string | undefined | null): string {
 const OUTING_SELECT = {
   id: true, title: true, date: true, time: true, endTime: true, venueName: true, suburb: true, city: true,
   category: true, isFree: true, price: true, priceMin: true, priceMax: true, ticketUrl: true, latitude: true, longitude: true,
+  status: true, duplicateOfId: true, venueAddress: true, description: true, imageUrl: true, ...COMMUNITY_REDACTION_SELECT,
 } as const
 
 function clockOf(mins: number): string {
@@ -50,16 +52,23 @@ export async function loadOutingEvents(city: string, template?: OutingTemplate):
   const rows = await prisma.event.findMany({
     where: {
       city,
-      duplicateOfId: null,
+      // The shared public-discovery judgement, whole: hidden,
+      // unapproved, in-review, held-back, cancelled and duplicate
+      // rows never build a public outing, and a community/school
+      // pin is redacted below before any stop can carry it.
       status: 'SCHEDULED',
+      AND: [...PUBLIC_DISCOVERY_AND, ...and],
       date: { gte: new Date(`${from}T00:00:00.000Z`), lte: new Date(`${to}T23:59:59.999Z`) },
-      ...(and.length ? { AND: and } : {}),
     },
     orderBy: [{ date: 'asc' }, { time: 'asc' }],
     take: 500,
     select: OUTING_SELECT,
   })
-  return rows.map((row) => ({ ...row, date: row.date.toISOString().slice(0, 10) }))
+  return filterPublicEventRows(rows).map((row) => {
+    const opened = redactCommunityPublic(row)
+    const { venueAddress: _va, description: _d, imageUrl: _i, status: _s, duplicateOfId: _dup, communityKey: _ck, locationVisibility: _lv, childrenInImage: _ci, imageKidSafe: _ks, communityFlags: _cf, ...rest } = opened
+    return { ...rest, date: row.date.toISOString().slice(0, 10) }
+  })
 }
 
 export async function outingsForCity(city: string): Promise<BuiltOuting[]> {

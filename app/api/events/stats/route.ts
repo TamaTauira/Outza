@@ -5,20 +5,20 @@ import { prisma } from '@/lib/prisma'
 import { sydneyToday } from '@/lib/event-store'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
 import { cityQuery, parseSchema } from '@/lib/api-schemas'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, filterPublicEventRows } from '@/lib/community-shared'
 
 export const revalidate = 600
 
 const cachedStats = unstable_cache(async (city: string, day: string) => {
   const today = new Date(`${day}T00:00:00.000Z`)
   const cityWhere = city && CITY_NAMES.includes(city) ? { city } : {}
-  const [total, categories, lastRefresh] = await Promise.all([
-    prisma.event.count({ where: { date: { gte: today }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND], ...cityWhere } }),
-    prisma.event.groupBy({
-      by: ['category'],
-      _count: true,
-      where: { date: { gte: today }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND], ...cityWhere },
-      orderBy: { _count: { category: 'desc' } },
+  // Counted through the shared judgement exactly: held-back/
+  // private titles shape out in code, which no SQL count can
+  // express, so the cached read carries title+category only.
+  const [rows, lastRefresh] = await Promise.all([
+    prisma.event.findMany({
+      where: { date: { gte: today }, AND: [...PUBLIC_DISCOVERY_AND], ...cityWhere },
+      select: { title: true, category: true, status: true, duplicateOfId: true },
     }),
     prisma.refreshLog.findFirst({
       where: { status: 'completed' },
@@ -26,12 +26,15 @@ const cachedStats = unstable_cache(async (city: string, day: string) => {
       select: { endedAt: true },
     }),
   ])
+  const visible = filterPublicEventRows(rows)
+  const byCategory = new Map<string, number>()
+  for (const row of visible) byCategory.set(row.category, (byCategory.get(row.category) ?? 0) + 1)
   return {
-    total,
-    categories: categories.map((c) => ({ name: c.category, count: c._count })),
+    total: visible.length,
+    categories: [...byCategory.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     lastRefresh: lastRefresh?.endedAt?.toISOString() ?? null,
   }
-}, ['event-stats-v3'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+}, ['event-stats-v4'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(request: NextRequest) {
   try {

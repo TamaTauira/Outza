@@ -8,7 +8,7 @@ import { emailDateRange, emailMetaLine } from '@/lib/email-brand'
 import { unsubscribeApiUrl, unsubscribeUrl } from '@/lib/newsletter/links'
 import { eventPath } from '@/lib/seo'
 import { mapsDirectionsUrl } from '@/lib/place'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, hasStoredImage, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, hasStoredImage, redactCommunityPublic } from '@/lib/community-shared'
 import {
   composeWatchEmail,
   emailPlace,
@@ -94,7 +94,7 @@ function toMail(input: Listed): MailEvent {
 
 async function savedUpcoming(userId: string, now = new Date()) {
   const rows = await prisma.savedEvent.findMany({
-    where: { userId, event: { AND: [...PUBLIC_EVENT_AND] } },
+    where: { userId, event: { AND: [...PUBLIC_DISCOVERY_AND] } },
     orderBy: { event: { date: 'asc' } },
     take: 40,
     select: { event: { select: eventBits } },
@@ -136,7 +136,7 @@ async function matchingNew(
       // city's today, so a city still on yesterday (Perth on Monday
       // evening) keeps its listings; the per-event filter judges exactly.
       date: { gte: matchCandidateFloor(cities, now) },
-      AND: [...PUBLIC_EVENT_AND],
+      AND: [...PUBLIC_DISCOVERY_AND],
       OR: or,
     },
     orderBy: [{ date: 'asc' }, { time: 'asc' }],

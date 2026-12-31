@@ -3,7 +3,9 @@ import { prisma } from '@/lib/db'
 import { coordsFitCity } from '@/lib/travel'
 import { geocode, geocodeCached, simplifyQuery, type Geo } from '@/lib/geocode'
 import { itineraryLocateBody, parseSchema } from '@/lib/api-schemas'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, redactCommunityPublic } from '@/lib/community-shared'
+import { chooseFeedPin, refineStoredSection, sectionForLocal } from '@/lib/local-feed'
+import { placeFromText } from '@/lib/venue-place'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,11 +28,24 @@ export async function POST(req: Request) {
     const eventIds = stops.filter((s) => !s.id.startsWith('custom-') && !s.id.startsWith('local-')).map((s) => s.id)
     const localIds = stops.filter((s) => s.id.startsWith('local-')).map((s) => s.id.split('-')[1])
     const [events, locals] = await Promise.all([
-      eventIds.length ? prisma.event.findMany({ where: { id: { in: eventIds }, AND: [...PUBLIC_EVENT_AND] }, select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, ...COMMUNITY_REDACTION_SELECT } }) : [],
-      localIds.length ? prisma.localListing.findMany({ where: { id: { in: localIds } }, select: { id: true, lat: true, lng: true } }) : [],
+      eventIds.length ? prisma.event.findMany({ where: { id: { in: eventIds }, AND: [...PUBLIC_DISCOVERY_AND] }, select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, status: true, duplicateOfId: true, ...COMMUNITY_REDACTION_SELECT } }) : [],
+      // The Local arm carries the feed's own gate, whole (RED #787
+      // H1): APPROVED, unexpired, not a duplicate, title not held
+      // back — an unmoderated or pulled listing's precise pin is
+      // not this door's to give, however the stop id was learned.
+      localIds.length ? prisma.localListing.findMany({ where: { id: { in: localIds }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT }, select: { id: true, title: true, description: true, category: true, suburb: true, city: true, lat: true, lng: true } }) : [],
     ])
-    const evMap = new Map(events.filter((e) => !heldBackTitle(e.title)).map((e) => { const opened = redactCommunityPublic(e); return [e.id, ok(opened.latitude, opened.longitude)] as const }))
-    const loMap = new Map(locals.map((l) => [l.id, ok(l.lat, l.lng)]))
+    const evMap = new Map(filterPublicEventRows(events).map((e) => { const opened = redactCommunityPublic(e); return [e.id, ok(opened.latitude, opened.longitude)] as const }))
+    // Exactly the feed's pin rule (app/api/local feedPin): the
+    // refined section judges, a school section (or a kids-family
+    // listing sited at a named school) gets the suburb centroid,
+    // never the stored precise pin.
+    const loMap = new Map(filterPublicEventRows(locals).map((l) => {
+      const section = refineStoredSection(sectionForLocal(l), l.title, l.description)
+      const place = placeFromText({ city: l.city, suburb: l.suburb })
+      const pin = chooseFeedPin(section, { lat: l.lat, lng: l.lng }, { lat: place.lat, lng: place.lng }, l.title)
+      return [l.id, ok(pin?.lat, pin?.lng)] as const
+    }))
 
     let lookups = 0
     for (const s of stops) {

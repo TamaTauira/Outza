@@ -113,6 +113,31 @@ export const PUBLIC_EVENT_AND = [
 ]
 
 /**
+ * The shared public-discovery judgement (RED #787 M1): the public
+ * arms above, plus not-cancelled and not-a-duplicate-copy, in the
+ * query; heldBackTitle (the private-gathering shaping predicate no
+ * substring arm can express) applied to the rows in hand through
+ * filterPublicEventRows / isPublicEventRow. Every discovery
+ * surface — board, featured, home, newsletter, watch, sitemap,
+ * stats, sponsored, outings, pins — judges by this one pair, so a
+ * private party, a cancelled copy or a duplicate can never surface
+ * on one door while another holds it back. Surfaces that must show
+ * a cancelled row to its saver/owner do not use this; they use
+ * savedRowTombstoned below.
+ */
+export const PUBLIC_DISCOVERY_AND = [
+  ...PUBLIC_EVENT_AND,
+  { status: { not: 'CANCELLED' } },
+  { duplicateOfId: null },
+]
+
+/** Fields isPublicEventRow judges by; selects feeding it carry these. */
+export const PUBLIC_JUDGEMENT_SELECT = {
+  title: true, deletedAt: true, approvalState: true, hidden: true,
+  moderationStatus: true, status: true, duplicateOfId: true,
+} as const
+
+/**
  * Titles that name a gathering the public cannot turn up to (R-45):
  * invitation-only listings, self-described private parties and functions,
  * and the institutional class public search kept returning as if it were
@@ -189,8 +214,15 @@ export function redactCommunityPublic<T extends {
   imageKidSafe?: boolean | null
   communityFlags?: string[] | null
 }>(ev: T): T {
-  if (!ev.communityKey) return ev
-  const school = isSchoolSection(ev.communityKey)
+  // Flags judge on their own, communityKey or not (RED #787 M4): a
+  // row whose key was cleared but whose SCHOOL / CHILDREN_IMAGE
+  // flags or childrenInImage survive is still a school/children
+  // row, and an ingested row with none of these passes untouched.
+  const flags = ev.communityFlags ?? []
+  const school = isSchoolSection(ev.communityKey) || flags.includes('SCHOOL') || flags.includes('SCHOOL_ADDRESS')
+  const gated = !!ev.communityKey || school || flags.includes('SCHOOL_IMAGE') || flags.includes('CHILDREN_IMAGE')
+    || !!ev.childrenInImage || ev.locationVisibility === 'SUBURB'
+  if (!gated) return ev
   const precise = !school && ev.locationVisibility === 'PRECISE'
   const next: T = { ...ev }
   if (!precise) {
@@ -205,10 +237,10 @@ export function redactCommunityPublic<T extends {
     next.latitude = null
     next.longitude = null
     next.locationVisibility = 'SUBURB'
-    if (looksLikeStreetAddress(next.venueName)) next.venueName = ev.suburb ? `School event in ${ev.suburb}` : 'School event'
+    if (looksLikeStreetAddress(next.venueName)) next.venueName = ev.suburb || 'Neighbourhood spot'
     if (typeof next.description === 'string') next.description = stripStreetAddresses(next.description)
   }
-  const flaggedImage = (ev.communityFlags ?? []).includes('SCHOOL_IMAGE')
+  const flaggedImage = flags.includes('SCHOOL_IMAGE') || flags.includes('CHILDREN_IMAGE')
   if (ev.childrenInImage || flaggedImage || (school && !ev.imageKidSafe)) next.imageUrl = null
   return next
 }
@@ -258,12 +290,68 @@ export function isPublicEventRow(ev: {
   approvalState?: string | null
   hidden?: boolean | null
   moderationStatus?: string | null
+  status?: string | null
+  duplicateOfId?: string | null
 } | null | undefined): boolean {
   if (!ev || ev.deletedAt) return false
   if (ev.approvalState && ev.approvalState !== 'APPROVED') return false
   if (isHiddenFromPublic(ev)) return false
+  if (ev.status === 'CANCELLED' || ev.duplicateOfId) return false
   const title = ev.title ?? ''
   return !HELD_BACK_TITLE_TEXT.test(title) && !heldBackTitle(title)
+}
+
+/**
+ * The shaping half of the shared judgement: drop every row the
+ * query arms cannot judge in SQL (held-back/private titles) and,
+ * where the select carried them, cancelled/duplicate rows too.
+ * Rows whose select omitted status/duplicateOfId are judged on
+ * title alone here — their query must carry PUBLIC_DISCOVERY_AND.
+ */
+export function filterPublicEventRows<T extends Parameters<typeof isPublicEventRow>[0]>(rows: T[]): T[] {
+  return rows.filter((row) => isPublicEventRow(row))
+}
+
+/**
+ * Whether a saver's own saved row must collapse to a tombstone
+ * (RED #787 M2): deleted, unapproved, hidden/in-review, or a
+ * held-back/private title. Cancelled and duplicate rows stay in
+ * full for the saver — they saved it, and the cancellation is
+ * exactly what they need to see; discovery surfaces hold those
+ * back through PUBLIC_DISCOVERY_AND instead.
+ */
+/**
+ * Date eligibility for a public list that must include ongoing
+ * runs: upcoming rows, plus a multi-day run still inside its span
+ * (endsAt in future bounded by endDate, or a null-endsAt span
+ * reaching the floor). A future endsAt alone never resurrects an
+ * ancient row. `floor` is the earliest relevant city today.
+ */
+export function publicSpanEligibility(floor: Date, now = new Date()) {
+  return {
+    OR: [
+      { date: { gte: floor }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+      {
+        endsAt: { gt: now },
+        OR: [{ endDate: { gte: floor } }, { endDate: null, date: { gte: floor } }],
+      },
+      { endsAt: null, endDate: { gte: floor } },
+    ],
+  }
+}
+
+export function savedRowTombstoned(ev: {
+  title?: string | null
+  deletedAt?: Date | string | null
+  approvalState?: string | null
+  hidden?: boolean | null
+  moderationStatus?: string | null
+} | null | undefined): boolean {
+  if (!ev || ev.deletedAt) return true
+  if (ev.approvalState && ev.approvalState !== 'APPROVED') return true
+  if (isHiddenFromPublic(ev)) return true
+  const title = ev.title ?? ''
+  return HELD_BACK_TITLE_TEXT.test(title) || heldBackTitle(title)
 }
 
 /**
@@ -274,6 +362,8 @@ export function isPublicEventRow(ev: {
  * to it (asset-only rows are imageless everywhere).
  */
 export function publicImageAllowed(ev: Parameters<typeof isPublicEventRow>[0] & {
+  status?: string | null
+  duplicateOfId?: string | null
   communityKey?: string | null
   locationVisibility?: string | null
   venueName?: string | null

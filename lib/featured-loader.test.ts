@@ -34,8 +34,8 @@ test('the featured loader keeps the board duplicate and deleted-row guards', () 
   const promo = src.slice(src.indexOf('prisma.promotion.findMany'), src.indexOf('const frontRow'))
   assert.ok(promo.includes('duplicateOfId: null'), 'the promotions event filter still excludes merged duplicates')
   assert.ok(promo.includes('deletedAt: null'), 'the promotions event filter still excludes deleted rows')
-  // The organic pools take deletedAt from PUBLIC_EVENT_AND, as before.
-  assert.ok(src.includes('...PUBLIC_EVENT_AND'), 'the organic pools still apply PUBLIC_EVENT_AND (deletedAt: null)')
+  // The organic pools take the shared discovery judgement (deletedAt, status, duplicate, held-back).
+  assert.ok(src.includes('...PUBLIC_DISCOVERY_AND'), 'the organic pools apply the shared discovery judgement')
 })
 
 test('rail card selection still drops blocked statuses in the lib', () => {
