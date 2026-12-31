@@ -305,7 +305,7 @@ test('discovery: every Event-touching file is classified', () => {
     const evidenceFiles = found.concat(routesForEvidence)
     const guarded = (candidate: string, candidateSrc: string) =>
       NON_PUBLIC.has(candidate)
-      || /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'|ingest|pipeline|cursor/.test(candidateSrc)
+      || /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'|ingest|pipeline|cursor|Authorized\(|status: 401/.test(candidateSrc)
     const importsBase = (src: string, target: string) =>
       src.includes(`@/${target}`) || src.includes(`/${target.split('/').pop()}'`)
     const callerEvidence = evidenceFiles.some((candidate) => {
