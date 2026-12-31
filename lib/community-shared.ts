@@ -512,6 +512,10 @@ const JOINED_INSTITUTION_RE = new RegExp(
 const JOIN_REMAINDER_WORDS = new Set<string>([
   ...SCHOOL_EVENT_SHAPES.flatMap((shape) => shape.split(' ')),
   ...SCHOOL_SUFFIX_TERMS, 'campus', 'hall', 'grounds', 'oval', 'gym',
+  // Team names (RED 800 M1): a joined institution+team
+  // (holycrosstigers, stjosephtigers) splits exactly as the
+  // spaced form judges/generalises.
+  ...SCHOOL_TEAM_NAMES,
 ])
 const capitaliseWord = (w: string) => w[0].toUpperCase() + w.slice(1).toLowerCase()
 export function splitInstitutionJoins(text: string): string {
@@ -536,6 +540,10 @@ export function splitInstitutionJoins(text: string): string {
       }
       return m
     })
+    // Single-word bare institution joined to a team name
+    // (trinitydragons, loretohawks — RED 800 M1 parity).
+    .replace(new RegExp(String.raw`\b(${SCHOOL_BARE_INSTITUTIONS.filter((b) => !b.includes(' ')).join('|')})(${[...new Set(SCHOOL_TEAM_NAMES)].join('|')})\b`, 'gi'),
+      (_m, institution: string, team: string) => `${capitaliseWord(institution)} ${capitaliseWord(team)}`)
     // Bare institution / our-lady joins in any casing,
     // optionally joined to the next word.
     .replace(JOINED_INSTITUTION_RE, (m, joined: string, remainder?: string) => {
@@ -571,14 +579,31 @@ function schoolText(value: string | null | undefined): string {
 /** Institution directly + team name, organiser context only
  * (RED 799 L1). Shared by judgement and publicOrganiserName
  * so the two cannot disagree. */
+// Suffix-tolerant tail (RED 800 M1): age grades (U12, Under
+// 12s), a suburb/city, Inc, & Friends, a parenthetical — any
+// tail words at all — still judge, because institution+team
+// at the head of an ORGANISER name is the school signal. The
+// exceptions are the genuine-public shapes: an ensemble /
+// place tail (band, theatre, records, winery, church, ...)
+// is a public act/venue, not a school team, and the named
+// professional club below is exempt for sport/club tails
+// only (an age-grade Dragons tail is a school team again).
+const SCHOOL_TEAM_ENSEMBLE_TAIL = /\b(band|theatre|theater|company|collective|choir|orchestra|ensemble|records|music|label|presents|tribute|winery|vineyard|hotel|tavern|restaurant|cafe|bar|brewery|gallery|museum|cathedral|church|parish|cinema|coffee|bakery|hospital|bank|leagues)\b/i
 const SCHOOL_TEAM_ORGANISER = new RegExp(
-  String.raw`^(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:\s+s|s)?\s+${TEAM_ALT}(?:\s+${alt([...SCHOOL_SPORT_WORDS, 'club', 'association', 'junior', 'senior', ...SCHOOL_EVENT_SHAPES])})*$`, 'i')
-const KNOWN_PRO_TEAM_ORGANISERS = new Set(['st george dragons'])
+  String.raw`^(?:the\s+)?(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:\s+s|s)?\s+${TEAM_ALT}(?:\s+[\w]+)*$`, 'i')
+const KNOWN_PRO_TEAM_ORGANISER = /^st george (?:illawarra )?dragons(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra))*$/
 export function isSchoolTeamOrganiser(name: string): boolean {
   const normalised = normaliseTitleForJudgement(splitInstitutionJoins(joinZeroWidth(name.normalize('NFKC')))).toLowerCase()
-  if (KNOWN_PRO_TEAM_ORGANISERS.has(normalised)) return false
-  return SCHOOL_TEAM_ORGANISER.test(normalised)
+  if (KNOWN_PRO_TEAM_ORGANISER.test(normalised)) return false
+  if (!SCHOOL_TEAM_ORGANISER.test(normalised)) return false
+  // Ensemble/place words in the TAIL (past institution+team)
+  // keep a public act public; the institution+team head
+  // itself carries none of them.
+  const tail = normalised.replace(SCHOOL_TEAM_ORGANISER_HEAD, '')
+  return !SCHOOL_TEAM_ENSEMBLE_TAIL.test(tail)
 }
+const SCHOOL_TEAM_ORGANISER_HEAD = new RegExp(
+  String.raw`^(?:the\s+)?(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:\s+s|s)?\s+${TEAM_ALT}\b`, 'i')
 
 export function schoolContentTreatment(input: {
   section?: string | null
@@ -729,7 +754,7 @@ export function redactSchoolNames(text: string, replacement = 'the school'): str
  * A whole organiser that is just an address withholds. */
 export function publicOrganiserName(name: string | null | undefined): string | null {
   if (!name?.trim()) return null
-  const ensemble = /\b(band|theatre|theater|company|collective|society|club|choir|orchestra|ensemble|presents?)\b/i
+  const ensemble = /\b(band|theatre|theater|company|collective|society|club|choir|orchestra|ensemble|presents?|records|music|label)\b/i
   const SUFFIX = String.raw`(?:st|street|rd|road|ave|avenue|pde|parade|dr|drive|way|cres|crescent|cl|close|lane|ln|tce|terrace|pl|place|blvd|boulevard|circuit|cct|hwy|highway|esplanade|esp|walk|row|square|sq)`
   // Address tail start inside a segment: numbered/range street,
   // unit/shop/suite prefix, PO box (PO / P.O.), corner/cnr.
@@ -739,7 +764,10 @@ export function publicOrganiserName(name: string | null | undefined): string | n
   // corner tails whose suffix is plural/abbreviated or
   // shared ("Corner Smith and Jones Sts", "Cnr Smith/Jones
   // Streets") are address tails too.
-  const TAIL = new RegExp(String.raw`\b(?:(?:unit|shop|suite|level|apt|apartment|lot)\s+[\w-]+\s*,?\s*)?(?:\d{1,5}[a-zA-Z]?(?:\s*[-/]\s*\d{1,5}[a-zA-Z]?)?\s+[A-Za-z0-9][A-Za-z0-9.'’-]*(?:\s+[A-Za-z0-9.'’-]+){0,5}\s+${SUFFIX}\b|(?:g\.?\s?p\.?\s?o\.?|p\.?\s?o\.?)\s*box(?:\s+\d+)?\b|locked\s+bag(?:\s+\d+)?\b|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s*(?:and|&|\/)\s*[A-Za-z0-9.'’-]+)?(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+${SUFFIX}\b(?:\s+(?:and|&|\/)\s+[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b)?)`, 'i')
+  // RED 800 L-c: box/bag numbers with no space (PO Box123,
+  // POBox123, Locked Bag123) and suffix-less corners
+  // (Corner of Smith & Jones, Cnr Smith/Jones) are tails too.
+  const TAIL = new RegExp(String.raw`\b(?:(?:unit|shop|suite|level|apt|apartment|lot)\s+[\w-]+\s*,?\s*)?(?:\d{1,5}[a-zA-Z]?(?:\s*[-/]\s*\d{1,5}[a-zA-Z]?)?\s+[A-Za-z0-9][A-Za-z0-9.'’-]*(?:\s+[A-Za-z0-9.'’-]+){0,5}\s+${SUFFIX}\b|(?:g\.?\s?p\.?\s?o\.?|p\.?\s?o\.?)\s*box(?:\s*\d+)?(?![a-z])|locked\s+bag(?:\s*\d+)?(?![a-z])|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s*(?:and|&|\/)\s*[A-Za-z0-9.'’-]+)?(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+${SUFFIX}\b(?:\s+(?:and|&|\/)\s+[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b)?|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,2}\s*(?:and|&|\/)\s*[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,2}\b)`, 'i')
   const UNIT_ONLY = /^(?:unit|shop|suite|level|apt|apartment|lot)\s+[\w-]+$/i
   const SUBURB_POSTCODE = /^[A-Za-z][A-Za-z'’ -]*\s+(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\s+\d{4}$/i
   const STATE_POSTCODE = /^(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\s+\d{4}$/i
@@ -801,7 +829,15 @@ export function publicOrganiserName(name: string | null | undefined): string | n
     if (tailAt === 0) {
       // Address-first: ensemble tail keeps the name
       // ("12 Smith Street Theatre Company"), else drop whole.
-      if (ensemble.test(seg) && new RegExp(String.raw`\b${SUFFIX}\s+(?:band|theatre|theater|company|collective|society|club|choir|orchestra|ensemble)\b`, 'i').test(seg)) cleaned.push(seg)
+      // RED 800 L-c: the ensemble keep is not street-suffix
+      // only — "Locked Bag Records" / "GPO Box Band" are
+      // ensemble names whose head merely looks like a box
+      // address (no box number), and a corner-phrase ensemble
+      // ("Corner Smith & Jones Band") likewise keeps whole.
+      const ensembleWord = String.raw`(?:band|theatre|theater|company|collective|society|club|choir|orchestra|ensemble|records|music|label)`
+      if (ensemble.test(seg) && (new RegExp(String.raw`\b${SUFFIX}\s+${ensembleWord}\b`, 'i').test(seg)
+        || new RegExp(String.raw`^(?:(?:g\.?\s?p\.?\s?o\.?|p\.?\s?o\.?)\s*box|locked\s+bag)(?![\s]*\d)\s+${ensembleWord}\b`, 'i').test(seg)
+        || new RegExp(String.raw`^(?:corner|cnr)\.?\s+(?:of\s+)?.+\s${ensembleWord}$`, 'i').test(seg))) cleaned.push(seg)
       return
     }
     const head = seg.slice(0, tailAt).replace(/[\s,:;/@|–—-]+$/, '').trim()
@@ -815,7 +851,17 @@ export function publicOrganiserName(name: string | null | undefined): string | n
   // sports form — the institution generalises, the team name
   // (not identifying on its own) stays.
   if (isSchoolTeamOrganiser(joined)) {
-    return joined.replace(new RegExp(String.raw`^(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:['’]s|['’]|s)?\s+`, 'i'), 'the school ')
+    // Generalise on the join-split form judgement used (RED
+    // 800 M1): holycross / HolyCross / hOlYcRoSs / StJoseph /
+    // ourlady / holycrosstigers all split first, so the
+    // institution prefix the regex removes is the spaced one
+    // judgement saw — never the raw joined string.
+    const split = splitInstitutionJoins(joinZeroWidth(joined.normalize('NFKC')))
+    const SEP = String.raw`[\s\-_./|]+`
+    const BARE_SEP = alt(SCHOOL_BARE_INSTITUTIONS, SEP)
+    return split.replace(
+      new RegExp(String.raw`^(?:the${SEP})?(?:${BARE_SEP}|our${SEP}lady|(?:st|saint)\.?${SEP}${SAINT_ALT})(?:['’]s|['’]|s)?${SEP}`, 'i'),
+      'the school ')
   }
   return schoolContentTreatment({ organiserName: joined }) ? redactSchoolNames(joined) : joined
 }

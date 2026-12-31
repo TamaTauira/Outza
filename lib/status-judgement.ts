@@ -49,9 +49,9 @@
  * statuses cannot match: SCHEDULED/RESCHEDULED carry no a/n,
  * POSTPONED no c/a/l, SOLD_OUT no c/a/n, ON_SALE no c. The
  * negated spellings rescue by exact IN (one arm, second),
- * including space/tab/newline-padded, trailing-punctuation
- * and fullwidth-uppercase forms of the common separators
- * (RED 798 L2, RED 799 L6).
+ * generated for the classes enumerated at
+ * NEGATED_CANCELLED_SPELLINGS below (RED 798 L2, RED 799 L6,
+ * widened RED 800 L-a/L-b).
  *
  * Declared residuals, accurate as of RED 799:
  *  - Fail-closed in SQL only (SQL hides, JS does not label
@@ -59,16 +59,28 @@
  *    variant forms ('CLINICAL'/'CANAL_LOCK' style compounds
  *    hide; 'CANCELLATION_PENDING' is JS-cancelled anyway).
  *    Known plausible live statuses of that shape rescue by
- *    exact IN (NON_CANCELLED_STATUS_ALLOWLIST: FINAL_CALL,
- *    LAST_CHANCE, LOCAL_ANNOUNCEMENT, CANCER_AWARENESS_WALK);
+ *    exact IN, with the same generated separator/padding/
+ *    punctuation variants as the negations
+ *    (NON_CANCELLED_STATUS_ALLOWLIST: FINAL_CALL, LAST_CHANCE,
+ *    LOCAL_ANNOUNCEMENT, CANCER_AWARENESS_WALK — RED 800 L-a);
  *    an unlisted compound of the same shape still hides in
- *    SQL-only consumers until it is allowlisted. Negated
- *    forms with separator runs outside the generated set
- *    (triple spaces, mixed separators, carriage-return or
- *    mixed padding), zero-width or accented negations, and
- *    padded negations of the exotic separators (only
- *    space/_/-/joined spellings carry padded variants) also
- *    hide in SQL only.
+ *    SQL-only consumers until it is allowlisted. The precise
+ *    generated boundary (RED 800 L-b): separators are the
+ *    CANCELLED_SEPARATORS list (single/double space, tab,
+ *    double tab, -/--, _/__, ' - ', ' -', '- ', ., .., /, //,
+ *    |, ||, :, ::, ;, ;;, backslash, VT, FF, CR, NBSP,
+ *    joined); padding is ONE lead and/or trail character from
+ *    space/tab/newline/CR/VT/FF/NBSP, or a double space/tab
+ *    on one side, for the common separators (space/-/_
+ *    /joined) and the allowlist separator forms; trailing
+ *    punctuation is exactly one of . ! , : ; or !!, and
+ *    bracketed forms are (...) / [...] whole-status, same
+ *    bases. Outside that boundary — triple-or-longer padding
+ *    or separator runs, mixed padding characters, padding
+ *    COMBINED with punctuation/brackets, padded exotic
+ *    separators, zero-width or accented negations — a
+ *    JS-not-cancelled spelling still hides in SQL only. The
+ *    corpus test pins examples of each declared class.
  *  - Fail-open in SQL only: a JS-cancelled spelling whose c, a,
  *    n or l appears ONLY in a fold outside the generated
  *    Latin ranges (mathematical 𝑎, superscript, squared
@@ -81,7 +93,7 @@
  */
 export const CANCELLED_STEMS = ['cancelled', 'canceled', 'cancellation'] as const
 export const CANCELLED_NEGATORS = ['not', 'never'] as const
-export const CANCELLED_SEPARATORS = [' ', '  ', '\t', '-', '_', '.', '/', '|', ':', '', '\u00a0'] as const
+export const CANCELLED_SEPARATORS = [' ', '  ', '\t', '\t\t', '-', '--', '_', '__', ' - ', ' -', '- ', '.', '..', '/', '//', '|', '||', ':', '::', ';', ';;', '\\', '\v', '\f', '\r', '', '\u00a0'] as const
 export const UNCANCELLED_FORMS = [
   'uncancelled', 'uncanceled', 'un-cancelled', 'un-canceled',
   'un_cancelled', 'un_canceled', 'un cancelled', 'un canceled',
@@ -92,7 +104,7 @@ const toFullwidth = (value: string) =>
 
 /** Every generated whole-status negated spelling (lowercase;
  * SQL equals is case-insensitive, JS normalises case). */
-export const NEGATED_CANCELLED_SPELLINGS: string[] = [
+export const NEGATED_CANCELLED_SPELLINGS: string[] = [...new Set([
   ...CANCELLED_NEGATORS.flatMap((negator) =>
     CANCELLED_STEMS.flatMap((stem) =>
       CANCELLED_SEPARATORS.map((sep) => `${negator}${sep}${stem}`))),
@@ -132,7 +144,28 @@ export const NEGATED_CANCELLED_SPELLINGS: string[] = [
         return ['\t', '\n'].flatMap((lead) => [`${lead}${base}`, `${base}${lead}`, ...['\t', '\n'].map((trail) => `${lead}${base}${trail}`)])
       }))),
   ...UNCANCELLED_FORMS.flatMap((form) => [`\t${form}`, `${form}\n`, `\t${form}\n`]),
-]
+  // RED 800 L-b widened classes, common separators only:
+  // VT/FF/NBSP/CR padding (lead, trail, both), double-space /
+  // double-tab lead and trail, trailing , : ; !! and
+  // bracketed whole-status forms. Combinations of padding
+  // with punctuation/brackets are the declared remainder.
+  ...CANCELLED_NEGATORS.flatMap((negator) =>
+    CANCELLED_STEMS.flatMap((stem) =>
+      [' ', '-', '_', ''].flatMap((sep) => {
+        const base = `${negator}${sep}${stem}`
+        return [
+          ...['\v', '\f', '\u00a0', '\r'].flatMap((pad) => [`${pad}${base}`, `${base}${pad}`, `${pad}${base}${pad}`]),
+          `  ${base}`, `${base}  `, `\t\t${base}`, `${base}\t\t`,
+          `${base},`, `${base}:`, `${base};`, `${base}!!`,
+          `(${base})`, `[${base}]`,
+        ]
+      }))),
+  ...UNCANCELLED_FORMS.flatMap((form) => [
+    ...['\v', '\f', '\u00a0', '\r'].flatMap((pad) => [`${pad}${form}`, `${form}${pad}`, `${pad}${form}${pad}`]),
+    `  ${form}`, `${form}  `, `${form},`, `${form}:`, `${form};`, `${form}!!`,
+    `(${form})`, `[${form}]`,
+  ]),
+])]
 
 /**
  * Plausible live statuses that carry c+a+n+l and would
@@ -144,6 +177,35 @@ export const NEGATED_CANCELLED_SPELLINGS: string[] = [
 export const NON_CANCELLED_STATUS_ALLOWLIST = [
   'FINAL_CALL', 'LAST_CHANCE', 'LOCAL_ANNOUNCEMENT', 'CANCER_AWARENESS_WALK',
 ] as const
+
+/**
+ * Generated allowlist spellings (RED 800 L-a): the rescue is
+ * not exact-string only. Each allowlisted status rescues in
+ * every separator form (FINAL-CALL, FINAL CALL, FINAL.CALL,
+ * joined, double separators, ...), with the same padding
+ * class as the negations (FINAL_CALL␣, ␣FINAL_CALL, tab/VT/
+ * FF/NBSP/CR, double space) and the same trailing-
+ * punctuation / bracketed class (LAST_CHANCE!) on the common
+ * separators (underscore/space/hyphen), exactly as the
+ * negations. Padding combined with punctuation, padded
+ * exotic-separator forms, and unlisted c+a+n+l compounds
+ * remain the declared SQL-only fail-closed remainder.
+ */
+export const NON_CANCELLED_ALLOWLIST_SPELLINGS: string[] = [...new Set(
+  NON_CANCELLED_STATUS_ALLOWLIST.flatMap((status) => {
+    const words = status.toLowerCase().split('_')
+    const bases = ['_', '-', ' ', '', '.', '/', '|', ':', ';', '\t', '__', '--', ' - ']
+      .map((sep) => words.join(sep))
+    const common = ['_', '-', ' '].map((sep) => words.join(sep))
+    return [...bases, ...common.flatMap((base) => [
+      ...[' ', '\t', '\n', '\r', '\v', '\f', '\u00a0'].flatMap((pad) => [`${pad}${base}`, `${base}${pad}`, `${pad}${base}${pad}`]),
+      `  ${base}`, `${base}  `,
+      `\t${base}\n`, `\n${base}\t`,
+      `${base}.`, `${base}!`, `${base},`, `${base}:`, `${base};`, `${base}!!`,
+      `(${base})`, `[${base}]`,
+    ])]
+  }),
+)]
 
 /**
  * Letter variants for the SQL conjunction (RED 798 M1,
@@ -248,7 +310,7 @@ export const NOT_CANCELLED_STATUS_WHERE = {
     // board/Ask query and per-row OR evaluation timed out live
     // search (RED 797 M-b measurement). The IN list carries the
     // negated spellings plus the plausible-live allowlist.
-    { status: { in: [...NEGATED_CANCELLED_SPELLINGS, ...NON_CANCELLED_STATUS_ALLOWLIST], mode: 'insensitive' as const } },
+    { status: { in: [...NEGATED_CANCELLED_SPELLINGS, ...NON_CANCELLED_ALLOWLIST_SPELLINGS], mode: 'insensitive' as const } },
   ],
 }
 

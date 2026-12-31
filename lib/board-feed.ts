@@ -8,7 +8,7 @@ import { CITY_NAMES, boardCitiesFor, cityDef } from '@/lib/cities'
 import { areaGroupFor, categoryStyles, knownCategories, knownSubTags, matchesAreaGroup, presentListing } from '@/lib/categories'
 import { addressInOtherState, isPastEvent, namesAnotherTown } from '@/lib/seo'
 import { coordsFitCity } from '@/lib/travel'
-import { collapseShowings, createShowingCollapser, hiddenFromPublic, type PublicSession, type ShowingCollapser } from '@/lib/listing-visibility'
+import { collapseShowings, createShowingCollapser, hiddenFromPublic, sameShowing, type PublicSession, type ShowingCollapser } from '@/lib/listing-visibility'
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
@@ -261,7 +261,11 @@ export function filterCollapsedBoardRows(rows: ShapedBoardRow[], city: string, c
       shown = oracleShape ? [] : shown.filter((e) => presentedSuburbMatches(e, suburb))
     }
   }
-  if (isFree) shown = shown.filter((e) => !isPaidListing(e))
+  // Free means stated free (RED 800 L-d): a slot whose copies
+  // disagree on price resolves to unknown (isFree false,
+  // price null) and must not pass the free filter on
+  // not-paid alone.
+  if (isFree) shown = shown.filter((e) => e.isFree && !isPaidListing(e))
   if (maxPrice != null) {
     shown = shown.filter((e) => {
       if (e.isFree) return !isPaidListing(e)
@@ -272,7 +276,10 @@ export function filterCollapsedBoardRows(rows: ShapedBoardRow[], city: string, c
 }
 
 /** Whole-set shaping: shape, collapse, filter. The gather
- * path produces the identical sequence incrementally. */
+ * path produces the identical sequence incrementally OVER
+ * THE GATHERED ROWS (RED 800 L-d: page mode stops early, so
+ * a duplicate copy beyond the gathered chunks never merges
+ * into its slot — see gatherBoardRows). */
 export function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT }>[], city: string, categories: string[], suburb: string, isFree = false, maxPrice: number | null = null, search = '') {
   return filterCollapsedBoardRows(collapseShowings(shapeBoardRows(events, city, search)), city, categories, suburb, isFree, maxPrice)
 }
@@ -287,8 +294,9 @@ type ShowingRow = PublicSession & { id: string; date: Date }
  * showing collapser (RED 799 M-A): slot state — winner,
  * profile, every copy's price statement — carries across
  * shaping slices and scan chunks, so collapse semantics are
- * whole-set semantics over the gathered rows however the
- * slices fall. A repeated id is one listing, dropped before
+ * identical to whole-set collapse OVER THE GATHERED ROWS
+ * however the slices fall (RED 800 L-d: not whole-set
+ * identity beyond the gathered chunks in page mode). A repeated id is one listing, dropped before
  * the collapser (the same row re-read across a chunk edge is
  * not a second price statement).
  */
@@ -382,6 +390,26 @@ export interface BoardGatherOutcome<T> {
  * whose merged price/category filters it out never fills the
  * page on paper (RED 799 M-A).
  *
+ * Page-mode duplicate boundary (RED 800 L-d, declared): the
+ * gathered sequence is identical to whole-set shaping over
+ * the gathered rows only. A duplicate copy in a chunk page
+ * mode never fetched does not merge into its page slot, so
+ * the slot's winner/merged price — and a free/price filter
+ * verdict on it — can differ from whole-set shaping (402-row
+ * construction: free copy first, paid copy last, page-mode
+ * free filter includes the slot whole-set excludes). Two
+ * mitigants, neither a guarantee: (1) duplicate-aware
+ * lookahead shapes candidate copies from the unshaped
+ * remainder of the already-fetched chunk (same day + title/
+ * venue token overlap) and merges those that collapse into
+ * a gathered slot, at no extra query; (2) the scan order
+ * (date, time, title, id) clusters same-showing copies —
+ * same day, start within 45 minutes, similar title — so a
+ * copy beyond the fetched chunk needs hundreds of intervening
+ * same-day rows in that time/title window, or the title-sort
+ * equivalent. Exact mode gathers the whole set and has no
+ * such boundary. totalExact:false already flags page mode.
+ *
  * Deep pages (RED 799 L5, declared): page N re-gathers from
  * the start of the matching set — there is no cursor into a
  * shaped sequence whose order depends on collapse — so a
@@ -443,6 +471,40 @@ export async function gatherBoardRows<T extends ShowingRow>(
           shapedAll = true
         } else {
           shapedAll = at + SHAPE_SLICE >= events.length
+          // Duplicate-aware lookahead (RED 800 L-d): shape
+          // only remainder rows that could copy a gathered
+          // slot (same day, title/venue token overlap) and
+          // merge those that do collapse into one. No extra
+          // query, and distinct remainder rows stay unshaped,
+          // so page-mode latency and the lower-bound total
+          // are unchanged. Copies in unfetched chunks remain
+          // the declared boundary above.
+          if (remainder > 0) {
+            // Distinctive-token gate: a candidate must share a
+            // >=5-letter title token AND venue token with one
+            // gathered slot on the same day, so generic words
+            // (gig/hall/live) never shape the whole remainder.
+            const tokens = (v?: string | null) => new Set((v ?? '').toLowerCase()
+              .split(/[^a-z0-9]+/).filter((w) => w.length >= 5))
+            const slots = gather.rows.map((r) => ({
+              day: r.date.toISOString().slice(0, 10),
+              title: tokens(r.title), venue: tokens(r.venueName),
+            }))
+            const candidates = events.slice(at + SHAPE_SLICE).filter((raw) => {
+              const row = raw as { date?: Date | string; title?: string; venueName?: string }
+              const day = row.date instanceof Date ? row.date.toISOString().slice(0, 10)
+                : typeof row.date === 'string' ? row.date.slice(0, 10) : ''
+              if (!day) return false
+              const title = tokens(row.title)
+              const venue = tokens(row.venueName)
+              return slots.some((slot) => slot.day === day
+                && [...title].some((w) => slot.title.has(w))
+                && [...venue].some((w) => slot.venue.has(w)))
+            })
+            for (const row of shape(candidates as never[])) {
+              if (gather.rows.some((slot) => sameShowing(slot, row))) gatherShapedRow(gather, row)
+            }
+          }
         }
         break
       }
@@ -461,12 +523,17 @@ export async function gatherBoardRows<T extends ShowingRow>(
     exhausted,
     scanTruncated,
     totalExact: exhausted && !scanTruncated,
-    // Honest hasMore at the scan cap (RED 799 L5): a truncated
-    // scan does not know the set ended, so hasMore claims the
-    // possible next page (totalPages = page + 1) instead of
-    // silently ending the board; scanTruncated rides beside
-    // it in the API for any consumer that wants the reason.
-    hasMore: rows.length > plan.pageEnd || scanTruncated,
+    // Bounded hasMore (RED 800 L-e, superseding RED 799 L5):
+    // hasMore claims only a next page this gather can serve
+    // (rows past the page end). scanTruncated alone no longer
+    // claims one — at the cap every deeper page re-gathers
+    // the same capped scan and slices empty, so totalPages
+    // grew by one forever (400 identical rows, cap 300,
+    // collapsed 1, hasMore true on every page). The partial
+    // total stays honest via totalExact:false + scanTruncated
+    // riding beside it; the events route also stops claiming
+    // a further page past an empty page.
+    hasMore: rows.length > plan.pageEnd,
   }
 }
 

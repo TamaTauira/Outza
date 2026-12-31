@@ -230,8 +230,10 @@ function sameShowingProfile(a: ShowingProfile, b: ShowingProfile): boolean {
  * at slice boundaries (first-seen copy kept, second copy's
  * price never merged, winner never re-picked). Feeding every
  * shaped row through ONE collapser makes the gathered result
- * identical to whole-set collapseShowings over the same rows
- * in the same order, however the slices fall.
+ * identical to whole-set collapseShowings over THE GATHERED
+ * ROWS in the same order, however the slices fall (RED 800
+ * L-d: page mode may never gather a later duplicate copy;
+ * that boundary is declared in lib/board-feed).
  */
 export interface ShowingCollapser<T extends PublicSession> {
   /** Adds one row. Returns true when it opens a new slot. */

@@ -356,6 +356,14 @@ async function drainPending(userId: string): Promise<boolean> {
     }
     if (r === 'quarantined') {
       quarantineRefusals.push(c.id)
+      // Signalled refusal = merge-over-cap (RED 800 L-f): the
+      // server will not write past the cap and will not drop
+      // the tail silently, so retrying unchanged can never
+      // land. Surface the sync issue immediately, prompting
+      // acknowledgeQuarantine (drop tail) or trimming the
+      // collection so the merge fits — not after the bounded
+      // retry limit. The op stays queued either way.
+      if (signalled) noteSyncIssue(c.id)
       failedUpserts.push(c)
     } else if (r === 'retry') failedUpserts.push(c)
     else {
@@ -453,11 +461,16 @@ function enqueueAccountTask(userId: string, task: () => Promise<void>): Promise<
 }
 
 let collectionsSyncMissed = false
-/** Honest sync-issue surface (RED 799 L2): collection ids
- * whose queued edit hit the bounded quarantine-retry limit.
- * The op stays queued (never silently dropped); the hook
- * exposes this so a surface can tell the person, and a fresh
- * edit or acknowledgeQuarantine re-arms it. */
+/** Honest sync-issue surface (RED 799 L2, RED 800 L-f):
+ * collection ids whose queued edit hit the bounded
+ * quarantine-retry limit, or whose signalled merge was
+ * refused over-cap (acknowledge-or-trim prompt). The op
+ * stays queued (never silently dropped); the hook exposes
+ * this so a surface can tell the person, and a fresh edit
+ * or acknowledgeQuarantine re-arms it. Declared: this set
+ * is in-memory only — after a reload it is re-derived on
+ * the next drain (attempts persist in the pending queue;
+ * a signalled over-cap refusal re-surfaces immediately). */
 const collectionsSyncIssues = new Set<string>()
 export const COLLECTIONS_QUARANTINE_RETRY_LIMIT = 3
 function noteSyncIssue(id: string) {
@@ -526,7 +539,11 @@ export function syncCollectionsWithAccount(userId: string): Promise<void> {
  * the deliberate, person-chosen counterpart to the default
  * merge-preserve; on success the queued op and its retry
  * attempts clear. Returns false when the post did not land
- * (op stays queued and surfaced).
+ * (op stays queued and surfaced). Declared (RED 800 L-f):
+ * an acknowledge carrying a stamp the server has moved past
+ * 409s stale like any upsert — the newer server version
+ * wins and the acknowledge must be re-issued from a fresh
+ * sync; it never force-drops a tail under a newer edit.
  */
 export async function acknowledgeQuarantinedCollection(userId: string, collection: Collection): Promise<boolean> {
   const r = await postCollection(userId, {
