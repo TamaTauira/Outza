@@ -42,6 +42,7 @@ export interface SavedEvent {
   friendsGoing?: string[]
   status?: string | null
   statusSource?: string | null
+  statusSourceLabel?: string | null
   source?: string | null
   verified?: boolean
   lastVerifiedAt?: string | null
@@ -130,7 +131,7 @@ function snapshotOf(ev: SavedEvent): SavedEvent {
     ...(ev.priceMax != null ? { priceMax: ev.priceMax } : {}),
     ...(ev.venueAddress ? { venueAddress: ev.venueAddress } : {}),
     ...(ev.status ? { status: ev.status } : {}),
-    ...(ev.statusSource ? { statusSource: ev.statusSource } : {}),
+    ...(ev.statusSourceLabel ? { statusSourceLabel: ev.statusSourceLabel } : {}),
     ...(ev.source ? { source: ev.source } : {}),
     ...(ev.verified ? { verified: true } : {}),
     ...(ev.lastVerifiedAt ? { lastVerifiedAt: ev.lastVerifiedAt } : {}),
