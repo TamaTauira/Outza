@@ -237,7 +237,7 @@ export function redactCommunityPublic<T extends {
     next.latitude = null
     next.longitude = null
     next.locationVisibility = 'SUBURB'
-    if (looksLikeStreetAddress(next.venueName)) next.venueName = ev.suburb ? `School event in ${ev.suburb}` : 'School event'
+    if (looksLikeStreetAddress(next.venueName)) next.venueName = ev.suburb || 'Neighbourhood spot'
     if (typeof next.description === 'string') next.description = stripStreetAddresses(next.description)
   }
   const flaggedImage = flags.includes('SCHOOL_IMAGE') || flags.includes('CHILDREN_IMAGE')
