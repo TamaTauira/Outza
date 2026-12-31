@@ -75,7 +75,7 @@ test('the Ask sheet carries no visible preamble (R-38)', () => {
 
 test('Ask answers pass through the shared private-gathering hold (R-45 on Ask)', () => {
   const route = read('../app/api/ai-search/route.ts')
-  assert.ok(route.includes("import { heldBackTitle } from '@/lib/community-shared'"), 'Ask must use the shared predicate, not a fork')
+  assert.match(route, /import \{[^}]*\bheldBackTitle\b[^}]*\} from '@\/lib\/community-shared'/, 'Ask must use the shared predicate, not a fork')
   assert.ok(route.includes('if (heldBackTitle(e.title)) return false'), 'candidate rows must be held inside run(), so every pass is covered')
 })
 

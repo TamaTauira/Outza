@@ -51,7 +51,8 @@ test('list and map payloads omit descriptions and raw ingest blobs', () => {
   // rows are never spread into those components.
   assert.match(guideLanding, /const \{ description: _description, locationVisibility: _lv, childrenInImage: _ci, imageKidSafe: _ks, communityFlags: _cf, \.\.\.rest \} = e/)
   assert.equal(guideLanding.includes('...e, date:'), false)
-  const guide = landing.slice(landing.indexOf('async function queryGuideRows'), landing.indexOf('localListing.findMany'))
+  const guideStart = landing.indexOf('async function queryGuideRows')
+  const guide = landing.slice(guideStart, landing.indexOf('localListing.findMany', guideStart))
   // Guide inventory selects description for server-side community
   // redaction only (RED #786); inventory rows never reach a client.
   assert.equal(guide.includes('description: true'), true)
