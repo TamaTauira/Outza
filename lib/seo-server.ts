@@ -84,7 +84,7 @@ const landingScanSelect = (() => {
 const totalsScanSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true,
   venueName: true, venueAddress: true, suburb: true, city: true, ticketUrl: true, source: true, description: true,
-  category: true, subTags: true, isFree: true, isLGBTI: true, status: true, duplicateOfId: true,
+  category: true, subTags: true, isFree: true, isLGBTI: true, status: true, duplicateOfId: true, organiserName: true,
   ...COMMUNITY_REDACTION_SELECT,
 } satisfies Prisma.EventSelect
 
@@ -1060,7 +1060,7 @@ const cachedSuburbs = unstable_cache(
     if (!city) return [] as SuburbCount[]
     return queryCitySuburbs(city, today, min)
   },
-  ['city-suburbs-v4'],
+  ['city-suburbs-v5'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1139,7 +1139,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v6'],
+  ['landing-data-v7'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1166,7 +1166,7 @@ const cachedTopicTotal = unstable_cache(
     if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
-  ['topic-total-v4'],
+  ['topic-total-v5'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1452,7 +1452,7 @@ const cachedSuburbTotals = unstable_cache(
     const totals = await queryCitySuburbTotals(city, today)
     return { totals, computedAt: Date.now() }
   },
-  ['city-suburb-totals-v4'],
+  ['city-suburb-totals-v5'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1808,7 +1808,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v7'],
+  ['guide-model-v8'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the
