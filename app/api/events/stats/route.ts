@@ -42,10 +42,13 @@ const cachedStats = unstable_cache(async (city: string, day: string) => {
   }
   return {
     total: visible.length,
+    // Truncation signal (RED 792 Low): at the scan cap the
+    // total is a lower bound and says so.
+    truncated: rows.length >= 20_000,
     categories: [...byCategory.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     lastRefresh: lastRefresh?.endedAt?.toISOString() ?? null,
   }
-}, ['event-stats-v6'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+}, ['event-stats-v7'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(request: NextRequest) {
   try {
@@ -57,6 +60,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(stats, { headers: publicCacheHeaders(PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS) })
   } catch (err: any) {
     console.error('Error fetching stats:', err?.message)
-    return NextResponse.json({ total: 0, categories: [], lastRefresh: null }, { status: 500 })
+    return NextResponse.json({ total: 0, categories: [], lastRefresh: null, truncated: false }, { status: 500, headers: { 'cache-control': 'no-store' } })
   }
 }

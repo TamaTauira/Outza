@@ -9,7 +9,7 @@ import { COMMUNITY_REDACTION_SELECT, isSchoolTreatmentRow, redactCommunityPublic
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
-  const me = await getSessionUser()
+  const me = await getSessionUser().catch(() => null)
   if (!me) return unauthorized()
   const rows = await prisma.savedEvent.findMany({
     where: { userId: me.id, event: { OR: [{ date: { gte: new Date(Date.now() - 400 * 86_400_000) } }, { endDate: { gte: new Date(Date.now() - 86_400_000) } }, { endsAt: { gt: new Date() } }] } },

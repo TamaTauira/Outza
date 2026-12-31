@@ -1,4 +1,5 @@
 /** Client-safe constants for local business recommendations. */
+import { safeHttpUrl } from './safe-url'
 export const LOCAL_AD_KINDS = [
   { key: 'DINING', label: 'Dinner', hint: 'Restaurant or pre-show dining' },
   { key: 'BAR', label: 'Bar', hint: 'Drinks before or after' },
@@ -41,11 +42,11 @@ export function serialiseLocalAdUrl(raw: string): string | null {
   let s = raw.trim()
   if (!s) return null
   if (!/^https?:\/\//i.test(s)) s = `https://${s}`
-  try {
-    const u = new URL(s)
-    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.') || u.port || u.username || u.password) return null
-    return u.toString()
-  } catch { return null }
+  // Shared URL judgement (RED 792 Low/M8): credentials and
+  // private hosts refuse, a legitimate non-default port stays.
+  const clean = safeHttpUrl(s)
+  if (!clean || !/^https?:\/\//i.test(clean)) return null
+  try { return new URL(clean).toString() } catch { return null }
 }
 
 /** One live recommendation per event. A second purchase is refused so ads cannot stack on the same listing. */

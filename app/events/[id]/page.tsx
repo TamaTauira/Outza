@@ -58,7 +58,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: ended ? `${name} has ended · ${ev.city}` : `${status}${name} · ${dateLabel} · ${ev.city}`,
     description: desc.slice(0, 300),
     alternates: { canonical: ev.communityKey === 'school-fundraisers' ? `/events/listing-${ev.id}` : eventPath(ev) },
-    robots: ended || ev.duplicateOfId ? { index: false, follow: true } : undefined,
+    robots: ended || ev.isDuplicate ? { index: false, follow: true } : undefined,
     openGraph: { title: ended ? `${name} has ended · ${ev.city} · VibePeep` : `${status}${name} · ${dateLabel} · ${ev.city} · VibePeep`, description: desc.slice(0, 200), type: 'website', url: ev.communityKey === 'school-fundraisers' ? `/events/listing-${ev.id}` : eventPath(ev), images: [image] },
     twitter: {
       card: 'summary_large_image',
@@ -110,7 +110,7 @@ export default async function EventPage({ params, searchParams }: Props) {
   const origin = siteUrl()
   const ev = data.event
   const ended = resolveEventEnded(ev, ev.occurrences)
-  const ld = !ev.duplicateOfId && !ended ? eventJsonLd(ev, origin) : null
+  const ld = !ev.isDuplicate && !ended ? eventJsonLd(ev, origin) : null
   const initial = JSON.parse(JSON.stringify(data))
 
   return (

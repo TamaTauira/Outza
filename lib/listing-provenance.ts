@@ -39,11 +39,10 @@ export type ListingProvenance = {
 }
 
 function httpUrl(value: string | null | undefined): string | null {
-  // Judged, not merely http-shaped (RED #790 M8): credentials,
-  // private hosts and odd ports never leave as provenance.
+  // Judged, not merely http-shaped (RED #790 M8): credentials
+  // and private hosts never leave as provenance.
   const safe = safeHttpUrl(value)
   if (!safe || !/^https?:\/\//i.test(safe)) return null
-  try { if (new URL(safe).port) return null } catch { return null }
   return safe
 }
 

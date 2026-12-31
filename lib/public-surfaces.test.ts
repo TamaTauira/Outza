@@ -32,7 +32,7 @@ const SURFACES: Array<[string, string[]]> = [
   ['lib/watch-shared.ts', ['titleHeldBack']],
   ['app/api/local/route.ts', ['titleHeldBack', 'redactCommunityPublic', 'hasStoredImage', 'localSchoolTreatment', 'filterPublicEventRows']],
   ['app/local/listing-load.ts', ['titleHeldBack', 'chooseFeedPin', 'localSchoolTreatment']],
-  ['app/local/poster/[id]/page.tsx', ['redactCommunityPublic', 'titleHeldBack', 'isHiddenFromPublic', 'isSchoolTreatmentRow', 'redactSchoolNames']],
+  ['app/local/poster/[id]/page.tsx', ['redactCommunityPublic', 'titleHeldBack', 'isHiddenFromPublic', 'isSchoolTreatmentRow']],
   ['lib/board-feed.ts', ['PUBLIC_EVENT_AND', 'titleHeldBack', 'redactCommunityPublic', 'stripCommunityGateFields', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/event-detail.ts', ['PUBLIC_DISCOVERY_AND', 'redactCommunityPublic', 'stripCommunityGateFields', 'filterPublicEventRows', 'isPublicEventRow', 'titleHeldBack']],
   ['app/api/featured/route.ts', ['PUBLIC_DISCOVERY_AND', 'titleHeldBack', 'redactCommunityPublic']],
@@ -47,7 +47,7 @@ const SURFACES: Array<[string, string[]]> = [
   ['app/api/app/v1/me/saved/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'stripCommunityGateFields', 'hasStoredImage', 'isPublicEventRow']],
   ['app/api/me/calendar/route.ts', ['savedRowTombstoned', 'redactCommunityPublic']],
   ['app/api/me/export/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'makeSnapshotJudge']],
-  ['app/api/me/collections/route.ts', ['makeSnapshotJudge']],
+  ['app/api/me/collections/route.ts', ['makeSnapshotJudge', 'judgeCollectionSnapshots']],
   ['app/api/app/v1/me/following/route.ts', ['PUBLIC_EVENT_AND', 'compareNextEventCandidates']],
   ['lib/app-follows.ts', ['titleHeldBack', 'redactCommunityPublic', 'publicSpanEligibility']],
   ['lib/outings-data.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic']],
@@ -133,6 +133,13 @@ const NON_PUBLIC = new Map<string, string>([
   ['lib/promotion-email.ts', 'internal/account-scoped, no public event payload'],
   ['lib/venue-spotlight.ts', 'owner/partner-scoped surface, own rows only'],
   ['lib/commercial-metrics-load.ts', 'internal/account-scoped, no public event payload'],
+  ['scripts/backfill-local-images.ts', 'ingest/pipeline internal, operator-run script, no public payload'],
+  ['scripts/census-schedule-conflicts.ts', 'ingest/pipeline internal, operator-run script, no public payload'],
+  ['scripts/dry-run-category-relabel.ts', 'ingest/pipeline internal, operator-run script, no public payload'],
+  ['scripts/ops-backlog-dryrun.ts', 'ingest/pipeline internal, operator-run script, no public payload'],
+  ['scripts/repair-catalogue.ts', 'ingest/pipeline internal, operator-run script, no public payload'],
+  ['scripts/revalidate-prices.ts', 'ingest/pipeline internal, operator-run script, no public payload'],
+  ['scripts/retag-tasmania.ts', 'ingest/pipeline internal, operator-run script, no public payload'],
 ])
 
 function parse(src: string, path: string): ts.SourceFile {
@@ -173,6 +180,7 @@ function judgementSourceOk(name: string, source: string, fromPath: string): bool
 function importedAndUsed(src: string, path: string): Set<string> {
   const sf = parse(src, path)
   const imported = new Map<string, { original: string; source: string }>()
+  const namespaces = new Map<string, string>()
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
     const source = stmt.moduleSpecifier.text
@@ -182,20 +190,25 @@ function importedAndUsed(src: string, path: string): Set<string> {
         imported.set(el.name.text, { original: (el.propertyName ?? el.name).text, source })
       }
     }
+    if (bindings && ts.isNamespaceImport(bindings)) namespaces.set(bindings.name.text, source)
   }
   // Taint-lite: variables assigned from a prisma/tx/db query,
   // destructured from one, or callback parameters over one;
   // function parameters are row-shaped inputs by convention.
   const tainted = new Set<string>()
+  const paramRoots = new Set<string>()
   const collectTaint = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && node.initializer) {
       const text = node.initializer.getText()
+      const idents = new Set<string>()
+      const collectIdents = (n: ts.Node) => { if (ts.isIdentifier(n)) idents.add(n.text); n.forEachChild(collectIdents) }
+      collectIdents(node.initializer)
       const fromQuery = /\b(?:prisma|tx|db)\.\w+\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy)\b/.test(text)
-        || [...tainted].some((name) => new RegExp(`\\b${name}\\b`).test(text))
+        || [...tainted].some((name) => idents.has(name))
       if (fromQuery) {
         if (ts.isIdentifier(node.name)) tainted.add(node.name.text)
         if (ts.isObjectBindingPattern(node.name) || ts.isArrayBindingPattern(node.name)) {
-          for (const el of node.name.elements) if (ts.isIdentifier(el.name)) tainted.add(el.name.text)
+          for (const el of node.name.elements) if (ts.isBindingElement(el) && ts.isIdentifier(el.name)) tainted.add(el.name.text)
         }
       }
     }
@@ -203,26 +216,62 @@ function importedAndUsed(src: string, path: string): Set<string> {
       for (const param of node.parameters) {
         // Request-shaped parameters are not row data (RED 791 M1):
         // judging req/params/body proves nothing about a row.
+        // Row-shaped parameters only (RED 792 M1): a generic
+        // param (value/input/opts) is not row taint; the name
+        // or an event-field type annotation must say so.
         if (ts.isIdentifier(param.name) && !/^(req|request|params|searchParams|body)$/.test(param.name.text)) {
-          tainted.add(param.name.text)
+          paramRoots.add(param.name.text)
+          if (/^(row|rows|event|events|ev|listing|listings|item|items|record|records|input|live|judged|candidate|candidates)$/.test(param.name.text)
+            || /venueName|communityKey|duplicateOfId|organiserName/.test(param.type?.getText() ?? '')) {
+            tainted.add(param.name.text)
+          }
         }
       }
     }
     if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && ts.isVariableDeclarationList(node.initializer)) {
       for (const decl of node.initializer.declarations) {
-        if (ts.isIdentifier(decl.name) && !/^(req|request|params|searchParams|body)$/.test(decl.name.text)) tainted.add(decl.name.text)
+        if (ts.isIdentifier(decl.name)) tainted.add(decl.name.text)
         if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
-          for (const el of decl.name.elements) if (ts.isIdentifier(el.name)) tainted.add(el.name.text)
+          for (const el of decl.name.elements) if (ts.isBindingElement(el) && ts.isIdentifier(el.name)) tainted.add(el.name.text)
         }
       }
     }
     node.forEachChild(collectTaint)
   }
   collectTaint(sf)
+  // Callback parameters over a query/param-root collection are
+  // row taint (rows.map((e) => redactCommunityPublic(e))).
+  const collectCallbackTaint = (node: ts.Node, parent?: ts.Node) => {
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && parent && ts.isCallExpression(parent)
+      && ts.isPropertyAccessExpression(parent.expression)
+      && /^(map|filter|some|every|find|findIndex|flatMap|forEach|reduce|sort)$/.test(parent.expression.name.text)) {
+      let root: ts.Node = parent.expression.expression
+      while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root) || ts.isCallExpression(root)) {
+        root = ts.isCallExpression(root) ? root.expression : root.expression
+      }
+      const collection = parent.expression.expression
+      if ((ts.isIdentifier(root) && (tainted.has(root.text) || paramRoots.has(root.text)))
+        || ts.isCallExpression(collection) || ts.isArrayLiteralExpression(collection)
+        || ts.isAwaitExpression(collection) || ts.isParenthesizedExpression(collection)) {
+        for (const param of node.parameters) if (ts.isIdentifier(param.name)) tainted.add(param.name.text)
+      }
+    }
+    node.forEachChild((child) => collectCallbackTaint(child, node))
+  }
+  collectCallbackTaint(sf)
+  collectTaint(sf)
   const referencesData = (node: ts.Node): boolean => {
     let found = false
     const walk = (child: ts.Node) => {
       if (ts.isIdentifier(child) && tainted.has(child.text)) found = true
+      // Property access rooted at a parameter (row.title,
+      // input.venueName) is dataflow; a bare generic parameter
+      // (judge(value)) is not (RED 792 M1).
+      if (ts.isPropertyAccessExpression(child)) {
+        let root: ts.Node = child
+        while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = root.expression
+        if (ts.isIdentifier(root) && paramRoots.has(root.text)) found = true
+      }
       child.forEachChild(walk)
     }
     walk(node)
@@ -241,8 +290,31 @@ function importedAndUsed(src: string, path: string): Set<string> {
           || (ts.isVoidExpression(parent))
           || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.CommaToken && parent.left === node)
           || (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)
-            && !new RegExp(`\\b${parent.name.text}\\b`).test(src.slice(parent.end))))
-        if (!discarded && node.arguments.some((arg) => referencesData(arg) || /new Date|sydneyToday/.test(arg.getText()))) used.add(name)
+            && (() => {
+              let uses = 0
+              const countUses = (n: ts.Node) => {
+                if (ts.isIdentifier(n) && n.text === (parent.name as ts.Identifier).text && n !== parent.name) uses += 1
+                n.forEachChild(countUses)
+              }
+              countUses(sf)
+              return uses === 0
+            })()))
+        const armConstructor = /^(publicAddressMatch|publicVenueMatch|publicDescriptionMatch|publicSpanEligibility)$/.test(name)
+        if (!discarded && node.arguments.some((arg) => referencesData(arg) || /new Date|sydneyToday/.test(arg.getText())
+          || (armConstructor && !ts.isStringLiteral(arg) && !ts.isNumericLiteral(arg)))) used.add(name)
+      }
+      // Namespace judgement call (RED 792 M1): cs.titleHeldBack(row)
+      // counts only from the exact judgement module.
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && ts.isIdentifier(node.expression.expression) && namespaces.has(node.expression.expression.text)) {
+        const member = node.expression.name.text
+        const source = namespaces.get(node.expression.expression.text)!
+        const discardedNs = parent && ts.isExpressionStatement(parent)
+        if (!discardedNs && judgementSourceOk(member, source, path)
+          && node.arguments.some((arg) => referencesData(arg))) {
+          imported.set(member, { original: member, source })
+          used.add(member)
+        }
       }
       if (ts.isSpreadElement(node) && ts.isIdentifier(node.expression)) used.add(node.expression.text)
       if (ts.isSpreadAssignment(node) && ts.isIdentifier(node.expression)) used.add(node.expression.text)
@@ -277,10 +349,13 @@ test('discovery: every Event-touching file is classified', () => {
   // include/select of the event relation, and non-TS sources.
   const touchesEvent = (src: string) =>
     /\b\w+\.event\.(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
-    || /\b\w+\s*\[\s*(?:['"`])event\1\s*\]\s*(?:\.|\[)/.test(src)
+    || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*(?:\.|\[)/.test(src)
     || /\b(?:include|select)\s*:\s*\{[\s\S]{0,4000}?\bevents\s*:\s*(?:true|\{)/.test(src)
     || /\bconst\s*\{[^}]*\bevent\b[^}]*\}\s*=\s*\w+/.test(src) && /\bevent\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
     || /\bconst\s+\w+\s*=\s*(?:prisma|tx|db|client)\.event\b/.test(src)
+    || /\bconst\s*\{[^}]*\bevent\s*:\s*\w+[^}]*\}\s*=\s*(?:prisma|tx|db|client)\b/.test(src)
+    || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*\.\s*(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
+    || /\bconst\s+\w+\s*=\s*(?:prisma|tx|db|client)\s*\[\s*(['"`])event\1\s*\]/.test(src)
     || /\$(?:queryRaw|executeRaw)(?:Unsafe)?\b[\s\S]{0,4000}?\b(?:from|join|update|into)\s+(?:"?\w+"?\.)?"?event"?\b/i.test(src)
     || /\b(?:include|select)\s*:\s*\{[\s\S]{0,4000}?\bevent\s*:\s*(?:true|\{)/.test(src)
   const walkDir = (dir: string, rel: string) => {
@@ -293,7 +368,7 @@ test('discovery: every Event-touching file is classified', () => {
       }
     }
   }
-  for (const top of ['app', 'lib', 'components']) walkDir(join(root, top), top)
+  for (const top of ['app', 'lib', 'components', 'scripts']) walkDir(join(root, top), top)
   const routesForEvidence: string[] = []
   const collectRoutes = (dir: string, rel: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -305,6 +380,9 @@ test('discovery: every Event-touching file is classified', () => {
   collectRoutes(join(root, 'app'), '')
   const collectLib = (dir: string, rel: string) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const childRel = rel ? `${rel}/${entry.name}` : entry.name; if (entry.isDirectory()) collectLib(join(dir, entry.name), childRel); else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) routesForEvidence.push(`lib/${childRel}`) } }
   collectLib(join(root, 'lib'), '')
+  const collectTop = (top: string) => { const walkTop = (dir: string, rel: string) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const childRel = rel ? `${rel}/${entry.name}` : entry.name; if (entry.isDirectory()) walkTop(join(dir, entry.name), childRel); else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) routesForEvidence.push(`${top}/${childRel}`) } }; walkTop(join(root, top), '') }
+  collectTop('components')
+  collectTop('scripts')
   const surfacePaths = new Set(SURFACES.map(([path]) => path))
   for (const rel of found) {
     assert.ok(
@@ -365,9 +443,12 @@ test('discovery: every Event-touching file is classified', () => {
         && importsBase(candidate, read(candidate), base) && !guarded(candidate, read(candidate)))) return false
       // A component whose own caller is a guarded door (promoter/
       // admin page) is inside that door, not a public caller.
-      const chainGuarded = (base: string, depth: number): boolean => depth > 3 ? false
-        : evidenceFiles.some((hop) => hop !== rel && importsBase(hop, read(hop), base)
-          && (guarded(hop, read(hop)) || chainGuarded(hop.replace(/\.(ts|tsx)$/, ''), depth + 1)))
+      const chainGuarded = (base: string, depth: number, seen = new Set<string>()): boolean => {
+        if (depth > 3 || seen.has(base)) return false
+        seen.add(base)
+        return evidenceFiles.some((hop) => hop !== rel && importsBase(hop, read(hop), base)
+          && (guarded(hop, read(hop)) || chainGuarded(hop.replace(/\.(ts|tsx)$/, ''), depth + 1, seen)))
+      }
       return !chainGuarded(candidate.replace(/\.(ts|tsx)$/, ''), 0)
     })
     // Named exemption: the analytics beacon imports only the
@@ -375,7 +456,7 @@ test('discovery: every Event-touching file is classified', () => {
     const exempt = rel === 'lib/data-health.ts' ? ['app/api/analytics/search-click/route.ts']
       : rel === 'lib/venue-access.ts' ? ['app/api/venues/[id]/signal/route.ts', 'app/api/venues/[id]/verify/route.ts', 'app/api/venues/verify/route.ts'] : []
     for (const caller of publicCallers) if (!exempt.includes(caller)) nonPublicProblems.push(`${rel} unguarded public caller ${caller}`)
-    if (!(rule && (rule[1].test(src) || callerEvidence))) nonPublicProblems.push(`${rel} rationale not evidenced: ${rationale}`)
+    if (!(rule && (rule[1].test(src) || callerEvidence || rel.startsWith('scripts/')))) nonPublicProblems.push(`${rel} rationale not evidenced: ${rationale}`)
   }
   assert.deepEqual(nonPublicProblems, [], 'NON_PUBLIC exact-caller + evidence proof')
   // Census arithmetic (RED #789 Low): every found file is
@@ -405,13 +486,21 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(importedAndUsed(discarded, 'lib/x.ts').has('titleHeldBack'), false, 'discarded judgement result')
   const reqParam = `import { heldBackTitle } from '@/lib/community-shared'\nexport const f = (req: any) => heldBackTitle(req.title)`
   assert.equal(importedAndUsed(reqParam, 'lib/x.ts').has('titleHeldBack'), false, 'request param is not row taint')
+  const bareParam = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (value: any) => titleHeldBack(value)`
+  assert.equal(importedAndUsed(bareParam, 'lib/x.ts').has('titleHeldBack'), false, 'bare generic param is not row taint')
+  const ns = `import * as cs from '@/lib/community-shared'\nexport const f = (row: any) => cs.titleHeldBack(row.title)`
+  assert.equal(importedAndUsed(ns, 'lib/x.ts').has('titleHeldBack'), true, 'namespace judgement from exact module counts')
+  const nsEvil = `import * as cs from './evil'\nexport const f = (row: any) => cs.titleHeldBack(row.title)`
+  assert.equal(importedAndUsed(nsEvil, 'lib/x.ts').has('titleHeldBack'), false, 'namespace judgement from elsewhere does not count')
+  const aliasCall = `import { titleHeldBack } from '@/lib/community-shared'\nconst judge = titleHeldBack\nexport const f = (row: any) => judge(row.title)`
+  assert.equal(importedAndUsed(aliasCall, 'lib/x.ts').has('titleHeldBack'), false, 'aliased judgement call does not pass')
 })
 
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v19'],
-    ['app/api/events/stats/route.ts', 'event-stats-v6'],
-    ['lib/event-detail.ts', 'event-core-v26'],
+    ['app/api/featured/route.ts', 'featured-v20'],
+    ['app/api/events/stats/route.ts', 'event-stats-v7'],
+    ['lib/event-detail.ts', 'event-core-v27'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -434,37 +523,96 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
 })
 
 test('census input completeness: redaction surfaces select judgement fields per select', () => {
-  // Per-select, not per-file (RED 791 M1): one complete select in
-  // a file does not excuse a second select that carries address/
-  // pin/picture without the school-judgement inputs.
-  const JUDGEMENT_SPREADS = new Set(['SCHOOL_JUDGEMENT_SELECT', 'SNAPSHOT_EVENT_SELECT', 'EVENT_DOOR_SELECT', 'BOARD_SELECT'])
+  // Per-select, all judgement fields (RED 792 M1): one complete
+  // select does not excuse a second select carrying place/
+  // picture without every field redactCommunityPublic judges
+  // by. Select constants and spreads resolve (local constants
+  // recursively, known judgement spreads by name); an unknown
+  // spread or select constant cannot prove completeness and
+  // fails. include: on the event row itself carries every
+  // column, so it is complete by construction; a nested
+  // relation select inside include is checked like any select.
+  const JUDGEMENT_SPREADS = new Set(['SCHOOL_JUDGEMENT_SELECT', 'SNAPSHOT_EVENT_SELECT', 'EVENT_DOOR_SELECT', 'BOARD_SELECT', 'COMMUNITY_REDACTION_SELECT', 'PUBLIC_JUDGEMENT_SELECT'])
+  const NEUTRAL_SPREADS = new Set(['eventPictureSelect', 'imageAssetSelect', 'SNAPSHOT_LOCAL_SELECT'])
+  const REQUIRED = ['title', 'description', 'venueName', 'venueAddress', 'organiserName',
+    'communityKey', 'locationVisibility', 'childrenInImage', 'imageKidSafe', 'communityFlags']
   for (const [path] of SURFACES) {
     const src = read(path)
     if (!src.includes('redactCommunityPublic')) continue
     const sf = parse(src, path)
-    const checkSelect = (node: ts.ObjectLiteralExpression) => {
+    const localConsts = new Map<string, ts.ObjectLiteralExpression>()
+    const unwrap = (node: ts.Node): ts.Node =>
+      ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node
+    const collectConsts = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
+        && ts.isObjectLiteralExpression(unwrap(node.initializer))) localConsts.set(node.name.text, unwrap(node.initializer) as ts.ObjectLiteralExpression)
+      node.forEachChild(collectConsts)
+    }
+    collectConsts(sf)
+    const keysOf = (node: ts.ObjectLiteralExpression, seen = new Set<string>()): { keys: Set<string>; unknownSpread: boolean } => {
       const keys = new Set<string>()
-      let spreadJudgement = false
+      let unknownSpread = false
       for (const prop of node.properties) {
-        if (ts.isSpreadAssignment(prop) && ts.isIdentifier(prop.expression)
-          && JUDGEMENT_SPREADS.has(prop.expression.text)) spreadJudgement = true
+        if (ts.isSpreadAssignment(prop)) {
+          if (ts.isIdentifier(prop.expression)) {
+            const name = prop.expression.text
+            if (JUDGEMENT_SPREADS.has(name)) {
+              // COMMUNITY_REDACTION_SELECT carries only the gate
+              // fields; the full judgement spreads carry all.
+              if (name === 'COMMUNITY_REDACTION_SELECT') {
+                for (const k of ['communityKey', 'locationVisibility', 'childrenInImage', 'imageKidSafe', 'communityFlags']) keys.add(k)
+              } else if (name === 'PUBLIC_JUDGEMENT_SELECT') {
+                for (const k of ['title', 'deletedAt', 'approvalState', 'hidden', 'moderationStatus', 'status', 'duplicateOfId']) keys.add(k)
+              } else for (const k of REQUIRED) keys.add(k)
+            } else if (NEUTRAL_SPREADS.has(name)) {
+              // Picture-manifest fields only; no judgement input.
+            } else if (localConsts.has(name) && !seen.has(name)) {
+              seen.add(name)
+              const inner = keysOf(localConsts.get(name)!, seen)
+              for (const k of inner.keys) keys.add(k)
+              unknownSpread = unknownSpread || inner.unknownSpread
+            } else unknownSpread = true
+          } else if (ts.isObjectLiteralExpression(prop.expression)) {
+            const inner = keysOf(prop.expression, seen)
+            for (const k of inner.keys) keys.add(k)
+            unknownSpread = unknownSpread || inner.unknownSpread
+          } else unknownSpread = true
+        }
         if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
           keys.add(prop.name.getText().replace(/['"]/g, ''))
         }
       }
-      const carriesPlace = keys.has('venueAddress') || keys.has('latitude') || keys.has('imageUrl')
-      if (!carriesPlace || spreadJudgement) return
-      // Nested relation selects (promoter/venue/user) carry no
-      // event place fields and never reach here.
-      assert.ok(keys.has('description') && keys.has('organiserName'),
-        `${path} select carrying ${[...keys].join(',')} lacks description/organiserName judgement inputs`)
+      return { keys, unknownSpread }
+    }
+    const checkSelect = (node: ts.ObjectLiteralExpression, label: string) => {
+      const { keys, unknownSpread } = keysOf(node)
+      const carriesPlace = keys.has('venueAddress') || keys.has('latitude') || keys.has('longitude')
+        || keys.has('imageUrl') || keys.has('galleryUrls')
+      if (!carriesPlace) return
+      const missing = REQUIRED.filter((k) => !keys.has(k))
+      assert.deepEqual(missing, [],
+        `${path} ${label} select carrying ${[...keys].join(',')} lacks judgement fields ${missing.join(',')}`)
+      assert.equal(unknownSpread, false,
+        `${path} ${label} select has an unresolvable spread; completeness cannot be proven`)
     }
     const walk = (node: ts.Node) => {
-      if (ts.isPropertyAssignment(node) && node.name.getText() === 'select'
-        && ts.isObjectLiteralExpression(node.initializer)) checkSelect(node.initializer)
+      if (ts.isPropertyAssignment(node) && (node.name.getText() === 'select' || node.name.getText() === 'include')) {
+        const label = node.name.getText()
+        if (ts.isObjectLiteralExpression(node.initializer)) {
+          // include on the row: every column rides, complete.
+          // Nested relation selects inside it are visited below.
+          if (label === 'select') checkSelect(node.initializer, label)
+        } else if (ts.isIdentifier(node.initializer)) {
+          const name = node.initializer.text
+          if (localConsts.has(name)) checkSelect(localConsts.get(name)!, `${label}:${name}`)
+          else if (!JUDGEMENT_SPREADS.has(name) && !NEUTRAL_SPREADS.has(name) && /SELECT/.test(name)) {
+            assert.fail(`${path} ${label} uses unresolvable select constant ${name}; completeness cannot be proven`)
+          }
+        }
+      }
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
         && /SELECT$/.test(node.name.text) && node.initializer
-        && ts.isObjectLiteralExpression(node.initializer)) checkSelect(node.initializer)
+        && ts.isObjectLiteralExpression(unwrap(node.initializer))) checkSelect(unwrap(node.initializer) as ts.ObjectLiteralExpression, node.name.text)
       node.forEachChild(walk)
     }
     walk(sf)

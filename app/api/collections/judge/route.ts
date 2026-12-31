@@ -49,6 +49,7 @@ export async function POST(req: Request) {
   if (typeof body.token === 'string') {
     const decoded = decodeCollectionLink(body.token)
     if (!decoded) return NextResponse.json({ available: false }, { status: 400, headers: { 'cache-control': 'no-store' } })
+    if (decoded.events.length > MAX_TOTAL_EVENTS) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
     collections = [{ id: 'shared', name: decoded.name, events: decoded.events.map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e) }]
   } else if (Array.isArray(body.collections)) {
     if (body.collections.length > MAX_COLLECTIONS) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
@@ -56,8 +57,12 @@ export async function POST(req: Request) {
       if (!raw || typeof raw !== 'object') return []
       const c = raw as Record<string, unknown>
       if (typeof c.id !== 'string' || typeof c.name !== 'string' || !Array.isArray(c.events)) return []
+      // No silent slice (RED 792 Low): an oversized collection
+      // refuses whole (413 below via the total) so the client
+      // splits and retries instead of losing the tail.
+      if (c.events.length > MAX_EVENTS) return [{ id: c.id.slice(0, 80), name: 'Collection', events: Array.from({ length: MAX_TOTAL_EVENTS + 1 }, () => cleanSnapshot({ id: 'oversized', date: '1970-01-01' })!), updatedAt: 0 }]
       return [{ id: c.id.slice(0, 80), name: titleHeldBack(c.name) ? 'Collection' : c.name.slice(0, 80),
-        events: c.events.slice(0, MAX_EVENTS).map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e),
+        events: c.events.map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e),
         updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0 }]
     })
   } else {

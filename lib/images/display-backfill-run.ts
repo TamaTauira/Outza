@@ -19,11 +19,59 @@ export interface BackfillReport {
   estimateBytes: number
 }
 
+
+/**
+ * Ready-but-mismatched rows (RED 792 M2): width + manifest look
+ * finished, but the manifest's sourceUrl is not the current
+ * imageUrl — a replaced picture whose derivative never serves
+ * and which the Prisma queue cannot express (no column-to-JSON
+ * comparison). Raw SQL finds their ids; shouldBackfill judges
+ * each in JS (normalised binding) before any work.
+ */
+async function mismatchedBindingIds(today: Date, take: number): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Event"
+    WHERE "imageUrl" IS NOT NULL
+      AND "imageWidth" IS NOT NULL
+      AND "imageDisplay" IS NOT NULL
+      AND COALESCE("imageDisplay"->>'failed', '') <> 'true'
+      AND COALESCE("imageDisplay"->>'pending', '') <> 'true'
+      AND "imageDisplay"->>'sourceUrl' IS NOT NULL
+      AND btrim("imageDisplay"->>'sourceUrl') <> btrim("imageUrl")
+      AND (
+        ("duplicateOfId" IS NULL AND date >= ${today})
+        OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
+      )
+    ORDER BY date ASC, id ASC
+    LIMIT ${take}
+  `.catch(() => [] as { id: string }[])
+  return rows.map((r) => r.id)
+}
+
+async function mismatchedBindingCount(today: Date): Promise<number> {
+  const rows = await prisma.$queryRaw<[{ n: number }]>`
+    SELECT count(*)::int AS n FROM "Event"
+    WHERE "imageUrl" IS NOT NULL
+      AND "imageWidth" IS NOT NULL
+      AND "imageDisplay" IS NOT NULL
+      AND COALESCE("imageDisplay"->>'failed', '') <> 'true'
+      AND COALESCE("imageDisplay"->>'pending', '') <> 'true'
+      AND "imageDisplay"->>'sourceUrl' IS NOT NULL
+      AND btrim("imageDisplay"->>'sourceUrl') <> btrim("imageUrl")
+      AND (
+        ("duplicateOfId" IS NULL AND date >= ${today})
+        OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
+      )
+  `.catch(() => [{ n: 0 }])
+  return Number(rows[0]?.n ?? 0)
+}
+
 /** Count only. No downloads, no uploads, no row updates. */
 export async function backfillReport(today: Date): Promise<BackfillReport> {
   const where = backfillWhere(today)
-  const [queued, passthrough] = await Promise.all([
+  const [queuedBase, mismatched, passthrough] = await Promise.all([
     prisma.event.count({ where }),
+    mismatchedBindingCount(today),
     prisma.event.count({ where: { AND: [where, { imageUrl: { contains: HOME_PASSTHROUGH_HANDLE } }] } }),
   ])
   const distinctRows = await prisma.$queryRaw<[{ n: number }]>`
@@ -42,7 +90,8 @@ export async function backfillReport(today: Date): Promise<BackfillReport> {
         OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
       )
   `
-  const unique = Number(distinctRows[0]?.n ?? 0)
+  const queued = queuedBase + mismatched
+  const unique = Number(distinctRows[0]?.n ?? 0) + mismatched
   const estimate = estimateDisplayStorage(unique)
   return {
     queued,
@@ -113,13 +162,43 @@ export async function runBackfillBatch(
   const target = storageApplyTarget()
   if (!target.ok) return { ok: false, message: target.message }
   const startedAt = Date.now()
-  const rows = await prisma.event.findMany({
-    where: backfillWhere(today),
-    select: { id: true, imageUrl: true, imageWidth: true, imageDisplay: true, duplicateOfId: true, date: true },
-    orderBy: [{ date: 'asc' }, { id: 'asc' }],
-    take: batch,
-  })
-  const todo = rows.filter((row: BackfillCandidate) => shouldBackfill(row, today))
+  // Scan recovery (RED 792 M2): a page whose rows all filter
+  // out in shouldBackfill (bound-ready spellings the queue
+  // admitted) must not starve the batch — keep scanning pages
+  // until the batch fills or the queue is exhausted, bounded.
+  const select = { id: true, imageUrl: true, imageWidth: true, imageDisplay: true, duplicateOfId: true, date: true } as const
+  const todo: BackfillCandidate[] = []
+  const seen = new Set<string>()
+  const MAX_SCAN = 2000
+  let scanned = 0
+  while (todo.length < batch && scanned < MAX_SCAN) {
+    const rows = await prisma.event.findMany({
+      where: backfillWhere(today),
+      select,
+      orderBy: [{ date: 'asc' }, { id: 'asc' }],
+      skip: scanned,
+      take: batch,
+    })
+    if (!rows.length) break
+    scanned += rows.length
+    for (const row of rows as BackfillCandidate[]) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      if (shouldBackfill(row, today) && todo.length < batch) todo.push(row)
+    }
+    if (rows.length < batch) break
+  }
+  if (todo.length < batch) {
+    const ids = (await mismatchedBindingIds(today, batch)).filter((id) => !seen.has(id))
+    if (ids.length) {
+      const rows = await prisma.event.findMany({ where: { id: { in: ids } }, select })
+      const byId = new Map((rows as BackfillCandidate[]).map((r) => [r.id, r]))
+      for (const id of ids) {
+        const row = byId.get(id)
+        if (row && shouldBackfill(row, today) && todo.length < batch) todo.push(row)
+      }
+    }
+  }
   let stored = 0
   let skipped = 0
   let failed = 0
@@ -146,7 +225,7 @@ export async function runBackfillBatch(
     aborted = batchAbortReason(outcomes)
     if (aborted) break
   }
-  const remaining = await prisma.event.count({ where: backfillWhere(today) })
+  const remaining = await prisma.event.count({ where: backfillWhere(today) }) + await mismatchedBindingCount(today)
   return {
     ok: true,
     bucket: target.bucket,

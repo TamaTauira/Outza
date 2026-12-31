@@ -352,7 +352,7 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
   }
   collectReturns(handler, handler)
   // Arrow handler with expression body: treat as one return.
-  const expressions: ts.Node[] = returns.map((r) => r.expression).filter((e): e is ts.Node => !!e)
+  const expressions: ts.Node[] = returns.map((r) => r.expression).filter((e): e is ts.Expression => !!e)
   if (!expressions.length && ts.isVariableDeclaration(handler) && handler.initializer
     && (ts.isArrowFunction(handler.initializer) || ts.isFunctionExpression(handler.initializer))
     && !ts.isBlock(handler.initializer.body)) {
@@ -527,7 +527,7 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
       if (entry.isDirectory()) walkDir(join(dir, entry.name), childRel)
       // Route handler extensions Next serves (RED 791 M1): a
       // route.tsx/.js/.mjs door is a door, registry or not.
-      else if (/^route\.(ts|tsx|js|jsx|mts|mjs)$/.test(entry.name)) routes.push(`app/${childRel}`)
+      else if (/^route\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/.test(entry.name)) routes.push(`app/${childRel}`)
     }
   }
   walkDir(appRoot, '')
@@ -538,6 +538,14 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
     const sf = parse(src, rel)
     const methods = exportedMethods(sf)
     assert.ok(methods.size > 0, `${rel} exports a handler`)
+    // Re-export doors (RED 792 M1): export * or a re-exported
+    // OPTIONS cannot be proven here — the Allow/status/no-store
+    // triple lives in another module — so they fail until the
+    // handler is written in the route file itself.
+    assert.ok(!methods.has('__reexport_all__'), `${rel} export * re-export door is not census-provable`)
+    const optionsNode = methods.get('OPTIONS')
+    assert.ok(!optionsNode || !ts.isExportDeclaration(optionsNode),
+      `${rel} re-exported OPTIONS is not census-provable; write it in the route file`)
     const rationale = DECLARED_PUBLIC_READ.get(rel)
     if (rationale) {
       assert.ok(rationale.length > 10, `${rel} declared rationale`)
@@ -685,4 +693,7 @@ export async function OPTIONS() { if (NO) return new Response(null, { status: 20
   assert.equal(optionsFacts(cycle, exportedMethods(cycle).get('OPTIONS')!).status405, false, 'constant cycle does not hang and the reachable 200 branch fails')
   const reexport = parse(`export { GET, OPTIONS } from './x'`, 'route.ts')
   assert.deepEqual([...exportedMethods(reexport).keys()].sort(), ['GET', 'OPTIONS'])
+  assert.ok(ts.isExportDeclaration(exportedMethods(reexport).get('OPTIONS')!), 're-exported OPTIONS is detected for the assert')
+  const reexportAll = parse(`export * from './x'`, 'route.ts')
+  assert.ok(exportedMethods(reexportAll).has('__reexport_all__'), 'export * door is detected for the assert')
 })

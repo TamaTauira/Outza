@@ -66,6 +66,18 @@ const CAPS = {
 
 /** Downloads the signed-in account's own data as JSON: profile (including the vibe profile), saves, attendances, collections, itinerary, own listings, Together plans, follows, event-signal activity, newsletter send/click history, terms acceptances, and reports and suggestions filed. */
 export async function GET() {
+  // Every failure is JSON with no-store (RED 792 M3): a DB
+  // outage must not answer the framework's HTML 500 to a
+  // download door.
+  try {
+    return await buildExport()
+  } catch (err) {
+    console.error('Export failed:', err)
+    return NextResponse.json({ error: 'Could not build your export' }, { status: 500, headers: { 'cache-control': 'no-store' } })
+  }
+}
+
+async function buildExport() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
 
@@ -111,7 +123,7 @@ export async function GET() {
       where: { OR: [{ creatorId: me.id }, { members: { some: { userId: me.id } } }] },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.plans,
-      include: { items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200 }, members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 } },
+      include: { items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200 }, members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 }, _count: { select: { items: true, members: true } } },
     }),
     prisma.togetherPlan.count({ where: { OR: [{ creatorId: me.id }, { members: { some: { userId: me.id } } }] } }),
     prisma.venueFollow.findMany({ where: { userId: me.id }, orderBy: [{ createdAt: 'desc' }, { venueKey: 'asc' }], take: CAPS.follows }),
@@ -126,7 +138,7 @@ export async function GET() {
       where: { userId: me.id },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.eventSignals,
-      select: { kind: true, eventId: true, createdAt: true, event: { select: { title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true } } },
+      select: { kind: true, eventId: true, createdAt: true, event: { select: { title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true } } },
     }),
     prisma.eventSignal.count({ where: { userId: me.id } }),
     prisma.newsletterSend.findMany({
@@ -159,7 +171,7 @@ export async function GET() {
       take: CAPS.reports,
       select: {
         id: true, eventId: true, reason: true, details: true, status: true,
-        createdAt: true, resolvedAt: true, event: { select: { title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true } },
+        createdAt: true, resolvedAt: true, event: { select: { title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true } },
       },
     }),
     prisma.eventReport.count({ where: { userId: me.id } }),
@@ -307,15 +319,41 @@ export async function GET() {
     venueEventReportsTotal,
     suggestions,
     suggestionsTotal,
+    // Cap signal for every capped section (RED 792 M3),
+    // nested caps included: collection snapshot tails, plan
+    // items/members and the judge-id cap all say so.
     sectionTotals: {
       savedEvents: { total: savedTotal, returned: saved.length },
       attendances: { total: attendingTotal, returned: attending.length },
       collections: { total: collectionsTotal, returned: collections.length },
+      collectionEvents: {
+        total: collections.reduce((n, c) => n + (Array.isArray(c.events) ? c.events.length : 0), 0),
+        returned: judgedCollections.reduce((n, c) => n + c.events.length, 0),
+      },
       localListings: { total: localListingsTotal, returned: localListings.length },
       communityListings: { total: communityListingsTotal, returned: communityListings.length },
       togetherPlans: { total: plansTotal, returned: plans.length },
+      togetherPlanItems: {
+        total: plans.reduce((n, plan) => n + ((plan as { _count?: { items: number } })._count?.items ?? plan.items.length), 0),
+        returned: plans.reduce((n, plan) => n + plan.items.length, 0),
+      },
+      togetherPlanMembers: {
+        total: plans.reduce((n, plan) => n + ((plan as { _count?: { members: number } })._count?.members ?? plan.members.length), 0),
+        returned: plans.reduce((n, plan) => n + plan.members.length, 0),
+      },
       venueFollows: { total: venueFollowsTotal, returned: venueFollows.length },
       promoterFollows: { total: promoterFollowsTotal, returned: promoterFollows.length },
+      eventSignals: { total: eventSignalsTotal, returned: eventSignals.length },
+      newsletterSends: { total: newsletterSendsTotal, returned: newsletterSends.length },
+      newsletterClicks: {
+        total: newsletterClicksTotal,
+        returned: newsletterSends.reduce((n, send) => n + send.clicks.length, 0),
+      },
+      termsAcceptances: { total: termsAcceptancesTotal, returned: termsAcceptances.length },
+      eventReports: { total: eventReportsTotal, returned: eventReports.length },
+      localListingReports: { total: localListingReportsTotal, returned: localListingReports.length },
+      venueEventReports: { total: venueEventReportsTotal, returned: venueEventReports.length },
+      suggestions: { total: suggestionsTotal, returned: suggestions.length },
       snapshotJudge: { total: allJudgeIds.length, returned: judgeIds.length },
     },
   })
@@ -324,7 +362,7 @@ export async function GET() {
   // field ever slips into the payload the export fails closed with no data.
   if (secretKeyPaths(body).length > 0) {
     console.error('[export] secret field guard tripped; export withheld')
-    return NextResponse.json({ error: 'Could not build your export' }, { status: 500 })
+    return NextResponse.json({ error: 'Could not build your export' }, { status: 500, headers: { 'cache-control': 'no-store' } })
   }
 
   return new NextResponse(JSON.stringify(body, null, 2), {

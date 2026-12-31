@@ -485,7 +485,7 @@ function usableHttp(value?: string | null): string | null {
   if (!value) return null
   try {
     const url = new URL(value)
-    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.port || url.username || url.password || isPrivateHost(url.hostname)) return null
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || isPrivateHost(url.hostname)) return null
     return url.toString()
   } catch {
     return null

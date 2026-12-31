@@ -66,8 +66,9 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     const lat = Number(input.patch?.lat)
     const lng = Number(input.patch?.lng)
     before.event = await eventSnapshot(input.eventId)
-    if (before.event && Number.isFinite(lat) && Number.isFinite(lng)) {
+    if (before.event && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
       await prisma.event.update({ where: { id: input.eventId }, data: { latitude: lat, longitude: lng } })
+      await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
       after.latitude = lat
       after.longitude = lng
     }
@@ -129,6 +130,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     before.event = await eventSnapshot(input.eventId)
     if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       await prisma.event.update({ where: { id: input.eventId }, data: { date: new Date(`${date}T00:00:00.000Z`) } })
+      await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
       after.date = date
     }
     if (input.reportId) await closeReport(input.reportId, 'RESOLVED', before)

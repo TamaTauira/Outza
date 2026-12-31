@@ -76,9 +76,12 @@ export function isPrivateHost(hostname: string): boolean {
     // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
     // embed the IPv4 (RED 791 M8); a private embedded address is
     // private however it is wrapped.
-    if (g0 === 0x0064 && g1 === 0xff9b && (g2 === 0 || g2 === 1)) {
-      return isPrivateIpv4(embedded) || g2 === 1
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0) {
+      // Well-known NAT64: judge the embedded IPv4 only — a
+      // public embedded address is a public host (RED 792 M8).
+      return isPrivateIpv4(embedded)
     }
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 1) return true // local-use NAT64 /48, never a public website
     // Teredo 2001:0000::/32: the client IPv4 is XOR-obfuscated
     // in the last 32 bits; judge the decoded address, and refuse
     // the tunnel form outright for a public website link.
@@ -108,10 +111,9 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
     let url: URL
     try { url = new URL(trimmed) } catch { return null }
     if (url.username || url.password) return null
-    // Non-default ports never leave (RED 791 M8): every URL judge
-    // shares this door, so the port rule lives here once. The URL
-    // parser already normalises a default :80/:443 away.
-    if (url.port) return null
+    // A non-default port on a public host is legitimate (RED
+    // 792 M8: venue/ticket sites on :8443); the private-host
+    // judgement below is the boundary, not the port.
     if (!url.hostname.includes('.') && !url.hostname.includes(':')) return null
     if (isPrivateHost(url.hostname)) return null
     return trimmed
@@ -134,7 +136,6 @@ export function safeWebsiteUrl(value: string | null | undefined): string | null 
   if (!clean) return null
   try {
     const url = new URL(clean)
-    if (url.port) return null
     return url.toString()
   } catch { return null }
 }
@@ -249,7 +250,7 @@ export function safeSocialUrl(value: string | null | undefined, host: string): s
     if (!clean) return null
     let url: URL
     try { url = new URL(clean) } catch { return null }
-    if (url.username || url.password || url.port) return null
+    if (url.username || url.password) return null
     const wanted = host.toLowerCase()
     const hostname = url.hostname.toLowerCase()
     const allowed = SOCIAL_HOSTS[wanted] ?? [wanted]

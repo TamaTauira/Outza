@@ -936,7 +936,7 @@ type SuburbCount = { name: string; slug: string; count: number }
 
 const suburbCountSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true,
-  venueName: true, venueAddress: true, suburb: true, city: true, ticketUrl: true, source: true, description: true,
+  venueName: true, venueAddress: true, suburb: true, city: true, ticketUrl: true, source: true, description: true, organiserName: true,
   ...COMMUNITY_REDACTION_SELECT,
 } satisfies Prisma.EventSelect
 
@@ -1060,7 +1060,7 @@ const cachedSuburbs = unstable_cache(
     if (!city) return [] as SuburbCount[]
     return queryCitySuburbs(city, today, min)
   },
-  ['city-suburbs-v3'],
+  ['city-suburbs-v4'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1139,7 +1139,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v5'],
+  ['landing-data-v6'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1166,7 +1166,7 @@ const cachedTopicTotal = unstable_cache(
     if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
-  ['topic-total-v3'],
+  ['topic-total-v4'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
