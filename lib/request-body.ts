@@ -53,3 +53,12 @@ export async function readJsonBodyCapped(req: Request, maxBytes: number): Promis
 
 /** Register bodies are a handful of short fields; 16 KB is generous. */
 export const REGISTER_BODY_MAX_BYTES = 16 * 1024
+/** Forgot bodies are one email field (schema-capped at 1024 chars). */
+export const FORGOT_BODY_MAX_BYTES = 8 * 1024
+/** Password-change bodies are three short fields (1024 chars each). */
+export const PASSWORD_CHANGE_BODY_MAX_BYTES = 16 * 1024
+/** Apple bodies carry an identity token (schema-capped at 8192
+ *  chars) plus a nonce and a name. */
+export const APPLE_BODY_MAX_BYTES = 16 * 1024
+/** Google bodies carry one ID token (capped at 8192 chars in the route). */
+export const GOOGLE_BODY_MAX_BYTES = 16 * 1024

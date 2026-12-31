@@ -4,6 +4,13 @@ import { createHash, generateKeyPairSync } from 'node:crypto'
 import jwt from 'jsonwebtoken'
 import {
   APPLE_ISSUER,
+  APPLE_JWKS_CACHE_MS,
+  APPLE_JWKS_REFETCH_FLOOR_MS,
+  APPLE_JWKS_STALE_MAX_MS,
+  appleJwksCacheable,
+  appleJwksFetchAllowed,
+  appleJwksStaleFallback,
+  appleJwksUsableKeys,
   appleAudiences,
   appleResolution,
   appleTokenKid,
@@ -107,21 +114,31 @@ test('nonce binding: required, and the claim must be SHA-256 of the raw nonce pr
 
 test('an explicit future expiry is required, not just checked when present', () => {
   const now = Math.floor(Date.now() / 1000)
-  const base = { sub: 's', email: 'a@example.com', email_verified: true, nonce: NONCE_CLAIM }
+  const base = { sub: 's', email: 'a@example.com', email_verified: true, nonce: NONCE_CLAIM, iat: now }
   assert.equal(validateAppleClaims({ ...base }, RAW_NONCE, now), null)
   assert.equal(validateAppleClaims({ ...base, exp: now - 1 }, RAW_NONCE, now), null)
   assert.equal(validateAppleClaims({ ...base, exp: 'soon' }, RAW_NONCE, now), null)
   assert.notEqual(validateAppleClaims({ ...base, exp: now + 600 }, RAW_NONCE, now), null)
+  // iat is required and bounded: a token with a distant exp but an
+  // old, missing or future iat is not a fresh Apple sign-in.
+  assert.equal(validateAppleClaims({ ...base, exp: now + 86400, iat: undefined }, RAW_NONCE, now), null)
+  assert.equal(validateAppleClaims({ ...base, exp: now + 86400, iat: now - 3600 }, RAW_NONCE, now), null)
+  assert.equal(validateAppleClaims({ ...base, exp: now + 600, iat: now + 3600 }, RAW_NONCE, now), null)
+  assert.notEqual(validateAppleClaims({ ...base, exp: now + 600, iat: now - 60 }, RAW_NONCE, now), null)
 })
 
 test('validateAppleClaims refuses unverified email and missing subject', () => {
   const exp = Math.floor(Date.now() / 1000) + 600
-  const base = { sub: 's', exp, nonce: NONCE_CLAIM }
+  const base = { sub: 's', exp, iat: exp - 600, nonce: NONCE_CLAIM }
   assert.equal(validateAppleClaims({ ...base, email: 'a@example.com', email_verified: false }, RAW_NONCE), null)
   assert.equal(validateAppleClaims({ ...base, email: 'a@example.com' }, RAW_NONCE), null)
-  assert.equal(validateAppleClaims({ exp, nonce: NONCE_CLAIM, email: 'a@example.com', email_verified: true }, RAW_NONCE), null)
-  assert.equal(validateAppleClaims({ ...base, email: 'not-an-email', email_verified: true }, RAW_NONCE), null)
-  assert.equal(validateAppleClaims({ ...base, email: 'a@b..com', email_verified: true }, RAW_NONCE), null)
+  assert.equal(validateAppleClaims({ exp, iat: exp - 600, nonce: NONCE_CLAIM, email: 'a@example.com', email_verified: true }, RAW_NONCE), null)
+  // A malformed email claim is dropped, not fatal: a linked identity
+  // signs in on its link alone; unlinked it resolves as no-email.
+  const dropped = validateAppleClaims({ ...base, email: 'not-an-email', email_verified: true }, RAW_NONCE)
+  assert.equal(dropped?.email, null)
+  assert.equal(dropped?.emailVerified, false)
+  assert.equal(validateAppleClaims({ ...base, email: 'a@b..com', email_verified: true }, RAW_NONCE)?.email, null)
   // No email at all is a valid token (Apple shares it only sometimes);
   // resolution decides what that may do.
   const noEmail = validateAppleClaims({ ...base }, RAW_NONCE)
@@ -143,4 +160,28 @@ test('sanitiseAppleName trims, collapses and caps the first-auth name', () => {
   assert.equal(sanitiseAppleName(undefined), null)
   assert.equal(sanitiseAppleName(42), null)
   assert.equal(sanitiseAppleName('x'.repeat(400))?.length, 300)
+})
+
+test('JWKS cache policy: fresh window, stale ceiling, attempt floor, empty set', () => {
+  const keys = [jwk]
+  const t0 = 1_000_000_000_000
+  const fresh = { keys, fetchedAt: t0, lastAttemptAt: t0 }
+  assert.equal(appleJwksUsableKeys(fresh, t0 + APPLE_JWKS_CACHE_MS - 1), keys)
+  // Past the fresh window a fetch is due (floor long past)...
+  assert.equal(appleJwksUsableKeys(fresh, t0 + APPLE_JWKS_CACHE_MS + 1), null)
+  // ...but inside the attempt floor the stale set serves, up to its ceiling.
+  const attempted = { keys, fetchedAt: t0, lastAttemptAt: t0 + APPLE_JWKS_CACHE_MS }
+  assert.equal(appleJwksUsableKeys(attempted, t0 + APPLE_JWKS_CACHE_MS + 1000), keys)
+  assert.equal(appleJwksFetchAllowed(attempted, t0 + APPLE_JWKS_CACHE_MS + 1000), false)
+  assert.equal(appleJwksFetchAllowed(attempted, t0 + APPLE_JWKS_CACHE_MS + APPLE_JWKS_REFETCH_FLOOR_MS), true)
+  // The stale fallback dies at its hard ceiling, however recent the attempt.
+  assert.equal(appleJwksStaleFallback(fresh, t0 + APPLE_JWKS_STALE_MAX_MS), keys)
+  assert.equal(appleJwksStaleFallback(fresh, t0 + APPLE_JWKS_STALE_MAX_MS + 1), null)
+  const ancient = { keys, fetchedAt: t0, lastAttemptAt: t0 + APPLE_JWKS_STALE_MAX_MS }
+  assert.equal(appleJwksUsableKeys(ancient, t0 + APPLE_JWKS_STALE_MAX_MS + 1000), null)
+  // An empty set is never cacheable and never usable.
+  assert.equal(appleJwksCacheable([]), false)
+  assert.equal(appleJwksCacheable(keys), true)
+  assert.equal(appleJwksUsableKeys({ keys: [], fetchedAt: t0, lastAttemptAt: t0 }, t0), null)
+  assert.equal(appleJwksStaleFallback({ keys: null, fetchedAt: 0, lastAttemptAt: 0 }, t0), null)
 })

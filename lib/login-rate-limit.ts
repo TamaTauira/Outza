@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { peekRateLimit, resetRateLimit, takeRateLimit } from '@/lib/upload-rate-limit'
+import { peekRateLimit, refundRateLimit, resetRateLimit, takeRateLimit } from '@/lib/upload-rate-limit'
+import { normaliseEmailIdentity } from '@/lib/email-normalise'
 import { clientIpFromHeaders } from '@/lib/report-rate-limit'
 
 /**
@@ -36,7 +37,10 @@ import { clientIpFromHeaders } from '@/lib/report-rate-limit'
  *
  * Like the rest of the rate-limit family, a broken counter store fails
  * OPEN (and logs): sign-in availability outranks the throttle, and the
- * failure is visible in the same logs the throttle writes to.
+ * failure is visible in the same logs the throttle writes to. The one
+ * exception is the password-change reservation below: that caller is
+ * already signed in, so a counter error refuses the change honestly
+ * (503) rather than opening unlimited current-password guessing.
  */
 
 export const LOGIN_EMAIL_FAILURE_LIMIT = 5
@@ -76,8 +80,13 @@ export function forgotIpKey(ip: string): string {
   return `forgot:ip:${hashKey(ip)}`
 }
 
+/** Keyed on the normalised inbox identity, not the typed spelling:
+ *  plus-tag and Gmail dot variants of one inbox share one allowance,
+ *  so they cannot multiply the per-email cap (or flood one inbox
+ *  past it). A degenerate spelling normalises to '' and shares the
+ *  empty bucket rather than minting a fresh one per variant. */
 export function forgotEmailKey(email: string): string {
-  return `forgot:email:${hashKey(email.trim().toLowerCase())}`
+  return `forgot:email:${hashKey(normaliseEmailIdentity(email))}`
 }
 
 /** Counter key for one account's failed current-password compares. */
@@ -157,43 +166,76 @@ export function passwordChangeThrottleDecision(accountCount: number, ipCount: nu
   return { throttled: false, scope: null, retryAfterSec: 0 }
 }
 
-/** Judge the password-change failure counters before the current-
- *  password compare runs (lib/account-flow changePassword, shared by
- *  the web and app doors). Same fail-open-on-store-error stance as
- *  the login throttle. */
-export async function checkPasswordChangeThrottle(userId: string, ip: string | null): Promise<PasswordChangeThrottleDecision> {
-  try {
-    const accountPeek = await peekRateLimit(passwordChangeAccountKey(userId), LOGIN_WINDOW_MS)
-    const ipPeek = await peekRateLimit(passwordChangeIpKey(ip), LOGIN_WINDOW_MS)
-    return passwordChangeThrottleDecision(accountPeek.count, ipPeek.count, accountPeek.retryAfterSec, ipPeek.retryAfterSec)
-  } catch (err) {
-    console.error('[login-rate-limit] password-change counter read failed; not throttling', err instanceof Error ? err.message : err)
-    return { throttled: false, scope: null, retryAfterSec: 0 }
-  }
-}
+export type PasswordChangeReservation =
+  | { ok: true; refund: () => Promise<void> }
+  | { ok: false; throttled: true; scope: 'account' | 'ip'; retryAfterSec: number }
+  | { ok: false; throttled: false; unavailable: true }
 
-/** Count one failed current-password compare against account and IP. */
-export async function recordPasswordChangeFailure(userId: string, ip: string | null): Promise<void> {
+/**
+ * Reserve one current-password guess BEFORE the bcrypt compare runs:
+ * both counters are taken atomically (the upsert in takeRateLimit),
+ * so parallel guesses cannot all peek "under the bound" and compare
+ * together — at most the account bound's worth of compares run per
+ * window however the requests interleave. The reservation is the
+ * failure count: a failed compare keeps it, a successful one refunds
+ * it (the returned refund gives both takes back, inside their exact
+ * windows), so only failures stay counted, exactly as the old
+ * check-then-record shape intended but could not enforce.
+ *
+ * Account first: an account-refused guess never spends the IP
+ * allowance. An IP refusal refunds the account take, so a shared
+ * address at its bound does not burn the account's own allowance.
+ *
+ * A counter-store error fails CLOSED here, unlike the login door:
+ * the caller is already signed in and can retry, while failing open
+ * would hand a stolen session unlimited guesses for as long as the
+ * store is down. The caller answers an honest 503.
+ */
+export async function reservePasswordChangeAttempt(userId: string, ip: string | null): Promise<PasswordChangeReservation> {
+  const accountKey = passwordChangeAccountKey(userId)
+  const ipKey = passwordChangeIpKey(ip)
+  let account: Awaited<ReturnType<typeof takeRateLimit>>
   try {
-    await takeRateLimit(passwordChangeAccountKey(userId), PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT, LOGIN_WINDOW_MS)
-    await takeRateLimit(passwordChangeIpKey(ip), PASSWORD_CHANGE_IP_FAILURE_LIMIT, LOGIN_WINDOW_MS)
+    account = await takeRateLimit(accountKey, PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT, LOGIN_WINDOW_MS)
   } catch (err) {
-    console.error('[login-rate-limit] password-change failure count failed', err instanceof Error ? err.message : err)
+    console.error('[login-rate-limit] password-change counter failed; refusing change', err instanceof Error ? err.message : err)
+    return { ok: false, throttled: false, unavailable: true }
   }
-}
-
-/** A successful change wipes the account's failure count; the IP
- *  count is left alone, as on the login door. */
-export async function clearPasswordChangeFailures(userId: string): Promise<void> {
+  if (!account.allowed) {
+    return { ok: false, throttled: true, scope: 'account', retryAfterSec: account.retryAfterSec }
+  }
+  let ipTake: Awaited<ReturnType<typeof takeRateLimit>>
   try {
-    await resetRateLimit(passwordChangeAccountKey(userId))
+    ipTake = await takeRateLimit(ipKey, PASSWORD_CHANGE_IP_FAILURE_LIMIT, LOGIN_WINDOW_MS)
   } catch (err) {
-    console.error('[login-rate-limit] password-change failure clear failed', err instanceof Error ? err.message : err)
+    console.error('[login-rate-limit] password-change counter failed; refusing change', err instanceof Error ? err.message : err)
+    await refundRateLimit(accountKey, account.windowStart).catch(() => {})
+    return { ok: false, throttled: false, unavailable: true }
+  }
+  if (!ipTake.allowed) {
+    await refundRateLimit(accountKey, account.windowStart).catch((err) =>
+      console.error('[login-rate-limit] password-change refund failed', err instanceof Error ? err.message : err),
+    )
+    return { ok: false, throttled: true, scope: 'ip', retryAfterSec: ipTake.retryAfterSec }
+  }
+  let refunded = false
+  return {
+    ok: true,
+    refund: async () => {
+      if (refunded) return
+      refunded = true
+      await Promise.all([
+        refundRateLimit(accountKey, account.windowStart),
+        refundRateLimit(ipKey, ipTake.windowStart),
+      ]).catch((err) =>
+        console.error('[login-rate-limit] password-change refund failed', err instanceof Error ? err.message : err),
+      )
+    },
   }
 }
 
 /** The burst record for a refused password-change attempt. */
-export function logPasswordChangeThrottled(decision: PasswordChangeThrottleDecision): void {
+export function logPasswordChangeThrottled(decision: { scope: 'account' | 'ip' | null; retryAfterSec: number }): void {
   console.warn('[password-change-throttled]', JSON.stringify({ scope: decision.scope, retryAfterSec: decision.retryAfterSec, at: new Date().toISOString() }))
 }
 

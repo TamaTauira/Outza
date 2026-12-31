@@ -3,6 +3,7 @@ import { appTokenSecret, issueAppTokens, loginRequestIp, takeAppleAttempt } from
 import { exchangeAppleIdentityToken } from '@/lib/app-auth-account'
 import { appleAudiences } from '@/lib/apple-auth-core'
 import { appAppleBody, parseSchema } from '@/lib/api-schemas'
+import { APPLE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -48,8 +49,16 @@ export async function POST(req: Request) {
       { status: 429, headers: { ...NO_STORE, 'retry-after': String(attempt.retryAfterSec) } },
     )
   }
-  const rawBody = await req.json().catch(() => ({}))
-  const parsedBody = parseSchema(appAppleBody, rawBody)
+  // Attempt cap first (above), then the bounded read: an oversized
+  // body is refused before it is fully buffered or parsed.
+  const body = await readJsonBodyCapped(req, APPLE_BODY_MAX_BYTES)
+  if (!body.ok) {
+    return NextResponse.json(
+      { error: body.tooLarge ? 'That request is too large.' : 'Invalid Apple sign-in.' },
+      { status: body.tooLarge ? 413 : 401, headers: NO_STORE },
+    )
+  }
+  const parsedBody = parseSchema(appAppleBody, body.value)
   if (!parsedBody.ok || !parsedBody.data.identityToken || !parsedBody.data.nonce?.trim()) {
     return NextResponse.json({ error: 'Invalid Apple sign-in.' }, { status: 401, headers: NO_STORE })
   }

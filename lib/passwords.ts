@@ -14,6 +14,10 @@ export const PASSWORD_MAX_BYTES = 72
 
 export function passwordError(password: string): string | null {
   if (password.length < 8) return 'Use at least 8 characters.'
+  // bcrypt implementations treat the password as a C string: a NUL
+  // byte can silently end the credential there, so everything after
+  // it would be decoration. New passwords may not carry one.
+  if (password.includes('\0')) return 'That password contains a character that cannot be used.'
   // bcrypt only ever reads the first 72 BYTES of a password: anything
   // beyond is silently ignored, so two different long passwords
   // sharing a 72-byte prefix would be the same credential. New

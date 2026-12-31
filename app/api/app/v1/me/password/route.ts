@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { authenticateAppRequest, loginRequestIp } from '@/lib/app-auth'
 import { changePassword } from '@/lib/account-flow'
 import { appPasswordChangeBody, parseSchema } from '@/lib/api-schemas'
+import { PASSWORD_CHANGE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,15 +24,21 @@ const NO_STORE = { 'cache-control': 'no-store' }
 export async function POST(req: Request) {
   const me = await authenticateAppRequest(req)
   if (!me) return NextResponse.json({ error: 'Please sign in to do that.' }, { status: 401, headers: NO_STORE })
-  const rawBody = await req.json().catch(() => ({}))
-  const parsedBody = parseSchema(appPasswordChangeBody, rawBody)
+  const body = await readJsonBodyCapped(req, PASSWORD_CHANGE_BODY_MAX_BYTES)
+  if (!body.ok) {
+    return NextResponse.json(
+      { error: body.tooLarge ? 'That request is too large.' : 'Invalid request' },
+      { status: body.tooLarge ? 413 : 400, headers: NO_STORE },
+    )
+  }
+  const parsedBody = parseSchema(appPasswordChangeBody, body.value)
   if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400, headers: NO_STORE })
   const result = await changePassword(
     { id: me.id, email: me.email },
     {
       current: parsedBody.data.current,
       next: parsedBody.data.next,
-      confirm: parsedBody.data.confirm ?? undefined,
+      confirm: parsedBody.data.confirm,
     },
     loginRequestIp(req),
   )

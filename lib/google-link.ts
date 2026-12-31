@@ -107,22 +107,48 @@ function readSessionToken(pairs: readonly CookiePair[]): { token: string; salt: 
  * ordinary Auth.js handling. Never throws: a broken intent must not
  * break the Google door itself.
  */
+export type SessionIdentity = { userId: string; sessionVersion: number }
+
+/** Who the request's session JWT claims to be, with the
+ *  sessionVersion it was minted under (auth.ts's token.sv; a token
+ *  without one reads as 0, the jwt callback's own default), or null
+ *  when there is no decodable session. Decoding proves the token was
+ *  minted by this server; it does NOT prove it is still live — a
+ *  password change/reset bumps the row's sessionVersion and severs
+ *  provider links, and a token minted before that still decodes.
+ *  Callers that act on the session (the connect-Google arbitration)
+ *  must revalidate sessionVersion against the row. */
+export async function resolveSessionIdentity(
+  pairs: readonly CookiePair[],
+  secret: string,
+): Promise<SessionIdentity | null> {
+  try {
+    if (!secret) return null
+    const session = readSessionToken(pairs)
+    if (!session) return null
+    const payload = await decode({ token: session.token, secret, salt: session.salt }).catch(() => null)
+    const sessionUserId = (payload as { id?: unknown } | null)?.id ?? (payload as { sub?: unknown } | null)?.sub
+    if (typeof sessionUserId !== 'string' || !sessionUserId) return null
+    const sv = (payload as { sv?: unknown } | null)?.sv
+    return { userId: sessionUserId, sessionVersion: typeof sv === 'number' && Number.isInteger(sv) ? sv : 0 }
+  } catch {
+    return null
+  }
+}
+
 export async function resolveGoogleLinkIntent(
   pairs: readonly CookiePair[],
   secret: string,
   now: Date = new Date(),
-): Promise<{ userId: string; returnTo: GoogleLinkReturn } | null> {
+): Promise<{ userId: string; returnTo: GoogleLinkReturn; sessionVersion: number } | null> {
   try {
     const raw = pairs.find((c) => c.name === GOOGLE_LINK_COOKIE)?.value
     if (!raw) return null
     const intent = verifyGoogleLinkIntent(raw, now)
     if (!intent || !secret) return null
-    const session = readSessionToken(pairs)
-    if (!session) return null
-    const payload = await decode({ token: session.token, secret, salt: session.salt }).catch(() => null)
-    const sessionUserId = (payload as { id?: unknown } | null)?.id ?? (payload as { sub?: unknown } | null)?.sub
-    if (typeof sessionUserId !== 'string' || sessionUserId !== intent.userId) return null
-    return intent
+    const session = await resolveSessionIdentity(pairs, secret)
+    if (!session || session.userId !== intent.userId) return null
+    return { ...intent, sessionVersion: session.sessionVersion }
   } catch {
     return null
   }

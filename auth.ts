@@ -9,7 +9,7 @@ import { ageState } from '@/lib/profile-shared'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
 import { creationStampDue } from '@/lib/google-onboarding'
 import { withAccountTokensStripped } from '@/lib/auth-adapter'
-import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent } from '@/lib/google-link'
+import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent, resolveSessionIdentity } from '@/lib/google-link'
 import { comparePasswordOrDummy } from '@/lib/credential-timing'
 import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 
@@ -100,24 +100,31 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         // request's session JWT decodes to the account the intent
         // names (resolveGoogleLinkIntent): a leftover, borrowed or
         // planted intent can never arbitrate — or stamp anything — for
-        // a different or absent session. A failed ownership lookup is
-        // likewise "no intent": ordinary handling below decides, it is
-        // never read as "identity unlinked".
+        // a different or absent session. A failed ownership lookup
+        // refuses the connect inside settings: falling through to
+        // ordinary handling would let core link on an unchecked
+        // session, which is exactly what the intent exists to gate.
         const store = await cookies()
-        const intent = await resolveGoogleLinkIntent(store.getAll(), process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '')
+        const authSecret = process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || ''
+        const intent = await resolveGoogleLinkIntent(store.getAll(), authSecret)
         if (intent) {
           let linked: { userId: string } | null = null
+          let owner: { email: string; sessionVersion: number } | null = null
           let lookupFailed = false
           try {
             linked = await prisma.account.findUnique({
               where: { provider_providerAccountId: { provider: 'google', providerAccountId: account.providerAccountId } },
               select: { userId: true },
             })
+            owner = await prisma.user.findUnique({
+              where: { id: intent.userId },
+              select: { email: true, sessionVersion: true },
+            })
           } catch (err) {
             lookupFailed = true
             console.error('[auth] google link lookup', err instanceof Error ? err.message : err)
           }
-          if (!lookupFailed) {
+          {
             // Single-use: burn the intent whatever the outcome, so it
             // can never replay against a later sign-in or silently
             // re-link an identity the person just disconnected.
@@ -126,6 +133,18 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             } catch {
               // Some callback contexts expose a read-only cookie store;
               // the settings page and disconnect also clear it.
+            }
+            if (lookupFailed) return `${intent.returnTo}?google=expired`
+            // Sever revalidation: a password change/reset since the
+            // session (and intent) were minted bumped sessionVersion
+            // and severed provider links. The old session JWT still
+            // decodes to this account, so without this check an
+            // in-flight connect could re-link a provider identity
+            // straight back onto the reclaimed account. A stale (or
+            // vanished) owner is refused inside settings, never
+            // waved through to core linking.
+            if (!owner || owner.sessionVersion !== intent.sessionVersion) {
+              return `${intent.returnTo}?google=expired`
             }
             const outcome = linkIntentOutcome(intent.userId, linked?.userId ?? null)
             if (outcome === 'connected') return `${intent.returnTo}?google=connected`
@@ -139,14 +158,37 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             // places in a linked account's own sign-in.
             const googleEmail = typeof profile?.email === 'string' ? profile.email.trim().toLowerCase() : ''
             if (googleEmail && (profile as { email_verified?: boolean } | undefined)?.email_verified === true) {
-              const owner = await prisma.user.findUnique({ where: { id: intent.userId }, select: { email: true } }).catch(() => null)
-              if (owner && owner.email.trim().toLowerCase() === googleEmail) {
+              if (owner.email.trim().toLowerCase() === googleEmail) {
                 await prisma.user.updateMany({ where: { id: intent.userId, emailVerified: null }, data: { emailVerified: new Date() } }).catch((err: unknown) => {
                   console.error('[auth] google link verify', err instanceof Error ? err.message : err)
                 })
               }
             }
             return true
+          }
+        }
+      }
+      // The same sever revalidation without an intent cookie: core
+      // links an unlinked Google identity to whoever holds the
+      // session, and a session minted before a password change/reset
+      // still decodes after the sever. If a session is present but
+      // its sessionVersion no longer matches the row, refuse rather
+      // than let the stale session arbitrate a link (or a sign-in
+      // carry-over). No session at all is the ordinary Google
+      // sign-in and is untouched; a lookup error falls through to
+      // ordinary handling, as before.
+      if (account?.provider === 'google' && account.providerAccountId) {
+        const store = await cookies()
+        const session = await resolveSessionIdentity(
+          store.getAll(),
+          process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '',
+        )
+        if (session) {
+          const row = await prisma.user
+            .findUnique({ where: { id: session.userId }, select: { sessionVersion: true } })
+            .catch(() => undefined)
+          if (row === null || (row && row.sessionVersion !== session.sessionVersion)) {
+            return '/login?error=SessionExpired'
           }
         }
       }

@@ -47,6 +47,12 @@ export const APPLE_ISSUER = 'https://appleid.apple.com'
 export const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys'
 /** Identity tokens are ~1–2 KB; anything far beyond that is junk. */
 export const APPLE_TOKEN_MAX_LENGTH = 8192
+/** Apple identity tokens live about ten minutes (iat to exp). A
+ *  token claiming a far older iat — or none — is not a fresh Apple
+ *  sign-in however distant its exp, so iat is required and bounded,
+ *  with a minute of clock skew either way. */
+export const APPLE_TOKEN_MAX_AGE_SECONDS = 15 * 60
+export const APPLE_TOKEN_CLOCK_SKEW_SECONDS = 60
 
 /** Configured audiences from APPLE_APP_CLIENT_IDS (comma-separated).
  *  Empty means unconfigured: the door must fail closed (501), never
@@ -91,10 +97,17 @@ export function validateAppleClaims(
   const sub = typeof payload.sub === 'string' ? payload.sub : ''
   if (!sub || sub.length > 255) return null
   if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSeconds) return null
+  if (typeof payload.iat !== 'number' || !Number.isFinite(payload.iat)) return null
+  if (payload.iat > nowSeconds + APPLE_TOKEN_CLOCK_SKEW_SECONDS) return null
+  if (nowSeconds - payload.iat > APPLE_TOKEN_MAX_AGE_SECONDS) return null
   const emailRaw = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : ''
-  const email = emailRaw || null
-  if (email && !isValidEmailShape(email)) return null
-  const emailVerified = claimIsTrue(payload.email_verified)
+  // A malformed email claim is dropped, not fatal: a LINKED identity
+  // signs in on its (apple, sub) link and needs no email at all, so
+  // a shape Apple would never send must not lock that person out.
+  // Unlinked, the dropped email simply resolves as no-email and no
+  // shell account is created from an address that cannot be mailed.
+  const email = emailRaw && isValidEmailShape(emailRaw) ? emailRaw : null
+  const emailVerified = email ? claimIsTrue(payload.email_verified) : false
   // An email Apple will not vouch for cannot create or verify an
   // account; refusing here keeps every later step honest.
   if (email && !emailVerified) return null
@@ -199,4 +212,56 @@ export function sanitiseAppleName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const name = raw.trim().replace(/\s+/g, ' ').slice(0, 300)
   return name || null
+}
+
+/** How long a fetched JWKS set is served without refetching. */
+export const APPLE_JWKS_CACHE_MS = 60 * 60 * 1000
+/** Hard ceiling on serving a stale set when refetches keep failing:
+ *  past this, a set Apple may have rotated away from (compromised-key
+ *  retirement included) must not keep verifying tokens — the door
+ *  answers 503 instead. A day is far past any plausible Apple outage
+ *  the stale fallback exists to ride out. */
+export const APPLE_JWKS_STALE_MAX_MS = 24 * 60 * 60 * 1000
+/** Floor between JWKS fetch ATTEMPTS (success or failure), so a flood
+ *  of tokens naming unknown kids — or a failing Apple endpoint —
+ *  cannot turn this door into a fetch amplifier. The floor runs from
+ *  the last attempt, not the last success: keying it on the cached
+ *  set's age meant a stale set with failing refetches refetched on
+ *  every request. */
+export const APPLE_JWKS_REFETCH_FLOOR_MS = 60 * 1000
+
+export type AppleJwksCacheState = {
+  /** Keys from the last successful fetch, or null if none ever landed. */
+  keys: readonly AppleJwk[] | null
+  fetchedAt: number
+  lastAttemptAt: number
+}
+
+/** Whether a fetch may run now (the attempt floor). */
+export function appleJwksFetchAllowed(state: AppleJwksCacheState, now: number): boolean {
+  return now - state.lastAttemptAt >= APPLE_JWKS_REFETCH_FLOOR_MS
+}
+
+/** The cached set to verify against without fetching, or null when a
+ *  fetch is due: a fresh-enough set, or — when the floor forbids a
+ *  fetch right now — a stale set still inside its hard ceiling. */
+export function appleJwksUsableKeys(state: AppleJwksCacheState, now: number): readonly AppleJwk[] | null {
+  if (!state.keys || !state.keys.length) return null
+  if (now - state.fetchedAt < APPLE_JWKS_CACHE_MS) return state.keys
+  if (!appleJwksFetchAllowed(state, now) && now - state.fetchedAt <= APPLE_JWKS_STALE_MAX_MS) return state.keys
+  return null
+}
+
+/** The stale fallback after a failed fetch: the previous set, but
+ *  only inside its hard ceiling. */
+export function appleJwksStaleFallback(state: AppleJwksCacheState, now: number): readonly AppleJwk[] | null {
+  if (!state.keys || !state.keys.length) return null
+  return now - state.fetchedAt <= APPLE_JWKS_STALE_MAX_MS ? state.keys : null
+}
+
+/** Whether a fetched body is a key set worth caching. An empty set
+ *  is never cached: it verifies nothing, and caching it would let
+ *  the refetch floor refuse the retry that could recover. */
+export function appleJwksCacheable(keys: readonly AppleJwk[]): boolean {
+  return keys.length > 0
 }
