@@ -4,6 +4,8 @@ import { authenticateAppRequest } from '@/lib/app-auth'
 import { boardCardPayload, publicPromoterPayload, resolvePublicPromoter } from '@/lib/app-follows'
 import { getBoardFeed } from '@/lib/board-feed'
 import { organiserNameClaimed } from '@/lib/event-overrides'
+import { takePublicIpLimit, PUBLIC_WINDOW_MINUTE_MS } from '@/lib/public-rate-limit'
+import { publicFollowerFilter } from '@/lib/public-promoter'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,6 +29,30 @@ function json(body: unknown, init?: { status?: number }) {
  * stricter set than the web page's own list query, deliberately.
  */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    return await get(req, params)
+  } catch (err) {
+    console.error('[app promoter page] failed', err instanceof Error ? err.message : err)
+    return json({ error: 'Something went wrong. Try again.', code: 'internal_error' }, { status: 500 })
+  }
+}
+
+export async function POST() {
+  return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 })
+}
+
+async function get(req: Request, params: Promise<{ id: string }>) {
+  // Public door, board-feed cost per call: per-IP bound (beacon
+  // precedent), fails open on counter errors.
+  const limit = await takePublicIpLimit(req, 'app-promoter-page', [
+    { limit: 120, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' },
+  ])
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Try again shortly.', code: 'rate_limited', retryAfterSec: limit.retryAfterSec },
+      { status: 429, headers: { ...NO_STORE, 'Retry-After': String(limit.retryAfterSec) } },
+    )
+  }
   const { id } = await params
   const promoter = await resolvePublicPromoter(prisma, id)
   if (!promoter) return json({ error: 'Promoter not found', code: 'promoter_not_found' }, { status: 404 })
@@ -34,7 +60,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const me = await authenticateAppRequest(req).catch(() => null)
   const [claimed, followers, followRow, board] = await Promise.all([
     organiserNameClaimed(promoter.id),
-    prisma.promoterFollow.count({ where: { promoterId: promoter.id } }),
+    prisma.promoterFollow.count({ where: { promoterId: promoter.id, ...publicFollowerFilter() } }),
     me
       ? prisma.promoterFollow.findUnique({
           where: { followerId_promoterId: { followerId: me.id, promoterId: promoter.id } },

@@ -1,17 +1,17 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { authenticateAppRequest } from '@/lib/app-auth'
-import { publicPromoterPayload } from '@/lib/app-follows'
-import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
+import { nextEventPayload, publicPromoterPayload, safeHttpUrl, type NextEventRow } from '@/lib/app-follows'
+import { isPublicPromoterProfile, publicFollowerFilter, publicListingFilter } from '@/lib/public-promoter'
 import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { sydneyToday } from '@/lib/event-store'
-import { organiserNameClaimed } from '@/lib/event-overrides'
-import { isPastEvent } from '@/lib/seo'
+import { organiserNamesClaimed } from '@/lib/event-overrides'
 import { venueKey } from '@/lib/together'
 
 export const dynamic = 'force-dynamic'
 
 const NO_STORE = { 'cache-control': 'no-store' }
+const LIST_CAP = 100
 
 function json(body: unknown, init?: { status?: number }) {
   return NextResponse.json(body, { status: init?.status, headers: NO_STORE })
@@ -19,43 +19,14 @@ function json(body: unknown, init?: { status?: number }) {
 
 const NEXT_EVENT_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
-  allDay: true, startsAt: true, endsAt: true, venueName: true, suburb: true,
-  city: true, imageUrl: true, promoterId: true, venueId: true,
+  allDay: true, startsAt: true, endsAt: true, venueName: true, venueAddress: true,
+  suburb: true, city: true, imageUrl: true, promoterId: true, venueId: true,
+  // Community redaction fields: a community listing's promoterId is
+  // its submitter, so its next event is shaped by
+  // redactCommunityPublic (nextEventPayload) before it can surface.
+  communityKey: true, locationVisibility: true, childrenInImage: true,
+  imageKidSafe: true, communityFlags: true,
 } as const
-
-type NextEventRow = {
-  id: string
-  title: string
-  date: Date
-  endDate: Date | null
-  time: string | null
-  endTime: string | null
-  allDay: boolean
-  startsAt: Date | null
-  endsAt: Date | null
-  venueName: string
-  suburb: string | null
-  city: string
-  imageUrl: string | null
-  promoterId: string | null
-  venueId: string | null
-}
-
-function nextEventSummary(event: NextEventRow | undefined) {
-  if (!event) return null
-  return {
-    id: event.id,
-    title: event.title,
-    date: event.date.toISOString(),
-    endDate: event.endDate?.toISOString() ?? null,
-    time: event.time,
-    endTime: event.endTime,
-    venueName: event.venueName,
-    suburb: event.suburb,
-    city: event.city,
-    imageUrl: event.imageUrl,
-  }
-}
 
 /**
  * The signed-in person's followed promoters and venues for the
@@ -67,31 +38,52 @@ function nextEventSummary(event: NextEventRow | undefined) {
  * with no venue record still lists by its stored name with a null
  * id — honest, and unfollowable from the venue page only when a
  * record exists. Each entry carries its next public event summary
- * when one is coming up. Reading your own follows is never
- * age-gated.
+ * when one is coming up, shaped by the board's public rules
+ * (private-gathering holdback, community redaction). Reading your
+ * own follows is never age-gated. Lists cap at 100 with honest
+ * totals/truncation flags alongside.
  */
 export async function GET(req: Request) {
+  try {
+    return await get(req)
+  } catch (err) {
+    console.error('[app following] failed', err instanceof Error ? err.message : err)
+    return json({ error: 'Something went wrong. Try again.', code: 'internal_error' }, { status: 500 })
+  }
+}
+
+export async function POST() {
+  return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 })
+}
+
+async function get(req: Request) {
   const me = await authenticateAppRequest(req)
   if (!me) return json({ error: 'Please sign in to do that.', code: 'unauthorized' }, { status: 401 })
 
-  const [promoterRows, venueRows] = await Promise.all([
+  const [promoterRows, venueRows, promoterTotal, venueTotal] = await Promise.all([
     prisma.promoterFollow.findMany({
       where: { followerId: me.id },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
+      orderBy: [{ createdAt: 'desc' }, { promoterId: 'asc' }],
+      take: LIST_CAP + 1,
       select: { promoterId: true },
     }),
     prisma.venueFollow.findMany({
       where: { userId: me.id },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
+      orderBy: [{ createdAt: 'desc' }, { venueKey: 'asc' }],
+      take: LIST_CAP + 1,
       select: { venueKey: true, venueName: true, city: true },
     }),
+    prisma.promoterFollow.count({ where: { followerId: me.id } }),
+    prisma.venueFollow.count({ where: { userId: me.id } }),
   ])
+  const promotersTruncated = promoterRows.length > LIST_CAP
+  const venuesTruncated = venueRows.length > LIST_CAP
+  const promoterPage = promoterRows.slice(0, LIST_CAP)
+  const venuePage = venueRows.slice(0, LIST_CAP)
 
   // The public judgement, batched: same predicate as the organiser
   // page (lib/public-promoter), two queries however long the list is.
-  const followedIds = promoterRows.map((row) => row.promoterId)
+  const followedIds = promoterPage.map((row) => row.promoterId)
   const [promoterUsers, publishedCounts] = followedIds.length
     ? await Promise.all([
         prisma.user.findMany({
@@ -126,42 +118,76 @@ export async function GET(req: Request) {
   })
   const promoterIds = promoters.map((p) => p.id)
 
-  const venueRecords = venueRows.length
+  const venueRecords = venuePage.length
     ? await prisma.venue.findMany({
         where: {
           OR: [
-            { key: { in: venueRows.map((row) => row.venueKey) } },
-            { name: { in: [...new Set(venueRows.map((row) => row.venueName))] } },
+            { key: { in: venuePage.map((row) => row.venueKey) } },
+            { name: { in: [...new Set(venuePage.map((row) => row.venueName))] } },
           ],
         },
+        // Deterministic: on a key/name collision the first record by
+        // id wins, every time, rather than whichever row the
+        // database happened to return first.
+        orderBy: { id: 'asc' },
         select: { id: true, key: true, name: true, city: true, logoUrl: true, photos: true },
       })
     : []
   const venueByFollowKey = new Map<string, (typeof venueRecords)[number]>()
   for (const record of venueRecords) {
-    venueByFollowKey.set(record.key, record)
-    venueByFollowKey.set(venueKey(record.name, record.city), record)
+    if (!venueByFollowKey.has(record.key)) venueByFollowKey.set(record.key, record)
+    const nameKey = venueKey(record.name, record.city)
+    if (!venueByFollowKey.has(nameKey)) venueByFollowKey.set(nameKey, record)
   }
-  const venues = venueRows.map((row) => {
-    const record = venueByFollowKey.get(row.venueKey) ?? null
-    return {
+  // Name-only fallback must agree on city when the follow carries
+  // one, so a same-named venue in another city never binds. A
+  // renamed venue's old row matches neither key nor name: it lists
+  // by its stored name with id null (unfollowable by name/key),
+  // rather than silently attaching to a different venue.
+  const seenVenue = new Set<string>()
+  const venues = venuePage.flatMap((row) => {
+    let record = venueByFollowKey.get(row.venueKey) ?? null
+    if (record && row.city && record.city.toLowerCase() !== row.city.toLowerCase()
+      && record.key !== row.venueKey) {
+      record = null
+    }
+    const dedupeKey = record ? `id:${record.id}` : `key:${row.venueKey}`
+    if (seenVenue.has(dedupeKey)) return []
+    seenVenue.add(dedupeKey)
+    return [{
       id: record?.id ?? null,
       name: record?.name ?? row.venueName,
       city: record?.city ?? row.city,
-      imageUrl: record?.logoUrl ?? record?.photos?.[0] ?? null,
+      imageUrl: safeHttpUrl(record?.logoUrl ?? record?.photos?.[0] ?? null),
       following: true as const,
       venueId: record?.id ?? null,
-    }
+    }]
   })
   const venueIds = [...new Set(venues.map((v) => v.venueId).filter(Boolean) as string[])]
 
+  // Next-event candidates: the board's date eligibility, not a bare
+  // date floor — past rows cannot consume the window, a multi-day
+  // event still inside its span qualifies, and the floor reaches a
+  // day behind Sydney so a Perth/Darwin event still on its local
+  // today is not cut (shaping then judges each row exactly).
+  const today = sydneyToday()
+  const floor = new Date(today.getTime() - 86_400_000)
   const upcoming =
     promoterIds.length || venueIds.length
       ? await prisma.event.findMany({
           where: {
             AND: [
               ...PUBLIC_EVENT_AND,
-              { duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: sydneyToday() } },
+              { duplicateOfId: null, status: { not: 'CANCELLED' } },
+              {
+                OR: [
+                  { date: { gte: floor }, OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
+                  {
+                    endsAt: { gt: new Date() },
+                    OR: [{ endDate: { gte: floor } }, { endDate: null, date: { gte: floor } }],
+                  },
+                ],
+              },
               {
                 OR: [
                   ...(promoterIds.length ? [{ promoterId: { in: promoterIds } }] : []),
@@ -170,29 +196,35 @@ export async function GET(req: Request) {
               },
             ],
           },
-          orderBy: [{ date: 'asc' }, { time: 'asc' }],
+          orderBy: [{ date: 'asc' }, { time: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
           take: 1000,
           select: NEXT_EVENT_SELECT,
         })
       : []
-  const live = (upcoming as NextEventRow[]).filter((event) => !isPastEvent(event))
-  const nextByPromoter = new Map<string, NextEventRow>()
-  const nextByVenue = new Map<string, NextEventRow>()
-  for (const event of live) {
+  // First candidate per target that survives public shaping; a
+  // held-back or hidden row never blocks the real next event.
+  const nextByPromoter = new Map<string, ReturnType<typeof nextEventPayload>>()
+  const nextByVenue = new Map<string, ReturnType<typeof nextEventPayload>>()
+  for (const event of upcoming as NextEventRow[]) {
+    const promoterDone = !event.promoterId || nextByPromoter.has(event.promoterId)
+    const venueDone = !event.venueId || nextByVenue.has(event.venueId)
+    if (promoterDone && venueDone) continue
+    const shaped = nextEventPayload(event)
+    if (!shaped) continue
     if (event.promoterId && !nextByPromoter.has(event.promoterId)) {
-      nextByPromoter.set(event.promoterId, event)
+      nextByPromoter.set(event.promoterId, shaped)
     }
     if (event.venueId && !nextByVenue.has(event.venueId)) {
-      nextByVenue.set(event.venueId, event)
+      nextByVenue.set(event.venueId, shaped)
     }
   }
 
-  const [claimedFlags, followerCounts] = await Promise.all([
-    Promise.all(promoters.map((p) => organiserNameClaimed(p.id))),
+  const [claimed, followerCounts] = await Promise.all([
+    organiserNamesClaimed(promoterIds),
     promoterIds.length
       ? prisma.promoterFollow.groupBy({
           by: ['promoterId'],
-          where: { promoterId: { in: promoterIds } },
+          where: { promoterId: { in: promoterIds }, ...publicFollowerFilter() },
           _count: { _all: true },
         })
       : Promise.resolve([]),
@@ -200,17 +232,19 @@ export async function GET(req: Request) {
   const followersById = new Map(followerCounts.map((row) => [row.promoterId, row._count._all]))
 
   return json({
-    promoters: promoters.map((promoter, index) => ({
+    promoters: promoters.map((promoter) => ({
       ...publicPromoterPayload(promoter, {
-        claimed: claimedFlags[index],
+        claimed: claimed.has(promoter.id),
         followers: followersById.get(promoter.id) ?? 0,
         following: true,
       }),
-      nextEvent: nextEventSummary(nextByPromoter.get(promoter.id)),
+      nextEvent: nextByPromoter.get(promoter.id) ?? null,
     })),
     venues: venues.map(({ venueId, ...venue }) => ({
       ...venue,
-      nextEvent: nextEventSummary(venueId ? nextByVenue.get(venueId) : undefined),
+      nextEvent: venueId ? nextByVenue.get(venueId) ?? null : null,
     })),
+    totals: { promoters: promoterTotal, venues: venueTotal },
+    truncated: { promoters: promotersTruncated, venues: venuesTruncated },
   })
 }

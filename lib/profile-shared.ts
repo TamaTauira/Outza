@@ -72,8 +72,14 @@ export type AgeState = 'unascertained' | 'child' | 'adult'
  * that predate this state; new protective gates use ageState.
  */
 export function ageState(birthYear: number | null | undefined, now = new Date()): AgeState {
-  if (typeof birthYear !== 'number') return 'unascertained'
-  return conservativeAge(birthYear, now) < ADULT_AGE ? 'child' : 'adult'
+  if (typeof birthYear !== 'number' || !Number.isFinite(birthYear)) return 'unascertained'
+  // A corrupt stored year (zero/negative, or older than any living
+  // person) is not a declaration: it reads unascertained, never adult.
+  // parseBirthYear already refuses to write such a year; this is the
+  // read-side twin for rows written before that rule or by hand.
+  const age = conservativeAge(birthYear, now)
+  if (birthYear <= 0 || age > MAX_AGE) return 'unascertained'
+  return age < ADULT_AGE ? 'child' : 'adult'
 }
 
 /**

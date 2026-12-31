@@ -119,3 +119,24 @@ export function estimateDisplayStorage(uniqueImages: number): { files: number; b
   const files = count * DISPLAY_WIDTHS.length * 2
   return { files, bytes: files * 24 * 1024 }
 }
+
+/**
+ * The manifest as a public payload may carry it: only what a client
+ * needs to resolve derivative URLs (version, base, widths, the
+ * low-quality flag). The pipeline's internal state — pending/failed,
+ * attempt count, source hash — never leaves the server; a manifest
+ * with no servable base (still pending, or failed) is null, exactly
+ * as eventPictureFrom already treats it.
+ */
+export function publicDisplayManifest(value: unknown): DisplayManifest | null {
+  const manifest = parseDisplayManifest(value)
+  if (!manifest || manifest.pending || manifest.failed || !manifest.base) return null
+  const widths = (manifest.widths ?? []).filter((w) => Number.isFinite(w) && w > 0)
+  if (!widths.length) return null
+  return {
+    v: manifest.v,
+    base: manifest.base,
+    widths,
+    ...(manifest.lowQuality ? { lowQuality: true } : {}),
+  }
+}

@@ -5,6 +5,7 @@ import { boardCardPayload, publicVenuePayload } from '@/lib/app-follows'
 import { getBoardFeed } from '@/lib/board-feed'
 import { venueKey } from '@/lib/together'
 import { publicVenue } from '@/lib/venue-access'
+import { takePublicIpLimit, PUBLIC_WINDOW_MINUTE_MS } from '@/lib/public-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,6 +29,30 @@ function json(body: unknown, init?: { status?: number }) {
  * the app's card shape with the board's public filters applied.
  */
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    return await get(req, params)
+  } catch (err) {
+    console.error('[app venue page] failed', err instanceof Error ? err.message : err)
+    return json({ error: 'Something went wrong. Try again.', code: 'internal_error' }, { status: 500 })
+  }
+}
+
+export async function POST() {
+  return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 })
+}
+
+async function get(req: Request, params: Promise<{ id: string }>) {
+  // Public door, board-feed cost per call: per-IP bound (beacon
+  // precedent), fails open on counter errors.
+  const limit = await takePublicIpLimit(req, 'app-venue-page', [
+    { limit: 120, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' },
+  ])
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests. Try again shortly.', code: 'rate_limited', retryAfterSec: limit.retryAfterSec },
+      { status: 429, headers: { ...NO_STORE, 'Retry-After': String(limit.retryAfterSec) } },
+    )
+  }
   const { id: routeParam } = await params
   if (!routeParam || routeParam.length > 256) {
     return json({ error: 'Venue not found', code: 'venue_not_found' }, { status: 404 })

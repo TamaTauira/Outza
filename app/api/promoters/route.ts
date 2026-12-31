@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser } from '@/lib/session'
 import { sydneyToday } from '@/lib/event-store'
-import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
+import { isPublicPromoterProfile, publicFollowerFilter, publicListingFilter } from '@/lib/public-promoter'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +25,7 @@ export async function GET(req: Request) {
         id: true, name: true, orgName: true, email: true, bio: true, homeCity: true,
         _count: {
           select: {
-            followers: true,
+            followers: { where: publicFollowerFilter() },
             promotedEvents: { where: { date: { gte: sydneyToday() }, ...listed } },
           },
         },
