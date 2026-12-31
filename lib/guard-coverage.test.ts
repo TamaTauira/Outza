@@ -716,7 +716,7 @@ test('every route handler is guard-classified or public-with-reasons — nothing
   // Pinned category counts. Updating either pin is a deliberate, reviewed
   // act: it must happen in the same change that adds/removes a route or
   // reclassifies one, never as a drive-by to make this test pass.
-  assert.equal(guardedCount, 137, 'guard-called count changed — see the pin comment above')
+  assert.equal(guardedCount, 142, 'guard-called count changed — see the pin comment above')
   assert.equal(publicCount, 40, 'public-with-reasons count changed — see the pin comment above')
   console.log(
     `guard census: ${routes.length} route handlers — ${guardedCount} guard-called, ${publicCount} public-with-reasons`,

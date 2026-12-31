@@ -197,7 +197,12 @@ test('export completion: vibe profile, activity, newsletter, terms, reports and 
 })
 
 test('export history sections default to empty when a caller does not supply them', () => {
-  const { eventSignals, newsletterSends, termsAcceptances, eventReports, suggestions, ...rest } = input
+  const {
+    eventSignals, eventSignalsTotal, newsletterSends, newsletterSendsTotal, newsletterClicksTotal,
+    termsAcceptances, termsAcceptancesTotal, eventReports, eventReportsTotal,
+    localListingReports, localListingReportsTotal, venueEventReports, venueEventReportsTotal,
+    suggestions, suggestionsTotal, ...rest
+  } = input
   const out = buildConsumerExport(rest)
   assert.deepEqual(out.eventSignals, { total: 0, returned: 0, truncated: false, items: [] })
   assert.equal(out.newsletter.sends.total, 0)

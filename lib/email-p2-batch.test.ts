@@ -220,13 +220,17 @@ test('S3 is chosen for suggestion-category contacts in the contact route', () =>
   assert.match(source, /'feature request' \? 'S3' : 'S1'/)
 })
 
-test('S4 fires from both report routes via the shared helper, to the signed-in account address only', () => {
+test('S4 fires from both report routes via the shared helper, signed-in address first, guest email as fallback', () => {
   for (const rel of ['../app/api/events/[id]/report/route.ts', '../app/api/local/[id]/report/route.ts']) {
     const route = src(rel)
     assert.match(route, /sendReportThanks\(reporterEmail\)/)
-    // Red M2: the thanks mail goes to the session account's address on
-    // file, never to the unverified address typed into the form…
-    assert.match(route, /const reporterEmail = me\?\.email \?\? null/)
+    // Parked-items batch 1 (31 Dec 2026) deliberately reversed the
+    // red-M2 "never mail a typed address" stance for this one
+    // template: a guest who supplied an email is thanked at it,
+    // bounded by the report dedupe + rate limit and sent via
+    // sendTemplate (suppression honoured). A signed-in reporter
+    // still goes to the account address on file first.
+    assert.match(route, /const reporterEmail = me\?\.email \?\? \(email \|\| null\)/)
     assert.equal(route.includes('sendReportThanks(email)'), false)
     // …while the report itself still stores the supplied address for
     // follow-up and dedupe.
