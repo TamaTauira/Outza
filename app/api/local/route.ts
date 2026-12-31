@@ -133,7 +133,7 @@ export async function GET(req: Request) {
       where: { communityKey: { not: null }, deletedAt: null, OR: [{ promoterId: me.id }, { contactEmail: email }] },
       orderBy: { createdAt: 'desc' },
       take: 50,
-      select: { id: true, title: true, suburb: true, city: true, communityKey: true, approvalState: true, status: true, date: true, promoterId: true, emailVerifiedAt: true, ...SCHOOL_JUDGEMENT_SELECT },
+      select: { ...SCHOOL_JUDGEMENT_SELECT, id: true, suburb: true, city: true, approvalState: true, status: true, date: true, promoterId: true, emailVerifiedAt: true },
     }).catch(() => []) : []
     return NextResponse.json({
       listings: mine.map((l) => {
@@ -316,7 +316,7 @@ export async function GET(req: Request) {
       // Same hidden/moderation arms as the display query: a hidden
       // copy must not mint a "venue" series the feed then labels.
       where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, hidden: false, OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }], ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
-      select: { id: true, city: true, title: true, venueName: true, recurrence: true, status: true, duplicateOfId: true, ...SCHOOL_JUDGEMENT_SELECT }, orderBy: { id: 'asc' }, take: 2000,
+      select: { ...SCHOOL_JUDGEMENT_SELECT, id: true, city: true, recurrence: true, status: true, duplicateOfId: true }, orderBy: { id: 'asc' }, take: 2000,
     }).catch(() => [])
     for (const ev of filterPublicEventRows(seriesEvents)) { if (ev.venueName) bump(`${seriesKeyNorm(ev.city)}|${seriesKeyNorm(ev.title)}|${seriesKeyNorm(ev.venueName)}`) }
     for (const ev of filterPublicEventRows(seriesEvents)) judge(ev.id, ev.city, ev.title, ev.venueName, ev.venueName, ev.recurrence)
