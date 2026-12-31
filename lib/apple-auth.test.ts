@@ -1,0 +1,128 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync } from 'node:crypto'
+import jwt from 'jsonwebtoken'
+import {
+  APPLE_ISSUER,
+  appleAudiences,
+  appleResolution,
+  appleTokenKid,
+  sanitiseAppleName,
+  validateAppleClaims,
+  verifyAppleIdentityToken,
+  type AppleJwk,
+} from './apple-auth-core'
+
+// A throwaway RSA key standing in for Apple's signing key: the tests
+// sign identity tokens with the private half and verify against the
+// public JWK, exactly the shape the door runs against Apple's JWKS.
+const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const privatePem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+const jwk = publicKey.export({ format: 'jwk' }) as AppleJwk
+jwk.kid = 'test-key-1'
+const AUDIENCE = 'au.vibepeep.app'
+
+function appleToken(claims: Record<string, unknown> = {}, opts: { kid?: string; expiresIn?: number; audience?: string; issuer?: string } = {}): string {
+  return jwt.sign(
+    { email: 'person@example.com', email_verified: true, ...claims },
+    privatePem,
+    {
+      algorithm: 'RS256',
+      keyid: opts.kid ?? 'test-key-1',
+      subject: 'apple-sub-123',
+      issuer: opts.issuer ?? APPLE_ISSUER,
+      audience: opts.audience ?? AUDIENCE,
+      expiresIn: opts.expiresIn ?? 600,
+    },
+  )
+}
+
+test('appleAudiences parses the env list and fails closed when unset', () => {
+  assert.deepEqual(appleAudiences({}), [])
+  assert.deepEqual(appleAudiences({ APPLE_APP_CLIENT_IDS: '' }), [])
+  assert.deepEqual(appleAudiences({ APPLE_APP_CLIENT_IDS: ' au.vibepeep.app , com.example.web ' }), ['au.vibepeep.app', 'com.example.web'])
+})
+
+test('a well-formed Apple identity token verifies and yields its claims', () => {
+  const result = verifyAppleIdentityToken(appleToken(), [AUDIENCE], [jwk], null)
+  assert.equal(result.ok, true)
+  if (result.ok) {
+    assert.equal(result.claims.sub, 'apple-sub-123')
+    assert.equal(result.claims.email, 'person@example.com')
+    assert.equal(result.claims.emailVerified, true)
+    assert.equal(result.claims.isPrivateEmail, false)
+  }
+  // Apple sometimes sends the boolean claims as strings.
+  const relay = verifyAppleIdentityToken(
+    appleToken({ email: 'abc123@privaterelay.appleid.com', email_verified: 'true', is_private_email: 'true' }),
+    [AUDIENCE], [jwk], null,
+  )
+  assert.equal(relay.ok, true)
+  if (relay.ok) assert.equal(relay.claims.isPrivateEmail, true)
+})
+
+test('verification rejects wrong audience, issuer, expiry and tampering', () => {
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { audience: 'com.someone.else' }), [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { issuer: 'https://evil.example' }), [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { expiresIn: -10 }), [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+  const [h, , s] = appleToken().split('.')
+  const forged = Buffer.from(JSON.stringify({ sub: 'victim', iss: APPLE_ISSUER, aud: AUDIENCE, exp: Math.floor(Date.now() / 1000) + 600, email: 'victim@example.com', email_verified: true })).toString('base64url')
+  assert.deepEqual(verifyAppleIdentityToken(`${h}.${forged}.${s}`, [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+  // No configured audience: nothing verifies, however good the token.
+  assert.deepEqual(verifyAppleIdentityToken(appleToken(), [], [jwk], null), { ok: false, reason: 'invalid' })
+})
+
+test('an unknown kid asks for a JWKS refresh; junk never reaches the keys', () => {
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { kid: 'rotated-key' }), [AUDIENCE], [jwk], null), { ok: false, reason: 'unknown-key' })
+  assert.equal(appleTokenKid('not-a-token'), null)
+  assert.equal(appleTokenKid(''), null)
+  assert.equal(appleTokenKid(appleToken()), 'test-key-1')
+  // alg confusion: an HS256 token naming Apple's kid is refused at the
+  // header, before any key is consulted.
+  const hs = jwt.sign({ sub: 'x' }, 'shared-secret', { algorithm: 'HS256', keyid: 'test-key-1' })
+  assert.equal(appleTokenKid(hs), null)
+  assert.deepEqual(verifyAppleIdentityToken(hs, [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+})
+
+test('nonce binding: the claim must be SHA-256 of the raw nonce presented', () => {
+  const raw = 'raw-nonce-value'
+  const hashed = createHash('sha256').update(raw).digest('hex')
+  const token = appleToken({ nonce: hashed })
+  assert.equal(verifyAppleIdentityToken(token, [AUDIENCE], [jwk], raw).ok, true)
+  // Wrong raw value, missing raw value, and echoing the claim itself
+  // (what a replay of the token could do) all fail.
+  assert.equal(verifyAppleIdentityToken(token, [AUDIENCE], [jwk], 'other-nonce').ok, false)
+  assert.equal(verifyAppleIdentityToken(token, [AUDIENCE], [jwk], null).ok, false)
+  assert.equal(verifyAppleIdentityToken(token, [AUDIENCE], [jwk], hashed).ok, false)
+  // And a raw nonce presented for a token that carries none fails too:
+  // the binding cannot be skipped by omission in either direction.
+  assert.equal(verifyAppleIdentityToken(appleToken(), [AUDIENCE], [jwk], raw).ok, false)
+})
+
+test('validateAppleClaims refuses unverified email and missing subject', () => {
+  assert.equal(validateAppleClaims({ sub: 's', email: 'a@example.com', email_verified: false }, null), null)
+  assert.equal(validateAppleClaims({ sub: 's', email: 'a@example.com' }, null), null)
+  assert.equal(validateAppleClaims({ email: 'a@example.com', email_verified: true }, null), null)
+  assert.equal(validateAppleClaims({ sub: 's', email: 'not-an-email', email_verified: true }, null), null)
+  // No email at all is a valid token (Apple shares it only sometimes);
+  // resolution decides what that may do.
+  const noEmail = validateAppleClaims({ sub: 's' }, null)
+  assert.equal(noEmail?.email, null)
+  // Email is normalised the way account rows store it.
+  assert.equal(validateAppleClaims({ sub: 's', email: '  Person@Example.COM ', email_verified: 'true' }, null)?.email, 'person@example.com')
+})
+
+test('appleResolution: link signs in, email conflict never links, relay creates', () => {
+  assert.equal(appleResolution({ linkedUserId: 'u1', email: 'a@example.com', emailAccountExists: true }), 'sign-in')
+  assert.equal(appleResolution({ linkedUserId: null, email: 'a@example.com', emailAccountExists: true }), 'email-conflict')
+  assert.equal(appleResolution({ linkedUserId: null, email: 'relay@privaterelay.appleid.com', emailAccountExists: false }), 'create')
+  assert.equal(appleResolution({ linkedUserId: null, email: null, emailAccountExists: false }), 'no-email')
+})
+
+test('sanitiseAppleName trims, collapses and caps the first-auth name', () => {
+  assert.equal(sanitiseAppleName('  Ada   Lovelace '), 'Ada Lovelace')
+  assert.equal(sanitiseAppleName(''), null)
+  assert.equal(sanitiseAppleName(undefined), null)
+  assert.equal(sanitiseAppleName(42), null)
+  assert.equal(sanitiseAppleName('x'.repeat(400))?.length, 300)
+})

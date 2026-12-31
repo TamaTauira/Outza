@@ -1,0 +1,32 @@
+import { NextResponse } from 'next/server'
+import { verifyEmail } from '@/lib/account-flow'
+import { asBody } from '@/lib/app-auth'
+
+export const dynamic = 'force-dynamic'
+
+const NO_STORE = { 'cache-control': 'no-store' }
+
+/**
+ * Native-app email-verification completion. The token from the
+ * verification email's link is presented in the POST body only and
+ * consumed by the same lib/account-flow verifyEmail the web door
+ * uses (one-day, single-use; the welcome email fires there). The app
+ * may instead let the link open on the website — the account state
+ * is the same either way, and GET /api/app/v1/me reflects it.
+ * Resending lives at POST /api/app/v1/me/verify-email.
+ */
+export async function POST(req: Request) {
+  const body = asBody(await req.json().catch(() => null))
+  const token = typeof body.token === 'string' ? body.token : ''
+  if (!token || token.length > 512) {
+    return NextResponse.json({ error: 'That link has expired or already been used.' }, { status: 400, headers: NO_STORE })
+  }
+  try {
+    const result = await verifyEmail(token)
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status, headers: NO_STORE })
+    return NextResponse.json({ ok: true }, { headers: NO_STORE })
+  } catch (err) {
+    console.error('[account] app verify-email', err instanceof Error ? err.message : err)
+    return NextResponse.json({ error: 'Could not verify that email. Try the link again.' }, { status: 500, headers: NO_STORE })
+  }
+}

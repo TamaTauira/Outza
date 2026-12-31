@@ -33,11 +33,16 @@ test('join asks for the minimum up front; only the birth year moved to the form 
   assert.ok(page.includes('ProfileFields'), 'the sign-up form must ask the year of birth up front (P0 §1.1)')
   assert.ok(page.includes('hidePostcode'), 'the sign-up form must stay year-only — the postcode still waits')
   assert.ok(!page.includes('role="radiogroup"'), 'the persona quiz must not precede the fields')
-  const route = read('../app/api/signup/route.ts')
+  // Ascertainment lives in lib/account-signup, shared by the web
+  // sign-up door and the native-app register door; pin the refusal
+  // there and pin both doors to the shared implementation.
+  const signup = read('./account-signup.ts')
   assert.ok(
-    route.includes("if (body.birthYear == null || body.birthYear === '')"),
+    signup.includes("if (body.birthYear == null || body.birthYear === '')"),
     'the sign-up API must refuse an account without a birth year (ascertainment at the door)',
   )
+  assert.ok(read('../app/api/signup/route.ts').includes('registerAccount('), 'the web sign-up door delegates to the shared registration')
+  assert.ok(read('../app/api/app/v1/auth/register/route.ts').includes('registerAccount('), 'the app register door delegates to the shared registration')
   const gate = read('../components/profile-gate.tsx')
   assert.ok(gate.includes('Skip for now'), 'the post-join step must be skippable')
   // Ruthless Audit v4, C2(a) supersedes the bounded-skip design: a

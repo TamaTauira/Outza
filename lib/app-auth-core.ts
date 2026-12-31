@@ -41,6 +41,8 @@ export const MAX_ACTIVE_REFRESH_TOKENS = 10
 export const REFRESH_ATTEMPT_LIMIT = 600
 /** Generic attempt cap for the Google exchange door, per IP per hour. */
 export const GOOGLE_ATTEMPT_LIMIT = 60
+/** Generic attempt cap for the Apple exchange door, per IP per hour. */
+export const APPLE_ATTEMPT_LIMIT = 60
 
 /**
  * The signing secret, from the same env the web session uses. Fails

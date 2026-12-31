@@ -52,10 +52,17 @@ export async function POST(req: Request) {
   }
   const body = asBody(await req.json().catch(() => null))
   const idToken = typeof body.idToken === 'string' ? body.idToken : ''
-  if (!idToken) return NextResponse.json({ error: 'Invalid Google sign-in.' }, { status: 401, headers: NO_STORE })
+  if (!idToken || idToken.length > 8192) return NextResponse.json({ error: 'Invalid Google sign-in.' }, { status: 401, headers: NO_STORE })
   let claims: Record<string, unknown>
   try {
-    const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`, { signal: AbortSignal.timeout(5000) })
+    // POST form body, not a query string: the ID token stays out
+    // of URLs (and therefore out of any log that records them).
+    const res = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ id_token: idToken }),
+      signal: AbortSignal.timeout(5000),
+    })
     if (!res.ok) return NextResponse.json({ error: 'Invalid Google sign-in.' }, { status: 401, headers: NO_STORE })
     claims = (await res.json()) as Record<string, unknown>
   } catch {
@@ -64,7 +71,9 @@ export async function POST(req: Request) {
   const aud = typeof claims.aud === 'string' ? claims.aud : ''
   const sub = typeof claims.sub === 'string' ? claims.sub : ''
   const iss = typeof claims.iss === 'string' ? claims.iss : ''
+  const expiresIn = Number(claims.expires_in)
   if (!sub || !clientIds.includes(aud) || claims.email_verified !== 'true'
+    || !Number.isFinite(expiresIn) || expiresIn <= 0
     || (iss !== 'accounts.google.com' && iss !== 'https://accounts.google.com')) {
     return NextResponse.json({ error: 'Invalid Google sign-in.' }, { status: 401, headers: NO_STORE })
   }

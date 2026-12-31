@@ -426,6 +426,18 @@ const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
     reason:
       'Public Google sign-in exchange for the native app (lib/app-auth): it must work signed-out. It verifies the presented ID token with Google (tokeninfo, 5s timeout), requires the audience to be one of the configured native client ids (GOOGLE_APP_CLIENT_IDS), a Google issuer, and email_verified strictly true; it resolves only an already-linked Google account (no email matching, no account creation) and is attempt-capped per IP (takeGoogleAttempt, 60/hour). Until the client ids are configured it answers 501 and verifies nothing.',
   },
+  'app/api/app/v1/auth/register/route.ts': {
+    reason:
+      'Public account registration door for the native app: it must work signed-out. It delegates to lib/account-signup registerAccount, shared with the web sign-up door — same per-IP attempt cap on the same counter (20/hour), same validation, mandatory 15+ birth year before anything is written, promoter role only with the Promoter Terms tick — and creates an unverified account, answering the app token pair plus the verify-email state.',
+  },
+  'app/api/app/v1/auth/forgot-password/route.ts': {
+    reason:
+      'Public password-reset request door for the native app: it must work signed-out, always answers the same generic message, and delegates to lib/account-flow forgotPasswordDoor — the web door\'s own caps on the same per-IP and per-email counters, so neither door can be used to walk around the other.',
+  },
+  'app/api/app/v1/auth/apple/route.ts': {
+    reason:
+      'Public Sign in with Apple exchange for the native app: it must work signed-out. It verifies the presented identity token against Apple\'s JWKS (RS256, issuer, configured audience from APPLE_APP_CLIENT_IDS, expiry, nonce binding) in lib/apple-auth-core, resolves only a linked (apple, sub) identity or creates a shell account for an unlinked Apple-verified email (never a silent email link), and is attempt-capped per IP (takeAppleAttempt, 60/hour). Until the audiences are configured it answers 501 and verifies nothing.',
+  },
   'app/api/app/v1/auth/refresh/route.ts': {
     reason:
       'Public refresh-token door for the native app (lib/app-auth): it must work without a session because it IS the session renewal. The credential is an opaque 256-bit token stored only as a peppered hash (AuthToken, purpose APP_REFRESH); rotation is single-use, reuse of a live consumed token burns every live app session for the account, and failed presentations are capped per IP (600/hour, failures only) through the shared limiter. No data is served and nothing is minted without a valid token.',
@@ -716,8 +728,8 @@ test('every route handler is guard-classified or public-with-reasons — nothing
   // Pinned category counts. Updating either pin is a deliberate, reviewed
   // act: it must happen in the same change that adds/removes a route or
   // reclassifies one, never as a drive-by to make this test pass.
-  assert.equal(guardedCount, 142, 'guard-called count changed — see the pin comment above')
-  assert.equal(publicCount, 40, 'public-with-reasons count changed — see the pin comment above')
+  assert.equal(guardedCount, 146, 'guard-called count changed — see the pin comment above')
+  assert.equal(publicCount, 43, 'public-with-reasons count changed — see the pin comment above')
   console.log(
     `guard census: ${routes.length} route handlers — ${guardedCount} guard-called, ${publicCount} public-with-reasons`,
   )
