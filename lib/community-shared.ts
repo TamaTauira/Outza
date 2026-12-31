@@ -612,7 +612,7 @@ export function opaqueSeriesKey(seriesKey: string | null | undefined): string | 
   return `s-${hash.toString(16).padStart(16, '0')}`
 }
 
-export function stripCommunityGateFields<T extends Record<string, unknown>>(ev: T): T {
+export function stripCommunityGateFields<T extends Record<string, unknown>>(ev: T): T & { statusSourceLabel?: string | null; seriesKey?: string | null } {
   const next = { ...ev } as Record<string, unknown>
   delete next.locationVisibility
   delete next.childrenInImage
@@ -631,7 +631,7 @@ export function stripCommunityGateFields<T extends Record<string, unknown>>(ev: 
   if ('seriesKey' in next) next.seriesKey = opaqueSeriesKey(next.seriesKey as string | null)
   delete next.source
   delete next.sources
-  return next as T
+  return next as T & { statusSourceLabel?: string | null; seriesKey?: string | null }
 }
 
 /** A stored imageUrl that is only whitespace is no image at all. */
