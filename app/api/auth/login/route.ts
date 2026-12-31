@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
 import { comparePasswordOrDummy } from '@/lib/credential-timing'
+import { LOGIN_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,7 +11,11 @@ export const dynamic = 'force-dynamic'
 // past the bound this door answers 429 without running the compare, and
 // authorize() refuses the same attempts as ordinary failed sign-ins.
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => ({}))
+  // Bounded read: an oversized or malformed body falls through as
+  // an empty body, so the refusal below is exactly the one a
+  // malformed body always got — no new shape, no unbounded buffer.
+  const capped = await readJsonBodyCapped(req, LOGIN_BODY_MAX_BYTES)
+  const body = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, unknown>
   const email = String(body.email ?? '').trim().toLowerCase()
   const password = String(body.password ?? '')
   const ip = loginRequestIp(req)

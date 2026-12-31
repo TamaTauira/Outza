@@ -36,7 +36,9 @@ test('the reservation takes account then IP atomically and fails closed', () => 
   const accountTake = reserve.indexOf('takeRateLimit(accountKey')
   const ipTake = reserve.indexOf('takeRateLimit(ipKey')
   assert.ok(accountTake > -1 && ipTake > accountTake, 'account take precedes IP take')
-  assert.ok(reserve.includes('refundRateLimit(accountKey, account.windowStart)'), 'IP refusal refunds the account take')
+  assert.ok(reserve.includes('refundWithRetry(accountKey, account.windowStart)'), 'IP refusal refunds the account take')
+  assert.ok(limit.includes('async function refundWithRetry'), 'refunds retry a transient store error')
+  assert.ok(limit.includes('attempt <= 3'), 'refund retry is bounded')
   assert.ok(reserve.includes('unavailable: true'), 'counter error is unavailable, never allowed')
   assert.ok(!limit.includes('export async function checkPasswordChangeThrottle'), 'peek judge removed')
   assert.ok(!limit.includes('export async function recordPasswordChangeFailure'), 'record-after removed')
@@ -55,7 +57,17 @@ test('every named account door reads its body through the capped reader before p
     ['../app/api/app/v1/auth/google/route.ts', 'GOOGLE_BODY_MAX_BYTES'],
     ['../app/api/signup/route.ts', 'REGISTER_BODY_MAX_BYTES'],
     ['../app/api/app/v1/auth/register/route.ts', 'REGISTER_BODY_MAX_BYTES'],
+    ['../app/api/auth/login/route.ts', 'LOGIN_BODY_MAX_BYTES'],
+    ['../app/api/app/v1/auth/login/route.ts', 'LOGIN_BODY_MAX_BYTES'],
+    ['../app/api/auth/reset-password/route.ts', 'RESET_BODY_MAX_BYTES'],
+    ['../app/api/app/v1/auth/reset-password/route.ts', 'RESET_BODY_MAX_BYTES'],
+    ['../app/api/auth/verify-email/route.ts', 'VERIFY_BODY_MAX_BYTES'],
+    ['../app/api/app/v1/auth/verify-email/route.ts', 'VERIFY_BODY_MAX_BYTES'],
+    ['../app/api/app/v1/auth/refresh/route.ts', 'REFRESH_BODY_MAX_BYTES'],
+    ['../app/api/app/v1/auth/logout/route.ts', 'LOGOUT_BODY_MAX_BYTES'],
+    ['../app/api/me/google/route.ts', 'GOOGLE_LINK_BODY_MAX_BYTES'],
   ]
+  assert.equal(doors.length, 17, 'all sixteen auth doors plus connect-Google are capped')
   for (const [path, cap] of doors) {
     const route = read(path)
     assert.ok(route.includes(`readJsonBodyCapped(req, ${cap})`), `${path} uses ${cap}`)
@@ -92,15 +104,19 @@ test('forgot doors take both caps on every path, including schema refusal', () =
 
 test('provider stamps reach the payload only when the DB write landed', () => {
   const google = read('../app/api/app/v1/auth/google/route.ts')
-  assert.ok(google.includes('if (written && written.count === 1) user = { ...user, emailVerified: stamped }'))
+  assert.ok(google.includes('user = { ...user, emailVerified: stamped }'))
+  assert.ok(google.includes('reread?.emailVerified'), 'zero-row stamp rereads the concurrent verify')
   const apple = read('./app-auth-account.ts')
   assert.ok(apple.includes('if (written && written.count === 1)'), 'apple stamp gated on the write')
+  assert.ok(apple.includes('reread?.emailVerified'), 'apple zero-row stamp rereads')
 })
 
 test('a mail failure burns the token but retains its hourly-cap slot', () => {
   const flow = read('./account-flow.ts')
   const issue = flow.slice(flow.indexOf('export async function issueAuthLink'), flow.indexOf('export async function requestPasswordReset'))
   assert.ok(issue.includes('data: { usedAt: new Date() }'), 'token burned on mail failure')
+  assert.ok(issue.includes('attempt <= 3'), 'the burn is retried, bounded')
+  assert.ok(issue.includes('usedAt: null'), 'burn retry is a no-op once landed')
   assert.ok(!issue.includes('authToken.delete'), 'row retained so the attempt keeps counting')
 })
 
@@ -111,4 +127,29 @@ test('connect-Google revalidates sessionVersion before core can link', () => {
   assert.ok(auth.includes('google=expired'), 'stale connect refused inside settings')
   const link = read('./google-link.ts')
   assert.ok(link.includes('sessionVersion: session.sessionVersion'), 'resolver carries the minted version')
+})
+
+test('no-intent sever fails closed and the link is sessionVersion-guarded atomically', () => {
+  const auth = read('../auth.ts')
+  assert.ok(auth.includes('hasSessionCookie(pairs)'), 'cookie presence is judged, not just decodability')
+  assert.ok(auth.includes('!session || row === undefined || row === null'), 'undecodable, lookup error and vanished row all refuse')
+  assert.ok(auth.includes('armGoogleLinkGuard({ userId: intent.userId'), 'intent path arms the guard')
+  assert.ok(auth.includes('armGoogleLinkGuard({ userId: session.userId'), 'no-intent path arms the guard')
+  assert.ok(auth.includes('runWithGoogleLinkGuardStore(() => nextAuth.handlers.POST(req))'), 'handlers run inside the guard store')
+  assert.ok(auth.includes('where: { id: guard.userId, sessionVersion: guard.sessionVersion }'), 'link re-checks sessionVersion in its transaction')
+  assert.ok(auth.includes('locked.count !== 1'), 'zero-row lock refuses the link')
+  const adapter = read('./auth-adapter.ts')
+  assert.ok(adapter.includes('AsyncLocalStorage'), 'guard rides an async-local store')
+  assert.ok(adapter.includes('account.userId !== guard.userId'), 'guarded link only onto the validated account')
+  const link = read('./google-link.ts')
+  assert.ok(link.includes('export function hasSessionCookie'), 'presence helper exists')
+})
+
+test('forgot issuance stops on a counter error, same generic answer', () => {
+  const flow = read('./account-flow.ts')
+  const door = flow.slice(flow.indexOf('export async function forgotPasswordDoor'))
+  assert.ok(door.includes('ipAttempt.unavailable'), 'IP counter error stops issuance')
+  assert.ok(door.includes('emailAttempt.unavailable'), 'email counter error stops issuance')
+  const limit = read('./login-rate-limit.ts')
+  assert.ok(limit.includes('unavailable: true'), 'counter error is visible in the verdict')
 })

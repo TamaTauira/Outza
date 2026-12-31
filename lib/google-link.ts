@@ -93,7 +93,12 @@ function readSessionToken(pairs: readonly CookiePair[]): { token: string; salt: 
       .map((c) => ({ idx: Number(c.name.slice(base.length + 1)), value: c.value }))
       .filter((c) => Number.isInteger(c.idx) && c.idx >= 0)
       .sort((a, b) => a.idx - b.idx)
-    if (chunks.length > 0 && chunks[0].idx === 0) return { token: chunks.map((c) => c.value).join(''), salt: base }
+    // Chunks must be contiguous from 0: a gap reassembles a token
+    // that was never minted, and the caller now fails closed on a
+    // present-but-undecodable session cookie.
+    if (chunks.length > 0 && chunks.every((c, i) => c.idx === i && c.value)) {
+      return { token: chunks.map((c) => c.value).join(''), salt: base }
+    }
   }
   return null
 }
@@ -108,6 +113,27 @@ function readSessionToken(pairs: readonly CookiePair[]): { token: string; salt: 
  * break the Google door itself.
  */
 export type SessionIdentity = { userId: string; sessionVersion: number }
+
+/** Whether the request carries any session cookie at all (whole or
+ *  chunked, either scheme). The no-intent sever check keys on this:
+ *  a present-but-undecodable session cookie is NOT the same as no
+ *  session — core might still arbitrate a link on it, and a severed
+ *  session must never do that, so presence without a decodable
+ *  identity fails closed. An empty value is a cleared cookie. */
+export function hasSessionCookie(pairs: readonly CookiePair[]): boolean {
+  return pairs.some(
+    (c) => !!c.value && SESSION_COOKIE_BASES.some((base) => c.name === base || c.name.startsWith(`${base}.`)),
+  )
+}
+
+/** The session cookie names present, for clearing a refused one so
+ *  the person's retry starts from a clean signed-out state instead
+ *  of tripping the same fail-closed check forever. */
+export function sessionCookieNames(pairs: readonly CookiePair[]): string[] {
+  return pairs
+    .filter((c) => SESSION_COOKIE_BASES.some((base) => c.name === base || c.name.startsWith(`${base}.`)))
+    .map((c) => c.name)
+}
 
 /** Who the request's session JWT claims to be, with the
  *  sessionVersion it was minted under (auth.ts's token.sv; a token

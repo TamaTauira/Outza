@@ -106,6 +106,47 @@ export function reportIdentityKey(identity: ReportIdentity): string {
  *  spoof it, so a forged x-forwarded-for is ignored on Vercel), then the
  *  first hop of x-forwarded-for as a fallback, then x-real-ip. Null when
  *  no header carries a usable value. */
+/** One spelling per address, so rate-limit keys cannot be rotated by
+ *  respelling the same IP: IPv6 case, zero-compression and leading
+ *  zeros collapse, a zone id is dropped, and an IPv4-mapped IPv6
+ *  address (::ffff:1.2.3.4, in either spelling) canonicalises to the
+ *  IPv4 form. Anything that is not an IP returns null. */
+export function canonicalIp(value: string | null | undefined): string | null {
+  const raw = value?.trim().toLowerCase().split('%')[0]
+  if (!raw || !isIP(raw)) return null
+  if (isIP(raw) === 4) return raw.split('.').map((o) => String(Number(o))).join('.')
+  // Expand IPv6 to eight 16-bit groups (an embedded IPv4 tail counts
+  // as two groups).
+  let addr = raw
+  const v4Tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(addr)
+  if (v4Tail) {
+    const [a, b, c, d] = v4Tail[1].split('.').map(Number)
+    addr = `${addr.slice(0, v4Tail.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`
+  }
+  const [head, tail] = addr.split('::')
+  const headGroups = head ? head.split(':') : []
+  const tailGroups = tail ? tail.split(':') : []
+  const groups = addr.includes('::')
+    ? [...headGroups, ...Array(8 - headGroups.length - tailGroups.length).fill('0'), ...tailGroups]
+    : headGroups
+  if (groups.length !== 8) return null
+  const nums = groups.map((g) => parseInt(g || '0', 16))
+  // IPv4-mapped: ::ffff:a.b.c.d is the IPv4 address a.b.c.d.
+  if (nums.slice(0, 5).every((n) => n === 0) && nums[5] === 0xffff) {
+    return [nums[6] >> 8, nums[6] & 0xff, nums[7] >> 8, nums[7] & 0xff].join('.')
+  }
+  const hex = nums.map((n) => n.toString(16))
+  // Compress the longest run of zero groups (length >= 2), first wins.
+  let bestStart = -1, bestLen = 0, runStart = -1, runLen = 0
+  nums.forEach((n, i) => {
+    if (n === 0) { if (runStart < 0) { runStart = i; runLen = 1 } else runLen++ }
+    else { runStart = -1; runLen = 0 }
+    if (runLen > bestLen) { bestLen = runLen; bestStart = runStart }
+  })
+  if (bestLen < 2) return hex.join(':')
+  return `${hex.slice(0, bestStart).join(':')}::${hex.slice(bestStart + bestLen).join(':')}`
+}
+
 export function clientIpFromHeaders(get: (name: string) => string | null): string | null {
   const usable = (value: string | null | undefined): string | null => {
     const first = value?.split(',')[0]?.trim()
@@ -113,14 +154,15 @@ export function clientIpFromHeaders(get: (name: string) => string | null): strin
     // garbage in a client-influenceable fallback header) must fall
     // through to the next header and ultimately to null — the
     // callers' shared 'unknown' bucket — never mint a fresh
-    // rate-limit key per forged value.
-    return first && isIP(first) ? first : null
+    // rate-limit key per forged value. A real IP is canonicalised,
+    // so respellings of one address share one allowance.
+    return canonicalIp(first)
   }
   return usable(get('x-vercel-forwarded-for')) ?? usable(get('x-forwarded-for')) ?? usable(get('x-real-ip'))
 }
 
 function hashIp(ip: string): string {
-  return createHash('sha256').update(ip).digest('hex').slice(0, 32)
+  return createHash('sha256').update(canonicalIp(ip) ?? ip).digest('hex').slice(0, 32)
 }
 
 /** Counter key for the IP bound that applies to every reporter. */

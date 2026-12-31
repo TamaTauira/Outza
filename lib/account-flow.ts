@@ -65,7 +65,24 @@ export async function issueAuthLink(userId: string, email: string, purpose: Auth
     // mail failure handed the cap slot straight back — a failing
     // SMTP path (or a recipient address that makes sends fail) could
     // then be retried without bound. The attempt counts either way.
-    await prisma.authToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }).catch(() => {})
+    // The burn itself is retried a bounded number of times: one
+    // transient store error here left a live token behind a mail
+    // that may still surface. updateMany on usedAt: null makes a
+    // retry after a landed-but-unacknowledged burn a no-op verdict
+    // (count 0 = already burned), never a second effect.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await prisma.authToken.updateMany({
+          where: { id: row.id, usedAt: null },
+          data: { usedAt: new Date() },
+        })
+        break
+      } catch (err) {
+        if (attempt === 3) {
+          console.error(`[account] ${purpose} token burn failed`, err instanceof Error ? err.message : err)
+        }
+      }
+    }
     return { sent: false as const, limited: false as const }
   }
   return { sent: true as const, limited: false as const }
@@ -328,7 +345,12 @@ export async function forgotPasswordDoor(
   // normalised inbox identity (plus/dot variants share it).
   const ipAttempt = await takeAuthAttempt(forgotIpKey(ip ?? 'unknown'), FORGOT_IP_LIMIT_PER_HOUR)
   const emailAttempt = await takeAuthAttempt(forgotEmailKey(email), FORGOT_EMAIL_LIMIT_PER_HOUR)
-  const capped = !ipAttempt.allowed || !emailAttempt.allowed
+  // A counter-store error on either take also stops issuance: the
+  // generic answer is unchanged, but no reset link is minted
+  // uncounted while the caps cannot be judged (the per-account
+  // hourly token cap still bounds issuance, this keeps the door's
+  // own caps meaningful during a store outage).
+  const capped = !ipAttempt.allowed || !emailAttempt.allowed || !!ipAttempt.unavailable || !!emailAttempt.unavailable
   if (capped || !issue) {
     if (capped) console.warn('[forgot-password-throttled]', JSON.stringify({ at: new Date().toISOString() }))
     return { message: GENERIC_RESET_MESSAGE }

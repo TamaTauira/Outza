@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { appTokenSecret, asBody, issueAppTokens, loginRequestIp, loginWithPassword } from '@/lib/app-auth'
+import { LOGIN_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,7 +20,11 @@ export async function POST(req: Request) {
     console.error('[app-auth] no auth secret configured; app sign-in unavailable')
     return NextResponse.json({ error: 'Sign-in is not available right now.' }, { status: 500, headers: NO_STORE })
   }
-  const body = asBody(await req.json().catch(() => null))
+  // Bounded read: an oversized or malformed body falls through as
+  // an empty body, so the refusal below is exactly the one a
+  // malformed body always got — no new shape, no unbounded buffer.
+  const capped = await readJsonBodyCapped(req, LOGIN_BODY_MAX_BYTES)
+  const body = asBody(capped.ok ? capped.value : null)
   const email = String(body.email ?? '')
   const password = String(body.password ?? '')
   const result = await loginWithPassword(email, password, loginRequestIp(req))

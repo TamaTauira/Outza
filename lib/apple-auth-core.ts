@@ -111,6 +111,14 @@ export function validateAppleClaims(
   // An email Apple will not vouch for cannot create or verify an
   // account; refusing here keeps every later step honest.
   if (email && !emailVerified) return null
+  // The private-relay claim and the address must agree: a relay
+  // address without the claim (or the claim on a real address, or
+  // with no address at all) is an inconsistent token, and the
+  // payload's isPrivateEmail must never misdescribe the mailbox
+  // the account was created under.
+  const isPrivateEmail = claimIsTrue(payload.is_private_email)
+  const relayAddress = !!email && email.endsWith('@privaterelay.appleid.com')
+  if (isPrivateEmail !== relayAddress) return null
   const claimNonce = typeof payload.nonce === 'string' && payload.nonce ? payload.nonce : null
   if (!claimNonce || !rawNonce) return null
   const expected = createHash('sha256').update(rawNonce).digest('hex')
@@ -121,12 +129,32 @@ export function validateAppleClaims(
     sub,
     email,
     emailVerified,
-    isPrivateEmail: claimIsTrue(payload.is_private_email),
+    isPrivateEmail,
     nonce: claimNonce,
   }
 }
 
 export type AppleJwk = { kid?: unknown; kty?: unknown; [key: string]: unknown }
+
+/** A JWKS entry this door can actually verify with: an RSA signing
+ *  key with a kid and modulus/exponent. Anything else (an EC key, a
+ *  keyless stub, an encryption-use key) must not count as a fetched
+ *  set — caching it would let the refetch floor refuse the retry
+ *  that could recover while verifying nothing. */
+export function isUsableAppleJwk(key: AppleJwk): boolean {
+  if (!key || typeof key !== 'object') return false
+  if (key.kty !== 'RSA') return false
+  if (typeof key.kid !== 'string' || !key.kid) return false
+  if (typeof key.n !== 'string' || !key.n || typeof key.e !== 'string' || !key.e) return false
+  if (key.use !== undefined && key.use !== 'sig') return false
+  if (key.alg !== undefined && key.alg !== 'RS256') return false
+  if (Array.isArray(key.key_ops) && !key.key_ops.includes('verify')) return false
+  return true
+}
+
+export function usableAppleJwksKeys(keys: readonly AppleJwk[]): AppleJwk[] {
+  return keys.filter(isUsableAppleJwk)
+}
 
 /** The kid an identity token claims, or null when the token is not
  *  even shaped like one (three segments, RS256 header, string kid).
@@ -164,7 +192,7 @@ export function verifyAppleIdentityToken(
 ): AppleVerifyResult {
   const kid = appleTokenKid(token)
   if (!kid || !audiences.length) return { ok: false, reason: 'invalid' }
-  const jwk = keys.find((k) => k.kid === kid && k.kty === 'RSA')
+  const jwk = keys.find((k) => k.kid === kid && isUsableAppleJwk(k))
   if (!jwk) return { ok: false, reason: 'unknown-key' }
   let payload: Record<string, unknown>
   try {
@@ -246,7 +274,7 @@ export function appleJwksFetchAllowed(state: AppleJwksCacheState, now: number): 
  *  fetch is due: a fresh-enough set, or — when the floor forbids a
  *  fetch right now — a stale set still inside its hard ceiling. */
 export function appleJwksUsableKeys(state: AppleJwksCacheState, now: number): readonly AppleJwk[] | null {
-  if (!state.keys || !state.keys.length) return null
+  if (!state.keys || !state.keys.some(isUsableAppleJwk)) return null
   if (now - state.fetchedAt < APPLE_JWKS_CACHE_MS) return state.keys
   if (!appleJwksFetchAllowed(state, now) && now - state.fetchedAt <= APPLE_JWKS_STALE_MAX_MS) return state.keys
   return null
@@ -255,7 +283,7 @@ export function appleJwksUsableKeys(state: AppleJwksCacheState, now: number): re
 /** The stale fallback after a failed fetch: the previous set, but
  *  only inside its hard ceiling. */
 export function appleJwksStaleFallback(state: AppleJwksCacheState, now: number): readonly AppleJwk[] | null {
-  if (!state.keys || !state.keys.length) return null
+  if (!state.keys || !state.keys.some(isUsableAppleJwk)) return null
   return now - state.fetchedAt <= APPLE_JWKS_STALE_MAX_MS ? state.keys : null
 }
 
@@ -263,5 +291,5 @@ export function appleJwksStaleFallback(state: AppleJwksCacheState, now: number):
  *  is never cached: it verifies nothing, and caching it would let
  *  the refetch floor refuse the retry that could recover. */
 export function appleJwksCacheable(keys: readonly AppleJwk[]): boolean {
-  return keys.length > 0
+  return keys.some(isUsableAppleJwk)
 }

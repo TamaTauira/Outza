@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { encode } from 'next-auth/jwt'
-import { GOOGLE_LINK_COOKIE, googleLinkIntent, linkIntentOutcome, resolveGoogleLinkIntent, verifyGoogleLinkIntent } from './google-link'
+import { GOOGLE_LINK_COOKIE, googleLinkIntent, hasSessionCookie, linkIntentOutcome, resolveGoogleLinkIntent, sessionCookieNames, verifyGoogleLinkIntent } from './google-link'
 
 // Google account linking (owner decision 2026-12-14): the dangerous
 // email-match linking is off, and joining Google to an account is a
@@ -116,4 +116,20 @@ test('the resolver carries the sessionVersion the session was minted under', asy
   const auth = read('../auth.ts')
   assert.ok(auth.includes('owner.sessionVersion !== intent.sessionVersion'), 'connect revalidates sessionVersion')
   assert.ok(auth.includes('row.sessionVersion !== session.sessionVersion'), 'stale session without intent is refused too')
+})
+
+test('hasSessionCookie sees whole and chunked session cookies, not cleared ones', () => {
+  assert.equal(hasSessionCookie([]), false)
+  assert.equal(hasSessionCookie([{ name: 'other', value: 'x' }]), false)
+  assert.equal(hasSessionCookie([{ name: 'authjs.session-token', value: '' }]), false)
+  assert.equal(hasSessionCookie([{ name: 'authjs.session-token', value: 'abc' }]), true)
+  assert.equal(hasSessionCookie([{ name: '__Secure-authjs.session-token.0', value: 'abc' }]), true)
+  assert.deepEqual(
+    sessionCookieNames([
+      { name: 'authjs.session-token.0', value: 'a' },
+      { name: 'authjs.session-token.1', value: 'b' },
+      { name: 'other', value: 'x' },
+    ]),
+    ['authjs.session-token.0', 'authjs.session-token.1'],
+  )
 })

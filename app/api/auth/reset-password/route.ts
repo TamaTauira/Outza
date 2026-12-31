@@ -1,10 +1,15 @@
 import { NextResponse } from 'next/server'
 import { resetPassword } from '@/lib/account-flow'
+import { RESET_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => ({}))
+  // Bounded read: an oversized or malformed body falls through as
+  // an empty body, so the refusal below is exactly the one a
+  // malformed body always got — no new shape, no unbounded buffer.
+  const capped = await readJsonBodyCapped(req, RESET_BODY_MAX_BYTES)
+  const body = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, unknown>
   const token = String(body.token ?? '')
   const password = String(body.password ?? '')
   if (!token) return NextResponse.json({ error: 'That link has expired or already been used.' }, { status: 400 })

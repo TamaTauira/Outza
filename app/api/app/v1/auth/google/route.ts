@@ -123,7 +123,17 @@ export async function POST(req: Request) {
     // The payload claims verified only when the write actually
     // landed: a failed or zero-row stamp must not hand the app a
     // verified state the database does not hold.
-    if (written && written.count === 1) user = { ...user, emailVerified: stamped }
+    if (written && written.count === 1) {
+      user = { ...user, emailVerified: stamped }
+    } else {
+      // A zero-row stamp usually means a concurrent verify landed
+      // first (the where clause requires emailVerified: null):
+      // reread rather than report the stale unverified state.
+      const reread = await prisma.user
+        .findUnique({ where: { id: user.id }, select: { emailVerified: true } })
+        .catch(() => null)
+      if (reread?.emailVerified) user = { ...user, emailVerified: reread.emailVerified }
+    }
   }
   const pair = await issueAppTokens(user, secret)
   return NextResponse.json(pair, { headers: NO_STORE })
