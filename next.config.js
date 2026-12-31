@@ -1,11 +1,11 @@
-/** @type {import('next').NextConfig} */
 const path = require('path');
 const { CANONICAL_SITE_URL, LEGACY_SITE_HOSTS } = require('./lib/canonical-host');
 const { contentSecurityPolicy } = require('./lib/content-security');
 
+/** @type {import('next').NextConfig & Record<string, unknown>} */
 const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || '.next',
-  output: process.env.NEXT_OUTPUT_MODE,
+  output: /** @type {'standalone' | 'export' | undefined} */ (process.env.NEXT_OUTPUT_MODE),
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
   outputFileTracingRoot: process.env.NEXT_OUTPUT_MODE ? path.join(__dirname, '../') : '/',
@@ -77,13 +77,13 @@ const nextConfig = {
     return [...local, ...LEGACY_SITE_HOSTS.flatMap((host) => [
       {
         source: '/',
-        has: [{ type: 'host', value: host }],
+        has: [{ type: /** @type {const} */ ('host'), value: host }],
         destination: `${CANONICAL_SITE_URL}/`,
         permanent: true,
       },
       {
         source: '/:path*',
-        has: [{ type: 'host', value: host }],
+        has: [{ type: /** @type {const} */ ('host'), value: host }],
         destination: `${CANONICAL_SITE_URL}/:path*`,
         permanent: true,
       },
@@ -134,6 +134,7 @@ const nextConfig = {
 
 const fs = require('fs');
 const userConfigPath = path.join(__dirname, 'next.config.user.json');
+/** @type {Record<string, string>} */
 const userConfigAllowedKeys = { skipTrailingSlashRedirect: 'boolean', trailingSlash: 'boolean' };
 if (fs.existsSync(userConfigPath)) {
   const userConfig = JSON.parse(fs.readFileSync(userConfigPath, 'utf8'));
