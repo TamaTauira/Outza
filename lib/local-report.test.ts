@@ -86,6 +86,41 @@ test('guest address variants are one reporter and cannot hold a listing alone', 
   )
 })
 
+test('trailing-dot and degenerate variants cannot hold a listing alone (red delta-2 M-a′)', () => {
+  // Each triple is one guest (or no identified reporter at all)
+  // filing under three reasons; none may trip the hold.
+  assert.equal(
+    localListingHold([{ email: 'a@x.example' }, { email: 'a@x.example.' }, { email: 'a@x.example..' }]),
+    false,
+  )
+  assert.equal(
+    localListingHold([{ email: '+1@x.example' }, { email: '+2@x.example' }, { email: '+3@x.example' }]),
+    false,
+  )
+  assert.equal(
+    localListingHold([{ email: '.@gmail.com' }, { email: '..@gmail.com' }, { email: '...@gmail.com' }]),
+    false,
+  )
+  assert.equal(
+    localListingHold([
+      { email: 'victim@gmail.com' },
+      { email: 'victim@gmail.com.' },
+      { email: 'v.i.c.t.i.m@gmail.com.' },
+    ]),
+    false,
+  )
+  // Trailing-dot variants plus two genuinely other reporters do hold.
+  assert.equal(
+    localListingHold([
+      { email: 'a@x.example' },
+      { email: 'a@x.example.' },
+      { email: 'other@x.example' },
+      { userId: 'user-a' },
+    ]),
+    true,
+  )
+})
+
 test('anonymous reports never trip the hold on their own', () => {
   assert.equal(localListingHold([{}, {}, {}]), false)
   assert.equal(localListingHold([{ userId: null, email: null }, { userId: 'user-a' }, {}, { userId: 'user-b' }]), false)

@@ -131,6 +131,13 @@ test('email identity is the normalised inbox: plus/dot variants share one allowa
   const gmail = reportIdentity({ email: 'person@gmail.com' })
   assert.deepEqual(reportIdentity({ email: 'p.e.r.s.o.n@googlemail.com' }), gmail)
   assert.deepEqual(reportIdentity({ email: 'person+tag@gmail.com' }), gmail)
+  // Trailing-dot domains share the base allowance (red delta-2 M-a′),
+  // and a degenerate address has no identity at all, so it falls
+  // back to the anonymous IP bound instead of minting a fresh one.
+  assert.deepEqual(reportIdentity({ email: 'victim@example.com.' }), base)
+  assert.deepEqual(reportIdentity({ email: 'p.e.r.s.o.n@gmail.com.' }), gmail)
+  assert.equal(reportIdentity({ email: '+1@example.com' }), null)
+  assert.equal(reportIdentity({ email: '.@gmail.com' }), null)
   // Signed-in identity is unchanged: the account wins over any email.
   assert.deepEqual(reportIdentity({ userId: 'user-a', email: 'victim+1@example.com' }), { type: 'user', value: 'user-a' })
 })
@@ -138,7 +145,12 @@ test('email identity is the normalised inbox: plus/dot variants share one allowa
 test('guest ack caps key on the normalised recipient and the IP, never the raw address', async () => {
   const { reportAckIpKey, reportAckRecipientKey, REPORT_ACK_RECIPIENT_LIMIT_PER_DAY } = await import('./report-rate-limit')
   assert.equal(reportAckRecipientKey('victim+1@example.com'), reportAckRecipientKey('victim@example.com'))
+  assert.equal(reportAckRecipientKey('victim@example.com.'), reportAckRecipientKey('victim@example.com'))
   assert.equal(reportAckRecipientKey('p.e.r.s.o.n@googlemail.com'), reportAckRecipientKey('person@gmail.com'))
+  // Degenerate addresses share one recipient hash, never a fresh
+  // allowance per spelling.
+  assert.equal(reportAckRecipientKey('+1@example.com'), reportAckRecipientKey('+2@example.com'))
+  assert.equal(reportAckRecipientKey('.@gmail.com'), reportAckRecipientKey('+1@example.com'))
   assert.notEqual(reportAckRecipientKey('victim@example.com'), reportAckRecipientKey('other@example.com'))
   assert.equal(reportAckRecipientKey('victim@example.com').includes('victim'), false)
   assert.equal(reportAckIpKey('203.0.113.7'), reportAckIpKey('203.0.113.7'))

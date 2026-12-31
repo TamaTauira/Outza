@@ -7,10 +7,23 @@
  * - The plus-tag (`victim+anything@…`) is stripped for every domain:
  *   sub-addressing delivers to the base inbox on the major providers,
  *   and treating it as one identity only ever tightens a bound.
+ * - Empty domain labels are dropped (`a@x.example.`, `a@x.example..`,
+ *   `a@.x.example`, `a@x..example` are all `a@x.example`): no real
+ *   domain distinguishes them, and the report routes' address regex
+ *   accepts the shapes, so without this they would mint fresh
+ *   identities — and distinct "reporters" for the holds — at will.
  * - For gmail.com / googlemail.com, dots in the local part are
  *   removed and the domain canonicalised to gmail.com (Gmail ignores
  *   both). Dots are kept for other domains, where they can be
- *   significant.
+ *   significant. The domain is canonicalised before this check, so a
+ *   trailing dot cannot defeat it (`v.i.c.t.i.m@gmail.com.`).
+ * - A degenerate address with no inbox left — the local part empties
+ *   under plus/dot stripping (`+1@x.example`, `.@gmail.com`), is
+ *   dots only, or the domain is dots only — returns `''`, the same
+ *   as no address: callers treat it as anonymous (dedupe collapses
+ *   such rows together, the rate limit falls back to the anonymous
+ *   IP bound, the holds count no reporter, the ack cap keys on one
+ *   shared hash, suppression finds no such row).
  *
  * This is an identity for rate-limit / dedupe / suppression checks
  * only — mail is still sent to the address as supplied, and the
@@ -19,16 +32,28 @@
 export function normaliseEmailIdentity(email: string | null | undefined): string {
   const value = String(email ?? '').trim().toLowerCase()
   const at = value.lastIndexOf('@')
-  if (at <= 0 || at === value.length - 1) return value
+  if (at === 0) return ''
+  if (at < 0 || at === value.length - 1) return value
   let local = value.slice(0, at)
-  let domain = value.slice(at + 1)
+  // Drop empty domain labels (trailing/leading/doubled dots) before
+  // the Gmail check, so `victim@gmail.com.` canonicalises like
+  // `victim@gmail.com` instead of minting a distinct identity.
+  let domain = value
+    .slice(at + 1)
+    .split('.')
+    .filter(Boolean)
+    .join('.')
   const plus = local.indexOf('+')
   if (plus !== -1) local = local.slice(0, plus)
   if (domain === 'gmail.com' || domain === 'googlemail.com') {
     local = local.replace(/\./g, '')
     domain = 'gmail.com'
   }
-  if (!local) return value
+  // No inbox left (`+1@…`, `.@gmail.com`, dots-only local or
+  // domain): no identity, never the raw string — returning the raw
+  // address would make each degenerate spelling a distinct
+  // reporter/allowance. Callers all treat '' as anonymous.
+  if (!local || /^\.+$/.test(local) || !domain) return ''
   return `${local}@${domain}`
 }
 

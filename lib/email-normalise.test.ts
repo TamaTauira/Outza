@@ -20,7 +20,57 @@ test('malformed values pass through lowercased, never crash', () => {
   assert.equal(normaliseEmailIdentity(''), '')
   assert.equal(normaliseEmailIdentity(null), '')
   assert.equal(normaliseEmailIdentity('Not-An-Email'), 'not-an-email')
-  assert.equal(normaliseEmailIdentity('+tag@example.com'), '+tag@example.com')
+})
+
+test('trailing-dot domains canonicalise to the base inbox (red delta-2 M-a′)', () => {
+  // The report routes' regex accepts these shapes; each triple used
+  // to count as three distinct reporters and trip a hold alone.
+  for (const variant of ['a@x.example', 'a@x.example.', 'a@x.example..']) {
+    assert.equal(normaliseEmailIdentity(variant), 'a@x.example', variant)
+  }
+  assert.equal(
+    distinctReporterCount([{ email: 'a@x.example' }, { email: 'a@x.example.' }, { email: 'a@x.example..' }]),
+    1,
+  )
+  // A trailing dot must not defeat the Gmail dot/googlemail rules.
+  for (const variant of ['victim@gmail.com', 'victim@gmail.com.', 'v.i.c.t.i.m@gmail.com.', 'victim@googlemail.com.']) {
+    assert.equal(normaliseEmailIdentity(variant), 'victim@gmail.com', variant)
+  }
+  assert.equal(
+    distinctReporterCount([
+      { email: 'victim@gmail.com' },
+      { email: 'victim@gmail.com.' },
+      { email: 'v.i.c.t.i.m@gmail.com.' },
+    ]),
+    1,
+  )
+  // Same class: leading/doubled empty domain labels are not a
+  // distinct domain either.
+  assert.equal(normaliseEmailIdentity('a@.x.example'), 'a@x.example')
+  assert.equal(normaliseEmailIdentity('a@x..example'), 'a@x.example')
+})
+
+test('degenerate local parts have no identity, never a distinct one (red delta-2 M-a′)', () => {
+  for (const variant of ['+1@x.example', '+2@x.example', '+3@x.example', '+tag@example.com']) {
+    assert.equal(normaliseEmailIdentity(variant), '', variant)
+  }
+  for (const variant of ['.@gmail.com', '..@gmail.com', '...@gmail.com']) {
+    assert.equal(normaliseEmailIdentity(variant), '', variant)
+  }
+  // Dots-only local/domain and a missing local part, same rule.
+  assert.equal(normaliseEmailIdentity('.@x.example'), '')
+  assert.equal(normaliseEmailIdentity('..@x.example'), '')
+  assert.equal(normaliseEmailIdentity('a@...'), '')
+  assert.equal(normaliseEmailIdentity('@x.example'), '')
+  // Anonymous for the holds: three degenerate spellings are zero
+  // identified reporters, not three.
+  assert.equal(
+    distinctReporterCount([{ email: '+1@x.example' }, { email: '+2@x.example' }, { email: '+3@x.example' }]),
+    0,
+  )
+  assert.equal(distinctReporterCount([{ email: '.@gmail.com' }, { email: '..@gmail.com' }, { email: '...@gmail.com' }]), 0)
+  assert.equal(reporterIdentityKey({ email: '+1@x.example' }), null)
+  assert.equal(reporterIdentityKey({ email: 'a@x.example.' }), 'email:a@x.example')
 })
 
 test('candidate domains cover both Gmail spellings only for Gmail identities', () => {
@@ -33,7 +83,11 @@ test('suppression follows the normalised inbox: variants of a suppressed address
   const deps = { lookup: async (email: string) => suppressed.has(email) }
   assert.equal(await emailSuppressed('victim@example.com', deps), true)
   assert.equal(await emailSuppressed('victim+spam@example.com', deps), true)
+  assert.equal(await emailSuppressed('victim@example.com.', deps), true)
   assert.equal(await emailSuppressed('p.e.r.s.o.n@googlemail.com', deps), true)
+  assert.equal(await emailSuppressed('p.e.r.s.o.n@gmail.com.', deps), true)
+  // A degenerate address looks up exact + '' — no such row, not suppressed.
+  assert.equal(await emailSuppressed('+1@example.com', deps), false)
   assert.equal(await emailSuppressed('someone.else@example.com', deps), false)
   assert.equal(await emailSuppressed('victim2@example.com', deps), false)
 })
