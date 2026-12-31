@@ -38,6 +38,13 @@ export function statusAfterSourceReport(input: {
 export function reportedStatusNote(status: string | null | undefined, sourceLabel: string | null): string | null {
   if (!status || status === 'SCHEDULED') return null
   const who = sourceLabel || 'a source'
-  const name = status.toLowerCase().replace(/_/g, ' ')
+  // Known status names only (RED 796 M1): a compound/free-text
+  // status never rides the note verbatim.
+  const segments = status.normalize('NFKC').toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  const name = segments.some((seg) => ['cancelled', 'canceled', 'cancellation'].includes(seg)) ? 'cancelled'
+    : segments.includes('postponed') ? 'postponed'
+    : segments.includes('rescheduled') ? 'rescheduled'
+    : segments.join(' ') === 'sold out' ? 'sold out'
+    : 'updated'
   return `The “${name}” status is shown because ${who} reported it. ${sourceOutageSentence()}`
 }

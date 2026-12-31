@@ -159,7 +159,7 @@ test('stripCommunityGateFields removes gate fields, keeps the public section key
 
 test('shared discovery judgement: cancelled/duplicate/held-back shape out, saver tombstone differs', async () => {
   const { PUBLIC_DISCOVERY_AND, filterPublicEventRows, savedRowTombstoned } = await import('./community-shared')
-  assert.ok(PUBLIC_DISCOVERY_AND.some((arm: any) => arm.status?.not === 'CANCELLED'))
+  assert.ok(JSON.stringify(PUBLIC_DISCOVERY_AND).includes('cancellation'), 'compound-cancelled arm rides discovery (RED 796 H-B)')
   assert.ok(PUBLIC_DISCOVERY_AND.some((arm: any) => arm.duplicateOfId === null))
   const rows = [
     { title: 'Gig', status: 'SCHEDULED', duplicateOfId: null },

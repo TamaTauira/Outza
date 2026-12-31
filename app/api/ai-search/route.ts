@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
 import { sydneyNow, toMinutes } from '@/lib/board'
 import { areaGroupForPlace, CATEGORIES, conflictsWithMusicIntent, presentListing } from '@/lib/categories'
-import { COMMUNITY_REDACTION_SELECT, hasStoredImage, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, presentedSuburbMatches, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, hasStoredImage, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, presentedSuburbMatches, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
@@ -169,7 +169,6 @@ export async function POST(req: NextRequest) {
     const base: Prisma.EventWhereInput = {
       date: askDateBounds(filters.dateFrom, filters.dateTo),
       duplicateOfId: null,
-      status: { not: 'CANCELLED' },
       ...(cityMembers.length > 1 ? { city: { in: cityMembers } } : searchCity ? { city: searchCity } : {}),
       ...(shouldFilterCategory(filters, q) ? { category: filters.category } : {}),
       // Only a chip-picked tag is a hard filter. A tag the parser inferred from the
@@ -181,7 +180,7 @@ export async function POST(req: NextRequest) {
       ...(filters.timeOfDay === 'evening' ? { time: { gte: '17:00' } } : {}),
       ...(filters.soon ? { time: { gte: clockMinute(now.minutes - 30), lte: clockMinute(now.minutes + 180) } } : {}),
       ...(filters.paidOnly ? { isFree: false } : {}),
-      AND: [...narrowed, ...askPublicVisibilityAnd()],
+      AND: [...narrowed, ...askPublicVisibilityAnd(), NOT_CANCELLED_STATUS_WHERE],
     }
     // The extra fields ride along for the board list row the sheet now
     // renders (P5): the row, the saved snapshot and the itinerary item

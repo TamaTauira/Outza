@@ -3,6 +3,7 @@
  * dropped just because they start later. Organic cards fill in tiers.
  */
 import { normalizeTitle, normalizeVenue } from '@/lib/quality'
+import { isCancelledStatus } from '@/lib/community-shared'
 import { addDaysKey } from '@/lib/seo'
 import {
   dateKeyOf,
@@ -24,7 +25,8 @@ export const CROWD_WEEK_DAYS = 7
 /** Second upcoming band, used only when the week does not fill the rail. */
 export const CROWD_FORTNIGHT_DAYS = 14
 
-const BLOCKED_STATUS = new Set(['CANCELLED', 'POSTPONED', 'SOLD_OUT'])
+const BLOCKED_STATUS = new Set(['POSTPONED', 'SOLD_OUT'])
+const statusBlocked = (status?: string | null) => isCancelledStatus(status) || (!!status && BLOCKED_STATUS.has(status))
 
 export type CrowdCard = SlotInput & {
   id: string
@@ -75,7 +77,7 @@ export function hasListingImage(ev: { imageUrl?: string | null; imageAsset?: { s
 /** Ended, cancelled, postponed, sold out, or a merged duplicate. */
 export function featuredIneligible(ev: SlotInput, day: string, nowMinutes: number): boolean {
   if (ev.duplicateOfId) return true
-  if (ev.status && BLOCKED_STATUS.has(ev.status)) return true
+  if (statusBlocked(ev.status)) return true
   return featuredEnded(ev, day, nowMinutes)
 }
 
@@ -210,7 +212,7 @@ function occurrenceClockFinished(ev: SlotInput, day: string, nowMinutes: number)
 /** The occurrence is over: a merged duplicate, a blocked status, or clock-finished. */
 function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean {
   if (ev.duplicateOfId) return true
-  if (ev.status && BLOCKED_STATUS.has(ev.status)) return true
+  if (statusBlocked(ev.status)) return true
   return occurrenceClockFinished(ev, day, nowMinutes)
 }
 
@@ -225,7 +227,7 @@ function occurrenceOver(ev: SlotInput, day: string, nowMinutes: number): boolean
  */
 function priceParticipantExcluded(ev: SlotInput, day: string, nowMinutes: number): boolean {
   if (ev.duplicateOfId) return true
-  if (ev.status === 'CANCELLED') return true
+  if (isCancelledStatus(ev.status)) return true
   return occurrenceClockFinished(ev, day, nowMinutes)
 }
 

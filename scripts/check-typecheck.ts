@@ -9,10 +9,10 @@ import { CONTEXT_SUFFIX, discoverFirstPartyJs, fetchBaseBaseline, ratchetGrowth 
 //   different error with the same file/code/message cannot pass.
 //   Legacy 3-part entries expired (RED 795 H1): every entry
 //   carries its context signature, and the ratchet key is the
-//   whole file|code|message prefix.
+//   whole signature, context hash included (RED 796 M3).
 // - Ratchet monotonic vs main: the baseline in this tree must
-//   not exceed main's baseline in total or per file|code|message
-//   prefix. In CI the base baseline is read from git with
+//   not exceed main's baseline in total or per whole
+//   signature (context hash included). In CI the base baseline is read from git with
 //   FETCH_HEAD provenance (origin/main for PRs, the push
 //   payload's pre-push sha for pushes, however many commits
 //   they carried); a failed fetch fails closed — a stale
@@ -22,8 +22,9 @@ import { CONTEXT_SUFFIX, discoverFirstPartyJs, fetchBaseBaseline, ratchetGrowth 
 //   parseable diagnostics) all fail.
 // - Stale baseline entries fail: prune them in the same change.
 // - First-party JS is discovered and checked too (every
-//   .js/.mjs/.cjs under app/lib/components/scripts/src and the
-//   root; public vendored JS is out of scope).
+//   .js/.mjs/.cjs under app/lib/components/scripts/src, public/
+//   first-party JS incl. public/sw.js, and the root; only the
+//   named vendored public JS is out of scope).
 const baseline = JSON.parse(readFileSync(new URL('./typecheck-baseline.json', import.meta.url), 'utf8')) as string[]
 
 function baseBaseline(): string[] | null {

@@ -30,6 +30,7 @@
  * from the same payload the server used for the page title.
  */
 import { addDaysKey, isPastEvent } from '@/lib/seo'
+import { isCancelledStatus } from '@/lib/community-shared'
 import { cityDef } from '@/lib/cities'
 import { toSydneyParts } from '@/lib/event-store-parts'
 import { resolveSchedule } from '@/lib/listing-window'
@@ -158,7 +159,7 @@ export function resolveEventEnded(
 ): boolean {
   let finalEnd: number | null = null
   for (const occ of occurrences ?? []) {
-    if (!occ || occ.status === 'CANCELLED' || !occurrenceIsCurrent(ev, occ)) continue
+    if (!occ || isCancelledStatus(occ.status) || !occurrenceIsCurrent(ev, occ)) continue
     const end = occurrenceEndInstant(ev, occ)
     if (end != null && (finalEnd == null || end > finalEnd)) finalEnd = end
   }

@@ -19,7 +19,7 @@ import { recordSignal } from '@/lib/event-signals'
 import { canManageEvent, ownershipPresentation } from '@/lib/event-overrides'
 import { VENUE_MANAGED_LABEL } from '@/lib/ownership'
 import { recordCampaignConversion } from '@/lib/sponsorship-store'
-import { filterPublicEventRows, isCancelledStatus, isHiddenFromPublic, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_DISCOVERY_AND, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields, titleHeldBack, SCHOOL_JUDGEMENT_SELECT } from '@/lib/community-shared'
+import { filterPublicEventRows, isCancelledStatus, isHiddenFromPublic, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_DISCOVERY_AND, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields, titleHeldBack, SCHOOL_JUDGEMENT_SELECT, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { listingProvenance } from '@/lib/listing-provenance'
 import { judgedChainFinal, resolveDuplicateChain } from '@/lib/event-door-judge'
 import { contributedFieldSources } from '@/lib/source-record'
@@ -231,7 +231,7 @@ async function queryEventCore(id: string) {
       : Promise.resolve(null),
     contributedFieldSources(event.id, event.source),
     prisma.event.findMany({
-      where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
+      where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] },
       select: { ...SCHOOL_JUDGEMENT_SELECT, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, deletedAt: true, approvalState: true, isFree: true, price: true, priceMin: true, priceMax: true },
     }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; status: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
     // P1-010 (LAST element, matching promoterPublished last above):
@@ -374,7 +374,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v29'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v30'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

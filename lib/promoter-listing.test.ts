@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PUBLIC_EVENT_AND } from './community-shared'
+import { NOT_CANCELLED_STATUS_WHERE, PUBLIC_EVENT_AND } from './community-shared'
 import { firstListingHoldApplies, priorLiveListingWhere } from './promoter-listing'
 
 // First-listing hold (RT-C39): only a real publish action with zero
@@ -29,10 +29,8 @@ test('priorLiveListingWhere is the board public definition scoped to the promote
   assert.deepEqual(where, {
     promoterId: 'promoter-1',
     duplicateOfId: null,
-    status: { not: 'CANCELLED' },
-    AND: [...PUBLIC_EVENT_AND],
+    AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE], // red796 H-B: compound-cancelled excluded, not just exact
   })
-  assert.deepEqual(where.AND, PUBLIC_EVENT_AND)
 })
 
 test('priorLiveListingWhere excludes the listing being published when asked', () => {

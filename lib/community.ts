@@ -19,8 +19,7 @@ import { manageTokenExpired, mintManageToken } from '@/lib/manage-token'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
   defaultWindow, filterCommunityListings, filterPublicEventRows, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, removalNoticeDue, sectionByKey, suburbMatches,
-  type CommunityInput, type CommunityOccurrence, type CommunityPageKind,
-} from '@/lib/community-shared'
+  type CommunityInput, type CommunityOccurrence, type CommunityPageKind, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 
 const CODE_MINUTES = 30
 export function communityIpHash(req: Request): string {
@@ -624,7 +623,7 @@ export async function communityOccurrences(opts: {
       deletedAt: null,
       duplicateOfId: null,
       hidden: false,
-      status: { not: 'CANCELLED' },
+      AND: [NOT_CANCELLED_STATUS_WHERE],
       OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }],
       ...HELD_BACK_TITLE_NOT,
       ...(city ? { city: city.name } : {}),
@@ -716,7 +715,7 @@ export async function communityAdminSnapshot() {
 
 export async function communitySitemapPaths(): Promise<string[]> {
   const rows = await prisma.event.findMany({
-    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, hidden: false, status: { not: 'CANCELLED' }, OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }], ...HELD_BACK_TITLE_NOT },
+    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, hidden: false, AND: [NOT_CANCELLED_STATUS_WHERE], OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }], ...HELD_BACK_TITLE_NOT },
     select: { id: true, title: true, communityKey: true, city: true, suburb: true, date: true, endDate: true, recurrence: true, time: true, isFree: true, status: true, duplicateOfId: true },
     take: 2000,
   })

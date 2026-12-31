@@ -240,6 +240,6 @@ test('the event-detail sibling query itself excludes cancelled rows and fetches 
   // must select status for the helper to see.
   const detail = readFileSync(new URL('./event-detail.ts', import.meta.url), 'utf8')
   const siblingQuery = detail.slice(detail.indexOf('showingSiblings'))
-  assert.ok(siblingQuery.includes("status: { not: 'CANCELLED' }"), 'the sibling query must exclude CANCELLED rows like boardWhere')
+  assert.ok(siblingQuery.includes('NOT_CANCELLED_STATUS_WHERE'), 'the sibling query must exclude compound-cancelled rows like boardWhere (red796 H-B)')
   assert.ok(siblingQuery.includes('status: true'), 'the sibling select must fetch status')
 })

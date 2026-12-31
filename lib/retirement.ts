@@ -31,6 +31,7 @@
  *   else and is never auto-lifted.
  */
 import { prisma } from '@/lib/prisma'
+import { isCancelledStatus } from '@/lib/community-shared'
 import { sourceLogStatus } from '@/lib/refresh-plan'
 import { sweepRunFromLog, type SweepRun } from '@/lib/source-health'
 import { toSydneyParts } from '@/lib/event-store-parts'
@@ -224,7 +225,7 @@ function eventInScope(ev: RetirementEventInput, todayStartMs: number): boolean {
   return (
     ev.duplicateOfId == null &&
     ev.communityKey == null &&
-    ev.status !== 'CANCELLED' &&
+    !isCancelledStatus(ev.status) &&
     ev.date.getTime() >= todayStartMs
   )
 }

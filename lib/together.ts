@@ -32,15 +32,23 @@ export function defaultPlanName(eventTitle?: string | null): string {
 }
 
 export function cleanDisplayName(name: unknown, fallback = 'Guest'): string {
-  if (typeof name !== 'string') return fallback
+  // The fallback is checked too (RED 796 Low): an unchecked
+  // fallback could itself be a school/street/held-back name.
+  const cleanFallback = (value: string): string => {
+    const trimmed = value.replace(/[\u200B-\u200F\uFEFF]/g, '').trim().replace(/\s+/g, ' ')
+    if (!trimmed || titleHeldBack(trimmed)) return 'Guest'
+    const cleaned = stripStreetAddresses(redactSchoolNames(trimmed)).replace(/\s+/g, ' ').trim().slice(0, 40)
+    return cleaned || 'Guest'
+  }
+  if (typeof name !== 'string') return cleanFallback(fallback)
   // Private names (RED 795 Low): held-back, school and street
   // text never rides a member name; an email-shaped name keeps
   // only its local part's first token.
   let trimmed = name.replace(/[\u200B-\u200F\uFEFF]/g, '').trim().replace(/\s+/g, ' ')
   if (trimmed.includes('@')) trimmed = trimmed.split('@')[0].replace(/[._-]+/g, ' ').trim()
-  if (!trimmed || titleHeldBack(trimmed)) return fallback
+  if (!trimmed || titleHeldBack(trimmed)) return cleanFallback(fallback)
   trimmed = stripStreetAddresses(redactSchoolNames(trimmed)).replace(/\s+/g, ' ').trim().slice(0, 40)
-  return trimmed || fallback
+  return trimmed || cleanFallback(fallback)
 }
 
 /** One vote per person. The same option clears the vote. Another option moves it. */

@@ -13,7 +13,7 @@ import {
   setVenueFollow,
 } from '@/lib/app-follows'
 import { takeFollowAllowance } from '@/lib/follow-allowance'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -188,7 +188,7 @@ async function post(req: Request) {
         where: {
           AND: [
             ...PUBLIC_EVENT_AND,
-            { duplicateOfId: null, status: { not: 'CANCELLED' } },
+            { duplicateOfId: null, AND: [NOT_CANCELLED_STATUS_WHERE] },
             { venueName: { equals: venueName, mode: 'insensitive' } },
             ...(city ? [{ city: { equals: city, mode: 'insensitive' as const } }] : []),
           ],

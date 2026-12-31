@@ -17,7 +17,7 @@ import { resolveEventEnded, type EventOccurrenceLike } from '@/lib/event-ended'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
 import { localSchoolTreatment, stripLocalSchoolFields } from '@/lib/local-feed'
-import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, isSchoolTreatmentRow, PUBLIC_EVENT_AND, titleHeldBack, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, isSchoolTreatmentRow, PUBLIC_EVENT_AND, titleHeldBack, redactCommunityPublic, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { listingBucket, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
@@ -475,7 +475,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
   let from = today
   let to: string | null = null
   // Region boards read their member cities too: Sydney's guide carries Newcastle-filed events.
-  const where: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] }
+  const where: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] }
   if (opts.range) {
     from = opts.range.from
     to = opts.range.to
@@ -1030,7 +1030,7 @@ async function queryCitySuburbs(city: CityDef, today: string, min: number): Prom
   // now that renders are refused above it).
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
   const { rows, truncated } = await scanTotalsInOneStatement((take) => withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
-    where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] },
+    where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] },
     select: suburbCountSelect,
     orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
     take,
@@ -1060,7 +1060,7 @@ const cachedSuburbs = unstable_cache(
     if (!city) return [] as SuburbCount[]
     return queryCitySuburbs(city, today, min)
   },
-  ['city-suburbs-v5'],
+  ['city-suburbs-v6'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1139,7 +1139,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v8'],
+  ['landing-data-v9'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1166,7 +1166,7 @@ const cachedTopicTotal = unstable_cache(
     if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
-  ['topic-total-v5'],
+  ['topic-total-v6'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1399,7 +1399,7 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
   // render that reaches this fill — a stale or missing cache
   // entry — is refused before any statement is issued.
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
-  const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND] }
+  const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] }
   const { rows, truncated } = await scanTotalsInOneStatement((take) => withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
     where: totalsWhere,
     select: suburbCountSelect,
@@ -1452,7 +1452,7 @@ const cachedSuburbTotals = unstable_cache(
     const totals = await queryCitySuburbTotals(city, today)
     return { totals, computedAt: Date.now() }
   },
-  ['city-suburb-totals-v5'],
+  ['city-suburb-totals-v6'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1697,7 +1697,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   // max(t_events, t_locals) as parallel reads.
   const [events, locals] = await Promise.all([
     withServerStatementTimeout(8_000, (tx) => tx.event.findMany({
-      where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, status: { not: 'CANCELLED' }, date: { gte: day(today), lte: day(until) }, AND: [...PUBLIC_EVENT_AND] },
+      where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, date: { gte: day(today), lte: day(until) }, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] },
       select: {
         id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, venueName: true, venueAddress: true, suburb: true,
         category: true, subTags: true, isFree: true, isLGBTI: true,
@@ -1808,7 +1808,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v9'],
+  ['guide-model-v10'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the

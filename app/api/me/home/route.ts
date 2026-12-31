@@ -245,7 +245,6 @@ export async function GET(request: NextRequest) {
 
   const baseWhere: Prisma.EventWhereInput = {
     city: { in: cities },
-    status: { not: 'CANCELLED' },
     duplicateOfId: null,
   }
   const spanArm: Prisma.EventWhereInput = {

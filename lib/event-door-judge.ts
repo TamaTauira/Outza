@@ -96,14 +96,24 @@ export async function publicEventDoorPath(row: DoorRow | null | undefined): Prom
     // Cancelled duplicate main (RED 793 M7): a cancelled copy
     // discloses no canonical slug.
     if (isCancelledStatus(row.status)) return null
-    const target = judgedChainFinal(await resolveDuplicateChain(row.id, row.duplicateOfId))
-    if (!target) return null
-    // TOCTOU (RED 795 M7): re-read the final row's version;
-    // if it changed since judging, disclose nothing this
+    const chain = await resolveDuplicateChain(row.id, row.duplicateOfId)
+    const target = judgedChainFinal(chain)
+    if (!target || !chain) return null
+    // TOCTOU (RED 795 M7, completed RED 796 Low): re-read
+    // EVERY row the judgement relied on — the start row, each
+    // intermediate and the final — and check status as well
+    // as version/pointer. If any changed since judging (a
+    // compound cancellation included), disclose nothing this
     // request rather than a slug judged on stale state.
-    if (target.updatedAt) {
-      const fresh = await prisma.event.findUnique({ where: { id: target.id }, select: { updatedAt: true, duplicateOfId: true, status: true } }).catch(() => null)
-      if (!fresh || fresh.duplicateOfId || new Date(fresh.updatedAt).getTime() !== new Date(target.updatedAt).getTime()) return null
+    const relied = [row, ...chain]
+    for (const reliedRow of relied) {
+      if (!reliedRow.updatedAt) continue
+      const fresh = await prisma.event.findUnique({ where: { id: reliedRow.id }, select: { updatedAt: true, duplicateOfId: true, status: true } }).catch(() => null)
+      if (!fresh) return null
+      if (new Date(fresh.updatedAt).getTime() !== new Date(reliedRow.updatedAt).getTime()) return null
+      if ((fresh.duplicateOfId ?? null) !== (reliedRow.duplicateOfId ?? null)) return null
+      if (isCancelledStatus(fresh.status) !== isCancelledStatus(reliedRow.status)) return null
+      if (fresh.status !== reliedRow.status) return null
     }
     return pathFor(target)
   }

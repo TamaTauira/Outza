@@ -154,7 +154,9 @@ export async function judgeGuestCollections(
       const base = Number.isFinite(retrySec) && retrySec > 0
         ? Math.min(retrySec, 65) * 1000
         : Math.min(500 * 2 ** attempt, 30_000)
-      const wait = base + Math.floor(randomImpl() * 1000)
+      // Cap includes jitter (RED 796 Low): the wait never
+      // exceeds 65s however the jitter lands.
+      const wait = Math.min(base + Math.floor(randomImpl() * 1000), 65_000)
       if (budget.waitedMs + wait > budget.maxWaitMs) return null
       budget.waitedMs += wait
       await sleepImpl(wait)

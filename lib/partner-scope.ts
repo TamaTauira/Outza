@@ -13,6 +13,7 @@ import { clickRate } from '@/lib/organiser-reach'
 import { formatPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { csvEscape } from '@/lib/organiser-reach'
+import { isCancelledStatus } from '@/lib/community-shared'
 
 export const PARTNER_ROLE = 'PARTNER'
 export const PARTNER_PAGE_SIZE = 40
@@ -463,8 +464,8 @@ export function listingBadges(event: ListingFacts, now = new Date()): ListingBad
   else if (event.hidden || event.moderationStatus === 'hidden' || titleHeldBack(event.title)) badges.push({ key: 'hidden', label: 'Hidden' })
   else if (event.duplicateOfId) badges.push({ key: 'duplicate', label: 'Duplicate' })
   else if (isPastListing(event, now)) badges.push({ key: 'past', label: 'Past' })
-  else if (!(event.status === 'CANCELLED' && event.statusSource === 'promoter')) badges.push({ key: 'board', label: 'On the board' })
-  if (event.status === 'CANCELLED') badges.push({ key: 'cancelled', label: 'Cancelled' })
+  else if (!(isCancelledStatus(event.status) && event.statusSource === 'promoter')) badges.push({ key: 'board', label: 'On the board' })
+  if (isCancelledStatus(event.status)) badges.push({ key: 'cancelled', label: 'Cancelled' })
   else if (event.status === 'POSTPONED') badges.push({ key: 'postponed', label: 'Postponed' })
   else if (event.status === 'RESCHEDULED') badges.push({ key: 'rescheduled', label: 'Rescheduled' })
   else if (event.status === 'SOLD_OUT') badges.push({ key: 'sold_out', label: 'Sold out' })

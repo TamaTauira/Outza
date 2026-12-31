@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden, isPromoter } from '@/lib/session'
 import { makeSeriesKey } from '@/lib/event-store'
+import { NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { isSameEvent } from '@/lib/quality'
 import { queueEventImage } from '@/lib/images/runner'
 import { firstListingHoldApplies, listingHiddenOnCreate, parsePromoterListing, priorLiveListingWhere } from '@/lib/promoter-listing'
@@ -140,7 +141,7 @@ export async function POST(req: Request) {
   const listing = parsed.listing
   const day = new Date(`${listing.date}T00:00:00.000Z`)
   const sameDay = await prisma.event.findMany({
-    where: { promoterId: me.id, city: listing.city, date: day, duplicateOfId: null, status: { not: 'CANCELLED' } },
+    where: { promoterId: me.id, city: listing.city, date: day, duplicateOfId: null, ...NOT_CANCELLED_STATUS_WHERE },
     select: { id: true, title: true, venueName: true, time: true, source: true },
     take: 30,
   })

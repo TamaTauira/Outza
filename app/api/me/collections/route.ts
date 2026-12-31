@@ -115,14 +115,17 @@ async function rejudge(events: CleanEvent[], deps: CollectionsDeps = defaultDeps
   return judgeCollectionSnapshots(events, rows as never, locals as never)
 }
 
-type PageCursor = { u: number; c: number; i: string }
-const encodeCursor = (row: { updatedAt: Date; createdAt?: Date; id: string }) =>
-  Buffer.from(JSON.stringify({ u: row.updatedAt.getTime(), c: row.createdAt?.getTime() ?? row.updatedAt.getTime(), i: row.id })).toString('base64url')
+type PageCursor = { u: number; c: number; i: string; b: number }
+const encodeCursor = (row: { updatedAt: Date; createdAt?: Date; id: string }, bound: number) =>
+  Buffer.from(JSON.stringify({ u: row.updatedAt.getTime(), c: row.createdAt?.getTime() ?? row.updatedAt.getTime(), i: row.id, b: bound })).toString('base64url')
 function decodeCursor(raw: string | null): PageCursor | null {
   if (!raw || raw.length > 512) return null
   try {
-    const v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as PageCursor
-    return Number.isFinite(v.u) && Number.isFinite(v.c) && typeof v.i === 'string' && /^[\w-]{1,80}$/.test(v.i) ? v : null
+    const v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Partial<PageCursor>
+    if (!Number.isFinite(v.u) || !Number.isFinite(v.c) || typeof v.i !== 'string' || !/^[\w-]{1,80}$/.test(v.i)) return null
+    // Legacy cursors carry no snapshot bound: their page time
+    // is the bound, so a shifted set still signals incomplete.
+    return { u: v.u as number, c: v.c as number, i: v.i, b: Number.isFinite(v.b) ? v.b as number : v.u as number }
   } catch { return null }
 }
 
@@ -132,6 +135,14 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
     // a concurrent edit cannot shift rows between pages into
     // duplicates or gaps the way offset paging did. Offset is
     // still accepted for older clients.
+    // Snapshot bound (RED 796 H-C): paging sorts by mutable
+    // updatedAt, so a row edited mid-sync jumps ahead of the
+    // cursor and would be missed silently. Every page is
+    // bounded to rows as of the first page's bound, and any
+    // row edited past the bound during the sync sets
+    // incomplete — the client keeps its cache and re-syncs
+    // instead of overwriting with a set that shifted.
+    const bound = cursor?.b ?? Date.now()
     const cursorWhere = cursor ? {
       OR: [
         { updatedAt: { lt: new Date(cursor.u) } },
@@ -140,7 +151,7 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       ],
     } : {}
     const rows = await deps.prisma.userCollection.findMany({
-      where: { userId, ...cursorWhere },
+      where: { userId, updatedAt: { lte: new Date(bound) }, ...cursorWhere },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
       skip: cursor ? 0 : offset,
       take: 11,
@@ -153,19 +164,37 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
     let budget = MAX_PAGE_EVENTS
     let byteBudget = MAX_PAGE_BYTES
     let listTruncated = false
-    const cleaned: { row: (typeof rows)[number]; events: CleanEvent[] }[] = []
+    // Per-collection quarantine (RED 796 H-C): one malformed
+    // stored snapshot quarantines ITS collection (cleaned
+    // events ride, flagged) instead of setting incomplete
+    // forever and wedging every sync/drain. Recovery: the
+    // client keeps its local copy of a quarantined collection
+    // and the next whole-collection upsert repairs the row.
+    const quarantined: string[] = []
+    const cleaned: { row: (typeof rows)[number]; events: CleanEvent[]; quarantined: boolean }[] = []
     for (const row of rows.slice(0, 10)) {
       const stored = Array.isArray(row.events) ? row.events : []
-      if (!Array.isArray(row.events)) listTruncated = true
+      let rowQuarantined = false
+      if (!Array.isArray(row.events)) rowQuarantined = true
       if (stored.length > MAX_EVENTS) listTruncated = true
       const events = stored.slice(0, MAX_EVENTS)
         .map(cleanEvent).filter((e): e is CleanEvent => !!e)
-      if (events.length < Math.min(stored.length, MAX_EVENTS)) listTruncated = true
+      if (events.length < Math.min(stored.length, MAX_EVENTS)) rowQuarantined = true
       const bytes = JSON.stringify(events).length + row.name.length + 64
       if (cleaned.length && (events.length > budget || bytes > byteBudget)) break
       budget -= events.length
       byteBudget -= bytes
-      cleaned.push({ row, events })
+      if (rowQuarantined) quarantined.push(row.id)
+      cleaned.push({ row, events, quarantined: rowQuarantined })
+    }
+    // Shift detection: rows edited/created past the bound
+    // while paging mean this set is not the whole account.
+    let shifted = false
+    if (cursor) {
+      const moved = await deps.prisma.userCollection.count({
+        where: { userId, updatedAt: { gt: new Date(bound) } },
+      }).catch(() => 0)
+      shifted = moved > 0
     }
     const hasMore = rows.length > cleaned.length
     const ids = [...new Set(cleaned.flatMap((c) => c.events.map((e) => e.id)))]
@@ -174,17 +203,20 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       deps.prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
     ]) : [[], []]
     const judgeOne = makeSnapshotJudge(liveRows as never, liveLocals as never)
-    const collections = cleaned.map(({ row, events }) => ({
+    const collections = cleaned.map(({ row, events, quarantined: rowQuarantined }) => ({
       id: row.id,
       name: row.name,
       events: events.map(judgeOne),
       updatedAt: row.updatedAt.getTime(),
+      ...(rowQuarantined ? { quarantined: true } : {}),
     }))
     const last = cleaned[cleaned.length - 1]?.row
     return NextResponse.json({
-      available: true, collections, truncated: hasMore, incomplete: listTruncated,
+      available: true, collections, truncated: hasMore,
+      incomplete: listTruncated || shifted,
+      quarantined,
       nextOffset: hasMore ? offset + cleaned.length : null,
-      nextCursor: hasMore && last ? encodeCursor(last) : null,
+      nextCursor: hasMore && last ? encodeCursor(last, bound) : null,
     })
   } catch (err) {
     console.error('Collections list failed:', err instanceof Error ? err.name : 'unknown')
@@ -242,11 +274,14 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
       // Version-checked delete (RED 795 H3): a delete queued
       // before a newer edit on another device does not remove
       // that edit; the newer version wins and the op retires.
-      const deleteAt = typeof b.deleteUpdatedAt === 'number' && Number.isFinite(b.deleteUpdatedAt) ? b.deleteUpdatedAt : null
-      const deleted = await deps.prisma.userCollection.deleteMany({
-        where: { userId: me.id, id: b.deleteId, ...(deleteAt ? { updatedAt: { lte: new Date(deleteAt) } } : {}) },
-      })
-      if (deleteAt && deleted.count === 0) {
+      const deleteAt = typeof b.deleteUpdatedAt === 'number' && Number.isFinite(b.deleteUpdatedAt) && b.deleteUpdatedAt > 0 ? b.deleteUpdatedAt : null
+      // Unstamped delete (RED 796 H-C): a legacy delete with no
+      // version cannot remove a stamped server row — the newer
+      // edit wins and the op retires as stale.
+      const deleted = deleteAt ? await deps.prisma.userCollection.deleteMany({
+        where: { userId: me.id, id: b.deleteId, updatedAt: { lte: new Date(deleteAt) } },
+      }) : { count: 0 }
+      if (deleted.count === 0) {
         const still = await deps.prisma.userCollection.findUnique({
           where: { userId_id: { userId: me.id, id: b.deleteId } }, select: { id: true },
         }).catch(() => null)
@@ -256,30 +291,50 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
     }
     const clean = cleanCollection(b?.collection)
     if (!clean) return NextResponse.json({ error: 'That collection could not be saved.', code: 'invalid_collection' }, { status: 400 })
-    const existing = await deps.prisma.userCollection.findUnique({
-      where: { userId_id: { userId: me.id, id: clean.id } },
-      select: { id: true, name: true, events: true, updatedAt: true },
-    })
-    // Version check (RED 795 H3): a stale whole-collection
-    // upsert whose content differs from a newer server row is
-    // refused, never pushed over it. An identical retry passes.
-    const clientAt = typeof (b.collection as Record<string, unknown>)?.updatedAt === 'number'
+    const clientAtRaw = typeof (b.collection as Record<string, unknown>)?.updatedAt === 'number'
       ? (b.collection as Record<string, unknown>).updatedAt as number : null
-    if (existing && clientAt && existing.updatedAt.getTime() > clientAt
-      && (existing.name !== clean.name || JSON.stringify(existing.events) !== JSON.stringify(clean.events))) {
-      return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
-    }
-    if (!existing) {
+    const clientAt = clientAtRaw && Number.isFinite(clientAtRaw) && clientAtRaw > 0 ? clientAtRaw : null
+    const judged = await rejudge(clean.events, deps)
+    // Atomic version-checked write (RED 796 H-C): the write is
+    // a compare-and-swap on the exact updatedAt read before it
+    // — a newer edit landing during rejudge changes updatedAt,
+    // the CAS matches nothing, and the stale upsert is refused
+    // instead of overwriting. An unstamped (legacy, clientAt
+    // 0/missing) upsert cannot overwrite a stamped row whose
+    // content differs. An identical retry passes without a
+    // write. Create races resolve through the same CAS once.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const existing = await deps.prisma.userCollection.findUnique({
+        where: { userId_id: { userId: me.id, id: clean.id } },
+        select: { id: true, name: true, events: true, updatedAt: true },
+      })
+      if (existing) {
+        const identical = existing.name === clean.name
+          && JSON.stringify(existing.events) === JSON.stringify(clean.events)
+        if (identical) return NextResponse.json({ ok: true })
+        if (!clientAt || existing.updatedAt.getTime() > clientAt) {
+          return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
+        }
+        const written = await deps.prisma.userCollection.updateMany({
+          where: { userId: me.id, id: clean.id, updatedAt: existing.updatedAt },
+          data: { name: clean.name, events: judged },
+        })
+        if (written.count === 1) return NextResponse.json({ ok: true })
+        continue // lost the CAS race: re-read and re-judge staleness
+      }
       const count = await deps.prisma.userCollection.count({ where: { userId: me.id } })
       if (count >= MAX_COLLECTIONS) return NextResponse.json({ error: 'Collection limit reached.', code: 'collection_limit' }, { status: 400 })
+      try {
+        await deps.prisma.userCollection.create({
+          data: { userId: me.id, id: clean.id, name: clean.name, events: judged },
+        })
+        return NextResponse.json({ ok: true })
+      } catch (err) {
+        if ((err as { code?: string })?.code === 'P2002' && attempt === 0) continue
+        throw err
+      }
     }
-    const judged = await rejudge(clean.events, deps)
-    await deps.prisma.userCollection.upsert({
-      where: { userId_id: { userId: me.id, id: clean.id } },
-      create: { userId: me.id, id: clean.id, name: clean.name, events: judged },
-      update: { name: clean.name, events: judged },
-    })
-    return NextResponse.json({ ok: true })
+    return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
   } catch (err) {
     console.error('Collections write failed:', err)
     return NextResponse.json({ ok: false, unavailable: true }, { status: 503 })

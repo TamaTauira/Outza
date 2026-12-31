@@ -1,4 +1,4 @@
-import { HELD_BACK_TITLE_NOT } from '@/lib/community-shared'
+import { HELD_BACK_TITLE_NOT, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 
 /**
  * Who may appear on the public promoter directory and organiser page.
@@ -17,6 +17,7 @@ export function publicListingFilter() {
     // rows carry a null state and stay published — the same arm
     // PUBLIC_EVENT_AND uses for the board.
     AND: [
+      NOT_CANCELLED_STATUS_WHERE,
       HELD_BACK_TITLE_NOT,
       { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
       {
@@ -29,7 +30,6 @@ export function publicListingFilter() {
     hidden: false,
     deletedAt: null,
     duplicateOfId: null,
-    status: { not: 'CANCELLED' as const },
   }
 }
 

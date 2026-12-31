@@ -58,6 +58,9 @@ var PARTITION_KEY = '/__vibepeep/active-partition';
 var MAX_PAGES_PER_PARTITION = 30;
 var OFFLINE_URL = '/offline.html';
 
+/** @type {any} */
+var swSelf = self;
+
 var CACHEABLE_API_PATHS = [
   '/api/me/saved',
   '/api/me/itinerary',
@@ -83,14 +86,23 @@ var STATIC_PATHS = [
   '/offline.html',
 ];
 
+/**
+ * @param {string} partition
+ */
 function pagesCacheName(partition) {
   return PREFIX + '-' + VERSION + '-pages-' + partition;
 }
 
+/**
+ * @param {string} partition
+ */
 function dataCacheName(partition) {
   return PREFIX + '-' + VERSION + '-data-' + partition;
 }
 
+/**
+ * @param {unknown} partition
+ */
 function isValidPartition(partition) {
   return (
     typeof partition === 'string' &&
@@ -101,6 +113,9 @@ function isValidPartition(partition) {
 /* SHA-256 hex of a user id — the same derivation lib/pwa.ts performs
  * in partitionForUserId, so a partition derived here is comparable to
  * the recorded partition the page posted. */
+/**
+ * @param {string} userId
+ */
 async function partitionForUserId(userId) {
   var digest = await crypto.subtle.digest(
     'SHA-256',
@@ -113,6 +128,9 @@ async function partitionForUserId(userId) {
 
 /* The account id a session body names, or null when it names none.
  * Mirrors sessionUserIdFromBody in lib/pwa.ts. */
+/**
+ * @param {any} body
+ */
 function sessionUserIdFromBody(body) {
   if (!body || typeof body !== 'object') return null;
   var user = body.user;
@@ -133,6 +151,10 @@ function sessionUserIdFromBody(body) {
  * signed-out answer under an account partition re-creates the probe-3
  * wipe — the next cold offline load serves it, the page confirms it,
  * posts `anon`, and the worker deletes the account's offline caches. */
+/**
+ * @param {any} body
+ * @param {string} recordedPartition
+ */
 async function sessionBodyMatchesPartition(body, recordedPartition) {
   var userId = sessionUserIdFromBody(body);
   if (!userId) return false;
@@ -141,6 +163,9 @@ async function sessionBodyMatchesPartition(body, recordedPartition) {
   return derivedPartition === recordedPartition;
 }
 
+/**
+ * @param {string} name
+ */
 function isPartitionedCacheName(name) {
   return (
     name.indexOf(PREFIX + '-') === 0 &&
@@ -148,17 +173,26 @@ function isPartitionedCacheName(name) {
   );
 }
 
+/**
+ * @param {string} name
+ */
 function partitionOfCacheName(name) {
   var marker = name.indexOf('-pages-') !== -1 ? '-pages-' : '-data-';
   return name.slice(name.indexOf(marker) + marker.length);
 }
 
+/**
+ * @param {string} pathname
+ */
 function isExcludedNavigationPath(pathname) {
   return EXCLUDED_NAVIGATION_PREFIXES.some(function (prefix) {
     return pathname === prefix || pathname.indexOf(prefix + '/') === 0;
   });
 }
 
+/**
+ * @param {string} pathname
+ */
 function isStaticPath(pathname) {
   return (
     pathname.indexOf('/_next/static/') === 0 ||
@@ -168,6 +202,10 @@ function isStaticPath(pathname) {
 }
 
 /* Mirrors classifyPwaRequest in lib/pwa.ts. */
+/**
+ * @param {Request} request
+ * @param {URL} url
+ */
 function classify(request, url) {
   if (request.method !== 'GET') return 'never';
   if (url.origin !== self.location.origin) return 'never';
@@ -184,6 +222,10 @@ function classify(request, url) {
 
 /* Only a plain, complete HTTP 200 may be cached: never an error, an opaque
  * response, a `Vary: *` response or a range/206 partial. */
+/**
+ * @param {Request} request
+ * @param {Response} response
+ */
 function isCacheable(request, response) {
   if (!response || response.status !== 200) return false;
   if (response.type === 'opaque' || response.type === 'opaqueredirect') {
@@ -238,6 +280,9 @@ async function getActivePartition() {
   return record ? record.partition : null;
 }
 
+/**
+ * @param {any} record
+ */
 async function writeMetaRecord(record) {
   var meta = await caches.open(META_CACHE);
   await meta.put(
@@ -259,6 +304,9 @@ async function writeMetaRecord(record) {
  * in message-arrival order. The chain itself never rejects, so one
  * failed handler cannot wedge the writes behind it. */
 var metaWriteChain = Promise.resolve();
+/**
+ * @param {() => Promise<any>} task
+ */
 function serialiseMetaWrite(task) {
   var run = metaWriteChain.then(task, task);
   metaWriteChain = run.then(
@@ -270,10 +318,18 @@ function serialiseMetaWrite(task) {
 
 /* True only when the record still says exactly what the caller captured
  * before its fetch — same partition, same (un-purged) epoch. */
+/**
+ * @param {any} record
+ * @param {string} partition
+ * @param {number} epoch
+ */
 function metaRecordStill(record, partition, epoch) {
   return !!record && record.partition === partition && record.epoch === epoch;
 }
 
+/**
+ * @param {string} activePartition
+ */
 async function deleteOtherPartitions(activePartition) {
   var names = await caches.keys();
   await Promise.all(
@@ -288,6 +344,9 @@ async function deleteOtherPartitions(activePartition) {
   );
 }
 
+/**
+ * @param {string} partition
+ */
 async function setActivePartition(partition) {
   if (!isValidPartition(partition)) return;
   var record = await getMetaRecord();
@@ -319,6 +378,9 @@ async function purgeAccountCaches() {
   await writeMetaRecord({ partition: null, epoch: epoch });
 }
 
+/**
+ * @param {Cache} cache
+ */
 async function trimPagesCache(cache) {
   var keys = await cache.keys();
   var excess = keys.length - MAX_PAGES_PER_PARTITION;
@@ -327,6 +389,10 @@ async function trimPagesCache(cache) {
   }
 }
 
+/**
+ * @param {Request} request
+ * @param {any} event
+ */
 async function staleWhileRevalidate(request, event) {
   var cache = await caches.open(STATIC_CACHE);
   var cached = await cache.match(request);
@@ -359,6 +425,9 @@ async function staleWhileRevalidate(request, event) {
  * another. That is a property of the pages, not of this worker: any
  * non-excluded page that gains server-rendered personalisation must
  * join EXCLUDED_NAVIGATION_PREFIXES above in the same change. */
+/**
+ * @param {Request} request
+ */
 async function networkFirstNavigation(request) {
   var record = await getMetaRecord();
   var partition = record ? record.partition : null;
@@ -402,6 +471,9 @@ async function networkFirstNavigation(request) {
   return response;
 }
 
+/**
+ * @param {Request} request
+ */
 async function networkFirstApiData(request) {
   var record = await getMetaRecord();
   var partition = record ? record.partition : null;
@@ -484,7 +556,7 @@ async function networkFirstApiData(request) {
   return response;
 }
 
-self.addEventListener('install', function (event) {
+swSelf.addEventListener('install', function (/** @type {any} */ event) {
   event.waitUntil(
     (async function () {
       // Pre-cache the offline fallback so the very first offline cold
@@ -495,12 +567,12 @@ self.addEventListener('install', function (event) {
       } catch (err) {
         // Best-effort: a failed pre-cache must not block the update.
       }
-      await self.skipWaiting();
+      await swSelf.skipWaiting();
     })(),
   );
 });
 
-self.addEventListener('activate', function (event) {
+swSelf.addEventListener('activate', function (/** @type {any} */ event) {
   event.waitUntil(
     (async function () {
       var names = await caches.keys();
@@ -514,12 +586,12 @@ self.addEventListener('activate', function (event) {
           })
           .map(function (name) { return caches.delete(name); }),
       );
-      await self.clients.claim();
+      await swSelf.clients.claim();
     })(),
   );
 });
 
-self.addEventListener('message', function (event) {
+swSelf.addEventListener('message', function (/** @type {any} */ event) {
   var data = event.data || {};
   if (data.type === 'vibepeep:set-partition') {
     // Serialised (see serialiseMetaWrite): meta-record writes apply
@@ -538,7 +610,7 @@ self.addEventListener('message', function (event) {
   }
 });
 
-self.addEventListener('fetch', function (event) {
+swSelf.addEventListener('fetch', function (/** @type {any} */ event) {
   var request = event.request;
   if (request.method !== 'GET') return;
   var url;

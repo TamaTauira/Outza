@@ -102,6 +102,7 @@
  * rather than conflicting.
  */
 import { createHash } from 'node:crypto'
+import { NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { prisma } from '@/lib/prisma'
 import { eventOutbound } from '@/lib/listing-link'
 import { toSydneyParts } from '@/lib/event-store-parts'
@@ -754,7 +755,7 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
     date: { gte: todayStart },
     duplicateOfId: null,
     communityKey: null,
-    status: { not: 'CANCELLED' },
+    AND: [NOT_CANCELLED_STATUS_WHERE],
     hidden: false,
     OR: [{ moderationStatus: null }, { moderationStatus: { not: 'hidden' } }],
   }
