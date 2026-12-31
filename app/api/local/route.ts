@@ -204,7 +204,9 @@ export async function GET(req: Request) {
         description: l.description,
         address: l.address,
         postcode: l.postcode,
-        imageUrl: feedPhoto([assetUrl(l.imageAsset), listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked)]),
+        // Locked/absent picture: the asset variants are that same
+        // source picture, so they may not bypass the lock.
+        imageUrl: (() => { const pic = listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked); return feedPhoto([pic ? assetUrl(l.imageAsset) : null, pic]) })(),
       }
     })
   const events = await prisma.event.findMany({

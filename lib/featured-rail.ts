@@ -66,8 +66,10 @@ export type FeaturedRailInput<T extends CrowdCard> = {
 }
 
 export function hasListingImage(ev: { imageUrl?: string | null; imageAsset?: { status?: string | null } | null }): boolean {
-  if (typeof ev.imageUrl === 'string' && ev.imageUrl.trim()) return true
-  return !!ev.imageAsset && ev.imageAsset.status !== 'FAILED'
+  // An asset without an imageUrl is not a picture the card may show
+  // (presentCard nulls it — variants of an absent/redacted image
+  // are that image), so it cannot qualify a card as imaged.
+  return typeof ev.imageUrl === 'string' && !!ev.imageUrl.trim()
 }
 
 /** Ended, cancelled, postponed, sold out, or a merged duplicate. */

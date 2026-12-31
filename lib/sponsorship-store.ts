@@ -2,6 +2,8 @@ import { createHash } from 'crypto'
 import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { imageAssetSelect } from '@/lib/images/spec'
+import { eventPictureSelect } from '@/lib/images/display-spec'
+import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { BOOSTS, ORGANISER_PLANS, type PlanId } from '@/lib/sponsorship'
 import {
   ATTRIBUTION_NOTE,
@@ -307,7 +309,8 @@ export async function featuredBoosts(city: string, today: Date) {
       status: 'ACTIVE',
       startsAt: { lte: now },
       endsAt: { gt: now },
-      event: { date: { gte: today }, duplicateOfId: null },
+      // A boost buys placement, not a public-filter bypass.
+      event: { date: { gte: today }, duplicateOfId: null, deletedAt: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
       ...(city ? { city } : {}),
     },
     take: 40,
@@ -321,6 +324,8 @@ export async function featuredBoosts(city: string, today: Date) {
           id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, city: true,
           category: true, subTags: true, isOnline: true, isFree: true, price: true, priceMin: true, priceMax: true, imageUrl: true,
           latitude: true, longitude: true, status: true, duplicateOfId: true, allDay: true, startsAt: true, endsAt: true, seriesKey: true,
+          communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
+          ...eventPictureSelect,
           promoter: { select: { id: true, orgName: true, name: true } },
           imageAsset: { select: imageAssetSelect },
         },

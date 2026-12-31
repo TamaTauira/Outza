@@ -7,9 +7,10 @@ import { minutesNow } from '@/lib/listing-window'
 import { featuredBoosts, recordImpressions } from '@/lib/sponsorship-store'
 import { TIER_KEYS, TIER_RANK, type Tier } from '@/lib/tiers'
 import { CITY_NAMES } from '@/lib/cities'
-import { imageAssetSelect, publicImageAsset } from '@/lib/images/spec'
+import { imageAssetSelect } from '@/lib/images/spec'
+import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, redactCommunityPublic } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
@@ -22,6 +23,8 @@ const evSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, city: true,
   category: true, subTags: true, isOnline: true, isFree: true, price: true, priceMin: true, priceMax: true, imageUrl: true, latitude: true, longitude: true,
   status: true, duplicateOfId: true, allDay: true, startsAt: true, endsAt: true, seriesKey: true,
+  communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
+  ...eventPictureSelect,
   promoter: { select: { id: true, orgName: true } },
   imageAsset: { select: imageAssetSelect },
 } as const
@@ -74,7 +77,17 @@ function crowdCards<T extends { id: string; views: number; _count: { savedBy: nu
 }
 
 function presentCard(row: Record<string, unknown>) {
-  const rest = { ...row }
+  // Paid placement buys position, never a redaction bypass: every
+  // arm (promotions, boosts, organic) passes the community/school
+  // redaction here, so a promoted community listing runs sponsored
+  // only in its public shape — street address hidden, children
+  // image (and its asset/blur) nulled, exactly as on the board.
+  const rest = { ...redactCommunityPublic(row as { communityKey?: string | null; locationVisibility?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; latitude?: number | null; longitude?: number | null; description?: string | null; imageUrl?: string | null; childrenInImage?: boolean | null; imageKidSafe?: boolean | null; communityFlags?: string[] | null }) } as Record<string, unknown>
+  delete rest.communityKey
+  delete rest.locationVisibility
+  delete rest.childrenInImage
+  delete rest.imageKidSafe
+  delete rest.communityFlags
   // The crowd query already aggregates real saves per event (R-49):
   // publish that one count as saveCount so cards can show honest social
   // proof. The other ranking signals (attendees, views, heat) stay
@@ -113,12 +126,10 @@ function presentCard(row: Record<string, unknown>) {
   delete rest.subTags
   delete rest.venueAddress
   delete rest.isOnline
-  // Manifest internals never leave: the asset is rebuilt to its
-  // public shape (dimensions, variant base/sizes, lowQuality
-  // holding boolean). Kept even when imageUrl is null — on this
-  // rail the asset variants can be the card's only picture, and
-  // no redaction has nulled the image here.
-  rest.imageAsset = publicImageAsset(rest.imageAsset as Parameters<typeof publicImageAsset>[0])
+  // Manifest internals never leave, and a null/redacted image nulls
+  // the asset, display manifest and blur/colour/dimensions with it:
+  // variants of an absent picture are that picture.
+  Object.assign(rest, sanitisePublicImage(rest as { imageUrl?: string | null }))
   if (!rest.sponsored) delete rest.tier
   return rest
 }
@@ -141,6 +152,7 @@ async function queryFeatured(validCity: string, day: string) {
           duplicateOfId: null,
           deletedAt: null,
           status: { not: 'CANCELLED' },
+          AND: [...PUBLIC_EVENT_AND],
           ...(validCity ? { city: validCity } : {}),
         },
       },
@@ -267,7 +279,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v13'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v14'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {

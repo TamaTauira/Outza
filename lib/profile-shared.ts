@@ -57,7 +57,9 @@ export function ageBandForYear(birthYear: number, now = new Date()): string {
  * treated as an adult.
  */
 export function isUnder18(birthYear: number | null | undefined, now = new Date()): boolean {
-  return typeof birthYear === 'number' && conservativeAge(birthYear, now) < ADULT_AGE
+  // Consistent with ageState: a future/corrupt year is unascertained,
+  // never a declared minor (3000 is not under 18, it is not a year).
+  return ageState(birthYear, now) === 'child'
 }
 
 export type AgeState = 'unascertained' | 'child' | 'adult'

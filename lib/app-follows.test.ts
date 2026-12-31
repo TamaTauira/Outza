@@ -14,6 +14,8 @@ import {
   publicVenuePayload,
   nextEventEligibility,
   resolveListedVenue,
+  resolveVenueRecord,
+  compareNextEventCandidates,
   resolvePublicPromoter,
   setPromoterFollow,
   setTagFollow,
@@ -21,6 +23,7 @@ import {
   type FollowDb,
   type PublicPromoterDb,
 } from './app-follows'
+import { withAllowanceSavepoint } from './follow-allowance'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -455,6 +458,15 @@ test('safe urls: relative passes, protocol-relative and schemes refuse, handles 
   assert.equal(safeSocialUrl('@enmoretheatre', 'instagram.com'), 'https://instagram.com/enmoretheatre')
   assert.equal(safeSocialUrl('enmore.theatre', 'facebook.com'), 'https://facebook.com/enmore.theatre')
   assert.equal(safeSocialUrl('a/b', 'instagram.com'), null)
+  // Host allowlist per network, userinfo tricks refused.
+  assert.equal(safeSocialUrl('https://www.instagram.com/enmore/', 'instagram.com'), 'https://www.instagram.com/enmore/')
+  assert.equal(safeSocialUrl('https://m.facebook.com/enmore', 'facebook.com'), 'https://m.facebook.com/enmore')
+  assert.equal(safeSocialUrl('https://instagram.com@evil.example/enmore', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('https://user:pass@instagram.com/enmore', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('https://instagram.com.evil.example/enmore', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('https://evilinstagram.com/enmore', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('https://facebook.com/enmore', 'instagram.com'), null, 'wrong network host')
+  assert.equal(safeSocialUrl('https://instagram.com:8443/enmore', 'instagram.com'), null)
 })
 
 test('payload text and lists are bounded', () => {
@@ -595,7 +607,7 @@ test('follow doors carry explicit no-store 405s and web 401s are no-store', () =
     '../app/api/me/follows/route.ts',
   ]) {
     const src = read(rel)
-    for (const method of ['PUT', 'PATCH', 'DELETE']) {
+    for (const method of ['PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
       assert.ok(src.includes(`export async function ${method}()`), `${rel} ${method} explicit`)
     }
     assert.ok(src.includes("'cache-control': 'no-store'"), `${rel} no-store`)
@@ -614,10 +626,85 @@ test('detail, related, home and featured shaping sanitise manifests nested', () 
   const detail = read('./event-detail.ts')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(rest))'), 'detail event sanitised')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(redactCommunityPublic(row)))'), 'related rows sanitised')
-  assert.ok(detail.includes("'event-core-v19'"), 'detail cache key bumped past raw manifests')
+  assert.ok(detail.includes("'event-core-v20'"), 'detail cache key bumped past raw manifests')
   const home = read('../app/api/me/home/route.ts')
   assert.ok(home.includes('sanitisePublicImage(presentListing(opened))'), 'home rail sanitised')
   const featured = read('../app/api/featured/route.ts')
-  assert.ok(featured.includes('rest.imageAsset = publicImageAsset('), 'featured asset rebuilt public')
-  assert.ok(featured.includes("'featured-v13'"), 'featured cache key bumped')
+  assert.ok(featured.includes('sanitisePublicImage(rest'), 'featured asset sanitised, null-image included')
+  assert.ok(featured.includes('redactCommunityPublic(row'), 'featured redaction on every arm')
+  assert.ok(featured.includes('AND: [...PUBLIC_EVENT_AND]'), 'promotions arm public-filtered')
+  assert.ok(featured.includes("'featured-v14'"), 'featured cache key bumped')
+  const boosts = read('./sponsorship-store.ts')
+  assert.ok(boosts.includes('AND: [...PUBLIC_EVENT_AND]'), 'featuredBoosts public-filtered')
+  const listing = read('../app/local/listing-load.ts')
+  assert.ok(listing.includes('imageUrl ? publicImageAsset(imageAsset) : null'), 'local detail asset public or null')
+  assert.ok(!listing.includes('as ClientImage'), 'local detail never casts the raw asset into the payload')
+  const seo = read('./seo-server.ts')
+  assert.ok(seo.includes('events.map((e) => sanitisePublicImage(e))'), 'landing slice sanitised')
+  assert.ok(seo.includes("'landing-data-v2'"), 'landing cache key bumped')
+  const board = read('./board-feed.ts')
+  assert.ok(board.includes("'board-events-v18'"), 'board cache key bumped past blur fields')
+})
+
+test('board card clears blur/colour/dims with a redacted image, keeps them when present', () => {
+  const base = {
+    id: 'e1', title: 'Gig', date: '2026-12-05', endDate: null, time: '19:00', endTime: null,
+    allDay: false, startsAt: null, endsAt: null, venueName: 'Hall', venueAddress: null,
+    suburb: null, city: 'Sydney', isOnline: false, category: 'Music', subTags: [],
+    isLGBTI: false, isFree: true, price: null, priceMin: null, priceMax: null,
+    ticketUrl: null, sourceUrl: null, latitude: null, longitude: null,
+    imageWidth: 800, imageHeight: 600, imageColor: '#123', imageBlur: 'data:,KIDS',
+    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], hash: 'h' },
+    imageAsset: { status: 'OK', width: 800, height: 600, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
+  }
+  const redacted = boardCardPayload({ ...base, imageUrl: null } as any)
+  assert.equal(redacted.imageBlur, null)
+  assert.equal(redacted.imageColor, null)
+  assert.equal(redacted.imageWidth, null)
+  assert.equal(redacted.imageHeight, null)
+  assert.equal(redacted.imageDisplay, null)
+  assert.equal(redacted.imageAsset, null)
+  assert.ok(!JSON.stringify(redacted).includes('KIDS'))
+  const kept = boardCardPayload({ ...base, imageUrl: 'https://img.example/p.jpg' } as any)
+  assert.equal(kept.imageBlur, 'data:,KIDS', 'present image keeps placeholder contract')
+  assert.ok(!JSON.stringify(kept).includes('hash'))
+})
+
+test('venue record resolution: exact key wins, else declared alphabetical rule', () => {
+  const rows = [
+    { key: 'perth|enmore theatre', name: 'Enmore Theatre', city: 'Perth' },
+    { key: 'sydney|enmore theatre', name: 'Enmore Theatre', city: 'Sydney' },
+    { key: 'adelaide|enmore theatre', name: 'Enmore Theatre', city: 'Adelaide' },
+  ]
+  assert.equal(resolveVenueRecord(rows, { key: 'sydney|enmore theatre', city: null })?.city, 'Sydney', 'exact key')
+  assert.equal(resolveVenueRecord(rows, { key: 'enmore theatre', city: null })?.city, 'Adelaide', 'no city: first city alphabetical, as listed arm')
+  assert.equal(resolveVenueRecord(rows, { key: 'enmore theatre', city: 'Perth' })?.city, 'Perth')
+  assert.equal(resolveVenueRecord(rows, { key: 'enmore theatre', city: 'Darwin' }), null)
+})
+
+test('next-event ordering: upcoming today before ongoing from an earlier date', () => {
+  const today = new Date('2026-12-31T00:00:00Z')
+  const ongoing = { id: 'a', date: new Date('2026-12-28T00:00:00Z'), time: '10:00' }
+  const tonight = { id: 'b', date: today, time: '20:00' }
+  const tomorrow = { id: 'c', date: new Date('2027-01-01T00:00:00Z'), time: '09:00' }
+  const sorted = [ongoing, tomorrow, tonight].sort((x, y) => compareNextEventCandidates(x, y, today))
+  assert.deepEqual(sorted.map((r) => r.id), ['b', 'c', 'a'])
+})
+
+test('allowance counter failure inside the transaction fails open via savepoint rollback', async () => {
+  const statements: string[] = []
+  const client = {
+    $queryRaw: async () => { throw new Error('counter down') },
+    $executeRaw: async (strings: TemplateStringsArray) => { statements.push(strings.join('?')); return 1 },
+  }
+  const allowed = await withAllowanceSavepoint(client as any, async () => { throw new Error('counter down') })
+  assert.equal(allowed, true, 'fail open')
+  assert.deepEqual(statements, [
+    'SAVEPOINT follow_allowance',
+    'ROLLBACK TO SAVEPOINT follow_allowance',
+    'RELEASE SAVEPOINT follow_allowance',
+  ], 'aborted state cleared so the follow insert can commit')
+  statements.length = 0
+  assert.equal(await withAllowanceSavepoint(client as any, async () => false), false, 'cap verdict passes through')
+  assert.deepEqual(statements, ['SAVEPOINT follow_allowance', 'RELEASE SAVEPOINT follow_allowance'])
 })

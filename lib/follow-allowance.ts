@@ -12,16 +12,50 @@ import { takeRateLimit, type RateLimitClient } from '@/lib/upload-rate-limit'
  * broken counter must not take down following, and the per-person
  * advisory lock in lib/app-follows still serialises duplicates.
  */
-export async function takeFollowAllowance(userId: string, tx?: unknown): Promise<boolean> {
+type SavepointClient = RateLimitClient & {
+  $executeRaw: (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>
+}
+
+/**
+ * Run the counter take inside a savepoint on the follow transaction.
+ * A counter error inside a Postgres transaction poisons it (every
+ * later statement fails 25P02), so a bare catch-and-allow would turn
+ * the follow itself into a 500 — the opposite of fail-open. Rolling
+ * back to the savepoint clears the aborted state; the follow then
+ * proceeds and commits. Exported for the simulated-failure test.
+ */
+export async function withAllowanceSavepoint(
+  client: SavepointClient | undefined,
+  take: () => Promise<boolean>,
+): Promise<boolean> {
+  if (!client || typeof client.$executeRaw !== 'function') {
+    try {
+      return await take()
+    } catch (err) {
+      console.error('[follow-allowance] counter failed; allowing follow', err instanceof Error ? err.message : err)
+      return true
+    }
+  }
+  await client.$executeRaw`SAVEPOINT follow_allowance`
   try {
-    // On the follow transaction's own client when given one, so the
-    // counter never needs a second pool connection while the
-    // per-person lock transaction holds the first.
-    const client = tx && typeof tx === 'object' && '$queryRaw' in tx ? (tx as RateLimitClient) : undefined
-    const verdict = await takeRateLimit(`follow:new:${userId}`, FOLLOW_HOUR_CAP, 60 * 60 * 1000, new Date(), client)
-    return verdict.allowed
+    const allowed = await take()
+    await client.$executeRaw`RELEASE SAVEPOINT follow_allowance`
+    return allowed
   } catch (err) {
     console.error('[follow-allowance] counter failed; allowing follow', err instanceof Error ? err.message : err)
+    await client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`
+    await client.$executeRaw`RELEASE SAVEPOINT follow_allowance`
     return true
   }
+}
+
+export async function takeFollowAllowance(userId: string, tx?: unknown): Promise<boolean> {
+  // On the follow transaction's own client when given one, so the
+  // counter never needs a second pool connection while the
+  // per-person lock transaction holds the first.
+  const client = tx && typeof tx === 'object' && '$queryRaw' in tx ? (tx as SavepointClient) : undefined
+  return withAllowanceSavepoint(client, async () => {
+    const verdict = await takeRateLimit(`follow:new:${userId}`, FOLLOW_HOUR_CAP, 60 * 60 * 1000, new Date(), client)
+    return verdict.allowed
+  })
 }
