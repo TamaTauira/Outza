@@ -1060,7 +1060,7 @@ const cachedSuburbs = unstable_cache(
     if (!city) return [] as SuburbCount[]
     return queryCitySuburbs(city, today, min)
   },
-  ['city-suburbs-v9'],
+  ['city-suburbs-v10'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1139,7 +1139,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v12'],
+  ['landing-data-v13'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1166,7 +1166,7 @@ const cachedTopicTotal = unstable_cache(
     if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
-  ['topic-total-v9'],
+  ['topic-total-v10'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1452,7 +1452,7 @@ const cachedSuburbTotals = unstable_cache(
     const totals = await queryCitySuburbTotals(city, today)
     return { totals, computedAt: Date.now() }
   },
-  ['city-suburb-totals-v9'],
+  ['city-suburb-totals-v10'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1808,7 +1808,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v13'],
+  ['guide-model-v14'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the

@@ -24,6 +24,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   if (w.status && typeof w.status === 'object') {
     const cond = w.status as Record<string, unknown>
     if (typeof cond.contains === 'string') return status.includes(cond.contains)
+    if (typeof cond.equals === 'string') return status.toLowerCase() === cond.equals.toLowerCase()
     if (typeof cond.startsWith === 'string') {
       return status.toLowerCase().startsWith(cond.startsWith.toLowerCase())
     }
@@ -146,14 +147,18 @@ test('L2 allowlist/uncancelled generated with the negation classes', () => {
   assert.equal(NEGATED_CANCELLED_SPELLINGS.length, 1665, 'negated spellings count')
   assert.equal(NON_CANCELLED_ALLOWLIST_SPELLINGS.length, 740, 'allowlist spellings count')
   const header = readFileSync(new URL('./status-judgement.ts', import.meta.url), 'utf8')
-  assert.match(header, /accurate as of RED 801/, 'header accurate-as-of corrected')
+  assert.match(header, /accurate as of RED 802/, 'header accurate-as-of corrected (RED 802 L2)')
 })
 
 // ---- M2 featured cold fill: cheap prefilter semantics ----
 test('M2 cheap prefilter never hides a JS-live status', () => {
   for (const status of ['SCHEDULED', 'ON_SALE', 'POSTPONED', 'SOLD_OUT',
     'NOT_CANCELLED', 'NEVER_CANCELLED', 'uncancelled', 'FINAL_CALL',
-    'CLINICAL_TRIAL', 'CANCELS', 'RESCHEDULED']) {
+    'CLINICAL_TRIAL', 'CANCELS', 'RESCHEDULED',
+    // Stem-prefix JS-live forms (RED 802 L2): the old
+    // 3-startsWith prefilter hid these; the separator-
+    // bounded shape passes them to JS judgement.
+    'CANCELLATIONS', 'CANCELLEDNESS', 'canceledout']) {
     assert.equal(evalStatusWhere(CHEAP_NOT_CANCELLED_PREFILTER, status), true,
       `prefilter passes ${status}`)
     assert.equal(isCancelledStatus(status), false, `JS live ${status}`)
@@ -242,9 +247,9 @@ test('L5 judgement cache keys bumped this slice', () => {
   const featured = readFileSync(new URL('../app/api/featured/route.ts', import.meta.url), 'utf8')
   const board = readFileSync(new URL('./board-feed.ts', import.meta.url), 'utf8')
   const stats = readFileSync(new URL('../app/api/events/stats/route.ts', import.meta.url), 'utf8')
-  assert.match(featured, /'featured-v26'/, 'featured key bumped')
-  assert.match(board, /'board-events-v30'/, 'board key bumped')
-  assert.match(stats, /'event-stats-v13'/, 'stats key bumped')
+  assert.match(featured, /'featured-v27'/, 'featured key bumped')
+  assert.match(board, /'board-events-v31'/, 'board key bumped')
+  assert.match(stats, /'event-stats-v14'/, 'stats key bumped')
 })
 
 // ---- L6 organiser ensemble, both directions ----

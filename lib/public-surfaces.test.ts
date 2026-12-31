@@ -35,8 +35,8 @@ const SURFACES: Array<[string, string[]]> = [
   ['app/local/poster/[id]/page.tsx', ['redactCommunityPublic', 'titleHeldBack', 'isHiddenFromPublic', 'isSchoolTreatmentRow']],
   ['lib/board-feed.ts', ['PUBLIC_EVENT_AND', 'titleHeldBack', 'redactCommunityPublic', 'stripCommunityGateFields', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/event-detail.ts', ['PUBLIC_DISCOVERY_AND', 'redactCommunityPublic', 'stripCommunityGateFields', 'filterPublicEventRows', 'isPublicEventRow', 'titleHeldBack', 'resolveDuplicateChain', 'judgedChainFinal']],
-  ['app/api/featured/route.ts', ['PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'isCancelledStatus', 'titleHeldBack', 'redactCommunityPublic']],
-  ['lib/sponsorship-store.ts', ['PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'filterPublicEventRows']],
+  ['app/api/featured/route.ts', ['PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'featuredRowLive', 'titleHeldBack', 'redactCommunityPublic']],
+  ['lib/sponsorship-store.ts', ['PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'filterPublicEventRows', 'isStatusSqlHidden']],
   ['app/api/ai-search/route.ts', ['redactCommunityPublic', 'titleHeldBack', 'hasStoredImage', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/ai-search-query.ts', ['publicAddressMatch', 'publicDescriptionMatch', 'publicVenueMatch']],
   ['app/api/itinerary/locate/route.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic', 'chooseFeedPin', 'localSchoolTreatment', 'titleHeldBack']],
@@ -157,6 +157,8 @@ function parse(src: string, path: string): ts.SourceFile {
  * a bare mention, a type position, or a call on a literal.
  */
 const JUDGEMENT_SOURCES: Record<string, string[]> = {
+  featuredRowLive: ['featured-pool'],
+  featuredPool: ['featured-pool'],
   judgeCollectionSnapshots: ['snapshot-judge'],
   makeSnapshotJudge: ['snapshot-judge'],
   localSchoolTreatment: ['local-feed'],
@@ -670,7 +672,10 @@ function touchesEventSource(src: string): boolean {
   // parameter destructuring (function f({ event }: any)).
   if (/\b\w+\s*\?\.\s*\[\s*(['"`])event\1\s*\]/.test(src)) return true
   if (/\b\w+\s*\[\s*(['"`])event\1\s*\]\s*\?\./.test(src)) return true
-  if (new RegExp(String.raw`\.\s*event\s*\[\s*(['"\`])(?:${EVENT_METHODS})\1\s*\]`).test(src)) return true
+  if (new RegExp(String.raw`\.\s*event\s*(?:\?\.)?\s*\[\s*(['"\`])(?:${EVENT_METHODS})\1\s*\]`).test(src)) return true
+  // Optional-chain bracket method (RED 802 P1):
+  // prisma.event?.['findMany']() and prisma?.event?.['count']().
+  if (new RegExp(String.raw`\bevent\s*\?\.\s*\[\s*(['"\`])(?:${EVENT_METHODS})\1\s*\]`).test(src)) return true
   const delegateAliases = new Set<string>()
   for (const m of src.matchAll(/(?:^|[;\n{])\s*(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*[^;\n]*?(?:\?\.\s*event\b|\.\s*event\b|\[\s*(['"`])event\2\s*\])/g)) {
     delegateAliases.add(m[1])
@@ -680,6 +685,11 @@ function touchesEventSource(src: string): boolean {
       const binding = part.trim().match(/^event\s*(?::\s*([A-Za-z_$][\w$]*))?\s*(?:=[\s\S]*)?$/)
       if (binding) delegateAliases.add(binding[1] ?? 'event')
     }
+  }
+  // Array-destructured delegate alias (RED 802 P1):
+  // const [e] = [prisma.event]; e.findMany().
+  for (const m of src.matchAll(/\[\s*([A-Za-z_$][\w$]*)\s*\]\s*=\s*\[([^\]]*)\]/g)) {
+    if (/(?:\?\.\s*event\b|\.\s*event\b|\[\s*(['"`])event\1\s*\])/.test(m[2])) delegateAliases.add(m[1])
   }
   for (const alias of delegateAliases) {
     if (new RegExp(String.raw`\b${alias}\s*(?:\?\.)?\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)) return true
@@ -711,7 +721,18 @@ function touchesEventSource(src: string): boolean {
   // access on a non-{prisma,tx,db,client} alias
   // (const p = prisma; p[model]).
   const foldString = (expr: string, vars: Map<string, string>): string | null => {
-    const e = expr.trim()
+    let e = expr.trim()
+    // TS wrappers are statically transparent (RED 802 P1):
+    // 'event' as const, 'event' as unknown as string,
+    // ('event'), 'event'!, 'event' satisfies string.
+    for (;;) {
+      const wrapped = e.match(/^\((.+)\)$/s)
+        ?? e.match(/^(.+?)\s+as\s+[\w$.<>[\]| ]+$/s)
+        ?? e.match(/^(.+?)\s+satisfies\s+[\w$.<>[\]| ]+$/s)
+        ?? e.match(/^(.+)!$/s)
+      if (!wrapped) break
+      e = wrapped[1].trim()
+    }
     const lit = e.match(/^(['"`])((?:(?!\1).)*)\1$/)
     if (lit && !lit[2].includes('${')) return lit[2]
     // Template literal with folded interpolations (RED 799
@@ -750,6 +771,12 @@ function touchesEventSource(src: string): boolean {
     // String-method folding (RED 801 P1): 'event'.toString(),
     // 'EVENT'.toLowerCase(), ' event '.trim() are statically
     // 'event' in-file.
+    // 'event'.normalize() / .normalize('NFKC') (RED 802 P1).
+    const normalised = e.match(/^(.+)\.normalize\(\s*(?:(['"`])(NFC|NFD|NFKC|NFKD)\2)?\s*\)$/)
+    if (normalised) {
+      const base = foldString(normalised[1], vars)
+      if (base !== null) return base.normalize((normalised[3] as 'NFC' | undefined) ?? 'NFC')
+    }
     const method = e.match(/^(.+)\.(toString|toLowerCase|toUpperCase|trim|trimStart|trimEnd)\(\s*\)$/)
     if (method) {
       const base = foldString(method[1], vars)
@@ -817,6 +844,11 @@ function touchesEventSource(src: string): boolean {
       if (clientAliases.has(m[2])) clientAliases.add(m[1])
     }
   }
+  // Array-destructured client alias (RED 802 P1):
+  // const [p] = [prisma]; p[model] classifies like prisma[model].
+  for (const m of src.matchAll(/\[\s*([A-Za-z_$][\w$]*)\s*\]\s*=\s*\[\s*([A-Za-z_$][\w$]*)\s*\]/g)) {
+    if (clientAliases.has(m[2])) clientAliases.add(m[1])
+  }
   // Dynamic access on any client alias: p[model] classifies
   // (could be Event), p[<folded 'event'>] discovers.
   for (const alias of clientAliases) {
@@ -845,12 +877,14 @@ function touchesEventSource(src: string): boolean {
   }
   // eval / Function constructor carrying Event access in a
   // folded string (RED 799 P1): eval('prisma.event.findMany()').
-  // Declared boundary (accurate as of RED 801 P1): cast/call/
+  // Declared boundary (accurate as of RED 802 P1): cast/call/
   // non-null receivers, identifier and string escapes,
-  // slice/substring and string-method folding, destructuring
-  // defaults, optional-chain/bracket access, delegate-alias
-  // assignment and parameter destructuring are statically
-  // visible in-file and ARE discovered above. A
+  // slice/substring, string-method and normalize() folding,
+  // as-const/satisfies/paren/non-null wrappers, destructuring
+  // defaults, optional-chain/bracket access (method bracket
+  // included), delegate-alias assignment, array-destructured
+  // delegate/client aliases and parameter destructuring are
+  // statically visible in-file and ARE discovered above. A
   // model name constructed at runtime from outside the file
   // (env, network, a caller-passed parameter with no in-file
   // default, arithmetic beyond the folder above) is not
@@ -1134,6 +1168,18 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, ' event '.trim()).findMany({})"), true, "Reflect.get ' event '.trim() discovered")
   assert.equal(touchesEventSource('let e; e = prisma.user; const rows = await e.findMany({})'), false, 'let e; e=prisma.user is not Event discovery')
   assert.equal(touchesEventSource('export function f({ user }: any) { return user.findMany({}) }'), false, 'parameter destructuring {user} is not Event discovery')
+  // RED 802 P1 evasions, each proven detected:
+  assert.equal(touchesEventSource("const rows = await prisma.event?.['findMany']({})"), true, "prisma.event?.['findMany'] discovered")
+  assert.equal(touchesEventSource("const rows = await prisma?.event?.['count']({})"), true, "prisma?.event?.['count'] discovered")
+  assert.equal(touchesEventSource('const [e] = [prisma.event]; const rows = await e.findMany({})'), true, 'const [e]=[prisma.event] discovered')
+  assert.equal(touchesEventSource('const [p] = [prisma]; const rows = await p[model].findMany({})'), true, 'const [p]=[prisma]; p[model] discovered')
+  assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'event'.normalize()).findMany({})"), true, "Reflect.get 'event'.normalize() discovered")
+  assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'ｅｖｅｎｔ'.normalize('NFKC')).findMany({})"), true, "Reflect.get fullwidth normalize('NFKC') discovered")
+  assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'event' as const).findMany({})"), true, "Reflect.get 'event' as const discovered")
+  assert.equal(touchesEventSource("const rows = await prisma['event' as const].findMany({})"), true, "prisma['event' as const] discovered")
+  assert.equal(touchesEventSource("const [u] = [prisma.user]; const rows = await u.findMany({})"), false, 'const [u]=[prisma.user] is not Event discovery')
+  assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'user'.normalize()).findMany({})"), false, "Reflect.get 'user'.normalize() is not Event discovery")
+  assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'user' as const).findMany({})"), false, "Reflect.get 'user' as const is not Event discovery")
   assert.ok(discoverCacheKeys("const { unstable_cache: uc } = await import('next/cache')\nexport const f = uc(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'destructured dynamic import cache discovered')
   assert.ok(discoverCacheKeys("const { cache } = await import('react')\nexport const f = cache(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'destructured dynamic react cache discovered')
   assert.ok(discoverCacheKeys("import * as nc from 'next/cache'\nexport const f = nc.unstable_cache(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'nc.unstable_cache discovered')
@@ -1226,7 +1272,7 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
   return discovered
 }
 
-// Cache-key rule (RED 801 L5): any slice that changes
+// Cache-key rule (RED 801 L5, keys bumped again RED 802): any slice that changes
 // judgement (school/cancelled/held-back/organiser
 // generalisation) bumps EVERY judgement-carrying
 // unstable_cache key in the same slice — board, featured,
@@ -1237,15 +1283,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
 // this list deliberately, with the reason in its report.
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v26'],
-    ['app/api/events/stats/route.ts', 'event-stats-v13'],
-    ['lib/event-detail.ts', 'event-core-v33'],
-    ['lib/board-feed.ts', 'board-events-v30'],
-    ['lib/seo-server.ts', 'landing-data-v12'],
-    ['lib/seo-server.ts', 'city-suburbs-v9'],
-    ['lib/seo-server.ts', 'topic-total-v9'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v9'],
-    ['lib/seo-server.ts', 'guide-model-v13'],
+    ['app/api/featured/route.ts', 'featured-v27'],
+    ['app/api/events/stats/route.ts', 'event-stats-v14'],
+    ['lib/event-detail.ts', 'event-core-v34'],
+    ['lib/board-feed.ts', 'board-events-v31'],
+    ['lib/seo-server.ts', 'landing-data-v13'],
+    ['lib/seo-server.ts', 'city-suburbs-v10'],
+    ['lib/seo-server.ts', 'topic-total-v10'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v10'],
+    ['lib/seo-server.ts', 'guide-model-v14'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -1284,21 +1330,21 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v13',
-    'app/api/featured/route.ts:featured-v26',
+    'app/api/events/stats/route.ts:event-stats-v14',
+    'app/api/featured/route.ts:featured-v27',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v30',
-    'lib/event-detail.ts:event-core-v33',
+    'lib/board-feed.ts:board-events-v31',
+    'lib/event-detail.ts:event-core-v34',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v9',
-    'lib/seo-server.ts:city-suburbs-v9',
-    'lib/seo-server.ts:guide-model-v13',
-    'lib/seo-server.ts:landing-data-v12',
-    'lib/seo-server.ts:topic-total-v9',
+    'lib/seo-server.ts:city-suburb-totals-v10',
+    'lib/seo-server.ts:city-suburbs-v10',
+    'lib/seo-server.ts:guide-model-v14',
+    'lib/seo-server.ts:landing-data-v13',
+    'lib/seo-server.ts:topic-total-v10',
   ].sort(), 'every unstable_cache key is pinned')
 })
 
