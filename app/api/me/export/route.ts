@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { buildConsumerExport, NEWSLETTER_CLICKS_PER_SEND_CAP, secretKeyPaths } from '@/lib/account-data'
-import { COMMUNITY_REDACTION_SELECT, redactCommunityPublic, savedRowTombstoned } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, isSchoolTreatmentRow, redactCommunityPublic, redactSchoolNames, savedRowTombstoned, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
+import { isDateStr, isTimeStr } from '@/lib/local-shared'
 import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT, type CollectionSnapshot } from '@/lib/snapshot-judge'
 import { cleanItineraryItems } from '@/lib/itinerary-sync'
 
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic'
 
 const EVENT_SELECT = {
   id: true, title: true, date: true, time: true, venueName: true, venueAddress: true, suburb: true,
-  description: true, imageUrl: true, latitude: true, longitude: true,
+  description: true, organiserName: true, organiserUrl: true, imageUrl: true, latitude: true, longitude: true,
   city: true, category: true, isFree: true, price: true, ticketUrl: true, sourceUrl: true,
   deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true,
   ...COMMUNITY_REDACTION_SELECT,
@@ -18,7 +19,7 @@ const EVENT_SELECT = {
 
 type ExportEvent = {
   id: string; title: string; date: Date; time: string | null; venueName: string; venueAddress: string | null
-  suburb: string | null; description: string | null; imageUrl: string | null; latitude: number | null; longitude: number | null
+  suburb: string | null; description: string | null; organiserName: string | null; organiserUrl: string | null; imageUrl: string | null; latitude: number | null; longitude: number | null
   city: string; category: string; isFree: boolean; price: string | null; ticketUrl: string | null; sourceUrl: string | null
   deletedAt: Date | null; approvalState: string | null; hidden: boolean; moderationStatus: string | null
   status: string | null; duplicateOfId: string | null
@@ -49,6 +50,13 @@ function exportEvent(ev: ExportEvent) {
  * instead of silently dropping history.
  */
 const CAPS = {
+  saved: 1000,
+  attending: 1000,
+  collections: 100,
+  localListings: 500,
+  communityListings: 500,
+  plans: 200,
+  follows: 1000,
   eventSignals: 1000,
   newsletterSends: 200,
   termsAcceptances: 500,
@@ -62,7 +70,7 @@ export async function GET() {
   if (!me) return unauthorized()
 
   const [
-    user, saved, attending, collections, itinerary, localListings, communityListings, plans, venueFollows, promoterFollows,
+    user, saved, savedTotal, attending, attendingTotal, collections, collectionsTotal, itinerary, localListings, localListingsTotal, communityListings, communityListingsTotal, plans, plansTotal, venueFollows, venueFollowsTotal, promoterFollows, promoterFollowsTotal,
     eventSignals, eventSignalsTotal,
     newsletterSends, newsletterSendsTotal, newsletterClicksTotal,
     termsAcceptances, termsAcceptancesTotal,
@@ -81,39 +89,49 @@ export async function GET() {
         reminderOptIn: true, createdAt: true, updatedAt: true,
       },
     }),
-    prisma.savedEvent.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' }, include: { event: { select: EVENT_SELECT } } }),
-    prisma.attendance.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' }, include: { event: { select: EVENT_SELECT } } }),
-    prisma.userCollection.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'asc' } }),
+    prisma.savedEvent.findMany({ where: { userId: me.id }, orderBy: [{ createdAt: 'desc' }, { eventId: 'asc' }], take: CAPS.saved, include: { event: { select: EVENT_SELECT } } }),
+    prisma.savedEvent.count({ where: { userId: me.id } }),
+    prisma.attendance.findMany({ where: { userId: me.id }, orderBy: [{ createdAt: 'desc' }, { eventId: 'asc' }], take: CAPS.attending, include: { event: { select: EVENT_SELECT } } }),
+    prisma.attendance.count({ where: { userId: me.id } }),
+    prisma.userCollection.findMany({ where: { userId: me.id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: CAPS.collections }),
+    prisma.userCollection.count({ where: { userId: me.id } }),
     prisma.userItinerary.findUnique({ where: { userId: me.id } }),
-    prisma.localListing.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' } }),
+    prisma.localListing.findMany({ where: { userId: me.id }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: CAPS.localListings }),
+    prisma.localListing.count({ where: { userId: me.id } }),
     prisma.event.findMany({
       where: {
         communityKey: { not: null },
         OR: [{ promoterId: me.id }, { contactEmail: me.email.toLowerCase() }],
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      take: CAPS.communityListings,
     }),
+    prisma.event.count({ where: { communityKey: { not: null }, OR: [{ promoterId: me.id }, { contactEmail: me.email.toLowerCase() }] } }),
     prisma.togetherPlan.findMany({
       where: { OR: [{ creatorId: me.id }, { members: { some: { userId: me.id } } }] },
-      orderBy: { createdAt: 'desc' },
-      include: { items: true, members: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      take: CAPS.plans,
+      include: { items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200 }, members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 } },
     }),
-    prisma.venueFollow.findMany({ where: { userId: me.id }, orderBy: { createdAt: 'desc' } }),
-    prisma.promoterFollow.findMany({ where: { followerId: me.id }, orderBy: { createdAt: 'desc' } }),
+    prisma.togetherPlan.count({ where: { OR: [{ creatorId: me.id }, { members: { some: { userId: me.id } } }] } }),
+    prisma.venueFollow.findMany({ where: { userId: me.id }, orderBy: [{ createdAt: 'desc' }, { venueKey: 'asc' }], take: CAPS.follows }),
+    prisma.venueFollow.count({ where: { userId: me.id } }),
+    prisma.promoterFollow.findMany({ where: { followerId: me.id }, orderBy: [{ createdAt: 'desc' }, { promoterId: 'asc' }], take: CAPS.follows }),
+    prisma.promoterFollow.count({ where: { followerId: me.id } }),
     // Activity/history completion. Every query is scoped to this
     // account's id — reports and suggestions filed as a guest under a
     // typed email are NOT matched by email here, because that address
     // was never verified as this account's.
     prisma.eventSignal.findMany({
       where: { userId: me.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.eventSignals,
-      select: { kind: true, eventId: true, createdAt: true, event: { select: { title: true } } },
+      select: { kind: true, eventId: true, createdAt: true, event: { select: { title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true } } },
     }),
     prisma.eventSignal.count({ where: { userId: me.id } }),
     prisma.newsletterSend.findMany({
       where: { userId: me.id },
-      orderBy: { sentAt: 'desc' },
+      orderBy: [{ sentAt: 'desc' }, { id: 'asc' }],
       take: CAPS.newsletterSends,
       select: {
         id: true, city: true, edition: true, subject: true, status: true,
@@ -130,34 +148,34 @@ export async function GET() {
     prisma.newsletterClick.count({ where: { send: { userId: me.id } } }),
     prisma.termsAcceptance.findMany({
       where: { userId: me.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.termsAcceptances,
       select: { doc: true, version: true, context: true, createdAt: true },
     }),
     prisma.termsAcceptance.count({ where: { userId: me.id } }),
     prisma.eventReport.findMany({
       where: { userId: me.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.reports,
       select: {
         id: true, eventId: true, reason: true, details: true, status: true,
-        createdAt: true, resolvedAt: true, event: { select: { title: true } },
+        createdAt: true, resolvedAt: true, event: { select: { title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true } },
       },
     }),
     prisma.eventReport.count({ where: { userId: me.id } }),
     prisma.localListingReport.findMany({
       where: { userId: me.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.reports,
       select: {
         id: true, listingId: true, reason: true, details: true, status: true,
-        createdAt: true, resolvedAt: true, listing: { select: { title: true } },
+        createdAt: true, resolvedAt: true, listing: { select: { title: true, description: true, organiserName: true, address: true, status: true, duplicateOfId: true, expiresAt: true } },
       },
     }),
     prisma.localListingReport.count({ where: { userId: me.id } }),
     prisma.venueEventReport.findMany({
       where: { reporterUserId: me.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.reports,
       select: {
         id: true, venueId: true, eventId: true, reason: true, details: true,
@@ -167,7 +185,7 @@ export async function GET() {
     prisma.venueEventReport.count({ where: { reporterUserId: me.id } }),
     prisma.suggestion.findMany({
       where: { userId: me.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: CAPS.suggestions,
       select: { id: true, message: true, role: true, createdAt: true },
     }),
@@ -184,67 +202,74 @@ export async function GET() {
   const snapshotOf = (raw: unknown): CollectionSnapshot | null => {
     if (!raw || typeof raw !== 'object') return null
     const e = raw as Record<string, unknown>
-    if (typeof e.id !== 'string' || !e.id) return null
+    if (typeof e.id !== 'string' || !/^[\w-]{1,160}$/.test(e.id)) return null
     const str = (v: unknown) => (typeof v === 'string' ? v : null)
     return {
-      id: e.id.slice(0, 160), title: str(e.title) ?? '', date: (str(e.date) ?? '').slice(0, 10),
-      time: str(e.time), venueName: str(e.venueName) ?? '', suburb: str(e.suburb),
+      id: e.id, title: str(e.title) ?? '', date: isDateStr(e.date) ? e.date : '1970-01-01',
+      time: isTimeStr(e.time) ? e.time : null, venueName: str(e.venueName) ?? '', suburb: str(e.suburb),
       city: str(e.city), category: str(e.category), imageUrl: str(e.imageUrl),
       isFree: e.isFree === true, price: str(e.price), href: str(e.href),
     }
   }
-  const collectionSnapshots = collections.flatMap((c) => (Array.isArray(c.events) ? c.events : []))
+  const collectionSnapshots = collections.flatMap((c) => (Array.isArray(c.events) ? c.events.slice(0, 500) : []))
     .map(snapshotOf).filter((e): e is CollectionSnapshot => !!e)
   const itineraryItems = cleanItineraryItems(itinerary?.items)
   const planEventIds = plans.flatMap((plan) => plan.items.map((item) => item.eventId).filter((id): id is string => !!id))
-  const judgeIds = [...new Set([
+  const allJudgeIds = [...new Set([
     ...collectionSnapshots.map((e) => e.id),
     ...itineraryItems.filter((item) => item.kind === 'event').map((item) => item.id),
     ...planEventIds,
-  ])].slice(0, 2000)
+  ])]
+  const judgeIds = allJudgeIds.slice(0, 2000)
   const [judgeEvents, judgeLocals] = judgeIds.length ? await Promise.all([
     prisma.event.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_EVENT_SELECT })
       .catch((err) => { console.error('[export] snapshot judge failed', err); return [] }),
     prisma.localListing.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_LOCAL_SELECT })
       .catch((err) => { console.error('[export] local snapshot judge failed', err); return [] }),
   ]) : [[], []]
-  const judgedById = new Map(
-    judgeCollectionSnapshots(
-      [...new Map([...collectionSnapshots,
-        ...itineraryItems.filter((item) => item.kind === 'event').map((item) => snapshotOf(item)!),
-        ...planEventIds.map((id) => snapshotOf({ id, title: '', date: '' })!),
-      ].map((e) => [e.id, e])).values()],
-      judgeEvents as never, judgeLocals as never,
-    ).map((e) => [e.id, e]),
-  )
+  const judgeOne = (snap: CollectionSnapshot) => judgeCollectionSnapshots([snap], judgeEvents as never, judgeLocals as never)[0]!
+  const liveById = new Map((judgeEvents as { id: string }[]).map((e) => [e.id, e]))
   const judgedCollections = collections.map((c) => ({
     ...c,
-    events: (Array.isArray(c.events) ? c.events : []).map(snapshotOf)
+    events: (Array.isArray(c.events) ? c.events.slice(0, 500) : []).map(snapshotOf)
       .filter((e): e is CollectionSnapshot => !!e)
-      .map((e) => judgedById.get(e.id) ?? e),
+      .map((e) => judgeIds.includes(e.id) ? judgeOne(e) : { ...e, title: 'Listing no longer available', time: null, venueName: '', suburb: null, city: null, category: null, imageUrl: null, isFree: false, price: null, href: null }),
   }))
   const judgedItinerary = itinerary ? {
     ...itinerary,
     items: itineraryItems.map((item) => {
       if (item.kind === 'custom') return item
-      const judged = judgedById.get(item.id)
+      const snap = snapshotOf(item)
+      const judged = snap && judgeIds.includes(item.id) ? judgeOne(snap) : null
       if (!judged || judged.title === 'Listing no longer available') {
-        return { ...item, title: 'Listing no longer available', venueName: null, suburb: null, href: null, place: null, city: null, lat: null, lng: null, imageUrl: null }
+        return { ...item, title: 'Listing no longer available', venueName: null, suburb: null, href: null, place: null, city: null, lat: null, lng: null, imageUrl: null, note: null, okWith: undefined, adId: null, stopCategory: null, order: null, geoFailed: undefined, endDate: null, endTime: null, time: null }
       }
-      return { ...item, title: judged.title, date: judged.date, time: judged.time, venueName: judged.venueName, suburb: judged.suburb, city: judged.city, href: judged.href, imageUrl: judged.imageUrl }
+      const school = isSchoolTreatmentRow((liveById.get(item.id) ?? {}) as never)
+      return { ...item, title: judged.title, date: judged.date, time: judged.time, venueName: judged.venueName, suburb: judged.suburb, city: judged.city, href: judged.href, imageUrl: judged.imageUrl, place: judged.venueName || judged.suburb, lat: null, lng: null, note: item.note ? (school ? redactSchoolNames(stripStreetAddresses(item.note)) : item.note) : null, okWith: undefined, adId: null, stopCategory: null, geoFailed: undefined, endDate: null, endTime: null }
     }),
   } : null
   const judgedPlans = plans.map((plan) => ({
     ...plan,
+    name: titleHeldBack(plan.name) ? 'Together plan' : plan.name,
     items: plan.items.map((item) => {
-      if (!item.eventId) return item
-      const judged = judgedById.get(item.eventId)
+      if (!item.eventId) return { ...item, title: titleHeldBack(item.title ?? '') ? 'Listing no longer available' : item.title, address: item.address ? stripStreetAddresses(item.address) : null }
+      const snap = snapshotOf({ id: item.eventId, title: item.title, date: plan.planDate?.toISOString().slice(0, 10) ?? '' })
+      const judged = snap && judgeIds.includes(item.eventId) ? judgeOne(snap) : null
       if (!judged || judged.title === 'Listing no longer available') {
-        return { ...item, title: 'Listing no longer available', address: null }
+        return { ...item, title: 'Listing no longer available', address: null, note: null, startTime: null, endTime: null, latitude: null, longitude: null }
       }
-      return { ...item, title: judged.title, address: judged.venueName || judged.suburb }
+      const school = isSchoolTreatmentRow((liveById.get(item.eventId) ?? {}) as never)
+      return { ...item, title: judged.title, address: judged.venueName || judged.suburb, note: item.note ? (school ? redactSchoolNames(stripStreetAddresses(item.note)) : item.note) : null, latitude: school ? null : (item as { latitude?: number | null }).latitude ?? null, longitude: school ? null : (item as { longitude?: number | null }).longitude ?? null }
     }),
   }))
+  const judgedEventTitle = (ev: { title: string } & Record<string, unknown>) =>
+    savedRowTombstoned(ev as never) ? 'Listing no longer available'
+      : isSchoolTreatmentRow(ev as never) ? redactSchoolNames(stripStreetAddresses(ev.title)) : ev.title
+  const judgedLocalTitle = (l: { title: string; status: string; duplicateOfId: string | null; expiresAt: Date } & Record<string, unknown>) =>
+    l.status !== 'APPROVED' || l.duplicateOfId || l.expiresAt < new Date() || titleHeldBack(l.title)
+      ? 'Listing no longer available'
+      : isSchoolTreatmentRow({ title: l.title, description: l.description as string | null, venueName: l.organiserName as string | null, venueAddress: l.address as string | null, organiserName: l.organiserName as string | null })
+        ? redactSchoolNames(stripStreetAddresses(l.title)) : l.title
 
 
   const body = buildConsumerExport({
@@ -259,7 +284,7 @@ export async function GET() {
     togetherPlans: judgedPlans as unknown as Record<string, unknown>[],
     venueFollows,
     promoterFollows,
-    eventSignals: eventSignals.map((s) => ({ kind: s.kind, eventId: s.eventId, eventTitle: s.event.title, createdAt: s.createdAt })),
+    eventSignals: eventSignals.map((s) => ({ kind: s.kind, eventId: s.eventId, eventTitle: judgedEventTitle(s.event as never), createdAt: s.createdAt })),
     eventSignalsTotal,
     newsletterSends: newsletterSends.map((s) => ({ ...s, clicksTotal: s._count.clicks })),
     newsletterSendsTotal,
@@ -267,12 +292,12 @@ export async function GET() {
     termsAcceptances,
     termsAcceptancesTotal,
     eventReports: eventReports.map((r) => ({
-      id: r.id, eventId: r.eventId, eventTitle: r.event.title, reason: r.reason,
+      id: r.id, eventId: r.eventId, eventTitle: judgedEventTitle(r.event as never), reason: r.reason,
       details: r.details, status: r.status, createdAt: r.createdAt, resolvedAt: r.resolvedAt,
     })),
     eventReportsTotal,
     localListingReports: localListingReports.map((r) => ({
-      id: r.id, listingId: r.listingId, listingTitle: r.listing.title, reason: r.reason,
+      id: r.id, listingId: r.listingId, listingTitle: judgedLocalTitle(r.listing as never), reason: r.reason,
       details: r.details, status: r.status, createdAt: r.createdAt, resolvedAt: r.resolvedAt,
     })),
     localListingReportsTotal,
@@ -280,6 +305,17 @@ export async function GET() {
     venueEventReportsTotal,
     suggestions,
     suggestionsTotal,
+    sectionTotals: {
+      savedEvents: { total: savedTotal, returned: saved.length },
+      attendances: { total: attendingTotal, returned: attending.length },
+      collections: { total: collectionsTotal, returned: collections.length },
+      localListings: { total: localListingsTotal, returned: localListings.length },
+      communityListings: { total: communityListingsTotal, returned: communityListings.length },
+      togetherPlans: { total: plansTotal, returned: plans.length },
+      venueFollows: { total: venueFollowsTotal, returned: venueFollows.length },
+      promoterFollows: { total: promoterFollowsTotal, returned: promoterFollows.length },
+      snapshotJudge: { total: allJudgeIds.length, returned: judgeIds.length },
+    },
   })
 
   // Belt and braces: the builder picks fields explicitly, but if a secret

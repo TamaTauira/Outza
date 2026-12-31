@@ -4,6 +4,7 @@ import { getSessionUser, unauthorized } from '@/lib/session'
 import { readJsonBodyCharCapped } from '@/lib/request-body'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
+import { isDateStr, isTimeStr } from '@/lib/local-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,16 +46,18 @@ const str = (v: unknown, max: number): string | null => (typeof v === 'string' ?
 function cleanEvent(raw: unknown): CleanEvent | null {
   if (!raw || typeof raw !== 'object') return null
   const e = raw as Record<string, unknown>
-  const id = str(e.id, 120)
+  const id = typeof e.id === 'string' && /^[\w-]{1,120}$/.test(e.id) ? e.id : null
   const title = str(e.title, 300)
-  const date = str(e.date, 10)
+  const date = isDateStr(e.date) ? e.date : null
   const venueName = str(e.venueName, 200)
   if (!id || !title || !date || venueName === null) return null
+  if (e.time != null && !isTimeStr(e.time)) return null
+  if (e.isFree != null && typeof e.isFree !== 'boolean') return null
   return {
     id,
     title,
     date,
-    time: str(e.time, 40),
+    time: isTimeStr(e.time) ? e.time : null,
     venueName,
     suburb: str(e.suburb, 120),
     city: str(e.city, 60),
@@ -94,13 +97,14 @@ function cleanCollection(raw: unknown): { id: string; name: string; events: Clea
  * error tombstones rather than trusting stored fields.
  */
 async function rejudge(events: CleanEvent[]): Promise<CleanEvent[]> {
+  // Transient lookup failure propagates (RED #790 M3): callers
+  // answer unavailable / 503 and never overwrite stored snapshots
+  // with tombstones minted from an outage.
   if (!events.length) return events
   const ids = [...new Set(events.map((e) => e.id))].slice(0, MAX_EVENTS)
   const [rows, locals] = await Promise.all([
-    prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT })
-      .catch((err) => { console.error('Collections re-judge failed:', err); return [] }),
-    prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT })
-      .catch((err) => { console.error('Collections local re-judge failed:', err); return [] }),
+    prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
+    prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
   ])
   return judgeCollectionSnapshots(events, rows as never, locals as never)
 }
@@ -109,15 +113,16 @@ async function list(userId: string) {
   try {
     const rows = await prisma.userCollection.findMany({
       where: { userId },
-      orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      take: MAX_COLLECTIONS + 1,
     })
     const collections = await Promise.all(rows.map(async (row) => ({
       id: row.id,
       name: row.name,
-      events: await rejudge((Array.isArray(row.events) ? row.events : []).map(cleanEvent).filter((e): e is CleanEvent => !!e)),
+      events: await rejudge((Array.isArray(row.events) ? row.events.slice(0, MAX_EVENTS) : []).map(cleanEvent).filter((e): e is CleanEvent => !!e)),
       updatedAt: row.updatedAt.getTime(),
     })))
-    return NextResponse.json({ available: true, collections })
+    return NextResponse.json({ available: true, collections: collections.slice(0, MAX_COLLECTIONS), truncated: rows.length > MAX_COLLECTIONS })
   } catch (err) {
     console.error('Collections list failed:', err)
     return NextResponse.json({ available: false, collections: [] })

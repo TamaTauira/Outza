@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, heldBackTitle, publicAddressMatch, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -24,6 +24,10 @@ export const BOARD_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
   allDay: true, startsAt: true, endsAt: true,
   venueName: true, venueAddress: true, suburb: true, city: true, isOnline: true,
+  // School-judgement inputs only (RED #790 H1): selected so a
+  // school sited in description/organiser is judged, stripped
+  // in shapeBoard before any payload.
+  description: true, organiserName: true,
   category: true, subTags: true, isLGBTI: true, isFree: true,
   price: true, priceMin: true, priceMax: true, ticketUrl: true, sourceUrl: true, organiserUrl: true,
   imageUrl: true, ...eventPictureSelect, latitude: true, longitude: true, status: true, statusSource: true, source: true,
@@ -178,20 +182,21 @@ export function sanitiseBoardImage<T extends { imageUrl?: string | null; imageDi
   return sanitisePublicImage(row)
 }
 
-function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT }>[], city: string, categories: string[], suburb: string, isFree = false, maxPrice: number | null = null) {
+function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT }>[], city: string, categories: string[], suburb: string, isFree = false, maxPrice: number | null = null, search = '') {
   let shown = events.map((e) => {
     const opened = redactCommunityPublic(e)
     const listed = sanitiseBoardImage(presentListing(opened))
     const place = placeFromText({ venueAddress: listed.venueAddress, venueName: listed.venueName, suburb: listed.suburb, city: listed.city })
     const hidePin = (!!listed.communityKey && listed.locationVisibility !== 'PRECISE') || !!listed.isOnline
     const pin = hidePin ? { lat: null, lng: null } : correctPin(listed.latitude, listed.longitude, place, listed.city)
-    // Gate fields judged the redaction; they do not ride the payload.
-    return { ...stripCommunityGateFields(listed), suburb: place.suburb ?? listed.suburb, latitude: pin.lat, longitude: pin.lng }
+    // Gate + judgement-only fields do not ride the payload.
+    const { description: _description, organiserName: _organiserName, ...rest } = stripCommunityGateFields(listed)
+    return { ...rest, suburb: place.suburb ?? listed.suburb, latitude: pin.lat, longitude: pin.lng }
   })
   if (city && CITY_NAMES.includes(city)) {
     const def = cityDef(city)
     shown = shown.filter((e) => {
-      if (isPastEvent(e) || hiddenFromPublic(e) || heldBackTitle(e.title)) return false
+      if (isPastEvent(e) || hiddenFromPublic(e) || titleHeldBack(e.title)) return false
       const blob = [e.venueAddress, e.venueName, e.suburb].filter(Boolean).join(' ')
       if (addressInOtherState(blob, def) || namesAnotherTown(city, e)) return false
       // A region member's event is measured against its own city, not the board's:
@@ -201,7 +206,14 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
       return true
     })
   } else {
-    shown = shown.filter((e) => !isPastEvent(e) && !hiddenFromPublic(e) && !heldBackTitle(e.title))
+    shown = shown.filter((e) => !isPastEvent(e) && !hiddenFromPublic(e) && !titleHeldBack(e.title))
+  }
+  // Search-oracle hold (RED #790 H2): a word that only matched
+  // a redacted title/venue/address in SQL does not return the
+  // row; every search word must be in the presented fields.
+  if (search) {
+    const words = search.split(/\s+/).map((w) => w.trim()).filter((w) => w.length > 1).slice(0, 6)
+    shown = shown.filter((e) => publicSearchWordsMatch(e, words))
   }
   shown = collapseShowings(shown)
   if (categories.length) shown = shown.filter((e) => categories.includes(e.category))
@@ -460,7 +472,7 @@ async function queryBoard(raw: string) {
   const plan = boardScanPlan(a, rawCount)
   const outcome = await gatherBoardRows<ShapedRow>(
     (chunkSkip, chunkTake) => prisma.event.findMany({ where, orderBy, skip: chunkSkip, take: chunkTake, select: BOARD_SELECT }),
-    (events) => shapeBoard(events, a.city, a.categories, a.suburb, a.isFree, a.maxPrice ?? null),
+    (events) => shapeBoard(events, a.city, a.categories, a.suburb, a.isFree, a.maxPrice ?? null, a.search),
     plan,
   )
   const shown = outcome.rows.slice(skip, skip + a.limit)
@@ -508,7 +520,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v20'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v21'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

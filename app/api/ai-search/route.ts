@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
 import { sydneyNow, toMinutes } from '@/lib/board'
 import { areaGroupForPlace, CATEGORIES, conflictsWithMusicIntent, presentListing } from '@/lib/categories'
-import { COMMUNITY_REDACTION_SELECT, hasStoredImage, heldBackTitle, publicAddressMatch, publicVenueMatch, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, hasStoredImage, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, publicVenueMatch, redactCommunityPublic } from '@/lib/community-shared'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
@@ -188,13 +188,22 @@ export async function POST(req: NextRequest) {
     const select = {
       id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, allDay: true, startsAt: true, endsAt: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, subTags: true,
       isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true, ticketUrl: true, status: true, statusSource: true, source: true, seriesKey: true,
-      imageUrl: true, latitude: true, longitude: true, lastVerifiedAt: true, updatedAt: true, views: true, ...COMMUNITY_REDACTION_SELECT, _count: { select: { savedBy: true, attendees: true } },
+      imageUrl: true, latitude: true, longitude: true, lastVerifiedAt: true, updatedAt: true, views: true, organiserName: true, organiserUrl: true, ...COMMUNITY_REDACTION_SELECT, _count: { select: { savedBy: true, attendees: true } },
     } as const
     const focusMusic = <T extends { title: string; description?: string | null; category: string; subTags?: string[] | null }>(list: T[]) => {
       if (!musicIntent) return list
       return list.filter((e) => e.category === 'Music' && !conflictsWithMusicIntent(e.title, e.description ?? '', e.subTags ?? []))
     }
 
+    // Search-oracle hold on every arm (RED #790 H2): presented
+    // rows only — a keyword/suburb word that matched raw
+    // school title/description/venue/address in SQL but is in
+    // no presented field drops the row, genre and keyword-free
+    // arms included.
+    const oracleHold = <T extends Parameters<typeof publicSearchWordsMatch>[0]>(list: T[], words: string[]) => {
+      const suburbWords = filters.suburb && !suburbGroup ? [filters.suburb] : []
+      return list.filter((row) => publicSearchWordsMatch(row, [...words, ...suburbWords]))
+    }
     // A timed-out or failed query is not a genuine no-match: run()
     // still returns [], but the response says it was degraded so the
     // client can own the failure instead of reporting "nothing matches".
@@ -220,7 +229,7 @@ export async function POST(req: NextRequest) {
         // gatherings (a Year 6 graduation dinner) are not public answers,
         // whichever surface asks. Applied to every pass, including the
         // keyword-free pool, because it sits inside run().
-        if (heldBackTitle(e.title)) return false
+        if (titleHeldBack(e.title)) return false
         const mins = toMinutes(e.time)
         if (e.date.toISOString().slice(0, 10) === today && mins !== null && mins < now.minutes - 60) return false
         if (filters.soon && (mins === null || mins < now.minutes - 30 || mins > now.minutes + 180)) return false
@@ -243,7 +252,7 @@ export async function POST(req: NextRequest) {
       // discards substring rows after the take, so a take-sized pool of
       // "Marketing" courses could still crowd the topic's own rows out
       // of the candidate set before the hold ever sees them.
-      const presented = (await run(where, words.length >= 2 ? 2 : 1)).map((e) => presentListing(redactCommunityPublic(e)))
+      const presented = oracleHold((await run(where, words.length >= 2 ? 2 : 1)).map((e) => presentListing(redactCommunityPublic(e))), words)
       // The SQL scan is substring-based; the ranker is whole-word. Hold
       // the strict pass to the ranker's test, so "Marketing" cannot
       // impersonate "market" — substring rows used to satisfy the AND,
@@ -272,8 +281,8 @@ export async function POST(req: NextRequest) {
     if (genreTag) {
       const taggedWhere: Prisma.EventWhereInput = { AND: [base, { subTags: { has: genreTag } }] }
       const tagged = focusMusic(
-        (await run(taggedWhere))
-          .map((e) => presentListing(redactCommunityPublic(e)))
+        oracleHold((await run(taggedWhere))
+          .map((e) => presentListing(redactCommunityPublic(e))), [])
           .filter((row) => (row.subTags ?? []).some((tag) => tag.toLowerCase() === genreTag.toLowerCase())),
       )
       if (tagged.length) {
@@ -323,7 +332,7 @@ export async function POST(req: NextRequest) {
       // one-generic-word matches under the near-miss note — whenever a
       // query carries both a topic word and an incidental filter
       // signal. Keyword-free and single-word asks are unaffected.
-      const pool = (await run(base)).map((e) => presentListing(redactCommunityPublic(e)))
+      const pool = oracleHold((await run(base)).map((e) => presentListing(redactCommunityPublic(e))), [])
       rows = focusMusic(filters.keywords.length >= 2 ? pool.filter((row) => broadenedRowQualifies(row, filters.keywords, filters.lgbtiq)) : pool)
       keywordFreePool = rows
       relaxed = rows.length > 0

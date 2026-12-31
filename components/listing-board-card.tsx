@@ -77,7 +77,7 @@ export function ListingBoardCard({
       <span className="vp-board-media">
         <EventImage
           src={photo}
-          picture={eventPictureFrom({ imageWidth, imageHeight, imageColor, imageBlur, imageDisplay })}
+          picture={eventPictureFrom({ imageUrl, imageWidth, imageHeight, imageColor, imageBlur, imageDisplay })}
           sourceWidth={imageWidth}
           sourceHeight={imageHeight}
           category={imageCategory}

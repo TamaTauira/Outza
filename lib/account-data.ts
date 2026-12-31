@@ -107,6 +107,7 @@ export interface ExportInput {
   venueEventReportsTotal?: number
   suggestions?: { id: string; message: string; role: string; createdAt: ExportDate }[]
   suggestionsTotal?: number
+  sectionTotals?: Record<string, { total: number; returned: number }>
 }
 
 /** One capped history section: what was returned, how much exists. */
@@ -213,6 +214,7 @@ export function buildConsumerExport(input: ExportInput) {
       createdAt: iso(input.user.createdAt),
       updatedAt: iso(input.user.updatedAt),
     },
+    truncation: Object.fromEntries(Object.entries(input.sectionTotals ?? {}).map(([k, v]) => [k, { total: v.total, returned: v.returned, truncated: v.total > v.returned }])),
     savedEvents: input.savedEvents.map((s) => ({ savedAt: iso(s.createdAt), event: eventSummary(s.event) })),
     attendances: input.attendances.map((a) => ({ markedAt: iso(a.createdAt), event: eventSummary(a.event) })),
     collections: input.collections.map((c) => ({

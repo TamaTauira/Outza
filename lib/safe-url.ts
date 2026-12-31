@@ -15,31 +15,70 @@
  * URL parsing normalises integer IPv4 forms to dotted quad, so
  * the range checks below see the canonical address.
  */
+function isPrivateIpv4(parts: number[]): boolean {
+  const [a, b, c] = parts
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 100 && b >= 64 && b <= 127) return true // CGNAT 100.64/10
+  if (a === 169 && b === 254) return true // link-local + metadata
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 192 && b === 0) return true // 192.0.0/24 + TEST-NET-1 192.0.2/24
+  if (a === 192 && b === 88 && c === 99) return true // 6to4 relay anycast (deprecated)
+  if (a === 198 && (b === 18 || b === 19)) return true // benchmarking
+  if (a === 198 && b === 51 && c === 100) return true // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true // TEST-NET-3
+  if (a >= 224) return true // multicast 224/4 + reserved 240/4
+  return false
+}
+
 export function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '').split('%')[0]
   if (!host) return true
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
     || host.endsWith('.internal') || host.endsWith('.intranet') || host.endsWith('.home')
     || host.endsWith('.lan') || host.endsWith('.corp')) return true
   if (host.includes(':')) {
-    // IPv6: loopback, unspecified, link-local fe80::/10, ULA fc00::/7,
-    // and v4-mapped private addresses.
-    if (host === '::1' || host === '::') return true
-    if (/^fe[89ab]/.test(host) || /^f[cd]/.test(host)) return true
-    const mapped = host.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/)
-    return mapped ? isPrivateHost(mapped[1]) : false
+    // IPv6, expanded to 8 groups so mapped/compatible/NAT64
+    // spellings judge by the embedded IPv4 (RED #790 M8).
+    const tail = host.match(/(\d+\.\d+\.\d+\.\d+)$/)
+    let groups: number[] = []
+    const body = tail ? host.slice(0, host.length - tail[1].length).replace(/:$/, '') : host
+    const [left, right] = body.split('::')
+    const leftGroups = left ? left.split(':').filter(Boolean).map((g) => parseInt(g, 16)) : []
+    const rightGroups = right ? right.split(':').filter(Boolean).map((g) => parseInt(g, 16)) : []
+    const tailGroups = tail ? (() => { const q = tail[1].split('.').map(Number); return [(q[0] << 8) | q[1], (q[2] << 8) | q[3]] })() : []
+    const missing = 8 - leftGroups.length - rightGroups.length - tailGroups.length
+    groups = body.includes('::')
+      ? [...leftGroups, ...Array(Math.max(missing, 0)).fill(0), ...rightGroups, ...tailGroups]
+      : [...leftGroups, ...tailGroups]
+    if (groups.length !== 8 || groups.some((g) => !Number.isFinite(g) || g < 0 || g > 0xffff)) return true
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = groups
+    if (groups.every((g) => g === 0)) return true // ::
+    if (groups.slice(0, 7).every((g) => g === 0) && g7 === 1) return true // ::1
+    if ((g0 & 0xffc0) === 0xfe80) return true // link-local fe80::/10
+    if ((g0 & 0xfe00) === 0xfc00) return true // ULA fc00::/7
+    if ((g0 & 0xff00) === 0xff00) return true // multicast ff00::/8
+    if (g0 === 0x2001 && g1 === 0x0db8) return true // documentation
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true // discard 100::/64
+    if (g0 === 0x2001 && g1 === 0x0002) return true // benchmarking 2001:2::/48
+    if ((g0 & 0xfff0) === 0x2001 && (g1 & 0xfff0) === 0x0010) return true // ORCHID (approx)
+    if ((g0 & 0xffc0) === 0xfec0) return true // site-local (deprecated)
+    const embedded = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff]
+    // v4-mapped ::ffff:a.b.c.d and v4-compatible ::a.b.c.d
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
+      return isPrivateIpv4(embedded)
+    }
+    // NAT64 well-known 64:ff9b::/96 embeds the IPv4.
+    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return isPrivateIpv4(embedded)
+    }
+    // 6to4 2002::/16 embeds the IPv4 in groups 1-2.
+    if (g0 === 0x2002) return isPrivateIpv4([g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff])
+    return false
   }
   const parts = host.split('.')
   if (parts.length === 4 && parts.every((part) => /^\d+$/.test(part))) {
-    const [a, b] = parts.map(Number)
-    if (a === 0 || a === 10 || a === 127) return true
-    if (a === 169 && b === 254) return true // link-local + metadata
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 192 && b === 0) return true
-    if (a === 198 && (b === 18 || b === 19)) return true
-    if (a >= 240) return true
-    return false
+    return isPrivateIpv4(parts.map(Number))
   }
   // A bare integer / hex host is an encoded address, never a name.
   if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/.test(host)) return true

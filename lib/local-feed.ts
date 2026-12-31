@@ -130,7 +130,10 @@ export function sectionForText(title: string, description?: string | null, categ
   // A school-holiday program is a family activity, not a school fundraiser:
   // claim it before the bare "school" keyword below files it as a fete.
   if (/\bschool[- ]holidays?\b/i.test(title)) return 'kids-family'
-  if (schoolContentTreatment({ title, description })) return 'school-fundraisers'
+  // Filing is title/site-led (RED #790 Low): a beneficiary
+  // mention in prose does not file a pub trivia night as a
+  // school fete; treatment (pin/address) still judges prose.
+  if (schoolContentTreatment({ title }) || schoolContentTreatment({ title: '', description, venueName: 'venue' })) return 'school-fundraisers'
   if (/\b(markets?|farmers)\b/i.test(title)) return 'farmers-markets'
   // The 2026-12 sections claim by title, in this order, before the broader
   // text rules below: a school-run night has already been claimed by the
@@ -197,19 +200,29 @@ export function localSchoolTreatment(input: {
 
 /** Strip a school-sited Local listing to its public shape. */
 export function stripLocalSchoolFields<T extends {
+  title?: string | null
   address?: string | null
   postcode?: string | null
   organiserName?: string | null
   websiteUrl?: string | null
   description?: string | null
   imageUrl?: string | null
+  priceNote?: string | null
+  sourceName?: string | null
+  lat?: number | null
+  lng?: number | null
 }>(row: T): T {
   return {
     ...row,
+    ...('title' in row && typeof row.title === 'string' ? { title: redactSchoolNames(stripStreetAddresses(row.title)) } : {}),
     address: null,
     postcode: null,
     organiserName: null,
     websiteUrl: null,
+    ...('sourceName' in row ? { sourceName: null } : {}),
+    ...('lat' in row ? { lat: null } : {}),
+    ...('lng' in row ? { lng: null } : {}),
+    ...(typeof row.priceNote === 'string' ? { priceNote: redactSchoolNames(stripStreetAddresses(row.priceNote)) } : {}),
     // Kid-safe image gate (RED #789 H-B): a Local listing carries
     // no kid-safe attestation, so a content-school picture is
     // withheld whole, asset variants included by the caller.

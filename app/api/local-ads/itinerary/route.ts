@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { analyticsAllowed } from '@/lib/audience-track'
 import { LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 import { localAdsIdsQuery, localAdsItineraryBody, parseSchema } from '@/lib/api-schemas'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic, savedRowTombstoned } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, isSchoolTreatmentRow, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic, redactSchoolNames, savedRowTombstoned, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   const ids = idsFrom(parsedQuery.data.ids)
   if (!ids.length) return NextResponse.json({ picks: {} })
   const ads = await prisma.localAd.findMany({
-    where: { eventId: { in: ids }, ...live() }, orderBy: { startsAt: 'asc' },
+    where: { eventId: { in: ids }, ...live() }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }], take: 200,
     select: { id: true, eventId: true, kind: true, businessName: true, blurb: true, address: true, url: true, event: { select: { title: true, venueName: true, venueAddress: true, suburb: true, description: true, organiserName: true, ...PUBLIC_JUDGEMENT_SELECT, ...COMMUNITY_REDACTION_SELECT } } },
   })
   const picks: Record<string, unknown[]> = {}
@@ -29,8 +29,11 @@ export async function GET(req: Request) {
     try { host = new URL(url).hostname.replace(/^www\./, '') } catch {}
     // Venue judged/redacted like every public surface: a pulled
     // or school event's stored venue name does not ride an ad.
-    const venue = event && !savedRowTombstoned(event) ? redactCommunityPublic(event).venueName : null
-    ;(picks[a.eventId] ??= []).push({ ...a, host, venue })
+    const tombstoned = !event || savedRowTombstoned(event)
+    const school = !!event && isSchoolTreatmentRow(event)
+    const venue = event && !tombstoned ? redactCommunityPublic(event).venueName : null
+    const clean = (v: string | null) => v == null ? v : tombstoned || titleHeldBack(v) ? null : school ? redactSchoolNames(stripStreetAddresses(v)) : v
+    ;(picks[a.eventId] ??= []).push({ ...a, businessName: clean(a.businessName), blurb: clean(a.blurb), address: school || tombstoned ? null : a.address, host: school || tombstoned ? '' : host, venue })
   }
   return NextResponse.json({ picks })
 }

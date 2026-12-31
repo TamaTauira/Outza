@@ -87,7 +87,7 @@ async function audienceSnapshot(from: Date): Promise<SupplySnapshot['audience']>
     if (candidates.length) {
       const events = await prisma.event.findMany({
         where: { id: { in: candidates.map((group) => group.eventId) }, AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(from)] },
-        select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, moderationStatus: true, approvalState: true, status: true, deletedAt: true, hidden: true, duplicateOfId: true, communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true },
+        select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, organiserName: true, imageUrl: true, latitude: true, longitude: true, moderationStatus: true, approvalState: true, status: true, deletedAt: true, hidden: true, duplicateOfId: true, communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true },
       })
       const byId = new Map(events.map((event) => [event.id, event]))
       for (const group of candidates) {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { FolderPlus, Link2, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,7 @@ import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { EventImage } from '@/components/event-image'
 import { COPY } from '@/lib/copy'
 import { cn } from '@/lib/utils'
-import { decodeCollectionLink, encodeCollectionLink, useCollections, type Collection, type CollectionEvent } from '@/lib/collections'
+import { encodeCollectionLink, useCollections, type Collection, type CollectionEvent } from '@/lib/collections'
 import { eventToItem, useItinerary } from '@/lib/itinerary'
 import { notifyAddedToItinerary } from '@/lib/notify'
 
@@ -65,7 +65,20 @@ export function CollectionsPanel({ showExamples = true, hasRealSaves = false }: 
     () => new URLSearchParams(window.location.search).get('collection') ?? '',
     () => '',
   )
-  const incoming = hideShared || !sharedToken ? null : decodeCollectionLink(sharedToken)
+  const [incoming, setIncoming] = useState<{ name: string; events: CollectionEvent[] } | null>(null)
+  useEffect(() => {
+    setIncoming(null)
+    if (hideShared || !sharedToken) return
+    let live = true
+    // Live-judged before render/add (RED #790 M4); failure hides.
+    fetch('/api/collections/judge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: sharedToken }) })
+      .then(async (res) => {
+        if (!res.ok) return
+        const data = await res.json().catch(() => null) as { available?: boolean; collection?: { name: string; events: CollectionEvent[] } } | null
+        if (live && data?.available && data.collection) setIncoming(data.collection)
+      }).catch(() => {})
+    return () => { live = false }
+  }, [hideShared, sharedToken])
 
   const make = () => {
     // An empty name used to do nothing at all — no collection, no message

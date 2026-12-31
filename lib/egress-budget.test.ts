@@ -22,7 +22,10 @@ test('public list cache stays inside 5 to 15 minutes', () => {
 
 test('list and map payloads omit descriptions and raw ingest blobs', () => {
   const keys = Object.keys(BOARD_SELECT)
-  assert.equal(keys.includes('description'), false)
+  // Description/organiser are selected for server-side school
+  // judgement only and stripped in shapeBoard (RED #790 H1);
+  // the payload sample below stays description-free.
+  assert.equal(keys.includes('description'), true)
   assert.equal(keys.includes('raw'), false)
   const light = sampleListEvent(false)
   assert.equal('description' in light, false)

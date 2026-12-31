@@ -97,6 +97,7 @@ const ROUTE_REGISTRY = new Set<string>([
   'app/api/community/templates/route.ts',
   'app/api/community/verify/route.ts',
   'app/api/contact/route.ts',
+  'app/api/collections/judge/route.ts',
   'app/api/cron/backfill-display/apply/route.ts',
   'app/api/cron/backfill-display/route.ts',
   'app/api/cron/digest/route.ts',
@@ -237,16 +238,29 @@ const ROUTE_REGISTRY = new Set<string>([
 const WRITE_CALLS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany', 'executeRaw', 'queryRawUnsafe', '$executeRaw', '$executeRawUnsafe', '$queryRawUnsafe'])
 
 /** Constant-condition dead branch (RED #789 M-A): if(false), if(true) else, while(false), !true, 0. */
-function constantTruth(node: ts.Node): boolean | null {
+function constantTruth(node: ts.Node, constants = new Map<string, ts.Node>()): boolean | null {
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true
   if (ts.isNumericLiteral(node)) return Number(node.text) !== 0
+  if (ts.isStringLiteral(node)) return node.text.length > 0
+  if (ts.isIdentifier(node) && constants.has(node.text)) return constantTruth(constants.get(node.text)!, constants)
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-    const inner = constantTruth(node.operand)
+    const inner = constantTruth(node.operand, constants)
     return inner === null ? null : !inner
   }
-  if (ts.isParenthesizedExpression(node)) return constantTruth(node.expression)
+  if (ts.isParenthesizedExpression(node)) return constantTruth(node.expression, constants)
   return null
+}
+function localConstants(sf: ts.SourceFile): Map<string, ts.Node> {
+  const out = new Map<string, ts.Node>()
+  for (const stmt of sf.statements) {
+    if (!ts.isVariableStatement(stmt)) continue
+    if (!(stmt.declarationList.flags & ts.NodeFlags.Const)) continue
+    for (const decl of stmt.declarationList.declarations) {
+      if (ts.isIdentifier(decl.name) && decl.initializer) out.set(decl.name.text, decl.initializer)
+    }
+  }
+  return out
 }
 
 function parse(src: string, path: string): ts.SourceFile {
@@ -264,7 +278,6 @@ function exportedMethods(sf: ts.SourceFile): Map<string, ts.Node> {
     if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && METHODS.includes(decl.name.text)) out.set(decl.name.text, decl)
-        // Destructured handler exports: export const { GET, POST } = handlers
         if (ts.isObjectBindingPattern(decl.name)) {
           for (const el of decl.name.elements) {
             if (ts.isIdentifier(el.name) && METHODS.includes(el.name.text)) out.set(el.name.text, decl)
@@ -272,6 +285,13 @@ function exportedMethods(sf: ts.SourceFile): Map<string, ts.Node> {
         }
       }
     }
+    // Re-export handlers (RED #790 M1): export { GET, OPTIONS } from './x'
+    if (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+      for (const el of stmt.exportClause.elements) {
+        if (METHODS.includes(el.name.text)) out.set(el.name.text, stmt)
+      }
+    }
+    if (ts.isExportDeclaration(stmt) && !stmt.exportClause) out.set('__reexport_all__', stmt)
   }
   return out
 }
@@ -289,6 +309,7 @@ function walk(node: ts.Node, visit: (node: ts.Node) => void) {
  * constructed response (or one local helper it returns).
  */
 function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
+  const constants = localConstants(sf)
   const helpers = new Map<string, ts.Node>()
   for (const stmt of sf.statements) {
     if (ts.isFunctionDeclaration(stmt) && stmt.name) helpers.set(stmt.name.text, stmt)
@@ -302,11 +323,12 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
   const collectReturns = (node: ts.Node, root: ts.Node) => {
     if (node !== root && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return
     if (ts.isIfStatement(node)) {
-      const truth = constantTruth(node.expression)
+      const truth = constantTruth(node.expression, constants)
       if (truth === false) { if (node.elseStatement) collectReturns(node.elseStatement, root); return }
       if (truth === true) { collectReturns(node.thenStatement, root); return }
     }
-    if ((ts.isWhileStatement(node) || ts.isDoStatement(node)) && constantTruth(node.expression) === false) return
+    if (ts.isWhileStatement(node) && constantTruth(node.expression, constants) === false) return
+    if (ts.isDoStatement(node)) { collectReturns(node.statement, root); return }
     if (ts.isBlock(node)) {
       for (const stmt of node.statements) {
         collectReturns(stmt, root)
@@ -328,13 +350,50 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
   const factsFor = (expr: ts.Node, depth: number): { status405: boolean; allow: string | null; noStore: boolean } => {
     const facts = { status405: false, allow: null as string | null, noStore: false }
     if (depth > 3) return facts
+    const stringValue = (node: ts.Node): string | null => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
+      if (ts.isIdentifier(node) && constants.has(node.text)) return stringValue(constants.get(node.text)!)
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const a = stringValue(node.left); const b = stringValue(node.right)
+        return a != null && b != null ? a + b : null
+      }
+      if (ts.isTemplateExpression(node)) {
+        let out = node.head.text
+        for (const span of node.templateSpans) {
+          const v = stringValue(span.expression)
+          if (v == null) return null
+          out += v + span.literal.text
+        }
+        return out
+      }
+      return null
+    }
+    const numberValue = (node: ts.Node): string | null => {
+      if (ts.isNumericLiteral(node)) return node.text
+      if (ts.isIdentifier(node) && constants.has(node.text)) return numberValue(constants.get(node.text)!)
+      return null
+    }
     walk(expr, (child) => {
       if (ts.isPropertyAssignment(child)) {
         const name = child.name.getText().replace(/['"]/g, '')
         const init = child.initializer
-        if (name === 'status' && ts.isNumericLiteral(init) && init.text === '405') facts.status405 = true
-        if (name === 'Allow' && ts.isStringLiteral(init)) facts.allow = init.text
-        if ((name === 'cache-control' || name === 'Cache-Control') && ts.isStringLiteral(init) && init.text.includes('no-store')) facts.noStore = true
+        if (name === 'status' && numberValue(init) === '405') facts.status405 = true
+        if (name.toLowerCase() === 'allow') facts.allow = stringValue(init) ?? facts.allow
+        if (name.toLowerCase() === 'cache-control' && (stringValue(init) ?? '').includes('no-store')) facts.noStore = true
+      }
+      if (ts.isCallExpression(child) && ts.isPropertyAccessExpression(child.expression)
+        && (child.expression.name.text === 'set' || child.expression.name.text === 'append')
+        && child.arguments.length >= 2) {
+        const key = stringValue(child.arguments[0])?.toLowerCase()
+        const value = stringValue(child.arguments[1])
+        if (key === 'allow' && value) facts.allow = value
+        if (key === 'cache-control' && value?.includes('no-store')) facts.noStore = true
+      }
+      if (ts.isIdentifier(child) && constants.has(child.text) && depth < 3) {
+        const inner = factsFor(constants.get(child.text)!, depth + 1)
+        facts.status405 = facts.status405 || inner.status405
+        facts.allow = facts.allow ?? inner.allow
+        facts.noStore = facts.noStore || inner.noStore
       }
       if (ts.isIdentifier(child) && (child.text === 'NO_STORE' || child.text === 'PRIVATE_NO_STORE')) facts.noStore = true
       if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
@@ -375,7 +434,8 @@ function isStub(handler: ts.Node): boolean {
       if (truth === false) { if (node.elseStatement) visit(node.elseStatement); return }
       if (truth === true) { visit(node.thenStatement); return }
     }
-    if ((ts.isWhileStatement(node) || ts.isDoStatement(node)) && constantTruth(node.expression) === false) return
+    if (ts.isWhileStatement(node) && constantTruth(node.expression) === false) return
+    if (ts.isDoStatement(node)) { visit(node.statement); return }
     if (ts.isBlock(node)) {
       for (const stmt of node.statements) {
         visit(stmt)
@@ -414,18 +474,22 @@ function sideEffects(sf: ts.SourceFile, handler: ts.Node): string[] {
     if (seen.has(node)) return
     seen.add(node)
     walk(node, (child) => {
+      if (ts.isTaggedTemplateExpression(child)) {
+        const tag = child.tag
+        const name = ts.isPropertyAccessExpression(tag) ? tag.name.text : ts.isIdentifier(tag) ? tag.text : ''
+        if (WRITE_CALLS.has(name) || name.includes('executeRaw')) found.push(name)
+      }
       if (!ts.isCallExpression(child)) return
       const expr = child.expression
+      if (expr.kind === ts.SyntaxKind.ImportKeyword) found.push('dynamic-import')
       if (ts.isPropertyAccessExpression(expr) && WRITE_CALLS.has(expr.name.text)) found.push(expr.name.text)
-      if (ts.isPropertyAccessExpression(expr) && /^(record|bump|queue|send)/.test(expr.name.text)) found.push(expr.name.text)
+      if (ts.isPropertyAccessExpression(expr) && /^(record|bump|queue|send|fetch|headers|cookies)$/.test(expr.name.text)) found.push(expr.name.text)
       if (ts.isIdentifier(expr)) {
         if (/^(record|bump|queue|send)/.test(expr.text)) found.push(expr.text)
-        // Declared-read side effects (RED #789 M-A): outbound
-        // fetch and cookie/header access are effects, however
-        // read-shaped the payload is.
         if (expr.text === 'fetch' || expr.text === 'cookies' || expr.text === 'headers') found.push(expr.text)
-        // Transitive: a declared read delegating to a local
-        // helper inherits the helper's side effects.
+        if (expr.text === 'unstable_cache') {
+          for (const arg of child.arguments) scan(arg)
+        }
         const helper = helpers.get(expr.text)
         if (helper && helper !== node) scan(helper)
       }
@@ -475,7 +539,7 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
       `${rel} Allow names exactly the exported methods incl. HEAD`,
     )
   }
-  assert.equal(explicit, 186, 'explicit OPTIONS doors')
+  assert.equal(explicit, 187, 'explicit OPTIONS doors')
   assert.equal(DECLARED_PUBLIC_READ.size, 8, 'declared public read doors')
   // Census arithmetic (RED #789 Low): explicit + declared
   // accounts for every registered route exactly once.
@@ -507,7 +571,7 @@ test('declared public reads: transitive imported side effects are declared or ab
   // cannot hide behind the module boundary.
   const scanFile = (rel: string, fnName: string | null, depth: number, seen: Set<string>): string[] => {
     const key = `${rel}:${fnName ?? '*'}`
-    if (depth > 3 || seen.has(key)) return []
+    if (depth > 8 || seen.has(key)) return []
     seen.add(key)
     let src: string
     try { src = readFileSync(join(root, rel), 'utf8') } catch { return [] }
@@ -523,6 +587,12 @@ test('declared public reads: transitive imported side effects are declared or ab
             importedLocals.set(el.name.text, { target, original: (el.propertyName ?? el.name).text })
           }
         }
+        if (target && bindings && ts.isNamespaceImport(bindings)) {
+          importedLocals.set(bindings.name.text, { target, original: '*' })
+        }
+        if (target && stmt.importClause?.name) {
+          importedLocals.set(stmt.importClause.name.text, { target, original: 'default' })
+        }
       }
       if (ts.isFunctionDeclaration(stmt) && stmt.name) locals.set(stmt.name.text, stmt)
       if (ts.isVariableStatement(stmt)) {
@@ -536,11 +606,25 @@ test('declared public reads: transitive imported side effects are declared or ab
     const found: string[] = []
     const scanNode = (node: ts.Node, visited: Set<string>) => {
       walk(node, (child) => {
+        if (ts.isTaggedTemplateExpression(child)) {
+          const tag = child.tag
+          const name = ts.isPropertyAccessExpression(tag) ? tag.name.text : ts.isIdentifier(tag) ? tag.text : ''
+          if (WRITE_CALLS.has(name) || name.includes('executeRaw')) found.push(`${rel}:${name}`)
+        }
         if (!ts.isCallExpression(child)) return
         const expr = child.expression
-        if (ts.isPropertyAccessExpression(expr) && WRITE_CALLS.has(expr.name.text)) found.push(`${rel}:${expr.name.text}`)
+        if (expr.kind === ts.SyntaxKind.ImportKeyword) found.push(`${rel}:dynamic-import`)
+        if (ts.isPropertyAccessExpression(expr)) {
+          if (WRITE_CALLS.has(expr.name.text)) found.push(`${rel}:${expr.name.text}`)
+          if (/^(fetch|headers|cookies)$/.test(expr.name.text)) found.push(`${rel}:${expr.name.text}`)
+          if (ts.isIdentifier(expr.expression)) {
+            const imported = importedLocals.get(expr.expression.text)
+            if (imported) found.push(...scanFile(imported.target, imported.original === '*' ? expr.name.text : imported.original, depth + 1, seen))
+          }
+        }
         if (ts.isIdentifier(expr)) {
-          if (expr.text === 'fetch' || expr.text === 'cookies') found.push(`${rel}:${expr.text}`)
+          if (expr.text === 'fetch' || expr.text === 'cookies' || expr.text === 'headers') found.push(`${rel}:${expr.text}`)
+          if (expr.text === 'unstable_cache') for (const arg of child.arguments) scanNode(arg, visited)
           const imported = importedLocals.get(expr.text)
           if (imported) found.push(...scanFile(imported.target, imported.original, depth + 1, seen))
           else if (locals.has(expr.text) && !visited.has(expr.text)) {
@@ -563,4 +647,19 @@ test('declared public reads: transitive imported side effects are declared or ab
     }
     void appRoot
   }
+})
+
+test('self-check: do-while, constants and re-export handlers', () => {
+  const src = `const NO = false
+const ALLOW = 'GET, HEAD'
+export async function GET() { return new Response(null) }
+export async function OPTIONS() { if (NO) return new Response(null, { status: 200 }); do { return new Response(null, { status: 405, headers: { Allow: ALLOW, 'cache-control': 'no-store' } }) } while (false) }`
+  const sf = parse(src, 'route.ts')
+  const methods = exportedMethods(sf)
+  const facts = optionsFacts(sf, methods.get('OPTIONS')!)
+  assert.equal(facts.status405, true)
+  assert.equal(facts.allow, 'GET, HEAD')
+  assert.equal(facts.noStore, true)
+  const reexport = parse(`export { GET, OPTIONS } from './x'`, 'route.ts')
+  assert.deepEqual([...exportedMethods(reexport).keys()].sort(), ['GET', 'OPTIONS'])
 })

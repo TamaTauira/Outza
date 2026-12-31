@@ -21,7 +21,7 @@ function json(body: unknown, init?: { status?: number; headers?: Record<string, 
 
 const NEXT_EVENT_SELECT = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true,
-  allDay: true, startsAt: true, endsAt: true, venueName: true, venueAddress: true,
+  allDay: true, startsAt: true, endsAt: true, venueName: true, venueAddress: true, description: true, organiserName: true,
   suburb: true, city: true, imageUrl: true, promoterId: true, venueId: true,
   // Community redaction fields: a community listing's promoterId is
   // its submitter, so its next event is shaped by

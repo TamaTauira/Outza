@@ -10,7 +10,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { PUBLIC_DISCOVERY_AND, hasStoredImage, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
@@ -20,7 +20,8 @@ import { cityQuery, parseSchema } from '@/lib/api-schemas'
 export const revalidate = 600
 
 const evSelect = {
-  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, city: true,
+  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, city: true, organiserName: true,
+  description: true, organiserUrl: true, ticketUrl: true, source: true,
   category: true, subTags: true, isOnline: true, isFree: true, price: true, priceMin: true, priceMax: true, imageUrl: true, latitude: true, longitude: true,
   status: true, duplicateOfId: true, allDay: true, startsAt: true, endsAt: true, seriesKey: true,
   communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
@@ -87,12 +88,15 @@ function presentCard(row: Record<string, unknown>) {
   // redaction here, so a promoted community listing runs sponsored
   // only in its public shape — street address hidden, children
   // image (and its asset/blur) nulled, exactly as on the board.
+  const schoolRow = isSchoolTreatmentRow(row as { title?: string | null; description?: string | null; venueName?: string | null; venueAddress?: string | null; organiserName?: string | null; communityKey?: string | null; communityFlags?: string[] | null })
   const rest = { ...redactCommunityPublic(row as { communityKey?: string | null; locationVisibility?: string | null; venueName?: string | null; venueAddress?: string | null; suburb?: string | null; latitude?: number | null; longitude?: number | null; description?: string | null; imageUrl?: string | null; childrenInImage?: boolean | null; imageKidSafe?: boolean | null; communityFlags?: string[] | null }) } as Record<string, unknown>
   delete rest.communityKey
   delete rest.locationVisibility
   delete rest.childrenInImage
   delete rest.imageKidSafe
   delete rest.communityFlags
+  delete rest.organiserName
+  delete rest.description
   // The crowd query already aggregates real saves per event (R-49):
   // publish that one count as saveCount so cards can show honest social
   // proof. The other ranking signals (attendees, views, heat) stay
@@ -107,7 +111,7 @@ function presentCard(row: Record<string, unknown>) {
   const promoter = rest.promoter
   if (promoter && typeof promoter === 'object') {
     const org = promoter as { id?: string; orgName?: string; name?: string; email?: string }
-    rest.promoter = { id: org.id, orgName: org.orgName }
+    rest.promoter = schoolRow ? null : { id: org.id, orgName: org.orgName }
   }
   if (titleHeldBack(String(rest.title ?? ''))) return null
   if (fakePublicUrl(typeof rest.ticketUrl === 'string' ? rest.ticketUrl : null) || fakePublicUrl(typeof rest.imageUrl === 'string' ? rest.imageUrl : null)) return null
@@ -302,7 +306,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v17'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v18'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {

@@ -65,8 +65,9 @@ function publicItem(item: Listed): FeedItem {
   }
 }
 
-function assetUrl(asset: { status: string; variants: unknown } | null | undefined): string | null {
+function assetUrl(asset: { status: string; variants: unknown; sourceUrl?: string | null } | null | undefined, expectedSource?: string | null): string | null {
   if (!asset || asset.status === 'FAILED' || !asset.variants || typeof asset.variants !== 'object') return null
+  if (expectedSource !== undefined && (!asset.sourceUrl?.trim() || !expectedSource?.trim() || asset.sourceUrl.trim() !== expectedSource.trim())) return null
   const manifest = asset.variants as VariantManifest
   const sizes = manifest.sizes
   for (const kind of ['card', 'featured', 'hero', 'square'] as const) {
@@ -87,7 +88,7 @@ function communityPhoto(ev: {
   imageKidSafe?: boolean | null
   communityFlags?: string[] | null
   imageUrl?: string | null
-  imageAsset?: { status: string; variants: unknown } | null
+  imageAsset?: { status: string; variants: unknown; sourceUrl?: string | null } | null
 }): string | null {
   // Content-school kid-safe gate (RED #789 H-B), not section/flag only.
   const school = localSchoolTreatment({ section: ev.communityKey, title: ev.title, description: ev.description, venueName: ev.venueName, address: ev.venueAddress, organiserName: ev.organiserName })
@@ -96,7 +97,7 @@ function communityPhoto(ev: {
   // Asset-only is imageless: variants of an absent/redacted picture
   // never resurrect it in the feed.
   if (!hasStoredImage(ev.imageUrl)) return null
-  return feedPhoto([assetUrl(ev.imageAsset), ev.imageUrl!.trim()])
+  return feedPhoto([assetUrl(ev.imageAsset, ev.imageUrl), ev.imageUrl!.trim()])
 }
 
 function feedPin(section: string, city: string, suburb: string, lat?: number | null, lng?: number | null, text?: string | null, school = false) {
@@ -199,7 +200,7 @@ export async function GET(req: Request) {
       const pin = feedPin(section, l.city, l.suburb, l.lat, l.lng, l.title, school)
       return {
         id: l.id,
-        title: l.title,
+        title: stripped.title ?? l.title,
         section,
         suburb: l.suburb,
         city: l.city,
@@ -207,11 +208,11 @@ export async function GET(req: Request) {
         time: l.startTime,
         endTime: l.endTime,
         isFree: !l.priceNote || /^free\b/i.test(l.priceNote.trim()),
-        price: l.priceNote,
+        price: stripped.priceNote ?? l.priceNote,
         category: sectionByKey(section)?.boardCategory ?? l.category,
         subTags: [...(sectionByKey(section)?.subTags ?? [])],
         venueName: school ? null : l.organiserName,
-        href: localPath(l, date),
+        href: localPath(school ? { ...l, title: stripped.title ?? 'listing' } : l, date),
         kind: 'local' as const,
         lat: pin?.lat ?? null,
         lng: pin?.lng ?? null,
@@ -226,7 +227,7 @@ export async function GET(req: Request) {
         // source picture, so they may not bypass the lock.
         // Content-school Local picture withheld (no kid-safe
         // attestation on a Local listing; asset variants too).
-        imageUrl: school ? null : (() => { const pic = listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked); return feedPhoto([pic ? assetUrl(l.imageAsset) : null, pic]) })(),
+        imageUrl: school ? null : (() => { const pic = listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked); return feedPhoto([pic ? assetUrl(l.imageAsset, l.imagePath ? publicUrl(l.imagePath) : l.sourceImageUrl) : null, pic]) })(),
       }
     })
   const events = await prisma.event.findMany({

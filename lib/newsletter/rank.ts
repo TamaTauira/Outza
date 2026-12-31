@@ -8,7 +8,7 @@ import { buildProfile, digestPlacementAllowed, hasEmailAsk, rankDigest, type Tas
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
 import { emailActivityAllowed } from '@/lib/email-activity'
 import { declaredPhotoIsLowQuality, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
-import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, PUBLIC_DISCOVERY_AND, PUBLIC_JUDGEMENT_SELECT, filterPublicEventRows, hasStoredImage, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, PUBLIC_DISCOVERY_AND, PUBLIC_JUDGEMENT_SELECT, filterPublicEventRows, hasStoredImage, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
@@ -18,7 +18,7 @@ const SAVED_HORIZON_DAYS = 21
 export const MAX_SPONSORED = SPONSORED_SLOT_LIMIT
 
 export const nlEventSelect = {
-  id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
+  id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, organiserName: true,
   suburb: true, city: true, category: true, subTags: true, isFree: true, isLGBTI: true, price: true, priceMin: true, priceMax: true, feesIncluded: true,
   imageUrl: true, imageColor: true, imageWidth: true, imageHeight: true, imageDisplay: true, ticketUrl: true, source: true, sources: true, status: true, statusSource: true, lastVerifiedAt: true, updatedAt: true,
   createdAt: true, latitude: true, longitude: true, ageRestriction: true, recurrence: true, duplicateOfId: true, promoterId: true, views: true, ticketClicks: true,

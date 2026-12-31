@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { recordLandingFromCookieJar } from '@/lib/landing-stats'
 import { authenticateAppRequest } from '@/lib/app-auth'
-import { hasStoredImage, omitCommunitySecrets, isPublicEventRow, titleHeldBack, PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { hasStoredImage, omitCommunitySecrets, isPublicEventRow, titleHeldBack, PUBLIC_EVENT_AND, PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
+import { isPastEvent } from '@/lib/seo'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { SAVED_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 export const dynamic = 'force-dynamic'
@@ -102,7 +103,7 @@ async function list(userId: string) {
           id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true,
           venueName: true, venueAddress: true, suburb: true, city: true, category: true, subTags: true, isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true,
           imageUrl: true, latitude: true, longitude: true,
-          ticketUrl: true, organiserUrl: true, source: true, status: true, statusSource: true, lastVerifiedAt: true, duplicateOfId: true, seriesKey: true,
+          ticketUrl: true, organiserUrl: true, organiserName: true, source: true, status: true, statusSource: true, lastVerifiedAt: true, duplicateOfId: true, seriesKey: true,
           communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
           hidden: true, moderationStatus: true, deletedAt: true, approvalState: true,
         },
@@ -130,7 +131,7 @@ async function list(userId: string) {
         description: event.description?.slice(0, 400) ?? null,
         lastVerifiedAt: event.lastVerifiedAt?.toISOString() ?? null,
       })))
-      const { deletedAt: _deletedAt, approvalState: _approvalState, hidden: _hidden, moderationStatus: _moderationStatus, ...publicOpened } = opened as typeof opened & { deletedAt?: unknown; approvalState?: unknown; hidden?: unknown; moderationStatus?: unknown }
+      const { deletedAt: _deletedAt, approvalState: _approvalState, hidden: _hidden, moderationStatus: _moderationStatus, organiserName: _organiserName, ...publicOpened } = opened as typeof opened & { deletedAt?: unknown; approvalState?: unknown; hidden?: unknown; moderationStatus?: unknown }
       return [{ ...publicOpened, imageUrl: hasStoredImage(opened.imageUrl) ? opened.imageUrl!.trim() : null }]
     }),
   })
@@ -188,12 +189,20 @@ export async function POST(req: Request) {
     // answer the same 404 and write nothing — the toggle is not
     // an existence oracle, and no marker lands for an unjudged
     // row or through an unjudged series mate.
-    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, seriesKey: true, ...PUBLIC_JUDGEMENT_SELECT } })
-    if (!ev || !isPublicEventRow(ev)) return json({ error: 'Event not found' }, { status: 404 })
+    const localParsed = parseLocalSaveId(b.eventId)
+    if (localParsed) {
+      const local = await savedLocalListing(b.eventId)
+      if (!local || local.status !== 200) return json({ error: 'Event not found' }, { status: 404 })
+      if (b.reminder) await prisma.watchNotice.deleteMany({ where: { userId: me.id, kind: 'REMINDER-OFF', eventId: b.eventId } })
+      else await prisma.watchNotice.createMany({ data: [{ userId: me.id, kind: 'REMINDER-OFF', eventId: b.eventId }], skipDuplicates: true })
+      return json({ ok: true })
+    }
+    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, seriesKey: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, city: true, ...PUBLIC_JUDGEMENT_SELECT } })
+    if (!ev || !isPublicEventRow(ev) || isPastEvent(ev)) return json({ error: 'Event not found' }, { status: 404 })
     const held = await prisma.savedEvent.findUnique({ where: { userId_eventId: { userId: me.id, eventId: ev.id } }, select: { eventId: true } })
     if (!held) {
       const mates = ev.seriesKey
-        ? await prisma.savedEvent.findMany({ where: { userId: me.id, event: { seriesKey: ev.seriesKey } }, select: { eventId: true, event: { select: PUBLIC_JUDGEMENT_SELECT } }, take: 50 })
+        ? await prisma.savedEvent.findMany({ where: { userId: me.id, event: { seriesKey: ev.seriesKey, AND: [...PUBLIC_EVENT_AND] } }, select: { eventId: true, event: { select: PUBLIC_JUDGEMENT_SELECT } }, orderBy: [{ event: { date: 'asc' } }, { eventId: 'asc' }], take: 500 })
         : []
       if (!mates.some((mate) => isPublicEventRow(mate.event))) return json({ error: 'Event not found' }, { status: 404 })
     }
@@ -226,10 +235,12 @@ export async function POST(req: Request) {
           if (prefs && prefs.role === 'CONSUMER' && !isQaAccountEmail(me.email) && !prefs.reminderOptIn && !prefs.lastWatchDigestAt) {
             const notices = await prisma.watchNotice.count({ where: { userId: me.id, kind: { in: ['REMINDER', 'REMINDER-ARM'] } } })
             if (!notices) {
-              await prisma.user.update({ where: { id: me.id }, data: { reminderOptIn: true } })
-              await prisma.watchNotice.createMany({
-                data: [{ userId: me.id, kind: 'REMINDER-ARM', eventId: ev.id }],
-                skipDuplicates: true,
+              await prisma.$transaction(async (tx) => {
+                const armed = await tx.user.updateMany({ where: { id: me.id, reminderOptIn: false, lastWatchDigestAt: null }, data: { reminderOptIn: true } })
+                if (armed.count) await tx.watchNotice.createMany({
+                  data: [{ userId: me.id, kind: 'REMINDER-ARM', eventId: ev.id }],
+                  skipDuplicates: true,
+                })
               }).catch((err) => {
                 console.error('[app saved] reminder arm marker', err instanceof Error ? err.message : err)
               })

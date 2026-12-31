@@ -4,7 +4,7 @@ import QRCode from 'qrcode'
 import { prisma } from '@/lib/db'
 import { siteUrl } from '@/lib/site-url'
 import { eventPath } from '@/lib/seo'
-import { isHiddenFromPublic, redactCommunityPublic, redactSchoolNames, schoolContentTreatment, sectionByKey, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
+import { isHiddenFromPublic, isSchoolTreatmentRow, redactCommunityPublic, redactSchoolNames, sectionByKey, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 import { boardClockLine } from '@/lib/listing-window'
 
 export const dynamic = 'force-dynamic'
@@ -25,16 +25,17 @@ export default async function CommunityPosterPage({ params }: { params: Promise<
   // Content-school poster (RED #789 M-G): organiser withheld,
   // school name and street text redacted from title/description,
   // venue generalised — the printed sheet is a public surface.
-  const school = schoolContentTreatment({ section: ev.communityKey, title: ev.title, description: ev.description, venueName: ev.venueName, address: ev.venueAddress, organiserName: ev.organiserName })
-  const posterTitle = school ? redactSchoolNames(ev.title, ev.suburb || 'the school') : ev.title
-  const posterDescription = school && safe.description ? redactSchoolNames(stripStreetAddresses(safe.description)) : safe.description
-  const posterOrganiser = school ? null : ev.organiserName
+  const school = isSchoolTreatmentRow(ev)
+  const cancelled = ev.status === 'CANCELLED'
+  const posterTitle = cancelled ? 'Listing no longer available' : school ? redactSchoolNames(ev.title, ev.suburb || 'the school') : ev.title
+  const posterDescription = cancelled ? null : school && safe.description ? redactSchoolNames(stripStreetAddresses(safe.description)) : safe.description
+  const posterOrganiser = school || cancelled ? null : ev.organiserName
   const section = sectionByKey(ev.communityKey)
-  const url = `${siteUrl()}${eventPath(ev)}`
+  const url = `${siteUrl()}${school || cancelled ? `/events/listing-${ev.id}` : eventPath(safe)}`
   const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
   const when = ev.date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
   const clock = boardClockLine(ev)
-  const where = [school ? (ev.suburb || 'Neighbourhood spot') : safe.venueName, safe.suburb, safe.city].filter((part, i, all) => part && all.indexOf(part) === i).join(', ')
+  const where = cancelled ? [safe.suburb, safe.city].filter(Boolean).join(', ') : [school ? (ev.suburb || 'Neighbourhood spot') : safe.venueName, safe.suburb, safe.city].filter((part, i, all) => part && all.indexOf(part) === i).join(', ')
   return (
     <main className="mx-auto max-w-xl bg-white px-6 py-8 text-neutral-900 print:max-w-none">
       <p className="text-sm font-semibold uppercase tracking-wide text-neutral-500">VibePeep · {section?.label}</p>
@@ -43,7 +44,7 @@ export default async function CommunityPosterPage({ params }: { params: Promise<
       {ev.status === 'POSTPONED' && <p className="mt-2 text-lg font-semibold">Postponed</p>}
       <p className="mt-4 text-lg">{when}{clock ? ` · ${clock}` : ''}</p>
       <p className="text-lg">{where}</p>
-      <p className="mt-2 text-lg font-semibold">{ev.isFree ? 'Free' : (ev.price || 'See the listing')}</p>
+      <p className="mt-2 text-lg font-semibold">{cancelled ? 'Cancelled' : ev.isFree ? 'Free' : (safe.price || 'See the listing')}</p>
       {posterDescription && <p className="mt-4 text-base leading-relaxed">{posterDescription}</p>}
       {posterOrganiser && <p className="mt-4 text-sm">Run by {posterOrganiser}</p>}
       <div className="mt-8 flex items-end justify-between gap-6">

@@ -25,7 +25,7 @@ import {
 } from '@/lib/watch-shared'
 
 const eventBits = {
-  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
+  id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, organiserName: true,
   city: true, category: true, suburb: true, seriesKey: true, status: true, duplicateOfId: true, isFree: true,
   price: true, priceMin: true, priceMax: true, allDay: true, imageUrl: true, imageColor: true,
   latitude: true, longitude: true, description: true,

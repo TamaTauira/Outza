@@ -67,6 +67,14 @@ export default async function EventPage({ params, searchParams }: Props) {
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
   const sp = await searchParams
 
+  // Duplicate main canonicalises to its public target (RED #790
+  // M6); the copy's full payload never renders as its own page.
+  if (core.duplicateTarget) {
+    const qs = new URLSearchParams()
+    for (const [k, v] of Object.entries(sp)) for (const x of [v].flat()) if (x != null) qs.append(k, x)
+    const target = eventPath(core.duplicateTarget)
+    permanentRedirect(qs.size ? `${target}?${qs}` : target)
+  }
   // Legacy ids redirect before the signed-in lookups. Checkout returns on ?ad=paid stay on the query string.
   const canonical = eventPath(core.event)
   if (`/events/${decodeURIComponent(param)}` !== canonical) {

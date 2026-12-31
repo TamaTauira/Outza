@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
-import { eventPath } from '@/lib/seo'
 import { siteUrl } from '@/lib/site-url'
 import { METRIC, recordProductMetrics } from '@/lib/product-metrics'
 import { codeParam, parseSchema } from '@/lib/api-schemas'
-import { PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned } from '@/lib/community-shared'
+import { EVENT_DOOR_SELECT, publicEventDoorPath } from '@/lib/event-door-judge'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,18 +18,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   if (!/^[a-z0-9]{6,12}$/.test(code)) return NextResponse.redirect(siteUrl())
   const link = await prisma.shareLink.findUnique({
     where: { code },
-    select: { id: true, eventId: true, event: { select: { id: true, ...PUBLIC_JUDGEMENT_SELECT } } },
+    select: { id: true, eventId: true, event: { select: EVENT_DOOR_SELECT } },
   }).catch(() => null)
-  // A pulled/held-back event's title slug is not disclosed by
-  // redirect; cancelled/duplicate mains still resolve on the
-  // event page, which states their state (duplicate gate M-H).
-  if (!link || (savedRowTombstoned(link.event) && link.event.status !== 'CANCELLED' && !link.event.duplicateOfId)) return NextResponse.redirect(siteUrl())
+  const doorPath = link ? await publicEventDoorPath(link.event) : null
+  if (!link || !doorPath) return NextResponse.redirect(siteUrl())
   const ua = req.headers.get('user-agent') ?? ''
   if (!BOT.test(ua)) {
     await prisma.shareLink.update({ where: { id: link.id }, data: { visits: { increment: 1 } } }).catch(() => {})
     await recordProductMetrics([{ name: METRIC.shareVisit, subjectId: link.eventId, subjectKind: 'event', dim: code }])
   }
-  return NextResponse.redirect(`${siteUrl()}${eventPath(link.event)}`)
+  return NextResponse.redirect(`${siteUrl()}${doorPath}`)
 }
 
 // Explicit OPTIONS 405: this GET counts a visit (a side effect),

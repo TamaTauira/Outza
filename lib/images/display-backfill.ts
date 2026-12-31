@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { Prisma as PrismaNs } from '@prisma/client'
-import { parseDisplayManifest } from './display-spec'
+import { displayManifestBound, parseDisplayManifest } from './display-spec'
 
 /** One apply pass. Re-run the script to continue; finished rows are left out. */
 export const BACKFILL_BATCH = 50
@@ -46,9 +46,9 @@ export function parseBackfillArgs(argv: string[]): BackfillArgs {
   return { apply: argv.includes('--apply'), batch }
 }
 
-export function displayIsReady(row: { imageWidth?: number | null; imageDisplay?: unknown }): boolean {
+export function displayIsReady(row: { imageUrl?: string | null; imageWidth?: number | null; imageDisplay?: unknown }): boolean {
   const manifest = parseDisplayManifest(row.imageDisplay)
-  return !!row.imageWidth && !!manifest && !manifest.pending && !manifest.failed && !!manifest.base && (manifest.widths?.length ?? 0) > 0
+  return !!row.imageWidth && !!manifest && !manifest.pending && !manifest.failed && !!manifest.base && (manifest.widths?.length ?? 0) > 0 && displayManifestBound(manifest, row.imageUrl)
 }
 
 export function isHomePassthrough(url: string | null | undefined): boolean {
@@ -74,11 +74,18 @@ export function shouldBackfill(row: {
 export function backfillWhere(today: Date): Prisma.EventWhereInput {
   const stillOpen = {
     imageUrl: { not: null },
-    imageWidth: null,
     OR: [
+      { imageWidth: null },
+      // Legacy ready-but-unbound / mismatched manifests rebind:
+      // bound rows carry sourceUrl; exact equality is judged in
+      // shouldBackfill, this arm only admits candidates.
+      { imageDisplay: { path: ['sourceUrl'], equals: PrismaNs.DbNull } },
+      { NOT: { imageDisplay: { path: ['sourceUrl'], equals: PrismaNs.DbNull } } },
+    ],
+    AND: [{ OR: [
       { imageDisplay: { equals: PrismaNs.DbNull } },
       { NOT: { imageDisplay: { path: ['failed'], equals: true } } },
-    ],
+    ] }],
   }
   return {
     AND: [

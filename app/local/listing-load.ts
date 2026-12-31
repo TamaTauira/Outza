@@ -90,15 +90,17 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
   // street text stripped from the description.
   return {
     ...rest,
-    title: localDisplayTitle(l.title),
+    title: localDisplayTitle(stripped.title ?? l.title),
     address: school ? l.suburb : l.address,
     postcode: stripped.postcode ?? '',
     organiserName: stripped.organiserName ?? '',
+    sourceName: school ? null : l.sourceName,
+    priceNote: stripped.priceNote ?? l.priceNote,
     websiteUrl: school ? null : safeWebsiteUrl(l.websiteUrl),
     description: school ? (stripped.description ?? '') : l.description,
     lat: pin?.lat ?? null,
     lng: pin?.lng ?? null,
-    venue, section, imageUrl, imageAsset: imageUrl ? publicImageAsset(imageAsset) : null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring,
+    venue, section, imageUrl, imageAsset: imageUrl ? publicImageAsset(imageAsset, imagePath ? publicUrl(imagePath) : sourceImageUrl) : null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring,
   }
 })
 
