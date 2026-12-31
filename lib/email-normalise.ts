@@ -32,12 +32,56 @@ export function normaliseEmailIdentity(email: string | null | undefined): string
   return `${local}@${domain}`
 }
 
+/** A domain safe to interpolate into a candidate-row `endsWith`
+ *  lookup: plain hostname labels only. Anything else — LIKE
+ *  wildcards (`%`, `_`), backslashes, empty labels (a trailing dot),
+ *  a missing dot — is rejected rather than escaped, because whether
+ *  the ORM escapes wildcards in `endsWith` is not something a public
+ *  endpoint should depend on. A rejected domain yields no candidate
+ *  rows; the atomic identity counter in lib/report-rate-limit is
+ *  the enforcing bound for those identities, so nothing is unbound. */
+const SAFE_DOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+
+export function isSafeEmailDomain(domain: string): boolean {
+  return domain.length <= 253 && SAFE_DOMAIN.test(domain)
+}
+
 /** Domains whose stored addresses could normalise to the same
  *  identity as `normalised` — for candidate-row lookups that then
  *  filter by normaliseEmailIdentity. Gmail identities can be stored
- *  under either domain; every other identity only under its own. */
+ *  under either domain; every other identity only under its own.
+ *  Unsafe domains (see isSafeEmailDomain) yield no candidates. */
 export function emailIdentityCandidateDomains(normalised: string): string[] {
-  const domain = normalised.slice(normalised.lastIndexOf('@') + 1)
+  const domain = normalised.slice(normalised.lastIndexOf('@') + 1).toLowerCase()
+  if (!isSafeEmailDomain(domain)) return []
   if (domain === 'gmail.com') return ['gmail.com', 'googlemail.com']
-  return domain ? [domain] : []
+  return [domain]
+}
+
+/** One stored report's reporter fields, as the hold counters read them. */
+export type ReporterIdentityRow = { userId?: string | null; email?: string | null }
+
+/**
+ * The distinct-reporter key for one report: the account when the
+ * reporter was signed in, else the normalised inbox identity of the
+ * address they typed, else null (anonymous — no identity to count).
+ * Namespaced so an account id can never collide with an email.
+ * Variants of one inbox (`victim@x`, `victim+1@x`, `VICTIM@x`,
+ * Gmail dot/googlemail spellings) are one reporter, so nobody can
+ * trip a community hold alone by re-typing their address.
+ */
+export function reporterIdentityKey(report: ReporterIdentityRow): string | null {
+  if (report.userId) return `user:${report.userId}`
+  const email = normaliseEmailIdentity(report.email)
+  return email ? `email:${email}` : null
+}
+
+/** How many distinct identified reporters a set of reports came from. */
+export function distinctReporterCount(reports: readonly ReporterIdentityRow[]): number {
+  const keys = new Set<string>()
+  for (const report of reports) {
+    const key = reporterIdentityKey(report)
+    if (key) keys.add(key)
+  }
+  return keys.size
 }

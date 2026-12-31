@@ -491,7 +491,7 @@ export async function runAutoResolve(now = new Date()) {
 
   while (!budget() && phase <= 5) {
     const phaseAtLoad = phase
-    const batch = await loadPhase(phase, afterId, liveSince, allowBacklog, enabled, thresholds, today, {
+    const batch = await loadPhase(phase, afterId, liveSince, allowBacklog, enabled, thresholds, today, now, {
       takeAi: () => ((aiLeft[phaseAtLoad] ?? 0) > 0 && llmConfigured() ? ((aiLeft[phaseAtLoad] as number) -= 1, true) : false),
       takeGeo: () => (geoLeft > 0 ? (geoLeft -= 1, true) : false),
       takeFetch: () => (fetchLeft > 0 ? (fetchLeft -= 1, true) : false),
@@ -549,10 +549,11 @@ async function loadPhase(
   enabled: Record<RuleKey, boolean>,
   thresholds: Awaited<ReturnType<typeof loadRuleConfig>>['thresholds'],
   today: Date,
+  now: Date,
   budget: BudgetFns,
 ): Promise<Batch> {
   const cursor = afterId ? { id: { gt: afterId } } : {}
-  if (phase === 0) return loadAudits(cursor, liveSince, allowBacklog, enabled, thresholds, today, budget)
+  if (phase === 0) return loadAudits(cursor, liveSince, allowBacklog, enabled, thresholds, today, now, budget)
   if (phase === 1) return loadHeld(cursor, liveSince, allowBacklog, enabled, thresholds, today, budget)
   if (phase === 2) return loadReports(cursor, liveSince, allowBacklog, enabled, thresholds, budget)
   if (phase === 3) return loadEventClaims(cursor, liveSince, allowBacklog, enabled)
@@ -568,6 +569,7 @@ async function loadAudits(
   enabled: Record<RuleKey, boolean>,
   thresholds: Awaited<ReturnType<typeof loadRuleConfig>>['thresholds'],
   today: Date,
+  now: Date,
   budget: BudgetFns,
 ): Promise<Batch> {
   const rows = await prisma.qualityAudit.findMany({
@@ -611,7 +613,11 @@ async function loadAudits(
       // the detail text), windowed from dismissal time (reviewedAt)
       // — so the rule can surface a repeat dissenter in the ops
       // digest instead of closing it a fourth time.
-      const dismissedSince = new Date(today.getTime() - 7 * 86_400_000)
+      // The repeat window ends at the real now, not at UTC midnight
+      // (`today`): dismissals made earlier today count, so the
+      // fourth flag today surfaces instead of auto-closing unseen
+      // until tomorrow.
+      const dismissedSince = new Date(now.getTime() - 7 * 86_400_000)
       const repeatCount = row.eventId
         ? countRepeatTimeConflicts(
           await prisma.qualityAudit.findMany({
@@ -629,7 +635,7 @@ async function loadAudits(
             take: 500,
           }),
           row.detail,
-          today,
+          now,
         )
         : 0
       out.push({

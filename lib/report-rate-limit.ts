@@ -64,6 +64,16 @@ export const REPORT_ACK_RECIPIENT_LIMIT_PER_DAY = 5
 export const REPORT_ACK_IP_LIMIT_PER_HOUR = 10
 export const REPORT_ACK_IP_LIMIT_PER_DAY = 20
 
+/** Newest-first cap on each table's candidate fetch in
+ *  recentIdentityReportTimestamps. The identity decision needs at
+ *  most the day allowance (30) of the identity's own rows to judge;
+ *  500 newest same-domain (or same-account) rows per table is far
+ *  past that, and if a flood of other same-domain reports ever
+ *  saturated the window, the atomic identity counter below is the
+ *  enforcing bound — the stored-row read is the durable belt to its
+ *  braces, never the only control. */
+export const REPORT_IDENTITY_CANDIDATE_TAKE = 500
+
 export const REPORT_WINDOW_HOUR_MS = 60 * 60 * 1000
 export const REPORT_WINDOW_DAY_MS = 24 * 60 * 60 * 1000
 
@@ -158,28 +168,56 @@ export function identityReportLimitDecision(
 
 /** The stored-report timestamps for one identity over the last day, from both
  *  report tables combined. Email matching is case-insensitive because the
- *  routes store the address as typed. */
+ *  routes store the address as typed. Every fetch is capped newest-first
+ *  (REPORT_IDENTITY_CANDIDATE_TAKE per table) so a public endpoint never
+ *  pulls an unbounded same-domain day of reports into memory. */
 export async function recentIdentityReportTimestamps(identity: ReportIdentity, now = new Date()): Promise<Date[]> {
   const since = new Date(now.getTime() - REPORT_WINDOW_DAY_MS)
   if (identity.type === 'user') {
     const [events, local] = await Promise.all([
-      prisma.eventReport.findMany({ where: { userId: identity.value, createdAt: { gte: since } }, select: { createdAt: true } }),
-      prisma.localListingReport.findMany({ where: { userId: identity.value, createdAt: { gte: since } }, select: { createdAt: true } }),
+      prisma.eventReport.findMany({
+        where: { userId: identity.value, createdAt: { gte: since } },
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: REPORT_IDENTITY_CANDIDATE_TAKE,
+      }),
+      prisma.localListingReport.findMany({
+        where: { userId: identity.value, createdAt: { gte: since } },
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: REPORT_IDENTITY_CANDIDATE_TAKE,
+      }),
     ])
     return [...events, ...local].map((r) => r.createdAt)
   }
   // Email identity is the normalised inbox, but rows store the
   // address as typed (plus-tags and all). Fetch the day's candidate
   // rows under the identity's domain(s) and keep the ones that
-  // normalise to this inbox, so variants count together.
+  // normalise to this inbox, so variants count together. The domain
+  // is sanitised before it reaches the endsWith pattern:
+  // emailIdentityCandidateDomains rejects anything that is not plain
+  // hostname labels (LIKE wildcards %/_ included), and a rejected
+  // domain fetches nothing — the atomic identity counter in
+  // checkReportRateLimit still bounds that identity.
   const domains = emailIdentityCandidateDomains(identity.value)
+  if (!domains.length) return []
   const candidate = {
     createdAt: { gte: since },
     OR: domains.map((domain) => ({ email: { endsWith: `@${domain}`, mode: 'insensitive' as const } })),
   }
   const [events, local] = await Promise.all([
-    prisma.eventReport.findMany({ where: candidate, select: { createdAt: true, email: true } }),
-    prisma.localListingReport.findMany({ where: candidate, select: { createdAt: true, email: true } }),
+    prisma.eventReport.findMany({
+      where: candidate,
+      select: { createdAt: true, email: true },
+      orderBy: { createdAt: 'desc' },
+      take: REPORT_IDENTITY_CANDIDATE_TAKE,
+    }),
+    prisma.localListingReport.findMany({
+      where: candidate,
+      select: { createdAt: true, email: true },
+      orderBy: { createdAt: 'desc' },
+      take: REPORT_IDENTITY_CANDIDATE_TAKE,
+    }),
   ])
   return [...events, ...local]
     .filter((r) => normaliseEmailIdentity(r.email) === identity.value)

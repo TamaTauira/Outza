@@ -65,13 +65,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       // Keep the admin Local queue fed (count + note, newest kept) and hold the listing
       // once three distinct identified reporters have open reports — the threshold
       // community events use, counted per reporter so nobody unpublishes a listing alone.
-      const open = await tx.localListingReport.findMany({ where: { listingId: listing.id, status: 'OPEN' }, select: { userId: true, email: true } })
+      const open = await tx.localListingReport.findMany({
+        where: { listingId: listing.id, status: 'OPEN' },
+        select: { userId: true, email: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5000,
+      })
       await tx.localListing.update({
         where: { id: listing.id },
         data: {
           reportCount: { increment: 1 },
           reviewNote: [listing.reviewNote, `Report: ${reportReasonLabel(reason)}`].filter(Boolean).join(' · ').slice(-1000),
-          ...(localListingHold(open.map((r) => r.userId ?? r.email)) ? { status: 'PENDING', flags: [...new Set([...listing.flags, 'REPORTED'])] } : {}),
+          ...(localListingHold(open) ? { status: 'PENDING', flags: [...new Set([...listing.flags, 'REPORTED'])] } : {}),
         },
       })
       return { status: 'created' as const, title: listing.title, reportId: report.id }

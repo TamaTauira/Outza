@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   clientIpFromHeaders,
@@ -145,4 +146,25 @@ test('guest ack caps key on the normalised recipient and the IP, never the raw a
   assert.equal(reportAckIpKey('203.0.113.7').includes('203.0.113.7'), false)
   // The per-inbox daily ack bound is a small number, not the report bound.
   assert.ok(REPORT_ACK_RECIPIENT_LIMIT_PER_DAY <= 5)
+})
+
+test('the identity candidate fetch is capped newest-first on both tables, domain sanitised', async () => {
+  const { REPORT_IDENTITY_CANDIDATE_TAKE } = await import('./report-rate-limit')
+  // Sufficient for the decision: far past the 30/day identity
+  // allowance the stored-row read has to judge, small enough that a
+  // same-domain flood cannot pull an unbounded day into memory.
+  assert.ok(REPORT_IDENTITY_CANDIDATE_TAKE >= REPORT_IDENTITY_LIMIT_PER_DAY)
+  assert.ok(REPORT_IDENTITY_CANDIDATE_TAKE <= 1000)
+  const source = readFileSync(new URL('./report-rate-limit.ts', import.meta.url), 'utf8')
+  const fn = source.slice(source.indexOf('export async function recentIdentityReportTimestamps'))
+  const body = fn.slice(0, fn.indexOf('\n}\n'))
+  // All four fetches (user + email, both tables) capped newest-first.
+  assert.equal(body.split("orderBy: { createdAt: 'desc' }").length - 1, 4)
+  assert.equal(body.split('take: REPORT_IDENTITY_CANDIDATE_TAKE').length - 1, 4)
+  assert.ok(body.includes('prisma.eventReport.findMany'), 'event table fetched')
+  assert.ok(body.includes('prisma.localListingReport.findMany'), 'local table fetched')
+  // The endsWith domain comes only from the sanitising helper, and a
+  // rejected domain fetches nothing.
+  assert.ok(body.includes('emailIdentityCandidateDomains(identity.value)'))
+  assert.ok(body.includes('if (!domains.length) return []'))
 })

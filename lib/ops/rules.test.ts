@@ -384,6 +384,29 @@ test('repeat count windows from dismissal time and matches on identity, not deta
   assert.equal(countRepeatTimeConflicts(rows, current, now), 2)
 })
 
+test('dismissals made earlier today count: the repeat window ends at the real now', () => {
+  // Red-delta Low: loadAudits used to pass UTC midnight as `now`, so
+  // three dismissals today plus a fourth flag today still
+  // auto-closed unseen. With the real now they count.
+  const now = new Date('2026-12-31T15:00:00.000Z')
+  const midnight = new Date('2026-12-31T00:00:00.000Z')
+  const current = 'Kept abc (Title). ticketmaster disagreed: time 17:30 vs 17:45.'
+  const rows = [1, 2, 3].map((h) => ({
+    detail: 'Kept abc (Title). ticketmaster disagreed: time 17:30 vs 17:45.',
+    createdAt: new Date(now.getTime() - (h + 1) * 60 * 60 * 1000),
+    reviewedAt: new Date(now.getTime() - h * 60 * 60 * 1000),
+  }))
+  assert.equal(countRepeatTimeConflicts(rows, current, now), 3)
+  assert.equal(countRepeatTimeConflicts(rows, current, midnight), 0)
+})
+
+test('the resolver passes the real now to the repeat window, not UTC midnight', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('./auto-resolve.ts', import.meta.url), 'utf8')
+  assert.ok(source.includes('const dismissedSince = new Date(now.getTime() - 7 * 86_400_000)'))
+  assert.equal(source.includes('new Date(today.getTime() - 7 * 86_400_000)'), false)
+})
+
 test('event-level digest dedupe: waiting/decided items suppress re-digest across row ids, decline included', () => {
   const now = new Date('2026-12-31T00:00:00.000Z')
   const identity = 'time:17:30vs17:45'
