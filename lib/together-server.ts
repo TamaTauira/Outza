@@ -150,12 +150,18 @@ function planPayload(plan: PlanRow, who: Actor) {
       const tombstoned = savedRowTombstoned(raw)
       const event = redactCommunityPublic(raw)
       const pinned = !tombstoned && event.latitude != null && event.longitude != null && coordsFitCity(event.latitude, event.longitude, event.city)
+      // Omission design declared (RED #789 Low): the tombstone
+      // row itself stays — members who added/voted on it can see
+      // a stop was pulled, which is the point — but every field
+      // of the listing (id, date, city, category included) is
+      // withheld, so the row is not a metadata oracle for a
+      // listing that is public nowhere.
       rows.push({
-        id: item.id, kind: 'event', votes, mine: picked, canEdit: false, eventId: event.id, title: tombstoned ? 'Listing no longer available' : event.title,
-        date: event.date.toISOString().slice(0, 10), time: event.time, endTime: event.endTime,
+        id: item.id, kind: 'event', votes, mine: picked, canEdit: false, eventId: tombstoned ? null : event.id, title: tombstoned ? 'Listing no longer available' : event.title,
+        date: tombstoned ? null : event.date.toISOString().slice(0, 10), time: tombstoned ? null : event.time, endTime: tombstoned ? null : event.endTime,
         place: tombstoned ? null : event.venueAddress || event.venueName, note: null,
         venueName: tombstoned ? '' : event.venueName, suburb: tombstoned ? null : event.suburb,
-        city: event.city, category: event.category, lat: pinned ? event.latitude : null, lng: pinned ? event.longitude : null,
+        city: tombstoned ? null : event.city, category: tombstoned ? null : event.category, lat: pinned ? event.latitude : null, lng: pinned ? event.longitude : null,
       })
     } else if (item.title) {
       rows.push({

@@ -9,7 +9,7 @@ import { placeholderPath } from '@/lib/placeholders'
 import { whenRange } from '@/lib/local-seo'
 import { stripTrackingParams } from '@/lib/listing-link'
 import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHEN_KEYS, type WhenKey } from '@/lib/seo'
-import { safeWebsiteUrl } from '@/lib/safe-url'
+import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 
 export const COMMUNITY_SECTIONS = [
   { key: 'garage-sales', label: 'Garage sales', short: 'Garage sale', blurb: 'Driveway treasures, moving sales and the good kind of clutter.', boardCategory: 'Community', subTags: [] as string[] },
@@ -99,7 +99,7 @@ const HELD_BACK_TITLE_ARMS = [
   ...['private party', 'private parties', 'private function', 'private gathering',
     'invite only', 'invites only', 'invitation only', 'by invitation',
     'graduation dinner', 'graduation ball', 'school formal'].flatMap((phrase) =>
-    [' ', '  ', '_', '-'].map((sep) => ({
+    [' ', '  ', '   ', '\t', '\u00a0', '_', '-'].map((sep) => ({
       title: { contains: phrase.replace(/ /g, sep), mode: 'insensitive' as const },
     }))),
 ]
@@ -170,7 +170,7 @@ export const PUBLIC_JUDGEMENT_SELECT = {
  * a title cannot be told apart from its own billing.
  */
 const PRIVATE_GATHERING_TITLE =
-  /\b(invites?[- ]only|invitation[- ]only|by invitation|private[ -](party|parties|function|gathering|event)|graduation[ -](dinner|ball)s?|school[ -]formals?)\b/i
+  /\b(invites?[- ]only|invitation[- ]only|by[- ]invitation|private[ -](party|parties|function|gathering|event)|graduation[ -](dinner|ball)s?|school[ -]formals?)\b/i
 
 /**
  * Title normalisation before judgement (RED #788 M7): zero-width
@@ -181,7 +181,7 @@ const PRIVATE_GATHERING_TITLE =
  * normalisation is the JS half of the same rule.
  */
 export function normaliseTitleForJudgement(title: string): string {
-  return title.replace(/[\u200b-\u200d\ufeff]/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim()
+  return title.replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
 /** True when the title names a private or institutional gathering (see above). */
@@ -234,8 +234,80 @@ export function stripStreetAddresses(text: string): string {
   return text.replace(STREET, 'nearby').replace(/\s{2,}/g, ' ').trim()
 }
 
+
+/**
+ * School-sited by content (RED #789 H-B): the institution terms a
+ * school shelf/flag can miss — Primary, College, Academy,
+ * preschool, kindergarten/kindy and the "Riverside PS" spelling —
+ * judged site-vs-mention so over-breadth does not strip a pub:
+ *  - venue/address/organiser naming an institution is a site;
+ *  - a title naming one (proper-noun Primary/PS, or any term
+ *    with a fete/open-day/fundraiser shape) is a site;
+ *  - a description MENTION alone ("fundraiser for the school",
+ *    held at a named pub) is not a site when a non-school
+ *    venue/address is present; "at <X> Primary School",
+ *    "<X> College hall/grounds/oval" in copy is a site;
+ *  - idioms are not sites: old-school (music), School of Rock/
+ *    dance/art, Academy Awards, Primary Colours, college sport.
+ * "School holidays" is a season, removed before judging.
+ */
+const SCHOOL_IDIOM = /\b(old[ -]school|school of (rock|dance|art|music|driving|yoga|life)|academy awards?|primary colours?|college (football|sport|basketball)|kindergarten cop)\b/gi
+const SCHOOL_TERM = /\b(schools?|primary school|secondary college|college|academy|preschools?|pre[ -]schools?|kindergartens?|kindy|early learning(?: centre| center)?|montessori)\b/i
+const SCHOOL_PROPER = /\b[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,3}\s+(?:Primary|PS|P\.S\.)\b/
+const SCHOOL_SITE_COPY = /\b(?:at|held at|hosted at|located at|venue:?)\s+(?:the\s+)?[^.,;]{0,60}?\b(?:schools?|primary|college|academy|preschools?|kindergartens?|kindy)\b|\b(?:schools?|primary|college|academy|preschool|kindergarten)(?:\s+\w+){0,2}\s+(?:hall|grounds?|oval|gym|assembly|quadrangle|campus)\b/i
+
+function schoolText(value: string | null | undefined): string {
+  return normaliseTitleForJudgement(value ?? '')
+    .replace(/\bschool[- ]holidays?\b/gi, ' ')
+    .replace(SCHOOL_IDIOM, ' ')
+}
+
+export function schoolContentTreatment(input: {
+  section?: string | null
+  title?: string | null
+  description?: string | null
+  venueName?: string | null
+  address?: string | null
+  organiserName?: string | null
+}): boolean {
+  if (input.section === 'school-fundraisers') return true
+  const venue = schoolText(input.venueName)
+  const address = schoolText(input.address)
+  const organiser = schoolText(input.organiserName)
+  const title = schoolText(input.title)
+  const description = schoolText(input.description)
+  // Site fields: the place/organiser itself is the institution.
+  for (const field of [venue, address, organiser]) {
+    if (SCHOOL_TERM.test(field) || SCHOOL_PROPER.test(field)) return true
+    if (/\bP\s?&\s?C\b/.test(field) && /\b(school|primary|college)\b/i.test(`${title} ${description}`)) return true
+  }
+  // Title: proper-noun Primary/PS always; a bare term needs an
+  // event shape that sites it (fete, open day, fundraiser, disco,
+  // market, trivia, concert, working bee) or a possessive host.
+  if (SCHOOL_PROPER.test(title)) return true
+  if (SCHOOL_TERM.test(title)
+    && /\b(fete|open day|fundrais\w*|disco|market|trivia|concert|working bee|sausage sizzle|assembly|graduation|formal|reunion|fair)\b/i.test(title)) return true
+  if (/\b(?:schools?|college|academy|preschool|kindergarten)(?:'s|’s)\s+\w+/i.test(title)) return true
+  // Description: site copy only. A beneficiary mention with a
+  // non-school venue/address present keeps that venue's address.
+  if (SCHOOL_SITE_COPY.test(description)) return true
+  const hasNonSchoolPlace = !!(venue || address)
+  if (!hasNonSchoolPlace && SCHOOL_TERM.test(description)
+    && /\b(fete|fundrais\w*|sausage sizzle|open day)\b/i.test(`${title} ${description}`)) return true
+  return false
+}
+
+/** Replace a named institution in copy with a generic word (poster/title/desc). */
+export function redactSchoolNames(text: string, replacement = 'the school'): string {
+  return text
+    .replace(/\b[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,4}\s+(?:Primary School|Secondary College|High School|Grammar School|Primary|College|Academy|Preschool|Pre-?school|Kindergarten|PS|P\.S\.)\b/g, replacement)
+    .replace(/\b[A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*){0,3}\s+School\b/g, replacement)
+}
+
 /** Ingested listings pass through. Community listings hide the street unless the organiser opted in, and school listings always do. */
 export function redactCommunityPublic<T extends {
+  title?: string | null
+  organiserName?: string | null
   communityKey?: string | null
   locationVisibility?: string | null
   venueName?: string | null
@@ -254,7 +326,17 @@ export function redactCommunityPublic<T extends {
   // flags or childrenInImage survive is still a school/children
   // row, and an ingested row with none of these passes untouched.
   const flags = ev.communityFlags ?? []
-  const school = isSchoolSection(ev.communityKey) || flags.includes('SCHOOL') || flags.includes('SCHOOL_ADDRESS')
+  // Content-school (RED #789 H-B): a listing sited at a Primary/
+  // College/Academy/preschool/kindergarten by its own venue,
+  // address, organiser, title or site copy gets the school
+  // treatment (suburb-only, centroid/no pin, kid-safe image gate)
+  // even with no school section or flag. A mere beneficiary
+  // mention at a named pub does not (schoolContentTreatment).
+  const contentSchool = schoolContentTreatment({
+    section: ev.communityKey, title: ev.title, description: ev.description,
+    venueName: ev.venueName, address: ev.venueAddress, organiserName: ev.organiserName,
+  })
+  const school = isSchoolSection(ev.communityKey) || flags.includes('SCHOOL') || flags.includes('SCHOOL_ADDRESS') || contentSchool
   const gated = !!ev.communityKey || school || flags.includes('SCHOOL_IMAGE') || flags.includes('CHILDREN_IMAGE')
     || !!ev.childrenInImage || ev.locationVisibility === 'SUBURB'
   if (!gated) return ev
@@ -276,7 +358,8 @@ export function redactCommunityPublic<T extends {
     // a redacted school row generalises its venue name to the
     // suburb, whatever form the stored name took.
     if (next.venueName) next.venueName = ev.suburb || 'Neighbourhood spot'
-    if (typeof next.description === 'string') next.description = stripStreetAddresses(next.description)
+    if ('organiserName' in next) next.organiserName = null
+    if (typeof next.description === 'string') next.description = redactSchoolNames(stripStreetAddresses(next.description))
   }
   const flaggedImage = flags.includes('SCHOOL_IMAGE') || flags.includes('CHILDREN_IMAGE')
   if (ev.childrenInImage || flaggedImage || (school && !ev.imageKidSafe)) next.imageUrl = null
@@ -356,12 +439,10 @@ export function filterPublicEventRows<T extends Parameters<typeof isPublicEventR
 }
 
 /**
- * Whether a saver's own saved row must collapse to a tombstone
- * (RED #787 M2): deleted, unapproved, hidden/in-review, or a
- * held-back/private title. Cancelled and duplicate rows stay in
- * full for the saver — they saved it, and the cancellation is
- * exactly what they need to see; discovery surfaces hold those
- * back through PUBLIC_DISCOVERY_AND instead.
+ * Whether a saver's own saved row must collapse to a tombstone:
+ * deleted, unapproved, hidden/in-review, held-back/private
+ * title, cancelled or duplicate (RED #788 H3 declared — no
+ * status history proves a save was made while public).
  */
 /**
  * Date eligibility for a public list that must include ongoing
@@ -401,7 +482,53 @@ export function publicAddressMatch(contains: string) {
       { venueAddress: { contains, mode: 'insensitive' as const } },
       { communityKey: null },
       { OR: [{ locationVisibility: null }, { locationVisibility: { not: 'SUBURB' } }] },
-      { NOT: { communityFlags: { hasSome: ['SCHOOL', 'SCHOOL_ADDRESS'] } } },
+      // Every gate flag, not just the address pair (RED #789 M-C):
+      // a SCHOOL_IMAGE / CHILDREN_IMAGE row is a school/children
+      // row whose street is withheld with its picture.
+      { NOT: { communityFlags: { hasSome: ['SCHOOL', 'SCHOOL_ADDRESS', 'SCHOOL_IMAGE', 'CHILDREN_IMAGE'] } } },
+      { childrenInImage: false },
+    ],
+  }
+}
+
+/**
+ * Description-match arm (RED #789 M-C): raw description text may
+ * only match a search word where the description itself is
+ * public — a suburb-only/school/children row's stored street or
+ * school name in copy must not be findable by typing it, however
+ * the payload strips it. Community PRECISE rows publish their
+ * description, so they keep matching; school-flagged rows do not.
+ */
+export function publicDescriptionMatch(contains: string) {
+  const arm = { description: { contains, mode: 'insensitive' as const } }
+  const noSchoolFlags = { NOT: { communityFlags: { hasSome: ['SCHOOL', 'SCHOOL_ADDRESS', 'SCHOOL_IMAGE', 'CHILDREN_IMAGE'] } } }
+  return {
+    AND: [
+      arm,
+      noSchoolFlags,
+      { childrenInImage: false },
+      {
+        OR: [
+          { communityKey: null, OR: [{ locationVisibility: null }, { locationVisibility: { not: 'SUBURB' } }] },
+          { communityKey: { not: null }, locationVisibility: 'PRECISE', NOT: { communityKey: 'school-fundraisers' } },
+        ],
+      },
+    ],
+  }
+}
+
+/**
+ * Venue-name match arm (RED #789 M-C): a school row's venue name
+ * is generalised to the suburb in every payload, so the stored
+ * school name must not match search either. Non-school venue
+ * names are public and keep matching.
+ */
+export function publicVenueMatch(contains: string) {
+  return {
+    AND: [
+      { venueName: { contains, mode: 'insensitive' as const } },
+      { NOT: { communityFlags: { hasSome: ['SCHOOL', 'SCHOOL_ADDRESS', 'SCHOOL_IMAGE', 'CHILDREN_IMAGE'] } } },
+      { OR: [{ communityKey: null }, { NOT: { communityKey: 'school-fundraisers' } }] },
     ],
   }
 }
@@ -465,12 +592,17 @@ export function listingCta(ev: {
   source?: string | null
 }): { href: string; label: 'Get Tickets' | 'More Info'; external: boolean } | null {
   const community = !!(ev.communityKey || ev.source === 'community')
+  // Stored links leave only through the shared website judgement
+  // (RED #789 M-F): no raw-http fallback (credentials, private
+  // hosts, odd ports rode it) and no site-relative stored path
+  // (a stored /\host or /admin shape is not a first-party link;
+  // the only internal href is the generated own-event path).
   const plain = (raw: string) => {
     const trimmed = raw.trim()
-    if (!trimmed) return ''
-    if (!/^https?:\/\//i.test(trimmed)) return trimmed.startsWith('/') && !trimmed.startsWith('//') ? trimmed : ''
-    const safe = safeWebsiteUrl(trimmed) ?? (trimmed.startsWith('http://') ? trimmed : null)
+    if (!/^https?:\/\//i.test(trimmed)) return ''
+    const safe = safeHttpUrl(trimmed)
     if (!safe) return ''
+    try { if (new URL(safe).port) return '' } catch { return '' }
     return stripTrackingParams(safe) ?? safe
   }
   const ticket = plain(ev.ticketUrl ?? '')
@@ -482,8 +614,8 @@ export function listingCta(ev: {
     if (!href) return null
     return { href, label: 'More Info', external: /^https?:\/\//i.test(href) }
   }
-  if (ticket) return { href: ticket, label: 'Get Tickets', external: /^https?:\/\//i.test(ticket) }
-  if (site && /^https?:\/\//i.test(site)) return { href: site, label: 'More Info', external: true }
+  if (ticket) return { href: ticket, label: 'Get Tickets', external: true }
+  if (site) return { href: site, label: 'More Info', external: true }
   return null
 }
 

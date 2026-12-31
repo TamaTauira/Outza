@@ -30,24 +30,24 @@ const SURFACES: Array<[string, string[]]> = [
   ['lib/newsletter/taste.ts', ['heldBackTitle']],
   ['lib/watch-mail.ts', ['PUBLIC_DISCOVERY_AND', 'redactCommunityPublic']],
   ['lib/watch-shared.ts', ['heldBackTitle']],
-  ['app/api/local/route.ts', ['heldBackTitle', 'redactCommunityPublic', 'hasStoredImage', 'localSchoolTreatment', 'filterPublicEventRows']],
-  ['app/local/listing-load.ts', ['heldBackTitle', 'chooseFeedPin', 'localSchoolTreatment']],
-  ['app/local/poster/[id]/page.tsx', ['redactCommunityPublic', 'titleHeldBack', 'isHiddenFromPublic']],
-  ['lib/board-feed.ts', ['PUBLIC_EVENT_AND', 'heldBackTitle', 'redactCommunityPublic', 'stripCommunityGateFields', 'publicAddressMatch']],
+  ['app/api/local/route.ts', ['titleHeldBack', 'redactCommunityPublic', 'hasStoredImage', 'localSchoolTreatment', 'filterPublicEventRows']],
+  ['app/local/listing-load.ts', ['titleHeldBack', 'chooseFeedPin', 'localSchoolTreatment']],
+  ['app/local/poster/[id]/page.tsx', ['redactCommunityPublic', 'titleHeldBack', 'isHiddenFromPublic', 'schoolContentTreatment', 'redactSchoolNames']],
+  ['lib/board-feed.ts', ['PUBLIC_EVENT_AND', 'heldBackTitle', 'redactCommunityPublic', 'stripCommunityGateFields', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/event-detail.ts', ['PUBLIC_DISCOVERY_AND', 'redactCommunityPublic', 'stripCommunityGateFields', 'filterPublicEventRows', 'isPublicEventRow', 'titleHeldBack']],
-  ['app/api/featured/route.ts', ['PUBLIC_DISCOVERY_AND', 'heldBackTitle', 'redactCommunityPublic']],
+  ['app/api/featured/route.ts', ['PUBLIC_DISCOVERY_AND', 'titleHeldBack', 'redactCommunityPublic']],
   ['lib/sponsorship-store.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows']],
-  ['app/api/ai-search/route.ts', ['redactCommunityPublic', 'heldBackTitle', 'hasStoredImage', 'publicAddressMatch']],
-  ['lib/ai-search-query.ts', ['publicAddressMatch']],
-  ['app/api/itinerary/locate/route.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic', 'chooseFeedPin', 'localSchoolTreatment']],
+  ['app/api/ai-search/route.ts', ['redactCommunityPublic', 'heldBackTitle', 'hasStoredImage', 'publicAddressMatch', 'publicVenueMatch']],
+  ['lib/ai-search-query.ts', ['publicAddressMatch', 'publicDescriptionMatch', 'publicVenueMatch']],
+  ['app/api/itinerary/locate/route.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic', 'chooseFeedPin', 'localSchoolTreatment', 'titleHeldBack']],
   ['app/api/events/stats/route.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'publicSpanEligibility']],
   ['lib/sitemap-data.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'heldBackTitle']],
   ['app/api/me/home/route.ts', ['PUBLIC_DISCOVERY_AND', 'heldBackTitle', 'redactCommunityPublic', 'stripCommunityGateFields']],
   ['app/api/me/saved/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'stripCommunityGateFields', 'hasStoredImage', 'isPublicEventRow']],
   ['app/api/app/v1/me/saved/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'stripCommunityGateFields', 'hasStoredImage', 'isPublicEventRow']],
   ['app/api/me/calendar/route.ts', ['savedRowTombstoned', 'redactCommunityPublic']],
-  ['app/api/me/export/route.ts', ['savedRowTombstoned', 'redactCommunityPublic']],
-  ['app/api/me/collections/route.ts', ['savedRowTombstoned', 'safeHttpUrl']],
+  ['app/api/me/export/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'judgeCollectionSnapshots']],
+  ['app/api/me/collections/route.ts', ['judgeCollectionSnapshots']],
   ['app/api/app/v1/me/following/route.ts', ['PUBLIC_EVENT_AND', 'compareNextEventCandidates']],
   ['lib/app-follows.ts', ['heldBackTitle', 'redactCommunityPublic', 'publicSpanEligibility']],
   ['lib/outings-data.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic']],
@@ -55,6 +55,10 @@ const SURFACES: Array<[string, string[]]> = [
   ['lib/reminder-due.ts', ['PUBLIC_EVENT_AND', 'heldBackTitle', 'redactCommunityPublic']],
   ['lib/community.ts', ['filterPublicEventRows']],
   ['app/promoters/supply.ts', ['PUBLIC_DISCOVERY_AND', 'isPublicEventRow', 'redactCommunityPublic']],
+  ['app/api/local-ads/itinerary/route.ts', ['savedRowTombstoned', 'redactCommunityPublic']],
+  ['app/s/[code]/route.ts', ['savedRowTombstoned']],
+  ['lib/snapshot-judge.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'schoolContentTreatment', 'titleHeldBack']],
+  ['lib/event-redirect-server.ts', ['savedRowTombstoned']],
 ]
 /** Event-touching files that are not public surfaces, with why. */
 const NON_PUBLIC = new Map<string, string>([
@@ -87,7 +91,6 @@ const NON_PUBLIC = new Map<string, string>([
   ['lib/event-image-orphans.ts', 'ingest/pipeline internal, no public payload'],
   ['lib/event-overrides.ts', 'internal/account-scoped, no public event payload'],
   ['lib/event-performance.ts', 'internal/account-scoped, no public event payload'],
-  ['lib/event-redirect-server.ts', 'internal/account-scoped, no public event payload'],
   ['lib/event-store.ts', 'internal/account-scoped, no public event payload'],
   ['lib/images/discover.ts', 'ingest/pipeline internal, no public payload'],
   ['lib/images/display-backfill-run.ts', 'ingest/pipeline internal, no public payload'],
@@ -121,6 +124,13 @@ const NON_PUBLIC = new Map<string, string>([
   ['lib/venue-activity-load.ts', 'owner/partner-scoped surface, own rows only'],
   ['lib/venue-coords.ts', 'ingest/pipeline internal, no public payload'],
   ['lib/verification-pass.ts', 'ingest/pipeline internal, no public payload'],
+  ['app/api/admin/promotions/route.ts', 'admin/ops surface, authenticated, not public payload'],
+  ['app/api/admin/venues/route.ts', 'admin/ops surface, authenticated, not public payload'],
+  ['app/api/local-ads/mine/route.ts', 'owner/partner-scoped surface, own rows only'],
+  ['app/promoter/invoice/[id]/page.tsx', 'owner/partner-scoped surface, own rows only'],
+  ['lib/promotion-email.ts', 'internal/account-scoped, no public event payload'],
+  ['lib/venue-spotlight.ts', 'owner/partner-scoped surface, own rows only'],
+  ['lib/commercial-metrics-load.ts', 'internal/account-scoped, no public event payload'],
 ])
 
 function parse(src: string, path: string): ts.SourceFile {
@@ -128,24 +138,87 @@ function parse(src: string, path: string): ts.SourceFile {
 }
 
 /**
- * Imported names used in call position (callee), spread position,
- * or as a value inside an array/object literal (judgement
- * constants in where clauses). Bare mentions, property names,
- * declaration names and type references do not count.
+ * Judgement names imported from their real module and used on
+ * data (RED #789 M-A): the import SOURCE and original name must
+ * match (an alias or a same-named import from elsewhere does
+ * not pass), and the use must be dataflow-ish — a call whose
+ * argument references a variable derived from a query result,
+ * a callback parameter over one, or a function parameter; a
+ * judgement constant spread/placed inside a query where; never
+ * a bare mention, a type position, or a call on a literal.
  */
+const JUDGEMENT_SOURCES: Record<string, string[]> = {
+  judgeCollectionSnapshots: ['snapshot-judge'],
+  localSchoolTreatment: ['local-feed'],
+  chooseFeedPin: ['local-feed'],
+  safeWebsiteUrl: ['safe-url'],
+  safeHttpUrl: ['safe-url'],
+  compareNextEventCandidates: ['app-follows', 'following', 'saved-scope'],
+}
+function judgementSourceOk(name: string, source: string): boolean {
+  const allowed = JUDGEMENT_SOURCES[name] ?? ['community-shared']
+  return allowed.some((suffix) => source === suffix || source.endsWith(`/${suffix}`) || source.endsWith(suffix))
+}
+
 function importedAndUsed(src: string, path: string): Set<string> {
   const sf = parse(src, path)
-  const imported = new Set<string>()
-  const used = new Set<string>()
-  const collectImports = (node: ts.Node) => {
-    if (ts.isImportSpecifier(node)) imported.add(node.name.text)
-    node.forEachChild(collectImports)
+  const imported = new Map<string, { original: string; source: string }>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    const source = stmt.moduleSpecifier.text
+    const bindings = stmt.importClause?.namedBindings
+    if (bindings && ts.isNamedImports(bindings)) {
+      for (const el of bindings.elements) {
+        imported.set(el.name.text, { original: (el.propertyName ?? el.name).text, source })
+      }
+    }
   }
-  collectImports(sf)
+  // Taint-lite: variables assigned from a prisma/tx/db query,
+  // destructured from one, or callback parameters over one;
+  // function parameters are row-shaped inputs by convention.
+  const tainted = new Set<string>()
+  const collectTaint = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const text = node.initializer.getText()
+      const fromQuery = /\b(?:prisma|tx|db)\.\w+\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy)\b/.test(text)
+        || [...tainted].some((name) => new RegExp(`\\b${name}\\b`).test(text))
+      if (fromQuery) {
+        if (ts.isIdentifier(node.name)) tainted.add(node.name.text)
+        if (ts.isObjectBindingPattern(node.name) || ts.isArrayBindingPattern(node.name)) {
+          for (const el of node.name.elements) if (ts.isIdentifier(el.name)) tainted.add(el.name.text)
+        }
+      }
+    }
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node))) {
+      for (const param of node.parameters) {
+        if (ts.isIdentifier(param.name)) tainted.add(param.name.text)
+      }
+    }
+    node.forEachChild(collectTaint)
+  }
+  collectTaint(sf)
+  const referencesData = (node: ts.Node): boolean => {
+    let found = false
+    const walk = (child: ts.Node) => {
+      if (ts.isIdentifier(child) && tainted.has(child.text)) found = true
+      child.forEachChild(walk)
+    }
+    walk(node)
+    return found
+  }
+  const used = new Set<string>()
   const walk = (node: ts.Node, inImport: boolean) => {
     const nowInImport = inImport || ts.isImportDeclaration(node)
     if (!nowInImport) {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) used.add(node.expression.text)
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const name = node.expression.text
+        // Dataflow-ish: an argument referencing query-derived
+        // data, or a query-builder argument object (where arms).
+        if (node.arguments.some((arg) => referencesData(arg)
+          || !(ts.isStringLiteral(arg) || ts.isNumericLiteral(arg)
+            || arg.kind === ts.SyntaxKind.TrueKeyword || arg.kind === ts.SyntaxKind.FalseKeyword
+            || arg.kind === ts.SyntaxKind.NullKeyword))) used.add(name)
+      }
       if (ts.isSpreadElement(node) && ts.isIdentifier(node.expression)) used.add(node.expression.text)
       if (ts.isSpreadAssignment(node) && ts.isIdentifier(node.expression)) used.add(node.expression.text)
       if (ts.isArrayLiteralExpression(node)) {
@@ -156,7 +229,9 @@ function importedAndUsed(src: string, path: string): Set<string> {
     node.forEachChild((child) => walk(child, nowInImport))
   }
   walk(sf, false)
-  return new Set([...imported].filter((name) => used.has(name)))
+  return new Set([...imported.entries()]
+    .filter(([local, meta]) => used.has(local) && meta.original === local && judgementSourceOk(local, meta.source))
+    .map(([local]) => local))
 }
 
 test('public surfaces call the shared judgement arms', () => {
@@ -171,17 +246,34 @@ test('public surfaces call the shared judgement arms', () => {
 test('discovery: every Event-touching file is classified', () => {
   const root = fileURLToPath(new URL('../', import.meta.url))
   const found: string[] = []
+  // Discovery shapes (RED #789 M-A): dot access on any client
+  // alias, bracket access, raw SQL naming the Event table,
+  // include/select of the event relation, and non-TS sources.
+  const touchesEvent = (src: string) =>
+    /\b\w+\.event\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
+    || /\b(?:prisma|tx|db|client)\s*\[\s*['"]event['"]\s*\]/.test(src)
+    || /\$(?:queryRaw|executeRaw)(?:Unsafe)?\b[\s\S]{0,600}?\b(?:FROM|JOIN|UPDATE|INTO)\s+"?Event"?\b/.test(src)
+    || /\b(?:include|select)\s*:\s*\{[\s\S]{0,400}?\bevent\s*:\s*(?:true|\{)/.test(src)
   const walkDir = (dir: string, rel: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name
       if (entry.isDirectory()) walkDir(join(dir, entry.name), childRel)
-      else if (/\.(ts|tsx)$/.test(entry.name) && !entry.name.endsWith('.test.ts')) {
+      else if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
         const src = readFileSync(join(dir, entry.name), 'utf8')
-        if (/\b(?:prisma|tx|db)\.event\./.test(src)) found.push(childRel)
+        if (touchesEvent(src)) found.push(childRel)
       }
     }
   }
   for (const top of ['app', 'lib', 'components']) walkDir(join(root, top), top)
+  const routesForEvidence: string[] = []
+  const collectRoutes = (dir: string, rel: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) collectRoutes(join(dir, entry.name), childRel)
+      else if (/\.(ts|tsx)$/.test(entry.name)) routesForEvidence.push(`app/${childRel}`)
+    }
+  }
+  collectRoutes(join(root, 'app'), '')
   const surfacePaths = new Set(SURFACES.map(([path]) => path))
   for (const rel of found) {
     assert.ok(
@@ -189,17 +281,61 @@ test('discovery: every Event-touching file is classified', () => {
       `${rel} touches Event and is unclassified — add it to SURFACES with its judgement arms, or NON_PUBLIC with a rationale`,
     )
   }
+  // NON_PUBLIC evidence (RED #789 M-A): the rationale category
+  // must be evidenced in the file — an auth/ownership guard for
+  // admin/owner surfaces, a write/beacon shape, or an internal
+  // pipeline marker — not merely asserted in this map.
+  const EVIDENCE: Array<[RegExp, RegExp]> = [
+    [/^admin/, /getSessionUser|requireAdmin|isAdmin|forbidden|unauthorized|auth\(\)|role !== 'ADMIN'|role === 'ADMIN'/],
+    [/^owner/, /getSessionUser|promoterId|userId|owner|actor|venueId|organisationId|membership/i],
+    [/^write\/beacon/, /NextResponse|new Response|status: 20[024]|record|bump|increment/],
+    [/^(internal|ingest)/, /cron|ingest|backfill|pipeline|internal|queue|process\.env|owner|account|userId|promoter/i],
+  ]
   for (const [rel, rationale] of NON_PUBLIC) {
     assert.ok(rationale.length > 10, `${rel} rationale recorded`)
     assert.ok(found.includes(rel), `${rel} classified but no longer touches Event — remove the stale entry`)
+    const src = read(rel)
+    const rule = EVIDENCE.find(([category]) => category.test(rationale))
+    // Caller evidence: a lib module with no guard of its own is
+    // evidenced by an authenticated/cron caller route importing
+    // it — the classification follows the door, not the helper.
+    const base = rel.replace(/\.(ts|tsx)$/, '')
+    const callerEvidence = found.concat(routesForEvidence).some((candidate) => {
+      if (candidate === rel || !candidate.startsWith('app/')) return false
+      const candidateSrc = read(candidate)
+      return (candidateSrc.includes(`@/${base}`) || candidateSrc.includes(`/${base.split('/').pop()}'`))
+        && /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'/.test(candidateSrc)
+    })
+    assert.ok(rule && (rule[1].test(src) || callerEvidence), `${rel} NON_PUBLIC rationale "${rationale}" is evidenced in the file or its authenticated caller`)
   }
+  // Census arithmetic (RED #789 Low): every found file is
+  // classified exactly once; the counts sum to the discovery.
+  const overlap = [...surfacePaths].filter((path) => NON_PUBLIC.has(path))
+  assert.deepEqual(overlap, [], 'no file is both a surface and NON_PUBLIC')
+  assert.equal(
+    found.filter((rel) => surfacePaths.has(rel)).length
+      + found.filter((rel) => NON_PUBLIC.has(rel)).length,
+    found.length,
+    'surfaces + NON_PUBLIC = discovered Event-touching files',
+  )
+})
+
+test('self-check: alias, wrong-source and literal calls do not pass the census', () => {
+  const alias = `import { heldBackTitle as judge } from '@/lib/community-shared'\nexport const f = (row: any) => judge(row.title)`
+  assert.equal(importedAndUsed(alias, 'x.ts').has('heldBackTitle'), false)
+  const wrongSource = `import { heldBackTitle } from './evil'\nexport const f = (row: any) => heldBackTitle(row.title)`
+  assert.equal(importedAndUsed(wrongSource, 'x.ts').has('heldBackTitle'), false)
+  const literal = `import { heldBackTitle } from '@/lib/community-shared'\nexport const f = () => heldBackTitle('Gig')`
+  assert.equal(importedAndUsed(literal, 'x.ts').has('heldBackTitle'), false)
+  const real = `import { heldBackTitle } from '@/lib/community-shared'\nexport const f = (row: any) => heldBackTitle(row.title)`
+  assert.equal(importedAndUsed(real, 'x.ts').has('heldBackTitle'), true)
 })
 
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v16'],
+    ['app/api/featured/route.ts', 'featured-v17'],
     ['app/api/events/stats/route.ts', 'event-stats-v5'],
-    ['lib/event-detail.ts', 'event-core-v23'],
+    ['lib/event-detail.ts', 'event-core-v24'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)

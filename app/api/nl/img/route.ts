@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { displayMasterUrl, eventPictureFrom } from '@/lib/images/display-spec'
+import { displayMasterUrl, eventPictureFrom, parseDisplayManifest } from '@/lib/images/display-spec'
 import { assertPublicImageUrl, categoryFillJpeg, renderEmailImageWithMeta, sourceForEmail, type EmailKind } from '@/lib/newsletter/images'
 import { nlImgQuery, parseSchema } from '@/lib/api-schemas'
 import { hasStoredImage, publicImageAllowed, redactCommunityPublic } from '@/lib/community-shared'
@@ -14,12 +14,22 @@ export const runtime = 'nodejs'
  * render-failed, invalid id and error are indistinguishable —
  * same generic art, same private/no-store cache, same constant
  * diagnostics. No category, input-width or cache oracle.
- * Served pictures declare their recall bound in the header
- * below: max-age 3600 + SWR 300 = 65 minutes at most.
+ * Timing is declared, not hidden (RED #789 M-B): a served
+ * picture fetches/renders its source and a placeholder renders
+ * generic art, so response time can differ; the placeholder
+ * carries a small floor (below) to blunt the cheapest
+ * distinction, and no claim of timing indistinguishability is
+ * made. Cache headers are a bound for compliant caches only —
+ * a mail client or proxy that ignores them can hold a served
+ * picture longer; there is no recall guarantee.
  */
+const PLACEHOLDER_FLOOR_MS = 120
 async function placeholder(kind: EmailKind) {
+  const started = Date.now()
   const diag = { 'x-nl-img-served': 'placeholder', 'x-nl-img-input-width': '0' }
   const rendered = await categoryFillJpeg('Event', kind)
+  const wait = PLACEHOLDER_FLOOR_MS - (Date.now() - started)
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
   if (!rendered) return new NextResponse(null, { status: 404, headers: { 'x-robots-tag': 'noindex', 'cache-control': 'private, no-store', ...diag } })
   return new NextResponse(new Uint8Array(rendered.body), {
     headers: {
@@ -90,8 +100,17 @@ export async function GET(req: NextRequest) {
     const opened = redactCommunityPublic(event)
     const need = kind === 'thumb' ? 960 : 1200
     const picture = eventPictureFrom(opened)
+    // Display binding (RED #789 M-B): the derivative serves
+    // FIRST only when its manifest sourceUrl verifies against
+    // the row's current imageUrl. An unbound (legacy) or
+    // mismatched manifest never leads — source/raw lead and the
+    // derivative is a last fallback only when unbound; a
+    // mismatched manifest does not serve at all.
+    const manifest = parseDisplayManifest(opened.imageDisplay)
+    const displayBound = !!manifest?.sourceUrl && manifest.sourceUrl === (opened.imageUrl ?? '').trim()
+    const displayMismatched = !!manifest?.sourceUrl && !displayBound
     const masterWidth = picture ? picture.widths[picture.widths.length - 1] : 0
-    const displayUrl = picture ? assertPublicImageUrl(displayMasterUrl(picture, 'webp')) : null
+    const displayUrl = picture && !displayMismatched ? assertPublicImageUrl(displayMasterUrl(picture, 'webp')) : null
     const sourceUrl = assertPublicImageUrl(sourceForEmail(opened))
     const rawUrl = hasStoredImage(opened.imageUrl) ? assertPublicImageUrl(opened.imageUrl!.trim()) : null
 
@@ -99,14 +118,15 @@ export async function GET(req: NextRequest) {
     const push = (url: string | null, served: 'display' | 'source') => {
       if (url && !attempts.some((a) => a.url === url)) attempts.push({ url, served })
     }
-    if (displayUrl && masterWidth >= need) {
+    if (displayUrl && displayBound && masterWidth >= need) {
       push(displayUrl, 'display')
       push(sourceUrl, 'source')
+      push(rawUrl, 'source')
     } else {
       push(sourceUrl, 'source')
+      push(rawUrl, 'source')
       push(displayUrl, 'display')
     }
-    push(rawUrl, 'source')
     if (!attempts.length) return placeholder(kind)
 
     let inputWidth = event.imageWidth ?? 0
@@ -120,11 +140,9 @@ export async function GET(req: NextRequest) {
       return new NextResponse(new Uint8Array(rendered.body), {
         headers: {
           'content-type': rendered.contentType,
-          // Recall bound: a picture pulled after serving may live
-          // in a shared/browser cache for max-age (3600s) plus the
-          // stale-while-revalidate window (300s) — 65 minutes at
-          // most, balanced against email clients re-fetching art
-          // on every open for the life of the message.
+          // Compliant-cache bound only (RED #789 M-B): max-age
+          // 3600s + SWR 300s for caches that honour them; mail
+          // clients/proxies may hold longer. No recall guarantee.
           'cache-control': 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=300',
           'x-robots-tag': 'noindex',
           'x-nl-img-served': attempt.served,

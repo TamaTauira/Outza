@@ -2,7 +2,7 @@
  * One neighbourhood feed. Local sales and community submissions share a section
  * and a date, and the same real-world listing is shown once.
  */
-import { normaliseTitleForJudgement, stripStreetAddresses, suburbMatches } from '@/lib/community-shared'
+import { redactSchoolNames, schoolContentTreatment, stripStreetAddresses, suburbMatches } from '@/lib/community-shared'
 
 export interface FeedItem {
   id: string
@@ -130,7 +130,7 @@ export function sectionForText(title: string, description?: string | null, categ
   // A school-holiday program is a family activity, not a school fundraiser:
   // claim it before the bare "school" keyword below files it as a fete.
   if (/\bschool[- ]holidays?\b/i.test(title)) return 'kids-family'
-  if (/\b(school|fete|sausage sizzle)\b/i.test(text)) return 'school-fundraisers'
+  if (schoolContentTreatment({ title, description })) return 'school-fundraisers'
   if (/\b(markets?|farmers)\b/i.test(title)) return 'farmers-markets'
   // The 2026-12 sections claim by title, in this order, before the broader
   // text rules below: a school-run night has already been claimed by the
@@ -175,15 +175,10 @@ export function sectionForLocal(listing: { category: string; title: string; desc
 
 /**
  * School treatment by content, not section/title only (RED #788
- * H2): a listing is school-sited when its section is the school
- * shelf, or school/fete/sausage-sizzle appears in title,
- * description, venue or address, or a kids-family listing names
- * a school anywhere in that text. "School holidays" alone is a
- * season, not a site — it is removed before judging, so a
- * holiday program at a library keeps its address, while the
- * same program at a named school (venue/address says so) gets
- * suburb-only treatment: centroid pin, no street address, no
- * postcode/organiser/website, street text stripped from copy.
+ * H2, broadened RED #789 H-B): suburb-only treatment — centroid
+ * pin, no street address, no postcode/organiser/website, street
+ * and school-name text stripped from copy, no picture unless
+ * kid-safe — for a listing sited at an institution by content.
  */
 export function localSchoolTreatment(input: {
   section?: string | null
@@ -193,12 +188,11 @@ export function localSchoolTreatment(input: {
   address?: string | null
   organiserName?: string | null
 }): boolean {
-  if (input.section === 'school-fundraisers') return true
-  const text = normaliseTitleForJudgement(
-    [input.title, input.description, input.venueName, input.address, input.organiserName]
-      .filter(Boolean).join(' '),
-  ).replace(/\bschool[- ]holidays?\b/gi, ' ')
-  return /\b(schools?|fete|sausage sizzle)\b/i.test(text)
+  // One predicate, shared with redactCommunityPublic (RED #789
+  // H-B): Primary/College/Academy/preschool/kindergarten/PS
+  // content, site-vs-mention, old-school/fundraiser-at-a-pub
+  // balance — lib/community-shared schoolContentTreatment.
+  return schoolContentTreatment(input)
 }
 
 /** Strip a school-sited Local listing to its public shape. */
@@ -208,6 +202,7 @@ export function stripLocalSchoolFields<T extends {
   organiserName?: string | null
   websiteUrl?: string | null
   description?: string | null
+  imageUrl?: string | null
 }>(row: T): T {
   return {
     ...row,
@@ -215,7 +210,11 @@ export function stripLocalSchoolFields<T extends {
     postcode: null,
     organiserName: null,
     websiteUrl: null,
-    description: typeof row.description === 'string' ? stripStreetAddresses(row.description) : row.description,
+    // Kid-safe image gate (RED #789 H-B): a Local listing carries
+    // no kid-safe attestation, so a content-school picture is
+    // withheld whole, asset variants included by the caller.
+    ...('imageUrl' in row ? { imageUrl: null } : {}),
+    description: typeof row.description === 'string' ? redactSchoolNames(stripStreetAddresses(row.description)) : row.description,
   }
 }
 

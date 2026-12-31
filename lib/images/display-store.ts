@@ -79,6 +79,7 @@ export async function prepareEventDisplay(eventId: string, opts: { force?: boole
           v: DISPLAY_VERSION,
           pending: false,
           hash,
+          sourceUrl: ev.imageUrl,
           base: publicUrl(folder),
           widths: built.widths,
           attempts: (manifest?.attempts ?? 0) + 1,

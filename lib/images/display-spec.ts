@@ -12,6 +12,8 @@ export interface DisplayManifest {
   failed?: boolean
   attempts?: number
   hash?: string
+  /** Stored imageUrl this derivative was built from (RED #789 M-B). */
+  sourceUrl?: string
   base?: string
   widths?: number[]
   /** Source artwork is below the card minimum. The page shows holding art instead. */
@@ -69,6 +71,7 @@ export function parseDisplayManifest(value: unknown): DisplayManifest | null {
 }
 
 export function eventPictureFrom(row: {
+  imageUrl?: string | null
   imageWidth?: number | null
   imageHeight?: number | null
   imageColor?: string | null
@@ -76,6 +79,11 @@ export function eventPictureFrom(row: {
   imageDisplay?: unknown
 } | null | undefined): EventPicture | null {
   const manifest = parseDisplayManifest(row?.imageDisplay)
+  // Bound manifests verify against the current imageUrl; a
+  // mismatch is a replaced picture's derivative and never serves.
+  // Legacy unbound manifests (no sourceUrl) still resolve here —
+  // the email door orders them after the source (nl/img M-B).
+  if (manifest?.sourceUrl && row?.imageUrl && manifest.sourceUrl !== row.imageUrl.trim()) return null
   const widths = (manifest?.widths ?? []).filter((w) => Number.isFinite(w) && w > 0)
   if (!manifest || manifest.pending || !manifest.base || !widths.length) return null
   const width = row?.imageWidth ?? null
@@ -167,9 +175,11 @@ export function sanitisePublicImage<T extends { imageUrl?: string | null; imageD
   // A whitespace-only imageUrl is an absent image: the manifests and
   // blur are that absent picture and clear with it.
   if (!row.imageUrl?.trim()) return { ...row, imageUrl: null, imageDisplay: null, imageAsset: null, imageWidth: null, imageHeight: null, imageColor: null, imageBlur: null }
+  const manifest = parseDisplayManifest(row.imageDisplay)
+  const boundMismatch = !!manifest?.sourceUrl && manifest.sourceUrl !== row.imageUrl.trim()
   return {
     ...row,
-    imageDisplay: publicDisplayManifest(row.imageDisplay),
+    imageDisplay: boundMismatch ? null : publicDisplayManifest(row.imageDisplay),
     imageAsset: publicImageAsset(row.imageAsset as Parameters<typeof publicImageAsset>[0]),
   }
 }

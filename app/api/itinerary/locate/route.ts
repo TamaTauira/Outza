@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { coordsFitCity } from '@/lib/travel'
 import { geocode, geocodeCached, simplifyQuery, type Geo } from '@/lib/geocode'
 import { itineraryLocateBody, parseSchema } from '@/lib/api-schemas'
-import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, heldBackTitle, PUBLIC_DISCOVERY_AND, filterPublicEventRows, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, titleHeldBack, PUBLIC_DISCOVERY_AND, filterPublicEventRows, redactCommunityPublic } from '@/lib/community-shared'
 import { chooseFeedPin, localSchoolTreatment, refineStoredSection, sectionForLocal } from '@/lib/local-feed'
 import { LOCATE_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 import { placeFromText } from '@/lib/venue-place'
@@ -47,7 +47,7 @@ export async function POST(req: Request) {
       : []
     const canonicalById = new Map(canonicals.map((l) => [l.id, l]))
     const judgedLocals = locals.map((l) => (l.duplicateOfId ? canonicalById.get(l.duplicateOfId) : l))
-      .filter((l): l is NonNullable<typeof l> => !!l && l.status === 'APPROVED' && !l.duplicateOfId && l.expiresAt >= new Date() && !heldBackTitle(l.title))
+      .filter((l): l is NonNullable<typeof l> => !!l && l.status === 'APPROVED' && !l.duplicateOfId && l.expiresAt >= new Date() && !titleHeldBack(l.title))
     const localPinByStopId = new Map<string, { lat: number; lng: number } | null>()
     locals.forEach((l, i) => {
       const judged = l.duplicateOfId ? canonicalById.get(l.duplicateOfId) : l

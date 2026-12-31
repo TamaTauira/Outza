@@ -376,6 +376,7 @@ async function applyManageAction(current: ManageableListing, body: Record<string
       data: { approvalState: next.approvalState, deletedAt: new Date(), organiserEditedAt: new Date() },
     })
     await audit(current.id, next.audit, 'removed by the poster', actorId)
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {}) // moderation invalidation (RED #789 Low)
     return { ok: true as const, status: 200, removed: true }
   }
   const parsed = parseCommunity({
@@ -422,6 +423,7 @@ async function applyManageAction(current: ManageableListing, body: Record<string
   })
   await audit(current.id, 'EDIT', parsed.flags.join(',') || null, actorId)
   if (higher && current.approvalState === 'APPROVED') await audit(current.id, 'HOLD', 'edit raised a review flag', actorId)
+  await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {}) // edit/hold changes public fields or visibility
   return { ok: true as const, status: 200, review: higher }
 }
 
@@ -503,6 +505,7 @@ export async function noteCommunityReport(eventId: string) {
     const flags = [...new Set([...(ev.communityFlags ?? []), 'REPORTED'])]
     await prisma.event.update({ where: { id: ev.id }, data: { approvalState: 'PENDING', communityFlags: flags } })
     await audit(ev.id, 'HOLD', `${reporters} distinct identified reporters`)
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {}) // report-hold invalidation
   }
 }
 

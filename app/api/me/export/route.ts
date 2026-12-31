@@ -3,6 +3,8 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { buildConsumerExport, NEWSLETTER_CLICKS_PER_SEND_CAP, secretKeyPaths } from '@/lib/account-data'
 import { COMMUNITY_REDACTION_SELECT, redactCommunityPublic, savedRowTombstoned } from '@/lib/community-shared'
+import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT, type CollectionSnapshot } from '@/lib/snapshot-judge'
+import { cleanItineraryItems } from '@/lib/itinerary-sync'
 
 export const dynamic = 'force-dynamic'
 
@@ -173,16 +175,88 @@ export async function GET() {
   ])
   if (!user) return unauthorized()
 
+  // Snapshot sections judge against live rows (RED #789 M-D):
+  // collections, itinerary stops and Together items are rebuilt
+  // from public fields or tombstoned; unknown/local-unknown
+  // fail closed. Custom itinerary stops are the account's own
+  // words and keep them. Bounds: ids deduped and capped, lookup
+  // errors tombstone instead of trusting stored snapshots.
+  const snapshotOf = (raw: unknown): CollectionSnapshot | null => {
+    if (!raw || typeof raw !== 'object') return null
+    const e = raw as Record<string, unknown>
+    if (typeof e.id !== 'string' || !e.id) return null
+    const str = (v: unknown) => (typeof v === 'string' ? v : null)
+    return {
+      id: e.id.slice(0, 160), title: str(e.title) ?? '', date: (str(e.date) ?? '').slice(0, 10),
+      time: str(e.time), venueName: str(e.venueName) ?? '', suburb: str(e.suburb),
+      city: str(e.city), category: str(e.category), imageUrl: str(e.imageUrl),
+      isFree: e.isFree === true, price: str(e.price), href: str(e.href),
+    }
+  }
+  const collectionSnapshots = collections.flatMap((c) => (Array.isArray(c.events) ? c.events : []))
+    .map(snapshotOf).filter((e): e is CollectionSnapshot => !!e)
+  const itineraryItems = cleanItineraryItems(itinerary?.items)
+  const planEventIds = plans.flatMap((plan) => plan.items.map((item) => item.eventId).filter((id): id is string => !!id))
+  const judgeIds = [...new Set([
+    ...collectionSnapshots.map((e) => e.id),
+    ...itineraryItems.filter((item) => item.kind === 'event').map((item) => item.id),
+    ...planEventIds,
+  ])].slice(0, 2000)
+  const [judgeEvents, judgeLocals] = judgeIds.length ? await Promise.all([
+    prisma.event.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_EVENT_SELECT })
+      .catch((err) => { console.error('[export] snapshot judge failed', err); return [] }),
+    prisma.localListing.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_LOCAL_SELECT })
+      .catch((err) => { console.error('[export] local snapshot judge failed', err); return [] }),
+  ]) : [[], []]
+  const judgedById = new Map(
+    judgeCollectionSnapshots(
+      [...new Map([...collectionSnapshots,
+        ...itineraryItems.filter((item) => item.kind === 'event').map((item) => snapshotOf(item)!),
+        ...planEventIds.map((id) => snapshotOf({ id, title: '', date: '' })!),
+      ].map((e) => [e.id, e])).values()],
+      judgeEvents as never, judgeLocals as never,
+    ).map((e) => [e.id, e]),
+  )
+  const judgedCollections = collections.map((c) => ({
+    ...c,
+    events: (Array.isArray(c.events) ? c.events : []).map(snapshotOf)
+      .filter((e): e is CollectionSnapshot => !!e)
+      .map((e) => judgedById.get(e.id) ?? e),
+  }))
+  const judgedItinerary = itinerary ? {
+    ...itinerary,
+    items: itineraryItems.map((item) => {
+      if (item.kind === 'custom') return item
+      const judged = judgedById.get(item.id)
+      if (!judged || judged.title === 'Listing no longer available') {
+        return { ...item, title: 'Listing no longer available', venueName: null, suburb: null, href: null, place: null, city: null, lat: null, lng: null, imageUrl: null }
+      }
+      return { ...item, title: judged.title, date: judged.date, time: judged.time, venueName: judged.venueName, suburb: judged.suburb, city: judged.city, href: judged.href, imageUrl: judged.imageUrl }
+    }),
+  } : null
+  const judgedPlans = plans.map((plan) => ({
+    ...plan,
+    items: plan.items.map((item) => {
+      if (!item.eventId) return item
+      const judged = judgedById.get(item.eventId)
+      if (!judged || judged.title === 'Listing no longer available') {
+        return { ...item, title: 'Listing no longer available', address: null }
+      }
+      return { ...item, title: judged.title, address: judged.venueName || judged.suburb }
+    }),
+  }))
+
+
   const body = buildConsumerExport({
     exportedAt: new Date(),
     user,
     savedEvents: saved.map((row) => ({ ...row, event: exportEvent(row.event as ExportEvent) })),
     attendances: attending.map((row) => ({ ...row, event: exportEvent(row.event as ExportEvent) })),
-    collections,
-    itinerary,
+    collections: judgedCollections,
+    itinerary: judgedItinerary,
     localListings: localListings as unknown as Record<string, unknown>[],
     communityListings: communityListings as unknown as Record<string, unknown>[],
-    togetherPlans: plans as unknown as Record<string, unknown>[],
+    togetherPlans: judgedPlans as unknown as Record<string, unknown>[],
     venueFollows,
     promoterFollows,
     eventSignals: eventSignals.map((s) => ({ kind: s.kind, eventId: s.eventId, eventTitle: s.event.title, createdAt: s.createdAt })),
