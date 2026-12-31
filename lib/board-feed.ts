@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicSearchWords, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, isCancelledStatus, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicSearchWords, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -60,7 +60,6 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
   const where: Prisma.EventWhereInput = {
     duplicateOfId: null,
     deletedAt: null,
-    status: { not: 'CANCELLED' },
   }
   const actMisfile: Prisma.EventWhereInput = {
     OR: [
@@ -150,7 +149,7 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
   }
   const price = priceWhere({ isFree: a.isFree, maxPrice: a.maxPrice ?? null })
   if (price) and.push(price)
-  and.push(...PUBLIC_EVENT_AND)
+  and.push(...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE)
   // Today's listings, plus anything still inside its own calendar span: a
   // multi-day endDate still to run, or an after-midnight finish from
   // yesterday. A future endsAt on its own no longer qualifies a row — a
@@ -203,7 +202,7 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
   if (city && CITY_NAMES.includes(city)) {
     const def = cityDef(city)
     shown = shown.filter((e) => {
-      if (isPastEvent(e) || hiddenFromPublic(e) || titleHeldBack(e.title)) return false
+      if (isPastEvent(e) || hiddenFromPublic(e) || titleHeldBack(e.title) || isCancelledStatus(e.status)) return false
       const blob = [e.venueAddress, e.venueName, e.suburb].filter(Boolean).join(' ')
       if (addressInOtherState(blob, def) || namesAnotherTown(city, e)) return false
       // A region member's event is measured against its own city, not the board's:
@@ -213,7 +212,7 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
       return true
     })
   } else {
-    shown = shown.filter((e) => !isPastEvent(e) && !hiddenFromPublic(e) && !titleHeldBack(e.title))
+    shown = shown.filter((e) => !isPastEvent(e) && !hiddenFromPublic(e) && !titleHeldBack(e.title) && !isCancelledStatus(e.status))
   }
   // Search-oracle hold (RED #790 H2): a word that only matched
   // a redacted title/venue/address in SQL does not return the
@@ -536,7 +535,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v25'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v26'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

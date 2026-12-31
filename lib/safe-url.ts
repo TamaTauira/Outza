@@ -111,14 +111,15 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
     let url: URL
     try { url = new URL(trimmed) } catch { return null }
     if (url.username || url.password) return null
-    // Ports (RED 793 M9): a public venue/ticket site on :8443
-    // is legitimate; port 0 and privileged/service ports
-    // (22 ssh, 25 smtp, 53, 111, 389, 445, 3306, 5432, 6379,
-    // 9200, 27017...) are never a public website door.
+    // Port allowlist (RED 796 M6): the scheme default (no
+    // explicit port) plus the one explicitly legitimate
+    // alternate-https port, 8443, declared here. Every other
+    // explicit port — service, dev, or arbitrary (:8081,
+    // :9001) — is refused; a denylist always misses one.
     if (url.port) {
       const port = Number(url.port)
-      const servicePorts = new Set([0, 21, 22, 23, 25, 53, 69, 111, 135, 139, 389, 445, 465, 587, 636, 873, 993, 995, 1433, 1521, 2049, 2375, 2376, 3000, 3306, 3389, 5000, 5432, 5900, 6379, 6443, 7000, 8000, 8080, 8888, 9000, 9090, 9200, 9300, 10000, 11211, 15672, 26379, 27017])
-      if (!Number.isInteger(port) || port < 1024 || servicePorts.has(port)) return null
+      const ALLOWED_PORTS = new Set([8443])
+      if (!ALLOWED_PORTS.has(port)) return null
     }
     if (!url.hostname.includes('.') && !url.hostname.includes(':')) return null
     if (isPrivateHost(url.hostname)) return null

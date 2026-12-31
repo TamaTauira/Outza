@@ -4,7 +4,7 @@
  */
 import { CATEGORIES } from '@/lib/categories'
 import { CITY_NAMES, cityDef } from '@/lib/cities'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { readPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { bestSourceUrl } from '@/lib/images/source-url-client'
@@ -354,8 +354,7 @@ export function priorLiveListingWhere(promoterId: string, excludeEventId?: strin
   return {
     promoterId,
     duplicateOfId: null,
-    status: { not: 'CANCELLED' },
-    AND: [...PUBLIC_EVENT_AND],
+    AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE],
     ...(excludeEventId ? { id: { not: excludeEventId } } : {}),
   }
 }

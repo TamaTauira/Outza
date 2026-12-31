@@ -21,7 +21,7 @@ import { Calendar } from '@/components/ui/calendar'
 import { HeroCard } from '@/components/hero-card'
 import { CityPicker } from '@/components/city-picker'
 import { SearchBar } from '@/components/search-bar'
-import { sectionByKey } from '@/lib/community-shared'
+import { sectionByKey, isCancelledStatus } from '@/lib/community-shared'
 import { categoryIcon, dayLabel } from '@/lib/board'
 import { listPriceLabel } from '@/lib/price'
 import { formatBoardRange } from '@/lib/listing-window'
@@ -974,7 +974,7 @@ function toBoardEvent(ev: LocalItem): BoardEvent {
 
 function BoardCard({ ev, hot, onHot, saved, onSave, onOpen }: { ev: LocalItem; hot: boolean; onHot: (key: string | null) => void; saved: boolean; onSave: () => void; onOpen: () => void }) {
   const section = sectionByKey(ev.section)
-  const status = ev.status === 'CANCELLED' ? 'Cancelled' : ev.status === 'POSTPONED' ? 'Postponed' : ''
+  const status = isCancelledStatus(ev.status) ? 'Cancelled' : ev.status === 'POSTPONED' ? 'Postponed' : ''
   const when = formatBoardRange({ date: ev.date, time: ev.time, endTime: ev.endTime, city: ev.city })
   const price = listPriceLabel(ev.isFree, ev.price)
   const place = listPlaceLine([ev.suburb, status, ev.venue ? 'Venue' : ''].filter(Boolean).join(' · '), when.endNote)

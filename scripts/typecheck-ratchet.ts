@@ -13,13 +13,14 @@ export function prefixOf(entry: string): string {
   return entry.replace(CONTEXT_SUFFIX, '')
 }
 
-/** Ratchet key is the whole file|code|message prefix: a
- * message swap is growth, never a free migration. */
+/** Ratchet key is the whole signature, context hash
+ * included: a message or context swap is growth. */
 export function countsByPrefix(entries: string[]): Map<string, number> {
   const counts = new Map<string, number>()
   for (const e of entries) {
-    const key = prefixOf(e)
-    counts.set(key, (counts.get(key) ?? 0) + 1)
+    // Whole signature, context hash included (RED 796 M3):
+    // a context swap is a different error, never a free swap.
+    counts.set(e, (counts.get(e) ?? 0) + 1)
   }
   return counts
 }
@@ -27,9 +28,9 @@ export function countsByPrefix(entries: string[]): Map<string, number> {
 export function ratchetGrowth(mine: string[], base: string[]): string[] {
   const grown: string[] = []
   const theirs = countsByPrefix(base)
-  for (const [prefix, n] of countsByPrefix(mine)) {
-    const allowed = theirs.get(prefix) ?? 0
-    if (n > allowed) grown.push(`${prefix} (${allowed} on main -> ${n} here)`)
+  for (const [signature, n] of countsByPrefix(mine)) {
+    const allowed = theirs.get(signature) ?? 0
+    if (n > allowed) grown.push(`${signature} (${allowed} on main -> ${n} here)`)
   }
   if (mine.length > base.length) grown.push(`total (${base.length} on main -> ${mine.length} here)`)
   return grown
@@ -99,9 +100,20 @@ export function fetchBaseBaseline(opts: {
   }
 }
 
+/** Genuinely third-party/vendored JS under public/, named
+ * (RED 796 M3): the abacus-viz prototype runtime and any
+ * minified bundle. Everything else under public/ — the
+ * hand-rolled service worker public/sw.js first of all — is
+ * first-party. */
+const VENDORED_PUBLIC_DIRS = new Set(['abacus-viz'])
+/** Named vendored files: the MapLibre GL worker bundle shipped
+ * verbatim for the map (third-party, generated). */
+const VENDORED_PUBLIC_FILES = new Set(['public/maplibre-gl-worker.mjs'])
+
 /** Every first-party JS file checkJs must discover: app/lib/
- * components/scripts/src and the repo root, never public/
- * vendored JS, node_modules or build output. */
+ * components/scripts/src, public/ first-party JS and the
+ * repo root, never vendored JS, node_modules or build
+ * output. */
 export function discoverFirstPartyJs(root: string): string[] {
   const found: string[] = []
   const walk = (dir: string, rel: string) => {
@@ -110,12 +122,13 @@ export function discoverFirstPartyJs(root: string): string[] {
     for (const entry of entries) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
-        if (['node_modules', '.next', '.build', 'public', '.git'].includes(entry.name)) continue
+        if (['node_modules', '.next', '.build', '.git'].includes(entry.name)) continue
+        if (rel === 'public' && VENDORED_PUBLIC_DIRS.has(entry.name)) continue
         walk(join(dir, entry.name), childRel)
-      } else if (/\.(js|mjs|cjs)$/.test(entry.name)) found.push(childRel)
+      } else if (/\.(js|mjs|cjs)$/.test(entry.name) && !/\.min\.(js|mjs|cjs)$/.test(entry.name) && !VENDORED_PUBLIC_FILES.has(childRel)) found.push(childRel)
     }
   }
-  for (const top of ['app', 'lib', 'components', 'scripts', 'src']) walk(join(root, top), top)
+  for (const top of ['app', 'lib', 'components', 'scripts', 'src', 'public']) walk(join(root, top), top)
   let rootEntries: import('node:fs').Dirent[]
   try { rootEntries = readdirSync(root, { withFileTypes: true }) } catch { rootEntries = [] }
   for (const entry of rootEntries) {

@@ -869,7 +869,7 @@ test('the suburbs fill fetches its set in one statement, with the walk’s where
   assert.doesNotMatch(region, /scanInChunks\(/, 'the suburbs fill no longer walks its set in chunks')
   assert.match(region, /boardCitiesFor\(city\.name\)/, 'the one fetch reads the board’s member cities, as the walk did')
   assert.match(region, /duplicateOfId: null/, 'the one fetch keeps the walk’s duplicate filter')
-  assert.match(region, /status: \{ not: 'CANCELLED' \}/, 'the one fetch keeps the walk’s status filter')
+  assert.match(region, /NOT_CANCELLED_STATUS_WHERE/, 'the one fetch keeps the walk’s status filter, compound-aware (red796 H-B)')
   assert.match(region, /suburb: \{ not: null \}/, 'the one fetch keeps the walk’s suburb filter')
   assert.match(region, /PUBLIC_EVENT_AND/, 'the one fetch keeps the walk’s public-event conditions')
   assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')

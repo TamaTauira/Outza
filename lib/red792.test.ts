@@ -15,7 +15,7 @@ import { GET as nlImgGet } from '../app/api/nl/img/route'
 const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 
 test('H1 signed-in collections POST judges and upserts (behavioural route test)', async () => {
-  let upserted: { create: { events: { title: string; venueName: string }[] } } | null = null
+  let upserted: { data: { events: { title: string; venueName: string }[] } } | null = null
   const liveEvent = {
     id: 'ev1', title: 'Riverside Primary School Fete', date: new Date('2099-01-01T00:00:00Z'),
     time: '10:00', venueName: 'Riverside Primary School', venueAddress: '1 School Road',
@@ -34,7 +34,8 @@ test('H1 signed-in collections POST judges and upserts (behavioural route test)'
       userCollection: {
         findUnique: async () => null,
         count: async () => 0,
-        upsert: async (args: never) => { upserted = args; return args },
+        create: async (args: never) => { upserted = args; return args },
+        updateMany: async () => ({ count: 1 }),
         deleteMany: async () => ({ count: 0 }),
         findMany: async () => [],
       },
@@ -53,7 +54,7 @@ test('H1 signed-in collections POST judges and upserts (behavioural route test)'
   }), deps as never)
   assert.equal(res.status, 200)
   assert.ok(upserted)
-  const stored = (upserted as unknown as { create: { events: { title: string; venueName: string }[] } }).create.events[0]
+  const stored = (upserted as unknown as { data: { events: { title: string; venueName: string }[] } }).data.events[0]
   assert.equal(stored.title.includes('Riverside'), false, 'judged title is redacted, not the raw snapshot')
   assert.equal(stored.venueName, 'Newtown')
 })
@@ -137,8 +138,8 @@ test('M7 title separators: JS and SQL arms agree on colon/semicolon/parens', () 
 test('M8 ticket subdomains and legitimate ports; NAT64 refused whole (RED 795 M9)', () => {
   const cta = listingCta({ id: 'ev1', title: 'Gig', ticketUrl: 'https://events.humanitix.com/gig', communityKey: null, source: 'humanitix' })
   assert.equal(cta?.label, 'Get Tickets')
-  assert.equal(listingCta({ id: 'ev1', title: 'Gig', ticketUrl: 'https://humanitix.com.evil.example/gig', communityKey: null })?.label, 'Get Tickets',
-    'non-ticket https still leaves as a ticket link by the plain arm')
+  assert.equal(listingCta({ id: 'ev1', title: 'Gig', ticketUrl: 'https://humanitix.com.evil.example/gig', communityKey: null })?.label, 'More Info',
+    'non-seller host links as More Info, never Get Tickets (RED 796 M6)')
   assert.equal(safeHttpUrl('https://venue.example:8443/book'), 'https://venue.example:8443/book')
   assert.equal(safeHttpUrl('https://127.0.0.1:8443/book'), null)
   assert.equal(isPrivateHost('64:ff9b::808:808'), true, 'NAT64 refused whole, public embedded or not')

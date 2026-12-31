@@ -338,17 +338,53 @@ function importedAndUsed(src: string, path: string): Set<string> {
   }
   collectShadow(sf)
   const used = new Set<string>()
+  // Constant-false identifiers (RED 796 M5): const NEVER =
+  // false / 0 / !true, then if (NEVER) is a dead branch.
+  const falseConsts = new Set<string>()
+  const collectFalseConsts = (n: ts.Node) => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      const init = n.initializer
+      const decl = n.parent
+      if (ts.isVariableDeclarationList(decl) && (decl.flags & ts.NodeFlags.Const)) {
+        if (init.kind === ts.SyntaxKind.FalseKeyword
+          || (ts.isNumericLiteral(init) && Number(init.text) === 0)
+          || (ts.isStringLiteral(init) && init.text === '')
+          || (ts.isPrefixUnaryExpression(init) && init.operator === ts.SyntaxKind.ExclamationToken
+            && init.operand.kind === ts.SyntaxKind.TrueKeyword)) falseConsts.add(n.name.text)
+      }
+    }
+    n.forEachChild(collectFalseConsts)
+  }
+  collectFalseConsts(sf)
+  const literalValue = (n: ts.Node): string | null =>
+    ts.isNumericLiteral(n) ? `n:${Number(n.text)}`
+    : ts.isStringLiteral(n) ? `s:${n.text}`
+    : n.kind === ts.SyntaxKind.TrueKeyword ? 'b:true'
+    : n.kind === ts.SyntaxKind.FalseKeyword ? 'b:false'
+    : null
+  const constantFalse = (n: ts.Node): boolean =>
+    n.kind === ts.SyntaxKind.FalseKeyword
+    || (ts.isIdentifier(n) && falseConsts.has(n.text))
+    || (ts.isNumericLiteral(n) && Number(n.text) === 0)
+    || (ts.isStringLiteral(n) && n.text === '')
+    || (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken
+      && (n.operand.kind === ts.SyntaxKind.TrueKeyword || (ts.isNumericLiteral(n.operand) && Number(n.operand.text) !== 0)
+        || (ts.isIdentifier(n.operand) && !falseConsts.has(n.operand.text) && n.operand.text === 'true')))
+    // Literal equality that cannot hold: 0 === 1, 'a' !== 'a'
+    || (ts.isBinaryExpression(n)
+      && (n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+        || n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken)
+      && literalValue(n.left) !== null && literalValue(n.right) !== null
+      && literalValue(n.left) !== literalValue(n.right))
+    || (ts.isBinaryExpression(n)
+      && (n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+        || n.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken)
+      && literalValue(n.left) !== null && literalValue(n.left) === literalValue(n.right))
+    || (ts.isParenthesizedExpression(n) && constantFalse(n.expression))
   const walk = (node: ts.Node, inImport: boolean, parent?: ts.Node, ancestors: ts.Node[] = []) => {
     // Dead branches prove nothing (RED 793/795 M3): constant-
     // false if/while/ternary, false && x, and statements after
     // return/throw in the same block.
-    const constantFalse = (n: ts.Node): boolean =>
-      n.kind === ts.SyntaxKind.FalseKeyword
-      || (ts.isNumericLiteral(n) && Number(n.text) === 0)
-      || (ts.isStringLiteral(n) && n.text === '')
-      || (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken
-        && (n.operand.kind === ts.SyntaxKind.TrueKeyword || (ts.isNumericLiteral(n.operand) && Number(n.operand.text) !== 0)))
-      || (ts.isParenthesizedExpression(n) && constantFalse(n.expression))
     if (ts.isIfStatement(node) && constantFalse(node.expression)) {
       if (node.elseStatement) walk(node.elseStatement, inImport, node, [...ancestors, node])
       return
@@ -441,7 +477,20 @@ function importedAndUsed(src: string, path: string): Set<string> {
             || ts.isParenthesizedExpression(a)) continue
           if (ts.isCallExpression(a) && ts.isPropertyAccessExpression(a.expression)
             && a.expression.name.text === 'slice' && a.arguments.length === 2
-            && a.arguments.every((arg) => ts.isNumericLiteral(arg) && Number(arg.text) === 0)) return true
+            && a.arguments.every((arg) => ts.isNumericLiteral(arg))
+            && Number((a.arguments[0] as ts.NumericLiteral).text) >= Number((a.arguments[1] as ts.NumericLiteral).text)) return true
+          // [...ARMS].filter(() => false) discards every arm.
+          if (ts.isCallExpression(a) && ts.isPropertyAccessExpression(a.expression)
+            && a.expression.name.text === 'filter' && a.arguments.length >= 1
+            && (ts.isArrowFunction(a.arguments[0]) || ts.isFunctionExpression(a.arguments[0]))
+            && (() => {
+              const fn = a.arguments[0] as ts.ArrowFunction
+              return constantFalse(fn.body as ts.Node)
+                || (ts.isBlock(fn.body) && fn.body.statements.length === 1
+                  && ts.isReturnStatement(fn.body.statements[0])
+                  && !!fn.body.statements[0].expression
+                  && constantFalse(fn.body.statements[0].expression))
+            })()) return true
           if (ts.isExpressionStatement(a) || ts.isVoidExpression(a)) return true
           if (ts.isVariableDeclaration(a)) return unusedVar(a)
           return false
@@ -473,34 +522,59 @@ test('public surfaces call the shared judgement arms', () => {
   assert.deepEqual(missing, [], 'every surface imports and calls/uses its judgement arms')
 })
 
+const touchesEventRegex = (src: string) =>
+  /\b\w+\.event\.(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
+  || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*(?:\.|\[)/.test(src)
+  || /\b(?:include|select)\s*:\s*\{[\s\S]*?\bevents\s*:\s*(?:true|\{)/.test(src)
+  || /\bconst\s*\{[^}]*\bevent\b[^}]*\}\s*=\s*\w+/.test(src) && /\bevent\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
+  || /\bconst\s+\w+\s*=\s*(?:prisma|tx|db|client)\.event\b/.test(src)
+  || /\bconst\s*\{[^}]*\bevent\s*:\s*\w+[^}]*\}\s*=\s*(?:prisma|tx|db|client)\b/.test(src)
+  || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*\.\s*(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
+  || /\bconst\s+\w+\s*=\s*(?:prisma|tx|db|client)\s*\[\s*(['"`])event\1\s*\]/.test(src)
+  || /\$(?:queryRaw|executeRaw)(?:Unsafe)?\b[\s\S]{0,4000}?\b(?:from|join|update|into)\s+(?:"?\w+"?\.)?"?event"?\b/i.test(src)
+  || /\b(?:include|select)\s*:\s*\{[\s\S]*?\bevent\s*:\s*(?:true|\{)/.test(src)
+  // Raw SQL through a variable (RED 793 M3): the SQL text
+  // names Event and a raw call consumes a variable.
+  || (/\b(?:from|join|update|into)\s+(?:\"?\w+\"?\.)?\"?event\"?\b/i.test(src)
+    && /\$(?:queryRaw|executeRaw)(?:Unsafe)?\s*\(\s*\w+/.test(src))
+  // Computed include/select keys and include/select variables
+  // whose definition carries the event relation.
+  || /\[\s*(['\"`])events?\1\s*\]\s*:\s*(?:true|\{)/.test(src)
+  // Computed Prisma access (RED 795 M3): prisma['ev'+'ent'],
+  // prisma[`event`], client['ev' + 'ent'].findMany.
+  || /\b\w+\s*\[\s*(?:(['"`])ev\1\s*\+\s*(['"`])ent\2|(['"`])event\3)\s*\]\s*(?:\.|\[)/.test(src)
+  || (/\b(?:include|select)\s*:\s*\w+/.test(src) && /\bevents?\s*:\s*(?:true|\{)/.test(src))
+
+/**
+ * Event-touching discovery (RED 796 M5): computed bracket
+ * access that spells 'event' by concatenation
+ * (prisma['eve' + 'nt']) and dynamic model access on a
+ * Prisma client (prisma[model] — could be Event, so it
+ * classifies) are discovery shapes too.
+ */
+function touchesEventSource(src: string): boolean {
+  if (touchesEventRegex(src)) return true
+  for (const m of src.matchAll(/\b(prisma|tx|db|client)\s*\[([^\]]+)\]/g)) {
+    const inner = m[2].trim()
+    if (/^[A-Za-z_$][\w$]*$/.test(inner)) return true // prisma[model]
+    const parts = [...inner.matchAll(/(['"`])((?:(?!\1).)*)\1/g)].map((x) => x[2])
+    if (parts.length && parts.join('') === 'event') return true
+    if (/^`[^`]*\$\{/.test(inner)) return true // prisma[`ev${x}`]
+  }
+  for (const m of src.matchAll(/\b\w+\s*\[((?:\s*(['"`])[^'"`]*\2\s*\+)+\s*(['"`])[^'"`]*\3\s*)\]/g)) {
+    const parts = [...m[1].matchAll(/(['"`])((?:(?!\1).)*)\1/g)].map((x) => x[2])
+    if (parts.join('') === 'event') return true
+  }
+  return false
+}
+
 test('discovery: every Event-touching file is classified', () => {
   const root = fileURLToPath(new URL('../', import.meta.url))
   const found: string[] = []
   // Discovery shapes (RED #789 M-A): dot access on any client
   // alias, bracket access, raw SQL naming the Event table,
   // include/select of the event relation, and non-TS sources.
-  const touchesEvent = (src: string) =>
-    /\b\w+\.event\.(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
-    || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*(?:\.|\[)/.test(src)
-    || /\b(?:include|select)\s*:\s*\{[\s\S]*?\bevents\s*:\s*(?:true|\{)/.test(src)
-    || /\bconst\s*\{[^}]*\bevent\b[^}]*\}\s*=\s*\w+/.test(src) && /\bevent\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
-    || /\bconst\s+\w+\s*=\s*(?:prisma|tx|db|client)\.event\b/.test(src)
-    || /\bconst\s*\{[^}]*\bevent\s*:\s*\w+[^}]*\}\s*=\s*(?:prisma|tx|db|client)\b/.test(src)
-    || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*\.\s*(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
-    || /\bconst\s+\w+\s*=\s*(?:prisma|tx|db|client)\s*\[\s*(['"`])event\1\s*\]/.test(src)
-    || /\$(?:queryRaw|executeRaw)(?:Unsafe)?\b[\s\S]{0,4000}?\b(?:from|join|update|into)\s+(?:"?\w+"?\.)?"?event"?\b/i.test(src)
-    || /\b(?:include|select)\s*:\s*\{[\s\S]*?\bevent\s*:\s*(?:true|\{)/.test(src)
-    // Raw SQL through a variable (RED 793 M3): the SQL text
-    // names Event and a raw call consumes a variable.
-    || (/\b(?:from|join|update|into)\s+(?:\"?\w+\"?\.)?\"?event\"?\b/i.test(src)
-      && /\$(?:queryRaw|executeRaw)(?:Unsafe)?\s*\(\s*\w+/.test(src))
-    // Computed include/select keys and include/select variables
-    // whose definition carries the event relation.
-    || /\[\s*(['\"`])events?\1\s*\]\s*:\s*(?:true|\{)/.test(src)
-    // Computed Prisma access (RED 795 M3): prisma['ev'+'ent'],
-    // prisma[`event`], client['ev' + 'ent'].findMany.
-    || /\b\w+\s*\[\s*(?:(['"`])ev\1\s*\+\s*(['"`])ent\2|(['"`])event\3)\s*\]\s*(?:\.|\[)/.test(src)
-    || (/\b(?:include|select)\s*:\s*\w+/.test(src) && /\bevents?\s*:\s*(?:true|\{)/.test(src))
+  const touchesEvent = touchesEventSource
   const walkDir = (dir: string, rel: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name
@@ -677,19 +751,92 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(importedAndUsed(catchShadow, 'lib/x.ts').has('titleHeldBack'), false, 'catch shadow does not pass')
   const sliceSpread = `import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => [...PUBLIC_EVENT_AND].slice(0, 0)`
   assert.equal(importedAndUsed(sliceSpread, 'lib/x.ts').has('PUBLIC_EVENT_AND'), false, 'spread then slice(0,0) does not pass')
+  // RED 796 M5 evasions, each proven detected:
+  const neverConst = `import { titleHeldBack } from '@/lib/community-shared'\nconst NEVER = false\nexport const f = (row: any) => { if (NEVER) return titleHeldBack(row.title); return false }`
+  assert.equal(importedAndUsed(neverConst, 'lib/x.ts').has('titleHeldBack'), false, 'const NEVER=false dead branch does not pass')
+  const eqDead = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { if (0 === 1) return titleHeldBack(row.title); return false }`
+  assert.equal(importedAndUsed(eqDead, 'lib/x.ts').has('titleHeldBack'), false, 'if(0===1) dead branch does not pass')
+  const filterDead = `import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => [...PUBLIC_EVENT_AND].filter(() => false)`
+  assert.equal(importedAndUsed(filterDead, 'lib/x.ts').has('PUBLIC_EVENT_AND'), false, 'filter(()=>false) does not pass')
+  const slice11 = `import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => [...PUBLIC_EVENT_AND].slice(1, 1)`
+  assert.equal(importedAndUsed(slice11, 'lib/x.ts').has('PUBLIC_EVENT_AND'), false, 'slice(1,1) does not pass')
+  assert.equal(touchesEventSource("const rows = await prisma['eve' + 'nt'].findMany({})"), true, "prisma['eve'+'nt'] discovered")
+  assert.equal(touchesEventSource('const rows = await prisma[model].findMany({})'), true, 'prisma[model] discovered')
+  assert.equal(touchesEventSource('const rows = await prisma.user.findMany({})'), false, 'prisma.user is not Event discovery')
+  assert.ok(discoverCacheKeys("import { unstable_cache } from 'next/cache'\nconst uc = unstable_cache\nexport const f = uc(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'const uc = unstable_cache discovered')
+  assert.ok(discoverCacheKeys("import { cache as rc } from 'react'\nexport const f = rc(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'cache as rc discovered')
+  assert.ok(discoverCacheKeys("import React from 'react'\nexport const f = React.cache(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'React.cache() discovered')
+  const selectFixture = parse('export const S = { title: false as const, venueName: !true, suburb: true }', 'lib/x.ts')
+  const selectObj = (selectFixture.statements[0] as ts.VariableStatement).declarationList.declarations[0].initializer as ts.ObjectLiteralExpression
+  const selected = selectObj.properties
+    .filter((prop): prop is ts.PropertyAssignment => ts.isPropertyAssignment(prop) && !selectValueSelectsNothing(prop.initializer))
+    .map((prop) => prop.name.getText())
+  assert.deepEqual(selected, ['suburb'], 'title:false as const and venueName:!true select nothing')
 })
+
+
+/**
+ * Cache-surface discovery (RED 796 M5): unstable_cache under
+ * any alias — import alias, `const uc = unstable_cache`
+ * assignment alias — React cache under any alias
+ * (`cache as rc`), React.cache() member calls, and
+ * 'use cache' are all cache surfaces with pinned keys.
+ */
+function discoverCacheKeys(src: string, childRel: string): Set<string> {
+  const discovered = new Set<string>()
+  const unstableAliases = new Set<string>(['unstable_cache'])
+  const reactAliases = new Set<string>()
+  for (const m of src.matchAll(/unstable_cache\s+as\s+(\w+)/g)) unstableAliases.add(m[1])
+  for (const m of src.matchAll(/\bconst\s+(\w+)\s*=\s*(\w+)\s*(?:;|\n)/g)) {
+    if (unstableAliases.has(m[2])) unstableAliases.add(m[1])
+    if (reactAliases.has(m[2])) reactAliases.add(m[1])
+  }
+  // React cache import, plain or aliased, only from 'react'.
+  for (const m of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]react['"]/g)) {
+    for (const part of m[1].split(',')) {
+      const alias = part.trim().match(/^cache(?:\s+as\s+(\w+))?$/)
+      if (alias) reactAliases.add(alias[1] ?? 'cache')
+    }
+  }
+  for (const m of src.matchAll(/\bconst\s+(\w+)\s*=\s*(\w+)\s*(?:;|\n)/g)) {
+    if (reactAliases.has(m[2])) reactAliases.add(m[1])
+  }
+  const reactNamespaces = new Set<string>()
+  for (const m of src.matchAll(/import\s+(\w+)\s+from\s*['"]react['"]/g)) reactNamespaces.add(m[1])
+  for (const m of src.matchAll(/import\s*\*\s+as\s+(\w+)\s+from\s*['"]react['"]/g)) reactNamespaces.add(m[1])
+  if (/^\s*['"]use cache['"]/m.test(src)) discovered.add(`${childRel}:<use-cache>`)
+  const sf = parse(src, childRel)
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+      && (unstableAliases.has(node.expression.text) || reactAliases.has(node.expression.text))) {
+      const keyArg = node.arguments[1]
+      if (keyArg && ts.isArrayLiteralExpression(keyArg)) {
+        for (const el of keyArg.elements) if (ts.isStringLiteral(el)) discovered.add(`${childRel}:${el.text}`)
+      } else discovered.add(`${childRel}:${reactAliases.has(node.expression.text) ? '<react-cache>' : '<computed-key>'}`)
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === 'cache'
+      && ts.isIdentifier(node.expression.expression)
+      && (reactNamespaces.has(node.expression.expression.text) || node.expression.expression.text === 'React')) {
+      discovered.add(`${childRel}:<react-cache>`)
+    }
+    node.forEachChild(visit)
+  }
+  visit(sf)
+  return discovered
+}
 
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v22'],
-    ['app/api/events/stats/route.ts', 'event-stats-v9'],
-    ['lib/event-detail.ts', 'event-core-v29'],
-    ['lib/board-feed.ts', 'board-events-v25'],
-    ['lib/seo-server.ts', 'landing-data-v8'],
-    ['lib/seo-server.ts', 'city-suburbs-v5'],
-    ['lib/seo-server.ts', 'topic-total-v5'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v5'],
-    ['lib/seo-server.ts', 'guide-model-v9'],
+    ['app/api/featured/route.ts', 'featured-v23'],
+    ['app/api/events/stats/route.ts', 'event-stats-v10'],
+    ['lib/event-detail.ts', 'event-core-v30'],
+    ['lib/board-feed.ts', 'board-events-v26'],
+    ['lib/seo-server.ts', 'landing-data-v9'],
+    ['lib/seo-server.ts', 'city-suburbs-v6'],
+    ['lib/seo-server.ts', 'topic-total-v6'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v6'],
+    ['lib/seo-server.ts', 'guide-model-v10'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -719,24 +866,7 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
       if (entry.isDirectory()) walkDir(join(dir, entry.name), childRel)
       else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
         const src = readFileSync(join(dir, entry.name), 'utf8')
-        // Cache aliases (RED 795 M3): unstable_cache as cache,
-        // React cache(), and 'use cache' are cache surfaces too.
-        const cacheAliases = new Set<string>(['unstable_cache'])
-        for (const m of src.matchAll(/unstable_cache\s+as\s+(\w+)/g)) cacheAliases.add(m[1])
-        if (/from\s+['"]react['"]/.test(src) && /\bcache\b/.test(src)) cacheAliases.add('cache')
-        if (/^\s*['"]use cache['"]/m.test(src)) discovered.add(`${childRel}:<use-cache>`)
-        if (![...cacheAliases].some((name) => src.includes(name))) continue
-        const sf = parse(src, childRel)
-        const visit = (node: ts.Node) => {
-          if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && cacheAliases.has(node.expression.text)) {
-            const keyArg = node.arguments[1]
-            if (keyArg && ts.isArrayLiteralExpression(keyArg)) {
-              for (const el of keyArg.elements) if (ts.isStringLiteral(el)) discovered.add(`${childRel}:${el.text}`)
-            } else discovered.add(`${childRel}:${node.expression.text === 'cache' ? '<react-cache>' : '<computed-key>'}`)
-          }
-          node.forEachChild(visit)
-        }
-        visit(sf)
+        for (const key of discoverCacheKeys(src, childRel)) discovered.add(key)
       }
     }
   }
@@ -745,23 +875,36 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v9',
-    'app/api/featured/route.ts:featured-v22',
+    'app/api/events/stats/route.ts:event-stats-v10',
+    'app/api/featured/route.ts:featured-v23',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v25',
-    'lib/event-detail.ts:event-core-v29',
+    'lib/board-feed.ts:board-events-v26',
+    'lib/event-detail.ts:event-core-v30',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v5',
-    'lib/seo-server.ts:city-suburbs-v5',
-    'lib/seo-server.ts:guide-model-v9',
-    'lib/seo-server.ts:landing-data-v8',
-    'lib/seo-server.ts:topic-total-v5',
+    'lib/seo-server.ts:city-suburb-totals-v6',
+    'lib/seo-server.ts:city-suburbs-v6',
+    'lib/seo-server.ts:guide-model-v10',
+    'lib/seo-server.ts:landing-data-v9',
+    'lib/seo-server.ts:topic-total-v6',
   ].sort(), 'every unstable_cache key is pinned')
 })
+
+
+/** A select value that selects nothing (RED 796 M5):
+ * false, false as const, !true, (false), 0. */
+function selectValueSelectsNothing(node: ts.Node): boolean {
+  const unwrap = (n: ts.Node): ts.Node =>
+    ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isParenthesizedExpression(n) ? unwrap(n.expression) : n
+  const init = unwrap(node)
+  return init.kind === ts.SyntaxKind.FalseKeyword
+    || (ts.isPrefixUnaryExpression(init) && init.operator === ts.SyntaxKind.ExclamationToken
+      && unwrap(init.operand).kind === ts.SyntaxKind.TrueKeyword)
+    || (ts.isNumericLiteral(init) && Number(init.text) === 0)
+}
 
 test('census input completeness: redaction surfaces select judgement fields per select', () => {
   // Per-select, all judgement fields (RED 792 M1): one complete
@@ -848,9 +991,12 @@ test('census input completeness: redaction surfaces select judgement fields per 
         }
         if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
           // Computed keys cannot prove completeness (RED 793 M3);
-          // a false-valued key selects nothing (RED 795 M3).
+          // a false-valued key selects nothing (RED 795 M3) —
+          // including `false as const`, `!true`, `(false)`
+          // spellings (RED 796 M5).
+          const selectsNothing = ts.isPropertyAssignment(prop) && selectValueSelectsNothing(prop.initializer)
           if (ts.isComputedPropertyName(prop.name)) unknownSpread = true
-          else if (ts.isPropertyAssignment(prop) && prop.initializer.kind === ts.SyntaxKind.FalseKeyword) { /* selects nothing */ }
+          else if (selectsNothing) { /* selects nothing */ }
           else keys.add(prop.name.getText().replace(/['"]/g, ''))
         }
       }

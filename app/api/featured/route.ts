@@ -10,7 +10,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { PUBLIC_DISCOVERY_AND, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
@@ -61,7 +61,7 @@ function listable(validCity: string, exclude: string[]) {
     // in the board collapse — the rail's own selection still drops them
     // as cards (chooseOccurrence / featuredIneligible, via
     // occurrenceOver / BLOCKED_STATUS), so none can be displayed.
-    status: { not: 'CANCELLED' },
+    AND: [NOT_CANCELLED_STATUS_WHERE],
     ...(exclude.length ? { id: { notIn: exclude } } : {}),
     ...(validCity ? { city: validCity } : {}),
   }
@@ -170,7 +170,6 @@ async function queryFeatured(validCity: string, day: string) {
           ],
           duplicateOfId: null,
           deletedAt: null,
-          status: { not: 'CANCELLED' },
           AND: [...PUBLIC_DISCOVERY_AND],
           ...(validCity ? { city: validCity } : {}),
         },
@@ -306,7 +305,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v22'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v23'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {

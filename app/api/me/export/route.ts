@@ -313,9 +313,23 @@ async function buildExport(deps: ExportDeps = defaultExportDeps) {
   // dropped (RED 795 M5): non-array collection events,
   // invalid snapshots and itinerary items cleanItineraryItems
   // removed all count here.
-  const malformedCollections = collections.filter((c) => !Array.isArray(c.events)).length
-  const malformedSnapshots = collections.reduce((n, c) => n + (Array.isArray(c.events)
-    ? c.events.slice(0, 500).filter((e) => !snapshotOf(e)).length : 0), 0)
+  // Counted across ALL the account's collections and every
+  // stored snapshot (RED 796 Low), not only the returned
+  // page / first 500 per collection. snapshotOf invalid =
+  // non-object element or an id outside [\w-]{1,160}.
+  const [malformedCollections, malformedSnapshots] = await Promise.all([
+    prisma.$queryRaw<[{ n: number }]>`
+      SELECT count(*)::int AS n FROM "UserCollection"
+      WHERE "userId" = ${me.id} AND jsonb_typeof(events) <> 'array'
+    `.then((rows) => Number(rows[0]?.n ?? 0)),
+    prisma.$queryRaw<[{ n: number }]>`
+      SELECT count(*)::int AS n
+      FROM "UserCollection" c, jsonb_array_elements(c.events) AS elem
+      WHERE c."userId" = ${me.id} AND jsonb_typeof(c.events) = 'array'
+        AND (jsonb_typeof(elem) <> 'object'
+          OR COALESCE(elem->>'id', '') !~ '^[A-Za-z0-9_-]{1,160}$')
+    `.then((rows) => Number(rows[0]?.n ?? 0)),
+  ])
   const malformedItinerary = Math.max(0, itineraryRawCount - itineraryItems.length)
 
   const body = buildConsumerExport({

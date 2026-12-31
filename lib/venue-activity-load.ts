@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
+import { NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { nearbyDemand, shapeVenueActivity, type NearbyEvent } from '@/lib/venue-activity'
 
 function num(value: unknown): number {
@@ -99,7 +100,7 @@ export async function loadNearbyDemand(venueId: string) {
   if (!venue) return null
   const today = sydneyToday()
   const mine = await prisma.event.findMany({
-    where: { venueId, duplicateOfId: null, deletedAt: null, date: { gte: today }, status: { not: 'CANCELLED' } },
+    where: { venueId, duplicateOfId: null, deletedAt: null, date: { gte: today }, AND: [NOT_CANCELLED_STATUS_WHERE] },
     select: { date: true },
     orderBy: { date: 'asc' },
     take: 40,
@@ -115,7 +116,7 @@ export async function loadNearbyDemand(venueId: string) {
       date: { in: dateValues },
       duplicateOfId: null,
       deletedAt: null,
-      status: { not: 'CANCELLED' },
+      AND: [NOT_CANCELLED_STATUS_WHERE],
       NOT: { venueId },
       ...(hasPin ? {
         latitude: { gte: (venue.latitude as number) - span, lte: (venue.latitude as number) + span },

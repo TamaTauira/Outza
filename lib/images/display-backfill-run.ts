@@ -69,33 +69,67 @@ async function mismatchedBindingPage(
  * filters out — keep paging until the batch fills or the scan
  * bound is hit, so they cannot starve true mismatches.
  */
-async function mismatchedBindingIds(today: Date, take: number, deadlineAt?: number): Promise<{ ids: string[]; truncated: boolean }> {
+/**
+ * Rotating scan cursor (RED 796 Low): normalised-equal rows
+ * never leave the SQL mismatch queue, so restarting every
+ * scan at the head starves true mismatches beyond the 20k
+ * bound forever. The scan resumes where the last one stopped
+ * (module state, per process) and wraps once, so every run
+ * makes progress past the normalised-equal head. Truncated
+ * stays honest when the bound cuts a scan short.
+ */
+let mismatchScanCursor: { date: Date | string; id: string } | null = null
+
+export async function scanMismatchedBindingIds(
+  take: number,
+  fetchPage: (cursor: { date: Date | string; id: string } | null, pageSize: number) => Promise<MismatchedRow[]>,
+  opts: { deadlineAt?: number; maxScan?: number; startCursor?: { date: Date | string; id: string } | null } = {},
+): Promise<{ ids: string[]; truncated: boolean; nextCursor: { date: Date | string; id: string } | null }> {
   const ids: string[] = []
+  const maxScan = opts.maxScan ?? 20000
   let scanned = 0
-  let cursor: { date: Date | string; id: string } | null = null
+  let cursor = opts.startCursor ?? null
+  let wrapped = false
   let truncated = false
   while (ids.length < take) {
-    if (deadlineAt !== undefined && Date.now() >= deadlineAt) { truncated = true; break }
-    if (scanned >= 20000) { truncated = true; break }
+    if (opts.deadlineAt !== undefined && Date.now() >= opts.deadlineAt) { truncated = true; break }
+    if (scanned >= maxScan) { truncated = true; break }
     const pageSize = Math.max(take, 50)
-    const page = await mismatchedBindingPage(today, pageSize, cursor)
-    if (!page.length) break
+    const page = await fetchPage(cursor, pageSize)
+    if (!page.length) {
+      if (cursor && !wrapped) { cursor = null; wrapped = true; continue }
+      break
+    }
     scanned += page.length
     cursor = { date: page[page.length - 1].date, id: page[page.length - 1].id }
     for (const row of page) {
       if (!bindingUrlsMatch(row.sourceUrl, row.imageUrl) && ids.length < take) ids.push(row.id)
     }
-    if (page.length < pageSize) break
+    if (page.length < pageSize) {
+      if (!wrapped && opts.startCursor) { cursor = null; wrapped = true; continue }
+      break
+    }
   }
-  return { ids, truncated }
+  return { ids, truncated, nextCursor: cursor }
 }
 
-async function mismatchedBindingCount(today: Date, deadlineAt?: number): Promise<{ count: number; truncated: boolean }> {
+async function mismatchedBindingIds(today: Date, take: number, deadlineAt?: number): Promise<{ ids: string[]; truncated: boolean }> {
+  const out = await scanMismatchedBindingIds(
+    take,
+    (cursor, pageSize) => mismatchedBindingPage(today, pageSize, cursor),
+    { deadlineAt, startCursor: mismatchScanCursor },
+  )
+  mismatchScanCursor = out.nextCursor
+  return { ids: out.ids, truncated: out.truncated }
+}
+
+async function mismatchedBindingCount(today: Date, deadlineAt?: number): Promise<{ count: number; truncated: boolean; distinctUrls: Set<string> }> {
   // Judged count (RED 793 M4): normalised-equal spellings are
   // not queued, however SQL spelled the mismatch. Keyset
   // paging with an explicit truncated signal at the bound
   // (RED 795 M4) instead of a silent 10,000-row cut.
   let count = 0
+  const distinctUrls = new Set<string>()
   let scanned = 0
   let cursor: { date: Date | string; id: string } | null = null
   let truncated = false
@@ -106,10 +140,12 @@ async function mismatchedBindingCount(today: Date, deadlineAt?: number): Promise
     if (!page.length) break
     scanned += page.length
     cursor = { date: page[page.length - 1].date, id: page[page.length - 1].id }
-    count += page.filter((row) => !bindingUrlsMatch(row.sourceUrl, row.imageUrl)).length
+    for (const row of page) {
+      if (!bindingUrlsMatch(row.sourceUrl, row.imageUrl)) { count += 1; distinctUrls.add(row.imageUrl) }
+    }
     if (page.length < 500) break
   }
-  return { count, truncated }
+  return { count, truncated, distinctUrls }
 }
 
 /** Count only. No downloads, no uploads, no row updates. */
@@ -120,8 +156,14 @@ export async function backfillReport(today: Date): Promise<BackfillReport> {
     mismatchedBindingCount(today),
     prisma.event.count({ where: { AND: [where, { imageUrl: { contains: HOME_PASSTHROUGH_HANDLE } }] } }),
   ])
-  const distinctRows = await prisma.$queryRaw<[{ n: number }]>`
-    SELECT count(DISTINCT "imageUrl")::int AS n
+  // distinctUrls judges like queued does (RED 796 Low): the
+  // SQL distinct set is the base queue only; ready-but-
+  // mismatched urls join only when shouldBackfill's binding
+  // judgement says they are truly mismatched — normalised-
+  // equal spellings counted here before while queued
+  // excluded them.
+  const distinctRows = await prisma.$queryRaw<{ imageUrl: string }[]>`
+    SELECT DISTINCT "imageUrl" AS "imageUrl"
     FROM "Event"
     WHERE "imageUrl" IS NOT NULL
       AND (
@@ -129,21 +171,18 @@ export async function backfillReport(today: Date): Promise<BackfillReport> {
         OR "imageDisplay" IS NULL
         OR COALESCE("imageDisplay"->>'pending', '') = 'true'
         OR "imageDisplay"->>'sourceUrl' IS NULL
-        OR (
-          "imageWidth" IS NOT NULL
-          AND "imageDisplay"->>'sourceUrl' IS NOT NULL
-          AND btrim("imageDisplay"->>'sourceUrl') <> btrim("imageUrl")
-          AND COALESCE("imageDisplay"->>'pending', '') <> 'true'
-        )
       )
       AND COALESCE("imageDisplay"->>'failed', '') <> 'true'
       AND (
         ("duplicateOfId" IS NULL AND date >= ${today})
         OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
       )
+    LIMIT 100001
   `
   const queued = queuedBase + mismatchedResult.count
-  const unique = Number(distinctRows[0]?.n ?? 0)
+  const distinctSet = new Set(distinctRows.map((row) => row.imageUrl))
+  for (const url of mismatchedResult.distinctUrls) distinctSet.add(url)
+  const unique = distinctSet.size
   const estimate = estimateDisplayStorage(unique)
   return {
     queued,
@@ -151,7 +190,7 @@ export async function backfillReport(today: Date): Promise<BackfillReport> {
     passthrough,
     estimateFiles: estimate.files,
     estimateBytes: estimate.bytes,
-    truncated: mismatchedResult.truncated,
+    truncated: mismatchedResult.truncated || distinctRows.length > 100_000,
   }
 }
 

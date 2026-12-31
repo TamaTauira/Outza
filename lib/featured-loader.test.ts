@@ -24,8 +24,10 @@ test('the featured route loads rail price participants at board parity', () => {
   // Both rail-feeding status filters — listable() for the organic
   // pools and the promotions event filter for package cards — exclude
   // CANCELLED copies only.
-  const parity = src.match(/status: \{ not: 'CANCELLED' \}/g) ?? []
-  assert.equal(parity.length, 2, 'listable() and the promotions event filter both use status: { not: \'CANCELLED\' }')
+  // Compound-cancelled parity (RED 796 H-B): listable() carries
+  // the shared NOT_CANCELLED arm; promotions carry discovery.
+  assert.ok(src.includes('NOT_CANCELLED_STATUS_WHERE'), 'listable() excludes compound-cancelled copies')
+  assert.ok(!src.includes("status: { not: 'CANCELLED' }"), 'no exact-only cancelled exclusion')
 })
 
 test('the featured loader keeps the board duplicate and deleted-row guards', () => {
@@ -44,8 +46,8 @@ test('rail card selection still drops blocked statuses in the lib', () => {
   // SOLD_OUT row may price a showing but must never become the card.
   const rail = read('./featured-rail.ts')
   assert.ok(
-    rail.includes("const BLOCKED_STATUS = new Set(['CANCELLED', 'POSTPONED', 'SOLD_OUT'])"),
-    'featured-rail still treats CANCELLED, POSTPONED and SOLD_OUT as blocked for selection',
+    rail.includes('isCancelledStatus(status)') && rail.includes("new Set(['POSTPONED', 'SOLD_OUT'])"),
+    'featured-rail blocks compound-cancelled, POSTPONED and SOLD_OUT for selection',
   )
   assert.ok(rail.includes('function chooseOccurrence'), 'occurrences are still chosen through chooseOccurrence')
   assert.ok(rail.includes('!occurrenceOver(row, day, nowMinutes)'), 'chooseOccurrence still drops over occurrences, blocked statuses included')

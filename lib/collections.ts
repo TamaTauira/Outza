@@ -39,6 +39,7 @@ export type Collection = {
   name: string
   events: CollectionEvent[]
   updatedAt: number
+  quarantined?: boolean
 }
 
 const EVT = 'vibepeep-collections-change'
@@ -70,7 +71,40 @@ type PendingOps = { upserts: Collection[]; deletes: PendingDelete[] }
  * Lock where available, so two tabs cannot interleave them. */
 async function withCollectionsLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator !== 'undefined' ? (navigator as { locks?: { request: (name: string, cb: () => Promise<T>) => Promise<T> } }).locks : undefined
-  return locks ? locks.request('vibepeep-collections', fn) : fn()
+  // No-lock fallback (declared, RED 796 M4): browsers without
+  // Web Locks run the same read-modify-write unlocked — the
+  // fresh-read updater still prevents stale-list overwrites
+  // within a tab, but cross-tab atomicity is not claimed.
+  if (!locks) return fn()
+  let started = false
+  try {
+    return await locks.request('vibepeep-collections', async () => { started = true; return fn() })
+  } catch (err) {
+    if (!started) return fn()
+    throw err
+  }
+}
+
+/**
+ * One atomic localStorage read-modify-write (RED 796 M4):
+ * the updater runs on the FRESH list inside the cross-tab
+ * lock, writes the list and queues pending ops in the same
+ * critical section — a concurrent tab's create can no longer
+ * be lost to a stale-list overwrite, and queueOps cannot be
+ * clobbered between a drain's readPending/writePending.
+ */
+export async function applyCollectionsCommit(
+  key: string,
+  userId: string | null,
+  updater: (list: Collection[]) => { next: Collection[]; changed: Collection[]; deletedIds: string[] } | null,
+): Promise<Collection[] | null> {
+  return withCollectionsLock(async () => {
+    const outcome = updater(readList(key))
+    if (!outcome) return null
+    writeList(key, outcome.next)
+    if (userId) queueOps(userId, outcome.changed, outcome.deletedIds)
+    return outcome.next
+  })
 }
 const validOpId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,80}$/.test(id)
 const validUpsert = (c: Collection) => validOpId(c.id) && !!c.name?.trim() && Array.isArray(c.events) && c.events.length <= 500
@@ -138,7 +172,7 @@ function queueOps(userId: string, changed: Collection[], deletedIds: string[]) {
 }
 
 type ServerState =
-  | { state: 'ok'; collections: Collection[]; truncated?: boolean; incomplete?: boolean }
+  | { state: 'ok'; collections: Collection[]; truncated?: boolean; incomplete?: boolean; quarantined?: string[] }
   | { state: 'unavailable' }
   | { state: 'stale' }
   | { state: 'offline' }
@@ -156,10 +190,11 @@ async function fetchServerCollections(userId: string): Promise<ServerState> {
   const all: Collection[] = []
   const seen = new Set<string>()
   let incomplete = false
+  const quarantined: string[] = []
   let cursor: string | null = null
   let truncated = false
   for (let page = 0; page < 400; page++) {
-    const loaded: Awaited<ReturnType<typeof readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextCursor?: string | null }>>> = await readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextCursor?: string | null }>(
+    const loaded: Awaited<ReturnType<typeof readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; quarantined?: string[]; nextCursor?: string | null }>>> = await readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; quarantined?: string[]; nextCursor?: string | null }>(
       `/api/me/collections?owner=${encodeURIComponent(userId)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
     if (!loaded.ok) {
       if (loaded.reason === 'http' && loaded.status === 409) return { state: 'stale' }
@@ -173,13 +208,14 @@ async function fetchServerCollections(userId: string): Promise<ServerState> {
       all.push(c)
     }
     incomplete = incomplete || loaded.data.incomplete === true
+    for (const id of loaded.data.quarantined ?? []) if (!quarantined.includes(id)) quarantined.push(id)
     const next: string | null = loaded.data.truncated === true && typeof loaded.data.nextCursor === 'string' ? loaded.data.nextCursor : null
     if (loaded.data.truncated === true && (!next || next === cursor)) { truncated = true; break }
     cursor = next
     if (!cursor) break
     if (page === 399) truncated = true
   }
-  return { state: 'ok', collections: all, truncated, incomplete }
+  return { state: 'ok', collections: all, truncated, incomplete, quarantined }
 }
 
 type PushResult = 'ok' | 'retry' | 'stale' | 'invalid'
@@ -354,9 +390,23 @@ export function syncCollectionsWithAccount(userId: string): Promise<void> {
       return
     }
     collectionsSyncMissed = false
-    const pending = readPending(userId)
-    const merged = mergeServerCollections(server.collections, pending.upserts, pending.deletes.map((d) => d.id))
-    writeList(collectionsStorageKey(userId), merged)
+    // Final merge + cache write under the cross-tab lock
+    // (RED 796 M4), reading pending/local fresh inside it.
+    // Quarantined collections (RED 796 H-C) keep the local
+    // copy when it holds more events than the cleaned server
+    // copy; the next edit's upsert repairs the server row.
+    await withCollectionsLock(async () => {
+      const pending = readPending(userId)
+      const local = readList(collectionsStorageKey(userId))
+      const localById = new Map(local.map((c) => [c.id, c]))
+      const serverRows = server.collections.map((row) => {
+        if (!server.quarantined?.includes(row.id)) return row
+        const mine = localById.get(row.id)
+        return mine && mine.events.length > row.events.length ? mine : row
+      })
+      const merged = mergeServerCollections(serverRows, pending.upserts, pending.deletes.map((d) => d.id))
+      writeList(collectionsStorageKey(userId), merged)
+    })
   })
   syncInFlight.set(userId, run)
   void run.finally(() => {
@@ -442,26 +492,27 @@ export function useCollections() {
   }, [activeKey, userId])
 
   const commit = useCallback(
-    (next: Collection[], changed: Collection[], deletedIds: string[]) => {
+    (updater: (list: Collection[]) => { next: Collection[]; changed: Collection[]; deletedIds: string[] } | null) => {
       // Until the session resolves, no write may happen at all: with
       // userId still null a write would land in the guest list, where
       // a signed-in person's collection would sit visible to the next
       // guest on this browser and never reach their account.
       if (status === 'loading') return
+      // Every commit is a locked fresh-read read-modify-write
+      // (RED 796 M4): the updater sees the list as it is inside
+      // the lock, never a stale copy another tab has moved past.
       // Guest commit never paints raw snapshots (RED 792 H4):
       // the stored list judges through the judge door first
-      // (writeList's change event drives syncGuest), so a raw
-      // school title/venue in a just-added snapshot is never
-      // rendered unjudged, even for one frame.
-      if (userId) setCollections(next)
+      // (writeList's change event drives syncGuest).
+      const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
+      if (!key) return
+      void applyCollectionsCommit(key, userId, updater).then((next) => {
+        if (userId && next) setCollections(next)
+      })
       if (userId) {
-        writeList(collectionsStorageKey(userId), next)
-        queueOps(userId, changed, deletedIds)
         void enqueueAccountTask(userId, async () => {
           if (!(await drainPending(userId))) collectionsSyncMissed = true
         })
-      } else {
-        writeList(COLLECTIONS_GUEST_KEY, next)
       }
     },
     [status, userId],
@@ -472,12 +523,11 @@ export function useCollections() {
       if (status === 'loading') return null
       const clean = name.trim().slice(0, 80)
       if (!clean) return null
-      const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
       const next: Collection = {
         id: `col-${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`,
         name: clean, events, updatedAt: Date.now(),
       }
-      commit([next, ...readList(key)], [next], [])
+      commit((list) => ({ next: [next, ...list.filter((item) => item.id !== next.id)], changed: [next], deletedIds: [] }))
       // The return value is paintable by callers (toast): name
       // and events are judged before hand-back (RED 795 H4) —
       // held-back events tombstone, school/street text redacts.
@@ -501,66 +551,60 @@ export function useCollections() {
     (id: string, name: string) => {
       const clean = name.trim().slice(0, 80)
       if (!clean) return
-      const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
-      const next = readList(key).map((item) => (item.id === id ? { ...item, name: clean, updatedAt: Date.now() } : item))
-      const changed = next.find((item) => item.id === id)
-      commit(next, changed ? [changed] : [], [])
+      commit((list) => {
+        const next = list.map((item) => (item.id === id ? { ...item, name: clean, updatedAt: Date.now() } : item))
+        const changed = next.find((item) => item.id === id)
+        return { next, changed: changed ? [changed] : [], deletedIds: [] }
+      })
     },
     [commit, userId],
   )
 
   const remove = useCallback(
     (id: string) => {
-      const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
-      commit(
-        readList(key).filter((item) => item.id !== id),
-        [],
-        [id],
-      )
+      commit((list) => ({ next: list.filter((item) => item.id !== id), changed: [], deletedIds: [id] }))
     },
     [commit, userId],
   )
 
   const addEvent = useCallback(
     (id: string, event: CollectionEvent) => {
-      const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
-      const next = readList(key).map((item) => {
-        if (item.id !== id || item.events.some((row) => row.id === event.id)) return item
-        return { ...item, events: [...item.events, event], updatedAt: Date.now() }
+      commit((list) => {
+        const next = list.map((item) => {
+          if (item.id !== id || item.events.some((row) => row.id === event.id)) return item
+          return { ...item, events: [...item.events, event], updatedAt: Date.now() }
+        })
+        const changed = next.find((item) => item.id === id && item.events.some((row) => row.id === event.id))
+        return { next, changed: changed ? [changed] : [], deletedIds: [] }
       })
-      const changed = next.find((item) => item.id === id && item.events.some((row) => row.id === event.id))
-      commit(next, changed ? [changed] : [], [])
     },
     [commit, userId],
   )
 
   const moveEvent = useCallback(
     (fromId: string, toId: string, eventId: string) => {
-      const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
-      const list = readList(key)
-      const from = list.find((item) => item.id === fromId)
-      const event = from?.events.find((row) => row.id === eventId)
-      if (!event) return
-      const next = list.map((item) => {
-        if (item.id === fromId) return { ...item, events: item.events.filter((row) => row.id !== eventId), updatedAt: Date.now() }
-        if (item.id === toId && !item.events.some((row) => row.id === eventId)) return { ...item, events: [...item.events, event], updatedAt: Date.now() }
-        return item
+      commit((list) => {
+        const from = list.find((item) => item.id === fromId)
+        const event = from?.events.find((row) => row.id === eventId)
+        if (!event) return null
+        const next = list.map((item) => {
+          if (item.id === fromId) return { ...item, events: item.events.filter((row) => row.id !== eventId), updatedAt: Date.now() }
+          if (item.id === toId && !item.events.some((row) => row.id === eventId)) return { ...item, events: [...item.events, event], updatedAt: Date.now() }
+          return item
+        })
+        return { next, changed: next.filter((item) => item.id === fromId || item.id === toId), deletedIds: [] }
       })
-      commit(
-        next,
-        next.filter((item) => item.id === fromId || item.id === toId),
-        [],
-      )
     },
     [commit, userId],
   )
 
   const removeEvent = useCallback(
     (id: string, eventId: string) => {
-      const key = userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
-      const next = readList(key).map((item) => (item.id === id ? { ...item, events: item.events.filter((row) => row.id !== eventId), updatedAt: Date.now() } : item))
-      const changed = next.find((item) => item.id === id)
-      commit(next, changed ? [changed] : [], [])
+      commit((list) => {
+        const next = list.map((item) => (item.id === id ? { ...item, events: item.events.filter((row) => row.id !== eventId), updatedAt: Date.now() } : item))
+        const changed = next.find((item) => item.id === id)
+        return { next, changed: changed ? [changed] : [], deletedIds: [] }
+      })
     },
     [commit, userId],
   )

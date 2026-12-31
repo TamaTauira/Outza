@@ -433,7 +433,7 @@ export function filledSourceNote(primary: string | null | undefined, fieldSource
   if (!bySource.size) return null
   const count = [...bySource.values()].reduce((sum, labels) => sum + labels.length, 0)
   const parts = [...bySource.entries()].map(([source, labels]) => {
-    const name = (SOURCES[source]?.label || source).replace(/\bverified\b/ig, '').replace(/\s{2,}/g, ' ').trim() || 'another listing'
+    const name = (SOURCES[source]?.label || 'a listing site').replace(/\bverified\b/ig, '').replace(/\s{2,}/g, ' ').trim() || 'another listing'
     return `${joinLabels(labels)} ${labels.length === 1 ? 'was' : 'were'} filled from ${name}`
   })
   return `${parts.join('. ')}. The original listing left ${count === 1 ? 'it' : 'them'} blank.`

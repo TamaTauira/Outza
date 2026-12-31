@@ -319,7 +319,7 @@ export async function featuredBoosts(city: string, today: Date) {
           { date: { lt: today }, endDate: { gte: today } },
           { endsAt: { gt: now }, OR: [{ endDate: { gte: today } }, { endDate: null, date: { gte: new Date(today.getTime() - 86_400_000) } }] },
         ],
-        duplicateOfId: null, deletedAt: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_DISCOVERY_AND],
+        duplicateOfId: null, deletedAt: null, AND: [...PUBLIC_DISCOVERY_AND],
       },
       ...(city ? { city } : {}),
     },

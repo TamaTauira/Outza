@@ -14,15 +14,21 @@ import { boardWhere, type BoardArgs } from './board-feed'
 import { askTextWhere } from './ai-search-query'
 import { buildConsumerExport } from './account-data'
 import { cleanDisplayName, cleanPlanName } from './together'
+import { handleCollectionsGet, handleCollectionsPost } from '../app/api/me/collections/route'
+import { scanMismatchedBindingIds } from './images/display-backfill-run'
+import { judgedChainFinal, publicEventDoorPath } from './event-door-judge'
 import { discoverFirstPartyJs, fetchBaseBaseline, prePushBase, ratchetGrowth } from '../scripts/typecheck-ratchet'
 
 const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
 const SHA = 'a'.repeat(40)
 
 // ---- H1 typecheck ratchet ----
-test('H1 ratchet key is file|code|message: a message swap is growth', () => {
+test('H1 ratchet key is the whole signature: message AND context swaps are growth', () => {
   const base = ['lib/x.ts|TS2322|old message|0123456789ab']
-  assert.deepEqual(ratchetGrowth(['lib/x.ts|TS2322|old message|fedcba987654'], base), [])
+  assert.deepEqual(ratchetGrowth([...base], base), [])
+  // RED 796 M3: same prefix, new context signature = a swapped
+  // error; the ratchet refuses it.
+  assert.ok(ratchetGrowth(['lib/x.ts|TS2322|old message|fedcba987654'], base).length > 0)
   assert.ok(ratchetGrowth(['lib/x.ts|TS2322|new message|0123456789ab'], base).length > 0)
   assert.ok(ratchetGrowth([...base, ...base], base).length > 0)
   assert.deepEqual(ratchetGrowth([], base), [])
@@ -61,16 +67,20 @@ test('H1 fetch provenance: FETCH_HEAD must equal the pre-push sha / origin/main'
   assert.equal(fetchBaseBaseline({ ci: true, eventName: 'pull_request', git: mk('b'.repeat(40)) }), null)
 })
 
-test('H1 first-party JS discovery: app/lib/scripts/root, never public or node_modules', () => {
+test('H1 first-party JS discovery: app/lib/scripts/root + public first-party, vendored named out', () => {
   const root = mkdtempSync(join(tmpdir(), 'ratchet-'))
-  for (const dir of ['app', 'lib', 'scripts', 'public', 'node_modules/x']) mkdirSync(join(root, dir), { recursive: true })
+  for (const dir of ['app', 'lib', 'scripts', 'public/abacus-viz', 'node_modules/x']) mkdirSync(join(root, dir), { recursive: true })
   writeFileSync(join(root, 'app/a.js'), '')
   writeFileSync(join(root, 'lib/b.mjs'), '')
   writeFileSync(join(root, 'scripts/c.cjs'), '')
   writeFileSync(join(root, 'root.js'), '')
-  writeFileSync(join(root, 'public/vendor.js'), '')
+  writeFileSync(join(root, 'public/sw.js'), '')
+  writeFileSync(join(root, 'public/abacus-viz/echarts.min.js'), '')
+  writeFileSync(join(root, 'public/abacus-viz/runtime.js'), '')
+  writeFileSync(join(root, 'public/bundle.min.js'), '')
+  writeFileSync(join(root, 'public/maplibre-gl-worker.mjs'), '') // named vendored bundle, out
   writeFileSync(join(root, 'node_modules/x/dep.js'), '')
-  assert.deepEqual(discoverFirstPartyJs(root), ['app/a.js', 'lib/b.mjs', 'root.js', 'scripts/c.cjs'])
+  assert.deepEqual(discoverFirstPartyJs(root), ['app/a.js', 'lib/b.mjs', 'public/sw.js', 'root.js', 'scripts/c.cjs'])
 })
 
 // ---- H2 school judgement / redaction ----
@@ -100,13 +110,55 @@ test('H2 redaction: saint/Our Lady tails, separators, zero-width, fullwidth leav
   ] as const) assert.ok(!gone.test(redactSchoolNames(text)), `${text} -> ${redactSchoolNames(text)}`)
 })
 
-// ---- H3 collections (route-level guards, source-pinned) ----
-test('H3 collections route: cursor paging, incomplete-overwrite and stale-version guards present', () => {
-  const route = read('app/api/me/collections/route.ts')
-  assert.match(route, /cursor/i)
-  assert.match(route, /incomplete/i)
-  const client = read('lib/collections.ts')
-  assert.match(client, /lock/i)
+// ---- H3 collections (behavioural route tests; RED 796 process) ----
+test('H3 collections route: cursor paging walks every row once, stale upsert refused', async () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    id: `col${i}`, name: `C${i}`, events: [] as unknown[],
+    createdAt: new Date(2020, 0, 1, 0, 0, i), updatedAt: new Date(2020, 0, 2, 0, 0, i),
+  }))
+  const deps = {
+    getSessionUser: async () => ({ id: 'user1', role: 'CONSUMER', email: 'a@example.com', name: 'A', verified: true }),
+    prisma: {
+      event: { findMany: async () => [] },
+      localListing: { findMany: async () => [] },
+      userCollection: {
+        findMany: async (args: { where: Record<string, unknown>; skip: number; take: number }) => {
+          // Honour the keyset cursor + snapshot bound like Prisma would.
+          let pool = [...rows].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+          const bound = (args.where.updatedAt as { lte: Date } | undefined)?.lte
+          if (bound) pool = pool.filter((r) => r.updatedAt <= bound)
+          const or = args.where.OR as Array<Record<string, unknown>> | undefined
+          if (or) {
+            const lt = (or[0].updatedAt as { lt: Date }).lt
+            pool = pool.filter((r) => r.updatedAt < lt)
+          }
+          return pool.slice(args.skip, args.skip + args.take)
+        },
+        findUnique: async () => rows[0],
+        count: async () => 0,
+        create: async (args: never) => args,
+        updateMany: async () => ({ count: 1 }),
+        deleteMany: async () => ({ count: 1 }),
+      },
+    },
+  }
+  const seen: string[] = []
+  let cursor: string | null = null
+  for (let page = 0; page < 6; page++) {
+    const res = await handleCollectionsGet(new Request(
+      `http://localhost/api/me/collections?owner=user1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`), deps as never)
+    const body = await res.json()
+    assert.equal(body.incomplete, false)
+    seen.push(...body.collections.map((c: { id: string }) => c.id))
+    cursor = body.nextCursor
+    if (!cursor) break
+  }
+  assert.equal(new Set(seen).size, 25, `every collection exactly once: ${seen}`)
+  const stale = await handleCollectionsPost(new Request('http://localhost/api/me/collections', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ownerId: 'user1', collection: { id: 'col0', name: 'Stale edit', events: [], updatedAt: 1 } }),
+  }), deps as never)
+  assert.equal(stale.status, 409, 'stale whole-collection upsert refused')
 })
 
 // ---- H4 guest judge ----
@@ -182,9 +234,8 @@ test('M1 statusSourceLabel: slug rides, free text becomes generic attribution', 
   assert.equal(slug.statusSourceLabel, 'humanitix')
   const free = stripCommunityGateFields({ id: 'e1', statusSource: 'Riverside Primary School office' }) as Record<string, unknown>
   assert.equal(free.statusSourceLabel, 'a listing site')
-  const detail = read('lib/event-detail.ts')
-  assert.match(detail, /pickImageDisplay/)
-  assert.match(detail, /pickSizes/)
+  const slugSchool = stripCommunityGateFields({ id: 'e1', statusSource: 'riverside-primary-school' }) as Record<string, unknown>
+  assert.equal(slugSchool.statusSourceLabel, 'a listing site', 'slug-shaped school name is not a source (RED 796 M1)')
 })
 
 // ---- M2 search words / suburb / LIKE safety ----
@@ -200,7 +251,8 @@ test('M2 LIKE-safe contains arms and content-school description exclusion', () =
   assert.ok(!addr.includes('100%'), addr)
   const desc = JSON.stringify(publicDescriptionMatch('gig'))
   assert.match(desc, /venueName/)
-  assert.match(desc, /primary school/)
+  assert.match(desc, /organiserName/)
+  assert.match(desc, /p&c/)
 })
 
 test('M2 board: wildcard search/suburb match nothing, never everything', () => {
@@ -214,11 +266,27 @@ test('M2 board: wildcard search/suburb match nothing, never everything', () => {
   assert.match(JSON.stringify(boardWhere({ ...args, suburb: '   ' })), /__no_suburb_match__/)
 })
 
-// ---- M4/M3 backfill + census hardening (source-pinned) ----
-test('M4 backfill: keyset paging and truncated signal present', () => {
-  const run = read('lib/images/display-backfill-run.ts')
-  assert.match(run, /truncated/)
-  assert.match(run, /cursor|keyset|after/i)
+// ---- M4 backfill (behavioural; RED 796 process) ----
+test('M4 backfill scan: keyset pages past normalised-equal rows, truncated at bound', async () => {
+  const all = Array.from({ length: 300 }, (_, i) => ({
+    id: `r${i}`, date: new Date(2099, 0, 1),
+    imageUrl: `https://img.example/${i}.jpg`,
+    // First 250 normalised-equal (fragment spelling), then true mismatches.
+    sourceUrl: i < 250 ? `https://img.example/${i}.jpg#frag` : `https://img.example/other-${i}.jpg`,
+  }))
+  const fetchPage = async (cursor: { id: string } | null, pageSize: number) => {
+    const start = cursor ? all.findIndex((r) => r.id === cursor.id) + 1 : 0
+    return all.slice(start, start + pageSize)
+  }
+  const out = await scanMismatchedBindingIds(10, fetchPage as never, { maxScan: 20000 })
+  assert.equal(out.ids.length, 10)
+  assert.equal(out.ids[0], 'r250', 'scan reached past the normalised-equal head')
+  assert.equal(out.truncated, false)
+  const bounded = await scanMismatchedBindingIds(10, fetchPage as never, { maxScan: 100 })
+  assert.equal(bounded.truncated, true, 'bound cuts honestly')
+  assert.ok(bounded.nextCursor, 'rotating cursor resumes past the head next run')
+  const resumed = await scanMismatchedBindingIds(10, fetchPage as never, { maxScan: 20000, startCursor: bounded.nextCursor })
+  assert.equal(resumed.ids[0], 'r250', 'resumed scan finds the mismatches the bounded scan could not reach')
 })
 
 // ---- M5 export totals ----
@@ -258,12 +326,24 @@ test('M6 publicOrganiserName: street segment dropped, street-word names kept', (
   assert.equal(publicOrganiserName(''), null)
 })
 
-// ---- M7 duplicate chain / generic cancelled slug (source-pinned) ----
-test('M7 door judge: chain cap, TOCTOU recheck, generic cancelled slug', () => {
-  const door = read('lib/event-door-judge.ts')
-  assert.match(door, /DUPLICATE_CHAIN_CAP = 32/)
-  assert.match(door, /isCancelledStatus\(row\.status\) \? `\/events\/listing-/)
-  assert.match(door, /TOCTOU/)
+// ---- M7 duplicate chain / generic cancelled slug (behavioural) ----
+test('M7 door judge: cancelled slug generic, chain judgement, public path', async () => {
+  const base = {
+    title: 'Riverside Gig', description: '', venueName: 'Hall', venueAddress: '1 Main St',
+    organiserName: 'Org', communityKey: null, communityFlags: [], locationVisibility: null,
+    childrenInImage: null, imageKidSafe: null, suburb: 'Newtown', deletedAt: null,
+    approvalState: 'APPROVED', hidden: false, moderationStatus: null, duplicateOfId: null,
+    updatedAt: new Date('2099-01-01T00:00:00Z'),
+  }
+  const cancelled = { ...base, id: 'ev9', status: 'CANCELLED_BY_ORGANISER' }
+  assert.equal(await publicEventDoorPath(cancelled as never), '/events/listing-ev9',
+    'compound-cancelled row discloses only the generic slug')
+  const hidden = { ...base, id: 'ev10', status: 'SCHEDULED', hidden: true }
+  assert.equal(await publicEventDoorPath(hidden as never), null)
+  const main = { ...base, id: 'main1', status: 'SCHEDULED' }
+  assert.equal(judgedChainFinal([main] as never)?.id, 'main1')
+  assert.equal(judgedChainFinal([{ ...main, status: 'cancelled-weather' }] as never), null,
+    'compound-cancelled chain final does not judge public')
 })
 
 // ---- M8 SQL parity: fullwidth + LIKE wildcards ----

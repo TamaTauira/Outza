@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { authenticateAppRequest } from '@/lib/app-auth'
 import { compareNextEventCandidates, nextEventEligibility, nextEventPayload, publicPromoterPayload, safeHttpUrl, type NextEventRow } from '@/lib/app-follows'
 import { isPublicPromoterProfile, publicFollowerFilter, publicListingFilter } from '@/lib/public-promoter'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { sydneyToday } from '@/lib/event-store'
 import { cityDef } from '@/lib/cities'
 import { cityToday } from '@/lib/seo'
@@ -183,7 +183,7 @@ async function get(req: Request) {
   const candidateWhere = (target: object, window: 'upcoming' | 'ongoing') => ({
     AND: [
       ...PUBLIC_EVENT_AND,
-      { duplicateOfId: null, status: { not: 'CANCELLED' } },
+      { duplicateOfId: null, AND: [NOT_CANCELLED_STATUS_WHERE] },
       nextEventEligibility(floor),
       window === 'upcoming' ? { date: { gte: floor } } : { date: { lt: floor } },
       target,

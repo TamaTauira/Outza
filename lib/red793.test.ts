@@ -130,6 +130,8 @@ test('H3 collections GET pages a large account; POST refuses long ids and delete
         findUnique: async () => null,
         count: async () => rows.length,
         upsert: async (args: never) => args,
+        create: async (args: never) => args,
+        updateMany: async () => ({ count: 1 }),
         deleteMany: async () => ({ count: 1 }),
       },
     },

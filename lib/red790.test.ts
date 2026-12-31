@@ -85,7 +85,7 @@ test('M8 private hosts and ticket host exactness', () => {
   }
   assert.equal(isPrivateHost('example.com'), false)
   assert.equal(safeHttpUrl('https://[::ffff:7f00:1]/x'), null)
-  assert.equal(listingCta({ id: 'a', title: 'Gig', ticketUrl: 'https://evil-ticketmaster.com/x' })?.label, 'Get Tickets')
+  assert.equal(listingCta({ id: 'a', title: 'Gig', ticketUrl: 'https://evil-ticketmaster.com/x' })?.label, 'More Info', 'non-seller host never earns Get Tickets (RED 796 M6)')
   // Non-ticket host still links as tickets for non-community, but
   // community label must not claim Get Tickets for a lookalike.
   assert.equal(listingCta({ id: 'a', title: 'Gig', communityKey: 'community-events', ticketUrl: 'https://evil-ticketmaster.com/x' })?.label, 'More Info')

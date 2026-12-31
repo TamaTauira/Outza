@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { headers } from 'next/headers'
+import { isCancelledStatus } from '@/lib/community-shared'
 import { notFound, permanentRedirect } from 'next/navigation'
 import { getPublicEvent, personalizeEvent } from '@/lib/event-detail'
 import { boardClockLine } from '@/lib/listing-window'
@@ -39,7 +40,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
   const dateLabel = new Date(ev.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
   const where = [ev.venueName, ev.suburb && ev.suburb !== ev.city && !suburbIsVenueName(ev.suburb, ev.venueName) ? ev.suburb : null, ev.city].filter(Boolean).join(', ')
-  const status = ev.status === 'CANCELLED' ? 'Cancelled: ' : ev.status === 'POSTPONED' ? 'Postponed: ' : ''
+  const status = isCancelledStatus(ev.status) ? 'Cancelled: ' : ev.status === 'POSTPONED' ? 'Postponed: ' : ''
   const clock = boardClockLine(ev)
   const name = displayTitle(ev.title)
   const desc = `${status}${name} on ${dateLabel}${clock ? ` at ${clock}` : ''}, ${where}.${ev.description ? ` ${ev.description.replace(/\s+/g, ' ').slice(0, 110)}…` : ''}`

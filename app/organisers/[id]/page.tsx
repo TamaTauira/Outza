@@ -57,7 +57,7 @@ export default async function OrganiserPage({ params }: Props) {
     // (a lagging city's today still counts); shaping drops
     // finished sessions. Wider take: held-back/hidden rows shape
     // out below and must not starve the 24 shown.
-    where: { promoterId: user.id, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(new Date(sydneyToday().getTime() - 86_400_000))], status: { not: 'CANCELLED' } },
+    where: { promoterId: user.id, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(new Date(sydneyToday().getTime() - 86_400_000))], },
     orderBy: [{ date: 'asc' }, { startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
     take: 240,
     select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, description: true, organiserName: true, organiserUrl: true, ticketUrl: true, source: true, latitude: true, longitude: true, imageUrl: true, hidden: true, moderationStatus: true, status: true, ...COMMUNITY_REDACTION_SELECT },

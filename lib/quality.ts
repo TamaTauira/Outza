@@ -28,7 +28,13 @@ export const SOURCES: Record<string, { label: string; kind: 'organiser' | 'offic
   eventbrite: { label: 'Eventbrite', kind: 'ticketing', trust: 26 },
   community: { label: 'the organiser', kind: 'organiser', trust: 40 },
 }
-export const sourceLabel = (s?: string | null) => (s && SOURCES[s]?.label) || s || 'a listing site'
+/**
+ * True allowlist (RED 796 M1): only a known source slug earns
+ * its label; free text in a source/statusSource field (a
+ * school or street name) never rides a public note verbatim —
+ * it reads as the generic attribution.
+ */
+export const sourceLabel = (s?: string | null) => (s && SOURCES[s]?.label) || 'a listing site'
 
 /** Confidence line. Curated listings must not read "From the official the organiser's…". */
 export function sourceReason(source?: string | null): string {
@@ -382,7 +388,19 @@ export function availabilityLine(status?: string | null, statusSource?: string |
 /** Short, honest status wording. Availability is always attributed and never presented as live. */
 export function statusInfo(status?: string | null, statusSource?: string | null): { label: string; tone: 'bad' | 'warn'; note: string } | null {
   const by = statusSource ? ` by ${sourceLabel(statusSource)}` : ''
-  switch (status) {
+  // Compound spellings judge as their status (RED 796 H-B):
+  // CANCELLED_BY_ORGANISER labels Cancelled on the detail
+  // page exactly as discovery excludes it. Negations do not.
+  const segments = (status ?? '').normalize('NFKC').toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  const has = (word: string) => segments.some((seg, i) => seg === word && segments[i - 1] !== 'not' && segments[i - 1] !== 'never')
+  const compound = segments.some((seg) => seg === 'uncancelled' || seg === 'uncanceled')
+    ? null
+    : has('cancelled') || has('canceled') || has('cancellation') ? 'CANCELLED'
+    : has('postponed') ? 'POSTPONED'
+    : has('rescheduled') ? 'RESCHEDULED'
+    : segments.join(' ') === 'sold out' || has('soldout') ? 'SOLD_OUT'
+    : null
+  switch (compound ?? status) {
     case 'CANCELLED': return { label: 'Cancelled', tone: 'bad', note: `Reported cancelled${by}. Check with the organiser about refunds.` }
     case 'POSTPONED': return { label: 'Postponed', tone: 'warn', note: `Reported postponed${by}. A new date hasn't been confirmed yet.` }
     case 'RESCHEDULED': return { label: 'Rescheduled', tone: 'warn', note: `Reported rescheduled${by}. Check the new date before you go.` }

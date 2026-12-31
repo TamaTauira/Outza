@@ -4,6 +4,7 @@
  * Nothing here deletes a row.
  */
 import { normalizeTitle, normalizeVenue, similarity, SOURCES } from '@/lib/quality'
+import { isCancelledStatus } from '@/lib/community-shared'
 import { resolveShowingPriceFields, type StoredPriceFields } from '@/lib/price'
 import { isPastEvent } from '@/lib/seo'
 
@@ -291,5 +292,5 @@ export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
  * POSTPONED and SOLD_OUT copies stay in, as they do on the board.
  */
 export function publicShowingSiblings<T extends PublicSession>(event: PublicSession, rows: T[]): T[] {
-  return rows.filter((row) => row.status !== 'CANCELLED' && !hiddenFromPublic(row) && !isPastEvent(row) && sameShowing(event, row))
+  return rows.filter((row) => !isCancelledStatus(row.status) && !hiddenFromPublic(row) && !(row.date != null && isPastEvent({ ...row, date: row.date })) && sameShowing(event, row))
 }

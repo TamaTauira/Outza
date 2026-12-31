@@ -63,9 +63,9 @@ test('P1-010: Presented by links only when the organiser page gate passes', () =
   const pos = (needle: string) => detail.indexOf(needle, allStart)
   assert.ok(pos('activeTierMap([event.id])') < pos('prisma.event.findUnique'), 'tiers binds first')
   assert.ok(pos('prisma.event.findUnique') < pos('contributedFieldSources(event.id, event.source)'), 'duplicateTarget binds second')
-  assert.ok(pos('contributedFieldSources(event.id, event.source)') < pos('status: { not: \'CANCELLED\' }'), 'fieldSources binds third, before the siblings query')
-  assert.ok(pos('status: { not: \'CANCELLED\' }') < pos('prisma.event.count'), 'showingSiblings binds fourth, before the count')
-  assert.ok(pos('prisma.event.count') > pos('status: { not: \'CANCELLED\' }'), 'promoterPublished (the count) binds last')
+  assert.ok(pos('contributedFieldSources(event.id, event.source)') < pos('NOT_CANCELLED_STATUS_WHERE'), 'fieldSources binds third, before the siblings query')
+  assert.ok(pos('NOT_CANCELLED_STATUS_WHERE') < pos('prisma.event.count'), 'showingSiblings binds fourth, before the count')
+  assert.ok(pos('prisma.event.count') > pos('NOT_CANCELLED_STATUS_WHERE'), 'promoterPublished (the count) binds last')
   const client = read('../app/events/[id]/_components/event-detail-client.tsx')
   assert.ok(client.includes('event.promoter.publicProfile ? <Link'), 'the client links Presented by only when publicProfile is true')
   // The 404 gate itself is untouched.
