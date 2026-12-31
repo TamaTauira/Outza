@@ -2,6 +2,7 @@ import { NextResponse, after } from 'next/server'
 import { registerAccount } from '@/lib/account-signup'
 import { sendVerification } from '@/lib/account-flow'
 import { loginRequestIp } from '@/lib/login-rate-limit'
+import { REGISTER_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,8 +14,16 @@ export const dynamic = 'force-dynamic'
  */
 export async function POST(req: Request) {
   try {
-    const rawBody = await req.json().catch(() => ({}))
-    const result = await registerAccount(rawBody, {
+    // Bounded read: an oversized body is refused before it is fully
+    // buffered or parsed (lib/request-body).
+    const body = await readJsonBodyCapped(req, REGISTER_BODY_MAX_BYTES)
+    if (!body.ok) {
+      return NextResponse.json(
+        { error: body.tooLarge ? 'That request is too large.' : 'Invalid request' },
+        { status: body.tooLarge ? 413 : 400 },
+      )
+    }
+    const result = await registerAccount(body.value, {
       ip: loginRequestIp(req),
       country: req.headers.get('x-vercel-ip-country'),
     })

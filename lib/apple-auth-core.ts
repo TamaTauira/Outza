@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, timingSafeEqual } from 'node:crypto'
 import jwt from 'jsonwebtoken'
+import { isValidEmailShape } from '@/lib/account-trust'
 
 /**
  * Sign in with Apple, core (db-free so the verification decisions are
@@ -14,9 +15,10 @@ import jwt from 'jsonwebtoken'
  * (APPLE_APP_CLIENT_IDS — for the native app that will be the bundle
  * id au.vibepeep.app once Apple Developer enrolment exists; until the
  * env is set the door answers 501 and verifies nothing, the Google
- * door's fail-closed posture), and expiry. A nonce, when the app
- * requested one, must match: the app generates a random raw nonce,
- * sends SHA-256(raw) hex to Apple as the authorization nonce, and
+ * door's fail-closed posture), and expiry. The nonce is REQUIRED —
+ * the app always sends one — and must match: the app generates a
+ * random raw nonce, sends SHA-256(raw) hex to Apple as the
+ * authorization nonce, and
  * sends the raw value to this door, which compares the token's nonce
  * claim against SHA-256(raw) — never against the raw value itself, so
  * a replayed token cannot satisfy the check by echoing its own claim.
@@ -73,30 +75,35 @@ function claimIsTrue(value: unknown): boolean {
 
 /**
  * Validate the claims of an already signature-verified identity token.
- * Returns null for anything that must not sign in: no subject, an
- * email Apple does not vouch for, or a nonce that does not bind to
- * the raw nonce the app presented (including a token carrying a nonce
- * the app did not present the raw value for — the binding is checked
- * in both directions so it cannot be skipped by omission).
+ * Returns null for anything that must not sign in: no subject, no
+ * explicit future expiry (jwt.verify only checks exp when present, so
+ * a token without one would otherwise never expire here), an email
+ * Apple does not vouch for, or a missing/mismatched nonce — the app
+ * always sends a raw nonce, so a token or request without one is not
+ * a sign-in this door accepts, and the binding cannot be skipped by
+ * omission in either direction.
  */
-export function validateAppleClaims(payload: Record<string, unknown>, rawNonce: string | null): AppleClaims | null {
+export function validateAppleClaims(
+  payload: Record<string, unknown>,
+  rawNonce: string | null,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): AppleClaims | null {
   const sub = typeof payload.sub === 'string' ? payload.sub : ''
   if (!sub || sub.length > 255) return null
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSeconds) return null
   const emailRaw = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : ''
   const email = emailRaw || null
-  if (email && !/^\S+@\S+\.\S+$/.test(email)) return null
+  if (email && !isValidEmailShape(email)) return null
   const emailVerified = claimIsTrue(payload.email_verified)
   // An email Apple will not vouch for cannot create or verify an
   // account; refusing here keeps every later step honest.
   if (email && !emailVerified) return null
   const claimNonce = typeof payload.nonce === 'string' && payload.nonce ? payload.nonce : null
-  if (claimNonce || rawNonce) {
-    if (!claimNonce || !rawNonce) return null
-    const expected = createHash('sha256').update(rawNonce).digest('hex')
-    const a = Buffer.from(claimNonce)
-    const b = Buffer.from(expected)
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return null
-  }
+  if (!claimNonce || !rawNonce) return null
+  const expected = createHash('sha256').update(rawNonce).digest('hex')
+  const a = Buffer.from(claimNonce)
+  const b = Buffer.from(expected)
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null
   return {
     sub,
     email,

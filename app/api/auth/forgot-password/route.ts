@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { forgotPasswordDoor } from '@/lib/account-flow'
 import { GENERIC_RESET_MESSAGE } from '@/lib/account-trust'
 import { loginRequestIp } from '@/lib/login-rate-limit'
@@ -15,6 +15,8 @@ export async function POST(req: Request) {
   // Schema failure gets the same generic body and the same status as
   // every other answer from this door (no account-existence oracle).
   if (!parsedBody.ok) return NextResponse.json({ message: GENERIC_RESET_MESSAGE })
-  const result = await forgotPasswordDoor(parsedBody.data.email ?? '', loginRequestIp(req))
+  // Issuance (lookup, token, SMTP) runs after the response so an
+  // address with an account answers no slower than one without.
+  const result = await forgotPasswordDoor(parsedBody.data.email ?? '', loginRequestIp(req), (task) => after(task))
   return NextResponse.json(result)
 }

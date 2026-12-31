@@ -10,6 +10,8 @@ import { recordAcceptance } from '@/lib/terms-accept'
 import { passwordError } from '@/lib/passwords'
 import { signupIpKey, takeAuthAttempt, SIGNUP_IP_LIMIT_PER_HOUR } from '@/lib/login-rate-limit'
 import { parseSchema, signupBody } from '@/lib/api-schemas'
+import { isValidEmailShape } from '@/lib/account-trust'
+import { CITY_NAMES } from '@/lib/cities'
 
 /**
  * Account registration, shared by the web sign-up door
@@ -54,9 +56,11 @@ export async function registerAccount(
   // so junk traffic spends it too. Generous enough that a household or
   // office signing up together never sees it; a script minting accounts
   // from one address does. Web and app registrations share the one
-  // counter, so neither door can be used to walk around the other.
-  if (opts.ip) {
-    const attempt = await takeAuthAttempt(signupIpKey(opts.ip), SIGNUP_IP_LIMIT_PER_HOUR)
+  // counter, so neither door can be used to walk around the other. A
+  // missing IP shares the single 'unknown' bucket rather than
+  // skipping the cap — fail closed, never uncapped.
+  {
+    const attempt = await takeAuthAttempt(signupIpKey(opts.ip ?? 'unknown'), SIGNUP_IP_LIMIT_PER_HOUR)
     if (!attempt.allowed) {
       return {
         ok: false,
@@ -73,10 +77,16 @@ export async function registerAccount(
   const password = String(body.password ?? '')
   const name = String(body.name ?? body.fullName ?? '').trim() || null
   const role = body.role === 'PROMOTER' ? 'PROMOTER' : 'CONSUMER'
+  // orgName is deliberately optional, mirroring the website form
+  // (the promoter/venue name field carries no required rule there):
+  // it falls back to the person's name.
   const orgName = role === 'PROMOTER' ? String(body.orgName ?? '').trim() || name : null
-  const homeCity = typeof body.homeCity === 'string' && body.homeCity ? body.homeCity : 'Sydney'
+  // homeCity is allowlisted to the selectable cities, the PATCH
+  // /api/me rule: anything else (absent, junk, an ingest-only city)
+  // lands on the Sydney default rather than being stored verbatim.
+  const homeCity = typeof body.homeCity === 'string' && CITY_NAMES.includes(body.homeCity) ? body.homeCity : 'Sydney'
 
-  if (!/^\S+@\S+\.\S+$/.test(email)) return { ok: false, status: 400, error: 'Enter a valid email' }
+  if (!isValidEmailShape(email)) return { ok: false, status: 400, error: 'Enter a valid email' }
   // Children's Code P0 (P0-PLAN §1.1/§1.4): the birth year is
   // mandatory on this door, for event-goers and promoters alike —
   // ascertainment happens here, before anything is written, and an
@@ -130,6 +140,11 @@ export async function registerAccount(
     }
     throw err
   }
+  // Consumer acceptance is recorded on the create-account act itself
+  // (the website form's "By creating an account you agree…" notice);
+  // there is no consumer tick field on either door to enforce, and
+  // the promoter tick above is the only tick this door checks. The
+  // app must present the equivalent notice before calling register.
   const docs = consumerAcceptance()
   if (role === 'PROMOTER') docs.push(promoterAcceptance())
   await recordAcceptance(user.id, docs, 'signup').catch((err) => {

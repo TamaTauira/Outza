@@ -1,6 +1,7 @@
 import 'server-only'
 import { prisma } from '@/lib/db'
 import { APP_USER_SELECT } from '@/lib/app-auth'
+import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 import {
   APPLE_JWKS_URL,
   appleResolution,
@@ -98,6 +99,12 @@ export async function exchangeAppleIdentityToken(input: {
   let keys = jwksCache && now - jwksCache.fetchedAt < JWKS_CACHE_MS ? jwksCache.keys : null
   if (!keys) {
     keys = await fetchAppleKeys()
+    // Stale-cache fallback: a JWKS fetch failure with a previous key
+    // set on hand verifies against the stale set rather than refusing
+    // every sign-in — the cached keys are still Apple's published
+    // keys, and a token naming a rotated kid still gets the refresh
+    // attempt below. Only a cold cache plus a failed fetch is a 503.
+    if (!keys) keys = jwksCache?.keys ?? null
     if (!keys) {
       return { ok: false, status: 503, error: 'Apple sign-in is not available right now. Try again in a little while.' }
     }
@@ -138,7 +145,7 @@ async function resolveAppleClaims(claims: AppleClaims, rawName: unknown): Promis
     if (!user) return { ok: false, status: 409, error: NOT_CONNECTED }
     // Returning-user stamp, narrower than the Google door's: only
     // when the mailbox Apple vouches for is the account's own address.
-    if (!user.emailVerified && claims.emailVerified && claims.email === user.email) {
+    if (!user.emailVerified && claims.emailVerified && providerEmailVerifiesAccount(claims.email, user.email)) {
       const stamped = new Date()
       await prisma.user
         .updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: stamped } })

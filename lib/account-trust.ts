@@ -34,6 +34,55 @@ export function tooManyTokens(recentCount: number, purpose: AuthPurpose): boolea
   return recentCount >= max
 }
 
+/** Normalise an address the way account rows store it. */
+export function normaliseEmail(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
+
+/**
+ * Whether a provider-vouched mailbox may stamp THIS account verified:
+ * only when the mailbox the provider vouches for IS the account's own
+ * address. A linked provider identity can carry a different mailbox
+ * from the account row (connect-Google deliberately allows linking a
+ * Google account whose address differs), so "Google/Apple verified
+ * some mailbox" proves nothing about the account's address — stamping
+ * on that basis would let an unverified promoter account clear the
+ * publish gate by linking their own provider account under another
+ * mailbox. Every provider stamp (web Google returning + creation, app
+ * Google, app Apple) goes through this one comparison.
+ */
+export function providerEmailVerifiesAccount(claimEmail: unknown, accountEmail: unknown): boolean {
+  const claim = normaliseEmail(claimEmail)
+  return !!claim && claim === normaliseEmail(accountEmail)
+}
+
+/**
+ * The one email-shape rule for account creation (web/app register and
+ * the Apple shell account). Deliberately stricter than the old
+ * /^\S+@\S+\.\S+$/, which accepted addresses like a@b..c, a..b@c.d
+ * and 300-character locals: one @, a dotted domain of alphanumerics
+ * and interior hyphens ending in a letters-only TLD of 2+, no
+ * leading/trailing/consecutive dots in the local part, and the RFC
+ * size ceilings (64-char local, 254 total). Shape only — deliverability
+ * is what the verification email proves.
+ */
+export function isValidEmailShape(email: string): boolean {
+  if (!email || email.length > 254) return false
+  const at = email.indexOf('@')
+  if (at <= 0 || at !== email.lastIndexOf('@')) return false
+  const local = email.slice(0, at)
+  const domain = email.slice(at + 1)
+  if (local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false
+  if (!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false
+  const labels = domain.split('.')
+  if (labels.length < 2) return false
+  for (const label of labels) {
+    if (!label || label.length > 63 || label.startsWith('-') || label.endsWith('-')) return false
+    if (!/^[A-Za-z0-9-]+$/.test(label)) return false
+  }
+  return /^[A-Za-z]{2,}$/.test(labels[labels.length - 1])
+}
+
 export function accountIsVerified(emailVerified: Date | null | undefined): boolean {
   return emailVerified instanceof Date && !Number.isNaN(emailVerified.getTime())
 }

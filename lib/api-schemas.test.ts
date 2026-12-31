@@ -38,6 +38,7 @@ import {
   outingsEditBody,
   pageParam,
   parseSchema,
+  passwordChangeBody,
   reachBody,
   reportBody,
   searchQuery,
@@ -331,4 +332,17 @@ test('admin wiring: every admin route parses through its schema; digest takes no
   // deliberately has no schema; pin that it stays input-free.
   const digest = read('../app/api/admin/digest/route.ts')
   assert.ok(!digest.includes('req.json') && !digest.includes('searchParams'), 'admin/digest stays input-free')
+})
+
+test('password-change body: shared strict schema, null is a refusal not a throw', () => {
+  assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2' }).ok, true)
+  assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2', confirm: 'new-pass-2' }).ok, true)
+  assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2', confirm: null }).ok, true)
+  // The web door used to dereference a null body and throw; both
+  // doors now answer the same 400 for every malformed shape.
+  assert.equal(parseSchema(passwordChangeBody, null).ok, false)
+  assert.equal(parseSchema(passwordChangeBody, {}).ok, false)
+  assert.equal(parseSchema(passwordChangeBody, { current: null, next: 'new-pass-2' }).ok, false)
+  assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: null }).ok, false)
+  assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2', isAdmin: true }).ok, false)
 })

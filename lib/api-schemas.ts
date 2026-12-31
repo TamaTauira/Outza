@@ -79,7 +79,10 @@ export const signupBody = z
   })
   .strict()
 
-/** POST /api/app/v1/auth/apple — { identityToken, nonce?, name? }.
+/** POST /api/app/v1/auth/apple — { identityToken, nonce, name? }.
+ *  The nonce is required by the route (the app always sends one);
+ *  the schema keeps it nullish so a missing nonce gets the door's
+ *  generic invalid-sign-in answer, not a schema error shape.
  *  The app register/forgot doors reuse signupBody/forgotPasswordBody
  *  above: same field set as the web forms, by design. */
 export const appAppleBody = z
@@ -92,11 +95,17 @@ export const appAppleBody = z
   .strict()
 
 
-/** POST /api/app/v1/me/password — { current, next, confirm? },
- *  the web password-change form's exact field names. */
+/** POST /api/me/password and POST /api/app/v1/me/password —
+ *  { current, next, confirm? }, the web password-change form's exact
+ *  field names, shared by both doors so neither accepts a shape the
+ *  other refuses. current/next must be strings (a null or missing
+ *  field is a 400, never a downstream throw); confirm stays nullish
+ *  for clients that send it empty. */
 export const appPasswordChangeBody = z
-  .object({ current: os(1024), next: os(1024), confirm: os(1024) })
+  .object({ current: s(1024), next: s(1024), confirm: os(1024) })
   .strict()
+
+export const passwordChangeBody = appPasswordChangeBody
 
 // ---------------------------------------------------------------------------
 // First-party public forms (strict)

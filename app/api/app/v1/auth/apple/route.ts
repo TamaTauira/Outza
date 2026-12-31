@@ -24,9 +24,9 @@ const NO_STORE = { 'cache-control': 'no-store' }
  * silent link. The response adds isNewAccount and isPrivateEmail
  * (Apple private-relay) to the usual pair shape.
  *
- * App contract: { identityToken, nonce?, name? } — nonce is the RAW
- * nonce whose SHA-256 hex was sent to Apple; name is the full name
- * Apple shares only on first authorization.
+ * App contract: { identityToken, nonce, name? } — nonce is REQUIRED,
+ * the RAW nonce whose SHA-256 hex was sent to Apple; name is the
+ * full name Apple shares only on first authorization.
  */
 export async function POST(req: Request) {
   const audiences = appleAudiences()
@@ -50,7 +50,7 @@ export async function POST(req: Request) {
   }
   const rawBody = await req.json().catch(() => ({}))
   const parsedBody = parseSchema(appAppleBody, rawBody)
-  if (!parsedBody.ok || !parsedBody.data.identityToken) {
+  if (!parsedBody.ok || !parsedBody.data.identityToken || !parsedBody.data.nonce?.trim()) {
     return NextResponse.json({ error: 'Invalid Apple sign-in.' }, { status: 401, headers: NO_STORE })
   }
   let result

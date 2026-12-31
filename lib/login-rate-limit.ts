@@ -46,6 +46,12 @@ export const SIGNUP_IP_LIMIT_PER_HOUR = 20
 export const FORGOT_IP_LIMIT_PER_HOUR = 10
 export const FORGOT_EMAIL_LIMIT_PER_HOUR = 5
 export const AUTH_ATTEMPT_WINDOW_MS = 60 * 60 * 1000
+/** Password-change current-password failures: same bounds and window
+ *  as the login throttle, separate counters (a typo'd current password
+ *  must not lock the sign-in door, and login failures must not lock a
+ *  signed-in person out of changing their password). */
+export const PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT = 5
+export const PASSWORD_CHANGE_IP_FAILURE_LIMIT = 30
 
 function hashKey(value: string): string {
   return createHash('sha256').update(value).digest('hex').slice(0, 32)
@@ -72,6 +78,18 @@ export function forgotIpKey(ip: string): string {
 
 export function forgotEmailKey(email: string): string {
   return `forgot:email:${hashKey(email.trim().toLowerCase())}`
+}
+
+/** Counter key for one account's failed current-password compares. */
+export function passwordChangeAccountKey(userId: string): string {
+  return `pwchange:account:${hashKey(userId)}`
+}
+
+/** Counter key for one IP's failed current-password compares. A
+ *  missing IP shares the single 'unknown' bucket rather than skipping
+ *  the bound — fail closed, the register/forgot posture. */
+export function passwordChangeIpKey(ip: string | null): string {
+  return `pwchange:ip:${hashKey(ip ?? 'unknown')}`
 }
 
 /** The client IP for a login-family request, in the platform trust order.
@@ -128,6 +146,55 @@ export async function clearLoginFailures(email: string): Promise<void> {
 /** The burst record: one line per refused attempt while a bound is tripped. */
 export function logLoginThrottled(decision: LoginThrottleDecision): void {
   console.warn('[login-throttled]', JSON.stringify({ scope: decision.scope, retryAfterSec: decision.retryAfterSec, at: new Date().toISOString() }))
+}
+
+export type PasswordChangeThrottleDecision = { throttled: boolean; scope: 'account' | 'ip' | null; retryAfterSec: number }
+
+/** Pure: the account bound judged first, mirroring loginThrottleDecision. */
+export function passwordChangeThrottleDecision(accountCount: number, ipCount: number, accountRetryAfterSec: number, ipRetryAfterSec: number): PasswordChangeThrottleDecision {
+  if (accountCount >= PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT) return { throttled: true, scope: 'account', retryAfterSec: accountRetryAfterSec }
+  if (ipCount >= PASSWORD_CHANGE_IP_FAILURE_LIMIT) return { throttled: true, scope: 'ip', retryAfterSec: ipRetryAfterSec }
+  return { throttled: false, scope: null, retryAfterSec: 0 }
+}
+
+/** Judge the password-change failure counters before the current-
+ *  password compare runs (lib/account-flow changePassword, shared by
+ *  the web and app doors). Same fail-open-on-store-error stance as
+ *  the login throttle. */
+export async function checkPasswordChangeThrottle(userId: string, ip: string | null): Promise<PasswordChangeThrottleDecision> {
+  try {
+    const accountPeek = await peekRateLimit(passwordChangeAccountKey(userId), LOGIN_WINDOW_MS)
+    const ipPeek = await peekRateLimit(passwordChangeIpKey(ip), LOGIN_WINDOW_MS)
+    return passwordChangeThrottleDecision(accountPeek.count, ipPeek.count, accountPeek.retryAfterSec, ipPeek.retryAfterSec)
+  } catch (err) {
+    console.error('[login-rate-limit] password-change counter read failed; not throttling', err instanceof Error ? err.message : err)
+    return { throttled: false, scope: null, retryAfterSec: 0 }
+  }
+}
+
+/** Count one failed current-password compare against account and IP. */
+export async function recordPasswordChangeFailure(userId: string, ip: string | null): Promise<void> {
+  try {
+    await takeRateLimit(passwordChangeAccountKey(userId), PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT, LOGIN_WINDOW_MS)
+    await takeRateLimit(passwordChangeIpKey(ip), PASSWORD_CHANGE_IP_FAILURE_LIMIT, LOGIN_WINDOW_MS)
+  } catch (err) {
+    console.error('[login-rate-limit] password-change failure count failed', err instanceof Error ? err.message : err)
+  }
+}
+
+/** A successful change wipes the account's failure count; the IP
+ *  count is left alone, as on the login door. */
+export async function clearPasswordChangeFailures(userId: string): Promise<void> {
+  try {
+    await resetRateLimit(passwordChangeAccountKey(userId))
+  } catch (err) {
+    console.error('[login-rate-limit] password-change failure clear failed', err instanceof Error ? err.message : err)
+  }
+}
+
+/** The burst record for a refused password-change attempt. */
+export function logPasswordChangeThrottled(decision: PasswordChangeThrottleDecision): void {
+  console.warn('[password-change-throttled]', JSON.stringify({ scope: decision.scope, retryAfterSec: decision.retryAfterSec, at: new Date().toISOString() }))
 }
 
 /**

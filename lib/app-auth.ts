@@ -125,23 +125,30 @@ export async function loginWithPassword(
  *  refusal, never a false theft alarm). */
 export async function issueAppTokens(user: AppUserDbRow, secret: string): Promise<AppTokenPair> {
   const now = new Date()
-  const active = await prisma.authToken.findMany({
-    where: { userId: user.id, purpose: APP_REFRESH_PURPOSE, usedAt: null, expiresAt: { gt: now } },
-    select: { id: true, createdAt: true },
-    orderBy: { createdAt: 'asc' },
-  })
-  const evict = refreshTokensToBurn(active)
-  if (evict.length) {
-    await prisma.authToken.deleteMany({ where: { id: { in: evict } } })
-  }
   const raw = newAppRefreshToken()
-  await prisma.authToken.create({
-    data: {
-      userId: user.id,
-      purpose: APP_REFRESH_PURPOSE,
-      tokenHash: hashAppRefreshToken(raw),
-      expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
-    },
+  // Evict-then-mint inside one transaction under a per-account
+  // advisory lock, so concurrent sign-ins cannot each read the live
+  // set, evict against the same snapshot, and mint past the
+  // live-device cap together.
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`app-refresh-issue:${user.id}`}))`
+    const active = await tx.authToken.findMany({
+      where: { userId: user.id, purpose: APP_REFRESH_PURPOSE, usedAt: null, expiresAt: { gt: now } },
+      select: { id: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    })
+    const evict = refreshTokensToBurn(active)
+    if (evict.length) {
+      await tx.authToken.deleteMany({ where: { id: { in: evict } } })
+    }
+    await tx.authToken.create({
+      data: {
+        userId: user.id,
+        purpose: APP_REFRESH_PURPOSE,
+        tokenHash: hashAppRefreshToken(raw),
+        expiresAt: new Date(now.getTime() + REFRESH_TOKEN_TTL_MS),
+      },
+    })
   })
   return {
     accessToken: signAccessToken(user, secret),
