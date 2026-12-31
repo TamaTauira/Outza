@@ -13,6 +13,7 @@ import { footerPaths } from '@/lib/site-links'
 
 const PAGE = 2000
 const memory = new Map<string, { at: number; body: string }>()
+const inflight = new Map<string, Promise<string>>()
 // Recall bound (RED #788 M5): memory 5m + s-maxage 300 + SWR 60
 // = a pulled listing leaves the sitemap within ~11 minutes.
 const TTL = 5 * 60 * 1000
@@ -24,14 +25,31 @@ export function xmlHeaders(): HeadersInit {
   }
 }
 
-function cached(key: string, build: () => Promise<string>): Promise<string> {
+/**
+ * TTL memory plus an inflight map: concurrent cold hits on one
+ * instance share a single build instead of each rescanning the
+ * catalogue (the per-instance cache alone let parallel crawler
+ * hits multiply the scan). Freshness is unchanged — the TTL and
+ * the recall bound above are untouched, a shared build is the
+ * build the first caller started, and a failed build caches
+ * nothing and clears its inflight entry so the next hit retries.
+ */
+export function cachedSitemapXml(key: string, build: () => Promise<string>): Promise<string> {
   const hit = memory.get(key)
   if (hit && Date.now() - hit.at < TTL) return Promise.resolve(hit.body)
-  return build().then((body) => {
+  const pending = inflight.get(key)
+  if (pending) return pending
+  const run = build().then((body) => {
     memory.set(key, { at: Date.now(), body })
     return body
+  }).finally(() => {
+    if (inflight.get(key) === run) inflight.delete(key)
   })
+  inflight.set(key, run)
+  return run
 }
+
+const cached = cachedSitemapXml
 
 const day = (key: string) => new Date(`${key}T00:00:00.000Z`)
 

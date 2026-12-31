@@ -1479,9 +1479,9 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
     ['lib/event-detail.ts', 'event-core-v37'],
     ['lib/board-feed.ts', 'board-events-v34'],
     ['lib/seo-server.ts', 'landing-data-v16'],
-    ['lib/seo-server.ts', 'city-suburbs-v13'],
+    ['lib/seo-server.ts', 'city-suburbs-v14'],
     ['lib/seo-server.ts', 'topic-total-v13'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v13'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v14'],
     ['lib/seo-server.ts', 'guide-model-v17'],
   ]
   for (const [path, key] of keys) {
@@ -1531,8 +1531,8 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
     'lib/board-feed.ts:board-events-v34',
     'lib/event-detail.ts:event-core-v37',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v13',
-    'lib/seo-server.ts:city-suburbs-v13',
+    'lib/seo-server.ts:city-suburb-totals-v14',
+    'lib/seo-server.ts:city-suburbs-v14',
     'lib/seo-server.ts:guide-model-v17',
     'lib/seo-server.ts:landing-data-v16',
     'lib/seo-server.ts:topic-total-v13',

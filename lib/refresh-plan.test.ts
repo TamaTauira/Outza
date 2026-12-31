@@ -158,17 +158,17 @@ test('chunks list every source once, then the cycle step, then local import, the
   }
 })
 
-test('vercel.json runs each chunk hourly inside one burst with a long idle gap', () => {
+test('vercel.json runs each chunk daily at the burst hour, gated to 48 hours in-route', () => {
   const crons = vercel.crons.filter((c) => c.path.startsWith('/api/cron/refresh'))
   assert.equal(crons.length, REFRESH_CHUNKS.length)
   for (const chunk of REFRESH_CHUNKS) {
     const cron = crons.find((c) => c.path === `/api/cron/refresh/${chunk.id}`)
     assert.ok(cron, `missing cron for ${chunk.id}`)
-    assert.equal(cron?.schedule, `${chunk.minute} * * * *`)
+    assert.equal(cron?.schedule, `${chunk.minute} 20 * * *`, 'daily at 20 UTC; lib/refresh-cadence parity makes it 48-hourly')
   }
   const taken = new Set(vercel.crons.filter((c) => !c.path.startsWith('/api/cron/refresh')).map((c) => c.schedule))
   for (const chunk of REFRESH_CHUNKS) {
-    assert.equal(taken.has(`${chunk.minute} * * * *`), false)
+    assert.equal(taken.has(`${chunk.minute} 20 * * *`), false)
   }
   const activity = [...REFRESH_CHUNKS.map((chunk) => chunk.minute), ...HOURLY_SIDE_MINUTES]
   const idle = burstIdleMinutes(activity, REFRESH_CHUNKS[0].minute)

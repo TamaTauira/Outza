@@ -54,7 +54,7 @@ test('price enrich does not build an index on the request path', () => {
   assert.match(route, /isDbSaturation/)
   assert.match(route, /skipped: true/)
   const cron = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')) as { crons: { path: string; schedule: string }[] }
-  assert.equal(cron.crons.find((row) => row.path === '/api/cron/price-enrich')?.schedule, '31 * * * *')
+  assert.equal(cron.crons.find((row) => row.path === '/api/cron/price-enrich')?.schedule, '31 20 * * *', 'daily 20 UTC; lib/refresh-cadence parity makes it 48-hourly')
 })
 
 test('humanitix payload prices are a range, and a class fee in prose is kept', () => {

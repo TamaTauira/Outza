@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbFallbackDayKeys, suburbListRows, pickSuburbFallback, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, namesAnotherTown, slugify } from './seo'
@@ -726,15 +726,16 @@ test('the totals scan statement budget defaults to the render-path value and thr
 
 test('the totals scan reads its statement budget from the threaded context; no other guide scan does', () => {
   // Pin at source level, the way the other totals invariants are
-  // pinned above: both reads inside queryCitySuburbTotals (the event
-  // chunks and the city-wide local read) take the threaded budget, and
-  // no read in that function hard-codes the render value — a
-  // hard-coded 8s there would silently cap the warm at the render
-  // budget while the warm's own accounting assumed 25s.
+  // pinned above: both reads of the totals scan (the shared event
+  // scan in suburbScanRows and the city-wide local read in
+  // queryCitySuburbTotals) take the threaded budget, and no read
+  // there hard-codes the render value — a hard-coded 8s would
+  // silently cap the warm at the render budget while the warm's
+  // own accounting assumed 25s.
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
-  const start = src.indexOf('async function queryCitySuburbTotals')
-  assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbTotals is where this test expects it')
+  const start = src.indexOf('function suburbScanRows')
+  assert.notEqual(start, -1, 'seo-server.ts: suburbScanRows is where this test expects it')
   const region = src.slice(start, src.indexOf('export interface SuburbTotalsPayload', start))
   const threaded = region.match(/withServerStatementTimeout\(totalsScanStatementTimeoutMs\(\)/g) ?? []
   assert.equal(threaded.length, 2, 'both reads of the totals scan take the threaded budget')
@@ -745,18 +746,20 @@ test('the totals fill fetches its set in one statement, with the walk’s where,
   // The equivalence test above pins the two fetches at the fetcher
   // seam over fixtures; it cannot see the call site. Pin the call
   // site at source level, the way the budget pin above does: the
-  // fill's event fetch goes through scanTotalsInOneStatement with
-  // the scan's where, the suburb-count select and the (date, time,
-  // id) order the showing collapse depends on. A return to the
-  // chunked walk, or a dropped order, is a one-line regression.
+  // fill's event fetch goes through the shared suburbScanRows
+  // scan (scanTotalsInOneStatement with the scan's where, the
+  // suburb-count select and the (date, time, id) order the
+  // showing collapse depends on). A return to the chunked walk,
+  // or a dropped order, is a one-line regression.
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
-  const start = src.indexOf('async function queryCitySuburbTotals')
-  assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbTotals is where this test expects it')
+  const start = src.indexOf('function suburbScanRows')
+  assert.notEqual(start, -1, 'seo-server.ts: suburbScanRows is where this test expects it')
   const region = src.slice(start, src.indexOf('export interface SuburbTotalsPayload', start))
   assert.match(region, /scanTotalsInOneStatement\(\(take\) => withServerStatementTimeout/, 'the event set is fetched in one statement under the threaded budget')
   assert.doesNotMatch(region, /scanTotalsInChunks\(/, 'the fill no longer walks its set in chunks')
-  assert.match(region, /where: totalsWhere/, 'the one fetch uses the totals scan’s where')
+  assert.match(region, /where: \{ city: \{ in: boardCitiesFor\(city\.name\) \}/, 'the one fetch uses the totals scan’s where')
+  assert.match(region, /await suburbScanRows\(city, today\)/, 'the totals fill groups the shared scan')
   assert.match(region, /select: suburbCountSelect/, 'the one fetch uses the suburb-count select')
   assert.match(region, /orderBy: \[\{ date: 'asc' \}, \{ time: 'asc' \}, \{ id: 'asc' \}\]/, 'the one fetch keeps the scan’s (date, time, id) order')
 })
@@ -850,20 +853,23 @@ test('the one-statement suburbs scan returns the offset walk’s rows and the wa
 
 test('the suburbs fill fetches its set in one statement, with the walk’s where, select and order', () => {
   // Pin the call site at source level, the way the totals fill is
-  // pinned above: queryCitySuburbs goes through
-  // scanTotalsInOneStatement with the suburb-count select and the
-  // (date, time, id) order the showing collapse depends on, at the
-  // threaded statement budget — since renders were refused out of
-  // this fill, the statement only ever runs in the totals warm,
-  // so it takes the warm's 25s like the totals fill's statements
-  // rather than the 8s a render race used to allow it. A return
-  // to the chunked walk is a one-line regression no CI type check
-  // would catch.
+  // pinned above: queryCitySuburbs groups the shared
+  // suburbScanRows scan (scanTotalsInOneStatement with the
+  // suburb-count select and the (date, time, id) order the
+  // showing collapse depends on, at the threaded statement
+  // budget — since renders were refused out of this fill, the
+  // statement only ever runs in the totals warm, so it takes the
+  // warm's 25s like the totals fill's statements rather than the
+  // 8s a render race used to allow it). A return to the chunked
+  // walk is a one-line regression no CI type check would catch.
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
-  const start = src.indexOf('async function queryCitySuburbs')
-  assert.notEqual(start, -1, 'seo-server.ts: queryCitySuburbs is where this test expects it')
-  const region = src.slice(start, src.indexOf('const cachedSuburbs', start))
+  const fillStart = src.indexOf('async function queryCitySuburbs')
+  assert.notEqual(fillStart, -1, 'seo-server.ts: queryCitySuburbs is where this test expects it')
+  assert.match(src.slice(fillStart, src.indexOf('const cachedSuburbs', fillStart)), /await suburbScanRows\(city, today\)/, 'the suburbs fill groups the shared scan')
+  const start = src.indexOf('function suburbScanRows')
+  assert.notEqual(start, -1, 'seo-server.ts: suburbScanRows is where this test expects it')
+  const region = src.slice(start, src.indexOf('export function runWithTotalsScanBudget', start))
   assert.match(region, /scanTotalsInOneStatement\(\(take\) => withServerStatementTimeout\(totalsScanStatementTimeoutMs\(\)/, 'the suburbs set is fetched in one statement at the threaded budget')
   assert.doesNotMatch(region, /withServerStatementTimeout\(8_000/, 'the suburbs fill does not hard-code the old render budget')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the suburbs fill no longer walks its set in chunks')
@@ -1045,12 +1051,12 @@ test('the suburbs and totals fills refuse to run outside the totals warm', () =>
   assert.notEqual(suburbsStart, -1, 'seo-server.ts: queryCitySuburbs is where this test expects it')
   const suburbsRegion = src.slice(suburbsStart, src.indexOf('const cachedSuburbs', suburbsStart))
   assert.ok(suburbsRegion.includes(refusal), 'the suburbs fill refuses outside the warm')
-  assert.ok(suburbsRegion.indexOf(refusal) < suburbsRegion.indexOf('scanTotalsInOneStatement'), 'the suburbs refusal precedes the fill’s only statement')
+  assert.ok(suburbsRegion.indexOf(refusal) < suburbsRegion.indexOf('await suburbScanRows'), 'the suburbs refusal precedes the fill’s only statement')
   const totalsStart = src.indexOf('async function queryCitySuburbTotals')
   assert.notEqual(totalsStart, -1, 'seo-server.ts: queryCitySuburbTotals is where this test expects it')
   const totalsRegion = src.slice(totalsStart, src.indexOf('export interface SuburbTotalsPayload', totalsStart))
   assert.ok(totalsRegion.includes(refusal), 'the totals fill refuses outside the warm')
-  assert.ok(totalsRegion.indexOf(refusal) < totalsRegion.indexOf('scanTotalsInOneStatement'), 'the totals refusal precedes the fill’s statements')
+  assert.ok(totalsRegion.indexOf(refusal) < totalsRegion.indexOf('await suburbScanRows'), 'the totals refusal precedes the fill’s statements')
 })
 
 test('the render wrappers serve their fail-safe on a refused fill, and a refusal is not saturation', () => {
@@ -1072,34 +1078,39 @@ test('the render wrappers serve their fail-safe on a refused fill, and a refusal
   const suburbsRefusal = suburbsRegion.indexOf('err instanceof RenderFillRefusedError')
   assert.notEqual(suburbsRefusal, -1, 'citySuburbs catches the refusal')
   assert.ok(suburbsRefusal < suburbsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
-  assert.match(suburbsRegion, /return suburbMemoRows\(key, Date\.now\(\)\)/, 'a refused suburbs read serves the age-judged memo, or the degraded empty list')
-  assert.match(suburbsRegion, /suburbMemo\.set\(key, \{ at: Date\.now\(\), rows \}\)/, 'the suburbs memo is stamped with its computation time, like the totals memo')
+  assert.match(suburbsRegion, /const memo = suburbMemoRows\(key, Date\.now\(\)\)/, 'a refused suburbs read serves the age-judged memo first')
+  assert.match(suburbsRegion, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback entries (today-1, today-2), so counts survive the off day and the burst morning')
+  assert.match(suburbsRegion, /suburbMemo\.set\(key, \{ at: payload\.computedAt, rows: payload\.rows \}\)/, 'the suburbs memo is stamped with its computation time, like the totals memo — never render time')
+  assert.match(suburbsRegion, /return suburbListRows\(payload, Date\.now\(\)\)/, 'a served list is age-judged by computation time, so a stale fill drops instead of printing as current')
   assert.match(src, /function suburbMemoRows\(key: string, now: number\)/, 'the suburbs memo read is a single age-judged helper')
-  assert.match(src, /now - memo\.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS/, 'the suburbs memo drops entries older than the shared one-hour bound')
+  assert.match(src, /now - memo\.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS/, 'the suburbs memo drops entries older than the shared cadence bound')
   const totalsStart = src.indexOf('export const citySuburbTotals')
   assert.notEqual(totalsStart, -1, 'seo-server.ts: citySuburbTotals is where this test expects it')
   const totalsRegion = src.slice(totalsStart, src.indexOf('export function eventImageUrl', totalsStart))
   const totalsRefusal = totalsRegion.indexOf('err instanceof RenderFillRefusedError')
   assert.notEqual(totalsRefusal, -1, 'citySuburbTotals catches the refusal')
   assert.ok(totalsRefusal < totalsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
-  assert.match(totalsRegion, /return suburbTotalsFallback\(suburbTotalsMemo\.get\(key\), Date\.now\(\)\)/, 'a refused totals read serves the totals fail-safe')
+  assert.match(totalsRegion, /suburbTotalsFallback\(suburbTotalsMemo\.get\(key\), Date\.now\(\)\)/, 'a refused totals read serves the totals fail-safe')
+  assert.match(totalsRegion, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback payloads (today-1, today-2), so counts survive the off day and the burst morning')
 })
 
 test('the warmed suburbs, totals and guide model entries stay fresh for the warm cadence', () => {
   // With the fills refusing outside the warm, the data-cache
   // window is the only thing standing between a render and the
-  // degraded form for most of the hour: at the old ten-minute
-  // window a warmed entry went stale mid-hour and every later
-  // render in a cold process served no counts until the next
-  // warm. Pin the window to the hourly cadence, and every warmed
-  // cache to the shared constant.
-  assert.equal(WARMED_READ_REVALIDATE_SECONDS, 3600, 'the warmed window is the hourly warm cadence')
+  // degraded form. Under the 48-hour ingest cadence the warm-only
+  // suburb families carry a 50-hour window (cadence plus grace)
+  // so counts survive the off day, while the shared warmed
+  // window stays one hour for the date-windowed reads renders
+  // refill (landing data, topic totals, guide model).
+  assert.equal(WARMED_READ_REVALIDATE_SECONDS, 3600, 'the shared warmed window stays one hour')
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
   const suburbsCache = src.slice(src.indexOf('const cachedSuburbs'), src.indexOf('const suburbMemo'))
-  assert.match(suburbsCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the suburbs entry uses the warmed window')
+  assert.match(suburbsCache, /revalidate: SUBURB_READ_REVALIDATE_SECONDS/, 'the suburbs entry uses the 50-hour cadence window')
+  assert.match(suburbsCache, /tags: \[SUBURB_EVENT_TAG\]/, 'the suburbs entry rides its own tag: an off-day public invalidation cannot wipe it with no refill until the next burst')
   const totalsCache = src.slice(src.indexOf('const cachedSuburbTotals'), src.indexOf('const suburbTotalsMemo'))
-  assert.match(totalsCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the totals entry uses the warmed window')
+  assert.match(totalsCache, /revalidate: SUBURB_READ_REVALIDATE_SECONDS/, 'the totals entry uses the 50-hour cadence window')
+  assert.match(totalsCache, /tags: \[SUBURB_EVENT_TAG\]/, 'the totals entry rides its own tag, invalidated only by the warm that refills it')
   const modelCache = src.slice(src.indexOf('const cachedGuideModel'), src.indexOf('export interface CityGuideModel'))
   assert.match(modelCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the guide model entry uses the warmed window')
 })
@@ -1134,4 +1145,40 @@ test('event JSON-LD redacts a school row at the structured-data boundary', () =>
   assert.ok(!json.includes('Park Road'), 'no street in JSON-LD')
   assert.ok(!json.includes('kids.jpg'), 'no withheld picture in JSON-LD')
   assert.equal(ld.location.geo, undefined)
+})
+
+test('suburb fallback: burst-morning today-2 entry serves inside 50 hours, then drops', () => {
+  // Regression (blue/red Medium, PR #807 fix round): bursts fill
+  // Sydney dates two apart. The Sat 2027-01-02 20:29 UTC warm
+  // fills Sun 2027-01-03 (Sydney). Mon 2027-01-04 serves
+  // today-1; Tue 2027-01-05 before the ~07:29 Sydney warm,
+  // today and today-1 were never filled and the last good
+  // entry is today-2. Asking only for today-1 returned empty
+  // lists and no counts for ~7 hours every second day in a
+  // cold process.
+  assert.deepEqual(suburbFallbackDayKeys('2027-01-05'), ['2027-01-04', '2027-01-03'])
+  assert.deepEqual(suburbFallbackDayKeys('2027-01-04'), ['2027-01-03', '2027-01-02'])
+  const computedAt = Date.parse('2027-01-02T20:29:00Z') // Sun 2027-01-03 07:29 AEDT
+  const rows = [{ name: 'Enmore', slug: 'enmore', count: 5 }]
+  const listPayload = { rows, computedAt }
+  const totalsPayload = { totals: rows, computedAt }
+  // Tue 00:30 Sydney: today-1 missing, today-2 age ~41h — serves.
+  const tueEarly = Date.parse('2027-01-05T00:30:00+11:00')
+  assert.equal(pickSuburbFallback([null, listPayload], tueEarly), listPayload, 'lists: today-2 serves on the burst morning')
+  assert.equal(pickSuburbFallback([null, totalsPayload], tueEarly), totalsPayload, 'totals: today-2 serves on the burst morning')
+  assert.deepEqual(suburbListRows(listPayload, tueEarly), rows)
+  // Tue 07:29 Sydney, warm due: age exactly 48h — still serves.
+  assert.deepEqual(suburbListRows(listPayload, Date.parse('2027-01-05T07:29:00+11:00')), rows)
+  // Past the 50-hour bound (missed burst): drops, never prints
+  // as current — for the fallback pick and the served list alike.
+  const missed = computedAt + SUBURB_TOTALS_MEMO_MAX_AGE_MS + 1
+  assert.equal(pickSuburbFallback([null, listPayload], missed), null, 'a computation past 50 hours is no answer')
+  assert.deepEqual(suburbListRows(listPayload, missed), [], 'a stale list drops instead of serving forever')
+  // A fresh-but-empty computation is authoritative: the older
+  // entry must not resurrect counts the warm said are gone.
+  const emptyFresh = { rows: [] as typeof rows, computedAt: tueEarly }
+  assert.equal(pickSuburbFallback([emptyFresh, listPayload], tueEarly), emptyFresh)
+  // Newest in-bound entry wins on the ordinary off day.
+  const monday = { rows, computedAt: Date.parse('2027-01-03T20:29:00Z') }
+  assert.equal(pickSuburbFallback([monday, listPayload], Date.parse('2027-01-04T12:00:00+11:00')), monday)
 })

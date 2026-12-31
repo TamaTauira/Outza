@@ -189,7 +189,10 @@ test('melt copies load a fixed-width optimizer rendition, never the raw original
   // and follow it back to the direct source when the optimizer is
   // bypassed after an error.
   assert.ok(tsx.includes('`/_next/image?url=${encodeURIComponent(stage.src)}&w=${meltWidth}&q=75`'))
-  assert.ok(tsx.includes("const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 640 : 480"))
+  // Square is 750, not 640: the 1 Jan 2027 ladder trim removed
+  // 640 from deviceSizes and the optimizer 400s manual widths
+  // outside the ladder (census in lib/cost-egress.test.ts).
+  assert.ok(tsx.includes("const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 750 : 480"))
   // The gate mirrors StageImage's optimizer condition exactly — a
   // srcSet stage is served direct, and the directFor bypass must
   // reach the copies too — and both call sites use the rendition.

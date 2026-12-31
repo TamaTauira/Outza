@@ -174,6 +174,7 @@ async function runQualityPassInner() {
     return prisma.event.update({
       where: { id: e.id },
       data: { seriesKey: e.seriesKey ?? makeSeriesKey(e.title, e.venueName, e.city), priceMin: r.min, priceMax: r.max },
+      select: { id: true },
     })
   })
 
@@ -298,7 +299,7 @@ async function runQualityPassInner() {
       const flagged = dups.find((d) => d.status !== 'SCHEDULED')
       if (primary.status === 'SCHEDULED' && flagged) Object.assign(fill, { status: flagged.status, statusSource: flagged.statusSource ?? flagged.source })
       assertNoOwnershipTransfer(fill)
-      await prisma.event.update({ where: { id: primary.id }, data: fill })
+      await prisma.event.update({ where: { id: primary.id }, data: fill, select: { id: true } })
       await prisma.event.updateMany({ where: { id: { in: dups.map((d) => d.id) } }, data: { duplicateOfId: primary.id } })
       merged += dups.length
       await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
@@ -403,7 +404,7 @@ async function runQualityPassInner() {
     if (data.suburb !== undefined || data.venueName) places++
     if (Object.keys(data).length) placeUpdates.push({ id: e.id, data })
   }
-  await inBatches(placeUpdates, WRITE_CONCURRENCY, (u) => prisma.event.update({ where: { id: u.id }, data: u.data }))
+  await inBatches(placeUpdates, WRITE_CONCURRENCY, (u) => prisma.event.update({ where: { id: u.id }, data: u.data, select: { id: true } }))
 
   const expired = await prisma.event.count({ where: { date: { lt: today }, duplicateOfId: null, status: 'SCHEDULED' } })
   const since = new Date(Date.now() - 20 * 60 * 60 * 1000)
@@ -506,6 +507,7 @@ async function backfillListingLinks(today: Date, cursor: Date | null, note: (n: 
         ...(ticketUrl ? { ticketUrl } : {}),
         ...(sourceUrl ? { sourceUrl } : {}),
       },
+      select: { id: true },
     })
   })
   const cleared = await prisma.$executeRaw`

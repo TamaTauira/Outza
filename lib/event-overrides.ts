@@ -315,7 +315,7 @@ export async function saveOverrides(userId: string, eventId: string, body: { fie
         active: true,
       },
     })
-    await prisma.event.update({ where: { id: eventId }, data: columnPatch(loaded.event, field, result.eventValue) })
+    await prisma.event.update({ where: { id: eventId }, data: columnPatch(loaded.event, field, result.eventValue), select: { id: true } })
     await prisma.eventOverrideHistory.create({
       data: { eventId, fieldName: field, action: result.historyAction, previousValue: current[field] ?? null, updatedValue: result.eventValue, actorId: userId },
     })
@@ -354,12 +354,12 @@ export async function restoreOverride(userId: string, eventId: string, field: st
   })
   if (!restored || !row) return { status: 404 as const, error: 'That field is already using the source.' }
   await prisma.eventFieldOverride.update({ where: { id: row.id }, data: { active: false } })
-  await prisma.event.update({ where: { id: eventId }, data: columnPatch(loaded.event, field, restored.eventValue) })
+  await prisma.event.update({ where: { id: eventId }, data: columnPatch(loaded.event, field, restored.eventValue), select: { id: true } })
   await prisma.eventOverrideHistory.create({
     data: { eventId, fieldName: field, action: 'RESTORE', previousValue: row.overrideValue, updatedValue: restored.eventValue, actorId: userId },
   })
   const still = await prisma.eventFieldOverride.count({ where: { eventId, active: true } })
-  if (!still) await prisma.event.update({ where: { id: eventId }, data: { materialConflict: null } })
+  if (!still) await prisma.event.update({ where: { id: eventId }, data: { materialConflict: null }, select: { id: true } })
   return { status: 200 as const, ok: true }
 }
 
@@ -437,7 +437,7 @@ export async function saveVenueCorrections(userId: string, eventId: string, body
     })
     const patch = columnPatch(event, field, eventValue)
     if (field === 'status') patch.statusSource = 'venue'
-    await prisma.event.update({ where: { id: eventId }, data: patch })
+    await prisma.event.update({ where: { id: eventId }, data: patch, select: { id: true } })
     const previousStatus = current.status || event.status
     if (field === 'status' && eventValue && eventValue !== previousStatus) {
       const { notifyEventStatusChange } = await import('@/lib/listing-change-mail')
@@ -517,7 +517,7 @@ export async function applyProtectedRefresh(eventId: string, incoming: Record<st
   }
   if (plan.materialConflict) data.materialConflict = plan.materialConflict
   else if (incoming.status !== undefined) data.materialConflict = null
-  await prisma.event.update({ where: { id: eventId }, data })
+  await prisma.event.update({ where: { id: eventId }, data, select: { id: true } })
   for (const snap of plan.snapshots) {
     await prisma.eventFieldOverride.update({
       where: { eventId_fieldName: { eventId, fieldName: snap.fieldName } },

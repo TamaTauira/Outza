@@ -140,13 +140,14 @@ export async function processAsset(id: string, opts: { force?: boolean } = {}): 
     await prisma.imageAsset.update({
       where: { id },
       data: asset.variants ? { checkedAt: now, note } : { status: 'FAILED', attempts: { increment: 1 }, checkedAt: now, note },
+      select: { id: true },
     })
     return { outcome: 'failed', note }
   }
 
   const contentHash = crypto.createHash('sha1').update(bytes).digest('hex')
   if (!opts.force && asset.contentHash === contentHash && asset.variants) {
-    await prisma.imageAsset.update({ where: { id }, data: { checkedAt: now } })
+    await prisma.imageAsset.update({ where: { id }, data: { checkedAt: now }, select: { id: true } })
     return { outcome: 'unchanged' }
   }
   const artworkChanged = !!asset.contentHash && asset.contentHash !== contentHash
@@ -164,6 +165,7 @@ export async function processAsset(id: string, opts: { force?: boolean } = {}): 
           originalPath: twin.originalPath, variants: twin.variants as any, fit: twin.fit as any, score: twin.score as any,
           enhanced: twin.enhanced, note: twin.note, processedAt: now, checkedAt: now, attempts: { increment: 1 },
         },
+        select: { id: true },
       })
       if (artworkChanged) await logArtworkChange(id)
       return { outcome: 'cached' }
@@ -259,6 +261,7 @@ export async function processAsset(id: string, opts: { force?: boolean } = {}): 
         } as any,
         costUsd: 0, processedAt: now, checkedAt: now, attempts: { increment: 1 },
       },
+      select: { id: true },
     })
     if (artworkChanged) await logArtworkChange(id)
     if (status === 'ENHANCED') return { outcome: 'enhanced' }
@@ -270,6 +273,7 @@ export async function processAsset(id: string, opts: { force?: boolean } = {}): 
     await prisma.imageAsset.update({
       where: { id },
       data: asset.variants ? { checkedAt: now, note } : { status: 'FAILED', attempts: { increment: 1 }, checkedAt: now, note, contentHash },
+      select: { id: true },
     })
     return { outcome: 'failed', note }
   }

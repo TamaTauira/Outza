@@ -354,8 +354,8 @@ test('judgement cache keys bumped this slice (RED 805)', () => {
   assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v17'/, 'stats key')
   assert.match(read('./event-detail.ts'), /'event-core-v37'/, 'event core key')
   const seo = read('./seo-server.ts')
-  for (const key of ['landing-data-v16', 'topic-total-v13', 'city-suburbs-v13',
-    'city-suburb-totals-v13', 'guide-model-v17']) {
+  for (const key of ['landing-data-v16', 'topic-total-v13', 'city-suburbs-v14',
+    'city-suburb-totals-v14', 'guide-model-v17']) {
     assert.ok(seo.includes(`'${key}'`), `seo key ${key}`)
   }
 })

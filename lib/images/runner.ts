@@ -15,13 +15,13 @@ export async function linkEventImage(eventId: string): Promise<string | null> {
   const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { imageUrl: true, imageAssetId: true } })
   const src = bestSourceUrl(ev?.imageUrl)
   if (!ev || !src) {
-    if (ev?.imageAssetId) await prisma.event.update({ where: { id: eventId }, data: { imageAssetId: null } })
+    if (ev?.imageAssetId) await prisma.event.update({ where: { id: eventId }, data: { imageAssetId: null }, select: { id: true } })
     return null
   }
   const id = assetIdFor(src)
-  await prisma.imageAsset.upsert({ where: { id }, create: { id, sourceUrl: src }, update: {} })
+  await prisma.imageAsset.upsert({ where: { id }, create: { id, sourceUrl: src }, update: {}, select: { id: true } })
   if (ev.imageAssetId !== id || ev.imageUrl !== src) {
-    await prisma.event.update({ where: { id: eventId }, data: { imageAssetId: id, imageUrl: src } })
+    await prisma.event.update({ where: { id: eventId }, data: { imageAssetId: id, imageUrl: src }, select: { id: true } })
   }
   return id
 }
@@ -71,13 +71,13 @@ async function linkPending(max = 1500, since?: Date | null): Promise<number> {
 export async function linkLocalImage(listingId: string): Promise<string | null> {
   const l = await prisma.localListing.findUnique({ where: { id: listingId }, select: { imagePath: true, imageAssetId: true } })
   if (!l?.imagePath) {
-    if (l?.imageAssetId) await prisma.localListing.update({ where: { id: listingId }, data: { imageAssetId: null } })
+    if (l?.imageAssetId) await prisma.localListing.update({ where: { id: listingId }, data: { imageAssetId: null }, select: { id: true } })
     return null
   }
   const src = publicUrl(l.imagePath)
   const id = assetIdFor(src)
-  await prisma.imageAsset.upsert({ where: { id }, create: { id, sourceUrl: src }, update: {} })
-  if (l.imageAssetId !== id) await prisma.localListing.update({ where: { id: listingId }, data: { imageAssetId: id } })
+  await prisma.imageAsset.upsert({ where: { id }, create: { id, sourceUrl: src }, update: {}, select: { id: true } })
+  if (l.imageAssetId !== id) await prisma.localListing.update({ where: { id: listingId }, data: { imageAssetId: id }, select: { id: true } })
   return id
 }
 
@@ -95,7 +95,7 @@ export function runImagePass(opts: { limit?: number; trigger?: string; budgetMs?
     const started = new Date()
     const cursor = await readJobCursor('images').catch(() => null)
     const sharp = await loadSharp()
-    const run = await prisma.imageRun.create({ data: { trigger: opts.trigger ?? 'refresh' } })
+    const run = await prisma.imageRun.create({ data: { trigger: opts.trigger ?? 'refresh' }, select: { id: true } })
     const counts: Record<Outcome, number> = { ok: 0, enhanced: 0, rejected: 0, review: 0, failed: 0, cached: 0, unchanged: 0 }
     const errors: string[] = []
     try {
@@ -170,6 +170,7 @@ export function runImagePass(opts: { limit?: number; trigger?: string; budgetMs?
     await prisma.imageRun.update({
       where: { id: run.id },
       data: { endedAt: new Date(), processed, ...counts, costUsd: 0, errors: errors.length ? errors.join('\n') : null },
+      select: { id: true },
     }).catch(() => {})
     console.log(`[images] pass done: ${processed} processed`, counts)
     return { processed, counts, errors }

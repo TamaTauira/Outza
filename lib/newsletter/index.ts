@@ -56,7 +56,12 @@ const clipPreview = (s: string, n = 90) => {
 }
 
 export async function buildNewsletter(userId: string, opts: { mode: Mode; city?: string; edition?: string }): Promise<{ skip: string; noScope?: boolean } | BuiltNewsletter> {
-  const user = await prisma.user.findUnique({ where: { id: userId } })
+  // Only the fields the build reads — never the password hash,
+  // bio or the rest of the User row.
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true, emailFrequency: true, emailOptIn: true, emailActivityPersonalisation: true, birthYear: true },
+  })
   if (!user) return { skip: 'User not found' }
   const edition = opts.edition || user.emailFrequency || 'weekly'
   const picked = await pickEvents(userId, { city: opts.city, edition })
@@ -92,7 +97,7 @@ export async function buildNewsletter(userId: string, opts: { mode: Mode; city?:
     : clipPreview(`${picked.greeting.replace(/,$/, '')} — ${picked.intro}`)
   const sendId = opts.mode === 'preview'
     ? 'preview'
-    : (await prisma.newsletterSend.create({ data: { userId, city: picked.city, edition, subject: chosen.subject, preview, variant: chosen.style, cta, headline: picked.greeting, status: 'PENDING' } })).id
+    : (await prisma.newsletterSend.create({ data: { userId, city: picked.city, edition, subject: chosen.subject, preview, variant: chosen.style, cta, headline: picked.greeting, status: 'PENDING' }, select: { id: true } })).id
 
   const hero = slot(picked.hero, 'hero', copy.blurbs[picked.hero.id] ?? '')
   const pack = (rows: NlEvent[], kind: EmailKind = 'thumb') => rows.map((e) => slot(e, kind, copy.blurbs[e.id] ?? ''))
@@ -150,7 +155,7 @@ export async function sendNewsletter(userId: string, opts: { mode: 'send' | 'tes
   if ('skip' in built) {
     if (opts.mode === 'send') {
       const u = await prisma.user.findUnique({ where: { id: userId }, select: { homeCity: true, preferredCities: true, emailFrequency: true } })
-      await prisma.newsletterSend.create({ data: { userId, city: u?.preferredCities[0] || u?.homeCity || '', edition: u?.emailFrequency ?? 'weekly', subject: '', preview: '', status: 'SKIPPED', error: built.skip } })
+      await prisma.newsletterSend.create({ data: { userId, city: u?.preferredCities[0] || u?.homeCity || '', edition: u?.emailFrequency ?? 'weekly', subject: '', preview: '', status: 'SKIPPED', error: built.skip }, select: { id: true } })
       // Nothing was sent, so lastDigestAt is NOT stamped: the subscriber
       // stays due instead of being paced as though an issue went out.
     }
@@ -159,7 +164,7 @@ export async function sendNewsletter(userId: string, opts: { mode: 'send' | 'tes
   const base = { eventIds: built.eventIds, sections: { sponsoredPos: built.sponsoredPos, fallback: built.fallback, items: built.sections } as any, subjects: built.subjects as any, qa: built.qa as any }
   if (!built.qa.pass) {
     const error = built.qa.errors.join('; ').slice(0, 1000)
-    await prisma.newsletterSend.update({ where: { id: built.sendId }, data: { ...base, status: 'BLOCKED', error } })
+    await prisma.newsletterSend.update({ where: { id: built.sendId }, data: { ...base, status: 'BLOCKED', error }, select: { id: true } })
     console.error(`[digest] newsletter user=${userId} blocked: ${error}`)
     await recordMailDelivery({ kind: 'newsletter', userId, status: 'blocked', error })
     return { ok: false, blocked: true, error: `QA blocked send: ${built.qa.errors[0]}`, qa: built.qa }
@@ -179,6 +184,7 @@ export async function sendNewsletter(userId: string, opts: { mode: 'send' | 'tes
     await prisma.newsletterSend.update({
       where: { id: built.sendId },
       data: { ...base, status: 'SKIPPED', error: res.error ?? 'Email sending is turned off' },
+      select: { id: true },
     })
     await recordMailDelivery({ kind: 'newsletter', userId, status: 'disabled', error: res.error })
     return { ...res, subject: built.subject, qa: built.qa, sendId: built.sendId }
@@ -188,9 +194,10 @@ export async function sendNewsletter(userId: string, opts: { mode: 'send' | 'tes
   await prisma.newsletterSend.update({
     where: { id: built.sendId },
     data: { ...base, status, error: safeError, sentAt: new Date() },
+    select: { id: true },
   })
   if (res.providerId) {
-    await prisma.newsletterSend.update({ where: { id: built.sendId }, data: { resendId: res.providerId } }).catch((err) => {
+    await prisma.newsletterSend.update({ where: { id: built.sendId }, data: { resendId: res.providerId }, select: { id: true } }).catch((err) => {
       const code = (err as { code?: string })?.code
       if (code !== 'P2021' && code !== 'P2022') console.error('[digest] resend id', (err as Error).message)
     })
@@ -201,6 +208,6 @@ export async function sendNewsletter(userId: string, opts: { mode: 'send' | 'tes
   } else {
     await recordMailDelivery({ kind: 'newsletter', userId, status: opts.mode === 'test' ? 'test' : 'sent' })
   }
-  if (res.ok && opts.mode === 'send') await prisma.user.update({ where: { id: userId }, data: { lastDigestAt: new Date() } })
+  if (res.ok && opts.mode === 'send') await prisma.user.update({ where: { id: userId }, data: { lastDigestAt: new Date() }, select: { id: true } })
   return { ...res, error: safeError ?? undefined, subject: built.subject, qa: built.qa, sendId: built.sendId }
 }

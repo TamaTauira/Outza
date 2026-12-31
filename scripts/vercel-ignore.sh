@@ -4,7 +4,8 @@
 # Skip the build ONLY when every file changed since the baseline commit is
 # documentation or repo meta that cannot affect the built site:
 #   - docs/**            programme documentation (incl. images/demo/qa assets)
-#   - root-level *.md    README.md, AGENTS.md, STYLE_GUIDE.md
+#   - *.md anywhere      README/AGENTS/STYLE_GUIDE and nested notes
+#                        (except public/** and app/** - see below)
 #   - .github/**         GitHub Actions / dependabot config (CI only)
 #   - .gitignore
 # Anything else - app code, config, dependencies, prisma, public assets,
@@ -18,7 +19,7 @@
 # Otherwise fall back to HEAD^ (the programme merges one squashed commit
 # per PR, so HEAD^..HEAD is the whole change).
 
-IGNORABLE='^(\.github/.*|docs/.*|\.gitignore|[^/]+\.md)$'
+IGNORABLE='^(\.github/.*|docs/.*|\.gitignore|.*\.md)$'
 
 BASE=""
 if [ -n "${VERCEL_GIT_PREVIOUS_SHA:-}" ]; then
@@ -39,6 +40,13 @@ fi
 
 CHANGED=$(git diff --no-renames --name-only "$BASE" HEAD 2>/dev/null) || exit 1
 [ -n "$CHANGED" ] || exit 1
+
+# A .md under public/ is a served static asset (public/local/CREDITS.md,
+# public/local-tiles/CREDITS.md) and one under app/ could be a route or
+# build input, so those always build even though *.md is ignorable
+# elsewhere. No tracked .md is imported or parsed at build time (no
+# .mdx, no content tree); when in doubt, build.
+printf '%s\n' "$CHANGED" | grep -Eq '^(public|app)/.*\.md$' && exit 1
 
 FILTERED=$(printf '%s\n' "$CHANGED" | grep -Ev "$IGNORABLE" || true)
 [ -n "$FILTERED" ] && exit 1

@@ -164,6 +164,18 @@ const WRITE_STATEMENT_TIMEOUT_MS = 10_000
  * at that moment looks the same), so the skipped draft is a suspect,
  * not a proven culprit; it re-enters when its row is next updated,
  * like any row that stops changing.
+ *
+ * Drain (48-hour cadence): the batch cap above was amortised by
+ * hourly invocations. At one burst per 48 hours it would take
+ * ceil(N/25) bursts — a 62-draft window six days, cursor held
+ * throughout. The import therefore reports `more`/`progress`
+ * and the cron route self-chains the next invocation
+ * immediately until the window completes or the chain cap
+ * (lib/ingest-drain) is reached. Every chained invocation is
+ * an ordinary batched invocation — same attempt markers, same
+ * resume key, same completion check — so cursor semantics and
+ * idempotency are unchanged; only the wait between batches
+ * shrinks from an hour (or 48) to seconds.
  */
 export const LOCAL_IMPORT_BATCH_SIZE = 25
 export const LOCAL_IMPORT_MAX_BATCH_ATTEMPTS = 2
@@ -493,7 +505,7 @@ async function fetchPriorSeriesListings(buckets: readonly { g: string; dow: numb
   return out
 }
 
-export async function importLocalFromBoard(): Promise<{ upserted: number; skipped: number; rowsRead: number }> {
+export async function importLocalFromBoard(): Promise<{ upserted: number; skipped: number; rowsRead: number; more: boolean; progress: boolean }> {
   const started = new Date()
   let markReadFailed = false
   const mark = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, () => readJobMark('localImport')).catch(() => { markReadFailed = true; return null })
@@ -613,7 +625,7 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       let targetId: string | null = null
       if (existing) {
         // Moderation decisions (rejected/removed/back in review) always stick.
-        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data: writeData }))
+        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data: writeData, select: { id: true } }))
         targetId = existing.id
       } else {
         const created = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...writeData, status: 'APPROVED', flags: ['IMPORTED'] }, select: { id: true } }))
@@ -643,6 +655,10 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
   }
 
   let upserted = 0
+  // Drafts this invocation actually walked, for the drain
+  // chain's progress test (lib/ingest-drain): a run that moved
+  // nothing must not chain into itself.
+  let processedDrafts = 0
   let stoppedEarly = false
   // Whether this invocation leaves the window's drafts fully processed.
   // The final cursor write below stays gated on it, exactly as it used to
@@ -662,6 +678,7 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       if (yieldIfBudget('local import')) { stoppedEarly = true; break }
       const d = inScanOrder[i]
       const outcome = await upsertDraft(d)
+      processedDrafts++
       if (outcome === 'past') { skipped++; continue }
       if (outcome === 'upserted') upserted++; else skipped++
     }
@@ -730,6 +747,7 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       // never counts as a death.
       await persistProgress(d.sourceKey, (i === plan.start ? plan.attempts : 0) + 1, i + 1)
       const outcome = await upsertDraft(d)
+      processedDrafts++
       if (outcome === 'upserted') upserted++; else skipped++
       nextPage = i + 1
       lastFinished = { sourceKey: d.sourceKey, page: nextPage }
@@ -821,7 +839,16 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
     }
   }
   console.log('[local-import] rows read', loaded.length, 'described', kept.length, 'upserted', upserted, 'skipped', skipped, 'cursor', cursor?.toISOString() ?? 'full')
-  return { upserted, skipped, rowsRead: loaded.length + kept.length }
+  // Drain signal (lib/ingest-drain): on the cursor path, more
+  // work remains while the window is incomplete (batch cap,
+  // budget stop, completion-check rewind or a failed check) or
+  // the dedupe tail was braked with the cursor still held. The
+  // first-ever full scan never chains: it has no cursor to
+  // resume from, so a chained rerun would restart at the top.
+  const more = !!cursor && (!windowComplete || dedupeStopped)
+  const progress = processedDrafts > 0 || windowComplete
+  if (more) console.log(`[local-import] window incomplete: ${processedDrafts} drafts walked this invocation; drain chain ${progress ? 'continues' : 'held (no progress)'}`)
+  return { upserted, skipped, rowsRead: loaded.length + kept.length, more, progress }
 }
 
 /**

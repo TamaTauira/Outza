@@ -73,6 +73,7 @@ export async function rememberSource(input: {
       where: { eventId_source: { eventId: input.eventId, source: input.source } },
       create: { eventId: input.eventId, source: input.source, ...data },
       update: data,
+      select: { id: true },
     })
   } catch (err) {
     if (missingRelation(err)) return
@@ -125,12 +126,14 @@ export async function recordContribution(input: {
           seenAt: new Date(),
           missing: false,
         },
+        select: { id: true },
       })
       return
     }
     await prisma.sourceRecord.update({
       where: { eventId_source: { eventId: input.eventId, source: input.source } },
       data: { contributed: payload },
+      select: { id: true },
     })
   } catch (err) {
     if (missingRelation(err)) return

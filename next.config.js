@@ -16,8 +16,12 @@ const nextConfig = {
   images: {
     minimumCacheTTL: 2678400,
     formats: ['image/avif', 'image/webp'],
-    qualities: [75, 85],
-    deviceSizes: [480, 640, 750, 828, 960, 1080, 1200, 1440, 1600, 1920, 2560],
+    // Option A ladder trim (1 Jan 2027 image audit): picks round
+    // UP to the next width, so no surface receives fewer pixels
+    // than before; q85 was unused (every surface sets q75).
+    qualities: [75],
+    deviceSizes: [480, 750, 960, 1200, 1600, 2560],
+    imageSizes: [64, 128, 256, 384],
     remotePatterns: [
       { protocol: 'https', hostname: 'images.humanitix.com' },
       { protocol: 'https', hostname: 's1.ticketm.net' },

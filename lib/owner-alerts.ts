@@ -169,6 +169,7 @@ export async function noteTransientNetwork(opts: { route: string; message: strin
         where: { key: TRANSIENT_KEY },
         create: { key: TRANSIENT_KEY, kind: 'NETWORK', title: 'Transient network errors', detail, count: 1 },
         update: { count: { increment: 1 }, lastSeen: now, detail, title: 'Transient network errors' },
+        select: { id: true },
       })
       return next
     })
@@ -199,6 +200,7 @@ export async function reportFault(opts: FaultReport) {
       where: { key },
       create: { key, kind: 'FAULT', title, detail },
       update: { count: { increment: 1 }, lastSeen: now, detail },
+      select: { id: true, lastEmailedAt: true, firstSeen: true, count: true },
     })
     // Faults are recorded everywhere, but only the live site emails (keeps preview/dev noise out of your inbox).
     if (process.env.NODE_ENV !== 'production' || !emailSendingEnabled()) return
@@ -247,7 +249,7 @@ export async function reportFault(opts: FaultReport) {
     const res = await sendEmail({ to: OWNER_EMAIL, subject, html, text })
     if (!res.ok) {
       console.error('[alerts] fault email failed:', res.error)
-      await prisma.ownerAlert.update({ where: { id: row.id }, data: { lastEmailedAt: row.lastEmailedAt } }).catch(() => {})
+      await prisma.ownerAlert.update({ where: { id: row.id }, data: { lastEmailedAt: row.lastEmailedAt }, select: { id: true } }).catch(() => {})
       return
     }
     for (const to of faultAlertCopyRecipients()) {
@@ -268,8 +270,10 @@ export async function reportFault(opts: FaultReport) {
 export async function runHealthChecks() {
   const now = Date.now()
   const lastOk = await prisma.refreshLog.findFirst({ where: { status: 'completed' }, orderBy: { startedAt: 'desc' } })
-  if (!lastOk || now - lastOk.startedAt.getTime() > 6 * 3600_000) {
-    await reportFault({ area: 'Event refresh', key: 'refresh-stale', route: '/api/cron/refresh', title: 'No successful listings refresh in over 6 hours', detail: lastOk ? `Last successful refresh started ${lastOk.startedAt.toISOString()}` : 'No successful refresh on record' })
+  // 48-hour ingest cadence (lib/refresh-cadence): fault 6 hours
+  // after a burst was due, never on a healthy off day.
+  if (!lastOk || now - lastOk.startedAt.getTime() > 54 * 3600_000) {
+    await reportFault({ area: 'Event refresh', key: 'refresh-stale', route: '/api/cron/refresh', title: 'No successful listings refresh in over 54 hours', detail: lastOk ? `Last successful refresh started ${lastOk.startedAt.toISOString()}` : 'No successful refresh on record' })
   }
   const since = new Date(now - 3600_000)
   const failed = await prisma.newsletterSend.findMany({ where: { status: 'FAILED', sentAt: { gte: since } }, select: { error: true }, take: 50 })
@@ -290,7 +294,7 @@ export async function runHealthChecks() {
       key: `cron-late-${late.name}`,
       route: '/admin/ops',
       title: `${late.name} has not finished in ${hours} hours`,
-      detail: `Expected at least every ${Math.round(late.limitMs / 2 / 3600_000)} hours. Listings already stored were not changed.`,
+      detail: `Expected at least every ${Math.round(late.everyMs / 3600_000)} hours. Listings already stored were not changed.`,
     })
   }
 }

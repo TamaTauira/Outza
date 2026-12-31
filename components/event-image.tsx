@@ -176,7 +176,12 @@ export function EventImage({
   // a srcSet stage is served direct), and when the optimizer has been
   // bypassed after an error (directFor) the copies follow the sharp
   // layer back to the direct source.
-  const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 640 : 480
+  // Widths must be steps in next.config.js deviceSizes: the
+  // optimizer 400s any manual width outside the configured
+  // ladder (square was 640 until the 1 Jan 2027 ladder trim
+  // removed it; 750 is its round-up step). The census in
+  // lib/cost-egress.test.ts pins every manual width to the ladder.
+  const meltWidth = kind === 'hero' ? 1200 : kind === 'square' ? 750 : 480
   const meltSrc = optimized && !stage.srcSet
     ? `/_next/image?url=${encodeURIComponent(stage.src)}&w=${meltWidth}&q=75`
     : stage.src

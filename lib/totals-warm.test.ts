@@ -218,6 +218,6 @@ test('every refresh chunk has a watchdog heartbeat entry, so a silent chunk rais
   // whole table against the chunk list so the two cannot drift apart
   // again when the next chunk is added.
   for (const chunk of REFRESH_CHUNKS) {
-    assert.equal(CRON_EVERY_MS[`refresh-${chunk.id}`], 60 * 60 * 1000, `missing hourly watchdog entry for refresh-${chunk.id}`)
+    assert.equal(CRON_EVERY_MS[`refresh-${chunk.id}`], 48 * 60 * 60 * 1000, `missing 48-hour watchdog entry for refresh-${chunk.id}`)
   }
 })
