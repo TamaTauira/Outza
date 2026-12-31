@@ -302,11 +302,22 @@ test('discovery: every Event-touching file is classified', () => {
     // evidenced by an authenticated/cron caller route importing
     // it — the classification follows the door, not the helper.
     const base = rel.replace(/\.(ts|tsx)$/, '')
-    const callerEvidence = found.concat(routesForEvidence).some((candidate) => {
+    const evidenceFiles = found.concat(routesForEvidence)
+    const guarded = (candidate: string, candidateSrc: string) =>
+      NON_PUBLIC.has(candidate)
+      || /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'|ingest|pipeline|cursor/.test(candidateSrc)
+    const importsBase = (src: string, target: string) =>
+      src.includes(`@/${target}`) || src.includes(`/${target.split('/').pop()}'`)
+    const callerEvidence = evidenceFiles.some((candidate) => {
       if (candidate === rel) return false
       const candidateSrc = read(candidate)
-      return (candidateSrc.includes(`@/${base}`) || candidateSrc.includes(`/${base.split('/').pop()}'`))
-        && (NON_PUBLIC.has(candidate) || /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'|ingest|pipeline|cursor/.test(candidateSrc))
+      if (!importsBase(candidateSrc, base)) return false
+      if (guarded(candidate, candidateSrc)) return true
+      // Two-hop: an unguarded lib helper (ops/admin-data) whose own
+      // caller is a guarded door still evidences the chain.
+      const candidateBase = candidate.replace(/\.(ts|tsx)$/, '')
+      return evidenceFiles.some((hop) => hop !== candidate && hop !== rel
+        && importsBase(read(hop), candidateBase) && guarded(hop, read(hop)))
     })
     assert.ok(rule && (rule[1].test(src) || callerEvidence), `${rel} NON_PUBLIC rationale "${rationale}" is evidenced in the file or its authenticated caller`)
   }
