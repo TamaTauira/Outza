@@ -349,7 +349,10 @@ test('manual /_next/image widths and qualities are all in the configured ladder'
     for (const match of src.matchAll(/quality=\{(\d+)\}/g)) {
       assert.ok(qualities.has(Number(match[1])), `${path}: quality={${match[1]}} is not a configured quality`)
     }
-    for (const match of src.matchAll(/\/_next\/image/g)) {
+    // Constructions only: detection code that merely names the
+    // path (includes('/_next/image')) builds no URL and is not
+    // a manual client.
+    for (const match of src.matchAll(/\/_next\/image\?/g)) {
       manual++
       const line = src.slice(0, match.index).split('\n').length
       const context = src.slice(match.index, match.index + 300)
