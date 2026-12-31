@@ -212,7 +212,14 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       // riding, instead of incomplete:true forever wedging
       // every sync. Recovery: the client keeps its local copy
       // (quarantine path) and the next whole-collection upsert
-      // at or under the cap repairs the row.
+      // at or under the cap repairs the row. Declared state
+      // (RED 800 L-f): until that repair — a merge that fits
+      // under the cap, or an explicit acknowledge dropping
+      // the tail — the row stays quarantined on every read
+      // and the tail is invisible to a fresh device; the
+      // storedEventCount + quarantined flag are the signal,
+      // and the client surfaces a sync issue on a signalled
+      // merge-over-cap refusal prompting that choice.
       if (stored.length > MAX_EVENTS) rowQuarantined = true
       const events = stored.slice(0, MAX_EVENTS)
         .map(cleanEvent).filter((e): e is CleanEvent => !!e)
@@ -443,7 +450,28 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
                   seenTail.add(e.id)
                   return true
                 })
-              writeEvents = [...judged, ...(await rejudge(tail, deps))]
+              const merged = [...judged, ...(await rejudge(tail, deps))]
+              // Merge-over-cap repair path (RED 800 L-f): a
+              // merge-preserve write past MAX_EVENTS would
+              // perpetuate quarantine on every read/upsert —
+              // the tail stays invisible to fresh devices and
+              // acknowledge is the only exit, with no surface
+              // prompting it. Refuse instead, with the counts:
+              // the client surfaces a sync issue prompting
+              // acknowledge (drop the tail explicitly) or
+              // trimming the incoming copy so the merged set
+              // fits under the cap (then merge-preserve lands
+              // and quarantine clears). Nothing is silently
+              // trimmed and no over-cap row is written.
+              if (merged.length > MAX_EVENTS) {
+                return NextResponse.json({
+                  error: 'That collection is quarantined; sync before saving.',
+                  code: 'quarantined_truncated', reason: 'merge_over_cap',
+                  storedEventCount: storedEvents.length,
+                  mergedEventCount: merged.length, maxEvents: MAX_EVENTS,
+                }, { status: 409 })
+              }
+              writeEvents = merged
             }
           } else {
             return NextResponse.json({ error: 'That collection is quarantined; sync before saving.', code: 'quarantined_truncated' }, { status: 409 })

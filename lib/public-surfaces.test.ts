@@ -599,8 +599,16 @@ test('public surfaces call the shared judgement arms', () => {
   assert.deepEqual(missing, [], 'every surface imports and calls/uses its judgement arms')
 })
 
+const EVENT_METHODS = 'findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany'
 const touchesEventRegex = (src: string) =>
   /\b\w+(?:\s*\?\s*\.\s*|\s*\.\s*)event(?:\s*\?\s*\.\s*|\s*\.\s*)(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
+  // Cast / call / non-null receivers (RED 800 P1), ordinary
+  // TS shapes: (prisma as any).event.findMany,
+  // (prisma as unknown as Client).event..., getClient().event
+  // .findMany, (await getClient()).event..., prisma!.event...
+  || new RegExp(String.raw`\)\s*(?:\?\.)?\s*\.\s*event\s*(?:\?\.)?\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)
+  || new RegExp(String.raw`\b\w+\s*!\s*\.\s*event\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)
+  || new RegExp(String.raw`\b\w+\s*\([^()]*\)\s*(?:\?\.)?\s*\.\s*event\s*(?:\?\.)?\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)
   || /\b(?:prisma|tx|db|client)\s*\?\.\s*event\b/.test(src)
   || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*(?:\.|\[)/.test(src)
   || /\b(?:include|select)\s*:\s*\{[\s\S]*?\bevents\s*:\s*(?:true|\{)/.test(src)
@@ -632,6 +640,28 @@ const touchesEventRegex = (src: string) =>
  */
 function touchesEventSource(src: string): boolean {
   if (touchesEventRegex(src)) return true
+  // Identifier/string escapes (RED 800 P1): prisma.ev\u0065nt
+  // and prisma['ev\x65nt'] are statically 'event' in-file.
+  // Decode \uXXXX / \u{...} / \xXX escapes and re-run the
+  // shape checks on the decoded source.
+  if (/\\(?:u\{?[0-9a-fA-F]+\}?|x[0-9a-fA-F]{2})/.test(src)) {
+    const decoded = src
+      .replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/\\x([0-9a-fA-F]{2})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    if (decoded !== src && touchesEventRegex(decoded)) return true
+  }
+  // Destructured Event delegate, default included (RED 800
+  // P1): const { event: e = null } = prisma; e.findMany()
+  // and const { event = null } = getClient(); event.count().
+  for (const m of src.matchAll(/\{([^}]*)\}\s*=\s*(?:await\s*)?[\w$.()]+/g)) {
+    for (const part of m[1].split(',')) {
+      const binding = part.trim().match(/^event\s*(?::\s*([A-Za-z_$][\w$]*))?\s*(?:=[\s\S]*)?$/)
+      if (!binding) continue
+      const alias = binding[1] ?? 'event'
+      if (new RegExp(String.raw`\b${alias}\s*(?:\?\.)?\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)) return true
+    }
+  }
   for (const m of src.matchAll(/\b(prisma|tx|db|client)\s*\[([^\]]+)\]/g)) {
     const inner = m[2].trim()
     if (/^[A-Za-z_$][\w$]*$/.test(inner)) return true // prisma[model]
@@ -682,6 +712,18 @@ function touchesEventSource(src: string): boolean {
       return out
     }
     if (/^[A-Za-z_$][\w$]*$/.test(e)) return vars.get(e) ?? null
+    // 'event'.slice(0) / .substring / .substr on a folded
+    // string (RED 800 P1): Reflect.get(prisma, 'event'.slice(0)).
+    const sliced = e.match(/^(.+)\.(?:slice|substring|substr)\(\s*(-?\d+)?\s*(?:,\s*(-?\d+)\s*)?\)$/)
+    if (sliced) {
+      const base = foldString(sliced[1], vars)
+      if (base !== null) {
+        const from = sliced[2] === undefined ? 0 : Number(sliced[2])
+        return sliced[3] === undefined ? base.slice(from) : base.slice(from, Number(sliced[3]))
+      }
+    }
+    const stringCall = e.match(/^String\(\s*(.+)\s*\)$/)
+    if (stringCall) return foldString(stringCall[1], vars)
     const join = e.match(/^\[([^\]]*)\]\s*\.\s*join\s*\(\s*(['"`])((?:(?!\2).)*)\2\s*\)$/)
     if (join) {
       const parts = [...join[1].matchAll(/(['"`])((?:(?!\1).)*)\1/g)].map((x) => x[2])
@@ -745,7 +787,7 @@ function touchesEventSource(src: string): boolean {
       if (/^[A-Za-z_$][\w$]*$/.test(inner)) return true
       if (foldString(inner, stringVars) === 'event') return true
     }
-    for (const m of src.matchAll(new RegExp(String.raw`\bReflect\s*\.\s*get\s*\(\s*${alias}\s*,\s*([^)]+)\)`, 'g'))) {
+    for (const m of src.matchAll(new RegExp(String.raw`\bReflect\s*\.\s*get\s*\(\s*${alias}\s*,\s*((?:[^()]|\([^()]*\))+)\)`, 'g'))) {
       const inner = m[1].trim()
       if (/^[A-Za-z_$][\w$]*$/.test(inner) && stringVars.get(inner) === 'event') return true
       if (foldString(inner, stringVars) === 'event') return true
@@ -755,7 +797,7 @@ function touchesEventSource(src: string): boolean {
   for (const m of src.matchAll(/\[([^\[\]]+)\]\s*(?:\.|\[)/g)) {
     if (foldString(m[1], stringVars) === 'event') return true
   }
-  for (const m of src.matchAll(/\bReflect\s*\.\s*get\s*\(\s*\w+\s*,\s*([^)]+)\)/g)) {
+  for (const m of src.matchAll(/\bReflect\s*\.\s*get\s*\(\s*\w+\s*,\s*((?:[^()]|\([^()]*\))+)\)/g)) {
     if (foldString(m[1], stringVars) === 'event') return true
   }
   // Object.getOwnPropertyDescriptor(prisma, 'event').value
@@ -765,11 +807,16 @@ function touchesEventSource(src: string): boolean {
   }
   // eval / Function constructor carrying Event access in a
   // folded string (RED 799 P1): eval('prisma.event.findMany()').
-  // Declared boundary: a model name constructed at runtime
-  // from outside the file (env, network, arithmetic beyond
-  // the folder above) is not statically discoverable — this
-  // census is a gate on source shapes, not a runtime proof;
-  // no live leak of that class is evidenced.
+  // Declared boundary (accurate as of RED 800 P1): cast/call/
+  // non-null receivers, identifier and string escapes,
+  // slice/substring folding and destructuring defaults are
+  // statically visible in-file and ARE discovered above. A
+  // model name constructed at runtime from outside the file
+  // (env, network, a caller-passed parameter with no in-file
+  // default, arithmetic beyond the folder above) is not
+  // statically discoverable — this census is a gate on
+  // source shapes, not a runtime proof; no live leak of
+  // that class is evidenced.
   for (const m of src.matchAll(/\b(?:eval|Function)\s*\(\s*([^)]+)\)/g)) {
     const folded = foldString(m[1], stringVars)
     if (folded && /(?:\bevent\b|\[\s*['"`]event['"`]\s*\])/.test(folded)) return true
@@ -1021,6 +1068,20 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(touchesEventSource("const code = 'prisma.event.findMany({})'; const rows = await eval(code)"), true, 'eval of folded code discovered')
   assert.equal(touchesEventSource("const rows = await eval('1 + 1')"), false, 'eval without Event access is not discovery')
   assert.equal(touchesEventSource("let m; m = 'user'; const rows = await Reflect.get(prisma, m).findMany({})"), false, 'let m; m=user is not Event discovery')
+  // RED 800 P1 evasions, each proven detected:
+  assert.equal(touchesEventSource('const rows = await (prisma as any).event.findMany({})'), true, '(prisma as any).event discovered')
+  assert.equal(touchesEventSource('const rows = await (prisma as unknown as Client).event.findMany({})'), true, 'double-cast receiver discovered')
+  assert.equal(touchesEventSource('const rows = await getClient().event.findMany({})'), true, 'getClient().event discovered')
+  assert.equal(touchesEventSource('const rows = await (await getClient()).event.findMany({})'), true, '(await getClient()).event discovered')
+  assert.equal(touchesEventSource('const rows = await prisma!.event.findMany({})'), true, 'prisma!.event discovered')
+  assert.equal(touchesEventSource(String.raw`const rows = await prisma.ev\u0065nt.findMany({})`), true, 'prisma.ev\\u0065nt discovered')
+  assert.equal(touchesEventSource(String.raw`const rows = await prisma['ev\x65nt'].findMany({})`), true, "prisma['ev\\x65nt'] discovered")
+  assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'event'.slice(0)).findMany({})"), true, "Reflect.get 'event'.slice(0) discovered")
+  assert.equal(touchesEventSource("const m = 'events'.slice(0, 5); const rows = await prisma[m].findMany({})"), true, 'slice-folded const discovered')
+  assert.equal(touchesEventSource('const { event: e = null } = prisma; const rows = await e.findMany({})'), true, 'destructuring default alias discovered')
+  assert.equal(touchesEventSource('const { event = null } = getClient(); const rows = await event.count({})'), true, 'destructuring default discovered')
+  assert.equal(touchesEventSource('const rows = await (prisma as any).user.findMany({})'), false, '(prisma as any).user is not Event discovery')
+  assert.equal(touchesEventSource('const { user: u = null } = prisma; const rows = await u.findMany({})'), false, 'destructured user is not Event discovery')
   assert.ok(discoverCacheKeys("const { unstable_cache: uc } = await import('next/cache')\nexport const f = uc(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'destructured dynamic import cache discovered')
   assert.ok(discoverCacheKeys("const { cache } = await import('react')\nexport const f = cache(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'destructured dynamic react cache discovered')
   assert.ok(discoverCacheKeys("import * as nc from 'next/cache'\nexport const f = nc.unstable_cache(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'nc.unstable_cache discovered')

@@ -43,9 +43,12 @@ export async function GET(request: NextRequest) {
       endedTotal: board.endedTotal,
       endedTotalExact: board.endedTotalExact,
       page: args.page,
+      // Empty-page stop (RED 800 L-e): a page past the first
+      // that served nothing never claims a further page, so a
+      // capped/partial gather cannot paginate forever.
       totalPages: board.totalExact
         ? Math.max(1, Math.ceil(board.total / args.limit))
-        : args.page + (board.hasMore ? 1 : 0),
+        : args.page + (board.hasMore && (args.page === 1 || board.events.length > 0) ? 1 : 0),
     }
     return NextResponse.json(body, { headers: me ? PRIVATE_NO_STORE : publicCacheHeaders(PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS) })
   } catch (err: any) {

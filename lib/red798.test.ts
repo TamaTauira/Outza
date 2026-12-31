@@ -270,13 +270,21 @@ test('L3 quarantined tail: un-signalled upsert refused, signalled merges, ack dr
     deps([existing]))
   assert.equal(refused.status, 409, 'un-signalled whole upsert refused')
   assert.equal((await refused.json()).code, 'quarantined_truncated')
+  // RED 800 L-f supersedes the 501 merge: signalled merge
+  // over cap refuses (no perpetuated quarantine); a trimmed
+  // incoming copy merges under cap with the tail preserved.
+  const overCap = await post(
+    { ownerId: 'user1', quarantinedTruncated: true, collection: { id: 'big', name: 'Renamed', events: incoming, updatedAt: stamp } },
+    deps([existing]))
+  assert.equal(overCap.status, 409, 'signalled merge over cap refused')
+  assert.equal((await overCap.json()).reason, 'merge_over_cap')
   let merged: { data: { events: unknown[] } } | null = null
   const signalled = await post(
-    { ownerId: 'user1', quarantinedTruncated: true, collection: { id: 'big', name: 'Renamed', events: incoming, updatedAt: stamp } },
+    { ownerId: 'user1', quarantinedTruncated: true, collection: { id: 'big', name: 'Renamed', events: incoming.slice(0, 499), updatedAt: stamp } },
     deps([existing], { updateMany: async (args: { data: { events: unknown[] } }) => { merged = args; return { count: 1 } } }))
-  assert.equal(signalled.status, 200, 'signalled upsert merges')
-  assert.equal((merged as unknown as { data: { events: unknown[] } }).data.events.length, 501,
-    'tail preserved behind incoming events')
+  assert.equal(signalled.status, 200, 'signalled upsert merges under cap')
+  assert.equal((merged as unknown as { data: { events: unknown[] } }).data.events.length, 500,
+    'tail preserved behind incoming events, at cap')
   let acked: { data: { events: unknown[] } } | null = null
   const ack = await post(
     { ownerId: 'user1', acknowledgeQuarantinedTruncation: true, collection: { id: 'big', name: 'Big', events: incoming, updatedAt: stamp } },

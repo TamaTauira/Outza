@@ -139,7 +139,7 @@ const boardArgs: BoardArgs = {
   sortBy: 'date', city: 'Sydney', promoterId: '',
 }
 
-test('M-A duplicate pair straddling the slice boundary collapses as whole-set (exact + page)', async () => {
+test('M-A duplicate pair straddling the slice boundary collapses as whole-set over gathered rows (exact + page, single-chunk fetch)', async () => {
   const free = boardRow('free-copy')
   const paid = boardRow('paid-copy', {
     isFree: false, price: '$40 – $60', priceMin: 40, priceMax: 60,
@@ -190,7 +190,8 @@ test('L5 cheap remainder keeps exactness; cap hasMore is honest', async () => {
   )
   assert.equal(outcome.totalExact, true, 'raw 80 / limit 48 exact after cheap remainder')
   assert.equal(outcome.rows.length, shapeBoard(raw as never, 'Sydney', [], '').length)
-  // Scan cap: hasMore claims the possible next page.
+  // Scan cap: hasMore is bounded to servable rows (RED 800
+  // L-e supersedes the RED 799 claim pinned here before).
   const capped = await gatherBoardRows(
     async (_skip: number, take: number) => Array.from({ length: take }, (_, i) => filler(i)),
     (rows: never[]) => shapeBoardRows(rows as never, 'Sydney'),
@@ -198,7 +199,7 @@ test('L5 cheap remainder keeps exactness; cap hasMore is honest', async () => {
     (rows) => filterCollapsedBoardRows(rows, 'Sydney', [], ''),
   )
   assert.equal(capped.scanTruncated, true)
-  assert.equal(capped.hasMore, true, 'truncated scan does not claim the board ended')
+  assert.equal(capped.hasMore, capped.rows.length > 20, 'hasMore only past the page end, never scanTruncated alone')
   assert.equal(capped.totalExact, false)
 })
 
@@ -301,7 +302,7 @@ test('L2 merge-preserve dedupes head duplicates and tail duplicates', async () =
   // Tail: duplicate of a head event the client deleted, a
   // genuine tail event twice, one more genuine tail event.
   const stored = [...head, ev('ev7'), ev('tail1'), ev('tail1'), ev('tail2')]
-  const incoming = head.filter((e) => e.id !== 'ev7')
+  const incoming = head.filter((e) => e.id !== 'ev7' && e.id !== 'ev8') // 498 + 2 tail = 500, fits cap (RED 800 L-f)
   let written: { data: { events: Array<{ id: string }> } } | null = null
   const res = await post(
     { ownerId: 'user1', quarantinedTruncated: true, collection: { id: 'col1', name: 'Mine', events: incoming, updatedAt: stamp() } },
