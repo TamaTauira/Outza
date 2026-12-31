@@ -284,11 +284,11 @@ test('templateMailHeaders is the policy for every kind', () => {
   assert.deepEqual(templateMailHeaders('A1'), {})
   assert.deepEqual(templateMailHeaders('L1'), {})
   // Marketing with a user: the signed per-user one-click URL.
-  assert.match(templateMailHeaders('C11', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/nl\/unsubscribe\?u=user-1&k=/)
+  assert.match(templateMailHeaders('C11', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/nl\/unsubscribe\?u=user-1&iat=\d+&exp=\d+&k=/)
   assert.equal(templateMailHeaders('C11', 'user-1')['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click')
   // Report kinds with a user carry their signed one-click URLs.
-  assert.match(templateMailHeaders('P15', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/promoter\/report\/unsubscribe\?u=user-1&k=/)
-  assert.match(templateMailHeaders('P16', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/venues\/report\/unsubscribe\?u=user-1&k=/)
+  assert.match(templateMailHeaders('P15', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/promoter\/report\/unsubscribe\?u=user-1&iat=\d+&exp=\d+&k=/)
+  assert.match(templateMailHeaders('P16', 'user-1')['List-Unsubscribe'] ?? '', /\/api\/venues\/report\/unsubscribe\?u=user-1&iat=\d+&exp=\d+&k=/)
 })
 
 test('no signed target means no one-click claim — never an unsigned endpoint', () => {

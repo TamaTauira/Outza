@@ -91,7 +91,7 @@ const GUARDS: Guard[] = [
   // Captcha gate (lib/turnstile.ts) — the gate on the public contact form.
   { name: 'Turnstile (verifyTurnstile)', pattern: /(?<![\w.])verifyTurnstile\s*\(/ },
   // Signed / hashed bearer tokens and emailed codes.
-  { name: 'signed email link (verify from lib/newsletter/links)', pattern: /(?<![\w.])verify\s*\(/ },
+  { name: 'signed email link (verify / verifyUnsubscribe from lib/newsletter/links)', pattern: /(?<![\w.])(?:verify|verifyUnsubscribe)\s*\(/ },
   { name: 'digest confirm token (verifyDigestConfirm)', pattern: /(?<![\w.])verifyDigestConfirm\s*\(/ },
   { name: 'ops digest token (consumeDigestLink)', pattern: /(?<![\w.])consumeDigestLink\s*\(/ },
   { name: 'ops read token (opsReadAuthorized)', pattern: /(?<![\w.])opsReadAuthorized\s*\(/ },
