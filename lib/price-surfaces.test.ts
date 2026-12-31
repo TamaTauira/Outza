@@ -43,7 +43,7 @@ test('the booking-fee note stays on the event detail path', () => {
   const quality = read('./quality.ts')
   assert.ok(quality.includes('BOOKING_FEES_NOTE'), 'lib/quality priceSummary still carries the booking-fee note')
   const detail = read('./event-detail.ts')
-  assert.ok(detail.includes('price: priceSummary(event)'), 'lib/event-detail still builds the event price from priceSummary')
+  assert.ok(detail.includes('price: priceSummary(redacted)'), 'lib/event-detail still builds the event price from priceSummary')
   // And the event page client still hands its price notes to the details
   // block beside the price.
   const client = read('../app/events/[id]/_components/event-detail-client.tsx')
