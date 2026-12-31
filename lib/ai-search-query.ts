@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { HELD_BACK_TITLE_NOT, publicAddressMatch } from './community-shared'
+import { HELD_BACK_TITLE_NOT, publicAddressMatch, publicDescriptionMatch, publicVenueMatch } from './community-shared'
 import type { AiFilters } from './ai-search-parse'
 import { tagForms } from './ai-search-rank'
 import { LGBTI_NEEDLES, isLgbtiTerm, searchSpellings } from './search-fold'
@@ -64,8 +64,10 @@ function wordClause(word: string): Prisma.EventWhereInput {
   return {
     OR: [
       ...fieldContains('title', spellings),
-      ...fieldContains('description', spellings),
-      ...fieldContains('venueName', ascii),
+      // Redacted description/venue text is not a search oracle
+      // (RED #789 M-C): those arms carry the public-text gate.
+      ...spellings.map((word) => publicDescriptionMatch(word)),
+      ...ascii.map((word) => publicVenueMatch(word)),
       ...fieldContains('suburb', ascii),
       // Raw street only matches where the address is public (M5).
       ...ascii.map((word) => publicAddressMatch(word)),

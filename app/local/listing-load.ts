@@ -4,7 +4,7 @@ import { cityDef } from '@/lib/cities'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, seriesSchedule, todayIn, MAX_AHEAD_DAYS } from '@/lib/local-shared'
 import { chooseFeedPin, localSchoolTreatment, refineStoredSection, sectionForLocal, stripLocalSchoolFields } from '@/lib/local-feed'
 import { placeFromText } from '@/lib/venue-place'
-import { HELD_BACK_TITLE_NOT, heldBackTitle, stripStreetAddresses } from '@/lib/community-shared'
+import { HELD_BACK_TITLE_NOT, titleHeldBack, stripStreetAddresses } from '@/lib/community-shared'
 import { safeWebsiteUrl } from '@/lib/safe-url'
 import { localDisplayTitle, seriesKeyNorm, titleIsVenueName, venueNameFromAddress } from '@/lib/local-display'
 import { listingPicture } from '@/lib/local-images'
@@ -20,7 +20,7 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
     where: { id, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT },
     select: { id: true, title: true, category: true, description: true, address: true, suburb: true, postcode: true, city: true, lat: true, lng: true, addressVerified: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true, priceNote: true, organiserName: true, websiteUrl: true, sourceName: true, imagePath: true, sourceImageUrl: true, imageLocked: true, imageAsset: { select: imageAssetSelect }, createdAt: true },
   })
-  if (!l || heldBackTitle(l.title)) return null
+  if (!l || titleHeldBack(l.title)) return null
   const today = todayIn(cityDef(l.city).tz)
   const upcoming = occurrences(l, today, addDaysStr(today, MAX_AHEAD_DAYS))
   if (!upcoming.length) return null
@@ -67,7 +67,7 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
     const siblings = await prisma.localListing.findMany({
       where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, city: l.city, ...HELD_BACK_TITLE_NOT },
       select: { title: true, suburb: true, city: true, startDate: true },
-      take: 5000,
+      orderBy: { id: 'asc' }, take: 5000,
     }).catch(() => [])
     const dates = siblings
       .filter((s) => localDupKey(s) === localDupKey(l))
@@ -80,7 +80,8 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
   const stripped = school ? stripLocalSchoolFields(l) : l
   const place = placeFromText({ city: l.city, suburb: l.suburb })
   const pin = chooseFeedPin(school ? 'school-fundraisers' : section, { lat: l.lat, lng: l.lng }, { lat: place.lat, lng: place.lng }, l.title)
-  const imageUrl = listingPicture(imagePath, sourceImageUrl, publicUrl, imageLocked)
+  // Content-school picture withheld (RED #789 H-B kid-safe gate).
+  const imageUrl = school ? null : listingPicture(imagePath, sourceImageUrl, publicUrl, imageLocked)
   // The raw asset (pipeline status + variants) never enters the RSC
   // payload: only the public reconstruction, and null when the
   // picture itself is locked/absent — variants of a locked source
@@ -94,7 +95,7 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
     postcode: stripped.postcode ?? '',
     organiserName: stripped.organiserName ?? '',
     websiteUrl: school ? null : safeWebsiteUrl(l.websiteUrl),
-    description: school ? stripStreetAddresses(l.description ?? '') : l.description,
+    description: school ? (stripped.description ?? '') : l.description,
     lat: pin?.lat ?? null,
     lng: pin?.lng ?? null,
     venue, section, imageUrl, imageAsset: imageUrl ? publicImageAsset(imageAsset) : null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring,
@@ -107,5 +108,5 @@ export async function canonicalLocalListing(param: string) {
   const dup = id ? await prisma.localListing.findFirst({ where: { id, duplicateOfId: { not: null } }, select: { duplicateOfId: true } }) : null
   if (!dup?.duplicateOfId) return null
   const kept = await prisma.localListing.findFirst({ where: { id: dup.duplicateOfId, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT }, select: { id: true, title: true } })
-  return kept && !heldBackTitle(kept.title) ? localPath(kept) : null
+  return kept && !titleHeldBack(kept.title) ? localPath(kept) : null
 }

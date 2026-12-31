@@ -88,6 +88,18 @@ async function queryEventCore(id: string) {
   // target — but their related/sibling/canonical arms below are
   // discovery-judged whole.
   if (titleHeldBack(event.title)) return null
+  // Duplicate-of-nonpublic gate (RED #789 M-H): a duplicate copy
+  // whose canonical target is hidden/cancelled/held-back (or
+  // gone) does not serve its full main payload by id — the copy
+  // is not a way around the target's judgement. A duplicate of a
+  // public target still resolves and names that target below.
+  if (event.duplicateOfId) {
+    const target = await prisma.event.findUnique({
+      where: { id: event.duplicateOfId },
+      select: { id: true, title: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
+    }).catch(() => null)
+    if (!target || !isPublicEventRow(target)) return null
+  }
   const redacted = redactCommunityPublic(event)
 
   // Duplicate rows for this same showing (filed by another source, not
@@ -246,7 +258,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v23'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v24'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

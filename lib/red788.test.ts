@@ -49,7 +49,7 @@ test('H3 cancelled/duplicate tombstone (declared)', () => {
 
 test('M5 publicAddressMatch excludes redacted rows', () => {
   const arm = publicAddressMatch('King') as { AND: unknown[] }
-  assert.equal(arm.AND.length, 4)
+  assert.equal(arm.AND.length, 5)
 })
 
 test('H2 school treatment by content', () => {

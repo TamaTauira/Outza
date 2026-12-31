@@ -24,3 +24,10 @@ export async function GET(
     return NextResponse.json({ error: 'Server error' }, { status: 500 })
   }
 }
+
+// Explicit OPTIONS 405 (RED #789 M-A): the detail loader queues
+// a near-start recheck after the response, so this door is not
+// a side-effect-free declared public read.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'cache-control': 'no-store' } })
+}

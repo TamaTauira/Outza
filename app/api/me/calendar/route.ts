@@ -13,8 +13,11 @@ export async function GET() {
   if (!me) return unauthorized()
   const rows = await prisma.savedEvent.findMany({
     where: { userId: me.id },
-    orderBy: { event: { date: 'asc' } },
-    take: 80,
+    orderBy: [{ event: { date: 'asc' } }, { event: { id: 'asc' } }],
+    // Wider than the export cap: filtering (past/tombstoned)
+    // happens before the 80 cap, so cancelled/past rows cannot
+    // starve live saves out of the file (RED #789 Low).
+    take: 500,
     select: {
       event: {
         select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, city: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, ...COMMUNITY_REDACTION_SELECT },
@@ -24,8 +27,11 @@ export async function GET() {
   // Calendar export judges like the saved list (RED #788 H3):
   // tombstoned rows (incl. cancelled/duplicate/held-back) never
   // export, and community rows export redacted.
-  const events = rows.map((row) => row.event)
-    .filter((ev) => !savedRowTombstoned(ev) && !isPastEvent(ev))
+  const upcoming = rows.map((row) => row.event).filter((ev) => !isPastEvent(ev))
+  const omitted = upcoming.filter((ev) => savedRowTombstoned(ev)).length
+  const events = upcoming
+    .filter((ev) => !savedRowTombstoned(ev))
+    .slice(0, 80)
     .map((ev) => {
       const opened = redactCommunityPublic(ev)
       return {
@@ -41,6 +47,10 @@ export async function GET() {
     headers: {
       'Content-Type': 'text/calendar; charset=utf-8',
       'Content-Disposition': `attachment; filename="${SAVED_ICS_FILENAME}"`,
+      // Cancelled/pulled signal (RED #789 Low): how many upcoming
+      // saves were omitted as no-longer-public, never silent.
+      'x-vibepeep-calendar-omitted': String(omitted),
+      'cache-control': 'no-store',
     },
   })
 }

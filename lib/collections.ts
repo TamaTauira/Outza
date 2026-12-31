@@ -16,6 +16,9 @@ import { titleHeldBack } from '@/lib/community-shared'
 
 export type CollectionEvent = {
   id: string
+  status?: string | null
+  hidden?: boolean
+  duplicateOfId?: string | null
   title: string
   date: string
   time: string | null
@@ -49,7 +52,14 @@ export function sanitiseCollectionEvent<T extends CollectionEvent>(event: T): T 
 }
 
 export function encodeCollectionLink(collection: Pick<Collection, 'name' | 'events'>): string {
-  const payload = { name: collection.name.slice(0, 80), events: collection.events.slice(0, 40).map(sanitiseCollectionEvent) }
+  // Cancelled/hidden/duplicate/held-back snapshots never enter a
+  // share link (RED #789 M-D); decode drops the same shapes, so a
+  // hand-built token cannot carry them either. A listing pulled
+  // after sharing still resolves through its href's own gate.
+  const events = collection.events
+    .filter((event) => event.status !== 'CANCELLED' && !event.hidden && !event.duplicateOfId && !titleHeldBack(event.title))
+    .slice(0, 40).map(sanitiseCollectionEvent)
+  const payload = { name: collection.name.slice(0, 80), events }
   return btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
@@ -65,6 +75,7 @@ export function decodeCollectionLink(token: unknown): { name: string; events: Co
       if (!raw || typeof raw !== 'object') return []
       const event = raw as Record<string, unknown>
       if (typeof event.id !== 'string' || !event.id || typeof event.title !== 'string' || titleHeldBack(event.title)) return []
+      if (event.status === 'CANCELLED' || event.hidden === true || (typeof event.duplicateOfId === 'string' && event.duplicateOfId)) return []
       return [{
         id: event.id.slice(0, 128),
         title: event.title.slice(0, 300),

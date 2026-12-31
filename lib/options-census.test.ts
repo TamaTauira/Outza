@@ -22,12 +22,10 @@ import ts from 'typescript'
  */
 const DECLARED_PUBLIC_READ = new Map<string, string>([
   ['app/api/edge-city/route.ts', 'city name from edge headers; no state, no write'],
-  ['app/api/events/[id]/route.ts', 'public event detail, countView off; no write'],
   ['app/api/events/stats/route.ts', 'public aggregate counts; cached read only'],
   ['app/api/health/route.ts', 'status word from a SELECT 1 probe; no write'],
   ['app/api/nl/img/route.ts', 'public email/share image bytes; render only, no row write'],
   ['app/api/search/route.ts', 'public search slice; read-only loader'],
-  ['app/api/sponsorships/catalog/route.ts', 'public price catalogue; read only'],
   ['app/sitemap.xml/route.ts', 'public sitemap index; read only'],
   ['app/sitemaps/events/[page]/route.ts', 'public event sitemap; read only'],
   ['app/sitemaps/guides.xml/route.ts', 'public guide sitemap; read only'],
@@ -236,7 +234,20 @@ const ROUTE_REGISTRY = new Set<string>([
   'app/sitemaps/events/[page]/route.ts',
   'app/sitemaps/guides.xml/route.ts',
 ])
-const WRITE_CALLS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany', 'executeRaw', 'queryRawUnsafe'])
+const WRITE_CALLS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany', 'executeRaw', 'queryRawUnsafe', '$executeRaw', '$executeRawUnsafe', '$queryRawUnsafe'])
+
+/** Constant-condition dead branch (RED #789 M-A): if(false), if(true) else, while(false), !true, 0. */
+function constantTruth(node: ts.Node): boolean | null {
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return false
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return true
+  if (ts.isNumericLiteral(node)) return Number(node.text) !== 0
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = constantTruth(node.operand)
+    return inner === null ? null : !inner
+  }
+  if (ts.isParenthesizedExpression(node)) return constantTruth(node.expression)
+  return null
+}
 
 function parse(src: string, path: string): ts.SourceFile {
   return ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
@@ -290,14 +301,16 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
   const returns: ts.ReturnStatement[] = []
   const collectReturns = (node: ts.Node, root: ts.Node) => {
     if (node !== root && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return
-    if (ts.isIfStatement(node) && node.expression.kind === ts.SyntaxKind.FalseKeyword) {
-      if (node.elseStatement) collectReturns(node.elseStatement, root)
-      return
+    if (ts.isIfStatement(node)) {
+      const truth = constantTruth(node.expression)
+      if (truth === false) { if (node.elseStatement) collectReturns(node.elseStatement, root); return }
+      if (truth === true) { collectReturns(node.thenStatement, root); return }
     }
+    if ((ts.isWhileStatement(node) || ts.isDoStatement(node)) && constantTruth(node.expression) === false) return
     if (ts.isBlock(node)) {
       for (const stmt of node.statements) {
         collectReturns(stmt, root)
-        if (ts.isReturnStatement(stmt)) break // unreachable after return
+        if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) break // unreachable after return/throw
       }
       return
     }
@@ -336,10 +349,12 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
     })
     return facts
   }
-  for (const expr of expressions) {
+  // Every reachable return carries the triple (RED #789 M-A):
+  // one good branch does not excuse a reachable 200/public one.
+  if (expressions.length && expressions.every((expr) => {
     const facts = factsFor(expr, 0)
-    if (facts.status405 && facts.allow && facts.noStore) return facts
-  }
+    return facts.status405 && facts.allow && facts.noStore
+  })) return factsFor(expressions[0], 0)
   // No single return carries the triple: report the best partial
   // so the assertion messages name what is missing.
   return expressions.map((expr) => factsFor(expr, 0))[0] ?? { status405: false, allow: null, noStore: false }
@@ -355,14 +370,16 @@ function isStub(handler: ts.Node): boolean {
   const returns: ts.ReturnStatement[] = []
   const visit = (node: ts.Node) => {
     if (node !== handler && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return
-    if (ts.isIfStatement(node) && node.expression.kind === ts.SyntaxKind.FalseKeyword) {
-      if (node.elseStatement) visit(node.elseStatement)
-      return
+    if (ts.isIfStatement(node)) {
+      const truth = constantTruth(node.expression)
+      if (truth === false) { if (node.elseStatement) visit(node.elseStatement); return }
+      if (truth === true) { visit(node.thenStatement); return }
     }
+    if ((ts.isWhileStatement(node) || ts.isDoStatement(node)) && constantTruth(node.expression) === false) return
     if (ts.isBlock(node)) {
       for (const stmt of node.statements) {
         visit(stmt)
-        if (ts.isReturnStatement(stmt)) break
+        if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) break
       }
       return
     }
@@ -403,6 +420,10 @@ function sideEffects(sf: ts.SourceFile, handler: ts.Node): string[] {
       if (ts.isPropertyAccessExpression(expr) && /^(record|bump|queue|send)/.test(expr.name.text)) found.push(expr.name.text)
       if (ts.isIdentifier(expr)) {
         if (/^(record|bump|queue|send)/.test(expr.text)) found.push(expr.text)
+        // Declared-read side effects (RED #789 M-A): outbound
+        // fetch and cookie/header access are effects, however
+        // read-shaped the payload is.
+        if (expr.text === 'fetch' || expr.text === 'cookies' || expr.text === 'headers') found.push(expr.text)
         // Transitive: a declared read delegating to a local
         // helper inherits the helper's side effects.
         const helper = helpers.get(expr.text)
@@ -454,6 +475,92 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
       `${rel} Allow names exactly the exported methods incl. HEAD`,
     )
   }
-  assert.equal(explicit, 184, 'explicit OPTIONS doors')
-  assert.equal(DECLARED_PUBLIC_READ.size, 10, 'declared public read doors')
+  assert.equal(explicit, 186, 'explicit OPTIONS doors')
+  assert.equal(DECLARED_PUBLIC_READ.size, 8, 'declared public read doors')
+  // Census arithmetic (RED #789 Low): explicit + declared
+  // accounts for every registered route exactly once.
+  assert.equal(explicit + DECLARED_PUBLIC_READ.size, routes.length, 'explicit + declared = registered routes')
+  assert.equal(ROUTE_REGISTRY.size, routes.length, 'registry size = discovered routes')
+})
+
+test('declared public reads: transitive imported side effects are declared or absent', () => {
+  // A declared read delegating to an imported loader inherits
+  // that loader's writes/fetch/cookies (RED #789 M-A). Fetch is
+  // allowed only where the rationale declares rendering/fetching
+  // (nl/img); writes and cookie access are never declared.
+  const appRoot = fileURLToPath(new URL('../app/', import.meta.url))
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const resolveImport = (fromRel: string, spec: string): string | null => {
+    const base = spec.startsWith('@/') ? spec.slice(2)
+      : spec.startsWith('.') ? join(fromRel, '..', spec).replace(/\\/g, '/')
+      : null
+    if (!base) return null
+    for (const candidate of [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`]) {
+      try { readFileSync(join(root, candidate), 'utf8'); return candidate } catch { /* next */ }
+    }
+    return null
+  }
+  // Function-scoped transitive scan: only the called imported
+  // function's body (and local helpers it calls), never the
+  // whole module — an unrelated writer in the same file is not
+  // this door's effect, and a writer inside the called function
+  // cannot hide behind the module boundary.
+  const scanFile = (rel: string, fnName: string | null, depth: number, seen: Set<string>): string[] => {
+    const key = `${rel}:${fnName ?? '*'}`
+    if (depth > 3 || seen.has(key)) return []
+    seen.add(key)
+    let src: string
+    try { src = readFileSync(join(root, rel), 'utf8') } catch { return [] }
+    const sf = parse(src, rel)
+    const importedLocals = new Map<string, { target: string; original: string }>()
+    const locals = new Map<string, ts.Node>()
+    for (const stmt of sf.statements) {
+      if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+        const target = resolveImport(rel, stmt.moduleSpecifier.text)
+        const bindings = stmt.importClause?.namedBindings
+        if (target && bindings && ts.isNamedImports(bindings)) {
+          for (const el of bindings.elements) {
+            importedLocals.set(el.name.text, { target, original: (el.propertyName ?? el.name).text })
+          }
+        }
+      }
+      if (ts.isFunctionDeclaration(stmt) && stmt.name) locals.set(stmt.name.text, stmt)
+      if (ts.isVariableStatement(stmt)) {
+        for (const decl of stmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name) && decl.initializer) locals.set(decl.name.text, decl.initializer)
+        }
+      }
+    }
+    const entry = fnName ? locals.get(fnName) : sf
+    if (!entry) return []
+    const found: string[] = []
+    const scanNode = (node: ts.Node, visited: Set<string>) => {
+      walk(node, (child) => {
+        if (!ts.isCallExpression(child)) return
+        const expr = child.expression
+        if (ts.isPropertyAccessExpression(expr) && WRITE_CALLS.has(expr.name.text)) found.push(`${rel}:${expr.name.text}`)
+        if (ts.isIdentifier(expr)) {
+          if (expr.text === 'fetch' || expr.text === 'cookies') found.push(`${rel}:${expr.text}`)
+          const imported = importedLocals.get(expr.text)
+          if (imported) found.push(...scanFile(imported.target, imported.original, depth + 1, seen))
+          else if (locals.has(expr.text) && !visited.has(expr.text)) {
+            visited.add(expr.text)
+            scanNode(locals.get(expr.text)!, visited)
+          }
+        }
+      })
+    }
+    scanNode(entry, new Set(fnName ? [fnName] : []))
+    return found
+  }
+  for (const [rel, rationale] of DECLARED_PUBLIC_READ) {
+    const effects = scanFile(rel, 'GET', 0, new Set())
+    const writes = effects.filter((effect) => !effect.endsWith(':fetch'))
+    assert.deepEqual(writes, [], `${rel} declared read has no transitive write/cookie effect`)
+    const fetches = effects.filter((effect) => effect.endsWith(':fetch'))
+    if (fetches.length) {
+      assert.match(rationale, /render|fetch|image/i, `${rel} transitive fetch is declared in its rationale`)
+    }
+    void appRoot
+  }
 })

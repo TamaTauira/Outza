@@ -7,7 +7,7 @@ import { sortAreasAZ } from '@/lib/categories'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
 import { addDaysStr, occurrences, recurrenceLabel, seriesSchedule, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
-import { filterCommunityListings, filterPublicEventRows, hasStoredImage, HELD_BACK_TITLE_NOT, heldBackTitle, redactCommunityPublic, sectionByKey, stripStreetAddresses } from '@/lib/community-shared'
+import { filterCommunityListings, filterPublicEventRows, hasStoredImage, HELD_BACK_TITLE_NOT, titleHeldBack, redactCommunityPublic, sectionByKey, stripStreetAddresses } from '@/lib/community-shared'
 import { eventPath, isTonightSlot } from '@/lib/seo'
 import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, localSchoolTreatment, refineStoredSection, sectionCounts, sectionForLocal, stripLocalSchoolFields, type FeedItem } from '@/lib/local-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
@@ -78,14 +78,20 @@ function assetUrl(asset: { status: string; variants: unknown } | null | undefine
 
 function communityPhoto(ev: {
   communityKey?: string | null
+  title?: string | null
+  description?: string | null
+  venueName?: string | null
+  venueAddress?: string | null
+  organiserName?: string | null
   childrenInImage?: boolean | null
   imageKidSafe?: boolean | null
   communityFlags?: string[] | null
   imageUrl?: string | null
   imageAsset?: { status: string; variants: unknown } | null
 }): string | null {
-  const school = ev.communityKey === 'school-fundraisers'
-  const flagged = (ev.communityFlags ?? []).includes('SCHOOL_IMAGE')
+  // Content-school kid-safe gate (RED #789 H-B), not section/flag only.
+  const school = localSchoolTreatment({ section: ev.communityKey, title: ev.title, description: ev.description, venueName: ev.venueName, address: ev.venueAddress, organiserName: ev.organiserName })
+  const flagged = (ev.communityFlags ?? []).includes('SCHOOL_IMAGE') || (ev.communityFlags ?? []).includes('CHILDREN_IMAGE')
   if (ev.childrenInImage || flagged || (school && !ev.imageKidSafe)) return null
   // Asset-only is imageless: variants of an absent/redacted picture
   // never resurrect it in the feed.
@@ -178,10 +184,13 @@ export async function GET(req: Request) {
   try {
   const rows = await prisma.localListing.findMany({
     where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
-    select: { ...PUBLIC, imagePath: true, sourceImageUrl: true, imageLocked: true, imageAsset: { select: imageAssetSelect } }, take: 600,
+    select: { ...PUBLIC, imagePath: true, sourceImageUrl: true, imageLocked: true, imageAsset: { select: imageAssetSelect } },
+    // Deterministic truncation (RED #789 Low): soonest first,
+    // id tiebreak, so the take never drops rows by row order.
+    orderBy: [{ startDate: 'asc' }, { id: 'asc' }], take: 600,
   })
   const seen = new Set<string>()
-  const localItems: Listed[] = rows.filter((l) => !heldBackTitle(l.title)).flatMap((l) => occurrences(l, from, to).map((date) => ({ l, date })))
+  const localItems: Listed[] = rows.filter((l) => !titleHeldBack(l.title)).flatMap((l) => occurrences(l, from, to).map((date) => ({ l, date })))
     .filter(({ l, date }) => { const k = `${localDupKey(l)}|${date}|${l.startTime}`; if (seen.has(k)) return false; seen.add(k); return true })
     .map(({ l, date }) => {
       const section = refineStoredSection(sectionForLocal(l), l.title, l.description, l.organiserName, l.address)
@@ -215,7 +224,9 @@ export async function GET(req: Request) {
         postcode: stripped.postcode,
         // Locked/absent picture: the asset variants are that same
         // source picture, so they may not bypass the lock.
-        imageUrl: (() => { const pic = listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked); return feedPhoto([pic ? assetUrl(l.imageAsset) : null, pic]) })(),
+        // Content-school Local picture withheld (no kid-safe
+        // attestation on a Local listing; asset variants too).
+        imageUrl: school ? null : (() => { const pic = listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked); return feedPhoto([pic ? assetUrl(l.imageAsset) : null, pic]) })(),
       }
     })
   const events = await prisma.event.findMany({
@@ -226,8 +237,8 @@ export async function GET(req: Request) {
       locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true, latitude: true, longitude: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, duplicateOfId: true, organiserName: true, organiserUrl: true,
       imageUrl: true, imageAsset: { select: imageAssetSelect },
     },
-    take: 400,
-  }).catch(() => [])
+    orderBy: [{ date: 'asc' }, { id: 'asc' }], take: 400,
+  }).catch((err) => { console.error('Local community feed failed:', err); return [] })
   const shaped = filterPublicEventRows(events).map((ev) => ({
     ...redactCommunityPublic(ev),
     id: ev.id,
@@ -298,8 +309,8 @@ export async function GET(req: Request) {
       where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
       select: { id: true, city: true, title: true, address: true, recurrence: true }, orderBy: { id: 'asc' }, take: 5000,
     }).catch(() => [])
-    for (const l of seriesLocal.filter((row) => !heldBackTitle(row.title))) bump(`${seriesKeyNorm(l.city)}|${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`)
-    for (const l of seriesLocal.filter((row) => !heldBackTitle(row.title))) judge(l.id, l.city, l.title, l.address, venueNameFromAddress(l.address), l.recurrence)
+    for (const l of seriesLocal.filter((row) => !titleHeldBack(row.title))) bump(`${seriesKeyNorm(l.city)}|${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`)
+    for (const l of seriesLocal.filter((row) => !titleHeldBack(row.title))) judge(l.id, l.city, l.title, l.address, venueNameFromAddress(l.address), l.recurrence)
     const seriesEvents = await prisma.event.findMany({
       // Same hidden/moderation arms as the display query: a hidden
       // copy must not mint a "venue" series the feed then labels.

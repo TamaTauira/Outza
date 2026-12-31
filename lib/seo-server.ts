@@ -17,7 +17,7 @@ import { resolveEventEnded, type EventOccurrenceLike } from '@/lib/event-ended'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
 import { localSchoolTreatment, stripLocalSchoolFields } from '@/lib/local-feed'
-import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, heldBackTitle, titleHeldBack, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { listingBucket, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 
@@ -689,7 +689,7 @@ export type LocalRow = Prisma.LocalListingGetPayload<{ select: typeof localSelec
  */
 export function presentLocalListings(rows: LocalRow[], cityName: string, from: string, to: string): LandingLocal[] {
   return rows
-    .filter((l) => !heldBackTitle(l.title))
+    .filter((l) => !titleHeldBack(l.title))
     .filter((l) => !namesAnotherTown(cityName, { suburb: l.suburb, venueAddress: l.address }))
     .map((l) => ({ l, next: occurrences(l, from, to)[0] }))
     .filter((x) => x.next)

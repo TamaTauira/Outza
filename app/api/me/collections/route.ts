@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { readJsonBodyCharCapped } from '@/lib/request-body'
 import { safeHttpUrl } from '@/lib/safe-url'
-import { PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned } from '@/lib/community-shared'
+import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
 
 export const dynamic = 'force-dynamic'
 
@@ -87,25 +87,22 @@ function cleanCollection(raw: unknown): { id: string; name: string; events: Clea
 }
 
 /**
- * Snapshot re-judge (RED #788 M8): a stored snapshot is re-judged
- * against the live row on every read/write — a listing pulled,
- * cancelled, duplicated or held back since it was collected
- * collapses to a tombstone snapshot; unknown ids keep only
- * their id/date with href/image stripped.
+ * Snapshot re-judge (RED #788 M8, rebuilt RED #789 M-D): every
+ * snapshot is rebuilt from the live row's public fields on
+ * read/write; pulled/cancelled/duplicate/held-back and unknown
+ * ids — local included — fail closed to a tombstone. A lookup
+ * error tombstones rather than trusting stored fields.
  */
 async function rejudge(events: CleanEvent[]): Promise<CleanEvent[]> {
   if (!events.length) return events
-  const rows = await prisma.event.findMany({
-    where: { id: { in: events.map((e) => e.id) } },
-    select: { id: true, ...PUBLIC_JUDGEMENT_SELECT },
-  }).catch(() => [])
-  const byId = new Map(rows.map((row) => [row.id, row]))
-  return events.map((event) => {
-    const row = byId.get(event.id)
-    if (row && !savedRowTombstoned(row)) return event
-    if (!row && event.href?.startsWith('/local/')) return event
-    return { ...event, title: 'Listing no longer available', venueName: '', suburb: null, city: null, category: null, imageUrl: null, price: null, href: null }
-  })
+  const ids = [...new Set(events.map((e) => e.id))].slice(0, MAX_EVENTS)
+  const [rows, locals] = await Promise.all([
+    prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT })
+      .catch((err) => { console.error('Collections re-judge failed:', err); return [] }),
+    prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT })
+      .catch((err) => { console.error('Collections local re-judge failed:', err); return [] }),
+  ])
+  return judgeCollectionSnapshots(events, rows as never, locals as never)
 }
 
 async function list(userId: string) {

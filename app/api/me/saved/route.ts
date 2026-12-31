@@ -3,7 +3,7 @@ import { cookies } from 'next/headers'
 import { prisma } from '@/lib/db'
 import { recordLandingFromCookieJar } from '@/lib/landing-stats'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { hasStoredImage, omitCommunitySecrets, heldBackTitle, isPublicEventRow, PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { hasStoredImage, omitCommunitySecrets, isPublicEventRow, titleHeldBack, PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { SAVED_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
@@ -140,7 +140,7 @@ async function savedLocalListing(eventId: string) {
     where: { id: parsed.listingId },
     select: { id: true, title: true, status: true, duplicateOfId: true, expiresAt: true, startDate: true, endDate: true, recurrence: true, recurUntil: true },
   })
-  if (!row || row.status !== 'APPROVED' || row.duplicateOfId || row.expiresAt < new Date() || heldBackTitle(row.title)) {
+  if (!row || row.status !== 'APPROVED' || row.duplicateOfId || row.expiresAt < new Date() || titleHeldBack(row.title)) {
     return NextResponse.json({ error: 'Listing not found' }, { status: 404 })
   }
   if (!occurrences(row, parsed.date, parsed.date).includes(parsed.date)) {
@@ -168,14 +168,20 @@ export async function POST(req: Request) {
   // for an event saved as another date of the same series counts,
   // matching how a save itself reads (lib/saved-scope).
   if (typeof b.eventId === 'string' && typeof b.reminder === 'boolean') {
-    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, seriesKey: true } })
-    if (!ev) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
+    // Public judgement first, one indistinguishable not-found
+    // (RED #789 H-A): a missing, non-public (hidden/cancelled/
+    // duplicate/held-back), unheld and series-mate-only id all
+    // answer the same 404 and write nothing — the toggle is not
+    // an existence oracle, and no marker lands for an unjudged
+    // row or through an unjudged series mate.
+    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, seriesKey: true, ...PUBLIC_JUDGEMENT_SELECT } })
+    if (!ev || !isPublicEventRow(ev)) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
     const held = await prisma.savedEvent.findUnique({ where: { userId_eventId: { userId: me.id, eventId: ev.id } }, select: { eventId: true } })
     if (!held) {
-      const mate = ev.seriesKey
-        ? await prisma.savedEvent.findFirst({ where: { userId: me.id, event: { seriesKey: ev.seriesKey } }, select: { eventId: true } })
-        : null
-      if (!mate) return NextResponse.json({ error: 'Event not saved' }, { status: 404 })
+      const mates = ev.seriesKey
+        ? await prisma.savedEvent.findMany({ where: { userId: me.id, event: { seriesKey: ev.seriesKey } }, select: { eventId: true, event: { select: PUBLIC_JUDGEMENT_SELECT } }, take: 50 })
+        : []
+      if (!mates.some((mate) => isPublicEventRow(mate.event))) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
     }
     if (b.reminder) {
       await prisma.watchNotice.deleteMany({ where: { userId: me.id, kind: 'REMINDER-OFF', eventId: ev.id } })

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { analyticsAllowed } from '@/lib/audience-track'
 import { LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 import { localAdsIdsQuery, localAdsItineraryBody, parseSchema } from '@/lib/api-schemas'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic, savedRowTombstoned } from '@/lib/community-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,13 +21,16 @@ export async function GET(req: Request) {
   if (!ids.length) return NextResponse.json({ picks: {} })
   const ads = await prisma.localAd.findMany({
     where: { eventId: { in: ids }, ...live() }, orderBy: { startsAt: 'asc' },
-    select: { id: true, eventId: true, kind: true, businessName: true, blurb: true, address: true, url: true, event: { select: { venueName: true } } },
+    select: { id: true, eventId: true, kind: true, businessName: true, blurb: true, address: true, url: true, event: { select: { title: true, venueName: true, venueAddress: true, suburb: true, description: true, organiserName: true, ...PUBLIC_JUDGEMENT_SELECT, ...COMMUNITY_REDACTION_SELECT } } },
   })
   const picks: Record<string, unknown[]> = {}
   for (const { url, event, ...a } of ads) {
     let host = ''
     try { host = new URL(url).hostname.replace(/^www\./, '') } catch {}
-    ;(picks[a.eventId] ??= []).push({ ...a, host, venue: event?.venueName ?? null })
+    // Venue judged/redacted like every public surface: a pulled
+    // or school event's stored venue name does not ride an ad.
+    const venue = event && !savedRowTombstoned(event) ? redactCommunityPublic(event).venueName : null
+    ;(picks[a.eventId] ??= []).push({ ...a, host, venue })
   }
   return NextResponse.json({ picks })
 }

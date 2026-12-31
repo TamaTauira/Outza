@@ -324,8 +324,8 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
   // the nine public read doors are declared in
   // lib/options-census.test.ts. +2 OPTIONS (RED #787 M5): featured
   // and local-ads go are side-effect GETs, not public reads.
-  assert.deepEqual(handlerForms, { function: 458, const: 6, destructured: 2 }, 'handler forms')
-  assert.deepEqual(methods, { GET: 107, POST: 133, PUT: 9, PATCH: 21, DELETE: 15, HEAD: 1, OPTIONS: 180 }, 'handler methods')
+  assert.deepEqual(handlerForms, { function: 460, const: 6, destructured: 2 }, 'handler forms')
+  assert.deepEqual(methods, { GET: 107, POST: 133, PUT: 9, PATCH: 21, DELETE: 15, HEAD: 1, OPTIONS: 182 }, 'handler methods')
   assert.deepEqual(
     readerForms,
     { 'req.json': 70, 'req.text': 3, 'req.formData': 5, readJsonBodyCapped: 30, readJsonBodyCharCapped: 2 },

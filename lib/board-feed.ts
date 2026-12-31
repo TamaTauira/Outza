@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, heldBackTitle, publicAddressMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, heldBackTitle, publicAddressMatch, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -86,7 +86,7 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
       and.push({
         OR: [
           { title: { contains: w, mode: 'insensitive' } },
-          { venueName: { contains: w, mode: 'insensitive' } },
+          publicVenueMatch(w),
           { suburb: { contains: w, mode: 'insensitive' } },
           publicAddressMatch(w),
           // The catalogue's own tags are a match arm for the person's word,
@@ -128,7 +128,7 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
       OR: [
         { suburb: a.suburb },
         publicAddressMatch(a.suburb),
-        { venueName: { contains: a.suburb, mode: 'insensitive' } },
+        publicVenueMatch(a.suburb),
       ],
     })
   } else if (areaGroup && !areaGroup.storedCities.includes(a.city)) {

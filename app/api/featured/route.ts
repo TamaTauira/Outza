@@ -10,7 +10,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { PUBLIC_DISCOVERY_AND, hasStoredImage, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, hasStoredImage, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
@@ -29,6 +29,11 @@ const evSelect = {
   imageAsset: { select: imageAssetSelect },
 } as const
 
+// Full unicode whitespace/zero-width class, singles and pairs
+// (RED #789 Low); longer whitespace-only values shape out via
+// hasStoredImage and the wider take absorbs them.
+const WHITESPACE_CHARS = [' ', '\t', '\n', '\r', '\u000b', '\u000c', '\u00a0', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\u00ad']
+const WHITESPACE_ONLY_IMAGE_URLS = ['', ...WHITESPACE_CHARS, ...WHITESPACE_CHARS.flatMap((a) => WHITESPACE_CHARS.map((b) => a + b))]
 const DAY_MS = 86400000
 /** Same span as the board's "starting soon" bucket, so the on-now query does not miss it. */
 const SOON_MS = 180 * 60 * 1000
@@ -104,7 +109,7 @@ function presentCard(row: Record<string, unknown>) {
     const org = promoter as { id?: string; orgName?: string; name?: string; email?: string }
     rest.promoter = { id: org.id, orgName: org.orgName }
   }
-  if (heldBackTitle(String(rest.title ?? ''))) return null
+  if (titleHeldBack(String(rest.title ?? ''))) return null
   if (fakePublicUrl(typeof rest.ticketUrl === 'string' ? rest.ticketUrl : null) || fakePublicUrl(typeof rest.imageUrl === 'string' ? rest.imageUrl : null)) return null
   if (isRally(String(rest.title ?? ''), typeof rest.description === 'string' ? rest.description : null)) return null
   // Board parity (ruthless audit v2, C8): the board feed runs every row
@@ -267,13 +272,13 @@ async function queryFeatured(validCity: string, day: string) {
             // Imaged means a stored imageUrl: asset-only rows are
             // imageless and must not consume the fill window.
             { imageUrl: { not: null } },
-            { NOT: { imageUrl: { in: ['', ' ', '  ', '\t', '\n', '\r', ' \t', '\u00a0', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u205f', '\u3000', '\u200b', '\ufeff', ' \u00a0', '\u00a0 '] } } },
+            { NOT: { imageUrl: { in: WHITESPACE_ONLY_IMAGE_URLS } } },
           ],
         },
         orderBy: [{ date: 'asc' }, { time: 'asc' }],
         // Wider than the fill needs: whitespace/redacted-image rows
         // shape out in presentCard and must not starve the rail.
-        take: 60,
+        take: 120,
         select: crowdSelect,
       }),
     ])
@@ -297,7 +302,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v16'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v17'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {

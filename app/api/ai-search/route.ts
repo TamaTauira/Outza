@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
 import { sydneyNow, toMinutes } from '@/lib/board'
 import { areaGroupForPlace, CATEGORIES, conflictsWithMusicIntent, presentListing } from '@/lib/categories'
-import { COMMUNITY_REDACTION_SELECT, hasStoredImage, heldBackTitle, publicAddressMatch, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, hasStoredImage, heldBackTitle, publicAddressMatch, publicVenueMatch, redactCommunityPublic } from '@/lib/community-shared'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
@@ -153,7 +153,7 @@ export async function POST(req: NextRequest) {
         if (suburbGroup.suburbs.length) or.push({ suburb: { in: suburbGroup.suburbs, mode: 'insensitive' } })
         return or.length ? { OR: or } : null
       }
-      return { OR: [{ suburb: { contains: filters.suburb, mode: 'insensitive' as const } }, publicAddressMatch(filters.suburb), { venueName: { contains: filters.suburb, mode: 'insensitive' as const } }] }
+      return { OR: [{ suburb: { contains: filters.suburb, mode: 'insensitive' as const } }, publicAddressMatch(filters.suburb), publicVenueMatch(filters.suburb)] }
     })()
     const narrowed: Prisma.EventWhereInput[] = [
       ...(price ? [price] : []),

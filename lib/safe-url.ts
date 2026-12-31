@@ -7,6 +7,45 @@
  * impersonating value can neither land nor leave.
  */
 
+/**
+ * Private / non-routable host judgement (RED #789 Low): a stored
+ * link to localhost, a LAN address, cloud metadata or a
+ * .local/.internal name is never a public website, however it is
+ * spelled — dotted, decimal/octal/hex integer, or IPv6 literal.
+ * URL parsing normalises integer IPv4 forms to dotted quad, so
+ * the range checks below see the canonical address.
+ */
+export function isPrivateHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (!host) return true
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
+    || host.endsWith('.internal') || host.endsWith('.intranet') || host.endsWith('.home')
+    || host.endsWith('.lan') || host.endsWith('.corp')) return true
+  if (host.includes(':')) {
+    // IPv6: loopback, unspecified, link-local fe80::/10, ULA fc00::/7,
+    // and v4-mapped private addresses.
+    if (host === '::1' || host === '::') return true
+    if (/^fe[89ab]/.test(host) || /^f[cd]/.test(host)) return true
+    const mapped = host.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/)
+    return mapped ? isPrivateHost(mapped[1]) : false
+  }
+  const parts = host.split('.')
+  if (parts.length === 4 && parts.every((part) => /^\d+$/.test(part))) {
+    const [a, b] = parts.map(Number)
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true // link-local + metadata
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 192 && b === 0) return true
+    if (a === 198 && (b === 18 || b === 19)) return true
+    if (a >= 240) return true
+    return false
+  }
+  // A bare integer / hex host is an encoded address, never a name.
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/.test(host)) return true
+  return false
+}
+
 /** Only http(s) links leave; a stored javascript:/data: value becomes null. */
 export function safeHttpUrl(value: string | null | undefined): string | null {
   if (!value) return null
@@ -19,12 +58,13 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
     let url: URL
     try { url = new URL(trimmed) } catch { return null }
     if (url.username || url.password) return null
-    if (!url.hostname.includes('.')) return null
+    if (!url.hostname.includes('.') && !url.hostname.includes(':')) return null
+    if (isPrivateHost(url.hostname)) return null
     return trimmed
   }
   // Site-relative paths are first-party links (holding art, internal
   // pages); a protocol-relative //host is not.
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/%5c/i.test(trimmed)) return trimmed
   return null
 }
 
