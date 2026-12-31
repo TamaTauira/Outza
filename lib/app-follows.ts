@@ -100,6 +100,13 @@ export function followMetricAllowed(birthYear: number | null | undefined, now = 
   return ageState(birthYear, now) === 'adult'
 }
 
+/** Only http(s) links leave the server; a stored javascript:/data: value becomes null. */
+export function safeHttpUrl(value: string | null | undefined): string | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null
+}
+
 export type PublicPromoterRow = {
   id: string
   orgName: string | null
@@ -126,8 +133,8 @@ export function publicPromoterPayload(
     orgName: (row.orgName ?? '').trim(),
     claimed: input.claimed,
     bio: row.bio,
-    website: row.website,
-    image: row.image,
+    website: safeHttpUrl(row.website),
+    image: safeHttpUrl(row.image),
     homeCity: row.homeCity,
     followers: input.followers,
     following: input.following,
@@ -172,11 +179,11 @@ export function publicVenuePayload(row: PublicVenueRow, input: { following: bool
     name: row.name,
     city: row.city,
     address: row.address,
-    website: row.website,
+    website: safeHttpUrl(row.website),
     description: row.description,
     contactPhone: row.contactPhone,
-    instagram: row.instagram,
-    facebook: row.facebook,
+    instagram: safeHttpUrl(row.instagram),
+    facebook: safeHttpUrl(row.facebook),
     categories: row.categories ?? [],
     facilities: row.facilities ?? [],
     accessibilityInfo: row.accessibilityInfo,
@@ -185,8 +192,8 @@ export function publicVenuePayload(row: PublicVenueRow, input: { following: bool
     hoursNote: row.hoursNote,
     openTime: row.openTime,
     closeTime: row.closeTime,
-    logoUrl: row.logoUrl,
-    photos: row.photos ?? [],
+    logoUrl: safeHttpUrl(row.logoUrl),
+    photos: (row.photos ?? []).map(safeHttpUrl).filter(Boolean).slice(0, 12) as string[],
     announcement: row.announcement,
     latitude: row.latitude,
     longitude: row.longitude,

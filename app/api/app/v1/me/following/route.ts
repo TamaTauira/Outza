@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { authenticateAppRequest } from '@/lib/app-auth'
-import { publicPromoterPayload, resolvePublicPromoter } from '@/lib/app-follows'
+import { publicPromoterPayload } from '@/lib/app-follows'
+import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
 import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { sydneyToday } from '@/lib/event-store'
 import { organiserNameClaimed } from '@/lib/event-overrides'
@@ -88,9 +89,41 @@ export async function GET(req: Request) {
     }),
   ])
 
-  const promoters = (
-    await Promise.all(promoterRows.map((row) => resolvePublicPromoter(prisma, row.promoterId)))
-  ).filter((row): row is NonNullable<typeof row> => !!row)
+  // The public judgement, batched: same predicate as the organiser
+  // page (lib/public-promoter), two queries however long the list is.
+  const followedIds = promoterRows.map((row) => row.promoterId)
+  const [promoterUsers, publishedCounts] = followedIds.length
+    ? await Promise.all([
+        prisma.user.findMany({
+          where: { id: { in: followedIds }, role: 'PROMOTER' },
+          select: {
+            id: true, name: true, orgName: true, email: true, bio: true,
+            website: true, image: true, homeCity: true,
+          },
+        }),
+        prisma.event.groupBy({
+          by: ['promoterId'],
+          where: { promoterId: { in: followedIds }, ...publicListingFilter() },
+          _count: { _all: true },
+        }),
+      ])
+    : [[], []]
+  const publishedById = new Map(
+    publishedCounts.map((row) => [row.promoterId, row._count._all]),
+  )
+  const promoterById = new Map(promoterUsers.map((user) => [user.id, user]))
+  const promoters = followedIds.flatMap((id) => {
+    const user = promoterById.get(id)
+    if (!user) return []
+    if (!isPublicPromoterProfile({
+      orgName: user.orgName, name: user.name, email: user.email,
+      publishedListings: publishedById.get(id) ?? 0,
+    })) return []
+    return [{
+      id: user.id, orgName: user.orgName, bio: user.bio,
+      website: user.website, image: user.image, homeCity: user.homeCity,
+    }]
+  })
   const promoterIds = promoters.map((p) => p.id)
 
   const venueRecords = venueRows.length
@@ -138,7 +171,7 @@ export async function GET(req: Request) {
             ],
           },
           orderBy: [{ date: 'asc' }, { time: 'asc' }],
-          take: 300,
+          take: 1000,
           select: NEXT_EVENT_SELECT,
         })
       : []

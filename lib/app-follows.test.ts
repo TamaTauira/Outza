@@ -239,6 +239,12 @@ test('the promoter payload carries public fields only', () => {
     'bio', 'claimed', 'followers', 'following', 'homeCity', 'id', 'image', 'name', 'orgName', 'website',
   ])
   assert.equal(payload.name, 'Harbour Nights')
+  const unsafe = publicPromoterPayload(
+    { id: 'p1', orgName: 'Harbour Nights', bio: null, website: 'javascript:alert(1)', image: 'data:text/html,x', homeCity: 'Sydney' },
+    { claimed: false, followers: 0, following: false },
+  )
+  assert.equal(unsafe.website, null, 'non-http links never leave')
+  assert.equal(unsafe.image, null)
 })
 
 test('the venue payload drops contact email, completeness and the follower tally', () => {
@@ -310,7 +316,7 @@ test('the doors are wired to the shared core, auth and capped bodies', () => {
   )
 
   const following = read('../app/api/app/v1/me/following/route.ts')
-  assert.ok(following.includes('resolvePublicPromoter(prisma, row.promoterId)'))
+  assert.ok(following.includes('isPublicPromoterProfile({'), 'same public predicate, batched')
   assert.ok(following.includes('PUBLIC_EVENT_AND'), 'next events use the public gate')
 
   const board = read('./board-feed.ts')
