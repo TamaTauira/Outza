@@ -25,7 +25,7 @@ const cachedStats = unstable_cache(async (city: string, day: string) => {
       // are tallied (anything else folds into Other).
       where: { AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(today)], date: { lte: new Date(today.getTime() + 365 * 86_400_000) }, ...cityWhere },
       select: { title: true, category: true, status: true, duplicateOfId: true },
-      take: 20_000,
+      take: 20_001,
     }),
     prisma.refreshLog.findFirst({
       where: { status: 'completed' },
@@ -33,7 +33,7 @@ const cachedStats = unstable_cache(async (city: string, day: string) => {
       select: { endedAt: true },
     }),
   ])
-  const visible = filterPublicEventRows(rows)
+  const visible = filterPublicEventRows(rows.slice(0, 20_000))
   const canonical = new Set(CATEGORIES.map((c) => c.name))
   const byCategory = new Map<string, number>()
   for (const row of visible) {
@@ -44,11 +44,11 @@ const cachedStats = unstable_cache(async (city: string, day: string) => {
     total: visible.length,
     // Truncation signal (RED 792 Low): at the scan cap the
     // total is a lower bound and says so.
-    truncated: rows.length >= 20_000,
+    truncated: rows.length > 20_000,
     categories: [...byCategory.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     lastRefresh: lastRefresh?.endedAt?.toISOString() ?? null,
   }
-}, ['event-stats-v7'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+}, ['event-stats-v8'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(request: NextRequest) {
   try {
