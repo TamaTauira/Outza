@@ -9,6 +9,7 @@ import { CITIES } from '@/lib/cities'
 import { boardClockLine, resolveSchedule } from '@/lib/listing-window'
 import { cityToday } from '@/lib/seo'
 import { BOOKING_FEES_NOTE, rangeBeyondSanity, readPrice, resolveStoredPrice, roundDisplayDollars } from '@/lib/price'
+import { isCancelledStatus, normaliseStatusSegments } from '@/lib/status-judgement'
 
 export type EventStatus = 'SCHEDULED' | 'CANCELLED' | 'POSTPONED' | 'RESCHEDULED' | 'SOLD_OUT'
 export type Recurrence = 'DAILY' | 'WEEKLY' | 'FORTNIGHTLY' | 'MONTHLY' | 'RECURRING'
@@ -27,19 +28,29 @@ export const SOURCES: Record<string, { label: string; kind: 'organiser' | 'offic
   ticketek: { label: 'Ticketek', kind: 'ticketing', trust: 32 },
   eventbrite: { label: 'Eventbrite', kind: 'ticketing', trust: 26 },
   community: { label: 'the organiser', kind: 'organiser', trust: 40 },
+  trybooking: { label: 'TryBooking', kind: 'ticketing', trust: 28 },
+  stickytickets: { label: 'Sticky Tickets', kind: 'ticketing', trust: 28 },
+  universe: { label: 'Universe', kind: 'ticketing', trust: 26 },
+  dice: { label: 'Dice', kind: 'ticketing', trust: 28 },
+  facebook: { label: 'Facebook', kind: 'ticketing', trust: 20 },
 }
+/** Source slug normalisation (RED 797 Low): case/separator
+ * variants of a known seller ('Humanitix', 'try-booking')
+ * earn the label; free text still never rides verbatim. */
+export const normaliseSourceSlug = (s?: string | null) =>
+  typeof s === 'string' ? s.toLowerCase().replace(/[^a-z0-9]/g, '') : ''
 /**
  * True allowlist (RED 796 M1): only a known source slug earns
  * its label; free text in a source/statusSource field (a
  * school or street name) never rides a public note verbatim —
  * it reads as the generic attribution.
  */
-export const sourceLabel = (s?: string | null) => (s && SOURCES[s]?.label) || 'a listing site'
+export const sourceLabel = (s?: string | null) => SOURCES[normaliseSourceSlug(s)]?.label || 'a listing site'
 
 /** Confidence line. Curated listings must not read "From the official the organiser's…". */
 export function sourceReason(source?: string | null): string {
   if (source === 'curated') return 'From the organiser’s official schedule'
-  const src = source ? SOURCES[source] : undefined
+  const src = source ? SOURCES[normaliseSourceSlug(source)] : undefined
   if (!src) return `From ${sourceLabel(source)}`
   if (src.kind === 'organiser') return src.label === 'the organiser' ? 'Listed directly by the organiser' : `Listed directly by ${src.label}`
   if (src.kind === 'official') return `From the official ${src.label} guide`
@@ -391,11 +402,9 @@ export function statusInfo(status?: string | null, statusSource?: string | null)
   // Compound spellings judge as their status (RED 796 H-B):
   // CANCELLED_BY_ORGANISER labels Cancelled on the detail
   // page exactly as discovery excludes it. Negations do not.
-  const segments = (status ?? '').normalize('NFKC').toLowerCase().split(/[^a-z]+/).filter(Boolean)
+  const segments = normaliseStatusSegments(status)
   const has = (word: string) => segments.some((seg, i) => seg === word && segments[i - 1] !== 'not' && segments[i - 1] !== 'never')
-  const compound = segments.some((seg) => seg === 'uncancelled' || seg === 'uncanceled')
-    ? null
-    : has('cancelled') || has('canceled') || has('cancellation') ? 'CANCELLED'
+  const compound = isCancelledStatus(status) ? 'CANCELLED'
     : has('postponed') ? 'POSTPONED'
     : has('rescheduled') ? 'RESCHEDULED'
     : segments.join(' ') === 'sold out' || has('soldout') ? 'SOLD_OUT'

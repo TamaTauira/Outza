@@ -57,19 +57,11 @@ test('H-B compound-cancelled SQL arm + board + detail label', () => {
   assert.equal(isCancelledStatus('EVENT_CANCELLED'), true)
 })
 
-test('H-B census pin: discovery consumers carry the shared arm, no exact copies', () => {
-  const consumers = [
-    'lib/board-feed.ts', 'lib/community.ts', 'lib/event-detail.ts',
-    'lib/promoter-listing.ts', 'lib/public-promoter.ts', 'lib/seo-server.ts',
-    'app/api/ai-search/route.ts', 'app/api/featured/route.ts',
-    'app/api/app/v1/me/following/route.ts', 'app/api/me/follows/route.ts',
-  ]
-  for (const path of consumers) {
-    const src = read(path)
-    assert.ok(src.includes('NOT_CANCELLED_STATUS_WHERE') || src.includes('PUBLIC_DISCOVERY_AND'), path)
-    assert.ok(!src.includes("status: { not: 'CANCELLED' }"), `${path} exact-only cancelled exclusion`)
-  }
-})
+// H-B census pin converted to behavioural corpus parity in
+// lib/red797.test.ts (RED 797 Process): the SQL arm and JS
+// judgement are evaluated over a generated spelling corpus,
+// and exact-cancelled consumers are exercised through their
+// where-builders/labels, not source strings.
 
 // ---- H-C collections ----
 function collectionsDeps(rows: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) {
@@ -96,8 +88,8 @@ const post = (body: unknown, deps: unknown) => handleCollectionsPost(new Request
 
 test('H-C unstamped upsert cannot overwrite a stamped newer row; identical retry passes', async () => {
   const existing = {
-    id: 'col1', name: 'Newer', events: [], createdAt: new Date(2099, 0, 1),
-    updatedAt: new Date(2099, 0, 2),
+    id: 'col1', name: 'Newer', events: [], createdAt: new Date(Date.now() - 86_400_000),
+    updatedAt: new Date(Date.now() - 3_600_000),
   }
   for (const updatedAt of [0, undefined]) {
     const res = await post({ ownerId: 'user1', collection: { id: 'col1', name: 'Legacy overwrite', events: [], updatedAt } },
@@ -111,10 +103,10 @@ test('H-C unstamped upsert cannot overwrite a stamped newer row; identical retry
 
 test('H-C CAS: newer edit during write wins, stale write refused', async () => {
   const before = {
-    id: 'col1', name: 'Before', events: [], createdAt: new Date(2099, 0, 1),
-    updatedAt: new Date(2099, 0, 2),
+    id: 'col1', name: 'Before', events: [], createdAt: new Date(Date.now() - 86_400_000),
+    updatedAt: new Date(Date.now() - 3_600_000),
   }
-  const after = { ...before, name: 'Newer edit', updatedAt: new Date(2099, 0, 3) }
+  const after = { ...before, name: 'Newer edit', updatedAt: new Date(Date.now() - 1_800_000) }
   let reads = 0
   const deps = collectionsDeps([before], {
     findUnique: async () => (++reads === 1 ? before : after),
@@ -128,8 +120,8 @@ test('H-C CAS: newer edit during write wins, stale write refused', async () => {
 
 test('H-C malformed snapshot quarantines one collection, sync not wedged', async () => {
   const rows = [
-    { id: 'good', name: 'Good', events: [], createdAt: new Date(2099, 0, 1), updatedAt: new Date(2099, 0, 2) },
-    { id: 'bad', name: 'Bad', events: [{ nope: true }], createdAt: new Date(2099, 0, 1), updatedAt: new Date(2099, 0, 2) },
+    { id: 'good', name: 'Good', events: [], createdAt: new Date(Date.now() - 86_400_000), updatedAt: new Date(Date.now() - 3_600_000) },
+    { id: 'bad', name: 'Bad', events: [{ nope: true }], createdAt: new Date(Date.now() - 86_400_000), updatedAt: new Date(Date.now() - 3_600_000) },
   ]
   const res = await handleCollectionsGet(
     new Request('http://localhost/api/me/collections?owner=user1'), collectionsDeps(rows) as never)
@@ -141,7 +133,7 @@ test('H-C malformed snapshot quarantines one collection, sync not wedged', async
 })
 
 test('H-C shifted set during paging signals incomplete', async () => {
-  const row = { id: 'col1', name: 'A', events: [], createdAt: new Date(2099, 0, 1), updatedAt: new Date(2099, 0, 2) }
+  const row = { id: 'col1', name: 'A', events: [], createdAt: new Date(Date.now() - 86_400_000), updatedAt: new Date(Date.now() - 3_600_000) }
   const deps = collectionsDeps([row], { count: async () => 1 }) // a row moved past the bound
   const cursor = Buffer.from(JSON.stringify({ u: row.updatedAt.getTime(), c: row.createdAt.getTime(), i: 'col0', b: Date.now() - 1000 })).toString('base64url')
   const res = await handleCollectionsGet(
@@ -223,13 +215,8 @@ test('M6 Get Tickets is seller-host only; port allowlist', () => {
   assert.equal(safeHttpUrl('https://example.com/x'), 'https://example.com/x')
 })
 
-// ---- M7 description oracle alignment ----
-test('M7 publicDescriptionMatch excludes the full content-school set', () => {
-  const arm = JSON.stringify(publicDescriptionMatch('gig'))
-  for (const term of ['organisername', 'venueaddress', 'p&c', 'oosh', 'basc',
-    'before and after', 'st joseph', 'kindergarten', 'elc', 'our lady'])
-    assert.ok(arm.toLowerCase().includes(term), term)
-})
+// M7 description-oracle alignment converted to behavioural
+// corpus parity in lib/red797.test.ts (RED 797 Process/M-b).
 
 // ---- Lows ----
 test('Low search words accent-fold, cap signalled; [QA] parity', () => {

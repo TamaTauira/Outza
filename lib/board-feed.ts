@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, isCancelledStatus, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicSearchWords, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, isCancelledStatus, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicSearchWords, publicSearchWordsTruncated, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -333,7 +333,7 @@ export const BOARD_SCAN_TAKE = 300
 // the pass stops, logs, and flags the result (scanTruncated) so the
 // total is never presented as exact when it is partial.
 export const BOARD_SCAN_MAX_RAW = 60_000
-const PAGE_SCAN_MAX_RAW = 12_000
+const PAGE_SCAN_MAX_RAW = 4_000
 
 export interface BoardScanPlan {
   mode: 'exact' | 'page'
@@ -347,10 +347,14 @@ export interface BoardScanPlan {
 
 export function boardScanPlan(a: BoardArgs, rawCount: number | null): BoardScanPlan {
   const skip = (a.page - 1) * a.limit
-  const take = Math.max(BOARD_SCAN_TAKE, a.limit)
   if ((a.dateFrom && a.dateTo) || (rawCount != null && rawCount <= BOARD_EXACT_RAW_THRESHOLD)) {
+    // Exact mode walks the whole set: one wide chunk avoids
+    // repeating the expensive search where per 300-row chunk
+    // (RED 797 M-b: live-music exact gather timed out at 60s).
+    const take = Math.max(BOARD_EXACT_RAW_THRESHOLD, a.limit)
     return { mode: 'exact', needed: Number.POSITIVE_INFINITY, pageEnd: skip + a.limit, maxRaw: BOARD_SCAN_MAX_RAW, take }
   }
+  const take = Math.max(BOARD_SCAN_TAKE, a.limit)
   return { mode: 'page', needed: skip + a.limit + 1, pageEnd: skip + a.limit, maxRaw: PAGE_SCAN_MAX_RAW, take }
 }
 
@@ -483,7 +487,11 @@ async function queryBoard(raw: string) {
   const skip = (a.page - 1) * a.limit
   // Only an unbounded query pays for a raw count, and only to choose its
   // scan plan; a bounded board query gathers exactly either way.
-  const rawCount = a.dateFrom && a.dateTo ? null : await prisma.event.count({ where })
+  // Unbounded SEARCH skips the raw count (RED 797 M-b): the
+  // count is a second full ILIKE scan and live-music search
+  // timed out at 60s+; page mode gathers the requested page
+  // with totalExact:false stated honestly.
+  const rawCount = (a.dateFrom && a.dateTo) || a.search ? null : await prisma.event.count({ where })
   const plan = boardScanPlan(a, rawCount)
   const outcome = await gatherBoardRows<ShapedRow>(
     (chunkSkip, chunkTake) => prisma.event.findMany({ where, orderBy, skip: chunkSkip, take: chunkTake, select: BOARD_SELECT }),
@@ -526,6 +534,9 @@ async function queryBoard(raw: string) {
     // In page mode (or past a safety cap) this is the number of rows
     // gathered so far — a lower bound, and totalExact says so.
     total: outcome.rows.length,
+    // Search-cap signal (RED 797 Low): a >12-word search is
+    // narrowed to the cap; the response says so honestly.
+    searchWordsTruncated: publicSearchWordsTruncated(a.search),
     totalExact: outcome.totalExact,
     scanTruncated: outcome.scanTruncated,
     hasMore: outcome.hasMore,
@@ -535,7 +546,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v26'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v27'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

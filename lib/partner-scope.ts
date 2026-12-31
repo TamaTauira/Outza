@@ -13,7 +13,7 @@ import { clickRate } from '@/lib/organiser-reach'
 import { formatPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { csvEscape } from '@/lib/organiser-reach'
-import { isCancelledStatus } from '@/lib/community-shared'
+import { isCancelledStatus, CANCELLED_STATUS_WHERE } from '@/lib/status-judgement'
 
 export const PARTNER_ROLE = 'PARTNER'
 export const PARTNER_PAGE_SIZE = 40
@@ -410,7 +410,9 @@ export function publicListingWhere(): Prisma.EventWhereInput {
       { OR: [{ moderationStatus: null }, { moderationStatus: { not: 'review' } }] },
       { NOT: titleHeldBackWhere() },
     ],
-    NOT: { status: 'CANCELLED', statusSource: 'promoter' },
+    // Compound-cancelled promoter rows are not public either
+    // (RED 797 M-a): shared judgement, not exact 'CANCELLED'.
+    NOT: { AND: [CANCELLED_STATUS_WHERE, { statusSource: 'promoter' }] },
   }
 }
 
@@ -449,7 +451,7 @@ export function statusWhere(status: PartnerStatusFilter, now = new Date()): Pris
     case 'review': return { OR: [{ moderationStatus: 'review' }, { approvalState: 'PENDING' }] }
     case 'removed': return { OR: [{ deletedAt: { not: null } }, { approvalState: { in: ['REJECTED', 'REMOVED'] } }] }
     case 'duplicate': return { duplicateOfId: { not: null } }
-    case 'cancelled': return { status: 'CANCELLED' }
+    case 'cancelled': return CANCELLED_STATUS_WHERE
     case 'postponed': return { status: 'POSTPONED' }
     case 'rescheduled': return { status: 'RESCHEDULED' }
     case 'sold_out': return { status: 'SOLD_OUT' }

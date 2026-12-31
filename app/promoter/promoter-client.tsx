@@ -18,6 +18,7 @@ import { CATEGORIES } from '@/lib/categories'
 import { boardDisplayName, CITIES } from '@/lib/cities'
 import { BRAND_ORANGE } from '@/lib/brand'
 import { cn } from '@/lib/utils'
+import { isCancelledStatus } from '@/lib/status-judgement'
 import { CampaignBuilder } from './campaign-builder'
 import { LocalAdsTab } from './local-ads-tab'
 import { EditEventPanel } from './edit-event-panel'
@@ -156,7 +157,7 @@ export function PromoterClient({ stripeEnabled }: { stripeEnabled: boolean }) {
   // search marks the draft "Yours" rather than offering a re-claim, and
   // its table applies the same filter — and Billing keeps the full list
   // for purchase history.
-  const dashboardEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
+  const dashboardEvents = events.filter((ev) => !(ev.hidden && isCancelledStatus(ev.status)))
   // A listing in review is not public and may never be, so it is never
   // offered for paid promotion (row button, campaign builder, boosts).
   const promotableEvents = dashboardEvents.filter((ev) => ev.moderationStatus !== 'review')
@@ -687,7 +688,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   // A deleted draft (hidden, then cancelled by the delete action) is gone
   // from the dashboard for good — it was never public, so unlike an
   // unpublished listing it does not stay in the table as "Unpublished".
-  const visibleEvents = events.filter((ev) => !(ev.hidden && ev.status === 'CANCELLED'))
+  const visibleEvents = events.filter((ev) => !(ev.hidden && isCancelledStatus(ev.status)))
   const editingEvent = visibleEvents.find((ev) => ev.id === editing) ?? null
   const editPanelRef = useRef<HTMLDivElement>(null)
   // The editor renders once, below the list/table (see the P1-011 note at
@@ -729,7 +730,7 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
     </>
   )
   const eventStatusBlock = (ev: MyEvent, d: ReturnType<typeof eventRowData>) => (
-    ev.status === 'CANCELLED' ? <span className="text-xs text-muted-foreground">Unpublished</span> : ev.moderationStatus === 'review' ? (
+    isCancelledStatus(ev.status) ? <span className="text-xs text-muted-foreground">Unpublished</span> : ev.moderationStatus === 'review' ? (
       d.past ? <span className="text-xs text-muted-foreground">Finished</span> : (
         <div className="space-y-1">
           <span className="text-xs font-semibold">In review</span>
@@ -746,12 +747,12 @@ function EventsTab({ events, claims, pro, homeCity, onPromote, reload }: { event
   )
   const eventActions = (ev: MyEvent, d: ReturnType<typeof eventRowData>, labelled: boolean) => (
     <>
-      {ev.hidden && ev.moderationStatus !== 'review' && ev.status !== 'CANCELLED' && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
+      {ev.hidden && ev.moderationStatus !== 'review' && !isCancelledStatus(ev.status) && promoterCanEditEvent(ev.source) && <button type="button" onClick={() => publishListing(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">Publish</button>}
       {promoterCanEditEvent(ev.source) ? <button onClick={() => setEditing(editing === ev.id ? null : ev.id)} className="h-8 px-3 rounded-md border border-border text-xs font-medium flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</button> : <Link href={`/events/${ev.id}/manage`} className="h-8 px-3 rounded-md border border-border text-xs font-medium inline-flex items-center gap-1 hover:bg-muted"><Pencil className="w-3.5 h-3.5" />Edit</Link>}
-      {promoterCanEditEvent(ev.source) && ev.status !== 'CANCELLED' && (ev.hidden
+      {promoterCanEditEvent(ev.source) && !isCancelledStatus(ev.status) && (ev.hidden
         ? <button onClick={() => setDeleteEv(ev)} className={labelled ? 'h-8 px-3 rounded-md border border-border text-xs text-muted-foreground flex items-center gap-1 hover:bg-muted' : 'h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted'} aria-label={`Delete draft ${ev.title}`}><Trash2 className="w-3.5 h-3.5" />{labelled ? 'Delete draft' : null}</button>
         : <button onClick={() => setUnpublishEv(ev)} className={labelled ? 'h-8 px-3 rounded-md border border-border text-xs text-muted-foreground flex items-center gap-1 hover:bg-muted' : 'h-8 px-2 rounded-md border border-border text-xs text-muted-foreground hover:bg-muted'} aria-label={`Unpublish ${ev.title}`}><Trash2 className="w-3.5 h-3.5" />{labelled ? 'Unpublish' : null}</button>)}
-      {!d.past && ev.status !== 'CANCELLED' && ev.moderationStatus !== 'review' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{d.liveTier ? productName(d.liveTier.tier) : 'Promote'}</button>}
+      {!d.past && !isCancelledStatus(ev.status) && ev.moderationStatus !== 'review' && <button onClick={() => onPromote(ev.id)} className="h-8 px-3 rounded-md bg-primary text-primary-foreground text-xs font-semibold">{d.liveTier ? productName(d.liveTier.tier) : 'Promote'}</button>}
       {d.liveTier && <EndCampaignButton eventId={ev.id} label={productName(d.liveTier.tier)} test={d.liveTier.paymentMode === 'test'} onEnded={reload} />}
     </>
   )

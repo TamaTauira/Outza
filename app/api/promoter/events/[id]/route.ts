@@ -11,6 +11,7 @@ import { cityToday } from '@/lib/seo'
 import { resolveListingPlace } from '@/lib/venue-place'
 import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 import { listingWriteNeedsVerification } from '@/lib/account-trust'
+import { isCancelledStatus } from '@/lib/status-judgement'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +38,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (gate) return NextResponse.json({ error: gate.error }, { status: gate.status })
   }
   if (b.publish === true && b.title == null) {
-    if (ev.deletedAt || ev.status === 'CANCELLED') return NextResponse.json({ error: 'This listing is unpublished.' }, { status: 400 })
+    if (ev.deletedAt || isCancelledStatus(ev.status)) return NextResponse.json({ error: 'This listing is unpublished.' }, { status: 400 })
     if (ev.moderationStatus === 'review' || ev.moderationStatus === 'hidden') {
       return NextResponse.json({ error: 'This listing is held for review and can’t be published from here.' }, { status: 403 })
     }

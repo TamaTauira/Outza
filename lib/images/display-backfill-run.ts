@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { storageApplyTarget } from '../aws-config'
 import { prisma } from '../prisma'
 import {
@@ -34,16 +35,21 @@ export interface BackfillReport {
  */
 type MismatchedRow = { id: string; imageUrl: string; sourceUrl: string | null; date: Date | string }
 
-async function mismatchedBindingPage(
+/**
+ * Composed query (RED 797 M-d): Prisma.sql/Prisma.empty
+ * fragments — $queryRaw returns a promise, not a composable
+ * fragment, so interpolating it inside another $queryRaw was
+ * never a valid composition. Exported for shape tests.
+ */
+export function mismatchedBindingQuery(
   today: Date,
   take: number,
   cursor: { date: Date | string; id: string } | null,
-): Promise<MismatchedRow[]> {
-  // Keyset paging (RED 795 M4): offset paging over a mutating
-  // queue skips/repeats rows; (date, id) is the stable order.
-  // SQL errors propagate (RED 793 M4): a failed scan is not an
-  // empty queue.
-  return prisma.$queryRaw<MismatchedRow[]>`
+): Prisma.Sql {
+  const cursorClause = cursor
+    ? Prisma.sql`AND (date, id) > (${new Date(cursor.date)}, ${cursor.id})`
+    : Prisma.empty
+  return Prisma.sql`
     SELECT id, date, "imageUrl", "imageDisplay"->>'sourceUrl' AS "sourceUrl" FROM "Event"
     WHERE "imageUrl" IS NOT NULL
       AND "imageWidth" IS NOT NULL
@@ -56,10 +62,22 @@ async function mismatchedBindingPage(
         ("duplicateOfId" IS NULL AND date >= ${today})
         OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
       )
-      ${cursor ? prisma.$queryRaw`AND (date, id) > (${new Date(cursor.date)}, ${cursor.id})` : prisma.$queryRaw``}
+      ${cursorClause}
     ORDER BY date ASC, id ASC
     LIMIT ${take}
   `
+}
+
+async function mismatchedBindingPage(
+  today: Date,
+  take: number,
+  cursor: { date: Date | string; id: string } | null,
+): Promise<MismatchedRow[]> {
+  // Keyset paging (RED 795 M4): offset paging over a mutating
+  // queue skips/repeats rows; (date, id) is the stable order.
+  // SQL errors propagate (RED 793 M4): a failed scan is not an
+  // empty queue.
+  return prisma.$queryRaw<MismatchedRow[]>(mismatchedBindingQuery(today, take, cursor))
 }
 
 /**
@@ -70,15 +88,27 @@ async function mismatchedBindingPage(
  * bound is hit, so they cannot starve true mismatches.
  */
 /**
- * Rotating scan cursor (RED 796 Low): normalised-equal rows
+ * Rotating scan start (RED 797 M-d): normalised-equal rows
  * never leave the SQL mismatch queue, so restarting every
  * scan at the head starves true mismatches beyond the 20k
- * bound forever. The scan resumes where the last one stopped
- * (module state, per process) and wraps once, so every run
- * makes progress past the normalised-equal head. Truncated
- * stays honest when the bound cuts a scan short.
+ * bound forever. The old per-process cursor reset on every
+ * serverless cold start. No durable store fits without a
+ * schema change, so rotation is deterministic time-based:
+ * the start date advances by a fixed stride each hour-window,
+ * cycling through a 60-day horizon — cold starts in the same
+ * window start at the same place, later windows start past
+ * the normalised-equal head, and the scan wraps once with
+ * dedupe and stops at its start cursor. Truncated stays
+ * honest when the bound cuts a scan short.
  */
-let mismatchScanCursor: { date: Date | string; id: string } | null = null
+export function mismatchScanStart(now = new Date()): { date: Date; id: string } {
+  const HOUR_MS = 3_600_000
+  const WINDOWS = 24 * 14 // two-week cycle of hourly windows
+  const slot = Math.floor(now.getTime() / HOUR_MS) % WINDOWS
+  const horizonMs = 60 * 86_400_000
+  const windowStart = Math.floor(now.getTime() / HOUR_MS) * HOUR_MS
+  return { date: new Date(windowStart + (slot / WINDOWS) * horizonMs), id: '' }
+}
 
 export async function scanMismatchedBindingIds(
   take: number,
@@ -86,11 +116,14 @@ export async function scanMismatchedBindingIds(
   opts: { deadlineAt?: number; maxScan?: number; startCursor?: { date: Date | string; id: string } | null } = {},
 ): Promise<{ ids: string[]; truncated: boolean; nextCursor: { date: Date | string; id: string } | null }> {
   const ids: string[] = []
+  const seenIds = new Set<string>()
   const maxScan = opts.maxScan ?? 20000
   let scanned = 0
   let cursor = opts.startCursor ?? null
+  const startCursor = opts.startCursor ?? null
   let wrapped = false
   let truncated = false
+  let reachedStart = false
   while (ids.length < take) {
     if (opts.deadlineAt !== undefined && Date.now() >= opts.deadlineAt) { truncated = true; break }
     if (scanned >= maxScan) { truncated = true; break }
@@ -103,8 +136,21 @@ export async function scanMismatchedBindingIds(
     scanned += page.length
     cursor = { date: page[page.length - 1].date, id: page[page.length - 1].id }
     for (const row of page) {
-      if (!bindingUrlsMatch(row.sourceUrl, row.imageUrl) && ids.length < take) ids.push(row.id)
+      // Wrap-around dedupe + stop at the start cursor (RED 797
+      // M-d): a wrapped scan never re-queues a row it already
+      // judged, and stops once it reaches where it began.
+      if (wrapped && startCursor) {
+        const rowTime = new Date(row.date).getTime()
+        const startTime = new Date(startCursor.date).getTime()
+        if (rowTime > startTime || (rowTime === startTime && row.id > startCursor.id)) { reachedStart = true; break }
+        if (rowTime === startTime && row.id === startCursor.id) reachedStart = true
+      }
+      if (!seenIds.has(row.id) && !bindingUrlsMatch(row.sourceUrl, row.imageUrl) && ids.length < take) {
+        seenIds.add(row.id)
+        ids.push(row.id)
+      }
     }
+    if (reachedStart) break
     if (page.length < pageSize) {
       if (!wrapped && opts.startCursor) { cursor = null; wrapped = true; continue }
       break
@@ -117,9 +163,8 @@ async function mismatchedBindingIds(today: Date, take: number, deadlineAt?: numb
   const out = await scanMismatchedBindingIds(
     take,
     (cursor, pageSize) => mismatchedBindingPage(today, pageSize, cursor),
-    { deadlineAt, startCursor: mismatchScanCursor },
+    { deadlineAt, startCursor: mismatchScanStart() },
   )
-  mismatchScanCursor = out.nextCursor
   return { ids: out.ids, truncated: out.truncated }
 }
 

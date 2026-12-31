@@ -6,6 +6,7 @@ import { productName } from '@/lib/tiers'
 import { includeInAudience } from '@/lib/profile-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { CATEGORIES } from '@/lib/categories'
+import { NOT_CANCELLED_STATUS_WHERE, isCancelledStatus } from '@/lib/status-judgement'
 import {
   HISTORY_NOTE,
   MIN_COHORT,
@@ -451,14 +452,14 @@ async function radarFor(focus: EventRow, excludeIds: string[]) {
       date: { gte: new Date(`${day}T00:00:00.000Z`), lte: new Date(`${day}T23:59:59.999Z`) },
       duplicateOfId: null,
       deletedAt: null,
-      status: { notIn: ['CANCELLED', 'POSTPONED'] },
+      AND: [NOT_CANCELLED_STATUS_WHERE, { status: { not: 'POSTPONED' } }],
     },
-    select: { id: true, title: true, date: true, suburb: true, category: true, venueName: true },
+    select: { id: true, title: true, date: true, suburb: true, category: true, venueName: true, status: true },
     orderBy: { date: 'asc' },
-    take: 8,
+    take: 16,
   })
   const heat = await heatForEvents(rows.map((row) => row.id)).catch(() => new Map<string, number>())
-  return rows.map((row) => ({
+  return rows.filter((row) => !isCancelledStatus(row.status)).slice(0, 8).map((row) => ({
     title: row.title,
     when: row.date.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }),
     where: [row.suburb, row.venueName].filter(Boolean).join(' · '),
