@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import { prisma } from '@/lib/db'
 import { takeRateLimit } from '@/lib/upload-rate-limit'
 import { emailIdentityCandidateDomains, normaliseEmailIdentity } from '@/lib/email-normalise'
+import { escapeLikePattern } from '@/lib/status-judgement'
 
 /**
  * Rate limits for the two public report endpoints (POST /api/events/[id]/report
@@ -251,7 +252,7 @@ export async function recentIdentityReportTimestamps(identity: ReportIdentity, n
   if (!domains.length) return []
   const candidate = {
     createdAt: { gte: since },
-    OR: domains.map((domain) => ({ email: { endsWith: `@${domain}`, mode: 'insensitive' as const } })),
+    OR: domains.map((domain) => ({ email: { endsWith: escapeLikePattern(`@${domain}`), mode: 'insensitive' as const } })),
   }
   const [events, local] = await Promise.all([
     prisma.eventReport.findMany({

@@ -11,6 +11,7 @@ import { stripTrackingParams } from '@/lib/listing-link'
 import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHEN_KEYS, type WhenKey } from '@/lib/seo'
 import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 import { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
+import { bracketMarkerArms, bracketMarkerHeldBack } from '@/lib/title-judgement'
 
 export { isCancelledStatus, isStatusSqlHidden, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER, escapeLikePattern } from '@/lib/status-judgement'
 
@@ -71,7 +72,10 @@ export function isHiddenFromPublic(event: { hidden?: boolean | null; moderationS
  *
  * The QA arms are boundary-aware on purpose: "QA Test" must be the leading
  * marker, set off by a space, a dash or a colon (or be the whole title), and
- * the bracket arms are "[qa]", "[qa " and "[qa-". A plain contains or a bare
+ * the bracket markers are the shared grammar in
+ * lib/title-judgement (RED 805 M1): [qa]/[test]/[model pending]
+ * held wherever positioned and however separated, generated
+ * into JS and SQL from one list. A plain contains or a bare
  * "[qa" would also hold back real listings — "QA Testing Workshop",
  * "SQA Test Prep Night", "[QAGOMA] After Dark" — and a bare "qa " prefix
  * would catch a Q&A night billed "QA: …" (the ampersand spelling "Q&A"
@@ -88,10 +92,14 @@ export function isHiddenFromPublic(event: { hidden?: boolean | null; moderationS
 // the full normalisation — quotes, fullwidth, accents and the
 // remaining unicode spaces — so no surface depends on SQL alone.
 const TITLE_SEPARATORS = [' ', '\t', '_', '-', ':', '.', '|', '/', '(', ')', '\u00a0', '\u2014', '\u2013', '  ', ' - ']
-// RED 798 M5, counts corrected RED 799 P2: the phrase
-// contains arms are 15 phrases x 12 PHRASE_SEPARATORS = 180
-// contains arms, plus 8 fullwidth phrase arms = 188; the
-// whole HELD_BACK_TITLE_ARMS list is 291 arms. Unicode-dash
+// RED 798 M5, counts corrected RED 805 M1: the phrase
+// contains arms are 13 phrases x 12 PHRASE_SEPARATORS = 156
+// contains arms, plus 8 fullwidth phrase arms; the bracket
+// grammar (lib/title-judgement) adds 108 contains/endsWith
+// arms replacing the old bracket startsWith arms and the
+// bare "[test" arm that held [Testing]/[Testament] in SQL
+// while JS showed them; the whole HELD_BACK_TITLE_ARMS list
+// is 333 arms. Unicode-dash
 // runs, double spaces and ' - ' left the PHRASE separator
 // list only — TITLE_SEPARATORS (the startsWith arms) still
 // carries '  ', ' - ', '\u2014' and '\u2013', because a
@@ -116,12 +124,8 @@ const HELD_BACK_TITLE_ARMS = [
   ...TITLE_SEPARATORS.flatMap((sep) => [
     { title: { startsWith: escapeLikePattern(`test${sep}`), mode: 'insensitive' as const } },
     { title: { startsWith: escapeLikePattern(`qa${sep}test${sep}`), mode: 'insensitive' as const } },
-    { title: { startsWith: escapeLikePattern(`[qa${sep}`), mode: 'insensitive' as const } },
-    { title: { startsWith: escapeLikePattern(`[test${sep}`), mode: 'insensitive' as const } },
   ]),
   ...TITLE_SEPARATORS.map((sep) => ({ title: { startsWith: escapeLikePattern(`qa test${sep}`), mode: 'insensitive' as const } })),
-  { title: { startsWith: escapeLikePattern('[qa]'), mode: 'insensitive' as const } },
-  { title: { startsWith: escapeLikePattern('[test]'), mode: 'insensitive' as const } },
   { title: { startsWith: escapeLikePattern('qa test \u2014'), mode: 'insensitive' as const } },
   { title: { startsWith: escapeLikePattern('qa test \u2013'), mode: 'insensitive' as const } },
   { title: { startsWith: escapeLikePattern('test \u2014'), mode: 'insensitive' as const } },
@@ -131,14 +135,13 @@ const HELD_BACK_TITLE_ARMS = [
   ...[' ', '  ', '\t', '\u00a0'].flatMap((lead) => [
     { title: { startsWith: escapeLikePattern(`${lead}test `), mode: 'insensitive' as const } },
     { title: { startsWith: escapeLikePattern(`${lead}qa test`), mode: 'insensitive' as const } },
-    { title: { startsWith: escapeLikePattern(`${lead}[test`), mode: 'insensitive' as const } },
-    { title: { startsWith: escapeLikePattern(`${lead}[qa`), mode: 'insensitive' as const } },
   ]),
   { title: { equals: 'test', mode: 'insensitive' as const } },
-  { title: { startsWith: escapeLikePattern('[test'), mode: 'insensitive' as const } },
-  { title: { startsWith: escapeLikePattern('[qa]'), mode: 'insensitive' as const } },
   { title: { equals: 'qa test', mode: 'insensitive' as const } },
-  ...['test test', 'private event', '[model pending', '[model unconfirmed',
+  // Bracket markers (RED 805 M1): [qa]/[test]/[model pending]
+  // wherever positioned, generated from lib/title-judgement.
+  ...bracketMarkerArms(),
+  ...['test test', 'private event',
     'private party', 'private parties', 'private function', 'private gathering',
     'invite only', 'invites only', 'invitation only', 'by invitation',
     'graduation dinner', 'graduation ball', 'school formal'].flatMap((phrase) =>
@@ -404,6 +407,18 @@ export const SCHOOL_BARE_INSTITUTIONS = [
   // of Peace Tigers U12" is a school team, "Mary Queen of
   // Peace Church" stays a public place by the idiom.
   'mary queen of peace',
+  // St-prefixed Mary heads (RED 805 L2): "St Mary Queen of
+  // Peace Tigers U12" and the Help/Star analogues judge,
+  // treat and generalise exactly as the Mary forms — the
+  // whole head is consumed before the team/place word, so
+  // the idiom cannot eat "Mary Queen of Peace Tigers" as a
+  // place and leave the raw organiser behind. Church forms
+  // stay public places by the idiom. Generated into
+  // judgement, idiom, redaction, joined-split and the
+  // oracle term list from this one list.
+  'st mary queen of peace', 'st mary help of christians',
+  'st mary star of the sea', 'saint mary queen of peace',
+  'saint mary help of christians', 'saint mary star of the sea',
 ] as const
 /** Place nouns that make a saint/bare name a public venue. */
 export const SCHOOL_PLACE_NOUNS = [
@@ -485,7 +500,7 @@ const NOT_PLACE_AFTER = String.raw`(?!(?:\s+s|s|['’]s|['’])?\s+${PLACE_ALT}\
  * before a team/place word is judged.
  */
 const HEAD_WORD = String.raw`[\w'’-]+`
-const ourLadyHead = (sep: string, word: string = HEAD_WORD) => String.raw`our${sep}lady(?:${sep}(?:queen${sep}of${sep}peace|help${sep}of${sep}${word}(?:${sep}${word})?|star${sep}of${sep}the${sep}${word}(?:${sep}${word})?|of${sep}${word}(?:${sep}${word}){0,2}|${word}(?:${sep}${word})?))?`
+const ourLadyHead = (sep: string, word: string = HEAD_WORD) => String.raw`our${sep}lady(?:${sep}(?:mary${sep}(?:queen${sep}of${sep}peace|help${sep}of${sep}christians|star${sep}of${sep}the${sep}sea)|queen${sep}of${sep}peace|help${sep}of${sep}${word}(?:${sep}${word})?|star${sep}of${sep}the${sep}${word}(?:${sep}${word})?|of${sep}${word}(?:${sep}${word}){0,2}|${word}(?:${sep}${word})?))?`
 const OUR_LADY_HEAD = ourLadyHead(String.raw`\s+`)
 
 const SCHOOL_IDIOM = new RegExp(String.raw`\b((?:${BARE_ALT}|(?:st|saint)\s+mary\s+mac\s?killop|(?:st|saint)\s+${SAINT_ALT})(?:\s+s|s)?\s+${PLACE_ALT}|${OUR_LADY_HEAD}\s+${PLACE_ALT}|before (?:and )?after (?:band|music|records|label)|(?:basc|oosh|oshc) (?:records|music|label|band)|(?:academy|college) of (?:fine arts|arts|music|drama|dance)|(?:childcare|child care|daycare|day care) (?:union|records|music|label)|old[ -]school|school of (rock|dance|art|music|driving|yoga|life)|academy awards?|primary (colours?|colors?|care|school musical)|high school musical|high (street|road|tea|st)|college (football|sport|basketball|street|road|avenue)|junior (football|soccer|rugby|league|club|sport|sports|athletics|tennis|cricket|hockey|netball)|kindergarten cop|kinder surprise|senior citizens(?: club| hall| centre| center)?|middle eastern|infants (?:clothing|wear|shop|store|boutique)|(?:st|saint)\s+${SAINT_ALT}(?:\s+[\w'’-]+)?\s+${TEAM_ALT}|st marys(?=\s*(?:$|[,.;:!?)]))|(?:st|saint) marys? leagues(?: club)?|(?:st|saint) george leagues(?: club)?|(?:st|saint)\s+${SAINT_ALT}(?:\s+s|s)?\s+day\s+(?:festival|parade)|school[- ]holidays?|(?:academy|montessori|elc|college|primary|grammar|junior|high|secondary|kindergarten|preschool) (?:cinema|cafe|coffee|music|records|theatre|theater|restaurant|bar|hotel|gallery|museum|brewery|bakery))\b`, 'gi')
@@ -584,44 +599,94 @@ const JOINED_ENSEMBLE_WORDS: Record<string, string> = {
   orchestra: 'Orchestra', ensemble: 'Ensemble', society: 'Society',
   records: 'Records', label: 'Label',
 }
-const JOINED_AGE = String.raw`u\d{1,2}s?|under\d{1,2}s?`
+const JOINED_AGE = String.raw`(?:under|u)\d{1,2}(?:s|[a-z])?`
 const JOINED_ENSEMBLE = Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length).join('|')
 const JOINED_TEAM = [...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')
-// Double tails (RED 804 L2): age+ensemble+age
-// (tigersu12bandu12), ensemble+age+trailing word
-// (tigersbandu12live) and age+trailing word (tigersu12live)
-// split to the spaced shapes, which judge because an
-// age-grade anywhere wins. A trailing word rides only
-// after an age-grade, so a team name that is merely the
-// prefix of a longer word (tigershark) never splits.
-const TEAM_AGE_TAIL = String.raw`(?:(${JOINED_AGE})(?:(${JOINED_ENSEMBLE})(?:(${JOINED_AGE}))?)?([a-z]{2,})?|(${JOINED_ENSEMBLE})(?:(${JOINED_AGE})([a-z]{2,})?)?)?`
-const TEAM_AGE_REMAINDER = new RegExp(
-  String.raw`^(primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(${JOINED_TEAM})${TEAM_AGE_TAIL}$`, 'i')
+// Joined tails are a token loop, not a fixed shape (RED 805
+// L1): ensemble, age-grade (division letter included:
+// u12a), div/division number and — only after an age-grade —
+// a trailing word/year may repeat in any order, so
+// tigersbandchoiru12, tigersu12u14, tigersbandu12choiru14,
+// tigersu12live2026 and tigersu12div1 all split to the
+// spaced shapes, which judge because an age-grade anywhere
+// wins. A trailing word rides only after an age-grade, so a
+// team name that is merely the prefix of a longer word
+// (tigershark) never splits, and an ensemble with no
+// age-grade (tigersband, tigersbandlive) stays the public
+// ensemble whole. TEAM_AGE_TAIL is the loose anchor the Our
+// Lady generic joined form matches against; the parser
+// below is the judge of whether the remainder really splits.
+const TEAM_AGE_TAIL = String.raw`(?:(?:${JOINED_ENSEMBLE}|${JOINED_AGE}|div(?:ision)?\d{1,2}|[a-z]{2,}\d{0,4})*)?`
+const JOINED_SUFFIXES = ['primaryschool', 'highschool', 'college', 'primary', 'school', 'academy', 'grammar', 'secondary', 'high']
+const JOINED_TEAMS = [...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length)
+const JOINED_ENSEMBLES = Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length)
 function splitTeamAgeRemainder(remainder: string): string | null {
-  const m = remainder.match(TEAM_AGE_REMAINDER)
-  if (!m) return null
+  let rest = remainder.toLowerCase()
   const parts: string[] = []
-  if (m[1]) parts.push(m[1].toLowerCase() === 'primaryschool' ? 'Primary School'
-    : m[1].toLowerCase() === 'highschool' ? 'High School' : capitaliseWord(m[1]))
-  parts.push(capitaliseWord(m[2]))
-  const age = (value: string) => {
-    const under = value.match(/^under(\d{1,2})(s?)$/i)
-    if (under) return `Under ${under[1]}${under[2].toLowerCase()}`
-    const u = value.match(/^u(\d{1,2})(s?)$/i)
-    return u ? `U${u[1]}${u[2].toLowerCase()}` : value.toUpperCase()
+  const suffix = JOINED_SUFFIXES.find((candidate) =>
+    rest.startsWith(candidate) && JOINED_TEAMS.some((team) => rest.startsWith(team, candidate.length)))
+  if (suffix) {
+    parts.push(suffix === 'primaryschool' ? 'Primary School'
+      : suffix === 'highschool' ? 'High School' : capitaliseWord(suffix))
+    rest = rest.slice(suffix.length)
   }
-  // Age+ensemble in EITHER order (RED 803 L2): the spaced
-  // "Tigers Band U12" judges (age-grade anywhere wins), so
-  // the joined tigersbandu12 / tigerschoiru12 /
-  // tigersu12sband split to the same spaced shape instead
-  // of leaking whole. Order is preserved in the split.
-  if (m[3]) parts.push(age(m[3]))
-  if (m[4]) parts.push(JOINED_ENSEMBLE_WORDS[m[4].toLowerCase()])
-  if (m[5]) parts.push(age(m[5]))
-  if (m[6]) parts.push(capitaliseWord(m[6]))
-  if (m[7]) parts.push(JOINED_ENSEMBLE_WORDS[m[7].toLowerCase()])
-  if (m[8]) parts.push(age(m[8]))
-  if (m[9]) parts.push(capitaliseWord(m[9]))
+  const team = JOINED_TEAMS.find((candidate) => rest.startsWith(candidate))
+  if (!team) return null
+  parts.push(capitaliseWord(team))
+  rest = rest.slice(team.length)
+  let seenAge = false
+  while (rest) {
+    const ensemble = JOINED_ENSEMBLES.find((candidate) => rest.startsWith(candidate))
+    if (ensemble) {
+      parts.push(JOINED_ENSEMBLE_WORDS[ensemble])
+      rest = rest.slice(ensemble.length)
+      continue
+    }
+    const age = rest.match(/^(under|u)(\d{1,2})(s|[a-z])?/)
+    if (age && Number(age[2]) >= 5) {
+      // A division letter (u12a) is consumed only when what
+      // follows it can continue the tail — the end, an
+      // ensemble, another age-grade, a div token or a known
+      // trailing event word — so u12live reads U12 Live and
+      // u12band reads U12 Band, never U12l Ive / U12b And.
+      let tail = age[3] ?? ''
+      if (tail && tail !== 's') {
+        const after = rest.slice(age[0].length)
+        const continues = !after
+          || JOINED_ENSEMBLES.some((candidate) => after.startsWith(candidate))
+          || /^(?:under|u)\d{1,2}/.test(after)
+          || /^div(?:ision)?\d/.test(after)
+          || /^(?:live|presents|night|gala|concert|show|party|festival|tour)\d*$/.test(after)
+        if (!continues) tail = ''
+      }
+      const label = age[1] === 'under' ? `Under ${age[2]}` : `U${age[2]}`
+      parts.push(tail === 's' ? `${label}s` : tail ? `${label}${tail.toUpperCase()}` : label)
+      rest = rest.slice(age[1].length + age[2].length + tail.length)
+      seenAge = true
+      continue
+    }
+    const div = rest.match(/^div(ision)?(\d{1,2})/)
+    if (div) {
+      parts.push(div[1] ? `Division ${div[2]}` : `Div ${div[2]}`)
+      rest = rest.slice(div[0].length)
+      continue
+    }
+    if (seenAge) {
+      const trailing = rest.match(/^[a-z]{2,}\d{0,4}/)
+      if (trailing) {
+        parts.push(capitaliseWord(trailing[0]))
+        rest = rest.slice(trailing[0].length)
+        continue
+      }
+      const year = rest.match(/^\d{4}/)
+      if (year) {
+        parts.push(year[0])
+        rest = rest.slice(year[0].length)
+        continue
+      }
+    }
+    return null
+  }
   return parts.join(' ')
 }
 export function splitInstitutionJoins(text: string): string {
@@ -634,11 +699,17 @@ export function splitInstitutionJoins(text: string): string {
     // optional college suffix / age-grade / ensemble noun,
     // splitTeamAgeRemainder) anchors the token end, so the
     // name word cannot greedily eat the team name.
-    .replace(/\bourlady(queenofpeace|helpofchristians|starofthesea)([a-z][a-z0-9]*)?\b/gi,
+    .replace(/\bourlady(maryqueenofpeace|maryhelpofchristians|marystarofthesea|queenofpeace|helpofchristians|starofthesea)([a-z][a-z0-9]*)?\b/gi,
       (m, joined: string, rest?: string) => {
-        const head = joined.toLowerCase() === 'queenofpeace' ? 'Our Lady Queen of Peace'
-          : joined.toLowerCase() === 'helpofchristians' ? 'Our Lady Help of Christians'
-            : 'Our Lady Star of the Sea'
+        const heads: Record<string, string> = {
+          maryqueenofpeace: 'Our Lady Mary Queen of Peace',
+          maryhelpofchristians: 'Our Lady Mary Help of Christians',
+          marystarofthesea: 'Our Lady Mary Star of the Sea',
+          queenofpeace: 'Our Lady Queen of Peace',
+          helpofchristians: 'Our Lady Help of Christians',
+          starofthesea: 'Our Lady Star of the Sea',
+        }
+        const head = heads[joined.toLowerCase()]
         if (!rest) return head
         const split = splitTeamAgeRemainder(rest)
         return split ? `${head} ${split}` : m
@@ -759,7 +830,14 @@ const INSTITUTION_SUFFIX = String.raw`(?:\s+(?:primary\s+school|high\s+school|co
 const INSTITUTION_HEAD = String.raw`(?:${BARE_ALT}|${OUR_LADY_HEAD}|(?:st|saint)\s+mary\s+mac\s?killop|(?:st|saint)\s+${SAINT_ALT})${INSTITUTION_SUFFIX}`
 const SCHOOL_TEAM_ORGANISER = new RegExp(
   String.raw`^(?:the\s+)?${INSTITUTION_HEAD}(?:\s+s|s)?\s+(${TEAM_ALT.slice(3, -1)})((?:\s+[\w'’-]+)*)$`, 'i')
-const AGE_GRADE_TAIL = /\b(?:u[-\s]?\d{1,2}s?|under[-\s]?\d{1,2}s?|\d{1,2}s)\b/i
+// Age-grade grammar (RED 805 L1): division letters count
+// (U12A, Under12A, Under 12A, bare 12A, Division U12A,
+// Div 1), decades and the band U2 do not — a bare \d{1,2}s
+// is an age plural only at school ages (5-18: 12s, not
+// 80s/90s/70s), and u/under grades start at 5, so
+// "Tigers Band 80s Night" and "Tigers Band U2 Tribute"
+// stay public ensembles while "Tigers Band U12A" judges.
+const AGE_GRADE_TAIL = /\b(?:u[-\s]?(?:0?[5-9]|[1-9]\d)(?:s|[a-z])?|under[-\s]?(?:0?[5-9]|[1-9]\d)(?:s|[a-z])?|(?:[5-9]|1[0-8])(?:s|[a-z])|div(?:ision)?[-\s]?\d{1,2}|division\s+[a-z])\b/i
 const ENSEMBLE_SHAPED_TAIL = /^\s+(?:band|theatre company|theater company|theatre|theater|company|collective|choir|orchestra|ensemble|society|records|label|tribute band|tribute show)\b/i
 const PRO_TEAM_HEAD = /^st george (?:illawarra )?dragons((?:\s+[\w'’-]+)*)$/
 const PRO_TEAM_TAIL = /^(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra|wollongong|foundation|community|supporters|supporter|charity|junior|group|trust))*$/
@@ -855,7 +933,7 @@ export function schoolContentTreatment(input: {
       && (SCHOOL_TERM.test(field) || SCHOOL_PROPER.test(field) || SCHOOL_NAME.test(field))) return true
     if (SCHOOL_PC.test(field)) return true
     // Bare "Primary"/"Kinder"/"ELC" as the whole venue/organiser.
-    if (/^(?:primary|high|secondary|grammar|junior|infants|middle|senior|kinder|kindy|elc|e l c|preschool|kindergarten|college|academy|childcare|child care(?: centre| center)?|daycare|day care|vacation care|outside school hours(?: care)?|before (?:and|&) after(?: school)? care|before school care|after school care|oshc|o\s+s\s+h\s+c|oosh|o\s+o\s+s\s+h|basc|b\s+a\s+s\s+c|out\s+of\s+school\s+hours(?:\s+care)?|montessori|pandc|queen of peace|help of christians|star of the sea|mary help of christians|mary star of the sea|mary queen of peace|our lady(?: (?:queen of peace|help of [\w'’-]+|star of the [\w'’-]+|of [\w'’-]+(?: [\w'’-]+){0,2}|[\w'’-]+(?: [\w'’-]+)?))?|(?:st|saint) mary'?s?)$/i.test(field.trim())) return true
+    if (/^(?:primary|high|secondary|grammar|junior|infants|middle|senior|kinder|kindy|elc|e l c|preschool|kindergarten|college|academy|childcare|child care(?: centre| center)?|daycare|day care|vacation care|outside school hours(?: care)?|before (?:and|&) after(?: school)? care|before school care|after school care|oshc|o\s+s\s+h\s+c|oosh|o\s+o\s+s\s+h|basc|b\s+a\s+s\s+c|out\s+of\s+school\s+hours(?:\s+care)?|montessori|pandc|queen of peace|help of christians|star of the sea|mary help of christians|mary star of the sea|mary queen of peace|(?:st|saint) mary (?:queen of peace|help of christians|star of the sea)|our lady(?: (?:mary (?:queen of peace|help of christians|star of the sea)|queen of peace|help of [\w'’-]+|star of the [\w'’-]+|of [\w'’-]+(?: [\w'’-]+){0,2}|[\w'’-]+(?: [\w'’-]+)?))?|(?:st|saint) mary'?s?)$/i.test(field.trim())) return true
   }
   // Title: a named institution with an event shape, a possessive
   // host, or a P&C host; a bare term needs the event shape too.
@@ -905,12 +983,12 @@ export function redactSchoolNames(text: string, replacement = 'the school'): str
   // before the suffix must not be a preposition/article/verb of
   // placement, so the match starts at the institution's own name.
   const NAME_WORD = String.raw`(?!(?:at|in|on|near|from|to|for|with|and|the|a|an|of|by|live|held|hosted|located|inside|outside|behind|beside|opposite|next|our|your|this|that|gig|concert|night|party|fete|presents?)\b)[\w'’-]+`
-  const SEP = String.raw`[\s\-_./|\\:;]+`
+  const SEP = String.raw`[\s\-_./|\\:;,]+`
   const SEP0 = String.raw`[\s\-_./|\\:;]*`
   const NOT_PLACE_OR_SPORT = String.raw`(?!(?:['’]s|['’])?\s+(?:${alt([...SCHOOL_PLACE_NOUNS, ...SCHOOL_STREET_SUFFIXES, ...SCHOOL_SPORT_WORDS, ...SCHOOL_TEAM_NAMES, 'cinema', 'coffee', 'citizens', 'eastern', 'clothing', 'wear'])})\b)`
   const SAINT_RED = alt(SCHOOL_SAINT_NAMES)
-  const BARE_RED = alt(SCHOOL_BARE_INSTITUTIONS, String.raw`[\s\-_./|'’]+`)
-  const PLACE_RED = alt([...SCHOOL_PLACE_NOUNS, ...SCHOOL_STREET_SUFFIXES, ...SCHOOL_SPORT_WORDS, ...SCHOOL_TEAM_NAMES], String.raw`[\s\-_./|]+`)
+  const BARE_RED = alt(SCHOOL_BARE_INSTITUTIONS, String.raw`[\s\-_./|:;,|'’]+`)
+  const PLACE_RED = alt([...SCHOOL_PLACE_NOUNS, ...SCHOOL_STREET_SUFFIXES, ...SCHOOL_SPORT_WORDS, ...SCHOOL_TEAM_NAMES], String.raw`[\s\-_./|:;,]+`)
   // False-positive places/labels/unions are not schools: park
   // them behind an opaque token no arm below can match. The
   // park set is GENERATED from the same place/sport/street
@@ -1080,7 +1158,7 @@ export function publicOrganiserName(name: string | null | undefined): string | n
     // institution prefix the regex removes is the spaced one
     // judgement saw — never the raw joined string.
     const split = splitInstitutionJoins(joinZeroWidth(joined.normalize('NFKC')))
-    const SEP = String.raw`[\s\-_./|]+`
+    const SEP = String.raw`[\s\-_./|,:;()\[\]]+`
     const BARE_SEP = alt(SCHOOL_BARE_INSTITUTIONS, SEP)
     // Every institution form judgement heads (RED 801 M1,
     // grammar unified RED 802 M1/L4): bare Queen of Peace,
@@ -1314,16 +1392,18 @@ export function hasStoredImage(imageUrl: string | null | undefined): boolean {
 }
 
 const HELD_BACK_TITLE_TEXT =
-  /^(?:test(?:[\s\-:]|$)|\[test(?:[\s\-:\]]|$)|qa[\s\-:]test(?:[\s\-:]|$)|\[qa(?:\]|[\s\-:]))|test[\s\-:]test|private[\s\-:]event|\[model[\s\-:](?:pending|unconfirmed)/i
+  /^(?:test(?:[\s\-:]|$)|qa[\s\-:]test(?:[\s\-:]|$))|test[\s\-:]test|private[\s\-:]event/i
 
 /** Held-back/private judgement on a title in hand, normalised (M7). */
 export function titleHeldBack(title: string | null | undefined): boolean {
   const raw = title ?? ''
-  // Bracket marker parity (RED 796 Low): SQL holds "[QA] Gig"
-  // and "[test] Gig"; normalisation strips the brackets, so
-  // judge the bracket form on the raw title first.
-  if (/^\s*[\[(]\s*(?:qa|test)\s*[\])]/i.test(raw.normalize('NFKC'))) return true
-  if (/^\s*[\[(]\s*(?:qa|test)[\s\-:|_]/i.test(raw.normalize('NFKC'))) return true
+  // Bracket markers (RED 805 M1): the shared grammar in
+  // lib/title-judgement judges [qa]/[test]/[model pending]
+  // wherever positioned on the raw title, because
+  // normalisation strips the brackets — the old normalised
+  // "[model" arm was dead and unconfirmed-model rows were
+  // reachable by id through every JS-only door.
+  if (bracketMarkerHeldBack(raw)) return true
   const normalised = normaliseTitleForJudgement(raw)
   const separatorVariant = normaliseTitleSeparatorVariant(raw)
   return HELD_BACK_TITLE_TEXT.test(normalised)

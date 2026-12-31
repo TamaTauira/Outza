@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { HELD_BACK_TITLE_NOT, publicAddressMatch, publicDescriptionMatch, publicSearchWords, publicVenueMatch } from './community-shared'
+import { HELD_BACK_TITLE_NOT, escapeLikePattern, publicAddressMatch, publicDescriptionMatch, publicSearchWords, publicVenueMatch } from './community-shared'
 import type { AiFilters } from './ai-search-parse'
 import { tagForms } from './ai-search-rank'
 import { LGBTI_NEEDLES, isLgbtiTerm, searchSpellings } from './search-fold'
@@ -55,7 +55,7 @@ const mode = 'insensitive' as const
 type TextField = 'title' | 'description' | 'venueName' | 'suburb' | 'venueAddress'
 
 function fieldContains(field: TextField, needles: string[]): Prisma.EventWhereInput[] {
-  return needles.filter((w) => !/[%_\\]/.test(w)).map((word) => ({ [field]: { contains: word, mode } }))
+  return needles.filter((w) => !/[%_\\]/.test(w)).map((word) => ({ [field]: { contains: escapeLikePattern(word), mode } }))
 }
 
 function wordClause(word: string): Prisma.EventWhereInput {

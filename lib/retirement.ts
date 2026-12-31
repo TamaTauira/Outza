@@ -31,7 +31,7 @@
  *   else and is never auto-lifted.
  */
 import { prisma } from '@/lib/prisma'
-import { isCancelledStatus } from '@/lib/community-shared'
+import { isCancelledStatus, escapeLikePattern } from '@/lib/community-shared'
 import { sourceLogStatus } from '@/lib/refresh-plan'
 import { sweepRunFromLog, type SweepRun } from '@/lib/source-health'
 import { toSydneyParts } from '@/lib/event-store-parts'
@@ -470,7 +470,7 @@ export async function runRetirementPass(now = new Date()): Promise<{
   if (plan.heldEventIds.length) {
     for (const source of plan.suspiciousSources) {
       const existing = await prisma.qualityAudit.findFirst({
-        where: { action: 'SOURCE_RETIREMENT_HELD', status: 'OPEN', detail: { startsWith: source } },
+        where: { action: 'SOURCE_RETIREMENT_HELD', status: 'OPEN', detail: { startsWith: escapeLikePattern(`${source}:`) } },
         select: { id: true },
       })
       if (!existing) {

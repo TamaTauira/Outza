@@ -102,7 +102,7 @@
  * rather than conflicting.
  */
 import { createHash } from 'node:crypto'
-import { NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
+import { NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/community-shared'
 import { prisma } from '@/lib/prisma'
 import { eventOutbound } from '@/lib/listing-link'
 import { toSydneyParts } from '@/lib/event-store-parts'
@@ -927,7 +927,7 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
       const heldHere = plan.heldByHost[host] ?? 0
       if (!heldHere) continue
       const existing = await prisma.qualityAudit.findFirst({
-        where: { action: 'LINK_HEALTH_HELD', status: 'OPEN', detail: { startsWith: `${host} —` } },
+        where: { action: 'LINK_HEALTH_HELD', status: 'OPEN', detail: { startsWith: escapeLikePattern(`${host} —`) } },
         select: { id: true },
       })
       if (!existing) {
@@ -956,7 +956,7 @@ export async function runLinkHealthPass(now = new Date()): Promise<typeof EMPTY>
       const cappedHere = plan.cappedByHost[host] ?? 0
       if (!cappedHere) continue
       const existing = await prisma.qualityAudit.findFirst({
-        where: { action: 'LINK_HEALTH_CAPPED', status: 'OPEN', detail: { startsWith: `${host} —` } },
+        where: { action: 'LINK_HEALTH_CAPPED', status: 'OPEN', detail: { startsWith: escapeLikePattern(`${host} —`) } },
         select: { id: true },
       })
       if (!existing) {
