@@ -18,6 +18,9 @@ export interface BackfillReport {
   passthrough: number
   estimateFiles: number
   estimateBytes: number
+  /** True when a scan bound cut the judged count short —
+   * queued is then a lower bound, never silently exact. */
+  truncated: boolean
 }
 
 
@@ -29,13 +32,19 @@ export interface BackfillReport {
  * comparison). Raw SQL finds their ids; shouldBackfill judges
  * each in JS (normalised binding) before any work.
  */
-type MismatchedRow = { id: string; imageUrl: string; sourceUrl: string | null }
+type MismatchedRow = { id: string; imageUrl: string; sourceUrl: string | null; date: Date | string }
 
-async function mismatchedBindingPage(today: Date, take: number, skip: number): Promise<MismatchedRow[]> {
+async function mismatchedBindingPage(
+  today: Date,
+  take: number,
+  cursor: { date: Date | string; id: string } | null,
+): Promise<MismatchedRow[]> {
+  // Keyset paging (RED 795 M4): offset paging over a mutating
+  // queue skips/repeats rows; (date, id) is the stable order.
   // SQL errors propagate (RED 793 M4): a failed scan is not an
   // empty queue.
   return prisma.$queryRaw<MismatchedRow[]>`
-    SELECT id, "imageUrl", "imageDisplay"->>'sourceUrl' AS "sourceUrl" FROM "Event"
+    SELECT id, date, "imageUrl", "imageDisplay"->>'sourceUrl' AS "sourceUrl" FROM "Event"
     WHERE "imageUrl" IS NOT NULL
       AND "imageWidth" IS NOT NULL
       AND "imageDisplay" IS NOT NULL
@@ -47,8 +56,9 @@ async function mismatchedBindingPage(today: Date, take: number, skip: number): P
         ("duplicateOfId" IS NULL AND date >= ${today})
         OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
       )
+      ${cursor ? prisma.$queryRaw`AND (date, id) > (${new Date(cursor.date)}, ${cursor.id})` : prisma.$queryRaw``}
     ORDER BY date ASC, id ASC
-    LIMIT ${take} OFFSET ${skip}
+    LIMIT ${take}
   `
 }
 
@@ -59,41 +69,53 @@ async function mismatchedBindingPage(today: Date, take: number, skip: number): P
  * filters out — keep paging until the batch fills or the scan
  * bound is hit, so they cannot starve true mismatches.
  */
-async function mismatchedBindingIds(today: Date, take: number, deadlineAt?: number): Promise<string[]> {
+async function mismatchedBindingIds(today: Date, take: number, deadlineAt?: number): Promise<{ ids: string[]; truncated: boolean }> {
   const ids: string[] = []
   let scanned = 0
-  while (ids.length < take && scanned < 2000) {
-    if (deadlineAt !== undefined && Date.now() >= deadlineAt) break
-    const page = await mismatchedBindingPage(today, Math.max(take, 50), scanned)
+  let cursor: { date: Date | string; id: string } | null = null
+  let truncated = false
+  while (ids.length < take) {
+    if (deadlineAt !== undefined && Date.now() >= deadlineAt) { truncated = true; break }
+    if (scanned >= 20000) { truncated = true; break }
+    const pageSize = Math.max(take, 50)
+    const page = await mismatchedBindingPage(today, pageSize, cursor)
     if (!page.length) break
     scanned += page.length
+    cursor = { date: page[page.length - 1].date, id: page[page.length - 1].id }
     for (const row of page) {
       if (!bindingUrlsMatch(row.sourceUrl, row.imageUrl) && ids.length < take) ids.push(row.id)
     }
-    if (page.length < Math.max(take, 50)) break
+    if (page.length < pageSize) break
   }
-  return ids
+  return { ids, truncated }
 }
 
-async function mismatchedBindingCount(today: Date): Promise<number> {
+async function mismatchedBindingCount(today: Date, deadlineAt?: number): Promise<{ count: number; truncated: boolean }> {
   // Judged count (RED 793 M4): normalised-equal spellings are
-  // not queued, however SQL spelled the mismatch.
+  // not queued, however SQL spelled the mismatch. Keyset
+  // paging with an explicit truncated signal at the bound
+  // (RED 795 M4) instead of a silent 10,000-row cut.
   let count = 0
   let scanned = 0
-  while (scanned < 10_000) {
-    const page = await mismatchedBindingPage(today, 500, scanned)
+  let cursor: { date: Date | string; id: string } | null = null
+  let truncated = false
+  for (;;) {
+    if (deadlineAt !== undefined && Date.now() >= deadlineAt) { truncated = true; break }
+    if (scanned >= 100_000) { truncated = true; break }
+    const page = await mismatchedBindingPage(today, 500, cursor)
     if (!page.length) break
     scanned += page.length
+    cursor = { date: page[page.length - 1].date, id: page[page.length - 1].id }
     count += page.filter((row) => !bindingUrlsMatch(row.sourceUrl, row.imageUrl)).length
     if (page.length < 500) break
   }
-  return count
+  return { count, truncated }
 }
 
 /** Count only. No downloads, no uploads, no row updates. */
 export async function backfillReport(today: Date): Promise<BackfillReport> {
   const where = backfillWhere(today)
-  const [queuedBase, mismatched, passthrough] = await Promise.all([
+  const [queuedBase, mismatchedResult, passthrough] = await Promise.all([
     prisma.event.count({ where }),
     mismatchedBindingCount(today),
     prisma.event.count({ where: { AND: [where, { imageUrl: { contains: HOME_PASSTHROUGH_HANDLE } }] } }),
@@ -120,7 +142,7 @@ export async function backfillReport(today: Date): Promise<BackfillReport> {
         OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
       )
   `
-  const queued = queuedBase + mismatched
+  const queued = queuedBase + mismatchedResult.count
   const unique = Number(distinctRows[0]?.n ?? 0)
   const estimate = estimateDisplayStorage(unique)
   return {
@@ -129,6 +151,7 @@ export async function backfillReport(today: Date): Promise<BackfillReport> {
     passthrough,
     estimateFiles: estimate.files,
     estimateBytes: estimate.bytes,
+    truncated: mismatchedResult.truncated,
   }
 }
 
@@ -166,7 +189,8 @@ export type BackfillBatchResult =
       skipped: number
       failed: number
       failedIds: string[]
-      remaining: number
+      remaining: number | null
+      truncated: boolean
       aborted: string | null
       outcomes: BackfillRowOutcome[]
     }
@@ -199,27 +223,35 @@ export async function runBackfillBatch(
   const select = { id: true, imageUrl: true, imageWidth: true, imageDisplay: true, duplicateOfId: true, date: true } as const
   const todo: BackfillCandidate[] = []
   const seen = new Set<string>()
-  const MAX_SCAN = 2000
+  const MAX_SCAN = 20000
   let scanned = 0
-  while (todo.length < batch && scanned < MAX_SCAN && (deadlineMs === undefined || Date.now() - startedAt < deadlineMs)) {
+  let scanTruncated = false
+  let cursor: { date: Date; id: string } | null = null
+  while (todo.length < batch && (deadlineMs === undefined || Date.now() - startedAt < deadlineMs)) {
+    if (scanned >= MAX_SCAN) { scanTruncated = true; break }
     const rows = await prisma.event.findMany({
-      where: backfillWhere(today),
+      where: cursor
+        ? { AND: [backfillWhere(today), { OR: [{ date: { gt: cursor.date } }, { date: cursor.date, id: { gt: cursor.id } }] }] }
+        : backfillWhere(today),
       select,
       orderBy: [{ date: 'asc' }, { id: 'asc' }],
-      skip: scanned,
-      take: batch,
+      take: Math.max(batch, 50),
     })
     if (!rows.length) break
     scanned += rows.length
+    const lastRow = rows[rows.length - 1] as BackfillCandidate
+    if (lastRow.date) cursor = { date: lastRow.date, id: lastRow.id }
     for (const row of rows as BackfillCandidate[]) {
       if (seen.has(row.id)) continue
       seen.add(row.id)
       if (shouldBackfill(row, today) && todo.length < batch) todo.push(row)
     }
-    if (rows.length < batch) break
+    if (rows.length < Math.max(batch, 50)) break
   }
   if (todo.length < batch) {
-    const ids = (await mismatchedBindingIds(today, batch, deadlineMs === undefined ? undefined : startedAt + deadlineMs)).filter((id) => !seen.has(id))
+    const mismatchedScan = await mismatchedBindingIds(today, batch, deadlineMs === undefined ? undefined : startedAt + deadlineMs)
+    if (mismatchedScan.truncated) scanTruncated = true
+    const ids = mismatchedScan.ids.filter((id) => !seen.has(id))
     if (ids.length) {
       const rows = await prisma.event.findMany({ where: { id: { in: ids } }, select })
       const byId = new Map((rows as BackfillCandidate[]).map((r) => [r.id, r]))
@@ -255,7 +287,16 @@ export async function runBackfillBatch(
     aborted = batchAbortReason(outcomes)
     if (aborted) break
   }
-  const remaining = await prisma.event.count({ where: backfillWhere(today) }) + await mismatchedBindingCount(today)
+  // Remaining count respects the deadline (RED 795 M4): past
+  // it, report null + truncated rather than running an
+  // unbounded count inside a dying invocation.
+  let remaining: number | null = null
+  let remainingTruncated = scanTruncated
+  if (deadlineMs === undefined || Date.now() - startedAt < deadlineMs) {
+    const mismatchedRemaining = await mismatchedBindingCount(today, deadlineMs === undefined ? undefined : startedAt + deadlineMs)
+    remaining = await prisma.event.count({ where: backfillWhere(today) }) + mismatchedRemaining.count
+    remainingTruncated = remainingTruncated || mismatchedRemaining.truncated
+  } else remainingTruncated = true
   return {
     ok: true,
     bucket: target.bucket,
@@ -266,6 +307,7 @@ export async function runBackfillBatch(
     failed,
     failedIds,
     remaining,
+    truncated: remainingTruncated,
     aborted,
     outcomes,
   }

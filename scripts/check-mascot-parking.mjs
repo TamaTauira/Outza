@@ -10,9 +10,9 @@ const pages = [
   ['local-phone', 390, 844, true, '/local'],
 ]
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const list = await fetch(`${cdp}/json`).then((r) => r.json())
-const tab = list.find((p) => p.type === 'page' && p.webSocketDebuggerUrl)
+const sleep = (/** @type {any} */ ms) => new Promise((/** @type {any} */ r) => setTimeout(r, ms))
+const list = await fetch(`${cdp}/json`).then((/** @type {any} */ r) => r.json())
+const tab = list.find((/** @type {any} */ p) => p.type === 'page' && p.webSocketDebuggerUrl)
 if (!tab) {
   console.error('No Chrome page on', cdp)
   process.exit(1)
@@ -20,21 +20,21 @@ if (!tab) {
 const ws = new WebSocket(tab.webSocketDebuggerUrl)
 let seq = 0
 const pending = new Map()
-ws.addEventListener('message', (e) => {
+ws.addEventListener('message', (/** @type {any} */ e) => {
   const m = JSON.parse(e.data)
   if (m.id && pending.has(m.id)) {
     pending.get(m.id)(m)
     pending.delete(m.id)
   }
 })
-await new Promise((r) => ws.addEventListener('open', r))
-const send = (method, params = {}) => new Promise((res, rej) => {
+await new Promise((/** @type {any} */ r) => ws.addEventListener('open', r))
+const send = (/** @type {any} */ method, /** @type {any} */ params = {}) => new Promise((/** @type {any} */ res, /** @type {any} */ rej) => {
   const id = ++seq
   const t = setTimeout(() => rej(new Error(method)), 20000)
-  pending.set(id, (m) => { clearTimeout(t); res(m) })
+  pending.set(id, (/** @type {any} */ m) => { clearTimeout(t); res(m) })
   ws.send(JSON.stringify({ id, method, params }))
 })
-const ev = async (expression) => {
+const ev = async (/** @type {any} */ expression) => {
   const m = await send('Runtime.evaluate', { expression, returnByValue: true })
   return m.result?.result?.value
 }
@@ -53,7 +53,7 @@ const probe = `(() => {
     right: Math.max(rig.right, btn.right),
     bottom: Math.max(rig.bottom, btn.bottom),
   }
-  const hit = (a, b) => a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5
+  const hit = (/** @type {any} */ a, /** @type {any} */ b) => a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5
   const names = []
   const nodes = document.querySelectorAll('button, a, h1, h2, h3, .vp-hero-clock, .vp-map-ask, .vp-local-grid, .leaflet-control, .rounded-xl, .rounded-2xl')
   for (const el of nodes) {
@@ -65,10 +65,10 @@ const probe = `(() => {
     const label = (el.innerText || el.getAttribute('aria-label') || el.className || el.tagName).toString().trim().replace(/\\s+/g, ' ').slice(0, 60)
     names.push(label)
   }
-  const feature = [...document.querySelectorAll('a')].find((el) => /feature your event/i.test(el.textContent || ''))
+  const feature = [...document.querySelectorAll('a')].find((/** @type {any} */ el) => /feature your event/i.test(el.textContent || ''))
   const row = feature?.parentElement?.getBoundingClientRect()
   const hero = document.querySelector('main > section.rounded-2xl')?.getBoundingClientRect()
-  const hot = [...document.querySelectorAll('h2')].find((el) => /hot right now/i.test(el.textContent || ''))?.getBoundingClientRect()
+  const hot = [...document.querySelectorAll('h2')].find((/** @type {any} */ el) => /hot right now/i.test(el.textContent || ''))?.getBoundingClientRect()
   const grid = document.querySelector('.vp-local-grid')?.getBoundingClientRect()
   return JSON.stringify({
     vw: innerWidth,
@@ -96,7 +96,7 @@ const probe = `(() => {
 })()`
 
 const failures = []
-const note = (name, info) => {
+const note = (/** @type {any} */ name, /** @type {any} */ info) => {
   console.log(name, JSON.stringify(info))
   if (!info || info.error || (info.overlaps && info.overlaps.length)) {
     failures.push(name + ': ' + (info?.error || info.overlaps.join(' | ')))
@@ -108,7 +108,7 @@ for (const [name, w, h, mobile, path] of pages) {
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await send('Page.navigate', { url: base + path + '?parkcheck=1' })
   await sleep(1700)
-  await ev(`document.querySelectorAll('nextjs-portal').forEach((el) => el.remove())`)
+  await ev(`document.querySelectorAll('nextjs-portal').forEach((/** @type {any} */ el) => el.remove())`)
   const raw = await ev(probe)
   let info
   try { info = JSON.parse(raw) } catch { info = { error: String(raw) } }
@@ -148,7 +148,7 @@ if (!(await ready())) failures.push('board-desktop t0: mascot never parked')
 const live = []
 for (const label of ['t0', 't1', 't2']) {
   if (label !== 't0') await sleep(1000)
-  await ev(`document.querySelectorAll('nextjs-portal').forEach((el) => el.remove())`)
+  await ev(`document.querySelectorAll('nextjs-portal').forEach((/** @type {any} */ el) => el.remove())`)
   const raw = await ev(probe)
   let info
   try { info = JSON.parse(raw) } catch { info = { error: String(raw) } }
@@ -160,10 +160,10 @@ for (const label of ['t0', 't1', 't2']) {
     if (info.btnLeft < 0 || info.btnTop < 0 || info.btnRight > info.vw) failures.push(label + ': close button off screen')
   }
 }
-if (live.length === 3 && live.every((info) => info && !info.error)) {
+if (live.length === 3 && live.every((/** @type {any} */ info) => info && !info.error)) {
   const end = live[2]
   const travelled = Math.abs(end.x - live[0].x) >= 24
-  if (!travelled) failures.push('board-desktop did not walk: ' + live.map((info) => info.x).join(' -> '))
+  if (!travelled) failures.push('board-desktop did not walk: ' + live.map((/** @type {any} */ info) => info.x).join(' -> '))
   const mid = end.y + end.ch / 2
   const rowMid = end.rowTop != null && end.rowBottom != null ? (end.rowTop + end.rowBottom) / 2 : null
   if (rowMid != null && Math.abs(mid - rowMid) > 8) failures.push('t2 not centred on the row')

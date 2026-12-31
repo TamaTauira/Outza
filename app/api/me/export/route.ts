@@ -76,16 +76,20 @@ export async function handleExportGet(deps: ExportDeps = defaultExportDeps) {
   try {
     return await buildExport(deps)
   } catch (err) {
-    console.error('Export failed:', err instanceof Error ? err.message : 'unknown')
+    console.error('Export failed:', err instanceof Error ? err.name : 'unknown') // name only: messages can carry PII (RED 795 M5)
     return NextResponse.json({ error: 'Could not build your export' }, { status: 500, headers: { 'cache-control': 'no-store' } })
   }
 }
 
 async function buildExport(deps: ExportDeps = defaultExportDeps) {
   const { prisma } = deps
-  // Auth failure is 401, never a 500 download error (RED 793 M5).
+  // No session is 401; an auth-store outage is 503, never a
+  // signed-out answer that hides the outage (RED 795 M5).
   const { getSessionUser } = deps
-  const me = await getSessionUser().catch(() => null)
+  let me
+  try { me = await getSessionUser() } catch {
+    return NextResponse.json({ error: 'Sign-in is temporarily unavailable' }, { status: 503, headers: { 'cache-control': 'no-store' } })
+  }
   if (!me) return unauthorized()
 
   const [
@@ -305,6 +309,14 @@ async function buildExport(deps: ExportDeps = defaultExportDeps) {
     prisma.togetherMember.count({ where: { plan: planScope } }),
   ])
   const itineraryRawCount = Array.isArray(itinerary?.items) ? itinerary.items.length : 0
+  // Malformed stored shapes are signalled, not silently
+  // dropped (RED 795 M5): non-array collection events,
+  // invalid snapshots and itinerary items cleanItineraryItems
+  // removed all count here.
+  const malformedCollections = collections.filter((c) => !Array.isArray(c.events)).length
+  const malformedSnapshots = collections.reduce((n, c) => n + (Array.isArray(c.events)
+    ? c.events.slice(0, 500).filter((e) => !snapshotOf(e)).length : 0), 0)
+  const malformedItinerary = Math.max(0, itineraryRawCount - itineraryItems.length)
 
   const body = buildConsumerExport({
     exportedAt: new Date(),
@@ -382,6 +394,9 @@ async function buildExport(deps: ExportDeps = defaultExportDeps) {
       venueEventReports: { total: venueEventReportsTotal, returned: venueEventReports.length },
       suggestions: { total: suggestionsTotal, returned: suggestions.length },
       snapshotJudge: { total: allJudgeIds.length, returned: judgeIds.length },
+      malformedCollections: { total: malformedCollections, returned: 0 },
+      malformedCollectionEvents: { total: malformedSnapshots, returned: 0 },
+      malformedItineraryItems: { total: malformedItinerary, returned: 0 },
     },
   })
 

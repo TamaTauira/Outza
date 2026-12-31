@@ -6,16 +6,17 @@
 import tsParser from '@typescript-eslint/parser'
 
 const BROWSER_GLOBALS = new Set(['window', 'document', 'localStorage', 'sessionStorage', 'navigator'])
+/** @type {Record<string, boolean>} */
 const IMPURE_CALLS = { 'Date.now': true, 'Math.random': true }
 const LOCALE_METHODS = new Set(['toLocaleDateString', 'toLocaleTimeString', 'toLocaleString'])
 const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
 
-function isTypeofGuard(node) {
+function isTypeofGuard(/** @type {any} */ node) {
   // `typeof window !== 'undefined'` is a valid SSR guard
   return node.parent?.type === 'UnaryExpression' && node.parent.operator === 'typeof'
 }
 
-function isReference(node) {
+function isReference(/** @type {any} */ node) {
   const p = node.parent
   if (!p) return false
   if (p.type === 'MemberExpression' && p.property === node && !p.computed) return false
@@ -34,11 +35,11 @@ const ssrPlugin = {
         docs: { description: 'Browser globals at module scope crash or mismatch during SSR' },
         schema: [],
       },
-      create(context) {
+      create(/** @type {any} */ context) {
         return {
-          Identifier(node) {
+          Identifier(/** @type {any} */ node) {
             if (!BROWSER_GLOBALS.has(node.name) || !isReference(node) || isTypeofGuard(node)) return
-            const inFunction = context.sourceCode.getAncestors(node).some((a) => FUNCTION_TYPES.has(a.type) || a.type === 'ClassBody')
+            const inFunction = context.sourceCode.getAncestors(node).some((/** @type {any} */ a) => FUNCTION_TYPES.has(a.type) || a.type === 'ClassBody')
             if (!inFunction) {
               context.report({
                 node,
@@ -55,8 +56,8 @@ const ssrPlugin = {
         docs: { description: 'Non-deterministic values in render/state-init cause hydration mismatches' },
         schema: [],
       },
-      create(context) {
-        function impureName(node) {
+      create(/** @type {any} */ context) {
+        function impureName(/** @type {any} */ node) {
           if (node.type === 'NewExpression' && node.callee.type === 'Identifier' && node.callee.name === 'Date' && node.arguments.length === 0) return 'new Date()'
           if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.object.type === 'Identifier') {
             const name = `${node.callee.object.name}.${node.callee.property.name}`
@@ -64,7 +65,7 @@ const ssrPlugin = {
           }
           return null
         }
-        function check(node) {
+        function check(/** @type {any} */ node) {
           const name = impureName(node)
           if (!name) return
           let crossedFunction = false
@@ -92,9 +93,9 @@ const ssrPlugin = {
         docs: { description: 'Locale formatting without explicit locale/timeZone differs between server and client' },
         schema: [],
       },
-      create(context) {
+      create(/** @type {any} */ context) {
         return {
-          CallExpression(node) {
+          CallExpression(/** @type {any} */ node) {
             if (node.callee.type === 'MemberExpression' && !node.callee.computed && node.callee.property.type === 'Identifier' && LOCALE_METHODS.has(node.callee.property.name) && node.arguments.length === 0) {
               context.report({
                 node,

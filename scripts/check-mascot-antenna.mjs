@@ -6,12 +6,12 @@ const poses = [
   ['idle', null, 'right'],
   ['hop', null, 'right'],
   ['hop', null, 'left'],
-  ...dances.map((id) => ['dance', id, 'right']),
+  ...dances.map((/** @type {any} */ id) => ['dance', id, 'right']),
 ]
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const list = await fetch(`${cdp}/json`).then((r) => r.json())
-const tab = list.find((p) => p.type === 'page' && p.webSocketDebuggerUrl)
+const sleep = (/** @type {any} */ ms) => new Promise((/** @type {any} */ r) => setTimeout(r, ms))
+const list = await fetch(`${cdp}/json`).then((/** @type {any} */ r) => r.json())
+const tab = list.find((/** @type {any} */ p) => p.type === 'page' && p.webSocketDebuggerUrl)
 if (!tab) {
   console.error('No Chrome page on', cdp)
   process.exit(1)
@@ -19,21 +19,21 @@ if (!tab) {
 const ws = new WebSocket(tab.webSocketDebuggerUrl)
 let seq = 0
 const pending = new Map()
-ws.addEventListener('message', (e) => {
+ws.addEventListener('message', (/** @type {any} */ e) => {
   const m = JSON.parse(e.data)
   if (m.id && pending.has(m.id)) {
     pending.get(m.id)(m)
     pending.delete(m.id)
   }
 })
-await new Promise((r) => ws.addEventListener('open', r))
-const send = (method, params = {}) => new Promise((res, rej) => {
+await new Promise((/** @type {any} */ r) => ws.addEventListener('open', r))
+const send = (/** @type {any} */ method, /** @type {any} */ params = {}) => new Promise((/** @type {any} */ res, /** @type {any} */ rej) => {
   const id = ++seq
   const t = setTimeout(() => rej(new Error(method)), 20000)
-  pending.set(id, (m) => { clearTimeout(t); res(m) })
+  pending.set(id, (/** @type {any} */ m) => { clearTimeout(t); res(m) })
   ws.send(JSON.stringify({ id, method, params }))
 })
-const ev = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value
+const ev = async (/** @type {any} */ expression) => (await send('Runtime.evaluate', { expression, returnByValue: true })).result?.result?.value
 
 await send('Network.setCacheDisabled', { cacheDisabled: true })
 await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false, scale: 1 })
@@ -77,7 +77,7 @@ for (const [move, dance, face] of poses) {
   })()`)
   await sleep(180)
   const again = await ev(`(() => {
-    const stalk = [...document.querySelectorAll('.vp-ant-stalk')].find((el) => getComputedStyle(el).visibility !== 'hidden') || document.querySelector('.vp-ant-stalk')
+    const stalk = [...document.querySelectorAll('.vp-ant-stalk')].find((/** @type {any} */ el) => getComputedStyle(el).visibility !== 'hidden') || document.querySelector('.vp-ant-stalk')
     const body = document.querySelector('.vp-torso')
     const s = stalk.getBoundingClientRect()
     const b = body.getBoundingClientRect()

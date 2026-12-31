@@ -115,35 +115,59 @@ async function rejudge(events: CleanEvent[], deps: CollectionsDeps = defaultDeps
   return judgeCollectionSnapshots(events, rows as never, locals as never)
 }
 
-async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset = 0) {
+type PageCursor = { u: number; c: number; i: string }
+const encodeCursor = (row: { updatedAt: Date; createdAt?: Date; id: string }) =>
+  Buffer.from(JSON.stringify({ u: row.updatedAt.getTime(), c: row.createdAt?.getTime() ?? row.updatedAt.getTime(), i: row.id })).toString('base64url')
+function decodeCursor(raw: string | null): PageCursor | null {
+  if (!raw || raw.length > 512) return null
   try {
+    const v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as PageCursor
+    return Number.isFinite(v.u) && Number.isFinite(v.c) && typeof v.i === 'string' && /^[\w-]{1,80}$/.test(v.i) ? v : null
+  } catch { return null }
+}
+
+async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset = 0, cursor: PageCursor | null = null) {
+  try {
+    // Cursor paging (RED 795 H3): keyset on the sort tuple, so
+    // a concurrent edit cannot shift rows between pages into
+    // duplicates or gaps the way offset paging did. Offset is
+    // still accepted for older clients.
+    const cursorWhere = cursor ? {
+      OR: [
+        { updatedAt: { lt: new Date(cursor.u) } },
+        { updatedAt: new Date(cursor.u), createdAt: { lt: new Date(cursor.c) } },
+        { updatedAt: new Date(cursor.u), createdAt: new Date(cursor.c), id: { gt: cursor.i } },
+      ],
+    } : {}
     const rows = await deps.prisma.userCollection.findMany({
-      where: { userId },
+      where: { userId, ...cursorWhere },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
-      // Paged list (RED 793 H3): a large account pages through
-      // 10-collection pages (max 500 snapshots each, inside the
-      // list budget) instead of wedging on one truncated read.
-      skip: offset,
+      skip: cursor ? 0 : offset,
       take: 11,
     })
-    // One judge lookup for the whole list (RED 791 M3), maps
-    // built once, total snapshots bounded: per-collection
-    // rejudge was up to 101 collections x 2 queries.
-    const MAX_LIST_EVENTS = 5000
-    let budget = MAX_LIST_EVENTS
+    // Page payload bound (RED 795 H3): at most 10 collections,
+    // 500 snapshots and ~512KB of snapshot JSON per page, at
+    // least one collection however large it is.
+    const MAX_PAGE_EVENTS = 500
+    const MAX_PAGE_BYTES = 512_000
+    let budget = MAX_PAGE_EVENTS
+    let byteBudget = MAX_PAGE_BYTES
     let listTruncated = false
-    const hasMore = rows.length > 10
-    const cleaned = rows.slice(0, 10).map((row) => {
+    const cleaned: { row: (typeof rows)[number]; events: CleanEvent[] }[] = []
+    for (const row of rows.slice(0, 10)) {
       const stored = Array.isArray(row.events) ? row.events : []
+      if (!Array.isArray(row.events)) listTruncated = true
       if (stored.length > MAX_EVENTS) listTruncated = true
       const events = stored.slice(0, MAX_EVENTS)
         .map(cleanEvent).filter((e): e is CleanEvent => !!e)
       if (events.length < Math.min(stored.length, MAX_EVENTS)) listTruncated = true
-      const kept = events.slice(0, Math.max(budget, 0))
-      if (kept.length < events.length) listTruncated = true
-      budget -= kept.length
-      return { row, events: kept }
-    })
+      const bytes = JSON.stringify(events).length + row.name.length + 64
+      if (cleaned.length && (events.length > budget || bytes > byteBudget)) break
+      budget -= events.length
+      byteBudget -= bytes
+      cleaned.push({ row, events })
+    }
+    const hasMore = rows.length > cleaned.length
     const ids = [...new Set(cleaned.flatMap((c) => c.events.map((e) => e.id)))]
     const [liveRows, liveLocals] = ids.length ? await Promise.all([
       deps.prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
@@ -156,9 +180,14 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       events: events.map(judgeOne),
       updatedAt: row.updatedAt.getTime(),
     }))
-    return NextResponse.json({ available: true, collections, truncated: hasMore, incomplete: listTruncated, nextOffset: hasMore ? offset + 10 : null })
+    const last = cleaned[cleaned.length - 1]?.row
+    return NextResponse.json({
+      available: true, collections, truncated: hasMore, incomplete: listTruncated,
+      nextOffset: hasMore ? offset + cleaned.length : null,
+      nextCursor: hasMore && last ? encodeCursor(last) : null,
+    })
   } catch (err) {
-    console.error('Collections list failed:', err)
+    console.error('Collections list failed:', err instanceof Error ? err.name : 'unknown')
     return NextResponse.json({ available: false, collections: [] })
   }
 }
@@ -167,11 +196,16 @@ export async function handleCollectionsGet(req: Request, deps: CollectionsDeps =
   const { getSessionUser } = deps
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  const owner = new URL(req.url).searchParams.get('owner')
+  const params = new URL(req.url).searchParams
+  const owner = params.get('owner')
   if (owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, collections: [] }, { status: 409 })
-  const offsetRaw = Number(new URL(req.url).searchParams.get('offset') ?? 0)
+  const offsetRaw = Number(params.get('offset') ?? 0)
   const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 && offsetRaw <= 100_000 ? offsetRaw : 0
-  return list(me.id, deps, offset)
+  const cursor = decodeCursor(params.get('cursor'))
+  if (params.has('cursor') && !cursor) {
+    return NextResponse.json({ error: 'invalid-cursor', available: false, collections: [] }, { status: 400 })
+  }
+  return list(me.id, deps, offset, cursor)
 }
 
 export async function GET(req: Request) {
@@ -204,19 +238,40 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
   }
   try {
     if (typeof b?.deleteId === 'string' && b.deleteId) {
-      if (!/^[\w-]{1,80}$/.test(b.deleteId)) return NextResponse.json({ error: 'That collection could not be saved.' }, { status: 400 })
-      await deps.prisma.userCollection.deleteMany({ where: { userId: me.id, id: b.deleteId } })
+      if (!/^[\w-]{1,80}$/.test(b.deleteId)) return NextResponse.json({ error: 'That collection could not be saved.', code: 'invalid_delete' }, { status: 400 })
+      // Version-checked delete (RED 795 H3): a delete queued
+      // before a newer edit on another device does not remove
+      // that edit; the newer version wins and the op retires.
+      const deleteAt = typeof b.deleteUpdatedAt === 'number' && Number.isFinite(b.deleteUpdatedAt) ? b.deleteUpdatedAt : null
+      const deleted = await deps.prisma.userCollection.deleteMany({
+        where: { userId: me.id, id: b.deleteId, ...(deleteAt ? { updatedAt: { lte: new Date(deleteAt) } } : {}) },
+      })
+      if (deleteAt && deleted.count === 0) {
+        const still = await deps.prisma.userCollection.findUnique({
+          where: { userId_id: { userId: me.id, id: b.deleteId } }, select: { id: true },
+        }).catch(() => null)
+        if (still) return NextResponse.json({ ok: true, stale: true, code: 'stale_delete' })
+      }
       return NextResponse.json({ ok: true })
     }
     const clean = cleanCollection(b?.collection)
-    if (!clean) return NextResponse.json({ error: 'That collection could not be saved.' }, { status: 400 })
+    if (!clean) return NextResponse.json({ error: 'That collection could not be saved.', code: 'invalid_collection' }, { status: 400 })
     const existing = await deps.prisma.userCollection.findUnique({
       where: { userId_id: { userId: me.id, id: clean.id } },
-      select: { id: true },
+      select: { id: true, name: true, events: true, updatedAt: true },
     })
+    // Version check (RED 795 H3): a stale whole-collection
+    // upsert whose content differs from a newer server row is
+    // refused, never pushed over it. An identical retry passes.
+    const clientAt = typeof (b.collection as Record<string, unknown>)?.updatedAt === 'number'
+      ? (b.collection as Record<string, unknown>).updatedAt as number : null
+    if (existing && clientAt && existing.updatedAt.getTime() > clientAt
+      && (existing.name !== clean.name || JSON.stringify(existing.events) !== JSON.stringify(clean.events))) {
+      return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
+    }
     if (!existing) {
       const count = await deps.prisma.userCollection.count({ where: { userId: me.id } })
-      if (count >= MAX_COLLECTIONS) return NextResponse.json({ error: 'Collection limit reached.' }, { status: 400 })
+      if (count >= MAX_COLLECTIONS) return NextResponse.json({ error: 'Collection limit reached.', code: 'collection_limit' }, { status: 400 })
     }
     const judged = await rejudge(clean.events, deps)
     await deps.prisma.userCollection.upsert({

@@ -96,7 +96,7 @@ async function apply(today: Date, batch: number) {
       console.error(result.message)
       process.exit(1)
     }
-    remaining = result.remaining
+    remaining = result.remaining ?? remaining
     if (!result.processed) break
     stored += result.stored
     skipped += result.skipped

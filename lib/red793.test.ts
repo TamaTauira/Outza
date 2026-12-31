@@ -199,12 +199,12 @@ test('M4 binding normalisation: credentials hashed, query/fragment canonical', (
   assert.doesNotMatch(backfill, /\.catch\(\(\) => \[\]\)/)
 })
 
-test('M5 export auth failure is 401, not 500', async () => {
+test('M5 export auth outage is 503, not 401/500 (RED 795 M5)', async () => {
   const res = await handleExportGet({
     getSessionUser: async () => { throw new Error('auth down') },
     prisma: {} as never,
   } as never)
-  assert.equal(res.status, 401)
+  assert.equal(res.status, 503)
   const src = read('app/api/me/export/route.ts')
   assert.match(src, /itineraryItems/)
   assert.match(src, /newsletterClicksAllSends/)
@@ -255,7 +255,7 @@ test('M9 ports, ticket subdomain trust, NAT64 forms', () => {
   assert.notEqual(evil?.label, 'Get Tickets')
   const good = listingCta({ id: 'e1', title: 'Gig', ticketUrl: 'https://events.humanitix.com/gig', communityKey: null, source: 'humanitix' } as never)
   assert.equal(good?.label, 'Get Tickets')
-  assert.equal(isPrivateHost('64:ff9b::808:808'), false)
+  assert.equal(isPrivateHost('64:ff9b::808:808'), true)
   assert.equal(isPrivateHost('64:ff9b:1::808:808'), true)
   assert.equal(isPrivateHost('64:ff9b::a9fe:a9fe'), true)
 })
@@ -279,15 +279,15 @@ test('Lows: exact caps, together truncation, ops validation, calendar/nl-img doo
 })
 
 test('H1 typecheck gate shape: ratchet, context, global, crash, stale, checkJs', () => {
-  const gate = read('scripts/check-typecheck.ts')
+  const gate = read('scripts/check-typecheck.ts') + read('scripts/typecheck-ratchet.ts')
   assert.match(gate, /origin\/main/)
   assert.match(gate, /contextHash/)
   assert.match(gate, /global\/config diagnostic/)
   assert.match(gate, /crash, failing closed/)
   assert.match(gate, /stale baseline/)
-  assert.match(gate, /tsconfig\.checkjs\.json/)
+  assert.match(gate, /discoverFirstPartyJs/)
   const checkjs = JSON.parse(read('tsconfig.checkjs.json'))
   assert.equal(checkjs.compilerOptions.checkJs, true)
-  assert.ok(checkjs.include.includes('next.config.js'))
-  assert.match(gate, /fetch.*--depth=1.*origin.*main/)
+  assert.ok(checkjs.include.includes('*.js'))
+  assert.match(gate, /fetch', '--depth=1', 'origin'/)
 })

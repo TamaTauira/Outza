@@ -1139,7 +1139,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v7'],
+  ['landing-data-v8'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1808,7 +1808,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v8'],
+  ['guide-model-v9'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the

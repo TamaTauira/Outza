@@ -59,12 +59,12 @@ export function isPrivateHost(hostname: string): boolean {
     if ((g0 & 0xfe00) === 0xfc00) return true // ULA fc00::/7
     if ((g0 & 0xff00) === 0xff00) return true // multicast ff00::/8
     if (g0 === 0x2001 && g1 === 0x0db8) return true // documentation 2001:db8::/32
-    if ((g0 & 0xfffe) === 0x3ffe && g1 === 0) return true // documentation 3fff::/20 (approx /16+)
     if (g0 === 0x3fff) return true // documentation 3fff::/20
     if (g0 === 0x5f00) return true // SRv6 SIDs 5f00::/16, never a public website
     if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true // discard 100::/64
     if (g0 === 0x2001 && g1 === 0x0002) return true // benchmarking 2001:2::/48
-    if ((g0 & 0xfff0) === 0x2001 && (g1 & 0xfff0) === 0x0010) return true // ORCHID (approx)
+    if (g0 === 0x2001 && (g1 & 0xfff0) === 0x0010) return true // ORCHID 2001:10::/28
+    if (g0 === 0x2001 && (g1 & 0xfff0) === 0x0020) return true // ORCHIDv2 2001:20::/28
     if ((g0 & 0xffc0) === 0xfec0) return true // site-local (deprecated)
     const embedded = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff]
     // v4-mapped ::ffff:a.b.c.d and v4-compatible ::a.b.c.d
@@ -77,14 +77,11 @@ export function isPrivateHost(hostname: string): boolean {
     // embed the IPv4 (RED 791 M8); a private embedded address is
     // private however it is wrapped.
     if (g0 === 0x0064 && g1 === 0xff9b) {
-      // Well-known NAT64 is 64:ff9b::/96 exactly (RED 793 M9):
-      // groups 2-5 zero, embedded IPv4 in the last 32 bits.
-      // Any other 64:ff9b form is an encoded address spelling,
-      // never a public website host.
-      if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isPrivateIpv4(embedded)
+      // NAT64 (well-known /96 and local-use /48 alike) is an
+      // encoded address spelling, never a public website host
+      // (RED 795 M9) — refuse whole, public embedded or not.
       return true
     }
-    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 1) return true // local-use NAT64 /48, never a public website
     // Teredo 2001:0000::/32: the client IPv4 is XOR-obfuscated
     // in the last 32 bits; judge the decoded address, and refuse
     // the tunnel form outright for a public website link.
@@ -120,7 +117,7 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
     // 9200, 27017...) are never a public website door.
     if (url.port) {
       const port = Number(url.port)
-      const servicePorts = new Set([0, 21, 22, 23, 25, 53, 69, 111, 135, 139, 389, 445, 465, 587, 636, 873, 993, 995, 1433, 1521, 2049, 3306, 3389, 5432, 5900, 6379, 9200, 9300, 11211, 27017])
+      const servicePorts = new Set([0, 21, 22, 23, 25, 53, 69, 111, 135, 139, 389, 445, 465, 587, 636, 873, 993, 995, 1433, 1521, 2049, 2375, 2376, 3000, 3306, 3389, 5000, 5432, 5900, 6379, 6443, 7000, 8000, 8080, 8888, 9000, 9090, 9200, 9300, 10000, 11211, 15672, 26379, 27017])
       if (!Number.isInteger(port) || port < 1024 || servicePorts.has(port)) return null
     }
     if (!url.hostname.includes('.') && !url.hostname.includes(':')) return null

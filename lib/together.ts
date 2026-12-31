@@ -1,5 +1,6 @@
 /** Pure helpers for VibePeep Together. Safe to import from tests and the client. */
 import { directionsUrl, fmtKm, fmtMin, planLeg, type TravelStop } from '@/lib/travel'
+import { redactSchoolNames, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 
 export function newPlanToken(): string {
   const bytes = new Uint8Array(16)
@@ -13,7 +14,9 @@ export function validToken(token: string): boolean {
 
 export function cleanPlanName(name: unknown): string | null {
   if (typeof name !== 'string') return null
-  const trimmed = name.trim().replace(/\s+/g, ' ').slice(0, 80)
+  const raw = name.replace(/[\u200B-\u200F\uFEFF]/g, '').trim().replace(/\s+/g, ' ')
+  if (!raw || titleHeldBack(raw)) return null
+  const trimmed = stripStreetAddresses(redactSchoolNames(raw)).replace(/\s+/g, ' ').trim().slice(0, 80)
   return trimmed.length ? trimmed : null
 }
 
@@ -30,7 +33,13 @@ export function defaultPlanName(eventTitle?: string | null): string {
 
 export function cleanDisplayName(name: unknown, fallback = 'Guest'): string {
   if (typeof name !== 'string') return fallback
-  const trimmed = name.trim().replace(/\s+/g, ' ').slice(0, 40)
+  // Private names (RED 795 Low): held-back, school and street
+  // text never rides a member name; an email-shaped name keeps
+  // only its local part's first token.
+  let trimmed = name.replace(/[\u200B-\u200F\uFEFF]/g, '').trim().replace(/\s+/g, ' ')
+  if (trimmed.includes('@')) trimmed = trimmed.split('@')[0].replace(/[._-]+/g, ' ').trim()
+  if (!trimmed || titleHeldBack(trimmed)) return fallback
+  trimmed = stripStreetAddresses(redactSchoolNames(trimmed)).replace(/\s+/g, ' ').trim().slice(0, 40)
   return trimmed || fallback
 }
 

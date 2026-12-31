@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import {
+  HELD_BACK_TITLE_NOT, isCancelledStatus, publicAddressMatch, publicDescriptionMatch,
+  publicOrganiserName, publicSearchWords, redactSchoolNames, schoolContentTreatment,
+  stripCommunityGateFields,
+} from './community-shared'
+import { safeHttpUrl } from './safe-url'
+import { judgeGuestCollections, planJudgeParts, type JudgeCollection } from './collections-judge'
+import { boardWhere, type BoardArgs } from './board-feed'
+import { askTextWhere } from './ai-search-query'
+import { buildConsumerExport } from './account-data'
+import { cleanDisplayName, cleanPlanName } from './together'
+import { discoverFirstPartyJs, fetchBaseBaseline, prePushBase, ratchetGrowth } from '../scripts/typecheck-ratchet'
+
+const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+const SHA = 'a'.repeat(40)
+
+// ---- H1 typecheck ratchet ----
+test('H1 ratchet key is file|code|message: a message swap is growth', () => {
+  const base = ['lib/x.ts|TS2322|old message|0123456789ab']
+  assert.deepEqual(ratchetGrowth(['lib/x.ts|TS2322|old message|fedcba987654'], base), [])
+  assert.ok(ratchetGrowth(['lib/x.ts|TS2322|new message|0123456789ab'], base).length > 0)
+  assert.ok(ratchetGrowth([...base, ...base], base).length > 0)
+  assert.deepEqual(ratchetGrowth([], base), [])
+})
+
+test('H1 pre-push base: payload before sha only, zero/missing is no base', () => {
+  assert.equal(prePushBase({ before: SHA }), SHA)
+  assert.equal(prePushBase({ before: '0'.repeat(40) }), null)
+  assert.equal(prePushBase({}), null)
+  assert.equal(prePushBase(null), null)
+  assert.equal(prePushBase({ before: 'main' }), null)
+})
+
+test('H1 fetch provenance: failed push fetch fails closed, stale FETCH_HEAD never read', () => {
+  const calls: string[] = []
+  const git = (args: string[]) => { calls.push(args.join(' ')); throw new Error('fetch failed') }
+  const out = fetchBaseBaseline({
+    ci: true, eventName: 'push', eventPath: '/event.json', git,
+    readEvent: () => JSON.stringify({ before: SHA }),
+  })
+  assert.equal(out, null)
+  assert.equal(calls.some((c) => c.startsWith('show')), false)
+})
+
+test('H1 fetch provenance: FETCH_HEAD must equal the pre-push sha / origin/main', () => {
+  const mk = (fetchHead: string) => (args: string[]) => {
+    if (args[0] === 'fetch') return ''
+    if (args[0] === 'rev-parse') return (args[1] === 'FETCH_HEAD' ? fetchHead : SHA) + '\n'
+    if (args[0] === 'show') return '["a|TS1|m|0123456789ab"]'
+    throw new Error(args.join(' '))
+  }
+  const push = { ci: true, eventName: 'push', eventPath: '/e', readEvent: () => JSON.stringify({ before: SHA }) }
+  assert.deepEqual(fetchBaseBaseline({ ...push, git: mk(SHA) }), ['a|TS1|m|0123456789ab'])
+  assert.equal(fetchBaseBaseline({ ...push, git: mk('b'.repeat(40)) }), null)
+  assert.deepEqual(fetchBaseBaseline({ ci: true, eventName: 'pull_request', git: mk(SHA) }), ['a|TS1|m|0123456789ab'])
+  assert.equal(fetchBaseBaseline({ ci: true, eventName: 'pull_request', git: mk('b'.repeat(40)) }), null)
+})
+
+test('H1 first-party JS discovery: app/lib/scripts/root, never public or node_modules', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ratchet-'))
+  for (const dir of ['app', 'lib', 'scripts', 'public', 'node_modules/x']) mkdirSync(join(root, dir), { recursive: true })
+  writeFileSync(join(root, 'app/a.js'), '')
+  writeFileSync(join(root, 'lib/b.mjs'), '')
+  writeFileSync(join(root, 'scripts/c.cjs'), '')
+  writeFileSync(join(root, 'root.js'), '')
+  writeFileSync(join(root, 'public/vendor.js'), '')
+  writeFileSync(join(root, 'node_modules/x/dep.js'), '')
+  assert.deepEqual(discoverFirstPartyJs(root), ['app/a.js', 'lib/b.mjs', 'root.js', 'scripts/c.cjs'])
+})
+
+// ---- H2 school judgement / redaction ----
+test('H2 O.S.H.C / OOSH / BASC / Before-After spellings are school treatment', () => {
+  for (const venueName of [
+    'Riverside O.S.H.C', 'Riverside O S H C', 'Riverside OOSH', 'Riverside BASC',
+    'Riverside Before-After Care', 'Riverside Before and After School Care',
+    'Out of School Hours Care', 'St Joseph\'s', 'Our Lady Queen of Peace',
+    'St Mary MacKillop', 'Mary MacKillop', 'All Saints',
+  ]) assert.equal(schoolContentTreatment({ title: 'Fete', venueName }), true, venueName)
+})
+
+test('H2 false positive: St Marys Leagues Club stays public', () => {
+  assert.equal(schoolContentTreatment({ title: 'Gig', venueName: 'St Marys Leagues Club' }), false)
+  assert.match(redactSchoolNames('Live at St Marys Leagues Club'), /St Marys Leagues/)
+})
+
+test('H2 redaction: saint/Our Lady tails, separators, zero-width, fullwidth leave nothing', () => {
+  for (const [text, gone] of [
+    ['Our Lady Queen of Peace Primary Fete', /queen|peace/i],
+    ['St Mary MacKillop Fete', /mackillop/i],
+    ['Riverside.Primary.School Fete', /riverside/i],
+    ['Riverside|Primary|School Fete', /riverside/i],
+    ['Riverside\u200bPrimary\u200bSchool Fete', /riverside/i],
+    ['Ｒｉｖｅｒｓｉｄｅ Ｐｒｉｍａｒｙ Ｓｃｈｏｏｌ Fete', /riverside/i],
+    ['Riverside O.S.H.C Trivia', /riverside/i],
+  ] as const) assert.ok(!gone.test(redactSchoolNames(text)), `${text} -> ${redactSchoolNames(text)}`)
+})
+
+// ---- H3 collections (route-level guards, source-pinned) ----
+test('H3 collections route: cursor paging, incomplete-overwrite and stale-version guards present', () => {
+  const route = read('app/api/me/collections/route.ts')
+  assert.match(route, /cursor/i)
+  assert.match(route, /incomplete/i)
+  const client = read('lib/collections.ts')
+  assert.match(client, /lock/i)
+})
+
+// ---- H4 guest judge ----
+const ev = (id: string) => ({ id, title: 'Gig', date: '2027-01-02', time: null, venueName: 'Hall', suburb: null })
+const rawCol = (events: ReturnType<typeof ev>[]): JudgeCollection[] =>
+  [{ id: 'raw-1', name: 'Mine', events, updatedAt: 1 }]
+const okRes = (collections: unknown) => ({
+  ok: true, status: 200, headers: { get: () => null },
+  json: async () => ({ available: true, collections, droppedCollections: 0 }),
+})
+
+test('H4 invalid events tombstone in place, neighbours keep identity', async () => {
+  const fetchImpl = async (_i: string, init: { body: string }) => {
+    const sent = JSON.parse(init.body).collections
+    return okRes(sent.map((c: JudgeCollection) => ({
+      ...c,
+      events: c.events.map((e, i) => (i === 1 ? { ...e, id: 'invalid-snapshot' } : e)),
+    })))
+  }
+  const out = await judgeGuestCollections(rawCol([ev('e1'), ev('bad id!'), ev('e3')]), fetchImpl as never, async () => {}, () => 0)
+  assert.ok(out)
+  assert.equal(out.dropped, 1)
+  assert.equal(out.judged[0].events.length, 3)
+  assert.equal(out.judged[0].events[0].id, 'e1')
+  assert.equal(out.judged[0].events[1].title, 'Listing no longer available')
+  assert.equal(out.judged[0].events[2].id, 'e3')
+})
+
+test('H4 identity mismatch fails closed', async () => {
+  const fetchImpl = async (_i: string, init: { body: string }) => {
+    const sent = JSON.parse(init.body).collections
+    return okRes(sent.map((c: JudgeCollection) => ({ ...c, id: 'judge-999' })))
+  }
+  assert.equal(await judgeGuestCollections(rawCol([ev('e1')]), fetchImpl as never, async () => {}, () => 0), null)
+})
+
+test('H4 Retry-After HTTP-date honoured and capped; aggregate budget bounds total wait', async () => {
+  const waits: number[] = []
+  let calls = 0
+  const fetchImpl = async () => {
+    calls++
+    return {
+      ok: false, status: 429,
+      headers: { get: () => new Date(Date.now() + 3_600_000).toUTCString() },
+      json: async () => ({}),
+    }
+  }
+  const out = await judgeGuestCollections(rawCol([ev('e1')]), fetchImpl as never,
+    async (ms: number) => { waits.push(ms) }, () => 0)
+  assert.equal(out, null)
+  assert.ok(waits.length > 0 && waits.every((w) => w <= 65_000), `waits ${waits}`)
+  assert.ok(waits.reduce((a, b) => a + b, 0) <= 120_000, `total ${waits}`)
+  assert.ok(calls <= 9)
+})
+
+test('H4 planning is bounded: parts respect collection/event caps', () => {
+  const many: JudgeCollection[] = Array.from({ length: 200 }, (_, i) => ({
+    id: `c${i}`, name: 'C', updatedAt: 0,
+    events: Array.from({ length: 10 }, (_, j) => ev(`e${i}-${j}`)),
+  }))
+  const parts = planJudgeParts(many)
+  assert.ok(parts.length > 1)
+  for (const part of parts) {
+    assert.ok(part.length <= 90)
+    assert.ok(part.reduce((a, p) => a + p.collection.events.length, 0) <= 450)
+  }
+  assert.equal(parts.flat().length, 200)
+})
+
+// ---- M1 slug-only label + nested allowlists ----
+test('M1 statusSourceLabel: slug rides, free text becomes generic attribution', () => {
+  const slug = stripCommunityGateFields({ id: 'e1', statusSource: 'humanitix' }) as Record<string, unknown>
+  assert.equal(slug.statusSourceLabel, 'humanitix')
+  const free = stripCommunityGateFields({ id: 'e1', statusSource: 'Riverside Primary School office' }) as Record<string, unknown>
+  assert.equal(free.statusSourceLabel, 'a listing site')
+  const detail = read('lib/event-detail.ts')
+  assert.match(detail, /pickImageDisplay/)
+  assert.match(detail, /pickSizes/)
+})
+
+// ---- M2 search words / suburb / LIKE safety ----
+test('M2 publicSearchWords: wildcards and punctuation are no word, single chars are words', () => {
+  assert.deepEqual(publicSearchWords('%_%'), [])
+  assert.deepEqual(publicSearchWords('!!!'), [])
+  assert.deepEqual(publicSearchWords('a b jazz'), ['a', 'b', 'jazz'])
+  assert.deepEqual(publicSearchWords('100% jazz_night'), ['100', 'jazz', 'night'])
+})
+
+test('M2 LIKE-safe contains arms and content-school description exclusion', () => {
+  const addr = JSON.stringify(publicAddressMatch('100%_x'))
+  assert.ok(!addr.includes('100%'), addr)
+  const desc = JSON.stringify(publicDescriptionMatch('gig'))
+  assert.match(desc, /venueName/)
+  assert.match(desc, /primary school/)
+})
+
+test('M2 board: wildcard search/suburb match nothing, never everything', () => {
+  const args: BoardArgs = {
+    page: 1, limit: 20, search: '', categories: [], subTags: [], suburb: '',
+    isFree: false, maxPrice: null, isLGBTI: false, dateFrom: '', dateTo: '',
+    sortBy: 'date', city: 'Sydney', promoterId: '',
+  }
+  assert.match(JSON.stringify(boardWhere({ ...args, search: '%%%' })), /__no_search_match__/)
+  assert.match(JSON.stringify(boardWhere({ ...args, suburb: '%' })), /__no_suburb_match__/)
+  assert.match(JSON.stringify(boardWhere({ ...args, suburb: '   ' })), /__no_suburb_match__/)
+})
+
+// ---- M4/M3 backfill + census hardening (source-pinned) ----
+test('M4 backfill: keyset paging and truncated signal present', () => {
+  const run = read('lib/images/display-backfill-run.ts')
+  assert.match(run, /truncated/)
+  assert.match(run, /cursor|keyset|after/i)
+})
+
+// ---- M5 export totals ----
+test('M5 export totals never report total below returned', () => {
+  const out = buildConsumerExport({
+    exportedAt: new Date('2027-01-01T00:00:00Z'),
+    user: {
+      id: 'u1', email: 'a@b.c', name: 'A', image: null, role: 'USER', homeCity: 'Sydney',
+      birthYear: null, emailVerified: null, createdAt: new Date(), updatedAt: new Date(),
+    } as never,
+    savedEvents: [], attendances: [], collections: [], itinerary: null,
+    localListings: [], communityListings: [], togetherPlans: [],
+    venueFollows: [], promoterFollows: [],
+    eventSignals: [{ kind: 'view', eventId: 'e1', eventTitle: 'Gig', createdAt: new Date() }],
+    eventSignalsTotal: 0,
+    sectionTotals: { saved: { total: 1, returned: 3 } },
+  })
+  const text = JSON.stringify(out)
+  assert.ok(!/"total":0,"returned":1/.test(text), text.slice(0, 400))
+  assert.match(text, /"saved":\{"total":3,"returned":3,"truncated":false\}/)
+})
+
+// ---- M6 compound cancelled + organiser street handling ----
+test('M6 compound cancelled statuses, negations are not cancellations', () => {
+  for (const s of ['CANCELLED_BY_ORGANISER', 'cancelled-weather', 'EVENT_CANCELLED', 'cancellation', 'Cancelled'])
+    assert.equal(isCancelledStatus(s), true, s)
+  for (const s of ['not-cancelled', 'uncancelled', 'never cancelled', 'scheduled', null, ''])
+    assert.equal(isCancelledStatus(s), false, String(s))
+})
+
+test('M6 publicOrganiserName: street segment dropped, street-word names kept', () => {
+  assert.equal(publicOrganiserName('Smith Street Band'), 'Smith Street Band')
+  assert.equal(publicOrganiserName('12 Smith Street Theatre Company'), '12 Smith Street Theatre Company')
+  const tacked = publicOrganiserName('Riverside Collective, 12 Smith Street')
+  assert.ok(tacked && !tacked.includes('12 Smith'), String(tacked))
+  assert.equal(publicOrganiserName('12 Smith Street'), null)
+  assert.equal(publicOrganiserName(''), null)
+})
+
+// ---- M7 duplicate chain / generic cancelled slug (source-pinned) ----
+test('M7 door judge: chain cap, TOCTOU recheck, generic cancelled slug', () => {
+  const door = read('lib/event-door-judge.ts')
+  assert.match(door, /DUPLICATE_CHAIN_CAP = 32/)
+  assert.match(door, /isCancelledStatus\(row\.status\) \? `\/events\/listing-/)
+  assert.match(door, /TOCTOU/)
+})
+
+// ---- M8 SQL parity: fullwidth + LIKE wildcards ----
+test('M8 held-back SQL arms carry fullwidth phrases; ask words carry no wildcards', () => {
+  const arms = JSON.stringify(HELD_BACK_TITLE_NOT)
+  assert.ok(arms.includes('ｐｒｉｖａｔｅ'), 'fullwidth private arm')
+  const where = JSON.stringify(askTextWhere(['100%', 'jazz_night'], false))
+  assert.ok(!where.includes('%'), where)
+  assert.ok(!where.includes('jazz_night'), where)
+})
+
+// ---- M9 safe URL ports / NAT64 ----
+test('M9 NAT64 refused whole, service/dev ports refused, normal https kept', () => {
+  assert.equal(safeHttpUrl('https://[64:ff9b::8.8.8.8]/x'), null)
+  assert.equal(safeHttpUrl('https://[64:ff9b:1::8.8.8.8]/x'), null)
+  assert.equal(safeHttpUrl('https://example.com:8080/x'), null)
+  assert.equal(safeHttpUrl('https://example.com:3000/x'), null)
+  assert.equal(safeHttpUrl('https://[2001:20::1]/x'), null)
+  assert.ok(safeHttpUrl('https://example.com/x'))
+})
+
+// ---- Lows: Together private-name cleaning ----
+test('Low Together names: email local part only, school/street/held-back cleaned', () => {
+  assert.equal(cleanDisplayName('jane.doe@example.com'), 'jane doe')
+  assert.ok(!/riverside/i.test(cleanDisplayName('Riverside Primary School')))
+  assert.equal(cleanPlanName('private event'), null)
+  assert.ok(cleanPlanName('Saturday gig crawl'))
+})

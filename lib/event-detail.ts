@@ -42,6 +42,67 @@ const RELATED_SELECT = {
   imageAsset: { select: imageAssetSelect },
 } as const
 
+
+// Nested allowlists (RED 795 M1): image manifests are picked
+// deep — sizes is kind -> finite widths only, base/v are
+// bounded scalars — so a poisoned manifest cannot smuggle
+// nested objects into the public payload.
+function pickSizes(value: unknown): Record<string, number[]> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const out: Record<string, number[]> = {}
+  for (const [kind, widths] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[a-z][a-z0-9-]{0,20}$/.test(kind) || !Array.isArray(widths)) continue
+    const clean = widths.filter((w): w is number => typeof w === 'number' && Number.isFinite(w) && w > 0 && w <= 10000).slice(0, 12)
+    if (clean.length) out[kind] = clean
+  }
+  return Object.keys(out).length ? out : null
+}
+function boundedScalar(value: unknown): string | number | boolean | null {
+  if (typeof value === 'string') return value.slice(0, 200)
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'boolean') return value
+  return null
+}
+export function pickImageDisplay(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const v = value as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const f of ['base', 'v', 'width', 'height']) if (f in v) out[f] = boundedScalar(v[f])
+  if ('lowQuality' in v) out.lowQuality = v.lowQuality === true
+  out.sizes = pickSizes(v.sizes)
+  return out
+}
+export function pickImageAsset(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const v = value as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const f of ['width', 'height']) if (f in v) out[f] = boundedScalar(v[f])
+  if ('lowQuality' in v) out.lowQuality = v.lowQuality === true
+  out.variants = pickImageDisplay(v.variants)
+  return out
+}
+const UPDATE_FIELD_LABELS = new Set(['title', 'description', 'date', 'time', 'endTime', 'venueName', 'venueAddress', 'status', 'price', 'category', 'imageUrl',
+  'the name', 'the description', 'the date', 'the start time', 'the finish time', 'the venue', 'the address', 'the status', 'the price', 'the category', 'the image'])
+export function pickUpdateNotice(notice: { title?: unknown; body?: unknown; updatedAt?: unknown; fields?: unknown } | null | undefined): { title: string; body: string; updatedAt: string | null; fields: string[] } | null {
+  if (!notice || typeof notice !== 'object') return null
+  return {
+    title: typeof notice.title === 'string' ? notice.title.slice(0, 200) : '',
+    body: typeof notice.body === 'string' ? notice.body.slice(0, 2000) : '',
+    updatedAt: typeof notice.updatedAt === 'string' ? notice.updatedAt.slice(0, 40) : null,
+    fields: Array.isArray(notice.fields) ? notice.fields.filter((f): f is string => typeof f === 'string' && UPDATE_FIELD_LABELS.has(f)).slice(0, 20) : [],
+  }
+}
+export function pickProvenance(value: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const f of ['sourceLabel', 'sourceUrl', 'organiserName', 'venueName', 'lastChecked', 'checkNote', 'organiserNote', 'venueNote', 'statusNote', 'filledNote']) {
+    out[f] = typeof value[f] === 'string' ? (value[f] as string).slice(0, 2000) : null
+  }
+  for (const f of ['otherSources', 'organiserFields', 'venueFields']) {
+    out[f] = Array.isArray(value[f]) ? (value[f] as unknown[]).filter((x): x is string => typeof x === 'string').map((x) => x.slice(0, 120)).slice(0, 20) : []
+  }
+  return out
+}
+
 type DetailOpts = { countView?: boolean; prefetch?: boolean; referral?: ReferralSource | null; viewerCity?: string | null; viewerCountry?: string | null }
 
 async function viewerPlace(userId: string | undefined, cityHeader: string | null, country: string | null): Promise<string | null> {
@@ -209,6 +270,8 @@ async function queryEventCore(id: string) {
       'longitude', 'seriesKey', 'communityKey', 'occurrences']
     const pickedRelated: Record<string, unknown> = {}
     for (const field of RELATED_FIELDS) if (field in shaped) pickedRelated[field] = shaped[field]
+    pickedRelated.imageAsset = pickImageAsset(shaped.imageAsset)
+    pickedRelated.imageDisplay = pickImageDisplay(shaped.imageDisplay)
     pickedRelated.occurrences = Array.isArray(shaped.occurrences)
       ? (shaped.occurrences as Record<string, unknown>[]).map((o) => ({
           startsAt: o.startsAt, endsAt: o.endsAt, timezone: o.timezone, allDay: o.allDay, status: o.status,
@@ -252,22 +315,12 @@ async function queryEventCore(id: string) {
   const picked: Record<string, unknown> = {}
   for (const field of DETAIL_FIELDS) if (field in presented) picked[field] = presented[field]
   picked.isDuplicate = !!rest.duplicateOfId
-  // Nested allowlists (RED 793 M1): image manifests and
-  // occurrences are picked field by field, never spread whole.
-  const pickNested = (value: unknown, fields: string[]): unknown => {
-    if (!value || typeof value !== 'object') return value ?? null
-    const out: Record<string, unknown> = {}
-    for (const field of fields) if (field in (value as Record<string, unknown>)) out[field] = (value as Record<string, unknown>)[field]
-    return out
-  }
-  picked.imageAsset = pickNested(picked.imageAsset, ['width', 'height', 'variants', 'lowQuality'])
-  if (picked.imageAsset && typeof picked.imageAsset === 'object') {
-    const asset = picked.imageAsset as Record<string, unknown>
-    asset.variants = pickNested(asset.variants, ['base', 'sizes', 'v', 'lowQuality'])
-  }
-  picked.imageDisplay = pickNested(picked.imageDisplay, ['base', 'sizes', 'v', 'lowQuality', 'width', 'height'])
+  picked.imageAsset = pickImageAsset(picked.imageAsset)
+  picked.imageDisplay = pickImageDisplay(picked.imageDisplay)
   picked.occurrences = Array.isArray(picked.occurrences)
-    ? (picked.occurrences as Record<string, unknown>[]).map((o) => pickNested(o, ['startsAt', 'endsAt', 'timezone', 'allDay', 'status']))
+    ? (picked.occurrences as Record<string, unknown>[]).map((o) => ({
+        startsAt: o.startsAt, endsAt: o.endsAt, timezone: o.timezone, allDay: o.allDay, status: o.status,
+      }))
     : picked.occurrences
   const schoolRow = isSchoolTreatmentRow(event)
   const payload = {
@@ -281,23 +334,19 @@ async function queryEventCore(id: string) {
       attendeeCount: _count.attendees,
       promoTier: tiers[event.id] ?? null,
       quality: {
-        status: statusInfo(event.status, schoolRow ? null : event.statusSource),
-        price: priceSummary(redacted),
+        status: (() => { const st = statusInfo(event.status, schoolRow ? null : event.statusSource); return st ? { label: st.label, tone: st.tone, note: st.note } : null })(),
+        price: (() => { const pr = priceSummary(redacted) as unknown as Record<string, unknown>; const out: Record<string, unknown> = {}; for (const f of ['range', 'fees', 'freeNote']) if (f in pr) out[f] = boundedScalar(pr[f]); return out })(),
         recurrence: publicRecurrenceLabel(event.recurrence),
         sources: [...new Set([redacted.source, ...(redacted.sources ?? [])].filter(Boolean))].map((s) => sourceLabel(s as string)),
         checkedAt: (event.lastVerifiedAt ?? event.updatedAt).toISOString(),
-        schedule: scheduleCue(redacted),
+        schedule: (() => { const sc = scheduleCue(redacted); return { label: sc.label, detail: sc.detail } })(),
       },
-      organiserUpdate: schoolRow ? null : presentation.notice
-        ? { title: presentation.notice.title, body: presentation.notice.body, updatedAt: presentation.notice.updatedAt, fields: presentation.notice.fields }
-        : null,
-      venueUpdate: schoolRow ? null : ('venueNotice' in presentation && presentation.venueNotice
-        ? { title: presentation.venueNotice.title, body: presentation.venueNotice.body, updatedAt: presentation.venueNotice.updatedAt, fields: presentation.venueNotice.fields }
-        : null),
+      organiserUpdate: schoolRow ? null : pickUpdateNotice(presentation.notice),
+      venueUpdate: schoolRow ? null : pickUpdateNotice('venueNotice' in presentation ? presentation.venueNotice : null),
       organiserClaimed: schoolRow ? false : presentation.organiserClaimed,
       listingCaution: schoolRow ? null : presentation.caution,
       venueManagedLabel: !schoolRow && presentation.venueManaged ? VENUE_MANAGED_LABEL : null,
-      provenance: listingProvenance({
+      provenance: pickProvenance(listingProvenance({
         source: redacted.source,
         sourceUrl: redacted.sourceUrl,
         organiserUrl: redacted.organiserUrl,
@@ -317,7 +366,7 @@ async function queryEventCore(id: string) {
         communityKey: event.communityKey,
         communityFlags: event.communityFlags,
         title: redacted.title,
-      }),
+      }) as unknown as Record<string, unknown>),
     },
     related,
     duplicateTarget,
@@ -325,7 +374,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v28'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v29'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 
@@ -427,7 +476,7 @@ export async function personalizeEvent(core: PublicEvent, opts: DetailOpts = {})
   return {
     event: {
       ...event,
-      friendsGoing: friends[event.id] ?? [],
+      friendsGoing: (friends[event.id] ?? []).filter((n): n is string => typeof n === 'string').map((n) => n.replace(/[\u200B-\u200F\uFEFF]/g, '').trim().slice(0, 60)).filter(Boolean).slice(0, 20),
       going: !!mine,
       followingPromoter: !!following,
       isMine: !!me && !!event.promoterId && event.promoterId === me.id,

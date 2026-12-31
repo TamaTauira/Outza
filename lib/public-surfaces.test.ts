@@ -221,6 +221,10 @@ function importedAndUsed(src: string, path: string): Set<string> {
         // Row-shaped parameters only (RED 792 M1): a generic
         // param (value/input/opts) is not row taint; the name
         // or an event-field type annotation must say so.
+        if ((ts.isObjectBindingPattern(param.name) || ts.isArrayBindingPattern(param.name))
+          && /venueName|communityKey|duplicateOfId|organiserName|title/.test(param.type?.getText() ?? '')) {
+          for (const el of param.name.elements) if (ts.isBindingElement(el) && ts.isIdentifier(el.name)) tainted.add(el.name.text)
+        }
         if (ts.isIdentifier(param.name) && !/^(req|request|params|searchParams|body)$/.test(param.name.text)) {
           paramRoots.add(param.name.text)
           if (/^(row|rows|event|events|ev|listing|listings|item|items|record|records|input|live|judged|candidate|candidates)$/.test(param.name.text)
@@ -245,6 +249,18 @@ function importedAndUsed(src: string, path: string): Set<string> {
         if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
           for (const el of decl.name.elements) if (ts.isBindingElement(el) && ts.isIdentifier(el.name)) tainted.add(el.name.text)
         }
+      }
+    }
+    // Assignment taint (RED 795 M3): x = row / x = rows[0]
+    // after declaration taints x like a declaration would.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isIdentifier(node.left)) {
+      const idents = new Set<string>()
+      const collectIdents = (n: ts.Node) => { if (ts.isIdentifier(n)) idents.add(n.text); n.forEachChild(collectIdents) }
+      collectIdents(node.right)
+      if ([...idents].some((name) => tainted.has(name))
+        || /\b(?:prisma|tx|db)\.\w+\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy)\b/.test(node.right.getText())) {
+        tainted.add(node.left.text)
       }
     }
     node.forEachChild(collectTaint)
@@ -300,9 +316,22 @@ function importedAndUsed(src: string, path: string): Set<string> {
   const shadowed = new Set<string>()
   const collectShadow = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && imported.has(node.name.text)) shadowed.add(node.name.text)
+    if (ts.isVariableDeclaration(node) && (ts.isObjectBindingPattern(node.name) || ts.isArrayBindingPattern(node.name))) {
+      for (const el of node.name.elements) {
+        if (ts.isBindingElement(el) && ts.isIdentifier(el.name) && imported.has(el.name.text)) shadowed.add(el.name.text)
+      }
+    }
+    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name && imported.has(node.name.text)) shadowed.add(node.name.text)
+    if (ts.isCatchClause(node) && node.variableDeclaration && ts.isIdentifier(node.variableDeclaration.name)
+      && imported.has(node.variableDeclaration.name.text)) shadowed.add(node.variableDeclaration.name.text)
     if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node))) {
       for (const param of node.parameters) {
         if (ts.isIdentifier(param.name) && imported.has(param.name.text)) shadowed.add(param.name.text)
+        if (ts.isObjectBindingPattern(param.name) || ts.isArrayBindingPattern(param.name)) {
+          for (const el of param.name.elements) {
+            if (ts.isBindingElement(el) && ts.isIdentifier(el.name) && imported.has(el.name.text)) shadowed.add(el.name.text)
+          }
+        }
       }
     }
     node.forEachChild(collectShadow)
@@ -310,12 +339,39 @@ function importedAndUsed(src: string, path: string): Set<string> {
   collectShadow(sf)
   const used = new Set<string>()
   const walk = (node: ts.Node, inImport: boolean, parent?: ts.Node, ancestors: ts.Node[] = []) => {
-    // Dead branches prove nothing (RED 793 M3).
-    if (ts.isIfStatement(node) && node.expression.kind === ts.SyntaxKind.FalseKeyword) {
+    // Dead branches prove nothing (RED 793/795 M3): constant-
+    // false if/while/ternary, false && x, and statements after
+    // return/throw in the same block.
+    const constantFalse = (n: ts.Node): boolean =>
+      n.kind === ts.SyntaxKind.FalseKeyword
+      || (ts.isNumericLiteral(n) && Number(n.text) === 0)
+      || (ts.isStringLiteral(n) && n.text === '')
+      || (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken
+        && (n.operand.kind === ts.SyntaxKind.TrueKeyword || (ts.isNumericLiteral(n.operand) && Number(n.operand.text) !== 0)))
+      || (ts.isParenthesizedExpression(n) && constantFalse(n.expression))
+    if (ts.isIfStatement(node) && constantFalse(node.expression)) {
       if (node.elseStatement) walk(node.elseStatement, inImport, node, [...ancestors, node])
       return
     }
-    if (ts.isWhileStatement(node) && node.expression.kind === ts.SyntaxKind.FalseKeyword) return
+    if (ts.isWhileStatement(node) && constantFalse(node.expression)) return
+    if (ts.isConditionalExpression(node) && constantFalse(node.condition)) {
+      walk(node.whenFalse, inImport, node, [...ancestors, node])
+      return
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      && constantFalse(node.left)) {
+      walk(node.left, inImport, node, [...ancestors, node])
+      return
+    }
+    if (ts.isBlock(node) || ts.isSourceFile(node)) {
+      let terminated = false
+      for (const stmt of node.statements) {
+        if (terminated) continue
+        walk(stmt, inImport, node, [...ancestors, node])
+        if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) terminated = true
+      }
+      return
+    }
     const nowInImport = inImport || ts.isImportDeclaration(node)
     if (!nowInImport) {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
@@ -353,6 +409,19 @@ function importedAndUsed(src: string, path: string): Set<string> {
           used.add(member)
         }
       }
+      // Computed namespace judgement (RED 795 M3):
+      // cs['titleHeldBack'](row) counts like cs.titleHeldBack.
+      if (ts.isCallExpression(node) && ts.isElementAccessExpression(node.expression)
+        && ts.isIdentifier(node.expression.expression) && namespaces.has(node.expression.expression.text)
+        && ts.isStringLiteral(node.expression.argumentExpression)) {
+        const member = node.expression.argumentExpression.text
+        const source = namespaces.get(node.expression.expression.text)!
+        if (!(parent && ts.isExpressionStatement(parent)) && judgementSourceOk(member, source, path)
+          && node.arguments.some((arg) => referencesData(arg))) {
+          imported.set(member, { original: member, source })
+          used.add(member)
+        }
+      }
       const unusedVar = (a: ts.Node) => ts.isVariableDeclaration(a) && ts.isIdentifier(a.name)
         && (() => {
           let uses = 0
@@ -368,7 +437,11 @@ function importedAndUsed(src: string, path: string): Set<string> {
           const a = ancestors[i]
           if (ts.isArrayLiteralExpression(a) || ts.isObjectLiteralExpression(a)
             || ts.isSpreadElement(a) || ts.isSpreadAssignment(a) || ts.isPropertyAssignment(a)
+            || ts.isPropertyAccessExpression(a) || ts.isElementAccessExpression(a)
             || ts.isParenthesizedExpression(a)) continue
+          if (ts.isCallExpression(a) && ts.isPropertyAccessExpression(a.expression)
+            && a.expression.name.text === 'slice' && a.arguments.length === 2
+            && a.arguments.every((arg) => ts.isNumericLiteral(arg) && Number(arg.text) === 0)) return true
           if (ts.isExpressionStatement(a) || ts.isVoidExpression(a)) return true
           if (ts.isVariableDeclaration(a)) return unusedVar(a)
           return false
@@ -423,7 +496,10 @@ test('discovery: every Event-touching file is classified', () => {
       && /\$(?:queryRaw|executeRaw)(?:Unsafe)?\s*\(\s*\w+/.test(src))
     // Computed include/select keys and include/select variables
     // whose definition carries the event relation.
-    || /\[\s*(['\"`])events?\1\s*\]\s*:/.test(src)
+    || /\[\s*(['\"`])events?\1\s*\]\s*:\s*(?:true|\{)/.test(src)
+    // Computed Prisma access (RED 795 M3): prisma['ev'+'ent'],
+    // prisma[`event`], client['ev' + 'ent'].findMany.
+    || /\b\w+\s*\[\s*(?:(['"`])ev\1\s*\+\s*(['"`])ent\2|(['"`])event\3)\s*\]\s*(?:\.|\[)/.test(src)
     || (/\b(?:include|select)\s*:\s*\w+/.test(src) && /\bevents?\s*:\s*(?:true|\{)/.test(src))
   const walkDir = (dir: string, rel: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -583,19 +659,37 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(importedAndUsed(genericProp, 'lib/x.ts').has('titleHeldBack'), false, 'generic param property is not row taint')
   const discardedSpread = `import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => { const where = [...PUBLIC_EVENT_AND]; return {} }`
   assert.equal(importedAndUsed(discardedSpread, 'lib/x.ts').has('PUBLIC_EVENT_AND'), false, 'discarded spread does not pass')
+  const deadAnd = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => false && titleHeldBack(row.title)`
+  assert.equal(importedAndUsed(deadAnd, 'lib/x.ts').has('titleHeldBack'), false, 'false && judgement does not pass')
+  const deadTernary = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => false ? titleHeldBack(row.title) : true`
+  assert.equal(importedAndUsed(deadTernary, 'lib/x.ts').has('titleHeldBack'), false, 'false ternary judgement does not pass')
+  const deadWhile = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { while (0) { titleHeldBack(row.title) } return true }`
+  assert.equal(importedAndUsed(deadWhile, 'lib/x.ts').has('titleHeldBack'), false, 'while(0) judgement does not pass')
+  const unreachable = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { return true; return titleHeldBack(row.title) }`
+  assert.equal(importedAndUsed(unreachable, 'lib/x.ts').has('titleHeldBack'), false, 'unreachable judgement does not pass')
+  const aliasTaint = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { const x = row; return titleHeldBack(x.title) }`
+  assert.equal(importedAndUsed(aliasTaint, 'lib/x.ts').has('titleHeldBack'), true, 'alias taint counts')
+  const assignTaint = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { let x: any; x = row; return titleHeldBack(x.title) }`
+  assert.equal(importedAndUsed(assignTaint, 'lib/x.ts').has('titleHeldBack'), true, 'assignment taint counts')
+  const computedNs = `import * as cs from '@/lib/community-shared'\nexport const f = (row: any) => cs['titleHeldBack'](row.title)`
+  assert.equal(importedAndUsed(computedNs, 'lib/x.ts').has('titleHeldBack'), true, 'computed namespace judgement counts')
+  const catchShadow = `import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { try { throw 1 } catch (titleHeldBack) { return titleHeldBack(row.title) } }`
+  assert.equal(importedAndUsed(catchShadow, 'lib/x.ts').has('titleHeldBack'), false, 'catch shadow does not pass')
+  const sliceSpread = `import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => [...PUBLIC_EVENT_AND].slice(0, 0)`
+  assert.equal(importedAndUsed(sliceSpread, 'lib/x.ts').has('PUBLIC_EVENT_AND'), false, 'spread then slice(0,0) does not pass')
 })
 
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v21'],
-    ['app/api/events/stats/route.ts', 'event-stats-v8'],
-    ['lib/event-detail.ts', 'event-core-v28'],
-    ['lib/board-feed.ts', 'board-events-v24'],
-    ['lib/seo-server.ts', 'landing-data-v7'],
+    ['app/api/featured/route.ts', 'featured-v22'],
+    ['app/api/events/stats/route.ts', 'event-stats-v9'],
+    ['lib/event-detail.ts', 'event-core-v29'],
+    ['lib/board-feed.ts', 'board-events-v25'],
+    ['lib/seo-server.ts', 'landing-data-v8'],
     ['lib/seo-server.ts', 'city-suburbs-v5'],
     ['lib/seo-server.ts', 'topic-total-v5'],
     ['lib/seo-server.ts', 'city-suburb-totals-v5'],
-    ['lib/seo-server.ts', 'guide-model-v8'],
+    ['lib/seo-server.ts', 'guide-model-v9'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -625,14 +719,20 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
       if (entry.isDirectory()) walkDir(join(dir, entry.name), childRel)
       else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
         const src = readFileSync(join(dir, entry.name), 'utf8')
-        if (!src.includes('unstable_cache')) continue
+        // Cache aliases (RED 795 M3): unstable_cache as cache,
+        // React cache(), and 'use cache' are cache surfaces too.
+        const cacheAliases = new Set<string>(['unstable_cache'])
+        for (const m of src.matchAll(/unstable_cache\s+as\s+(\w+)/g)) cacheAliases.add(m[1])
+        if (/from\s+['"]react['"]/.test(src) && /\bcache\b/.test(src)) cacheAliases.add('cache')
+        if (/^\s*['"]use cache['"]/m.test(src)) discovered.add(`${childRel}:<use-cache>`)
+        if (![...cacheAliases].some((name) => src.includes(name))) continue
         const sf = parse(src, childRel)
         const visit = (node: ts.Node) => {
-          if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'unstable_cache') {
+          if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && cacheAliases.has(node.expression.text)) {
             const keyArg = node.arguments[1]
             if (keyArg && ts.isArrayLiteralExpression(keyArg)) {
               for (const el of keyArg.elements) if (ts.isStringLiteral(el)) discovered.add(`${childRel}:${el.text}`)
-            } else discovered.add(`${childRel}:<computed-key>`)
+            } else discovered.add(`${childRel}:${node.expression.text === 'cache' ? '<react-cache>' : '<computed-key>'}`)
           }
           node.forEachChild(visit)
         }
@@ -642,17 +742,23 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   }
   walkDir(join(root, 'app'), 'app')
   walkDir(join(root, 'lib'), 'lib')
+  try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
+  try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v8',
-    'app/api/featured/route.ts:featured-v21',
+    'app/api/events/stats/route.ts:event-stats-v9',
+    'app/api/featured/route.ts:featured-v22',
+    'app/local/listing-load.ts:<react-cache>',
+    'lib/combo-page.tsx:<react-cache>',
+    'lib/community.ts:<react-cache>',
+    'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v24',
-    'lib/event-detail.ts:event-core-v28',
+    'lib/board-feed.ts:board-events-v25',
+    'lib/event-detail.ts:event-core-v29',
     'lib/event-detail.ts:event-resolve-v1',
     'lib/seo-server.ts:city-suburb-totals-v5',
     'lib/seo-server.ts:city-suburbs-v5',
-    'lib/seo-server.ts:guide-model-v8',
-    'lib/seo-server.ts:landing-data-v7',
+    'lib/seo-server.ts:guide-model-v9',
+    'lib/seo-server.ts:landing-data-v8',
     'lib/seo-server.ts:topic-total-v5',
   ].sort(), 'every unstable_cache key is pinned')
 })
@@ -741,8 +847,10 @@ test('census input completeness: redaction surfaces select judgement fields per 
           } else unknownSpread = true
         }
         if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
-          // Computed keys cannot prove completeness (RED 793 M3).
+          // Computed keys cannot prove completeness (RED 793 M3);
+          // a false-valued key selects nothing (RED 795 M3).
           if (ts.isComputedPropertyName(prop.name)) unknownSpread = true
+          else if (ts.isPropertyAssignment(prop) && prop.initializer.kind === ts.SyntaxKind.FalseKeyword) { /* selects nothing */ }
           else keys.add(prop.name.getText().replace(/['"]/g, ''))
         }
       }

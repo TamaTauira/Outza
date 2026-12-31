@@ -5,21 +5,23 @@
 const BASE = process.env.AUTH_SMOKE_BASE || `http://localhost:${process.env.PORT || 3000}`;
 const email = process.argv[2] || `smoke_${Date.now()}@example.com`;
 const password = process.argv[3] || `Smoke!${Date.now()}`;
+/** @type {Record<string, string>} */
 const jar = {};
 const cookies = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
-const save = (res) => (res.headers.getSetCookie?.() || []).forEach((c) => {
+const save = (/** @type {any} */ res) => (res.headers.getSetCookie?.() || []).forEach((/** @type {any} */ c) => {
   const [kv] = c.split(';'); const i = kv.indexOf('='); jar[kv.slice(0, i)] = kv.slice(i + 1);
 });
-const step = async (name, fn) => {
+const step = async (/** @type {any} */ name, /** @type {any} */ fn) => {
   try { await fn(); console.log(`ok   ${name}`); }
-  catch (e) { console.error(`FAIL ${name}: ${e.message}`); console.error('AUTH SMOKE: FAIL'); process.exit(1); }
+  catch (e) { console.error(`FAIL ${name}: ${e instanceof Error ? e.message : String(e)}`); console.error('AUTH SMOKE: FAIL'); process.exit(1); }
 };
-const get = async (p) => { const r = await fetch(BASE + p, { headers: { cookie: cookies() }, redirect: 'manual' }); save(r); return r; };
+const get = async (/** @type {any} */ p) => { const r = await fetch(BASE + p, { headers: { cookie: cookies() }, redirect: 'manual' }); save(r); return r; };
 
 await step('providers reachable', async () => {
   const r = await get('/api/auth/providers');
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
 });
+/** @type {string} */
 let csrfToken;
 await step('csrf token', async () => {
   const r = await get('/api/auth/csrf');
