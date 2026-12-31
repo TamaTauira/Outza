@@ -51,8 +51,17 @@ function baseBaseline(): string[] | null {
       execFileSync('git', ['fetch', '--depth=1', 'origin', 'main'], { stdio: 'ignore' })
     } catch { /* fall through to refs; CI fails closed below */ }
   }
+  if (process.env.CI && process.env.GITHUB_EVENT_NAME === 'push') {
+    // Shallow push checkout: HEAD's first parent is the prior
+    // main; fetch it by sha so its baseline is readable.
+    try {
+      const parents = execFileSync('git', ['rev-list', '--parents', '-n', '1', 'HEAD'], { encoding: 'utf8' })
+        .trim().split(/\s+/)
+      if (parents[1]) execFileSync('git', ['fetch', '--depth=1', 'origin', parents[1]], { stdio: 'ignore' })
+    } catch { /* fall through to refs; CI fails closed below */ }
+  }
   const refs = process.env.GITHUB_EVENT_NAME === 'push'
-    ? ['HEAD^', 'origin/main^']
+    ? ['FETCH_HEAD', 'HEAD^', 'origin/main^']
     : ['FETCH_HEAD', 'origin/main', 'main']
   for (const ref of refs) {
     try {
