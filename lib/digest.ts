@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db'
 import { emailSendingEnabled, redactEmails } from '@/lib/email'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { sendNewsletter } from '@/lib/newsletter'
+import { runWithDigestPoolMemo } from '@/lib/newsletter/rank'
 import { liveSubscriberWhere } from '@/lib/qa-account'
 import { compositionSkipPaces, digestDue } from '@/lib/digest-schedule'
 
@@ -57,35 +58,39 @@ export async function runDueDigests() {
     : []
   const lastSkipAt = new Map(lastSkipRows.map((r) => [r.userId, r.sentAt]))
   let sent = 0, skipped = 0, noScope = 0, blocked = 0, failed = 0
-  for (const u of users) {
-    if (!digestDue(u.emailFrequency, u.lastDigestAt, now)) { skipped++; continue }
-    if (compositionSkipPaces(u.emailFrequency, lastSkipAt.get(u.id), now)) { skipped++; continue }
-    try {
-      const r = await sendDigest(u.id)
-      if (r.ok) sent++
-      else if ('noScope' in r && r.noScope) {
-        // Due, but composition dropped them (no taste signal yet). Counted
-        // apart from not-due skips so a run that silently drops subscribers
-        // can never read as plain healthy.
-        noScope++
-        console.log(`[digest] ${u.id} skipped at composition: ${'error' in r ? r.error : 'no taste signal'}`)
+  // One candidate-pool memo for the whole run: subscribers in the
+  // same city/edition share the pool read (lib/newsletter/rank).
+  await runWithDigestPoolMemo(async () => {
+    for (const u of users) {
+      if (!digestDue(u.emailFrequency, u.lastDigestAt, now)) { skipped++; continue }
+      if (compositionSkipPaces(u.emailFrequency, lastSkipAt.get(u.id), now)) { skipped++; continue }
+      try {
+        const r = await sendDigest(u.id)
+        if (r.ok) sent++
+        else if ('noScope' in r && r.noScope) {
+          // Due, but composition dropped them (no taste signal yet). Counted
+          // apart from not-due skips so a run that silently drops subscribers
+          // can never read as plain healthy.
+          noScope++
+          console.log(`[digest] ${u.id} skipped at composition: ${'error' in r ? r.error : 'no taste signal'}`)
+        }
+        else if ('skipped' in r && r.skipped) skipped++
+        else {
+          const blockedSend = 'blocked' in r && r.blocked
+          const restricted = 'restricted' in r && r.restricted
+          if (blockedSend) blocked++
+          else failed++
+          const safe = redactEmails('error' in r ? r.error : 'send failed')
+          console.error(`[digest] ${u.id} ${blockedSend ? 'blocked' : restricted ? 'restricted' : 'failed'}: ${safe}`)
+        }
+      } catch (e: unknown) {
+        failed++
+        const safe = redactEmails(e instanceof Error ? e.message : 'send failed')
+        console.error(`[digest] ${u.id}: ${safe}`)
+        await recordMailDelivery({ kind: 'newsletter', userId: u.id, status: 'failed', error: safe })
       }
-      else if ('skipped' in r && r.skipped) skipped++
-      else {
-        const blockedSend = 'blocked' in r && r.blocked
-        const restricted = 'restricted' in r && r.restricted
-        if (blockedSend) blocked++
-        else failed++
-        const safe = redactEmails('error' in r ? r.error : 'send failed')
-        console.error(`[digest] ${u.id} ${blockedSend ? 'blocked' : restricted ? 'restricted' : 'failed'}: ${safe}`)
-      }
-    } catch (e: unknown) {
-      failed++
-      const safe = redactEmails(e instanceof Error ? e.message : 'send failed')
-      console.error(`[digest] ${u.id}: ${safe}`)
-      await recordMailDelivery({ kind: 'newsletter', userId: u.id, status: 'failed', error: safe })
     }
-  }
+  })
   const summary = { checked: users.length, sent, skipped, noScope, blocked, failed }
   console.log('[digest] done', summary)
   await recordMailDelivery({

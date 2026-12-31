@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { cronAuthorized } from '@/lib/cron-auth'
+import { cronAuthorized, cronSecretAuthorized } from '@/lib/cron-auth'
+import { ingestBurstDue } from '@/lib/refresh-cadence'
 import { isDbSaturation } from '@/lib/db-guard'
 import { PRICE_ENRICH_BUDGET_MS, runPriceEnrich } from '@/lib/price-enrich'
 import { runWithJobPrisma } from '@/lib/prisma'
@@ -14,6 +15,12 @@ export const maxDuration = 120
  * extend the listings refresh or the finalize step.
  */
 async function run(req: Request) {
+  // 48-hour ingest cadence (lib/refresh-cadence): price lookup
+  // gates with the burst, before any session lookup, database
+  // touch or heartbeat write. Admin sessions and ?force=1 bypass.
+  if (new URL(req.url).searchParams.get('force') !== '1' && cronSecretAuthorized(req) && !ingestBurstDue(Date.now())) {
+    return NextResponse.json({ skipped: true, reason: 'off-day: ingest runs every 48 hours' })
+  }
   const me = await getSessionUser().catch(() => null)
   if (!cronAuthorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   const requested = Number(new URL(req.url).searchParams.get('budgetMs'))

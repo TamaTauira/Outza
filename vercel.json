@@ -45,59 +45,59 @@
     },
     {
       "path": "/api/cron/refresh/ticketmaster",
-      "schedule": "2 * * * *"
+      "schedule": "2 20 * * *"
     },
     {
       "path": "/api/cron/refresh/frontier",
-      "schedule": "4 * * * *"
+      "schedule": "4 20 * * *"
     },
     {
       "path": "/api/cron/refresh/city-of-sydney",
-      "schedule": "6 * * * *"
+      "schedule": "6 20 * * *"
     },
     {
       "path": "/api/cron/refresh/humanitix",
-      "schedule": "8 * * * *"
+      "schedule": "8 20 * * *"
     },
     {
       "path": "/api/cron/refresh/moshtix",
-      "schedule": "10 * * * *"
+      "schedule": "10 20 * * *"
     },
     {
       "path": "/api/cron/refresh/oztix",
-      "schedule": "12 * * * *"
+      "schedule": "12 20 * * *"
     },
     {
       "path": "/api/cron/refresh/ticketek",
-      "schedule": "14 * * * *"
+      "schedule": "14 20 * * *"
     },
     {
       "path": "/api/cron/refresh/eventbrite",
-      "schedule": "16 * * * *"
+      "schedule": "16 20 * * *"
     },
     {
       "path": "/api/cron/refresh/popular-regulars",
-      "schedule": "18 * * * *"
+      "schedule": "18 20 * * *"
     },
     {
       "path": "/api/cron/refresh/brisbane",
-      "schedule": "20 * * * *"
+      "schedule": "20 20 * * *"
     },
     {
       "path": "/api/cron/refresh/finalize",
-      "schedule": "23 * * * *"
+      "schedule": "23 20 * * *"
     },
     {
       "path": "/api/cron/refresh/local-import",
-      "schedule": "25 * * * *"
+      "schedule": "25 20 * * *"
     },
     {
       "path": "/api/cron/refresh/totals-warm",
-      "schedule": "29 * * * *"
+      "schedule": "29 20 * * *"
     },
     {
       "path": "/api/cron/price-enrich",
-      "schedule": "31 * * * *"
+      "schedule": "31 20 * * *"
     },
     {
       "path": "/api/cron/digest",

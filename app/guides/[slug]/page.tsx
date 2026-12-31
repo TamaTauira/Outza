@@ -11,7 +11,9 @@ import { eventJsonLd, jsonLdString, landingData, lastRefreshAt, loadCityGuideMod
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
-export const revalidate = 600
+// Editorial guides are the slow family: 6-hour ISR under the
+// 48-hour ingest cadence (lib/refresh-cadence).
+export const revalidate = 21600
 
 type Props = { params: Promise<{ slug: string }> }
 

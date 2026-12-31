@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { cronAuthorized } from '@/lib/cron-auth'
+import { cronAuthorized, cronSecretAuthorized } from '@/lib/cron-auth'
+import { ingestBurstDue } from '@/lib/refresh-cadence'
 import { getSessionUser } from '@/lib/session'
 import { REFRESH_CHUNKS, chunkById } from '@/lib/refresh-plan'
 import { runRefreshChunk } from '@/lib/refresh'
@@ -12,10 +13,24 @@ import { withStatementTimeout } from '@/lib/db-guard'
  * the rest of the cycle continues as separate invocations.
  */
 export async function handleRefreshRequest(req: Request, chunkId: string | null) {
+  const url = new URL(req.url)
+  const forced = url.searchParams.get('force') === '1'
+  // 48-hour ingest cadence (lib/refresh-cadence): a cron-secret
+  // call on an off day skips before any session lookup, database
+  // touch or heartbeat write — heartbeat age is the watchdog
+  // signal, so a skipped run must not stamp one. Admin sessions
+  // and an explicit ?force=1 after auth bypass the gate for
+  // manual runs.
+  if (!forced && cronSecretAuthorized(req) && !ingestBurstDue(Date.now())) {
+    return NextResponse.json({ skipped: true, reason: 'off-day: ingest runs every 48 hours', chunk: chunkId })
+  }
   const me = await getSessionUser().catch(() => null)
   if (!cronAuthorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
+  // A manual (admin-session) chain dispatches with the cron
+  // secret, so it must carry force or the gate would skip every
+  // chunk after the first on an off day.
+  const manual = forced || !cronSecretAuthorized(req)
 
-  const url = new URL(req.url)
   const chain = url.searchParams.get('chain') === '1' || !chunkId
   const id = chunkId ?? REFRESH_CHUNKS[0].id
   const chunk = chunkById(id)
@@ -30,11 +45,11 @@ export async function handleRefreshRequest(req: Request, chunkId: string | null)
   await withStatementTimeout(10_000, () => writeHeartbeat(`refresh-${chunk.id}`)).catch((err) => console.error(`[refresh] heartbeat write failed for ${chunk.id}`, err instanceof Error ? err.message : err))
   const index = REFRESH_CHUNKS.findIndex((c) => c.id === chunk.id)
   const next = REFRESH_CHUNKS[index + 1] ?? null
-  const chained = chain && next ? await dispatchChunk(req, next.id) : false
+  const chained = chain && next ? await dispatchChunk(req, next.id, manual) : false
   return NextResponse.json({ ...result, chunk: chunk.id, next: next?.id ?? null, chained })
 }
 
-async function dispatchChunk(req: Request, chunkId: string): Promise<boolean> {
+async function dispatchChunk(req: Request, chunkId: string, force = false): Promise<boolean> {
   const secret = process.env.CRON_SECRET?.trim()
   if (!secret) {
     console.error('[refresh] not chaining: CRON_SECRET is not set')
@@ -44,6 +59,7 @@ async function dispatchChunk(req: Request, chunkId: string): Promise<boolean> {
   url.pathname = url.pathname.replace(/\/refresh(?:\/[^/]+)?$/, `/refresh/${chunkId}`)
   url.search = ''
   url.searchParams.set('chain', '1')
+  if (force) url.searchParams.set('force', '1')
   const headers: Record<string, string> = { authorization: `Bearer ${secret}` }
   const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET
   if (bypass) headers['x-vercel-protection-bypass'] = bypass

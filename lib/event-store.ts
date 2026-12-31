@@ -376,7 +376,7 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
       if (existing.organiserEditedAt) {
         const locked = { ...legacyLock, ...pinOnly(pin, existing) }
         assertNoOwnershipTransfer(locked)
-        await prisma.event.update({ where: { id: existing.id }, data: locked })
+        await prisma.event.update({ where: { id: existing.id }, data: locked, select: { id: true } })
         noteStatusChange(existing.id, existing.status, typeof locked.status === 'string' ? locked.status : undefined, { date: existing.date, time: existing.time })
         await rememberSource({ eventId: existing.id, source: ev.source, externalId, url: identityUrl, date: ev.date, time })
         await fillVenueLink(existing.id, city, venueName, existing.venueId)
@@ -390,7 +390,7 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
         return true
       }
       assertNoOwnershipTransfer(guarded)
-      await prisma.event.update({ where: { id: existing.id }, data: guarded })
+      await prisma.event.update({ where: { id: existing.id }, data: guarded, select: { id: true } })
       noteStatusChange(existing.id, existing.status, typeof guarded.status === 'string' ? guarded.status : undefined, { date: existing.date, time: existing.time })
       await rememberSource({ eventId: existing.id, source: ev.source, externalId, url: identityUrl, date: ev.date, time })
     } else {
@@ -403,7 +403,7 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
       if (existing.organiserEditedAt) {
         const locked = { ...legacyLock, ...pinOnly(pin, existing) }
         assertNoOwnershipTransfer(locked)
-        await prisma.event.update({ where: { id: existing.id }, data: locked })
+        await prisma.event.update({ where: { id: existing.id }, data: locked, select: { id: true } })
         noteStatusChange(existing.id, existing.status, typeof locked.status === 'string' ? locked.status : undefined, { date: existing.date, time: existing.time })
         await rememberSource({ eventId: existing.id, source: ev.source, externalId, url: identityUrl, date: ev.date, time })
         await fillVenueLink(existing.id, city, venueName, existing.venueId)
@@ -500,6 +500,7 @@ export async function saveEvent(ev: RawEvent): Promise<boolean> {
       seriesKey: makeSeriesKey(title, venueName, city),
       ...(imageUrl ? displayPendingData : {}),
     },
+    select: { id: true },
   })
   await rememberSource({ eventId: created.id, source: ev.source, externalId, url: identityUrl, date: ev.date, time })
   await fillVenueLink(created.id, city, venueName, null)
@@ -590,7 +591,7 @@ async function mergeInto(
     return
   }
   assertNoOwnershipTransfer(fill)
-  await prisma.event.update({ where: { id }, data: fill })
+  await prisma.event.update({ where: { id }, data: fill, select: { id: true } })
   if (typeof fill.status === 'string') noteStatusChange(id, cur.status, fill.status, { date: cur.date, time: cur.time })
   const contributed = plan.filled.filter((row) => row.source === source).map((row) => row.field)
   if (contributed.length) {

@@ -1,6 +1,12 @@
 /**
  * Listings refresh is split so no invocation approaches the 300s function limit.
- * Source chunks run every hour, two minutes apart. Finalize is minute 23 so
+ * Cadence (owner decision, 1 Jan 2027, while not live to the
+ * public): one burst every 48 hours at 20:02-20:31 UTC, gated by
+ * epoch day-parity in the routes (lib/refresh-cadence). The burst
+ * shape below is unchanged; only its frequency dropped. Revert
+ * to the tiered cadence at the live-domain move (see
+ * lib/refresh-cadence and docs/ops.md).
+ * Source chunks run two minutes apart inside the burst hour. Finalize is minute 23 so
  * Popular regulars (minute 18) and Brisbane City Council (minute 20) each finish
  * their own invocation before the cycle is assessed. A slow regulars run must
  * not delay the council feed past that assessment.
@@ -19,7 +25,7 @@
  * stopped run resumable the next hour. Price lookup is not one of these chunks. It runs at
  * minute 31, after that budget, and still leaves 30 minutes idle so Neon
  * can suspend before the next hour.
- * Events are still refreshed at least once an hour.
+ * Events are refreshed once per 48-hour burst; past events hide at read time between bursts.
  * Source budgets stay at or under 220s so the log write still fits.
  */
 import { isMoshtixPause } from '@/lib/moshtix-refresh'
@@ -149,7 +155,7 @@ export function postStepBudget(elapsedMs: number): number | null {
 
 export type RefreshChunk = {
   id: string
-  /** Minute past the hour. Cron runs this chunk every hour at that minute. */
+  /** Minute past the burst hour (20 UTC). Cron fires daily; the route gate runs it every second day. */
   minute: number
   budgetMs: number
   sources?: string[]

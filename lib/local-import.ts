@@ -613,7 +613,7 @@ export async function importLocalFromBoard(): Promise<{ upserted: number; skippe
       let targetId: string | null = null
       if (existing) {
         // Moderation decisions (rejected/removed/back in review) always stick.
-        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data: writeData }))
+        await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.update({ where: { id: existing.id }, data: writeData, select: { id: true } }))
         targetId = existing.id
       } else {
         const created = await withStatementTimeout(WRITE_STATEMENT_TIMEOUT_MS, (db) => db.localListing.create({ data: { ...writeData, status: 'APPROVED', flags: ['IMPORTED'] }, select: { id: true } }))

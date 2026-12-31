@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { prisma } from '@/lib/prisma'
 import { toSydneyParts } from '@/lib/event-store'
 import { cityDef } from '@/lib/cities'
@@ -79,11 +80,48 @@ type AnchorRow = { id: string; title: string; category: string; venueName: strin
 const anchors = (rows: AnchorRow[]) =>
   rows.filter((row) => isPublicEventRow(row)).map(anchor)
 
-async function loadPool(city: string, from: Date, to: Date) {
+type PoolRows = Awaited<ReturnType<typeof loadPoolRows>>
+
+async function loadPoolRows(city: string, from: Date, to: Date) {
   return prisma.event.findMany({
     where: { city, date: { gte: from, lt: to }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND] },
     orderBy: [{ date: 'asc' }], take: 600, select: nlEventSelect,
   })
+}
+
+/**
+ * Candidate-pool memo scoped to one digest run: every subscriber
+ * in the same city/edition ranks the identical 600-row pool, so
+ * inside runWithDigestPoolMemo the pool is read once per
+ * city|window instead of once per subscriber. Preview and test
+ * sends run outside the memo and always read fresh. Sharing the
+ * rows is safe because pickEvents never mutates them: they enter
+ * ranking only through decorate(), which copies each row before
+ * redaction/ranking touch it, and the pool array itself is only
+ * iterated and counted. A failed load is evicted, never
+ * memoised, so the next subscriber retries the read.
+ */
+const digestPoolMemo = new AsyncLocalStorage<Map<string, Promise<PoolRows>>>()
+
+export function runWithDigestPoolMemo<T>(fn: () => Promise<T>): Promise<T> {
+  return digestPoolMemo.run(new Map(), fn)
+}
+
+export function loadPool(city: string, from: Date, to: Date): Promise<PoolRows> {
+  const memo = digestPoolMemo.getStore()
+  if (!memo) return loadPoolRows(city, from, to)
+  const key = `${city}|${from.toISOString()}|${to.toISOString()}`
+  const hit = memo.get(key)
+  if (hit) return hit
+  const run: Promise<PoolRows> = loadPoolRows(city, from, to).then(
+    (rows) => rows,
+    (err) => {
+      if (memo.get(key) === run) memo.delete(key)
+      throw err
+    },
+  )
+  memo.set(key, run)
+  return run
 }
 
 export interface Picked {
@@ -120,7 +158,16 @@ export interface Picked {
  * Skips past, cancelled, duplicate and already-started events. Editorial picks skip the previous two real issues; saved reminders still appear.
  */
 export async function pickEvents(userId: string, opts: { city?: string; edition?: string } = {}): Promise<Picked | null> {
-  const user = await prisma.user.findUnique({ where: { id: userId } })
+  // Only the fields this selection reads — never the password
+  // hash, bio or the rest of the User row.
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      name: true, preferredCities: true, homeCity: true, emailFrequency: true,
+      homePostcode: true, preferredCategories: true, vibeProfile: true,
+      birthYear: true, reminderOptIn: true, emailActivityPersonalisation: true,
+    },
+  })
   if (!user) return null
   const city = opts.city || user.preferredCities[0] || user.homeCity || 'Sydney'
   const tz = cityDef(city).tz
@@ -134,11 +181,10 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
   const [hh, mm] = nowParts.time.split(':').map(Number)
   const nowMin = hh * 60 + mm
 
-  const personalise = await prisma.user.findUnique({ where: { id: userId }, select: { emailActivityPersonalisation: true, birthYear: true } })
   // Click history feeds ranking only for an ascertained adult with
   // the flag on — a stored true is inoperative while child-grade
   // (Children's Code P0 §1.5, red review H2).
-  const useEmailClicks = personalise ? emailActivityAllowed(personalise.emailActivityPersonalisation, personalise.birthYear) : false
+  const useEmailClicks = emailActivityAllowed(user.emailActivityPersonalisation, user.birthYear)
   const [pool, savedRows, attended, clicks, recent, signals, venueFollows, promoterFollows, togetherItems, promos] = await Promise.all([
     loadPool(city, from, to),
     prisma.savedEvent.findMany({

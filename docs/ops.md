@@ -6,6 +6,8 @@ Times below are Australia/Sydney (AEDT in November).
 
 ## What runs
 
+- **Freshness cadence is temporarily 48-hourly** (owner decision 1 Jan 2027, while VibePeep is not live to the public): one source burst every second day at 20:02-20:31 UTC (07:02 AEDT / 06:02 AEST), gated by epoch day-parity in the refresh and price-enrich routes (`lib/refresh-cadence.ts`); finalize, local-import, totals-warm and price-enrich gate with the burst. Health thresholds are set for 48h (watchdog limit 54h, refresh-stale 54h, suburb-totals last-good bound 50h). **At the live-domain move, revert to the tiered cadence**: majors (Ticketmaster, Humanitix, Moshtix) hourly 06:00-23:00 Sydney with overnight quiet; slow sources (Frontier, City of Sydney, Oztix, Eventbrite, Brisbane) 2-3-hourly + overnight-quiet; Popular regulars daily; Ticketek off until licensed; finalize, local-import, totals-warm and price-enrich tied to the source schedule (finalize's assess window and watchdog expectations must learn the tiered schedule). Restore watchdog/refresh-stale thresholds and suburb-totals age bounds to hourly values in the same change. Sydney overnight windows cannot be held by fixed UTC schedules year-round (AEDT/AEST drift) - gate by Sydney time in-route.
+
 - The daily quality cron also runs the auto-resolver, after the quality pass, inside the function time limit. It only touches rows created after the first run records `live-since`. The backlog that was already waiting stays untouched.
 - Monday 9:00 am AEDT (`0 22 * * 0` UTC) sends one approvals email to the owner, and only when something is waiting. Each Approve and Decline link expires in 14 days and works once.
 - `/admin/ops` lists the latest 50 decisions, with Undo, and the rule switches. Rules default to on.

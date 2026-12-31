@@ -1029,30 +1029,36 @@ async function queryCitySuburbs(city: CityDef, today: string, min: number): Prom
   // default behind totalsScanStatementTimeoutMs is unreachable
   // now that renders are refused above it).
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
-  const { rows, truncated } = await scanTotalsInOneStatement((take) => withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
-    where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] },
-    select: suburbCountSelect,
-    orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
-    take,
-  })))
+  // Shared with the totals fill (suburbScanRows): whichever phase
+  // runs first pays the one statement, the other groups its rows.
+  const { rows, truncated } = await suburbScanRows(city, today)
   if (truncated) throw new SuburbScanTruncatedError(city.name)
   return suburbCountsFromRows(rows, city, min)
 }
 
 /**
- * How long a warmed suburbs or totals entry stays fresh in the
- * data cache. The fills run only in the hourly totals warm, which
- * recomputes after the finalize invalidation drops the tag, so
- * the window is sized to the warm cadence: a warmed entry serves
- * renders for the whole hour between warms, instead of going
- * stale at the old ten-minute window and inviting the
- * revalidation fills the refusal now turns away. Staleness stays
- * bounded on both reads: the totals payload is age-judged on
- * every return and the suburbs memo applies the same one-hour
- * bound (SUBURB_TOTALS_MEMO_MAX_AGE_MS), so the longer window
- * can never make a count outlive that bound.
+ * How long a warmed entry stays fresh in the data cache. The
+ * fills run only in the totals warm (48-hourly under the ingest
+ * cadence, lib/refresh-cadence), which recomputes after the
+ * finalize invalidation drops the tag. This shared one-hour
+ * window covers the date-windowed warmed reads (landing data,
+ * topic totals, guide model) that renders refill; the warm-only
+ * suburb families carry their own longer window below.
  */
 export const WARMED_READ_REVALIDATE_SECONDS = 3600
+
+/**
+ * The suburb lists/totals window under the 48-hour ingest
+ * cadence (lib/refresh-cadence): these two families are warm-only
+ * fills, so their entries must outlive the off day or the counts
+ * vanish from guide pages. 50 hours is the cadence plus grace,
+ * matching SUBURB_TOTALS_MEMO_MAX_AGE_MS. The other warmed reads
+ * (landing data, topic totals, guide model) keep the shared
+ * one-hour window: they are date-windowed within the day
+ * (tonight most sharply) and renders refill them, so extending
+ * the shared constant would freeze tonight/ended state.
+ */
+export const SUBURB_READ_REVALIDATE_SECONDS = 50 * 3600
 
 const cachedSuburbs = unstable_cache(
   async (cityName: string, today: string, min: number) => {
@@ -1061,7 +1067,7 @@ const cachedSuburbs = unstable_cache(
     return queryCitySuburbs(city, today, min)
   },
   ['city-suburbs-v13'],
-  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
 const totalsCache = new Map<string, { at: number; n: number }>()
@@ -1239,7 +1245,7 @@ const suburbMemo = new Map<string, { at: number; rows: SuburbCount[] }>()
 
 /**
  * The last good suburbs this process computed, age-judged with
- * the same one-hour bound the totals read applies
+ * the same 50-hour bound the totals read applies
  * (SUBURB_TOTALS_MEMO_MAX_AGE_MS): an entry older than that is no
  * answer at all, so a run of failed warms cannot keep an old
  * computation printing as current — the degraded empty list is
@@ -1254,8 +1260,11 @@ function suburbMemoRows(key: string, now: number): SuburbCount[] {
 /** Suburbs in a city with enough upcoming listings to merit their own page. */
 export const citySuburbs = cache(async function citySuburbs(city: CityDef, min = 3): Promise<SuburbCount[]> {
   const today = cityToday(city)
-  const key = `${city.name}|${today}|${min}`
-  const cooldownKey = `suburbs|${key}`
+  // The memo is keyed by city, not city|today: under the 48-hour
+  // cadence the off day's today-key is never filled, and the last
+  // good list is yesterday's computation, age-judged at 50 hours.
+  const key = `${city.name}|${min}`
+  const cooldownKey = `suburbs|${city.name}|${today}|${min}`
   // Past the render deadline, or inside the post-saturation cooldown,
   // the read serves the last counts this process computed instead of
   // starting (or joining) another fill: the memo is the same answer
@@ -1279,9 +1288,13 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
     if (err instanceof RenderFillRefusedError) {
       // Not the warm: the entry was stale or missing and the fill
       // refused to scan from a render. Serve the last good counts
-      // this process holds, or none — the same degraded form the
-      // saturation catch below serves, so the page is unchanged.
-      return suburbMemoRows(key, Date.now())
+      // — this process's memo, else yesterday's warmed entry (the
+      // off day of the 48-hour cadence, whose today-key was never
+      // filled) — or none, the same degraded form the saturation
+      // catch below serves, so the page is unchanged.
+      const memo = suburbMemoRows(key, Date.now())
+      if (memo.length) return memo
+      return cachedSuburbs(city.name, addDaysKey(today, -1), min).catch(() => [])
     }
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburbs skipped, scan truncated', city.name)
@@ -1361,11 +1374,74 @@ export const TOTALS_SCAN_STATEMENT_TIMEOUT_MS = 8_000
  */
 export const TOTALS_WARM_STATEMENT_TIMEOUT_MS = 25_000
 
-const totalsScanBudget = new AsyncLocalStorage<number>()
+/**
+ * The warm context: the statement budget plus the shared suburb
+ * scan memo. Phase one (suburb totals) and phase two (suburb
+ * lists) of the totals warm run the byte-identical event scan —
+ * same where, select and order — and differ only in grouping, so
+ * inside one warm invocation the second phase reuses the first
+ * phase's rows instead of re-reading the whole city set from the
+ * database. The memo lives and dies with the warm context: no
+ * render can reach it (both fills refuse outside the warm), and
+ * the next hour's warm scans fresh, so freshness is unchanged.
+ * Sharing the row objects is safe because the grouping path never
+ * mutates them: shapeLandingRows maps every row through
+ * stripCommunityGateFields (a spread) before redact/collapse read
+ * it, and collapseShowings builds new arrays/spreads rather than
+ * writing into its inputs (pinned by the equivalence test).
+ */
+interface TotalsWarmContext {
+  statementTimeoutMs: number
+  suburbScans: Map<string, Promise<{ rows: SuburbCountRow[]; truncated: boolean }>>
+}
+
+const totalsScanBudget = new AsyncLocalStorage<TotalsWarmContext>()
 
 /** The statement budget the totals scan runs under in this context: the warm's inside runWithTotalsScanBudget, the render path's everywhere else. */
 export function totalsScanStatementTimeoutMs(): number {
-  return totalsScanBudget.getStore() ?? TOTALS_SCAN_STATEMENT_TIMEOUT_MS
+  return totalsScanBudget.getStore()?.statementTimeoutMs ?? TOTALS_SCAN_STATEMENT_TIMEOUT_MS
+}
+
+/**
+ * One suburb scan per city|today inside a warm invocation, shared
+ * by the totals and lists fills. A failed or truncated scan is
+ * evicted, never memoised: the later phase keeps its old chance
+ * to retry the statement and succeed where the first phase could
+ * not. Outside a warm context there is no memo and `load` runs
+ * directly (the fills refuse renders before reaching here).
+ */
+export function sharedSuburbScan(
+  cityName: string,
+  today: string,
+  load: () => Promise<{ rows: SuburbCountRow[]; truncated: boolean }>,
+): Promise<{ rows: SuburbCountRow[]; truncated: boolean }> {
+  const memo = totalsScanBudget.getStore()?.suburbScans
+  if (!memo) return load()
+  const key = `${cityName}|${today}`
+  const hit = memo.get(key)
+  if (hit) return hit
+  const run: Promise<{ rows: SuburbCountRow[]; truncated: boolean }> = load().then(
+    (result) => {
+      if (result.truncated && memo.get(key) === run) memo.delete(key)
+      return result
+    },
+    (err) => {
+      if (memo.get(key) === run) memo.delete(key)
+      throw err
+    },
+  )
+  memo.set(key, run)
+  return run
+}
+
+/** The one suburb event scan both warm phases group: identical where/select/order for totals and lists. */
+function suburbScanRows(city: CityDef, today: string): Promise<{ rows: SuburbCountRow[]; truncated: boolean }> {
+  return sharedSuburbScan(city.name, today, () => scanTotalsInOneStatement((take) => withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
+    where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] },
+    select: suburbCountSelect,
+    orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
+    take,
+  }))))
 }
 
 /**
@@ -1375,7 +1451,7 @@ export function totalsScanStatementTimeoutMs(): number {
  * read — the guide renders — runs at the default, unchanged.
  */
 export function runWithTotalsScanBudget<T>(statementTimeoutMs: number, fn: () => Promise<T>): Promise<T> {
-  return totalsScanBudget.run(statementTimeoutMs, fn)
+  return totalsScanBudget.run({ statementTimeoutMs, suburbScans: new Map() }, fn)
 }
 
 /**
@@ -1399,13 +1475,9 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
   // render that reaches this fill — a stale or missing cache
   // entry — is refused before any statement is issued.
   if (!inTotalsWarmContext()) throw new RenderFillRefusedError(city.name)
-  const totalsWhere: Prisma.EventWhereInput = { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, date: { gte: day(today), lte: day(addDaysKey(today, 120)) }, suburb: { not: null }, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] }
-  const { rows, truncated } = await scanTotalsInOneStatement((take) => withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
-    where: totalsWhere,
-    select: suburbCountSelect,
-    orderBy: [{ date: 'asc' }, { time: 'asc' }, { id: 'asc' }],
-    take,
-  })))
+  // Shared with the lists fill (suburbScanRows): whichever phase
+  // runs first pays the one statement, the other groups its rows.
+  const { rows, truncated } = await suburbScanRows(city, today)
   if (truncated) throw new SuburbScanTruncatedError(city.name)
   // The suburb pages' local arm, read city-wide in one query: the same
   // where landingLocal applies for a suburb page (approved, organiser-
@@ -1453,19 +1525,25 @@ const cachedSuburbTotals = unstable_cache(
     return { totals, computedAt: Date.now() }
   },
   ['city-suburb-totals-v13'],
-  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
 const suburbTotalsMemo = new Map<string, { at: number; totals: SuburbGuideTotal[] }>()
 
-/** How long a failed totals read may serve the last good totals for. */
-export const SUBURB_TOTALS_MEMO_MAX_AGE_MS = 60 * 60 * 1000
+/**
+ * How long a failed totals read may serve the last good totals
+ * for: the 48-hour ingest cadence plus grace (lib/refresh-cadence),
+ * so suburb counts survive the off day instead of vanishing, and
+ * still drop rather than print as current once a burst is missed.
+ */
+export const SUBURB_TOTALS_MEMO_MAX_AGE_MS = 50 * 60 * 60 * 1000
 
 export interface CitySuburbTotals { ok: boolean; totals: SuburbGuideTotal[] }
 
 /**
  * What a failed totals read serves: the last good totals, stamped
- * with the time they were computed, while that is under an hour
+ * with the time they were computed, while that is inside the
+ * 50-hour cadence bound
  * ago — attached but marked `ok: false`, so no caller mistakes them
  * for a fresh read. Older than that, or never computed: no totals
  * at all, and callers print no count rather than a stale or foreign
@@ -1513,19 +1591,22 @@ export function suburbLinkCount(result: CitySuburbTotals, slug: string): number 
  * The suburb totals the guide navigation prints. `ok: false` means
  * the read failed (a truncated scan, a saturated database, or a
  * failed local read) or the newest computation the cache holds is
- * over an hour old: totals then holds the last good counts while
- * they are under an hour from their computation, and is empty when
+ * past the 50-hour cadence bound: totals then holds the last good
+ * counts inside that bound from their computation, and is empty when
  * it holds none — callers print the attached counts, or no count,
  * never a partial total or another construction's number as a
  * page's count. The memo is stamped with the payload's computation
  * time, never the time of this read: stamping reads made the memo
- * measure render recency, so the hour bound could never fire while
+ * measure render recency, so the age bound could never fire while
  * the site had traffic.
  */
 export const citySuburbTotals = cache(async function citySuburbTotals(city: CityDef): Promise<CitySuburbTotals> {
   const today = cityToday(city)
-  const key = `${city.name}|${today}`
-  const cooldownKey = `totals|${key}`
+  // The memo is keyed by city, not city|today: under the 48-hour
+  // cadence the off day's today-key is never filled, and the last
+  // good totals are yesterday's computation, age-judged at 50 hours.
+  const key = city.name
+  const cooldownKey = `totals|${city.name}|${today}`
   // A render inside the post-saturation cooldown (this read's own,
   // or the city mark any fill's saturation failure sets), or past
   // the render deadline, serves the fail-safe below without
@@ -1551,10 +1632,20 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
   } catch (err) {
     if (err instanceof RenderFillRefusedError) {
       // Not the warm: the entry was stale or missing and the fill
-      // refused to scan from a render. Serve the fail-safe below —
-      // the last good totals inside their hour, or none — exactly
-      // what a saturated read serves, so no surface changes.
-      return suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
+      // refused to scan from a render. Serve the last good totals
+      // inside their 50-hour bound — this process's memo, else
+      // yesterday's warmed payload (the off day of the 48-hour
+      // cadence, whose today-key was never filled), marked not ok
+      // either way — or none, exactly what a saturated read
+      // serves, so no surface changes.
+      const kept = suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
+      if (kept.totals.length) return kept
+      const yesterday = await cachedSuburbTotals(city.name, addDaysKey(today, -1)).catch(() => null)
+      if (yesterday) {
+        suburbTotalsMemo.set(key, { at: yesterday.computedAt, totals: yesterday.totals })
+        return suburbTotalsFallback({ at: yesterday.computedAt, totals: yesterday.totals }, Date.now())
+      }
+      return kept
     }
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburb totals skipped, scan truncated', city.name)
