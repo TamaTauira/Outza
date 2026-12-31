@@ -12,6 +12,7 @@ import {
   adminOpsBody,
   adminOpsQuery,
   adminPartnersBody,
+  adminPartnersSchemaError,
   adminPromotionsBody,
   adminSpendBody,
   adminTrustBody,
@@ -257,13 +258,44 @@ test('admin: wrong types and oversized values are rejected; bounds are abuse cei
   assert.equal(parseSchema(adminLocalBody, { id: 42, action: 'APPROVE' }).ok, false)
   assert.equal(parseSchema(adminOpsBody, { action: 'settings', key: 'thresholds', thresholds: { duplicateLink: 'high' } }).ok, false)
   assert.equal(parseSchema(adminOpsBody, { action: 'settings', key: 'thresholds', thresholds: { duplicateLink: Infinity } }).ok, false)
-  assert.equal(parseSchema(adminTrustBody, { action: 'approve', items: Array.from({ length: 501 }, () => ({ kind: 'report', id: 'r' })) }).ok, false)
+  // Trust select-all maximum: three 200-row queues merged = 600 must
+  // pass (red L1); 601 is above anything the UI can select.
+  assert.equal(parseSchema(adminTrustBody, { action: 'approve', items: Array.from({ length: 600 }, () => ({ kind: 'report', id: 'r' })) }).ok, true)
+  assert.equal(parseSchema(adminTrustBody, { action: 'approve', items: Array.from({ length: 601 }, () => ({ kind: 'report', id: 'r' })) }).ok, false)
   assert.equal(parseSchema(adminPartnersBody, { sources: Array.from({ length: 51 }, () => ({ sourceKey: 'x' })) }).ok, false)
   assert.equal(parseSchema(adminNewsletterBody, { action: 'test', email: 'x'.repeat(1025) }).ok, false)
   assert.equal(parseSchema(adminImagesBody, { action: 'replace', eventId: 'e1', url: 'x'.repeat(5001) }).ok, false)
   // Coerced-id routes keep accepting the numeric ids the handlers String().
   assert.equal(parseSchema(adminVenuesBody, { kind: 'report', id: 7, action: 'dismiss' }).ok, true)
   assert.equal(parseSchema(adminCommunityBody, { id: 7, action: 'reject', note: null }).ok, true)
+})
+
+test('admin partners: schema-failure message distinguishes sources from other fields', () => {
+  const goodSources = [{ sourceKey: 'ticketmaster', hostPatterns: ['example.com'] }]
+  // Sources fine, another field at fault — must not blame the sources.
+  assert.equal(
+    adminPartnersSchemaError({ email: 'p@example.com', name: 'x'.repeat(301), sources: goodSources }),
+    'Check the partner details and try again',
+  )
+  assert.equal(
+    adminPartnersSchemaError({ email: 'p@example.com', sources: goodSources, admin: true }),
+    'Check the partner details and try again',
+  )
+  // Sources at fault, other fields fine.
+  assert.equal(
+    adminPartnersSchemaError({ email: 'p@example.com', sources: Array.from({ length: 51 }, () => ({ sourceKey: 'x' })) }),
+    'Check the sources and try again',
+  )
+  assert.equal(
+    adminPartnersSchemaError({ email: 'p@example.com', sources: [{ sourceKey: 'x', hostPatterns: [], admin: true }] }),
+    'Check the sources and try again',
+  )
+  // Both at fault, and a non-object body.
+  assert.equal(
+    adminPartnersSchemaError({ name: 'x'.repeat(301), sources: 'nope' }),
+    'Check the sources and partner details and try again',
+  )
+  assert.equal(adminPartnersSchemaError(null), 'Check the partner details and try again')
 })
 
 test('admin: query schemas strip unknown keys', () => {

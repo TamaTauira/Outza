@@ -436,28 +436,49 @@ export const adminOpsBody = z
  * business validator for sources (it also accepts hostPatterns as a
  * string); savePartnerAccount owns email/password rules.
  */
+const adminPartnerSources = z
+  .array(
+    z
+      .object({
+        sourceKey: z.union([s(200), z.number()]).nullish(),
+        hostPatterns: z
+          .union([z.array(s(500)).max(100), s(5000)])
+          .nullish(),
+      })
+      .strict(),
+  )
+  .max(50)
+  .nullish()
+
+const adminPartnerFields = {
+  email: z.union([s(1024), z.number()]).nullish(),
+  name: z.union([s(300), z.number()]).nullish(),
+  displayName: z.union([s(300), z.number()]).nullish(),
+  password: os(1024),
+  generatePassword: z.boolean().nullish(),
+}
+
 export const adminPartnersBody = z
-  .object({
-    email: z.union([s(1024), z.number()]).nullish(),
-    name: z.union([s(300), z.number()]).nullish(),
-    displayName: z.union([s(300), z.number()]).nullish(),
-    password: os(1024),
-    generatePassword: z.boolean().nullish(),
-    sources: z
-      .array(
-        z
-          .object({
-            sourceKey: z.union([s(200), z.number()]).nullish(),
-            hostPatterns: z
-              .union([z.array(s(500)).max(100), s(5000)])
-              .nullish(),
-          })
-          .strict(),
-      )
-      .max(50)
-      .nullish(),
-  })
+  .object({ ...adminPartnerFields, sources: adminPartnerSources })
   .strict()
+
+/**
+ * Message for an adminPartnersBody schema failure, distinguishing a
+ * sources fault from a fault in the other fields (unknown keys count
+ * as the latter) so the admin is not told to "choose a source" when
+ * the sources were fine. Still no zod paths or submitted values.
+ */
+export function adminPartnersSchemaError(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return 'Check the partner details and try again'
+  }
+  const { sources, ...fields } = value as Record<string, unknown>
+  const sourcesOk = parseSchema(adminPartnerSources, sources).ok
+  const fieldsOk = parseSchema(z.object(adminPartnerFields).strict(), fields).ok
+  if (!sourcesOk && !fieldsOk) return 'Check the sources and partner details and try again'
+  if (!sourcesOk) return 'Check the sources and try again'
+  return 'Check the partner details and try again'
+}
 
 /** POST /api/admin/promotions — { eventId }. */
 export const adminPromotionsBody = z.object({ eventId: os(200) }).strict()
@@ -465,8 +486,9 @@ export const adminPromotionsBody = z.object({ eventId: os(200) }).strict()
 /**
  * PATCH /api/admin/trust — one item { kind, id, action } or bulk
  * { action, items: [{ kind, id }] }. The route filters unknown kinds
- * and slices items to 100; the cap here is an abuse ceiling above the
- * 200-row queues the UI can select from.
+ * and slices items to 100. The cap is the UI's true select-all
+ * maximum: GET returns three queues at take: 200 each (reports,
+ * claims, flags) merged into one list, so 600 must pass.
  */
 export const adminTrustBody = z
   .object({
@@ -475,7 +497,7 @@ export const adminTrustBody = z
     id: os(200),
     items: z
       .array(z.object({ kind: os(20), id: os(200) }).strict())
-      .max(500)
+      .max(600)
       .nullish(),
   })
   .strict()
