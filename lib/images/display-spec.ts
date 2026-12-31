@@ -1,7 +1,7 @@
 /** Client-safe display-image contract. Derivatives are 480/960/1440, never upscaled. */
 
 import { storedPhotoIsLowQuality } from './listing-photo'
-import { publicImageAsset } from './spec'
+import { bindingUrlsMatch, publicImageAsset } from './spec'
 
 export const DISPLAY_WIDTHS = [480, 960, 1440] as const
 export const DISPLAY_VERSION = 1
@@ -73,8 +73,7 @@ export function parseDisplayManifest(value: unknown): DisplayManifest | null {
 /** A manifest serves only bound to the current imageUrl,
  * trimmed both sides; legacy unbound never serves (RED #790 M2). */
 export function displayManifestBound(manifest: DisplayManifest | null, imageUrl: string | null | undefined): boolean {
-  return !!manifest?.sourceUrl?.trim() && !!imageUrl?.trim()
-    && manifest.sourceUrl.trim() === imageUrl.trim()
+  return bindingUrlsMatch(manifest?.sourceUrl, imageUrl)
 }
 
 export function eventPictureFrom(row: {
@@ -150,7 +149,7 @@ export function estimateDisplayStorage(uniqueImages: number): { files: number; b
  * with no servable base (still pending, or failed) is null, exactly
  * as eventPictureFrom already treats it.
  */
-export function publicDisplayManifest(value: unknown, imageUrl?: string | null): DisplayManifest | null {
+export function publicDisplayManifest(value: unknown, imageUrl: string | null | undefined): DisplayManifest | null {
   const manifest = parseDisplayManifest(value)
   if (!displayManifestBound(manifest, imageUrl)) return null
   if (!manifest || manifest.pending || manifest.failed || !manifest.base) return null

@@ -313,8 +313,8 @@ test('board shaping nulls derivative manifests with a redacted image and strips 
   const kept = sanitiseBoardImage({
     imageUrl: 'https://img.example/poster.jpg',
     imageWidth: 800, imageHeight: 600, imageColor: '#123', imageBlur: 'data:image/webp;base64,OK',
-    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], attempts: 2, hash: 'poster', failed: false },
-    imageAsset: { status: 'ENHANCED', width: 800, height: 600, variants: { base: 'https://cdn.example/poster', sizes: { card: [400] } } },
+    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], attempts: 2, hash: 'poster', failed: false, sourceUrl: 'https://img.example/poster.jpg' },
+    imageAsset: { status: 'ENHANCED', width: 800, height: 600, sourceUrl: 'https://img.example/poster.jpg', variants: { base: 'https://cdn.example/poster', sizes: { card: [400] } } },
   })
   assert.deepEqual(kept.imageDisplay, { v: 1, base: 'https://cdn.example/poster', widths: [480, 960] })
   assert.equal(kept.imageBlur, 'data:image/webp;base64,OK', 'present image keeps its placeholder fields')
@@ -336,9 +336,9 @@ test('board shaping nulls derivative manifests with a redacted image and strips 
 test('LOW_RES exposes only the lowQuality holding boolean, nested included', () => {
   const low = sanitiseBoardImage({
     imageUrl: 'https://img.example/tiny.jpg',
-    imageDisplay: { v: 1, base: 'https://cdn.example/tiny', widths: [480], lowQuality: true, attempts: 4, hash: 'tiny', pending: false },
+    imageDisplay: { v: 1, base: 'https://cdn.example/tiny', widths: [480], lowQuality: true, attempts: 4, hash: 'tiny', pending: false, sourceUrl: 'https://img.example/tiny.jpg' },
     imageAsset: {
-      status: 'LOW_RES', width: 200, height: 150,
+      status: 'LOW_RES', width: 200, height: 150, sourceUrl: 'https://img.example/tiny.jpg',
       variants: { base: 'https://cdn.example/tiny', sizes: { card: [400], bogus: [1] }, v: 1, hash: 'nested-hash', attempts: 9 },
     },
   } as any)
@@ -355,7 +355,7 @@ test('LOW_RES exposes only the lowQuality holding boolean, nested included', () 
   const bare = sanitiseBoardImage({
     imageUrl: 'https://img.example/tiny.jpg',
     imageDisplay: { v: 1, pending: true, attempts: 1 },
-    imageAsset: { status: 'LOW_RES', width: 200, height: 150, variants: null },
+    imageAsset: { status: 'LOW_RES', width: 200, height: 150, sourceUrl: 'https://img.example/tiny.jpg', variants: null },
   } as any)
   assert.deepEqual(bare.imageAsset, {
     width: 200, height: 150, lowQuality: true,
@@ -365,7 +365,7 @@ test('LOW_RES exposes only the lowQuality holding boolean, nested included', () 
   const redacted = sanitiseBoardImage({
     imageUrl: null,
     imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], lowQuality: true , hash: 'kids'},
-    imageAsset: { status: 'LOW_RES', width: 200, height: 150, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
+    imageAsset: { status: 'LOW_RES', width: 200, height: 150, sourceUrl: 'https://img.example/tiny.jpg', variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
   } as any)
   assert.equal(redacted.imageDisplay, null)
   assert.equal(redacted.imageAsset, null)

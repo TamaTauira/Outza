@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { readJsonBodyCharCapped } from '@/lib/request-body'
 import { safeHttpUrl } from '@/lib/safe-url'
-import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
+import { makeSnapshotJudge, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
 import { isDateStr, isTimeStr } from '@/lib/local-shared'
 
 export const dynamic = 'force-dynamic'
@@ -116,13 +116,33 @@ async function list(userId: string) {
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
       take: MAX_COLLECTIONS + 1,
     })
-    const collections = await Promise.all(rows.map(async (row) => ({
+    // One judge lookup for the whole list (RED 791 M3), maps
+    // built once, total snapshots bounded: per-collection
+    // rejudge was up to 101 collections x 2 queries.
+    const MAX_LIST_EVENTS = 5000
+    let budget = MAX_LIST_EVENTS
+    let listTruncated = rows.length > MAX_COLLECTIONS
+    const cleaned = rows.slice(0, MAX_COLLECTIONS).map((row) => {
+      const events = (Array.isArray(row.events) ? row.events.slice(0, MAX_EVENTS) : [])
+        .map(cleanEvent).filter((e): e is CleanEvent => !!e)
+      const kept = events.slice(0, Math.max(budget, 0))
+      if (kept.length < events.length) listTruncated = true
+      budget -= kept.length
+      return { row, events: kept }
+    })
+    const ids = [...new Set(cleaned.flatMap((c) => c.events.map((e) => e.id)))]
+    const [liveRows, liveLocals] = ids.length ? await Promise.all([
+      prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
+      prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
+    ]) : [[], []]
+    const judgeOne = makeSnapshotJudge(liveRows as never, liveLocals as never)
+    const collections = cleaned.map(({ row, events }) => ({
       id: row.id,
       name: row.name,
-      events: await rejudge((Array.isArray(row.events) ? row.events.slice(0, MAX_EVENTS) : []).map(cleanEvent).filter((e): e is CleanEvent => !!e)),
+      events: events.map(judgeOne),
       updatedAt: row.updatedAt.getTime(),
-    })))
-    return NextResponse.json({ available: true, collections: collections.slice(0, MAX_COLLECTIONS), truncated: rows.length > MAX_COLLECTIONS })
+    }))
+    return NextResponse.json({ available: true, collections, truncated: listTruncated })
   } catch (err) {
     console.error('Collections list failed:', err)
     return NextResponse.json({ available: false, collections: [] })

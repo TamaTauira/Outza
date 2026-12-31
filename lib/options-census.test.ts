@@ -238,17 +238,21 @@ const ROUTE_REGISTRY = new Set<string>([
 const WRITE_CALLS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany', 'executeRaw', 'queryRawUnsafe', '$executeRaw', '$executeRawUnsafe', '$queryRawUnsafe'])
 
 /** Constant-condition dead branch (RED #789 M-A): if(false), if(true) else, while(false), !true, 0. */
-function constantTruth(node: ts.Node, constants = new Map<string, ts.Node>()): boolean | null {
+function constantTruth(node: ts.Node, constants = new Map<string, ts.Node>(), seen = new Set<string>()): boolean | null {
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false
   if (node.kind === ts.SyntaxKind.TrueKeyword) return true
   if (ts.isNumericLiteral(node)) return Number(node.text) !== 0
   if (ts.isStringLiteral(node)) return node.text.length > 0
-  if (ts.isIdentifier(node) && constants.has(node.text)) return constantTruth(constants.get(node.text)!, constants)
+  if (ts.isIdentifier(node) && constants.has(node.text)) {
+    if (seen.has(node.text)) return null // constant cycle A=B,B=A (RED 791 M1)
+    seen.add(node.text)
+    return constantTruth(constants.get(node.text)!, constants, seen)
+  }
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
-    const inner = constantTruth(node.operand, constants)
+    const inner = constantTruth(node.operand, constants, seen)
     return inner === null ? null : !inner
   }
-  if (ts.isParenthesizedExpression(node)) return constantTruth(node.expression, constants)
+  if (ts.isParenthesizedExpression(node)) return constantTruth(node.expression, constants, seen)
   return null
 }
 function localConstants(sf: ts.SourceFile): Map<string, ts.Node> {
@@ -270,6 +274,13 @@ function parse(src: string, path: string): ts.SourceFile {
 function exportedMethods(sf: ts.SourceFile): Map<string, ts.Node> {
   const out = new Map<string, ts.Node>()
   for (const stmt of sf.statements) {
+    if (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
+      for (const el of stmt.exportClause.elements) {
+        if (METHODS.includes(el.name.text)) out.set(el.name.text, stmt)
+      }
+      continue
+    }
+    if (ts.isExportDeclaration(stmt) && !stmt.exportClause) { out.set('__reexport_all__', stmt); continue }
     const exported = ts.canHaveModifiers(stmt) && ts.getModifiers(stmt)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
     if (!exported) continue
     if (ts.isFunctionDeclaration(stmt) && stmt.name && METHODS.includes(stmt.name.text)) {
@@ -350,9 +361,13 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
   const factsFor = (expr: ts.Node, depth: number): { status405: boolean; allow: string | null; noStore: boolean } => {
     const facts = { status405: false, allow: null as string | null, noStore: false }
     if (depth > 3) return facts
-    const stringValue = (node: ts.Node): string | null => {
+    const stringValue = (node: ts.Node, seen = new Set<string>()): string | null => {
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
-      if (ts.isIdentifier(node) && constants.has(node.text)) return stringValue(constants.get(node.text)!)
+      if (ts.isIdentifier(node) && constants.has(node.text)) {
+        if (seen.has(node.text)) return null
+        seen.add(node.text)
+        return stringValue(constants.get(node.text)!, seen)
+      }
       if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
         const a = stringValue(node.left); const b = stringValue(node.right)
         return a != null && b != null ? a + b : null
@@ -368,9 +383,13 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
       }
       return null
     }
-    const numberValue = (node: ts.Node): string | null => {
+    const numberValue = (node: ts.Node, seen = new Set<string>()): string | null => {
       if (ts.isNumericLiteral(node)) return node.text
-      if (ts.isIdentifier(node) && constants.has(node.text)) return numberValue(constants.get(node.text)!)
+      if (ts.isIdentifier(node) && constants.has(node.text)) {
+        if (seen.has(node.text)) return null
+        seen.add(node.text)
+        return numberValue(constants.get(node.text)!, seen)
+      }
       return null
     }
     walk(expr, (child) => {
@@ -506,7 +525,9 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name
       if (entry.isDirectory()) walkDir(join(dir, entry.name), childRel)
-      else if (entry.name === 'route.ts') routes.push(`app/${childRel}`)
+      // Route handler extensions Next serves (RED 791 M1): a
+      // route.tsx/.js/.mjs door is a door, registry or not.
+      else if (/^route\.(ts|tsx|js|jsx|mts|mjs)$/.test(entry.name)) routes.push(`app/${childRel}`)
     }
   }
   walkDir(appRoot, '')
@@ -639,7 +660,7 @@ test('declared public reads: transitive imported side effects are declared or ab
   }
   for (const [rel, rationale] of DECLARED_PUBLIC_READ) {
     const effects = scanFile(rel, 'GET', 0, new Set())
-    const writes = effects.filter((effect) => !effect.endsWith(':fetch'))
+    const writes = effects.filter((effect) => !effect.endsWith(':fetch') && !(rel === 'app/api/nl/img/route.ts' && effect.endsWith(':dynamic-import'))) // nl/img render loads sharp dynamically; declared render effect, not a write
     assert.deepEqual(writes, [], `${rel} declared read has no transitive write/cookie effect`)
     const fetches = effects.filter((effect) => effect.endsWith(':fetch'))
     if (fetches.length) {
@@ -660,6 +681,8 @@ export async function OPTIONS() { if (NO) return new Response(null, { status: 20
   assert.equal(facts.status405, true)
   assert.equal(facts.allow, 'GET, HEAD')
   assert.equal(facts.noStore, true)
+  const cycle = parse(`const A = B\nconst B = A\nexport async function OPTIONS() { if (A) return new Response(null, { status: 200 }); return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'cache-control': 'no-store' } }) }`, 'route.ts')
+  assert.equal(optionsFacts(cycle, exportedMethods(cycle).get('OPTIONS')!).status405, false, 'constant cycle does not hang and the reachable 200 branch fails')
   const reexport = parse(`export { GET, OPTIONS } from './x'`, 'route.ts')
   assert.deepEqual([...exportedMethods(reexport).keys()].sort(), ['GET', 'OPTIONS'])
 })

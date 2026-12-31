@@ -80,6 +80,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     const kept = await prisma.event.findUnique({ where: { id: input.primaryId }, select: { id: true, duplicateOfId: true } })
     if (kept && kept.duplicateOfId !== input.eventId && before.event && !before.event.duplicateOfId) {
       await prisma.event.update({ where: { id: input.eventId }, data: { duplicateOfId: input.primaryId } })
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
       after.duplicateOfId = input.primaryId
     }
     if (input.auditId) await closeAudit(input.auditId, 'APPROVED', before)
@@ -90,6 +91,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
   if (action === 'publish' && input.eventId) {
     before.event = await eventSnapshot(input.eventId)
     await prisma.event.update({ where: { id: input.eventId }, data: { hidden: false, moderationStatus: 'approved' } })
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
     after.hidden = false
     after.moderationStatus = 'approved'
     return { before, after }
@@ -114,6 +116,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     before.event = await eventSnapshot(input.eventId)
     if (EVENT_STATUS.has(status)) {
       await prisma.event.update({ where: { id: input.eventId }, data: { status, statusSource: 'ops' } })
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
       after.status = status
     }
     if (input.reportId) await closeReport(input.reportId, 'RESOLVED', before)

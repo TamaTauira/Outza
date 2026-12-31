@@ -11,6 +11,7 @@ import { bestSourceUrl } from '@/lib/images/source-url-client'
 import { fakePublicUrl } from '@/lib/listing-moderation'
 import { imageRightsGate } from '@/lib/image-rights'
 import { zonedWallTime } from '@/lib/zoned-time'
+import { isPrivateHost } from '@/lib/safe-url'
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const TIME = /^\d{2}:\d{2}$/
@@ -59,7 +60,7 @@ function httpsUrl(v: unknown, label: string): { url: string | null } | { error: 
   if (!/^https:\/\//i.test(raw)) return { error: `${label} must start with https://` }
   try {
     const u = new URL(raw)
-    if (u.protocol !== 'https:' || !u.hostname.includes('.')) return { error: `${label} doesn’t look like a web address` }
+    if (u.protocol !== 'https:' || !u.hostname.includes('.') || u.port || u.username || u.password || isPrivateHost(u.hostname)) return { error: `${label} doesn’t look like a web address` }
     return { url: u.toString().slice(0, 500) }
   } catch {
     return { error: `${label} doesn’t look like a web address` }

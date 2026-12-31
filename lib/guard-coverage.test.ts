@@ -398,6 +398,10 @@ export function libPinHolds(libSource: string, pin: { fn: string; guard: RegExp 
 type PublicEntry = { reason: string; sessionUse?: 'optional' | 'delegated-optional' | 'optional-app' }
 
 const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
+  'app/api/collections/judge/route.ts': {
+    reason:
+      'Guest collections judge door: it must work signed-out so device-kept guest collections can be judged against live public rows; it returns only judged public snapshots/tombstones for ids the caller already holds, never account data. Abuse controls: per-IP rate limit 30/min via takePublicIpLimit, 256KB body cap, 500 total event ids cap, no-store responses. Caveats: per-IP only; limiter fails open on counter errors.',
+  },
   'app/api/app/v1/promoters/[id]/route.ts': {
     reason:
       'Public promoter page for the native app with OPTIONAL app-bearer use: it fully works signed-out (the same public profile and board events the organiser page shows everyone); authenticateAppRequest() only adds the viewer\u2019s own following flag and never gates the handler. Abuse controls: the public-promoter judgement (private/test/consumer ids are the same 404), a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit), and no-store responses. Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
@@ -752,7 +756,7 @@ test('every route handler is guard-classified or public-with-reasons — nothing
   // act: it must happen in the same change that adds/removes a route or
   // reclassifies one, never as a drive-by to make this test pass.
   assert.equal(guardedCount, 149, 'guard-called count changed — see the pin comment above')
-  assert.equal(publicCount, 45, 'public-with-reasons count changed — see the pin comment above')
+  assert.equal(publicCount, 46, 'public-with-reasons count changed — see the pin comment above')
   console.log(
     `guard census: ${routes.length} route handlers — ${guardedCount} guard-called, ${publicCount} public-with-reasons`,
   )

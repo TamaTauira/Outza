@@ -15,6 +15,8 @@ const live = () => ({ status: 'ACTIVE', endsAt: { gt: new Date() } })
 /** GET ?ids=eventA,eventB -> live paid local recommendations attached to those itinerary events, grouped by event.
  *  Doesn't count impressions: the itinerary keeps them collapsed until the visitor opens them (see POST). */
 export async function GET(req: Request) {
+  const limit = await takePublicIpLimit(req, 'local-ads-itinerary-get', [{ limit: 60, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
+  if (!limit.allowed) return publicRateLimitResponse('Too many requests', limit.retryAfterSec)
   const parsedQuery = parseSchema(localAdsIdsQuery, { ids: new URL(req.url).searchParams.get('ids') })
   if (!parsedQuery.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
   const ids = idsFrom(parsedQuery.data.ids)
@@ -33,7 +35,9 @@ export async function GET(req: Request) {
     const school = !!event && isSchoolTreatmentRow(event)
     const venue = event && !tombstoned ? redactCommunityPublic(event).venueName : null
     const clean = (v: string | null) => v == null ? v : tombstoned || titleHeldBack(v) ? null : school ? redactSchoolNames(stripStreetAddresses(v)) : v
-    ;(picks[a.eventId] ??= []).push({ ...a, businessName: clean(a.businessName), blurb: clean(a.blurb), address: school || tombstoned ? null : a.address, host: school || tombstoned ? '' : host, venue })
+    // Metadata minimised (RED 791 Low): id + copy + host/venue
+    // only; kind/eventId do not ride inside each pick.
+    ;(picks[a.eventId] ??= []).push({ id: a.id, businessName: clean(a.businessName), blurb: clean(a.blurb), address: school || tombstoned ? null : a.address, host: school || tombstoned ? '' : host, venue })
   }
   return NextResponse.json({ picks })
 }

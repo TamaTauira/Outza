@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicSearchWordsMatch, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -222,8 +222,14 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
     if (group) {
       shown = shown.filter((e) => matchesAreaGroup(e, city, group))
     } else {
-      const want = suburb.toLowerCase()
-      shown = shown.filter((e) => (e.suburb ?? '').toLowerCase() === want)
+      // Suburb-filter oracle hold (RED 791 H-B): the SQL gather
+      // arms match raw venue/address text, so the presented row
+      // must carry the asked suburb itself — and a suburb value
+      // that is really a school/street string holds every row,
+      // however the raw fields matched it in SQL.
+      const want = suburb.trim().toLowerCase()
+      const oracleShape = schoolContentTreatment({ venueName: suburb }) || looksLikeStreetAddress(suburb)
+      shown = oracleShape ? [] : shown.filter((e) => (e.suburb ?? '').trim().toLowerCase() === want)
     }
   }
   if (isFree) shown = shown.filter((e) => !isPaidListing(e))
@@ -520,7 +526,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v21'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v22'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

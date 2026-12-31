@@ -93,11 +93,11 @@ export function listingProvenance(input: {
     lastChecked,
     checkNote: `Listings are re-checked on a schedule. This time is the last check we have stored, not a live ticket check. ${sourceOutageSentence()}`,
     otherSources: others,
-    organiserFields: fields,
-    organiserNote,
-    venueFields,
-    venueNote,
-    statusNote: reportedStatusNote(input.status, input.statusSource ? sourceLabel(input.statusSource) : null),
+    organiserFields: school ? [] : fields,
+    organiserNote: school ? null : organiserNote,
+    venueFields: school ? [] : venueFields,
+    venueNote: school ? null : venueNote,
+    statusNote: school ? null : reportedStatusNote(input.status, input.statusSource ? sourceLabel(input.statusSource) : null),
     filledNote: school ? null : filledSourceNote(input.source, input.fieldSources),
   }
 }

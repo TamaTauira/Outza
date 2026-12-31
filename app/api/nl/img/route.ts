@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { displayMasterUrl, eventPictureFrom, parseDisplayManifest } from '@/lib/images/display-spec'
+import { displayMasterUrl, displayManifestBound, eventPictureFrom, parseDisplayManifest } from '@/lib/images/display-spec'
 import { assertPublicImageUrl, categoryFillJpeg, renderEmailImageWithMeta, sourceForEmail, type EmailKind } from '@/lib/newsletter/images'
 import { nlImgQuery, parseSchema } from '@/lib/api-schemas'
 import { hasStoredImage, publicImageAllowed, redactCommunityPublic } from '@/lib/community-shared'
@@ -12,8 +12,8 @@ export const runtime = 'nodejs'
  * One observable placeholder shape for every non-serving answer
  * (RED #788 M2): refusal (non-public/redacted), imageless,
  * render-failed, invalid id and error are indistinguishable —
- * same generic art, same private/no-store cache, same constant
- * diagnostics. No category, input-width or cache oracle.
+ * same generic art, same private/no-store cache, no diagnostic
+ * headers at all (RED 791 Low). No category or cache oracle.
  * Timing is declared, not hidden (RED #789 M-B): a served
  * picture fetches/renders its source and a placeholder renders
  * generic art, so response time can differ; the placeholder
@@ -26,17 +26,15 @@ export const runtime = 'nodejs'
 const PLACEHOLDER_FLOOR_MS = 120
 async function placeholder(kind: EmailKind) {
   const started = Date.now()
-  const diag = { 'x-nl-img-served': 'image', 'x-nl-img-input-width': '0' }
   const rendered = await categoryFillJpeg('Event', kind)
   const wait = PLACEHOLDER_FLOOR_MS - (Date.now() - started)
   if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-  if (!rendered) return new NextResponse(null, { status: 404, headers: { 'x-robots-tag': 'noindex', 'cache-control': 'private, no-store', ...diag } })
+  if (!rendered) return new NextResponse(null, { status: 404, headers: { 'x-robots-tag': 'noindex', 'cache-control': 'private, no-store' } })
   return new NextResponse(new Uint8Array(rendered.body), {
     headers: {
       'content-type': rendered.contentType,
       'cache-control': 'private, no-store',
       'x-robots-tag': 'noindex',
-      ...diag,
     },
   })
 }
@@ -108,7 +106,7 @@ export async function GET(req: NextRequest) {
     // the current imageUrl may serve at all; legacy unbound and
     // mismatched derivatives never serve on any surface.
     const manifest = parseDisplayManifest(opened.imageDisplay)
-    const displayBound = !!manifest?.sourceUrl?.trim() && manifest.sourceUrl.trim() === (opened.imageUrl ?? '').trim()
+    const displayBound = displayManifestBound(manifest, opened.imageUrl)
     const displayMismatched = !!manifest?.sourceUrl && !displayBound
     const masterWidth = picture ? picture.widths[picture.widths.length - 1] : 0
     const displayUrl = picture && displayBound ? assertPublicImageUrl(displayMasterUrl(picture, 'webp')) : null
@@ -146,8 +144,6 @@ export async function GET(req: NextRequest) {
           // clients/proxies may hold longer. No recall guarantee.
           'cache-control': 'private, no-store',
           'x-robots-tag': 'noindex',
-          'x-nl-img-served': 'image',
-          'x-nl-img-input-width': '0',
         },
       })
     }

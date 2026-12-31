@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     const eventIds = stops.filter((s) => !s.id.startsWith('custom-') && !s.id.startsWith('local-')).map((s) => s.id)
     const localIds = stops.filter((s) => s.id.startsWith('local-')).map((s) => s.id.split('-')[1])
     const [events, locals] = await Promise.all([
-      eventIds.length ? prisma.event.findMany({ where: { id: { in: eventIds }, AND: [...PUBLIC_DISCOVERY_AND] }, select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, status: true, duplicateOfId: true, ...COMMUNITY_REDACTION_SELECT } }) : [],
+      eventIds.length ? prisma.event.findMany({ where: { id: { in: eventIds }, AND: [...PUBLIC_DISCOVERY_AND] }, select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, organiserName: true, imageUrl: true, latitude: true, longitude: true, status: true, duplicateOfId: true, ...COMMUNITY_REDACTION_SELECT } }) : [],
       // The Local arm carries the feed's own gate, whole (RED #787
       // H1): APPROVED, unexpired, not a duplicate, title not held
       // back — an unmoderated or pulled listing's precise pin is

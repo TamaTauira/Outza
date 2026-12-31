@@ -23,6 +23,20 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!ev) return { title: 'Event not found', robots: { index: false }, openGraph: { title: 'Event not found · VibePeep' } }
   const ended = resolveEventEnded(ev, ev.occurrences)
   const canonicalTarget = data.duplicateTarget
+  // Duplicate metadata (RED 791 M6): the copy's title/description/
+  // venue never ride metadata or OG; the canonical target's
+  // redacted title (or a generic word) is all that leaves.
+  if (canonicalTarget) {
+    const targetName = displayTitle(canonicalTarget.title)
+    return {
+      title: `${targetName} · VibePeep`,
+      description: `${targetName} on VibePeep.`,
+      alternates: { canonical: eventPath(canonicalTarget) },
+      robots: { index: false, follow: true },
+      openGraph: { title: `${targetName} · VibePeep`, description: `${targetName} on VibePeep.`, type: 'website', url: eventPath(canonicalTarget) },
+      twitter: { card: 'summary', title: `${targetName} · VibePeep`, description: `${targetName} on VibePeep.` },
+    }
+  }
   const dateLabel = new Date(ev.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
   const where = [ev.venueName, ev.suburb && ev.suburb !== ev.city && !suburbIsVenueName(ev.suburb, ev.venueName) ? ev.suburb : null, ev.city].filter(Boolean).join(', ')
   const status = ev.status === 'CANCELLED' ? 'Cancelled: ' : ev.status === 'POSTPONED' ? 'Postponed: ' : ''
@@ -43,9 +57,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: ended ? `${name} has ended · ${ev.city}` : `${status}${name} · ${dateLabel} · ${ev.city}`,
     description: desc.slice(0, 300),
-    alternates: { canonical: eventPath(canonicalTarget ?? ev) },
+    alternates: { canonical: ev.communityKey === 'school-fundraisers' ? `/events/listing-${ev.id}` : eventPath(ev) },
     robots: ended || ev.duplicateOfId ? { index: false, follow: true } : undefined,
-    openGraph: { title: ended ? `${name} has ended · ${ev.city} · VibePeep` : `${status}${name} · ${dateLabel} · ${ev.city} · VibePeep`, description: desc.slice(0, 200), type: 'website', url: eventPath(ev), images: [image] },
+    openGraph: { title: ended ? `${name} has ended · ${ev.city} · VibePeep` : `${status}${name} · ${dateLabel} · ${ev.city} · VibePeep`, description: desc.slice(0, 200), type: 'website', url: ev.communityKey === 'school-fundraisers' ? `/events/listing-${ev.id}` : eventPath(ev), images: [image] },
     twitter: {
       card: 'summary_large_image',
       title: ended ? `${name} has ended · ${ev.city} · VibePeep` : `${status}${name} · ${dateLabel} · ${ev.city} · VibePeep`,
@@ -67,11 +81,10 @@ export default async function EventPage({ params, searchParams }: Props) {
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
   const sp = await searchParams
 
-  // Duplicate main canonicalises to its public target (RED #790
-  // M6); the copy's full payload never renders as its own page.
+  // Duplicate main canonicalises to its public target (RED 790 M6); the copy's full payload never renders as its own page.
   if (core.duplicateTarget) {
     const qs = new URLSearchParams()
-    for (const [k, v] of Object.entries(sp)) for (const x of [v].flat()) if (x != null) qs.append(k, x)
+    for (const [k, v] of Object.entries(sp)) { if (!/^(utm_|ad$|ref$)/.test(k)) continue; for (const x of [v].flat()) if (x != null) qs.append(k, x) }
     const target = eventPath(core.duplicateTarget)
     permanentRedirect(qs.size ? `${target}?${qs}` : target)
   }
@@ -79,7 +92,7 @@ export default async function EventPage({ params, searchParams }: Props) {
   const canonical = eventPath(core.event)
   if (`/events/${decodeURIComponent(param)}` !== canonical) {
     const qs = new URLSearchParams()
-    for (const [k, v] of Object.entries(sp)) for (const x of [v].flat()) if (x != null) qs.append(k, x)
+    for (const [k, v] of Object.entries(sp)) { if (!/^(utm_|ad$|ref$|collection$)/.test(k)) continue; for (const x of [v].flat()) if (x != null) qs.append(k, x) }
     permanentRedirect(qs.size ? `${canonical}?${qs}` : canonical)
   }
 

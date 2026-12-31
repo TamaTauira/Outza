@@ -62,7 +62,13 @@ const fromUTC = (t: Date) => t.toISOString().slice(0, 10)
 export const addDaysStr = (d: string, n: number) => { const t = toUTC(d); t.setUTCDate(t.getUTCDate() + n); return fromUTC(t) }
 export const diffDays = (a: string, b: string) => Math.round((toUTC(b).getTime() - toUTC(a).getTime()) / 86400000)
 export const todayIn = (tz: string, now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
-export const isDateStr = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(toUTC(s).getTime())
+export const isDateStr = (s: unknown): s is string => {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const d = toUTC(s)
+  // Round-trip (RED 791 M3): 2026-02-30 rolls to March in Date
+  // arithmetic and is not a real calendar date.
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
+}
 export const isTimeStr = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s)
 
 const ORD = ['first', 'second', 'third', 'fourth', 'last']

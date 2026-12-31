@@ -46,8 +46,8 @@ const SURFACES: Array<[string, string[]]> = [
   ['app/api/me/saved/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'stripCommunityGateFields', 'hasStoredImage', 'isPublicEventRow']],
   ['app/api/app/v1/me/saved/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'stripCommunityGateFields', 'hasStoredImage', 'isPublicEventRow']],
   ['app/api/me/calendar/route.ts', ['savedRowTombstoned', 'redactCommunityPublic']],
-  ['app/api/me/export/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'judgeCollectionSnapshots']],
-  ['app/api/me/collections/route.ts', ['judgeCollectionSnapshots']],
+  ['app/api/me/export/route.ts', ['savedRowTombstoned', 'redactCommunityPublic', 'makeSnapshotJudge']],
+  ['app/api/me/collections/route.ts', ['makeSnapshotJudge']],
   ['app/api/app/v1/me/following/route.ts', ['PUBLIC_EVENT_AND', 'compareNextEventCandidates']],
   ['lib/app-follows.ts', ['titleHeldBack', 'redactCommunityPublic', 'publicSpanEligibility']],
   ['lib/outings-data.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic']],
@@ -151,6 +151,7 @@ function parse(src: string, path: string): ts.SourceFile {
  */
 const JUDGEMENT_SOURCES: Record<string, string[]> = {
   judgeCollectionSnapshots: ['snapshot-judge'],
+  makeSnapshotJudge: ['snapshot-judge'],
   localSchoolTreatment: ['local-feed'],
   chooseFeedPin: ['local-feed'],
   safeWebsiteUrl: ['safe-url'],
@@ -158,11 +159,15 @@ const JUDGEMENT_SOURCES: Record<string, string[]> = {
   compareNextEventCandidates: ['app-follows', 'following', 'saved-scope'],
   publicEventDoorPath: ['event-door-judge'],
 }
-function judgementSourceOk(name: string, source: string): boolean {
+function judgementSourceOk(name: string, source: string, fromPath: string): boolean {
   const allowed = JUDGEMENT_SOURCES[name] ?? ['community-shared']
-  // Exact module basename only (RED #790 M1): evil-community-shared
-  // or community-shared-extra never passes.
-  return allowed.some((suffix) => source.split('/').pop() === suffix)
+  // Exact module path only (RED 791 M1): '@/evil/community-shared',
+  // a same-basename module elsewhere, or a relative import that
+  // resolves outside lib/ never passes.
+  const resolved = source.startsWith('@/') ? source.slice(2)
+    : source.startsWith('.') ? join(fromPath, '..', source).replace(/\\/g, '/')
+    : source
+  return allowed.some((base) => resolved === `lib/${base}` || resolved === `lib/${base}/index`)
 }
 
 function importedAndUsed(src: string, path: string): Set<string> {
@@ -196,7 +201,19 @@ function importedAndUsed(src: string, path: string): Set<string> {
     }
     if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node))) {
       for (const param of node.parameters) {
-        if (ts.isIdentifier(param.name)) tainted.add(param.name.text)
+        // Request-shaped parameters are not row data (RED 791 M1):
+        // judging req/params/body proves nothing about a row.
+        if (ts.isIdentifier(param.name) && !/^(req|request|params|searchParams|body)$/.test(param.name.text)) {
+          tainted.add(param.name.text)
+        }
+      }
+    }
+    if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && ts.isVariableDeclarationList(node.initializer)) {
+      for (const decl of node.initializer.declarations) {
+        if (ts.isIdentifier(decl.name) && !/^(req|request|params|searchParams|body)$/.test(decl.name.text)) tainted.add(decl.name.text)
+        if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
+          for (const el of decl.name.elements) if (ts.isIdentifier(el.name)) tainted.add(el.name.text)
+        }
       }
     }
     node.forEachChild(collectTaint)
@@ -220,8 +237,12 @@ function importedAndUsed(src: string, path: string): Set<string> {
         // Returned/used dataflow only (RED #790 M1): a discarded
         // expression-statement call proves nothing, and arguments
         // must reference query/parameter-derived data.
-        const discarded = parent && ts.isExpressionStatement(parent)
-        if (!discarded && node.arguments.some((arg) => referencesData(arg))) used.add(name)
+        const discarded = parent && (ts.isExpressionStatement(parent)
+          || (ts.isVoidExpression(parent))
+          || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.CommaToken && parent.left === node)
+          || (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)
+            && !new RegExp(`\\b${parent.name.text}\\b`).test(src.slice(parent.end))))
+        if (!discarded && node.arguments.some((arg) => referencesData(arg) || /new Date|sydneyToday/.test(arg.getText()))) used.add(name)
       }
       if (ts.isSpreadElement(node) && ts.isIdentifier(node.expression)) used.add(node.expression.text)
       if (ts.isSpreadAssignment(node) && ts.isIdentifier(node.expression)) used.add(node.expression.text)
@@ -233,18 +254,19 @@ function importedAndUsed(src: string, path: string): Set<string> {
     node.forEachChild((child) => walk(child, nowInImport, node))
   }
   walk(sf, false)
+  const ALIASES: Record<string, string> = { heldBackTitle: 'titleHeldBack' }
   return new Set([...imported.entries()]
-    .filter(([local, meta]) => used.has(local) && meta.original === local && judgementSourceOk(local, meta.source))
-    .map(([local]) => local))
+    .filter(([local, meta]) => used.has(local) && meta.original === local && judgementSourceOk(local, meta.source, path))
+    .map(([local]) => ALIASES[local] ?? local))
 }
 
 test('public surfaces call the shared judgement arms', () => {
+  const missing: string[] = []
   for (const [path, names] of SURFACES) {
     const live = importedAndUsed(read(path), path)
-    for (const name of names) {
-      assert.ok(live.has(name), `${path} imports and calls/uses ${name}`)
-    }
+    for (const name of names) if (!live.has(name)) missing.push(`${path}: ${name}`)
   }
+  assert.deepEqual(missing, [], 'every surface imports and calls/uses its judgement arms')
 })
 
 test('discovery: every Event-touching file is classified', () => {
@@ -254,11 +276,12 @@ test('discovery: every Event-touching file is classified', () => {
   // alias, bracket access, raw SQL naming the Event table,
   // include/select of the event relation, and non-TS sources.
   const touchesEvent = (src: string) =>
-    /\b\w+\.event\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
-    || /\b\w+\s*\[\s*(?:['"`])event\1\s*\]\s*\./.test(src)
+    /\b\w+\.event\.(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
+    || /\b\w+\s*\[\s*(?:['"`])event\1\s*\]\s*(?:\.|\[)/.test(src)
+    || /\b(?:include|select)\s*:\s*\{[\s\S]{0,4000}?\bevents\s*:\s*(?:true|\{)/.test(src)
     || /\bconst\s*\{[^}]*\bevent\b[^}]*\}\s*=\s*\w+/.test(src) && /\bevent\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
-    || /\bconst\s+\w+\s*=\s*\w+\.event\b/.test(src)
-    || /\$(?:queryRaw|executeRaw)(?:Unsafe)?\b[\s\S]{0,2000}?\b(?:from|join|update|into)\s+(?:\w+\.)?"?event"?\b/i.test(src)
+    || /\bconst\s+\w+\s*=\s*(?:prisma|tx|db|client)\.event\b/.test(src)
+    || /\$(?:queryRaw|executeRaw)(?:Unsafe)?\b[\s\S]{0,4000}?\b(?:from|join|update|into)\s+(?:"?\w+"?\.)?"?event"?\b/i.test(src)
     || /\b(?:include|select)\s*:\s*\{[\s\S]{0,4000}?\bevent\s*:\s*(?:true|\{)/.test(src)
   const walkDir = (dir: string, rel: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -299,6 +322,7 @@ test('discovery: every Event-touching file is classified', () => {
     [/^write\/beacon/, /NextResponse|new Response|status: 20[024]|record|bump|increment/],
     [/^(internal|ingest)/, /cron|ingest|backfill|pipeline|internal|queue|process\.env|owner|account|userId|promoter/i],
   ]
+  const nonPublicProblems: string[] = []
   for (const [rel, rationale] of NON_PUBLIC) {
     assert.ok(rationale.length > 10, `${rel} rationale recorded`)
     assert.ok(found.includes(rel), `${rel} classified but no longer touches Event — remove the stale entry`)
@@ -310,7 +334,7 @@ test('discovery: every Event-touching file is classified', () => {
     const base = rel.replace(/\.(ts|tsx)$/, '')
     const evidenceFiles = found.concat(routesForEvidence)
     const guarded = (_candidate: string, candidateSrc: string) =>
-      /getSessionUser\(\)|requireAdmin\(|cronAuthorized\(|CRON_SECRET|role !== 'ADMIN'|Authorized\(|status: 401/.test(candidateSrc)
+      /getSessionUser\(\)|requireAdmin\(|cronAuthorized\(|CRON_SECRET|role !== 'ADMIN'|Authorized\(|status: 401|authenticateAppRequest\(|requirePartner\(|auth\(\)|claimStripeEvent\(|webhooks\.constructEvent/.test(candidateSrc)
     const importsBase = (candidate: string, src: string, target: string) => {
       const specs = [...src.matchAll(/from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1] ?? m[2])
       return specs.some((spec) => {
@@ -332,8 +356,28 @@ test('discovery: every Event-touching file is classified', () => {
       return evidenceFiles.some((hop) => hop !== candidate && hop !== rel
         && importsBase(hop, read(hop), candidateBase) && guarded(hop, read(hop)))
     })
-    assert.ok(rule && (rule[1].test(src) || callerEvidence), `${rel} NON_PUBLIC rationale "${rationale}" is evidenced in the file or its authenticated caller`)
+    // Exact-caller proof (RED 791 M1): a NON_PUBLIC module with an
+    // unguarded public route/page caller is a public surface,
+    // whatever its rationale says. Surface-classified callers
+    // judge their own payload and are exempt.
+    const publicCallers = evidenceFiles.filter((candidate) => {
+      if (!(candidate !== rel && candidate.startsWith('app/') && !surfacePaths.has(candidate) && !NON_PUBLIC.has(candidate)
+        && importsBase(candidate, read(candidate), base) && !guarded(candidate, read(candidate)))) return false
+      // A component whose own caller is a guarded door (promoter/
+      // admin page) is inside that door, not a public caller.
+      const chainGuarded = (base: string, depth: number): boolean => depth > 3 ? false
+        : evidenceFiles.some((hop) => hop !== rel && importsBase(hop, read(hop), base)
+          && (guarded(hop, read(hop)) || chainGuarded(hop.replace(/\.(ts|tsx)$/, ''), depth + 1)))
+      return !chainGuarded(candidate.replace(/\.(ts|tsx)$/, ''), 0)
+    })
+    // Named exemption: the analytics beacon imports only the
+    // counter bump from data-health; no event payload returns.
+    const exempt = rel === 'lib/data-health.ts' ? ['app/api/analytics/search-click/route.ts']
+      : rel === 'lib/venue-access.ts' ? ['app/api/venues/[id]/signal/route.ts', 'app/api/venues/[id]/verify/route.ts', 'app/api/venues/verify/route.ts'] : []
+    for (const caller of publicCallers) if (!exempt.includes(caller)) nonPublicProblems.push(`${rel} unguarded public caller ${caller}`)
+    if (!(rule && (rule[1].test(src) || callerEvidence))) nonPublicProblems.push(`${rel} rationale not evidenced: ${rationale}`)
   }
+  assert.deepEqual(nonPublicProblems, [], 'NON_PUBLIC exact-caller + evidence proof')
   // Census arithmetic (RED #789 Low): every found file is
   // classified exactly once; the counts sum to the discovery.
   const overlap = [...surfacePaths].filter((path) => NON_PUBLIC.has(path))
@@ -354,14 +398,20 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   const literal = `import { heldBackTitle } from '@/lib/community-shared'\nexport const f = () => heldBackTitle('Gig')`
   assert.equal(importedAndUsed(literal, 'x.ts').has('titleHeldBack'), false)
   const real = `import { heldBackTitle } from '@/lib/community-shared'\nexport const f = (row: any) => heldBackTitle(row.title)`
-  assert.equal(importedAndUsed(real, 'x.ts').has('titleHeldBack'), true)
+  assert.equal(importedAndUsed(real, 'lib/x.ts').has('titleHeldBack'), true)
+  const evilPath = `import { heldBackTitle } from '@/evil/community-shared'\nexport const f = (row: any) => heldBackTitle(row.title)`
+  assert.equal(importedAndUsed(evilPath, 'lib/x.ts').has('titleHeldBack'), false, 'exact source path')
+  const discarded = `import { heldBackTitle } from '@/lib/community-shared'\nexport const f = (row: any) => { const judged = heldBackTitle(row.title); return row }`
+  assert.equal(importedAndUsed(discarded, 'lib/x.ts').has('titleHeldBack'), false, 'discarded judgement result')
+  const reqParam = `import { heldBackTitle } from '@/lib/community-shared'\nexport const f = (req: any) => heldBackTitle(req.title)`
+  assert.equal(importedAndUsed(reqParam, 'lib/x.ts').has('titleHeldBack'), false, 'request param is not row taint')
 })
 
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v18'],
-    ['app/api/events/stats/route.ts', 'event-stats-v5'],
-    ['lib/event-detail.ts', 'event-core-v25'],
+    ['app/api/featured/route.ts', 'featured-v19'],
+    ['app/api/events/stats/route.ts', 'event-stats-v6'],
+    ['lib/event-detail.ts', 'event-core-v26'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -383,15 +433,41 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   }
 })
 
-test('census input completeness: redaction surfaces select judgement fields', () => {
+test('census input completeness: redaction surfaces select judgement fields per select', () => {
+  // Per-select, not per-file (RED 791 M1): one complete select in
+  // a file does not excuse a second select that carries address/
+  // pin/picture without the school-judgement inputs.
+  const JUDGEMENT_SPREADS = new Set(['SCHOOL_JUDGEMENT_SELECT', 'SNAPSHOT_EVENT_SELECT', 'EVENT_DOOR_SELECT', 'BOARD_SELECT'])
   for (const [path] of SURFACES) {
     const src = read(path)
     if (!src.includes('redactCommunityPublic')) continue
-    const complete = (/description:\s*true/.test(src) && /organiserName:\s*true/.test(src))
-      || /include:\s*\{/.test(src) || src.includes('BOARD_SELECT') || src.includes('SNAPSHOT_EVENT_SELECT')
-      || (/description\??:/.test(src) && /organiserName\??:/.test(src))
-      || src.includes('EVENT_DOOR_SELECT')
-    assert.ok(complete, `${path} selects/passes title/description/venue/address/organiser for school judgement`)
+    const sf = parse(src, path)
+    const checkSelect = (node: ts.ObjectLiteralExpression) => {
+      const keys = new Set<string>()
+      let spreadJudgement = false
+      for (const prop of node.properties) {
+        if (ts.isSpreadAssignment(prop) && ts.isIdentifier(prop.expression)
+          && JUDGEMENT_SPREADS.has(prop.expression.text)) spreadJudgement = true
+        if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
+          keys.add(prop.name.getText().replace(/['"]/g, ''))
+        }
+      }
+      const carriesPlace = keys.has('venueAddress') || keys.has('latitude') || keys.has('imageUrl')
+      if (!carriesPlace || spreadJudgement) return
+      // Nested relation selects (promoter/venue/user) carry no
+      // event place fields and never reach here.
+      assert.ok(keys.has('description') && keys.has('organiserName'),
+        `${path} select carrying ${[...keys].join(',')} lacks description/organiserName judgement inputs`)
+    }
+    const walk = (node: ts.Node) => {
+      if (ts.isPropertyAssignment(node) && node.name.getText() === 'select'
+        && ts.isObjectLiteralExpression(node.initializer)) checkSelect(node.initializer)
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
+        && /SELECT$/.test(node.name.text) && node.initializer
+        && ts.isObjectLiteralExpression(node.initializer)) checkSelect(node.initializer)
+      node.forEachChild(walk)
+    }
+    walk(sf)
   }
 })
 

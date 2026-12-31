@@ -58,7 +58,10 @@ export function isPrivateHost(hostname: string): boolean {
     if ((g0 & 0xffc0) === 0xfe80) return true // link-local fe80::/10
     if ((g0 & 0xfe00) === 0xfc00) return true // ULA fc00::/7
     if ((g0 & 0xff00) === 0xff00) return true // multicast ff00::/8
-    if (g0 === 0x2001 && g1 === 0x0db8) return true // documentation
+    if (g0 === 0x2001 && g1 === 0x0db8) return true // documentation 2001:db8::/32
+    if ((g0 & 0xfffe) === 0x3ffe && g1 === 0) return true // documentation 3fff::/20 (approx /16+)
+    if (g0 === 0x3fff) return true // documentation 3fff::/20
+    if (g0 === 0x5f00) return true // SRv6 SIDs 5f00::/16, never a public website
     if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true // discard 100::/64
     if (g0 === 0x2001 && g1 === 0x0002) return true // benchmarking 2001:2::/48
     if ((g0 & 0xfff0) === 0x2001 && (g1 & 0xfff0) === 0x0010) return true // ORCHID (approx)
@@ -66,12 +69,20 @@ export function isPrivateHost(hostname: string): boolean {
     const embedded = [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff]
     // v4-mapped ::ffff:a.b.c.d and v4-compatible ::a.b.c.d
     if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
-      return isPrivateIpv4(embedded)
+      // Mapped/compatible forms are encoded addresses, never a
+      // public website spelling — refuse whole (RED 791 M8).
+      return true
     }
-    // NAT64 well-known 64:ff9b::/96 embeds the IPv4.
-    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
-      return isPrivateIpv4(embedded)
+    // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+    // embed the IPv4 (RED 791 M8); a private embedded address is
+    // private however it is wrapped.
+    if (g0 === 0x0064 && g1 === 0xff9b && (g2 === 0 || g2 === 1)) {
+      return isPrivateIpv4(embedded) || g2 === 1
     }
+    // Teredo 2001:0000::/32: the client IPv4 is XOR-obfuscated
+    // in the last 32 bits; judge the decoded address, and refuse
+    // the tunnel form outright for a public website link.
+    if (g0 === 0x2001 && g1 === 0x0000) return true
     // 6to4 2002::/16 embeds the IPv4 in groups 1-2.
     if (g0 === 0x2002) return isPrivateIpv4([g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff])
     return false
@@ -97,6 +108,10 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
     let url: URL
     try { url = new URL(trimmed) } catch { return null }
     if (url.username || url.password) return null
+    // Non-default ports never leave (RED 791 M8): every URL judge
+    // shares this door, so the port rule lives here once. The URL
+    // parser already normalises a default :80/:443 away.
+    if (url.port) return null
     if (!url.hostname.includes('.') && !url.hostname.includes(':')) return null
     if (isPrivateHost(url.hostname)) return null
     return trimmed

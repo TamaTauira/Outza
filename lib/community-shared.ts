@@ -73,13 +73,37 @@ export function isHiddenFromPublic(event: { hidden?: boolean | null; moderationS
  * arm's existing trade with "Test Kitchen": a real listing literally
  * billed "QA Test — …" would be held back too.
  */
-const TITLE_SEPARATORS = [' ', '  ', '   ', '\t', '\n', '\u00a0', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u205f', '\u3000', '_', '-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2014', '\u2015', ':', '\u00ad', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff']
+// SQL arm budget (RED 791 M7): the separator cross-product was
+// 616 OR arms in every public query. The SQL layer now carries
+// the separators a substring can cheaply express (space runs,
+// tab, underscore, hyphen, colon, dot, pipe, slash, NBSP,
+// zero-width) plus leading-space spellings; the JS shaping
+// predicate (titleHeldBack, applied on every surface) carries
+// the full normalisation — quotes, fullwidth, accents and the
+// remaining unicode spaces — so no surface depends on SQL alone.
+const TITLE_SEPARATORS = [' ', '  ', '\t', '_', '-', ':', '.', '|', '/', '\u00a0', '\u200b', ' \u2014 ', ' \u2013 ', '\u2014', '\u2013']
+const PHRASE_SEPARATORS = [' ', '  ', '-', '_', '.', '|', '/']
 const HELD_BACK_TITLE_ARMS = [
   ...TITLE_SEPARATORS.flatMap((sep) => [
     { title: { startsWith: `test${sep}`, mode: 'insensitive' as const } },
     { title: { startsWith: `qa${sep}test${sep}`, mode: 'insensitive' as const } },
     { title: { startsWith: `[qa${sep}`, mode: 'insensitive' as const } },
     { title: { startsWith: `[test${sep}`, mode: 'insensitive' as const } },
+  ]),
+  ...TITLE_SEPARATORS.map((sep) => ({ title: { startsWith: `qa test${sep}`, mode: 'insensitive' as const } })),
+  { title: { startsWith: '[qa]', mode: 'insensitive' as const } },
+  { title: { startsWith: '[test]', mode: 'insensitive' as const } },
+  { title: { startsWith: 'qa test \u2014', mode: 'insensitive' as const } },
+  { title: { startsWith: 'qa test \u2013', mode: 'insensitive' as const } },
+  { title: { startsWith: 'test \u2014', mode: 'insensitive' as const } },
+  { title: { startsWith: 'test \u2013', mode: 'insensitive' as const } },
+  // Leading-space spellings (RED 791 M7): a stored " Private
+  // Event" / " Test Gig" must not walk past the startsWith arms.
+  ...[' ', '  ', '\t', '\u00a0'].flatMap((lead) => [
+    { title: { startsWith: `${lead}test `, mode: 'insensitive' as const } },
+    { title: { startsWith: `${lead}qa test`, mode: 'insensitive' as const } },
+    { title: { startsWith: `${lead}[test`, mode: 'insensitive' as const } },
+    { title: { startsWith: `${lead}[qa`, mode: 'insensitive' as const } },
   ]),
   { title: { equals: 'test', mode: 'insensitive' as const } },
   { title: { startsWith: '[test', mode: 'insensitive' as const } },
@@ -89,7 +113,7 @@ const HELD_BACK_TITLE_ARMS = [
     'private party', 'private parties', 'private function', 'private gathering',
     'invite only', 'invites only', 'invitation only', 'by invitation',
     'graduation dinner', 'graduation ball', 'school formal'].flatMap((phrase) =>
-    TITLE_SEPARATORS.map((sep) => ({
+    PHRASE_SEPARATORS.map((sep) => ({
       title: { contains: phrase.replace(/ /g, sep), mode: 'insensitive' as const },
     }))),
 ]
@@ -180,8 +204,18 @@ const PRIVATE_GATHERING_TITLE =
  */
 export function normaliseTitleForJudgement(title: string): string {
   return title
+    // Fullwidth forms fold to ASCII (NFKC), accents strip
+    // (NFKD + combining-mark removal): "Ｐｒｉｖａｔｅ" and
+    // "Prívate Évènt" judge as their plain spellings (RED 791 M7).
+    .normalize('NFKC')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '')
-    .replace(/[_\u2010-\u2015]/g, ' ')
+    // Quotes/brackets around a phrase and ./|/- style separators
+    // are word separators for judgement: '"Private Event"',
+    // "private.event", "private|event", "private/event".
+    .replace(/["‘“”«»‹›]/g, ' ')
+    .replace(/[_\u2010-\u2015./|\\]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -201,8 +235,13 @@ export function heldBackTitle(title: string): boolean {
 const TICKET_HOSTS = ['ticketmaster.com', 'ticketmaster.com.au', 'ticketek.com.au', 'ticketek.co.nz', 'eventbrite.com', 'eventbrite.com.au', 'humanitix.com', 'moshtix.com.au', 'oztix.com.au', 'trybooking.com', 'stickytickets.com.au', 'universe.com', 'dice.fm']
 function isTicketHost(url: string): boolean {
   try {
-    const host = new URL(url).hostname.toLowerCase().replace(/\.$/, '')
-    return TICKET_HOSTS.some((base) => host === base || host.endsWith(`.${base}`))
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' || parsed.port || parsed.username || parsed.password) return false
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+    // Exact ticket host or its www spelling only (RED 791 M8):
+    // an arbitrary subdomain of a ticket domain is not the
+    // ticket seller.
+    return TICKET_HOSTS.some((base) => host === base || host === `www.${base}`)
   } catch { return false }
 }
 const STREET_SUFFIX = '(?:st|street|rd|road|ave|avenue|pde|parade|dr|drive|way|cres|crescent|cl|close|lane|ln|tce|terrace|pl|place|blvd|boulevard|circuit|cct|hwy|highway|esplanade|esp|walk|row|square|sq)'
@@ -266,20 +305,31 @@ export function stripStreetAddresses(text: string): string {
  *    dance/art, Academy Awards, Primary Colours, college sport.
  * "School holidays" is a season, removed before judging.
  */
-const SCHOOL_IDIOM = /\b(old[ -]school|school of (rock|dance|art|music|driving|yoga|life)|academy awards?|primary (colours?|colors?|care|school musical)|high school musical|college (football|sport|basketball|street|road|avenue)|kindergarten cop|kinder surprise|school[- ]holidays?)\b/gi
-const SCHOOL_SUFFIX = String.raw`(?:primary\s*school|primaryschool|high\s*school|secondary(?:\s+(?:school|college))?|grammar\s*school|junior\s*school|middle\s*school|senior\s*school|infants\s*school|schools?|primary|college|academy|preschools?|pre[ -]schools?|kindergartens?|kinder|kindy|early\s+learning(?:\s+(?:centre|center))?|elc|montessori|p\.?\s?s\.?|h\.?\s?s\.?)`
-const SCHOOL_TERM = new RegExp(String.raw`\b(?:schools?|primary\s*school|primaryschool|high\s*school|secondary\s+(?:school|college)|grammar\s*school|junior\s*school|middle\s*school|senior\s*school|infants\s*school|college|academy|preschools?|pre[ -]schools?|kindergartens?|kinder|kindy|early\s+learning(?:\s+(?:centre|center))?|elc|montessori)\b`, 'i')
-// A named institution in any casing: "riverside primary",
-// "Riverside ps", "sunshine kinder", "little seeds ELC",
-// "riverside HS", "Riverside P.S." — the name word before the
-// suffix is what separates a site from a bare adjective.
-const SCHOOL_PROPER = new RegExp(String.raw`\b(?!(?:the|a|an|our|your|local|new|old|primary|high|secondary|grammar|junior|middle|senior|infants)\b)[\w'’.-]+(?:\s+[\w'’.-]+){0,3}\s+(?:primary|ps|p\.s\.|hs|h\.s\.|elc|kinder|kindergarten|preschool|pre-?school|college|academy|primaryschool)\b`, 'i')
-const SCHOOL_PC = /\bp\s*&\s*c\b/i
+const SCHOOL_IDIOM = /\b(old[ -]school|school of (rock|dance|art|music|driving|yoga|life)|academy awards?|primary (colours?|colors?|care|school musical)|high school musical|high (street|road|tea|st)|college (football|sport|basketball|street|road|avenue)|junior (football|soccer|rugby|league|club|sport|sports|athletics|tennis|cricket|hockey|netball)|kindergarten cop|kinder surprise|school[- ]holidays?|(?:academy|montessori|elc|college|primary|grammar|junior|high|secondary|kindergarten|preschool) (?:cinema|cafe|coffee|music|records|theatre|theater|restaurant|bar|hotel|gallery|museum|brewery|bakery))\b/gi
+const SCHOOL_SUFFIX = String.raw`(?:primary\s*school|primaryschool|high\s*school|highschool|secondary(?:\s+(?:school|college))?|grammar(?:\s+school)?|junior(?:\s+school)?|middle\s*school|senior\s*school|infants\s*school|schools?|primary|high|college|academy|preschools?|pre\s*schools?|kindergartens?|kinder|kindy|child\s*care|childcare|day\s*care|daycare|oshc|early\s+learning(?:\s+(?:centre|center))?|elc|montessori|p\s*s|h\s*s)`
+const SCHOOL_TERM = new RegExp(String.raw`\b(?:schools?|primary\s*school|primaryschool|high\s*school|highschool|secondary\s+(?:school|college)|grammar\s+school|junior\s+school|middle\s*school|senior\s*school|infants\s*school|college|academy|preschools?|pre\s*schools?|kindergartens?|kinder|kindy|child\s*care|childcare|day\s*care|daycare|oshc|early\s+learning(?:\s+(?:centre|center))?|elc|montessori)\b`, 'i')
+// A named institution in any casing/spelling (RED 791 H-A):
+// "RiversidePrimarySchool", "Riverside P S", "Riverside P.S",
+// "Riverside H.S", "Riverside High", "Riverside Secondary",
+// "Riverside Grammar", "Riverside Junior", "Sunshine Childcare",
+// "Little Seeds Daycare", "Riverside OSHC" — the name word before
+// the suffix separates a site from a bare adjective.
+const SCHOOL_PROPER = new RegExp(String.raw`\b(?!(?:the|a|an|our|your|local|new|old|primary|high|secondary|grammar|junior|middle|senior|infants)\b)[\w'’.-]+(?:\s+[\w'’.-]+){0,3}\s+(?:primary|high|secondary|grammar|junior|ps|p\s+s|hs|h\s+s|elc|kinder|kindergarten|preschool|pre\s*school|college|academy|primaryschool|childcare|child\s+care|daycare|day\s+care|oshc|montessori)\b`, 'i')
+const SCHOOL_PC = /\b(?:p\s*&\s*c|p\s+and\s+c|parents\s*(?:&|and)\s*citizens)\b/i
 const SCHOOL_SITE_COPY = new RegExp(String.raw`\b(?:at|held at|hosted at|located at|venue:?|in the|inside)\s+(?:the\s+)?[^.,;]{0,60}?\b${SCHOOL_SUFFIX}\b|\b${SCHOOL_SUFFIX}(?:\s+\w+){0,2}\s+(?:hall|grounds?|oval|gym|assembly|quadrangle|campus|library|classrooms?)\b`, 'i')
 const SCHOOL_EVENT_SHAPE = /\b(fete|open day|fundrais\w*|disco|market|trivia|concert|working bee|sausage sizzle|assembly|graduation|formal|reunion|fair|carols|mufti|book week|sports day|carnival)\b/i
 
 function schoolText(value: string | null | undefined): string {
-  return normaliseTitleForJudgement(value ?? '')
+  // Zero-width joins and camel/concatenated spellings split
+  // before judging (RED 791 H-A): "Riverside\u200bPrimary
+  // \u200bSchool", "RiversidePrimarySchool" and the lowercase
+  // "riversideprimaryschool" all read as the spaced name.
+  const split = (value ?? '')
+    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/\b(\w+?)(primaryschool|highschool|secondaryschool|grammarschool|juniorschool|middleschool|seniorschool|infantsschool|preschool|kindergarten|childcare|daycare)\b/gi, '$1 $2')
+  return normaliseTitleForJudgement(split)
     .replace(/\bschool[- ]holidays?\b/gi, ' ')
     .replace(SCHOOL_IDIOM, ' ')
 }
@@ -306,14 +356,14 @@ export function schoolContentTreatment(input: {
     if (SCHOOL_TERM.test(field) || SCHOOL_PROPER.test(field)) return true
     if (SCHOOL_PC.test(field)) return true
     // Bare "Primary"/"Kinder"/"ELC" as the whole venue/organiser.
-    if (/^(?:primary|kinder|kindy|elc|preschool|kindergarten|college|academy)$/i.test(field.trim())) return true
+    if (/^(?:primary|high|secondary|grammar|junior|kinder|kindy|elc|preschool|kindergarten|college|academy|childcare|daycare|oshc|montessori)$/i.test(field.trim())) return true
   }
   // Title: a named institution with an event shape, a possessive
   // host, or a P&C host; a bare term needs the event shape too.
   // "High School Musical" / "Primary Colours" are idioms above.
   if (SCHOOL_PROPER.test(title) && (SCHOOL_EVENT_SHAPE.test(title) || /['’]s\b/.test(title))) return true
   if (SCHOOL_PC.test(title) && (SCHOOL_EVENT_SHAPE.test(title) || SCHOOL_PROPER.test(title) || SCHOOL_TERM.test(`${title} ${description}`))) return true
-  if ((SCHOOL_TERM.test(title) || /\b(?:ps|p\.s\.|hs|h\.s\.)\b/i.test(title))
+  if ((SCHOOL_TERM.test(title) || /\b(?:ps|p\s+s|hs|h\s+s)\b/i.test(title))
     && SCHOOL_EVENT_SHAPE.test(title)) return true
   if (new RegExp(String.raw`\b${SCHOOL_SUFFIX}(?:'s|’s)\s+\w+`, 'i').test(title)) return true
   // Description: site copy only. A beneficiary mention with a
@@ -342,15 +392,23 @@ export function isSchoolTreatmentRow(ev: {
 
 /** Replace a named institution in copy with a generic word, any casing. */
 export function redactSchoolNames(text: string, replacement = 'the school'): string {
-  return text
-    // "<Name> P&C" / standalone P&C host.
-    .replace(/\b[\w'’.-]+(?:\s+[\w'’.-]+){0,3}\s+P\s*&\s*C\b/gi, replacement)
-    .replace(/\bP\s*&\s*C\b/gi, replacement)
-    // Named institution, lowercase included (RED #790 H1).
-    .replace(new RegExp(String.raw`\b[\w'’.-]+(?:\s+[\w'’.-]+){0,4}\s+(?:primary\s*school|primaryschool|secondary\s+college|high\s*school|grammar\s*school|junior\s*school|middle\s*school|senior\s*school|infants\s*school|primary|college|academy|preschools?|pre-?schools?|kindergartens?|kinder|kindy|early\s+learning(?:\s+(?:centre|center))?|elc|montessori|ps|p\.s\.|hs|h\.s\.)(?:'s|’s)?\b`, 'gi'), replacement)
-    .replace(/\b[\w'’.-]+(?:\s+[\w'’.-]+){0,3}\s+schools?(?:'s|’s)?\b/gi, replacement)
+  // Street first (RED 791 H-A): "12 Smith Street Primary School"
+  // must not leave the street behind once the name is replaced.
+  const noStreet = stripStreetAddresses(text)
+  return noStreet
+    // Concatenated/camel spelling as one token.
+    .replace(/\b[\w'’-]*?(?:PrimarySchool|HighSchool|SecondarySchool|GrammarSchool|JuniorSchool|MiddleSchool|SeniorSchool|InfantsSchool|primaryschool|highschool)\b/g, replacement)
+    // "<Name> P&C" / "P and C" / "Parents & Citizens" host, and standalone.
+    .replace(/\b[\w'’.-]+(?:[\s\-_]+[\w'’.-]+){0,3}[\s\-_]+(?:P\s*&\s*C|P\s+and\s+C|Parents\s*(?:&|and)\s*Citizens)\b/gi, replacement)
+    .replace(/\b(?:P\s*&\s*C|P\s+and\s+C|Parents\s*(?:&|and)\s*Citizens)\b/gi, replacement)
+    // Named institution, hyphen/underscore/street separators and
+    // every suffix spelling (RED 791 H-A). The entertainment-noun
+    // lookahead keeps false positives ("Academy Cinema",
+    // "Montessori Cafe", "ELC Music") unredacted.
+    .replace(new RegExp(String.raw`\b[\w'’.-]+(?:[\s\-_]+[\w'’.-]+){0,4}[\s\-_]+(?:primary[\s\-_]*school|secondary(?:[\s\-_]+(?:school|college))?|high[\s\-_]*school|grammar(?:[\s\-_]+school)?|junior(?:[\s\-_]+school)?|middle[\s\-_]+school|senior[\s\-_]+school|infants[\s\-_]+school|primary|high|college|academy|preschools?|pre[\s\-_]*schools?|kindergartens?|kinder|kindy|child[\s\-_]*care|day[\s\-_]*care|oshc|early[\s\-_]+learning(?:[\s\-_]+(?:centre|center))?|elc|montessori|p\.?\s*s\.?|h\.?\s*s\.?)(?:'s|’s)?\b(?!\s+(?:cinema|cafe|coffee|music|records|theatre|theater|restaurant|bar|hotel|gallery|museum)\b)`, 'gi'), replacement)
+    .replace(/\b[\w'’.-]+(?:[\s\-_]+[\w'’.-]+){0,3}[\s\-_]+schools?(?:'s|’s)?\b/gi, replacement)
     // A remaining bare institution word in school copy.
-    .replace(/\b(?:primary\s*school|primaryschool|high\s*school|preschools?|kindergartens?)\b/gi, replacement)
+    .replace(/\b(?:primary\s*school|primaryschool|high\s*school|preschools?|kindergartens?|childcare|daycare|oshc)\b/gi, replacement)
 }
 
 /** Ingested listings pass through. Community listings hide the street unless the organiser opted in, and school listings always do. */
@@ -377,6 +435,21 @@ export function redactCommunityPublic<T extends {
   orgName?: string | null
   price?: string | null
   priceNote?: string | null
+  galleryUrls?: string[] | null
+  accessibilityInfo?: string | null
+  ageRestriction?: string | null
+  transportInfo?: string | null
+  sourceEditUrl?: string | null
+  seriesKey?: string | null
+  promoterId?: string | null
+  venueId?: string | null
+  dedupeHash?: string | null
+  duplicateOfId?: string | null
+  statusSource?: string | null
+  materialConflict?: string | null
+  templateKey?: string | null
+  submissionState?: string | null
+  approvalState?: string | null
 }>(ev: T): T {
   // Flags judge on their own, communityKey or not (RED #787 M4): a
   // row whose key was cleared but whose SCHOOL / CHILDREN_IMAGE
@@ -430,9 +503,29 @@ export function redactCommunityPublic<T extends {
     if (typeof next.price === 'string') next.price = redactSchoolNames(stripStreetAddresses(next.price))
     if (typeof next.priceNote === 'string') next.priceNote = redactSchoolNames(stripStreetAddresses(next.priceNote))
     if (typeof next.description === 'string') next.description = redactSchoolNames(stripStreetAddresses(next.description))
+    // Detail-door fields (RED 791 H-C): gallery pictures are the
+    // school's pictures, accessibility/transport/age copy can
+    // name the site/street, and source-edit/series/promoter/
+    // venue/dedupe identifiers link straight back to the
+    // institution record — none ride a school payload.
+    if ('galleryUrls' in next) next.galleryUrls = []
+    if (typeof next.accessibilityInfo === 'string') next.accessibilityInfo = redactSchoolNames(stripStreetAddresses(next.accessibilityInfo))
+    if (typeof next.transportInfo === 'string') next.transportInfo = redactSchoolNames(stripStreetAddresses(next.transportInfo))
+    if (typeof next.ageRestriction === 'string') next.ageRestriction = redactSchoolNames(stripStreetAddresses(next.ageRestriction))
+    if ('sourceEditUrl' in next) next.sourceEditUrl = null
+    if ('seriesKey' in next) next.seriesKey = null
+    if ('promoterId' in next) next.promoterId = null
+    if ('venueId' in next) next.venueId = null
+    if ('dedupeHash' in next) next.dedupeHash = null
+    if ('statusSource' in next && typeof next.statusSource === 'string') next.statusSource = redactSchoolNames(next.statusSource)
+    if ('materialConflict' in next) next.materialConflict = null
+    if ('templateKey' in next) next.templateKey = null
   }
   const flaggedImage = flags.includes('SCHOOL_IMAGE') || flags.includes('CHILDREN_IMAGE')
-  if (ev.childrenInImage || flaggedImage || (school && !ev.imageKidSafe)) next.imageUrl = null
+  if (ev.childrenInImage || flaggedImage || (school && !ev.imageKidSafe)) {
+    next.imageUrl = null
+    if ('galleryUrls' in next) next.galleryUrls = []
+  }
   return next
 }
 
@@ -627,7 +720,18 @@ export function publicSearchWordsMatch(row: {
   const blob = [row.title, row.suburb, row.city, row.category, ...(row.subTags ?? []),
     row.venueName, row.venueAddress, row.description]
     .filter(Boolean).join(' ').toLowerCase()
-  return required.every((word) => blob.includes(word))
+  // Word boundaries (RED 791 H-B): a fragment ("rivers", "iver")
+  // must not confirm a presented word by substring. A search word
+  // matches a whole presented word, or a presented word it is a
+  // prefix of only when it is at least 4 chars and the presented
+  // word is a tag/category-style token — plain substring never.
+  const presented = new Set(blob.split(/[^a-z0-9]+/).filter(Boolean))
+  return required.every((word) => {
+    const clean = word.replace(/[^a-z0-9]/g, '')
+    if (!clean) return false
+    if (presented.has(clean)) return true
+    return clean.length >= 4 && [...presented].some((token) => token.startsWith(clean) && token.length - clean.length <= 2)
+  })
 }
 
 export function savedRowTombstoned(ev: {

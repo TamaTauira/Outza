@@ -43,7 +43,7 @@ export function serialiseLocalAdUrl(raw: string): string | null {
   if (!/^https?:\/\//i.test(s)) s = `https://${s}`
   try {
     const u = new URL(s)
-    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.')) return null
+    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.') || u.port || u.username || u.password) return null
     return u.toString()
   } catch { return null }
 }

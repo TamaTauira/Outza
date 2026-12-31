@@ -4,7 +4,7 @@ import { getSessionUser, unauthorized } from '@/lib/session'
 import { buildConsumerExport, NEWSLETTER_CLICKS_PER_SEND_CAP, secretKeyPaths } from '@/lib/account-data'
 import { COMMUNITY_REDACTION_SELECT, isSchoolTreatmentRow, redactCommunityPublic, redactSchoolNames, savedRowTombstoned, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 import { isDateStr, isTimeStr } from '@/lib/local-shared'
-import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT, type CollectionSnapshot } from '@/lib/snapshot-judge'
+import { makeSnapshotJudge, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT, type CollectionSnapshot } from '@/lib/snapshot-judge'
 import { cleanItineraryItems } from '@/lib/itinerary-sync'
 
 export const dynamic = 'force-dynamic'
@@ -221,26 +221,27 @@ export async function GET() {
     ...planEventIds,
   ])]
   const judgeIds = allJudgeIds.slice(0, 2000)
+  // DB errors propagate (RED 791 M3): an outage must not mint a
+  // full export of tombstones that reads as "everything pulled".
   const [judgeEvents, judgeLocals] = judgeIds.length ? await Promise.all([
-    prisma.event.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_EVENT_SELECT })
-      .catch((err) => { console.error('[export] snapshot judge failed', err); return [] }),
-    prisma.localListing.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_LOCAL_SELECT })
-      .catch((err) => { console.error('[export] local snapshot judge failed', err); return [] }),
+    prisma.event.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_EVENT_SELECT }),
+    prisma.localListing.findMany({ where: { id: { in: judgeIds } }, select: SNAPSHOT_LOCAL_SELECT }),
   ]) : [[], []]
-  const judgeOne = (snap: CollectionSnapshot) => judgeCollectionSnapshots([snap], judgeEvents as never, judgeLocals as never)[0]!
+  const judgeOne = makeSnapshotJudge(judgeEvents as never, judgeLocals as never)
+  const judgeIdSet = new Set(judgeIds)
   const liveById = new Map((judgeEvents as { id: string }[]).map((e) => [e.id, e]))
   const judgedCollections = collections.map((c) => ({
     ...c,
     events: (Array.isArray(c.events) ? c.events.slice(0, 500) : []).map(snapshotOf)
       .filter((e): e is CollectionSnapshot => !!e)
-      .map((e) => judgeIds.includes(e.id) ? judgeOne(e) : { ...e, title: 'Listing no longer available', time: null, venueName: '', suburb: null, city: null, category: null, imageUrl: null, isFree: false, price: null, href: null }),
+      .map((e) => judgeIdSet.has(e.id) ? judgeOne(e) : { ...e, title: 'Listing no longer available', time: null, venueName: '', suburb: null, city: null, category: null, imageUrl: null, isFree: false, price: null, href: null }),
   }))
   const judgedItinerary = itinerary ? {
     ...itinerary,
     items: itineraryItems.map((item) => {
       if (item.kind === 'custom') return item
       const snap = snapshotOf(item)
-      const judged = snap && judgeIds.includes(item.id) ? judgeOne(snap) : null
+      const judged = snap && judgeIdSet.has(item.id) ? judgeOne(snap) : null
       if (!judged || judged.title === 'Listing no longer available') {
         return { ...item, title: 'Listing no longer available', venueName: null, suburb: null, href: null, place: null, city: null, lat: null, lng: null, imageUrl: null, note: null, okWith: undefined, adId: null, stopCategory: null, order: null, geoFailed: undefined, endDate: null, endTime: null, time: null }
       }
@@ -253,8 +254,9 @@ export async function GET() {
     name: titleHeldBack(plan.name) ? 'Together plan' : plan.name,
     items: plan.items.map((item) => {
       if (!item.eventId) return { ...item, title: titleHeldBack(item.title ?? '') ? 'Listing no longer available' : item.title, address: item.address ? stripStreetAddresses(item.address) : null }
-      const snap = snapshotOf({ id: item.eventId, title: item.title, date: plan.planDate?.toISOString().slice(0, 10) ?? '' })
-      const judged = snap && judgeIds.includes(item.eventId) ? judgeOne(snap) : null
+      const planDate = plan.planDate && !Number.isNaN(plan.planDate.getTime()) ? plan.planDate.toISOString().slice(0, 10) : ''
+      const snap = snapshotOf({ id: item.eventId, title: item.title, date: isDateStr(planDate) ? planDate : '1970-01-01' })
+      const judged = snap && judgeIdSet.has(item.eventId) ? judgeOne(snap) : null
       if (!judged || judged.title === 'Listing no longer available') {
         return { ...item, title: 'Listing no longer available', address: null, note: null, startTime: null, endTime: null, latitude: null, longitude: null }
       }

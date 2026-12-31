@@ -72,15 +72,22 @@ export function shouldBackfill(row: {
 
 /** Upcoming originals, plus the home Humanitix PNG wherever it sits. Failed tries stay out. */
 export function backfillWhere(today: Date): Prisma.EventWhereInput {
+  // Queue shape (RED 791 M2): no tautology arm. A row queues only
+  // when it has no derivative yet (width/manifest absent), is
+  // pending, or its manifest carries no source binding to rebind.
+  // A ready bound row (width + sourceUrl) never queues, so a
+  // batch ordered by date/id cannot starve behind finished rows.
+  // A ready-but-mismatched binding cannot be expressed as a
+  // column comparison in Prisma; shouldBackfill judges it for
+  // rows the queue admits on another arm, and the width-null arm
+  // is cleared by prepareEventDisplay on every store.
   const stillOpen = {
     imageUrl: { not: null },
     OR: [
       { imageWidth: null },
-      // Legacy ready-but-unbound / mismatched manifests rebind:
-      // bound rows carry sourceUrl; exact equality is judged in
-      // shouldBackfill, this arm only admits candidates.
+      { imageDisplay: { equals: PrismaNs.DbNull } },
+      { imageDisplay: { path: ['pending'], equals: true } },
       { imageDisplay: { path: ['sourceUrl'], equals: PrismaNs.DbNull } },
-      { NOT: { imageDisplay: { path: ['sourceUrl'], equals: PrismaNs.DbNull } } },
     ],
     AND: [{ OR: [
       { imageDisplay: { equals: PrismaNs.DbNull } },

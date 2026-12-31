@@ -1,5 +1,36 @@
 /** Shared (client-safe) image pipeline constants and payload helpers. */
 
+/**
+ * Binding URL normalisation (RED 791 M2): the same picture spelled
+ * with a trailing slash, host casing, a default port, percent-
+ * encoding or query-parameter order is the same source; a
+ * different host/path/query value is not. Signed query values are
+ * preserved (sorted by key only), never dropped.
+ */
+export function normaliseBindingUrl(value: string | null | undefined): string | null {
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+  try {
+    const url = new URL(trimmed)
+    url.hostname = url.hostname.toLowerCase().replace(/\.$/, '')
+    if ((url.protocol === 'https:' && url.port === '443') || (url.protocol === 'http:' && url.port === '80')) url.port = ''
+    url.hash = ''
+    let path = url.pathname.replace(/\/+$/, '') || '/'
+    try { path = path.split('/').map((seg) => encodeURIComponent(decodeURIComponent(seg))).join('/') } catch { /* keep raw path */ }
+    const params = [...url.searchParams.entries()].sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv))
+    const query = params.length ? `?${new URLSearchParams(params).toString()}` : ''
+    return `${url.protocol}//${url.host}${path}${query}`
+  } catch {
+    return trimmed.replace(/\/+$/, '')
+  }
+}
+
+export function bindingUrlsMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = normaliseBindingUrl(a)
+  const right = normaliseBindingUrl(b)
+  return !!left && !!right && left === right
+}
+
 export type VariantKind = 'card' | 'featured' | 'hero' | 'square'
 
 /** Target output sizes. The largest width is the spec size; smaller widths are responsive variants. */
@@ -49,17 +80,12 @@ export function srcSet(m: VariantManifest, kind: VariantKind, fmt: string): stri
  */
 export function publicImageAsset(
   asset: { status?: string | null; width?: number | null; height?: number | null; variants?: unknown; sourceUrl?: string | null } | null | undefined,
-  expectedSourceUrl?: string | null,
+  // Required, not opt-in (RED 791 M2): a caller that cannot name
+  // the current source gets no asset, by type and at runtime.
+  expectedSourceUrl: string | null | undefined,
 ): { width: number | null; height: number | null; variants: VariantManifest; lowQuality?: boolean } | null {
   if (!asset || !['OK', 'ENHANCED', 'LOW_RES', 'REVIEW'].includes(asset.status ?? '')) return null
-  // Binding (RED #790 M2): when the caller names the current
-  // source, the asset must be that source's derivative, trimmed
-  // both sides; unbound/mismatched/omitted fails closed. The
-  // sourceUrl itself never rides the public shape.
-  if (expectedSourceUrl !== undefined) {
-    if (!asset.sourceUrl?.trim() || !expectedSourceUrl?.trim()
-      || asset.sourceUrl.trim() !== expectedSourceUrl.trim()) return null
-  }
+  if (!bindingUrlsMatch(asset.sourceUrl, expectedSourceUrl)) return null
   // LOW_RES is pipeline status, but the holding decision it drives is
   // public behaviour: expose it as a bare boolean (asset level, and
   // inside variants where the app resolver already reads it) with no

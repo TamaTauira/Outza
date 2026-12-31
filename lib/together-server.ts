@@ -186,9 +186,10 @@ function planPayload(plan: PlanRow, who: Actor) {
     planDate: plan.planDate ? plan.planDate.toISOString().slice(0, 10) : null,
     isCreator,
     me: plan.members.find(mine)?.name ?? who.name,
-    members: plan.members.map((m) => m.name),
+    members: plan.members.slice(0, 100).map((m) => m.name),
     myVote,
-    items,
+    items: items.slice(0, 100),
+    truncated: plan.items.length > 100 || plan.votes.length > 500 || plan.members.length > 100,
   }
 }
 
@@ -196,9 +197,9 @@ export async function loadPlan(token: string, who: Actor) {
   const plan = await prisma.togetherPlan.findUnique({
     where: { token },
     include: {
-      items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, include: { event: { select: eventSelect } } },
-      votes: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 1000, select: { itemId: true, userId: true, guestKey: true } },
-      members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, select: { name: true, userId: true, guestKey: true } },
+      items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 101, include: { event: { select: eventSelect } } },
+      votes: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 501, select: { itemId: true, userId: true, guestKey: true } },
+      members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 101, select: { name: true, userId: true, guestKey: true } },
     },
   })
   if (!plan) return null
@@ -206,9 +207,9 @@ export async function loadPlan(token: string, who: Actor) {
   const fresh = await prisma.togetherPlan.findUnique({
     where: { id: plan.id },
     include: {
-      items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, include: { event: { select: eventSelect } } },
-      votes: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 1000, select: { itemId: true, userId: true, guestKey: true } },
-      members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 200, select: { name: true, userId: true, guestKey: true } },
+      items: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 101, include: { event: { select: eventSelect } } },
+      votes: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 501, select: { itemId: true, userId: true, guestKey: true } },
+      members: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 101, select: { name: true, userId: true, guestKey: true } },
     },
   })
   if (!fresh) return null

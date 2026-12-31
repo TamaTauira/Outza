@@ -4,7 +4,7 @@
  * Venue rights and event rights are separate. Event.venueId is a location, never a grant.
  * A model score is never an ownership decision.
  */
-import { safeSocialUrl, safeWebsiteUrl } from '@/lib/safe-url'
+import { isPrivateHost, safeSocialUrl, safeWebsiteUrl } from '@/lib/safe-url'
 
 export const VENUE_ROLES = ['ADMINISTRATOR', 'MANAGER'] as const
 export type VenueRole = (typeof VENUE_ROLES)[number]
@@ -485,7 +485,7 @@ function usableHttp(value?: string | null): string | null {
   if (!value) return null
   try {
     const url = new URL(value)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.port || url.username || url.password || isPrivateHost(url.hostname)) return null
     return url.toString()
   } catch {
     return null

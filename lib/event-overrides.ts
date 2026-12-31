@@ -6,6 +6,7 @@
 import { prisma } from '@/lib/db'
 import { scheduleFields } from '@/lib/listing-window'
 import { parsePriceRange } from '@/lib/quality'
+import { isPrivateHost } from '@/lib/safe-url'
 import {
   OVERRIDE_FIELDS,
   VENUE_CORRECTION_FIELDS,
@@ -365,7 +366,7 @@ export async function restoreOverride(userId: string, eventId: string, field: st
 function httpsImage(value: string): string | null {
   try {
     const url = new URL(value)
-    if (url.protocol !== 'https:') return null
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || isPrivateHost(url.hostname)) return null
     return url.toString().slice(0, 2000)
   } catch {
     return null

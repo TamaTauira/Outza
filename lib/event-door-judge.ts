@@ -36,10 +36,21 @@ function pathFor(row: DoorRow): string {
 export async function publicEventDoorPath(row: DoorRow | null | undefined): Promise<string | null> {
   if (!row || !otherwisePublic(row)) return null
   if (row.duplicateOfId) {
-    const target = await prisma.event.findUnique({
-      where: { id: row.duplicateOfId }, select: EVENT_DOOR_SELECT,
-    }).catch(() => null)
-    if (!target || !isPublicEventRow(target)) return null
+    // Chains resolve to the final public target; self/cycle
+    // discloses nothing (RED 791 M6).
+    const seen = new Set<string>([row.id])
+    let cursor: string | null = row.duplicateOfId
+    let target: DoorRow | null = null
+    for (let hop = 0; hop < 8 && cursor; hop++) {
+      if (seen.has(cursor)) return null
+      seen.add(cursor)
+      target = await prisma.event.findUnique({
+        where: { id: cursor }, select: EVENT_DOOR_SELECT,
+      }).catch(() => null)
+      if (!target) return null
+      cursor = target.duplicateOfId ?? null
+    }
+    if (cursor || !target || !isPublicEventRow(target)) return null
     return pathFor(target)
   }
   if (row.status === 'CANCELLED') return pathFor(row)

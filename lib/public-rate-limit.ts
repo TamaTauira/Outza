@@ -74,6 +74,7 @@ export const BEACON_LIMIT_PER_MINUTE = 120
 export const LOCAL_ADS_ITINERARY_LIMIT_PER_MINUTE = 10
 export const SUGGESTION_LIMIT_PER_HOUR = 10
 export const SPONSORSHIP_QUOTE_LIMIT_PER_HOUR = 10
+export const COLLECTIONS_JUDGE_LIMIT_PER_MINUTE = 30
 
 export type PublicLimitWindow = { limit: number; windowMs: number; label: string }
 
