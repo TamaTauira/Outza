@@ -24,11 +24,11 @@ export async function GET(req: Request) {
   const ids = idsFrom(parsedQuery.data.ids)
   if (!ids.length) return NextResponse.json({ picks: {}, truncated: false })
   const ads = await prisma.localAd.findMany({
-    where: { eventId: { in: ids }, ...live() }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }], take: 200,
+    where: { eventId: { in: ids }, ...live() }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }], take: 201,
     select: { id: true, eventId: true, kind: true, businessName: true, blurb: true, address: true, url: true, event: { select: { venueName: true, venueAddress: true, suburb: true, description: true, organiserName: true, ...PUBLIC_JUDGEMENT_SELECT, ...COMMUNITY_REDACTION_SELECT } } },
   })
   const picks: Record<string, unknown[]> = {}
-  for (const { url, event, ...a } of ads) {
+  for (const { url, event, ...a } of ads.slice(0, 200)) {
     let host = ''
     try { host = new URL(url).hostname.replace(/^www\./, '') } catch {}
     // Venue judged/redacted like every public surface: a pulled
@@ -44,7 +44,7 @@ export async function GET(req: Request) {
     if (!businessName || !blurb) continue
     ;(picks[a.eventId] ??= []).push({ id: a.id, businessName, blurb, address: school || tombstoned ? null : a.address, host: school || tombstoned ? '' : host, venue })
   }
-  return NextResponse.json({ picks, truncated: idsTruncated(parsedQuery.data.ids) || ads.length >= 200 })
+  return NextResponse.json({ picks, truncated: idsTruncated(parsedQuery.data.ids) || ads.length > 200 })
 }
 
 /** POST { ids: adIds } -> counts one impression when a visitor opens the suggestions between their stops. */

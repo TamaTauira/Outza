@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicSearchWordsMatch, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -93,6 +93,7 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
           publicVenueMatch(w),
           { suburb: { contains: w, mode: 'insensitive' } },
           publicAddressMatch(w),
+          publicDescriptionMatch(w),
           // The catalogue's own tags are a match arm for the person's word,
           // the way Ask's text clause already treats them: a jazz night the
           // catalogue tags 'Jazz' matches even when its title never says
@@ -190,7 +191,7 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
     const hidePin = (!!listed.communityKey && listed.locationVisibility !== 'PRECISE') || !!listed.isOnline
     const pin = hidePin ? { lat: null, lng: null } : correctPin(listed.latitude, listed.longitude, place, listed.city)
     // Gate + judgement-only fields do not ride the payload.
-    const { description: _description, organiserName: _organiserName, ...rest } = stripCommunityGateFields(listed)
+    const { organiserName: _organiserName, ...rest } = stripCommunityGateFields(listed)
     return { ...rest, suburb: place.suburb ?? listed.suburb, latitude: pin.lat, longitude: pin.lng }
   })
   if (city && CITY_NAMES.includes(city)) {
@@ -213,8 +214,12 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
   // row; every search word must be in the presented fields.
   if (search) {
     const words = search.split(/\s+/).map((w) => w.trim()).filter((w) => w.length > 1).slice(0, 6)
+    // Presented description (RED 793 M2): the redacted
+    // description the detail page publishes is a search field;
+    // it is stripped from the board payload right after.
     shown = shown.filter((e) => publicSearchWordsMatch(e, words))
   }
+  shown = shown.map(({ description: _description, ...rest }) => rest) as typeof shown
   shown = collapseShowings(shown)
   if (categories.length) shown = shown.filter((e) => categories.includes(e.category))
   if (suburb) {
@@ -227,19 +232,8 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
       // must carry the asked suburb itself — and a suburb value
       // that is really a school/street string holds every row,
       // however the raw fields matched it in SQL.
-      const fold = (v: string) => v.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
-      const want = fold(suburb)
-      const oracleShape = schoolContentTreatment({ venueName: suburb }) || looksLikeStreetAddress(suburb)
-      // Legitimate board suburb (RED 792 H3): the presented
-      // suburb itself, or the suburb as a whole phrase in the
-      // presented (public) venue/address — a listing filed
-      // under a neighbouring suburb name whose public address
-      // says the asked suburb is in that suburb. Raw fields
-      // never count: e here is the redacted row.
-      shown = oracleShape ? [] : shown.filter((e) =>
-        fold(e.suburb ?? '') === want
-        || ` ${fold(e.venueName ?? '')} `.includes(` ${want} `)
-        || ` ${fold(e.venueAddress ?? '')} `.includes(` ${want} `))
+      const oracleShape = schoolContentTreatment({ venueName: suburb }) || looksLikeStreetAddress(suburb) || !suburb.trim()
+      shown = oracleShape ? [] : shown.filter((e) => presentedSuburbMatches(e, suburb))
     }
   }
   if (isFree) shown = shown.filter((e) => !isPaidListing(e))
@@ -536,7 +530,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v23'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v24'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

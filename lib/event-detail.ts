@@ -19,8 +19,9 @@ import { recordSignal } from '@/lib/event-signals'
 import { canManageEvent, ownershipPresentation } from '@/lib/event-overrides'
 import { VENUE_MANAGED_LABEL } from '@/lib/ownership'
 import { recordCampaignConversion } from '@/lib/sponsorship-store'
-import { filterPublicEventRows, isHiddenFromPublic, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_DISCOVERY_AND, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields, titleHeldBack } from '@/lib/community-shared'
+import { filterPublicEventRows, isCancelledStatus, isHiddenFromPublic, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_DISCOVERY_AND, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields, titleHeldBack, SCHOOL_JUDGEMENT_SELECT } from '@/lib/community-shared'
 import { listingProvenance } from '@/lib/listing-provenance'
+import { judgedChainFinal, resolveDuplicateChain } from '@/lib/event-door-judge'
 import { contributedFieldSources } from '@/lib/source-record'
 import { areaForPostcode, includeInAudience } from '@/lib/profile-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
@@ -97,29 +98,10 @@ async function queryEventCore(id: string) {
   // self/cycle detection (RED 791 M6): A->B->C serves C's
   // canonical, A->A and A->B->A serve nothing.
   let duplicateFinalId: string | null = null
+  if (event.duplicateOfId && isCancelledStatus(event.status)) return null
   if (event.duplicateOfId) {
-    const seen = new Set<string>([event.id])
-    let cursor: string | null = event.duplicateOfId
-    type DupRow = { id: string; title: string; deletedAt: Date | null; approvalState: string | null; hidden: boolean; moderationStatus: string | null; status: string | null; duplicateOfId: string | null }
-    let finalRow: DupRow | null = null
-    // Deep chains resolve (RED 792 M6: 32 hops, cycle-guarded),
-    // and every intermediate hop is judged on its own public
-    // state ignoring only its duplicate pointer — a chain
-    // through a hidden/cancelled/held-back copy serves nothing,
-    // however public the final target is.
-    for (let hop = 0; hop < 32 && cursor; hop++) {
-      if (seen.has(cursor)) return null
-      seen.add(cursor)
-      const row: DupRow | null = await prisma.event.findUnique({
-        where: { id: cursor },
-        select: { id: true, title: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
-      }).catch(() => null)
-      if (!row) return null
-      if (!isPublicEventRow({ ...row, duplicateOfId: null })) return null
-      finalRow = row
-      cursor = row.duplicateOfId
-    }
-    if (cursor || !finalRow || !isPublicEventRow(finalRow)) return null
+    const finalRow = judgedChainFinal(await resolveDuplicateChain(event.id, event.duplicateOfId))
+    if (!finalRow) return null
     duplicateFinalId = finalRow.id
   }
   const redacted = redactCommunityPublic(event)
@@ -178,7 +160,7 @@ async function queryEventCore(id: string) {
   // PR #673 red review 3.1: the P1-010 count was first inserted as
   // element 2 while promoterPublished sat last here, shifting every
   // binding after tiers; the count now sits last in both.)
-  const [tiers, duplicateTarget, fieldSources, showingSiblings, promoterPublished] = await Promise.all([
+  const [tiers, duplicateTarget, fieldSourcesRaw, showingSiblings, promoterPublished] = await Promise.all([
     activeTierMap([event.id]),
     duplicateFinalId
       ? prisma.event.findUnique({
@@ -189,7 +171,7 @@ async function queryEventCore(id: string) {
     contributedFieldSources(event.id, event.source),
     prisma.event.findMany({
       where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
-      select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, deletedAt: true, approvalState: true, isFree: true, price: true, priceMin: true, priceMax: true },
+      select: { ...SCHOOL_JUDGEMENT_SELECT, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, deletedAt: true, approvalState: true, isFree: true, price: true, priceMin: true, priceMax: true },
     }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; status: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
     // P1-010 (LAST element, matching promoterPublished last above):
     // the same published-listing count the organiser page gate
@@ -199,6 +181,8 @@ async function queryEventCore(id: string) {
       ? prisma.event.count({ where: { promoterId: event.promoter.id, ...publicListingFilter() } }).catch(() => 0)
       : Promise.resolve(0),
   ])
+  const schoolRowEarly = isSchoolTreatmentRow(event)
+  const fieldSources = schoolRowEarly ? null : fieldSourcesRaw
   const visibleSiblings = filterPublicEventRows(showingSiblings)
   const priceFields = resolveShowingPriceFields([event, ...publicShowingSiblings(event, visibleSiblings)])
   // Stamp the resolved price on the row this payload is built from:
@@ -217,10 +201,20 @@ async function queryEventCore(id: string) {
     6,
   ).map((row) => {
     const shaped = stripCommunityGateFields(sanitisePublicImage(presentListing(redactCommunityPublic(row)))) as Record<string, unknown>
-    delete shaped.deletedAt; delete shaped.approvalState; delete shaped.hidden
-    delete shaped.moderationStatus; delete shaped.status; delete shaped.duplicateOfId
-    delete shaped.description; delete shaped.organiserName
-    return shaped
+    // Related nested allowlist (RED 793 M1): picked fields only.
+    const RELATED_FIELDS = ['id', 'title', 'date', 'endDate', 'time', 'endTime', 'startsAt', 'endsAt',
+      'venueName', 'venueAddress', 'suburb', 'city', 'isOnline', 'category', 'subTags', 'isLGBTI',
+      'isFree', 'price', 'priceMin', 'priceMax', 'imageUrl', 'imageWidth', 'imageHeight', 'imageColor',
+      'imageBlur', 'imageDisplay', 'imageAsset', 'ticketUrl', 'sourceUrl', 'organiserUrl', 'latitude',
+      'longitude', 'seriesKey', 'communityKey', 'occurrences']
+    const pickedRelated: Record<string, unknown> = {}
+    for (const field of RELATED_FIELDS) if (field in shaped) pickedRelated[field] = shaped[field]
+    pickedRelated.occurrences = Array.isArray(shaped.occurrences)
+      ? (shaped.occurrences as Record<string, unknown>[]).map((o) => ({
+          startsAt: o.startsAt, endsAt: o.endsAt, timezone: o.timezone, allDay: o.allDay, status: o.status,
+        }))
+      : shaped.occurrences
+    return pickedRelated
   })
 
   const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, venue: _venueRecord, dedupeHash: _dedupe, sourceEditUrl: _sourceEdit, materialConflict: _conflict, templateKey: _template, submissionState: _submission, approvalState: _approval, priceCheckedAt: _priceChecked, priceUnknownReason: _priceReason, imageLocked: _imageLocked, imageLookupAt: _imageLookup, organiserEditedAt: _organiserEdited, shares: _shares, itineraryAdds: _itineraryAdds, ...rest } = redacted as typeof redacted & { venue?: { address: string | null } | null }
@@ -247,10 +241,10 @@ async function queryEventCore(id: string) {
     'id', 'title', 'description', 'date', 'endDate', 'time', 'endTime', 'allDay',
     'startsAt', 'endsAt', 'timezone', 'venueName', 'venueAddress', 'isOnline',
     'suburb', 'city', 'latitude', 'longitude', 'category', 'subTags', 'isLGBTI',
-    'isFree', 'price', 'priceMin', 'priceMax', 'feesIncluded', 'imageUrl',
+    'isFree', 'price', 'priceNote', 'priceMin', 'priceMax', 'feesIncluded', 'imageUrl',
     'imageWidth', 'imageHeight', 'imageColor', 'imageBlur', 'imageDisplay',
     'imageAsset', 'galleryUrls', 'ticketUrl', 'sourceUrl', 'organiserName',
-    'organiserUrl', 'source', 'sources', 'status', 'recurrence', 'seriesKey',
+    'organiserUrl', 'status', 'recurrence', 'seriesKey',
     'venueId', 'promoterId', 'communityKey', 'accessibilityInfo',
     'ageRestriction', 'transportInfo', 'capacity', 'lastVerifiedAt',
     'updatedAt', 'createdAt', 'occurrences',
@@ -258,6 +252,23 @@ async function queryEventCore(id: string) {
   const picked: Record<string, unknown> = {}
   for (const field of DETAIL_FIELDS) if (field in presented) picked[field] = presented[field]
   picked.isDuplicate = !!rest.duplicateOfId
+  // Nested allowlists (RED 793 M1): image manifests and
+  // occurrences are picked field by field, never spread whole.
+  const pickNested = (value: unknown, fields: string[]): unknown => {
+    if (!value || typeof value !== 'object') return value ?? null
+    const out: Record<string, unknown> = {}
+    for (const field of fields) if (field in (value as Record<string, unknown>)) out[field] = (value as Record<string, unknown>)[field]
+    return out
+  }
+  picked.imageAsset = pickNested(picked.imageAsset, ['width', 'height', 'variants', 'lowQuality'])
+  if (picked.imageAsset && typeof picked.imageAsset === 'object') {
+    const asset = picked.imageAsset as Record<string, unknown>
+    asset.variants = pickNested(asset.variants, ['base', 'sizes', 'v', 'lowQuality'])
+  }
+  picked.imageDisplay = pickNested(picked.imageDisplay, ['base', 'sizes', 'v', 'lowQuality', 'width', 'height'])
+  picked.occurrences = Array.isArray(picked.occurrences)
+    ? (picked.occurrences as Record<string, unknown>[]).map((o) => pickNested(o, ['startsAt', 'endsAt', 'timezone', 'allDay', 'status']))
+    : picked.occurrences
   const schoolRow = isSchoolTreatmentRow(event)
   const payload = {
     event: {
@@ -271,37 +282,41 @@ async function queryEventCore(id: string) {
       promoTier: tiers[event.id] ?? null,
       quality: {
         status: statusInfo(event.status, schoolRow ? null : event.statusSource),
-        price: priceSummary(event),
+        price: priceSummary(redacted),
         recurrence: publicRecurrenceLabel(event.recurrence),
         sources: [...new Set([redacted.source, ...(redacted.sources ?? [])].filter(Boolean))].map((s) => sourceLabel(s as string)),
         checkedAt: (event.lastVerifiedAt ?? event.updatedAt).toISOString(),
-        schedule: scheduleCue(event),
+        schedule: scheduleCue(redacted),
       },
-      organiserUpdate: presentation.notice,
-      venueUpdate: 'venueNotice' in presentation ? presentation.venueNotice : null,
-      organiserClaimed: presentation.organiserClaimed,
-      listingCaution: presentation.caution,
-      venueManagedLabel: presentation.venueManaged ? VENUE_MANAGED_LABEL : null,
+      organiserUpdate: schoolRow ? null : presentation.notice
+        ? { title: presentation.notice.title, body: presentation.notice.body, updatedAt: presentation.notice.updatedAt, fields: presentation.notice.fields }
+        : null,
+      venueUpdate: schoolRow ? null : ('venueNotice' in presentation && presentation.venueNotice
+        ? { title: presentation.venueNotice.title, body: presentation.venueNotice.body, updatedAt: presentation.venueNotice.updatedAt, fields: presentation.venueNotice.fields }
+        : null),
+      organiserClaimed: schoolRow ? false : presentation.organiserClaimed,
+      listingCaution: schoolRow ? null : presentation.caution,
+      venueManagedLabel: !schoolRow && presentation.venueManaged ? VENUE_MANAGED_LABEL : null,
       provenance: listingProvenance({
-        source: event.source,
-        sourceUrl: event.sourceUrl,
-        organiserUrl: event.organiserUrl,
-        ticketUrl: event.ticketUrl,
-        organiserName: event.organiserName,
-        venueName: event.venueName,
+        source: redacted.source,
+        sourceUrl: redacted.sourceUrl,
+        organiserUrl: redacted.organiserUrl,
+        ticketUrl: redacted.ticketUrl,
+        organiserName: redacted.organiserName,
+        venueName: redacted.venueName,
         lastVerifiedAt: event.lastVerifiedAt,
         updatedAt: event.updatedAt,
-        sources: event.sources,
+        sources: redacted.sources,
         organiserFields: presentation.notice?.fields ?? [],
         venueFields: 'venueNotice' in presentation ? presentation.venueNotice?.fields ?? [] : [],
         status: event.status,
-        statusSource: event.statusSource,
+        statusSource: schoolRow ? null : event.statusSource,
         fieldSources,
-        description: event.description,
-        venueAddress: event.venueAddress,
+        description: redacted.description,
+        venueAddress: redacted.venueAddress,
         communityKey: event.communityKey,
         communityFlags: event.communityFlags,
-        title: event.title,
+        title: redacted.title,
       }),
     },
     related,
@@ -310,7 +325,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v27'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v28'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

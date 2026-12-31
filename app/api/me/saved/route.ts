@@ -3,7 +3,7 @@ import { cookies } from 'next/headers'
 import { prisma } from '@/lib/db'
 import { recordLandingFromCookieJar } from '@/lib/landing-stats'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { hasStoredImage, omitCommunitySecrets, isPublicEventRow, titleHeldBack, PUBLIC_EVENT_AND, PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { hasStoredImage, omitCommunitySecrets, isPublicEventRow, titleHeldBack, PUBLIC_EVENT_AND, PUBLIC_JUDGEMENT_SELECT, SCHOOL_JUDGEMENT_SELECT, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isPastEvent } from '@/lib/seo'
 import { isQaAccountEmail } from '@/lib/qa-account'
@@ -183,12 +183,12 @@ export async function POST(req: Request) {
       else await prisma.watchNotice.createMany({ data: [{ userId: me.id, kind: 'REMINDER-OFF', eventId: b.eventId }], skipDuplicates: true })
       return NextResponse.json({ ok: true })
     }
-    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, seriesKey: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, city: true, ...PUBLIC_JUDGEMENT_SELECT } })
+    const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, seriesKey: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, city: true, ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } })
     if (!ev || !isPublicEventRow(ev) || isPastEvent(ev)) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
     const held = await prisma.savedEvent.findUnique({ where: { userId_eventId: { userId: me.id, eventId: ev.id } }, select: { eventId: true } })
     if (!held) {
       const mates = ev.seriesKey
-        ? await prisma.savedEvent.findMany({ where: { userId: me.id, event: { seriesKey: ev.seriesKey, AND: [...PUBLIC_EVENT_AND] } }, select: { eventId: true, event: { select: PUBLIC_JUDGEMENT_SELECT } }, orderBy: [{ event: { date: 'asc' } }, { eventId: 'asc' }], take: 500 })
+        ? await prisma.savedEvent.findMany({ where: { userId: me.id, event: { seriesKey: ev.seriesKey, AND: [...PUBLIC_EVENT_AND] } }, select: { eventId: true, event: { select: { ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } } }, orderBy: [{ event: { date: 'asc' } }, { eventId: 'asc' }], take: 500 })
         : []
       if (!mates.some((mate) => isPublicEventRow(mate.event))) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
     }
@@ -206,7 +206,7 @@ export async function POST(req: Request) {
     if (b.saved) {
       const local = await savedLocalListing(b.eventId)
       if (local) return local
-      const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, ...PUBLIC_JUDGEMENT_SELECT } })
+      const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } })
       if (!ev || !isPublicEventRow(ev)) return NextResponse.json({ error: 'Event not found' }, { status: 404 })
       const already = await prisma.savedEvent.findUnique({ where: { userId_eventId: { userId: me.id, eventId: ev.id } }, select: { eventId: true } })
       if (!already) {

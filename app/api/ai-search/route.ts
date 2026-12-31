@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
 import { sydneyNow, toMinutes } from '@/lib/board'
 import { areaGroupForPlace, CATEGORIES, conflictsWithMusicIntent, presentListing } from '@/lib/categories'
-import { COMMUNITY_REDACTION_SELECT, hasStoredImage, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, publicVenueMatch, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, hasStoredImage, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, presentedSuburbMatches, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
@@ -201,8 +201,8 @@ export async function POST(req: NextRequest) {
     // no presented field drops the row, genre and keyword-free
     // arms included.
     const oracleHold = <T extends Parameters<typeof publicSearchWordsMatch>[0]>(list: T[], words: string[]) => {
-      const suburbWords = filters.suburb && !suburbGroup ? [filters.suburb] : []
-      return list.filter((row) => publicSearchWordsMatch(row, [...words, ...suburbWords]))
+      return list.filter((row) => publicSearchWordsMatch(row, words)
+        && (!filters.suburb || !!suburbGroup || presentedSuburbMatches(row, filters.suburb)))
     }
     // A timed-out or failed query is not a genuine no-match: run()
     // still returns [], but the response says it was degraded so the
@@ -383,7 +383,7 @@ export async function POST(req: NextRequest) {
         startsAt: e.startsAt ? e.startsAt.toISOString() : null, endsAt: e.endsAt ? e.endsAt.toISOString() : null,
         venueName: e.venueName, venueAddress: e.venueAddress, suburb: e.suburb, city: e.city, category: e.category,
         subTags: e.subTags ?? [], isLGBTI: e.isLGBTI, isFree: e.isFree, price: e.price, priceMin: e.priceMin, priceMax: e.priceMax,
-        ticketUrl: e.ticketUrl, status: e.status, statusSource: e.statusSource, source: e.source, seriesKey: e.seriesKey,
+        ticketUrl: e.ticketUrl, status: e.status, ...(() => { const g = stripCommunityGateFields({ statusSource: e.statusSource, source: e.source, seriesKey: e.seriesKey }) as { statusSourceLabel?: string | null; seriesKey?: string | null }; return { statusSourceLabel: g.statusSourceLabel ?? null, seriesKey: g.seriesKey ?? null } })(),
         imageUrl: hasStoredImage(e.imageUrl) ? e.imageUrl!.trim() : null, latitude: e.latitude, longitude: e.longitude,
         lastVerifiedAt: e.lastVerifiedAt ? e.lastVerifiedAt.toISOString() : null,
         updatedAt: e.updatedAt ? e.updatedAt.toISOString() : undefined,

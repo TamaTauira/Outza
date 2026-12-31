@@ -273,10 +273,34 @@ function parse(src: string, path: string): ts.SourceFile {
 
 function exportedMethods(sf: ts.SourceFile): Map<string, ts.Node> {
   const out = new Map<string, ts.Node>()
+  // Local declarations and imported names, so a local
+  // `export { h as OPTIONS }` resolves to h (provable) while an
+  // imported handler re-exported under a method name stays
+  // unprovable (RED 793 M3).
+  const locals = new Map<string, ts.Node>()
+  const importedNames = new Set<string>()
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name) locals.set(stmt.name.text, stmt)
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name)) locals.set(decl.name.text, decl)
+      }
+    }
+    if (ts.isImportDeclaration(stmt)) {
+      const bindings = stmt.importClause?.namedBindings
+      if (bindings && ts.isNamedImports(bindings)) for (const el of bindings.elements) importedNames.add(el.name.text)
+      if (bindings && ts.isNamespaceImport(bindings)) importedNames.add(bindings.name.text)
+      if (stmt.importClause?.name) importedNames.add(stmt.importClause.name.text)
+    }
+  }
   for (const stmt of sf.statements) {
     if (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
       for (const el of stmt.exportClause.elements) {
-        if (METHODS.includes(el.name.text)) out.set(el.name.text, stmt)
+        if (!METHODS.includes(el.name.text)) continue
+        if (stmt.moduleSpecifier) { out.set(el.name.text, stmt); continue }
+        const localName = (el.propertyName ?? el.name).text
+        const local = locals.get(localName)
+        out.set(el.name.text, local && !importedNames.has(localName) ? local : stmt)
       }
       continue
     }
@@ -296,13 +320,6 @@ function exportedMethods(sf: ts.SourceFile): Map<string, ts.Node> {
         }
       }
     }
-    // Re-export handlers (RED #790 M1): export { GET, OPTIONS } from './x'
-    if (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)) {
-      for (const el of stmt.exportClause.elements) {
-        if (METHODS.includes(el.name.text)) out.set(el.name.text, stmt)
-      }
-    }
-    if (ts.isExportDeclaration(stmt) && !stmt.exportClause) out.set('__reexport_all__', stmt)
   }
   return out
 }
@@ -350,7 +367,11 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
     if (ts.isReturnStatement(node)) returns.push(node)
     node.forEachChild((child) => collectReturns(child, root))
   }
-  collectReturns(handler, handler)
+  const resolvedHandler = ts.isVariableDeclaration(handler) && handler.initializer
+    && ts.isIdentifier(handler.initializer) && helpers.has(handler.initializer.text)
+    ? helpers.get(handler.initializer.text)!
+    : handler
+  collectReturns(resolvedHandler, resolvedHandler)
   // Arrow handler with expression body: treat as one return.
   const expressions: ts.Node[] = returns.map((r) => r.expression).filter((e): e is ts.Expression => !!e)
   if (!expressions.length && ts.isVariableDeclaration(handler) && handler.initializer
@@ -358,11 +379,28 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
     && !ts.isBlock(handler.initializer.body)) {
     expressions.push(handler.initializer.body)
   }
+  if (!expressions.length && (ts.isArrowFunction(resolvedHandler) || ts.isFunctionExpression(resolvedHandler))
+    && !ts.isBlock(resolvedHandler.body)) {
+    expressions.push(resolvedHandler.body)
+  }
+  const handlerLocals = new Map<string, ts.Node>()
+  walk(resolvedHandler, (child) => {
+    if (ts.isVariableDeclaration(child) && ts.isIdentifier(child.name) && child.initializer) {
+      handlerLocals.set(child.name.text, child.initializer)
+    }
+  })
   const factsFor = (expr: ts.Node, depth: number): { status405: boolean; allow: string | null; noStore: boolean } => {
     const facts = { status405: false, allow: null as string | null, noStore: false }
     if (depth > 3) return facts
     const stringValue = (node: ts.Node, seen = new Set<string>()): string | null => {
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
+      // A handler-local declaration shadows the module constant
+      // (RED 793 M3): its literal wins, a non-literal shadow is
+      // unprovable rather than borrowing the outer value.
+      if (ts.isIdentifier(node) && handlerLocals.has(node.text)) {
+        const local = handlerLocals.get(node.text)!
+        return ts.isStringLiteral(local) || ts.isNoSubstitutionTemplateLiteral(local) ? local.text : null
+      }
       if (ts.isIdentifier(node) && constants.has(node.text)) {
         if (seen.has(node.text)) return null
         seen.add(node.text)
@@ -696,4 +734,26 @@ export async function OPTIONS() { if (NO) return new Response(null, { status: 20
   assert.ok(ts.isExportDeclaration(exportedMethods(reexport).get('OPTIONS')!), 're-exported OPTIONS is detected for the assert')
   const reexportAll = parse(`export * from './x'`, 'route.ts')
   assert.ok(exportedMethods(reexportAll).has('__reexport_all__'), 'export * door is detected for the assert')
+  // Local export { h as OPTIONS } is provable, not a re-export.
+  const localExport = parse(`async function h() { return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'cache-control': 'no-store' } }) }\nexport async function GET() { return new Response(null) }\nexport { h as OPTIONS }`, 'route.ts')
+  const localNode = exportedMethods(localExport).get('OPTIONS')!
+  assert.ok(!ts.isExportDeclaration(localNode), 'local export { h as OPTIONS } resolves to h')
+  assert.equal(optionsFacts(localExport, localNode).status405, true)
+  // Imported handler assigned/exported as OPTIONS is unprovable.
+  const importedAssign = parse(`import { h } from './x'\nexport const OPTIONS = h`, 'route.ts')
+  assert.equal(optionsFacts(importedAssign, exportedMethods(importedAssign).get('OPTIONS')!).status405, false, 'imported OPTIONS handler cannot pass')
+  const importedExport = parse(`import { h } from './x'\nexport { h as OPTIONS }`, 'route.ts')
+  assert.ok(ts.isExportDeclaration(exportedMethods(importedExport).get('OPTIONS')!), 'imported re-export stays unprovable')
+  // Namespace member handler is unprovable.
+  const nsHandler = parse(`import * as x from './x'\nexport const OPTIONS = x.h`, 'route.ts')
+  assert.equal(optionsFacts(nsHandler, exportedMethods(nsHandler).get('OPTIONS')!).status405, false, 'namespace OPTIONS handler cannot pass')
+  // Computed/destructured handler is unprovable.
+  const destructured = parse(`const handlers = {} as any\nexport const { OPTIONS } = handlers`, 'route.ts')
+  assert.equal(optionsFacts(destructured, exportedMethods(destructured).get('OPTIONS')!).status405, false, 'destructured OPTIONS cannot pass')
+  // Local helper identifier assignment is provable.
+  const helperAssign = parse(`const h = async () => new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'cache-control': 'no-store' } })\nexport const OPTIONS = h`, 'route.ts')
+  assert.equal(optionsFacts(helperAssign, exportedMethods(helperAssign).get('OPTIONS')!).status405, true, 'local helper OPTIONS resolves')
+  // Shadowed helper name inside handler does not borrow facts.
+  const shadowed = parse(`const ALLOW = 'GET, HEAD'\nexport async function OPTIONS() { const ALLOW = 'POST'; return new Response(null, { status: 405, headers: { Allow: ALLOW, 'cache-control': 'no-store' } }) }`, 'route.ts')
+  assert.notEqual(optionsFacts(shadowed, exportedMethods(shadowed).get('OPTIONS')!).allow, 'GET, HEAD', 'shadowed Allow constant does not pass')
 })

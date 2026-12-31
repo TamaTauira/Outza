@@ -202,7 +202,7 @@ export function BoardRow({ ev, status, saved, onToggleSave, trackSearch, active,
   const type = ev.subTags?.[0] ?? catName
   const suburb = displaySuburb(ev.suburb, ev.venueAddress, ev.city, ev.venueName)
   const venue = tidyVenueName(ev.venueName, ev.venueAddress, ev.city)
-  const reported = statusInfo(ev.status, ev.statusSource)
+  const reported = statusInfo(ev.status, ev.statusSourceLabel ?? ev.statusSource)
   const router = useRouter()
   const href = ev.href ?? eventPath(ev)
   const noteSearch = () => {

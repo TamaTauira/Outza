@@ -11,7 +11,8 @@ import { VibePeepMascot } from '@/components/vibepeep-mascot'
 import { EventImage } from '@/components/event-image'
 import { COPY } from '@/lib/copy'
 import { cn } from '@/lib/utils'
-import { encodeCollectionLink, useCollections, type Collection, type CollectionEvent } from '@/lib/collections'
+import { decodeCollectionLink, encodeCollectionLink, useCollections, type Collection, type CollectionEvent } from '@/lib/collections'
+import { judgeGuestCollections } from '@/lib/collections-judge'
 import { eventToItem, useItinerary } from '@/lib/itinerary'
 import { notifyAddedToItinerary } from '@/lib/notify'
 
@@ -71,12 +72,16 @@ export function CollectionsPanel({ showExamples = true, hasRealSaves = false }: 
     if (hideShared || !sharedToken) return
     let live = true
     // Live-judged before render/add (RED 790 M4); failure hides.
-    fetch('/api/collections/judge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: sharedToken }) })
-      .then(async (res) => {
-        if (!res.ok) return
-        const data = await res.json().catch(() => null) as { available?: boolean; collection?: { name: string; events: CollectionEvent[] } } | null
-        if (live && data?.available && data.collection) setIncoming(data.collection)
-      }).catch(() => {})
+    // Token split (RED 793 Low): a long shared list judges in
+    // chunks through the shared transport, never 413s whole.
+    const decoded = decodeCollectionLink(sharedToken)
+    if (decoded) {
+      void judgeGuestCollections([{ id: 'shared', name: decoded.name, events: decoded.events as never, updatedAt: 0 }])
+        .then((result) => {
+          const judged = result?.judged[0]
+          if (live && judged) setIncoming({ name: judged.name, events: judged.events as CollectionEvent[] })
+        }).catch(() => {})
+    }
     return () => { live = false }
   }, [hideShared, sharedToken])
 

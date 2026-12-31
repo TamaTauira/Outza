@@ -77,7 +77,7 @@ function cleanEvent(raw: unknown): CleanEvent | null {
 function cleanCollection(raw: unknown): { id: string; name: string; events: CleanEvent[] } | null {
   if (!raw || typeof raw !== 'object') return null
   const c = raw as Record<string, unknown>
-  const id = str(c.id, 80)
+  const id = typeof c.id === 'string' && /^[\w-]{1,80}$/.test(c.id) ? c.id : null
   const name = typeof c.name === 'string' ? c.name.trim().slice(0, 80) : ''
   if (!id || !name || !Array.isArray(c.events) || c.events.length > MAX_EVENTS) return null
   const events: CleanEvent[] = []
@@ -115,20 +115,25 @@ async function rejudge(events: CleanEvent[], deps: CollectionsDeps = defaultDeps
   return judgeCollectionSnapshots(events, rows as never, locals as never)
 }
 
-async function list(userId: string, deps: CollectionsDeps = defaultDeps) {
+async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset = 0) {
   try {
     const rows = await deps.prisma.userCollection.findMany({
       where: { userId },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
-      take: MAX_COLLECTIONS + 1,
+      // Paged list (RED 793 H3): a large account pages through
+      // 10-collection pages (max 500 snapshots each, inside the
+      // list budget) instead of wedging on one truncated read.
+      skip: offset,
+      take: 11,
     })
     // One judge lookup for the whole list (RED 791 M3), maps
     // built once, total snapshots bounded: per-collection
     // rejudge was up to 101 collections x 2 queries.
     const MAX_LIST_EVENTS = 5000
     let budget = MAX_LIST_EVENTS
-    let listTruncated = rows.length > MAX_COLLECTIONS
-    const cleaned = rows.slice(0, MAX_COLLECTIONS).map((row) => {
+    let listTruncated = false
+    const hasMore = rows.length > 10
+    const cleaned = rows.slice(0, 10).map((row) => {
       const stored = Array.isArray(row.events) ? row.events : []
       if (stored.length > MAX_EVENTS) listTruncated = true
       const events = stored.slice(0, MAX_EVENTS)
@@ -151,7 +156,7 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps) {
       events: events.map(judgeOne),
       updatedAt: row.updatedAt.getTime(),
     }))
-    return NextResponse.json({ available: true, collections, truncated: listTruncated })
+    return NextResponse.json({ available: true, collections, truncated: hasMore, incomplete: listTruncated, nextOffset: hasMore ? offset + 10 : null })
   } catch (err) {
     console.error('Collections list failed:', err)
     return NextResponse.json({ available: false, collections: [] })
@@ -164,7 +169,9 @@ export async function handleCollectionsGet(req: Request, deps: CollectionsDeps =
   if (!me) return unauthorized()
   const owner = new URL(req.url).searchParams.get('owner')
   if (owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, collections: [] }, { status: 409 })
-  return list(me.id, deps)
+  const offsetRaw = Number(new URL(req.url).searchParams.get('offset') ?? 0)
+  const offset = Number.isInteger(offsetRaw) && offsetRaw >= 0 && offsetRaw <= 100_000 ? offsetRaw : 0
+  return list(me.id, deps, offset)
 }
 
 export async function GET(req: Request) {
@@ -197,7 +204,8 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
   }
   try {
     if (typeof b?.deleteId === 'string' && b.deleteId) {
-      await deps.prisma.userCollection.deleteMany({ where: { userId: me.id, id: b.deleteId.slice(0, 80) } })
+      if (!/^[\w-]{1,80}$/.test(b.deleteId)) return NextResponse.json({ error: 'That collection could not be saved.' }, { status: 400 })
+      await deps.prisma.userCollection.deleteMany({ where: { userId: me.id, id: b.deleteId } })
       return NextResponse.json({ ok: true })
     }
     const clean = cleanCollection(b?.collection)

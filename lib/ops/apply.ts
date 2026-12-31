@@ -63,8 +63,11 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
   }
 
   if ((action === 'set-coords' || action === 'set-centroid') && input.eventId) {
-    const lat = Number(input.patch?.lat)
-    const lng = Number(input.patch?.lng)
+    // Coords validation (RED 793 Low): null/''/boolean are not 0.
+    const lat = typeof input.patch?.lat === 'number' || (typeof input.patch?.lat === 'string' && input.patch.lat.trim() !== '')
+      ? Number(input.patch.lat) : NaN
+    const lng = typeof input.patch?.lng === 'number' || (typeof input.patch?.lng === 'string' && input.patch.lng.trim() !== '')
+      ? Number(input.patch.lng) : NaN
     before.event = await eventSnapshot(input.eventId)
     if (before.event && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
       await prisma.event.update({ where: { id: input.eventId }, data: { latitude: lat, longitude: lng } })
@@ -72,7 +75,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
       after.latitude = lat
       after.longitude = lng
     }
-    if (input.auditId) await closeAudit(input.auditId, 'APPROVED', before)
+    if (input.auditId && after.latitude !== undefined) await closeAudit(input.auditId, 'APPROVED', before)
     return { before, after }
   }
 
@@ -128,8 +131,11 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
   if (action === 'set-date' && input.eventId) {
     const date = String(input.patch?.date ?? '')
     before.event = await eventSnapshot(input.eventId)
-    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      await prisma.event.update({ where: { id: input.eventId }, data: { date: new Date(`${date}T00:00:00.000Z`) } })
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00.000Z`) : null
+    // Real calendar dates only (RED 793 Low): 2026-02-30 must
+    // not roll into March.
+    if (parsedDate && parsedDate.toISOString().slice(0, 10) === date) {
+      await prisma.event.update({ where: { id: input.eventId }, data: { date: parsedDate } })
       await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
       after.date = date
     }
@@ -223,6 +229,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
         const value = input.value ?? change.proposedValue
         await prisma.venue.update({ where: { id: input.venueId }, data: { [field]: value } as Prisma.VenueUpdateInput })
         await prisma.venueProfileChange.update({ where: { id: change.id }, data: { status: 'APPROVED', reviewedAt: new Date() } })
+        await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
         after.field = field
       }
     }
@@ -389,6 +396,7 @@ export async function restoreSnapshot(snapshot: Snapshot): Promise<void> {
       })
       return { count: 1 }
     })
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
   }
   if (snapshot.eventReport) {
     const report = snapshot.eventReport

@@ -66,19 +66,26 @@ const CAPS = {
 
 /** Downloads the signed-in account's own data as JSON: profile (including the vibe profile), saves, attendances, collections, itinerary, own listings, Together plans, follows, event-signal activity, newsletter send/click history, terms acceptances, and reports and suggestions filed. */
 export async function GET() {
-  // Every failure is JSON with no-store (RED 792 M3): a DB
-  // outage must not answer the framework's HTML 500 to a
-  // download door.
+  return handleExportGet({ getSessionUser, prisma })
+}
+
+type ExportDeps = { getSessionUser: typeof getSessionUser; prisma: typeof prisma }
+const defaultExportDeps: ExportDeps = { getSessionUser, prisma }
+
+export async function handleExportGet(deps: ExportDeps = defaultExportDeps) {
   try {
-    return await buildExport()
+    return await buildExport(deps)
   } catch (err) {
-    console.error('Export failed:', err)
+    console.error('Export failed:', err instanceof Error ? err.message : 'unknown')
     return NextResponse.json({ error: 'Could not build your export' }, { status: 500, headers: { 'cache-control': 'no-store' } })
   }
 }
 
-async function buildExport() {
-  const me = await getSessionUser()
+async function buildExport(deps: ExportDeps = defaultExportDeps) {
+  const { prisma } = deps
+  // Auth failure is 401, never a 500 download error (RED 793 M5).
+  const { getSessionUser } = deps
+  const me = await getSessionUser().catch(() => null)
   if (!me) return unauthorized()
 
   const [
@@ -286,6 +293,19 @@ async function buildExport() {
         ? redactSchoolNames(stripStreetAddresses(l.title)) : l.title
 
 
+  // True-scope totals (RED 793 M5): nested totals count the
+  // whole account scope, not only the returned parents.
+  const planScope = { OR: [{ creatorId: me.id }, { members: { some: { userId: me.id } } }] }
+  const [collectionEventsTotal, planItemsTotal, planMembersTotal] = await Promise.all([
+    prisma.$queryRaw<[{ n: number }]>`
+      SELECT COALESCE(sum(jsonb_array_length(events)), 0)::int AS n
+      FROM "UserCollection" WHERE "userId" = ${me.id} AND jsonb_typeof(events) = 'array'
+    `.then((rows) => Number(rows[0]?.n ?? 0)),
+    prisma.togetherItem.count({ where: { plan: planScope } }),
+    prisma.togetherMember.count({ where: { plan: planScope } }),
+  ])
+  const itineraryRawCount = Array.isArray(itinerary?.items) ? itinerary.items.length : 0
+
   const body = buildConsumerExport({
     exportedAt: new Date(),
     user,
@@ -327,18 +347,19 @@ async function buildExport() {
       attendances: { total: attendingTotal, returned: attending.length },
       collections: { total: collectionsTotal, returned: collections.length },
       collectionEvents: {
-        total: collections.reduce((n, c) => n + (Array.isArray(c.events) ? c.events.length : 0), 0),
+        total: collectionEventsTotal,
         returned: judgedCollections.reduce((n, c) => n + c.events.length, 0),
       },
+      itineraryItems: { total: itineraryRawCount, returned: judgedItinerary?.items.length ?? 0 },
       localListings: { total: localListingsTotal, returned: localListings.length },
       communityListings: { total: communityListingsTotal, returned: communityListings.length },
       togetherPlans: { total: plansTotal, returned: plans.length },
       togetherPlanItems: {
-        total: plans.reduce((n, plan) => n + ((plan as { _count?: { items: number } })._count?.items ?? plan.items.length), 0),
+        total: planItemsTotal,
         returned: plans.reduce((n, plan) => n + plan.items.length, 0),
       },
       togetherPlanMembers: {
-        total: plans.reduce((n, plan) => n + ((plan as { _count?: { members: number } })._count?.members ?? plan.members.length), 0),
+        total: planMembersTotal,
         returned: plans.reduce((n, plan) => n + plan.members.length, 0),
       },
       venueFollows: { total: venueFollowsTotal, returned: venueFollows.length },
@@ -346,6 +367,12 @@ async function buildExport() {
       eventSignals: { total: eventSignalsTotal, returned: eventSignals.length },
       newsletterSends: { total: newsletterSendsTotal, returned: newsletterSends.length },
       newsletterClicks: {
+        // Same scope both sides: clicks of the returned sends.
+        // The all-sends total rides as its own section.
+        total: newsletterSends.reduce((n, send) => n + send._count.clicks, 0),
+        returned: newsletterSends.reduce((n, send) => n + send.clicks.length, 0),
+      },
+      newsletterClicksAllSends: {
         total: newsletterClicksTotal,
         returned: newsletterSends.reduce((n, send) => n + send.clicks.length, 0),
       },

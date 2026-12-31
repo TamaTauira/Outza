@@ -46,23 +46,29 @@ export async function POST(req: Request) {
   if (!capped.ok) return NextResponse.json({ available: false }, { status: capped.tooLarge ? 413 : 400, headers: { 'cache-control': 'no-store' } })
   const body = (capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, unknown>
   let collections: { id: string; name: string; events: CollectionSnapshot[]; updatedAt?: number }[] = []
+  let droppedCollections = 0
+  let invalidEvents = 0
   if (typeof body.token === 'string') {
     const decoded = decodeCollectionLink(body.token)
     if (!decoded) return NextResponse.json({ available: false }, { status: 400, headers: { 'cache-control': 'no-store' } })
-    if (decoded.events.length > MAX_TOTAL_EVENTS) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
+    if (decoded.events.length > MAX_TOTAL_EVENTS) return NextResponse.json({ available: false, error: 'too-many-events', totalEvents: decoded.events.length }, { status: 413, headers: { 'cache-control': 'no-store' } })
     collections = [{ id: 'shared', name: decoded.name, events: decoded.events.map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e) }]
   } else if (Array.isArray(body.collections)) {
     if (body.collections.length > MAX_COLLECTIONS) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
     collections = body.collections.flatMap((raw) => {
-      if (!raw || typeof raw !== 'object') return []
+      if (!raw || typeof raw !== 'object') { droppedCollections += 1; return [] }
       const c = raw as Record<string, unknown>
-      if (typeof c.id !== 'string' || typeof c.name !== 'string' || !Array.isArray(c.events)) return []
+      // No truncated-id alignment (RED 793 H4): an id that
+      // cannot ride whole drops the collection and says so.
+      if (typeof c.id !== 'string' || !/^[\w-]{1,80}$/.test(c.id) || typeof c.name !== 'string' || !Array.isArray(c.events)) { droppedCollections += 1; return [] }
       // No silent slice (RED 792 Low): an oversized collection
       // refuses whole (413 below via the total) so the client
       // splits and retries instead of losing the tail.
-      if (c.events.length > MAX_EVENTS) return [{ id: c.id.slice(0, 80), name: 'Collection', events: Array.from({ length: MAX_TOTAL_EVENTS + 1 }, () => cleanSnapshot({ id: 'oversized', date: '1970-01-01' })!), updatedAt: 0 }]
-      return [{ id: c.id.slice(0, 80), name: titleHeldBack(c.name) ? 'Collection' : c.name.slice(0, 80),
-        events: c.events.map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e),
+      if (c.events.length > MAX_EVENTS) return [{ id: c.id, name: 'Collection', events: Array.from({ length: MAX_TOTAL_EVENTS + 1 }, () => cleanSnapshot({ id: 'oversized', date: '1970-01-01' })!), updatedAt: 0 }]
+      const cleanedEvents = c.events.map(cleanSnapshot)
+      invalidEvents += cleanedEvents.filter((e) => !e).length
+      return [{ id: c.id, name: titleHeldBack(c.name) ? 'Collection' : c.name.slice(0, 80),
+        events: cleanedEvents.filter((e): e is CollectionSnapshot => !!e),
         updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0 }]
     })
   } else {
@@ -77,7 +83,7 @@ export async function POST(req: Request) {
       prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
     ])
     const judged = collections.map((c) => ({ ...c, events: judgeCollectionSnapshots(c.events, rows as never, locals as never) }))
-    return NextResponse.json({ available: true, collections: judged, collection: judged[0] ?? null },
+    return NextResponse.json({ available: true, collections: judged, collection: judged[0] ?? null, droppedCollections, invalidEvents },
       { headers: { 'cache-control': 'private, no-store' } })
   } catch (err) {
     console.error('Collection judge failed:', err)

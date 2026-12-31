@@ -19,7 +19,17 @@ export function normaliseBindingUrl(value: string | null | undefined): string | 
     // so it is part of the binding (RED 792 M2) — a credentialed
     // spelling never matches the bare host spelling.
     url.hash = ''
-    const userinfo = url.username ? `${url.username}${url.password ? `:${url.password}` : ''}@` : ''
+    // Credentials canonicalise (percent-spellings decode then
+    // re-encode) and hash (RED 793 M4): the binding string
+    // itself never carries a password into a manifest or log.
+    const canonCred = (v: string) => { try { return encodeURIComponent(decodeURIComponent(v)) } catch { return v } }
+    let userinfo = ''
+    if (url.username) {
+      const cred = `${canonCred(url.username)}${url.password ? `:${canonCred(url.password)}` : ''}`
+      let hash = 0xcbf29ce484222325n
+      for (let i = 0; i < cred.length; i++) { hash ^= BigInt(cred.charCodeAt(i)); hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn }
+      userinfo = `cred-${hash.toString(16)}@`
+    }
     let path = url.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
     try { path = path.split('/').map((seg) => encodeURIComponent(decodeURIComponent(seg))).join('/') } catch { /* keep raw path */ }
     const params = [...url.searchParams.entries()].sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv))
