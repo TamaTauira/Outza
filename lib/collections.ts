@@ -134,7 +134,7 @@ async function fetchServerCollections(userId: string): Promise<ServerState> {
   let incomplete = false
   let offset: number | null = 0
   for (let page = 0; page < 100 && offset !== null; page++) {
-    const loaded = await readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextOffset?: number | null }>(
+    const loaded: Awaited<ReturnType<typeof readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextOffset?: number | null }>>> = await readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextOffset?: number | null }>(
       `/api/me/collections?owner=${encodeURIComponent(userId)}&offset=${offset}`)
     if (!loaded.ok) {
       if (loaded.reason === 'http' && loaded.status === 409) return { state: 'stale' }
