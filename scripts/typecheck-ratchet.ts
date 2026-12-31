@@ -106,6 +106,9 @@ export function fetchBaseBaseline(opts: {
  * hand-rolled service worker public/sw.js first of all — is
  * first-party. */
 const VENDORED_PUBLIC_DIRS = new Set(['abacus-viz'])
+/** Named vendored files: the MapLibre GL worker bundle shipped
+ * verbatim for the map (third-party, generated). */
+const VENDORED_PUBLIC_FILES = new Set(['public/maplibre-gl-worker.mjs'])
 
 /** Every first-party JS file checkJs must discover: app/lib/
  * components/scripts/src, public/ first-party JS and the
@@ -122,7 +125,7 @@ export function discoverFirstPartyJs(root: string): string[] {
         if (['node_modules', '.next', '.build', '.git'].includes(entry.name)) continue
         if (rel === 'public' && VENDORED_PUBLIC_DIRS.has(entry.name)) continue
         walk(join(dir, entry.name), childRel)
-      } else if (/\.(js|mjs|cjs)$/.test(entry.name) && !/\.min\.(js|mjs|cjs)$/.test(entry.name)) found.push(childRel)
+      } else if (/\.(js|mjs|cjs)$/.test(entry.name) && !/\.min\.(js|mjs|cjs)$/.test(entry.name) && !VENDORED_PUBLIC_FILES.has(childRel)) found.push(childRel)
     }
   }
   for (const top of ['app', 'lib', 'components', 'scripts', 'src', 'public']) walk(join(root, top), top)

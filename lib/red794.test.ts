@@ -78,6 +78,7 @@ test('H1 first-party JS discovery: app/lib/scripts/root + public first-party, ve
   writeFileSync(join(root, 'public/abacus-viz/echarts.min.js'), '')
   writeFileSync(join(root, 'public/abacus-viz/runtime.js'), '')
   writeFileSync(join(root, 'public/bundle.min.js'), '')
+  writeFileSync(join(root, 'public/maplibre-gl-worker.mjs'), '') // named vendored bundle, out
   writeFileSync(join(root, 'node_modules/x/dep.js'), '')
   assert.deepEqual(discoverFirstPartyJs(root), ['app/a.js', 'lib/b.mjs', 'public/sw.js', 'root.js', 'scripts/c.cjs'])
 })
