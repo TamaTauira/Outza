@@ -38,3 +38,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Refresh failed' }, { status: 500 })
   }
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST', 'cache-control': 'no-store' } })
+}

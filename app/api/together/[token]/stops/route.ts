@@ -32,3 +32,9 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ token
   if ('error' in result) return NextResponse.json({ error: result.error }, { status: result.status })
   return NextResponse.json(result)
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST, PATCH, DELETE', 'cache-control': 'no-store' } })
+}

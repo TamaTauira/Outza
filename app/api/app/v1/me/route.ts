@@ -16,3 +16,9 @@ export async function GET(req: Request) {
   if (!me) return NextResponse.json({ error: 'Please sign in to do that.' }, { status: 401, headers: { 'cache-control': 'no-store' } })
   return NextResponse.json({ user: appUserPayload(me) }, { headers: { 'cache-control': 'no-store' } })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET', 'cache-control': 'no-store' } })
+}

@@ -16,7 +16,7 @@ import { addDaysKey, addressInOtherState, cityToday, eventPath, isLandingSuburb,
 import { resolveEventEnded, type EventOccurrenceLike } from '@/lib/event-ended'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
-import { HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { listingBucket, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 
@@ -27,6 +27,7 @@ const landingSelect = {
   category: true, subTags: true, isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true, imageUrl: true, ticketUrl: true, sourceUrl: true, status: true,
   latitude: true, longitude: true, organiserName: true, organiserUrl: true, city: true,
   source: true, description: true, sources: true, lastVerifiedAt: true, statusSource: true, duplicateOfId: true, seriesKey: true,
+  ...COMMUNITY_REDACTION_SELECT,
   ...eventPictureSelect,
   imageAsset: { select: imageAssetSelect },
 } satisfies Prisma.EventSelect
@@ -82,6 +83,7 @@ const totalsScanSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true,
   venueName: true, venueAddress: true, suburb: true, city: true, ticketUrl: true, source: true, description: true,
   category: true, subTags: true, isFree: true, isLGBTI: true, status: true, duplicateOfId: true,
+  ...COMMUNITY_REDACTION_SELECT,
 } satisfies Prisma.EventSelect
 
 export const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -267,6 +269,14 @@ export type LandingShapeRow = {
   ticketUrl?: string | null
   source?: string | null
   description?: string | null
+  imageUrl?: string | null
+  communityKey?: string | null
+  locationVisibility?: string | null
+  childrenInImage?: boolean | null
+  imageKidSafe?: boolean | null
+  communityFlags?: string[] | null
+  latitude?: number | null
+  longitude?: number | null
 }
 
 /**
@@ -278,7 +288,14 @@ export type LandingShapeRow = {
  * a count can never be built on drops the list does not make.
  */
 export function shapeLandingRows<T extends LandingShapeRow>(rows: T[], city: CityDef): T[] {
-  return collapseShowings(rows.filter((e) => !addressInOtherState(e.venueAddress, city) && !namesAnotherTown(city.name, e) && !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e)))
+  // Community redaction at the shaping core, before any drop, count,
+  // collapse score or render reads the row: a school/suburb-only
+  // listing's street address, pin and children picture never reach
+  // the RSC payload or JSON-LD, and the gate fields that judged the
+  // redaction are stripped from what leaves. Private-gathering
+  // titles are held back here as on the board.
+  const opened = rows.map((e) => stripCommunityGateFields(redactCommunityPublic(e)) as T)
+  return collapseShowings(opened.filter((e) => !addressInOtherState(e.venueAddress, city) && !namesAnotherTown(city.name, e) && !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e) && !heldBackTitle(e.title ?? '')))
 }
 
 /**
@@ -636,7 +653,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // payloads): manifests rebuilt public, and every picture-derived
     // field nulled when the image is absent — the raw asset/display
     // (status, attempts, hash, blur) never reaches a client payload.
-    return { events: events.map((e) => sanitisePublicImage(e)), total, from, to, titles, degraded: truncated, rereadNulled }
+    return { events: events.map((e) => stripCommunityGateFields(sanitisePublicImage(redactCommunityPublic(e)))), total, from, to, titles, degraded: truncated, rereadNulled }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
@@ -905,6 +922,7 @@ type SuburbCount = { name: string; slug: string; count: number }
 const suburbCountSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true,
   venueName: true, venueAddress: true, suburb: true, city: true, ticketUrl: true, source: true, description: true,
+  ...COMMUNITY_REDACTION_SELECT,
 } satisfies Prisma.EventSelect
 
 export type SuburbCountRow = Prisma.EventGetPayload<{ select: typeof suburbCountSelect }>
@@ -1027,7 +1045,7 @@ const cachedSuburbs = unstable_cache(
     if (!city) return [] as SuburbCount[]
     return queryCitySuburbs(city, today, min)
   },
-  ['city-suburbs-v1'],
+  ['city-suburbs-v2'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1106,7 +1124,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v2'],
+  ['landing-data-v3'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1133,7 +1151,7 @@ const cachedTopicTotal = unstable_cache(
     if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
-  ['topic-total-v1'],
+  ['topic-total-v2'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1419,7 +1437,7 @@ const cachedSuburbTotals = unstable_cache(
     const totals = await queryCitySuburbTotals(city, today)
     return { totals, computedAt: Date.now() }
   },
-  ['city-suburb-totals-v2'],
+  ['city-suburb-totals-v3'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1546,14 +1564,14 @@ export function eventPhotoUrl(ev: { imageUrl?: string | null; imageAsset?: { var
   // No picture, no derivative: an asset whose imageUrl was redacted
   // or never existed must not surface through its variants (JSON-LD
   // / share image included) — the board's rule, at this reader too.
-  if (!ev.imageUrl) return null
+  if (!ev.imageUrl?.trim()) return null
   const m = ev.imageAsset?.variants as VariantManifest | null | undefined
   const w = m?.sizes?.hero?.at(-1) ?? m?.sizes?.featured?.at(-1)
   if (m && w) {
     const url = variantUrl(m, m.sizes.hero?.length ? 'hero' : 'featured', w, 'webp')
     return url.startsWith('http') ? url : `${origin}${url}`
   }
-  if (ev.imageUrl && /^https?:\/\//.test(ev.imageUrl)) return ev.imageUrl
+  if (/^https?:\/\//.test(ev.imageUrl.trim())) return ev.imageUrl.trim()
   return null
 }
 
@@ -1577,13 +1595,19 @@ type JsonLdEvent = {
   isFree: boolean; priceMin: number | null; priceMax: number | null; ticketUrl: string | null; status: string
   organiserName: string | null; organiserUrl: string | null; imageUrl: string | null; imageAsset?: { variants?: unknown } | null
   promoter?: { name: string | null; orgName: string | null } | null
+  communityKey?: string | null; locationVisibility?: string | null
+  childrenInImage?: boolean | null; imageKidSafe?: boolean | null; communityFlags?: string[] | null
 }
 
 /**
  * schema.org Event for a genuine upcoming listing. Only states what the source published:
  * no availability claims, offers only when a price was listed, status only as reported.
  */
-export function eventJsonLd(ev: JsonLdEvent, origin: string) {
+export function eventJsonLd(input: JsonLdEvent, origin: string) {
+  // Defence in depth at the structured-data boundary: even a caller
+  // that forgot the shaping core cannot put a school street address,
+  // pin, description street or children picture into JSON-LD.
+  const ev = redactCommunityPublic(input)
   const city = cityDef(ev.city)
   const startKey = ev.date.toISOString().slice(0, 10)
   let endKey = (ev.endDate ?? ev.date).toISOString().slice(0, 10)
@@ -1658,6 +1682,8 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
       select: {
         id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, venueName: true, venueAddress: true, suburb: true,
         category: true, subTags: true, isFree: true, isLGBTI: true,
+        description: true, imageUrl: true, latitude: true, longitude: true,
+        ...COMMUNITY_REDACTION_SELECT,
         occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
       },
     })),
@@ -1668,7 +1694,9 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   ])
   const eventRows: InvRow[] = []
   const titles = new Set<string>()
-  for (const raw of events) {
+  for (const rawRow of events) {
+    const raw = redactCommunityPublic(rawRow)
+    if (heldBackTitle(raw.title)) continue
     // The same other-town drop the landing shaping core applies
     // (shapeLandingRows): the guide model must not build a suburb guide
     // for a town the landing lists themselves refuse to show — a Hobart
@@ -1761,7 +1789,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v4'],
+  ['guide-model-v5'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the

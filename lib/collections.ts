@@ -47,7 +47,7 @@ export function decodeCollectionLink(token: string): { name: string; events: Col
     const json = decodeURIComponent(escape(atob(padded)))
     const parsed = JSON.parse(json) as { name?: string; events?: CollectionEvent[] }
     if (!parsed?.name || !Array.isArray(parsed.events)) return null
-    const events = parsed.events.filter((event) => event && typeof event.id === 'string' && typeof event.title === 'string')
+    const events = parsed.events.filter((event) => event && typeof event.id === 'string' && typeof event.title === 'string').map((event) => ({ ...event, imageUrl: event.imageUrl?.trim() || null }))
     return { name: String(parsed.name).slice(0, 80), events }
   } catch {
     return null

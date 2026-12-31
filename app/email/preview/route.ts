@@ -39,3 +39,9 @@ export function GET(req: Request) {
   const mail = sampleWatchEmail()
   return page(text ? mail.text : mail.html, text ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8')
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET', 'cache-control': 'no-store' } })
+}

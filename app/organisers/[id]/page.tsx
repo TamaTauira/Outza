@@ -13,6 +13,8 @@ import { organiserNameClaimed } from '@/lib/event-overrides'
 import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
 import { boardClockLine } from '@/lib/listing-window'
 import { openGraphImage } from '@/lib/share-image'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
+import { hiddenFromPublic } from '@/lib/listing-visibility'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,12 +51,16 @@ export default async function OrganiserPage({ params }: Props) {
   if (!user || user.role !== 'PROMOTER' || !isPublicPromoterProfile({ orgName: user.orgName, name: user.name, email: user.email, publishedListings: published })) notFound()
   const name = user.orgName!.trim()
   const claimed = await organiserNameClaimed(user.id)
-  const events = await prisma.event.findMany({
-    where: { promoterId: user.id, date: { gte: sydneyToday() }, duplicateOfId: null, hidden: false, NOT: { status: 'CANCELLED', statusSource: 'promoter' } },
+  const eventRows = await prisma.event.findMany({
+    where: { promoterId: user.id, date: { gte: sydneyToday() }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND], NOT: { status: 'CANCELLED', statusSource: 'promoter' } },
     orderBy: { date: 'asc' },
-    take: 24,
-    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, city: true, category: true },
+    take: 48,
+    select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, description: true, latitude: true, longitude: true, imageUrl: true, hidden: true, moderationStatus: true, status: true, ...COMMUNITY_REDACTION_SELECT },
   })
+  const events = eventRows
+    .filter((row) => !heldBackTitle(row.title) && !hiddenFromPublic(row))
+    .slice(0, 24)
+    .map((row) => redactCommunityPublic(row))
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />

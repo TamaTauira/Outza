@@ -65,3 +65,9 @@ export async function PATCH(req: Request) {
   }
   return NextResponse.json({ ok: true })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST, PATCH', 'cache-control': 'no-store' } })
+}

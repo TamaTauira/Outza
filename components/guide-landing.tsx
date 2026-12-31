@@ -32,7 +32,7 @@ const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1
  * stays: the client clock label reads it.
  */
 const clientEvent = (e: LandingEvent) => {
-  const { description: _description, ...rest } = e
+  const { description: _description, locationVisibility: _lv, childrenInImage: _ci, imageKidSafe: _ks, communityFlags: _cf, ...rest } = e as LandingEvent & Record<string, unknown>
   return { ...rest, date: e.date.toISOString(), imageAsset: e.imageAsset as any }
 }
 

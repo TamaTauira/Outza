@@ -173,3 +173,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   await notifyEventStatusChange(id, ev.status, 'CANCELLED', { date: ev.date, time: ev.time }).catch((err) => console.error('[email] listing change', err instanceof Error ? err.message : err))
   return NextResponse.json({ ok: true })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'PATCH, DELETE', 'cache-control': 'no-store' } })
+}

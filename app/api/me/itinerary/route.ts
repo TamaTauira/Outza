@@ -97,3 +97,9 @@ export async function PUT(req: Request) {
     return NextResponse.json({ ok: false, unavailable: true }, { status: 503 })
   }
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, PUT', 'cache-control': 'no-store' } })
+}

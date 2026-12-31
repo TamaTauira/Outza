@@ -46,3 +46,9 @@ async function pokeNext(origin: string, secret: string, ran: Record<string, stri
 
 export async function GET(req: Request) { return run(req) }
 export async function POST(req: Request) { return run(req) }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
+}

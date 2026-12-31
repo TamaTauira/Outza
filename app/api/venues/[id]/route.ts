@@ -48,3 +48,9 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if ('error' in result && result.status !== 200) return NextResponse.json(result, { status: result.status })
   return NextResponse.json(result)
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, PATCH', 'cache-control': 'no-store' } })
+}

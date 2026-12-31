@@ -29,3 +29,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
   return NextResponse.json(r.body, { status: r.status })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
+}

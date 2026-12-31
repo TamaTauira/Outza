@@ -19,8 +19,8 @@ export const dynamic = 'force-dynamic'
 
 const NO_STORE = { 'cache-control': 'no-store' }
 
-function json(body: unknown, init?: { status?: number }) {
-  return NextResponse.json(body, { status: init?.status, headers: NO_STORE })
+function json(body: unknown, init?: { status?: number; headers?: Record<string, string> }) {
+  return NextResponse.json(body, { status: init?.status, headers: { ...NO_STORE, ...init?.headers } })
 }
 
 const names = new Set(CATEGORIES.map((c) => c.name))
@@ -145,12 +145,24 @@ async function post(req: Request) {
     // Public target: a venue record under either key spelling (its
     // canonical name/city/key win, so spelling variants cannot
     // duplicate the follow), or a venue named on a public listing.
-    const recordRows = await prisma.venue.findMany({
-      where: { OR: [{ key }, { name: { equals: venueName, mode: 'insensitive' }, ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}) }] },
-      orderBy: [{ city: 'asc' }, { name: 'asc' }, { key: 'asc' }],
-      take: 50,
-      select: { key: true, name: true, city: true },
-    })
+    // Exact-key rows are fetched on their own arm, never through a
+    // capped same-name list: a take under the database's collation
+    // could cut the exact key (or the alphabetical winner) out of
+    // the set before the resolver's declared rule ever saw it. The
+    // name arm is uncapped for the same reason — same-named venue
+    // records are a handful of rows, and the resolver sorts them
+    // deterministically in code.
+    const [exactRows, nameRows] = await Promise.all([
+      prisma.venue.findMany({
+        where: { key },
+        select: { id: true, key: true, name: true, city: true },
+      }),
+      prisma.venue.findMany({
+        where: { name: { equals: venueName, mode: 'insensitive' }, ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}) },
+        select: { id: true, key: true, name: true, city: true },
+      }),
+    ])
+    const recordRows = [...exactRows, ...nameRows]
     // Same declared ambiguity rule as the listed arm: exact key
     // wins, else first city/name/key alphabetical — a same-named
     // record in another city is never picked by row order.
@@ -207,4 +219,4 @@ async function post(req: Request) {
 export async function PUT() { return json({ error: 'Method not allowed' }, { status: 405 }) }
 export async function PATCH() { return json({ error: 'Method not allowed' }, { status: 405 }) }
 export async function DELETE() { return json({ error: 'Method not allowed' }, { status: 405 }) }
-export async function OPTIONS() { return json({ error: 'Method not allowed' }, { status: 405 }) }
+export async function OPTIONS() { return json({ error: 'Method not allowed' }, { status: 405, headers: { Allow: 'GET, POST' } }) }

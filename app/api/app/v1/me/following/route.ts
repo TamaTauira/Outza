@@ -5,6 +5,8 @@ import { compareNextEventCandidates, nextEventEligibility, nextEventPayload, pub
 import { isPublicPromoterProfile, publicFollowerFilter, publicListingFilter } from '@/lib/public-promoter'
 import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { sydneyToday } from '@/lib/event-store'
+import { cityDef } from '@/lib/cities'
+import { cityToday } from '@/lib/seo'
 import { organiserNamesClaimed } from '@/lib/event-overrides'
 import { venueKey } from '@/lib/together'
 
@@ -13,8 +15,8 @@ export const dynamic = 'force-dynamic'
 const NO_STORE = { 'cache-control': 'no-store' }
 const LIST_CAP = 100
 
-function json(body: unknown, init?: { status?: number }) {
-  return NextResponse.json(body, { status: init?.status, headers: NO_STORE })
+function json(body: unknown, init?: { status?: number; headers?: Record<string, string> }) {
+  return NextResponse.json(body, { status: init?.status, headers: { ...NO_STORE, ...init?.headers } })
 }
 
 const NEXT_EVENT_SELECT = {
@@ -172,43 +174,40 @@ async function get(req: Request) {
   // today is not cut (shaping then judges each row exactly).
   const today = sydneyToday()
   const floor = new Date(today.getTime() - 86_400_000)
-  // Promoter and venue candidates are gathered separately, each
-  // with its own window, so one kind's busy calendar cannot starve
-  // the other's next events. Declared bound: within a kind, the
-  // soonest 1000 candidates are judged — a target whose first
-  // surviving event sits beyond 1000 sooner candidates of the same
-  // kind (held-back/hidden rows included) shows no next event
-  // rather than paying a per-target query fan-out on every load.
-  const candidateWhere = (target: object) => ({
+  // Upcoming and ongoing candidates are gathered in separate
+  // windows per kind, so a long tail of already-ongoing rows can
+  // never consume the cap before the sort and starve the upcoming
+  // next event (the declared ordering puts upcoming first).
+  // Declared bound: within a kind and window, the soonest 1000
+  // candidates are judged.
+  const candidateWhere = (target: object, window: 'upcoming' | 'ongoing') => ({
     AND: [
       ...PUBLIC_EVENT_AND,
       { duplicateOfId: null, status: { not: 'CANCELLED' } },
       nextEventEligibility(floor),
+      window === 'upcoming' ? { date: { gte: floor } } : { date: { lt: floor } },
       target,
     ],
   })
   const candidateOrder = [{ date: 'asc' as const }, { time: { sort: 'asc' as const, nulls: 'last' as const } }, { id: 'asc' as const }]
+  const gather = (target: object | null) => target
+    ? Promise.all((['upcoming', 'ongoing'] as const).map((window) => prisma.event.findMany({
+        where: candidateWhere(target, window),
+        orderBy: candidateOrder,
+        take: 1000,
+        select: NEXT_EVENT_SELECT,
+      }))).then(([upcomingRows, ongoingRows]) => [...upcomingRows, ...ongoingRows])
+    : Promise.resolve([])
   const [promoterCandidates, venueCandidates] = await Promise.all([
-    promoterIds.length
-      ? prisma.event.findMany({
-          where: candidateWhere({ promoterId: { in: promoterIds } }),
-          orderBy: candidateOrder,
-          take: 1000,
-          select: NEXT_EVENT_SELECT,
-        })
-      : Promise.resolve([]),
-    venueIds.length
-      ? prisma.event.findMany({
-          where: candidateWhere({ venueId: { in: venueIds } }),
-          orderBy: candidateOrder,
-          take: 1000,
-          select: NEXT_EVENT_SELECT,
-        })
-      : Promise.resolve([]),
+    gather(promoterIds.length ? { promoterId: { in: promoterIds } } : null),
+    gather(venueIds.length ? { venueId: { in: venueIds } } : null),
   ])
-  // Declared ordering: upcoming (date reaches today) before already
-  // ongoing from an earlier date; ongoing is the fallback.
-  const upcoming = [...promoterCandidates, ...venueCandidates].sort((a, b) => compareNextEventCandidates(a, b, today))
+  // Declared ordering: upcoming (date reaches the event's own city
+  // today) before already ongoing from an earlier date; ongoing is
+  // the fallback.
+  const cityTodayDate = (city: string | null | undefined) =>
+    new Date(`${cityToday(cityDef(city || 'Sydney'))}T00:00:00.000Z`)
+  const upcoming = [...promoterCandidates, ...venueCandidates].sort((a, b) => compareNextEventCandidates(a, b, cityTodayDate))
   // First candidate per target that survives public shaping; a
   // held-back or hidden row never blocks the real next event.
   const nextByPromoter = new Map<string, ReturnType<typeof nextEventPayload>>()
@@ -261,4 +260,4 @@ async function get(req: Request) {
 export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
 export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
 export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
-export async function OPTIONS() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function OPTIONS() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET' } }) }

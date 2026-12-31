@@ -45,3 +45,9 @@ export async function POST(req: Request) {
   await clearLoginFailures(email)
   return NextResponse.json({ ok: true, user: { id: user.id, email: user.email, role: user.role } })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST', 'cache-control': 'no-store' } })
+}

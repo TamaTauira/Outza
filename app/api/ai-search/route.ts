@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
 import { sydneyNow, toMinutes } from '@/lib/board'
 import { areaGroupForPlace, CATEGORIES, conflictsWithMusicIntent, presentListing } from '@/lib/categories'
-import { heldBackTitle } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, hasStoredImage, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
@@ -188,7 +188,7 @@ export async function POST(req: NextRequest) {
     const select = {
       id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, allDay: true, startsAt: true, endsAt: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, subTags: true,
       isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true, ticketUrl: true, status: true, statusSource: true, source: true, seriesKey: true,
-      imageUrl: true, latitude: true, longitude: true, lastVerifiedAt: true, updatedAt: true, views: true, _count: { select: { savedBy: true, attendees: true } },
+      imageUrl: true, latitude: true, longitude: true, lastVerifiedAt: true, updatedAt: true, views: true, ...COMMUNITY_REDACTION_SELECT, _count: { select: { savedBy: true, attendees: true } },
     } as const
     const focusMusic = <T extends { title: string; description?: string | null; category: string; subTags?: string[] | null }>(list: T[]) => {
       if (!musicIntent) return list
@@ -243,7 +243,7 @@ export async function POST(req: NextRequest) {
       // discards substring rows after the take, so a take-sized pool of
       // "Marketing" courses could still crowd the topic's own rows out
       // of the candidate set before the hold ever sees them.
-      const presented = (await run(where, words.length >= 2 ? 2 : 1)).map((e) => presentListing(e))
+      const presented = (await run(where, words.length >= 2 ? 2 : 1)).map((e) => presentListing(redactCommunityPublic(e)))
       // The SQL scan is substring-based; the ranker is whole-word. Hold
       // the strict pass to the ranker's test, so "Marketing" cannot
       // impersonate "market" — substring rows used to satisfy the AND,
@@ -273,7 +273,7 @@ export async function POST(req: NextRequest) {
       const taggedWhere: Prisma.EventWhereInput = { AND: [base, { subTags: { has: genreTag } }] }
       const tagged = focusMusic(
         (await run(taggedWhere))
-          .map((e) => presentListing(e))
+          .map((e) => presentListing(redactCommunityPublic(e)))
           .filter((row) => (row.subTags ?? []).some((tag) => tag.toLowerCase() === genreTag.toLowerCase())),
       )
       if (tagged.length) {
@@ -323,7 +323,7 @@ export async function POST(req: NextRequest) {
       // one-generic-word matches under the near-miss note — whenever a
       // query carries both a topic word and an incidental filter
       // signal. Keyword-free and single-word asks are unaffected.
-      const pool = (await run(base)).map((e) => presentListing(e))
+      const pool = (await run(base)).map((e) => presentListing(redactCommunityPublic(e)))
       rows = focusMusic(filters.keywords.length >= 2 ? pool.filter((row) => broadenedRowQualifies(row, filters.keywords, filters.lgbtiq)) : pool)
       keywordFreePool = rows
       relaxed = rows.length > 0
@@ -375,7 +375,7 @@ export async function POST(req: NextRequest) {
         venueName: e.venueName, venueAddress: e.venueAddress, suburb: e.suburb, city: e.city, category: e.category,
         subTags: e.subTags ?? [], isLGBTI: e.isLGBTI, isFree: e.isFree, price: e.price, priceMin: e.priceMin, priceMax: e.priceMax,
         ticketUrl: e.ticketUrl, status: e.status, statusSource: e.statusSource, source: e.source, seriesKey: e.seriesKey,
-        imageUrl: e.imageUrl, latitude: e.latitude, longitude: e.longitude,
+        imageUrl: hasStoredImage(e.imageUrl) ? e.imageUrl!.trim() : null, latitude: e.latitude, longitude: e.longitude,
         lastVerifiedAt: e.lastVerifiedAt ? e.lastVerifiedAt.toISOString() : null,
         updatedAt: e.updatedAt ? e.updatedAt.toISOString() : undefined,
       })),
@@ -386,4 +386,10 @@ export async function POST(req: NextRequest) {
     await noteAsk(false)
     return NextResponse.json({ error: 'Ask’s having a moment. Give it another go.' }, { status: 500 })
   }
+}
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST', 'cache-control': 'no-store' } })
 }

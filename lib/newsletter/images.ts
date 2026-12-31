@@ -39,7 +39,7 @@ export interface ImgSource { id?: string; category?: string | null; subTags?: st
  * A changed token produces a changed URL, so a corrected image busts the
  * CDN and email-proxy caches on the next send.
  */
-const EMAIL_IMAGE_RENDER_VERSION = 'r2'
+const EMAIL_IMAGE_RENDER_VERSION = 'r3'
 
 export function emailImageVersion(ev: ImgSource): string {
   const manifest = parseDisplayManifest(ev.imageDisplay)
@@ -54,8 +54,11 @@ export function emailImageVersion(ev: ImgSource): string {
 
 /** Absolute https URL. Source art is resized to JPEG; a missing picture uses the genre placeholder. */
 export function emailImageSrc(ev: ImgSource, kind: EmailKind): string {
-  const assetOk = !!ev.imageAsset && ev.imageAsset.status !== 'FAILED'
-  if (ev.id && (ev.imageUrl || assetOk)) {
+  // Asset-only is imageless: a derivative without a stored imageUrl
+  // is the redacted/absent picture, so the mail carries the genre
+  // placeholder and never even points at the image door for it.
+  // Whitespace-only imageUrl is absent too.
+  if (ev.id && ev.imageUrl?.trim()) {
     const q = new URLSearchParams({ e: ev.id, k: kind })
     const v = emailImageVersion(ev)
     if (v) q.set('v', v)
@@ -66,9 +69,10 @@ export function emailImageSrc(ev: ImgSource, kind: EmailKind): string {
 }
 
 export function sourceForEmail(ev: ImgSource): string | null {
+  if (!ev.imageUrl?.trim()) return null
   const asset = ev.imageAsset
-  if (asset?.status === 'FAILED') return bestSourceUrl(ev.imageUrl)
-  return bestSourceUrl(asset?.sourceUrl || ev.imageUrl)
+  if (asset?.status === 'FAILED') return bestSourceUrl(ev.imageUrl.trim())
+  return bestSourceUrl(asset?.sourceUrl || ev.imageUrl.trim())
 }
 
 /** https image URL that is safe to fetch server-side. Rejects SVG, data URIs, and private hosts. */

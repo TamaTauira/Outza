@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import sharp from 'sharp'
 import { CANONICAL_SITE_URL } from '../site-url'
 import { setSafeFetchLookupForTests } from '../safe-fetch'
-import { emailImageSrc, emailImageVersion, renderEmailImage, renderEmailImageWithMeta, type ImgSource } from './images'
+import { emailImageSrc, emailImageVersion, renderEmailImage, renderEmailImageWithMeta, sourceForEmail, type ImgSource } from './images'
 
 /**
  * The byte-level gate and the versioned URL are the email path's half of
@@ -79,22 +79,22 @@ test('the email image URL carries the manifest hash as its version', () => {
     imageDisplay: { v: 1, hash: 'abc123hash', base: 'https://cdn.example.com/d/', widths: [480, 600] },
     updatedAt: new Date('2026-12-01T00:00:00.000Z'),
   }
-  assert.equal(emailImageVersion(ev), 'r2.abc123hash')
-  assert.equal(emailImageSrc(ev, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=r2.abc123hash`)
+  assert.equal(emailImageVersion(ev), 'r3.abc123hash')
+  assert.equal(emailImageSrc(ev, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=r3.abc123hash`)
 })
 
 test('the version falls back to the stored width, then the update stamp, then the render version alone', () => {
-  assert.equal(emailImageVersion({ ...base, imageWidth: 140 }), 'r2.w140')
+  assert.equal(emailImageVersion({ ...base, imageWidth: 140 }), 'r3.w140')
   assert.equal(
     emailImageSrc({ ...base, imageWidth: 140 }, 'thumb'),
-    `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=thumb&v=r2.w140`,
+    `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=thumb&v=r3.w140`,
   )
   const stamped: ImgSource = { ...base, updatedAt: new Date('2026-12-01T00:00:00.000Z') }
-  assert.equal(emailImageVersion(stamped), `r2.u${new Date('2026-12-01T00:00:00.000Z').getTime()}`)
+  assert.equal(emailImageVersion(stamped), `r3.u${new Date('2026-12-01T00:00:00.000Z').getTime()}`)
   // No stored signal at all still versions: the render version alone
   // separates these URLs from every pre-versioning send.
-  assert.equal(emailImageVersion(base), 'r2')
-  assert.equal(emailImageSrc(base, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=r2`)
+  assert.equal(emailImageVersion(base), 'r3')
+  assert.equal(emailImageSrc(base, 'hero'), `${CANONICAL_SITE_URL}/api/nl/img?e=ev1&k=hero&v=r3`)
 })
 
 test('the gate boundary: a 300px long edge renders, a 299px one is refused', async () => {
@@ -115,4 +115,15 @@ test('the gate boundary: a 300px long edge renders, a 299px one is refused', asy
   } finally {
     no()
   }
+})
+
+test('email image: asset-only and whitespace rows get the placeholder, never the image door', () => {
+  const assetOnly = { id: 'ev1', category: 'Music', imageUrl: null, imageAsset: { sourceUrl: 'https://img.example/p.jpg', status: 'OK' } } as ImgSource
+  assert.ok(!emailImageSrc(assetOnly, 'thumb').includes('/api/nl/img'), 'asset-only does not point at the door')
+  assert.equal(sourceForEmail(assetOnly), null, 'asset source never resurrects an absent picture')
+  const whitespace = { ...assetOnly, imageUrl: '   ' } as ImgSource
+  assert.ok(!emailImageSrc(whitespace, 'hero').includes('/api/nl/img'), 'whitespace image is absent')
+  assert.equal(sourceForEmail(whitespace), null)
+  const imaged = { ...assetOnly, imageUrl: 'https://img.example/p.jpg' } as ImgSource
+  assert.ok(emailImageSrc(imaged, 'thumb').includes('/api/nl/img?e=ev1'), 'imaged row uses the door')
 })

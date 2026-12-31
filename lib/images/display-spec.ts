@@ -157,7 +157,9 @@ export function sanitisePublicImage<T extends { imageUrl?: string | null; imageD
   // Picture-derived fields clear with the picture: the blur is a
   // miniature of the redacted image and colour/dimensions describe
   // it, so none may ride along when imageUrl is absent/redacted.
-  if (!row.imageUrl) return { ...row, imageDisplay: null, imageAsset: null, imageWidth: null, imageHeight: null, imageColor: null, imageBlur: null }
+  // A whitespace-only imageUrl is an absent image: the manifests and
+  // blur are that absent picture and clear with it.
+  if (!row.imageUrl?.trim()) return { ...row, imageUrl: null, imageDisplay: null, imageAsset: null, imageWidth: null, imageHeight: null, imageColor: null, imageBlur: null }
   return {
     ...row,
     imageDisplay: publicDisplayManifest(row.imageDisplay),

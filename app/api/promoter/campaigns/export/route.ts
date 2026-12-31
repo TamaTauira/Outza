@@ -43,3 +43,9 @@ export async function GET() {
     return NextResponse.json({ error: 'Could not export boosts.' }, { status: 500 })
   }
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET', 'cache-control': 'no-store' } })
+}

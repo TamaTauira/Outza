@@ -19,7 +19,7 @@ import { recordSignal } from '@/lib/event-signals'
 import { canManageEvent, ownershipPresentation } from '@/lib/event-overrides'
 import { VENUE_MANAGED_LABEL } from '@/lib/ownership'
 import { recordCampaignConversion } from '@/lib/sponsorship-store'
-import { isHiddenFromPublic, PUBLIC_EVENT_AND, redactCommunityPublic } from '@/lib/community-shared'
+import { isHiddenFromPublic, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { listingProvenance } from '@/lib/listing-provenance'
 import { contributedFieldSources } from '@/lib/source-record'
 import { areaForPostcode, includeInAudience } from '@/lib/profile-shared'
@@ -36,7 +36,7 @@ const RELATED_SELECT = {
   category: true, subTags: true, isLGBTI: true, isFree: true,
   price: true, priceMin: true, priceMax: true, imageUrl: true, ...eventPictureSelect, ticketUrl: true, sourceUrl: true, organiserUrl: true, source: true,
   latitude: true, longitude: true, seriesKey: true,
-  communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true,
+  communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
   imageAsset: { select: imageAssetSelect },
 } as const
 
@@ -170,7 +170,7 @@ async function queryEventCore(id: string) {
     event,
     relatedRows.filter((r) => !hiddenFromPublic(r) && !resolveEventEnded(r, r.occurrences)),
     6,
-  ).map((row) => sanitisePublicImage(presentListing(redactCommunityPublic(row))))
+  ).map((row) => stripCommunityGateFields(sanitisePublicImage(presentListing(redactCommunityPublic(row)))))
 
   const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, venue: _venueRecord, ...rest } = redacted as typeof redacted & { venue?: { address: string | null } | null }
   // H4 (Ruthless Audit v3): when the event's own address and the structured
@@ -181,7 +181,7 @@ async function queryEventCore(id: string) {
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
   const payload = {
     event: {
-      ...sanitisePublicImage(presentListing(rest)),
+      ...stripCommunityGateFields(sanitisePublicImage(presentListing(rest))),
       // P1-010: publicProfile mirrors the organiser page gate exactly
       // (role + isPublicPromoterProfile over the same published count);
       // the client links "Presented by" only when it is true. The
@@ -225,7 +225,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v20'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v21'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

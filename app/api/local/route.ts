@@ -7,7 +7,7 @@ import { sortAreasAZ } from '@/lib/categories'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
 import { addDaysStr, occurrences, recurrenceLabel, seriesSchedule, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
-import { filterCommunityListings, HELD_BACK_TITLE_NOT, redactCommunityPublic, sectionByKey } from '@/lib/community-shared'
+import { filterCommunityListings, hasStoredImage, HELD_BACK_TITLE_NOT, redactCommunityPublic, sectionByKey, stripStreetAddresses } from '@/lib/community-shared'
 import { eventPath, isTonightSlot } from '@/lib/seo'
 import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, refineStoredSection, sectionCounts, sectionForLocal, type FeedItem } from '@/lib/local-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
@@ -87,7 +87,10 @@ function communityPhoto(ev: {
   const school = ev.communityKey === 'school-fundraisers'
   const flagged = (ev.communityFlags ?? []).includes('SCHOOL_IMAGE')
   if (ev.childrenInImage || flagged || (school && !ev.imageKidSafe)) return null
-  return feedPhoto([assetUrl(ev.imageAsset), ev.imageUrl])
+  // Asset-only is imageless: variants of an absent/redacted picture
+  // never resurrect it in the feed.
+  if (!hasStoredImage(ev.imageUrl)) return null
+  return feedPhoto([assetUrl(ev.imageAsset), ev.imageUrl!.trim()])
 }
 
 function feedPin(section: string, city: string, suburb: string, lat?: number | null, lng?: number | null, text?: string | null) {
@@ -200,9 +203,11 @@ export async function GET(req: Request) {
         kind: 'local' as const,
         lat: pin?.lat ?? null,
         lng: pin?.lng ?? null,
-        blurb: feedBlurb(l.description),
-        description: l.description,
-        address: l.address,
+        // A school-section Local listing gets the school treatment
+        // too: suburb only, no street address in address or blurb.
+        blurb: feedBlurb(section === 'school-fundraisers' ? stripStreetAddresses(l.description ?? '') : l.description),
+        description: section === 'school-fundraisers' ? stripStreetAddresses(l.description ?? '') : l.description,
+        address: section === 'school-fundraisers' ? null : l.address,
         postcode: l.postcode,
         // Locked/absent picture: the asset variants are that same
         // source picture, so they may not bypass the lock.
@@ -210,7 +215,7 @@ export async function GET(req: Request) {
       }
     })
   const events = await prisma.event.findMany({
-    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
+    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, hidden: false, OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }], ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
     select: {
       id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, suburb: true, city: true,
       venueName: true, venueAddress: true, isFree: true, price: true, priceMin: true, category: true, subTags: true, isLGBTI: true, status: true, recurrence: true, communityKey: true,
@@ -395,4 +400,10 @@ export async function POST(req: Request) {
     console.error('Local listing submit failed:', err?.message)
     return NextResponse.json({ error: 'Could not save your listing. Try again.' }, { status: 500 })
   }
+}
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
 }

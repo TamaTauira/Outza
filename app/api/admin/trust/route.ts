@@ -91,3 +91,9 @@ export async function PATCH(req: Request) {
   const result = await applyTrustItems(items, action)
   return NextResponse.json({ ok: true, ...result })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, PATCH', 'cache-control': 'no-store' } })
+}
