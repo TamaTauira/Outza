@@ -105,12 +105,19 @@ test('landingData reads through the shared data cache on the totals pattern', ()
   assert.match(wrapper, /return err\.data/)
 })
 
-test('the landing gather shares the totals tag and its one invalidation chain', () => {
+test('the landing gather shares the public tag and its one invalidation chain; suburb families ride their own', () => {
   const httpCache = read('./http-cache.ts')
   assert.match(httpCache, /PUBLIC_EVENT_TAG = 'events-public'/)
+  // The warm-only suburb list/total families split onto their
+  // own tag (PR #807 fix round): renders cannot refill them,
+  // so an off-day public invalidation must not wipe them with
+  // no refill until the next 48-hour burst. Only the totals
+  // warm invalidates the suburb tag, before refilling.
+  assert.match(httpCache, /SUBURB_EVENT_TAG = 'events-suburbs'/)
   const pub = read('./public-cache.ts')
-  assert.match(pub, /import \{ PUBLIC_EVENT_TAG \} from '@\/lib\/http-cache'/)
+  assert.match(pub, /import \{ PUBLIC_EVENT_TAG, SUBURB_EVENT_TAG \} from '@\/lib\/http-cache'/)
   assert.match(pub, /revalidateTag\(PUBLIC_EVENT_TAG, 'max'\)/)
+  assert.match(pub, /revalidateTag\(SUBURB_EVENT_TAG, 'max'\)/)
   const refresh = read('./refresh.ts')
   assert.match(refresh, /async function invalidatePublicListings\(\)/)
   assert.ok((refresh.match(/await invalidatePublicListings\(\)/g) ?? []).length >= 3, 'finalize, the totals warm and the full cycle all invalidate through the one helper')

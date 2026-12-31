@@ -359,7 +359,7 @@ test('manual /_next/image widths and qualities are all in the configured ladder'
           assert.ok(allowed.has(Number(literal[1])), `${path}:${line} manual ${kind}=${literal[1]} is outside the configured ladder (optimizer 400)`)
           return
         }
-        const variable = context.match(new RegExp(`[?&]${kind}=\\$\\{(\w+)\\}`))
+        const variable = context.match(new RegExp(`[?&]${kind}=\\$\\{(\\w+)\\}`))
         assert.ok(variable, `${path}:${line} manual /_next/image without a provable ${kind}= in ${JSON.stringify(context.slice(0, 120))}`)
         const assign = src.match(new RegExp(`(?:const|let) ${variable[1]} = ([^\n]+)`))
         assert.ok(assign, `${path}:${line} manual ${kind}=\${${variable[1]}} is not assigned numeric literals in-file; make it provable`)
