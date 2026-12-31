@@ -59,7 +59,9 @@
  * below is held on featured exactly as on board/stats/SEO;
  * the cheap prefilter no longer hides stem-prefix JS-live
  * forms at the SQL layer — they pass it and the JS
- * SQL-hidden judgement holds them, at refill cost only):
+ * SQL-hidden judgement holds them, at refill cost only;
+ * prefilter/rescue LIKE escaping verified against Prisma
+ * v6 docs and pinned RED 803, real Postgres NOT TESTED):
  *  - Fail-closed in SQL only (SQL hides, JS does not label
  *    cancelled): any non-stem status containing c+a+n+l in
  *    variant forms ('CLINICAL'/'CANAL_LOCK' style compounds
@@ -327,12 +329,32 @@ export function isCancelledStatus(status: string | null | undefined): boolean {
  */
 const PREFILTER_SEPARATORS = [' ', '\t', '\n', '\r', '\v', '\f', '\u00a0',
   '-', '_', '.', '/', '|', ':', ';', '\\', '!', ',', ')', ']', '}'] as const
+/**
+ * LIKE-pattern escaping (RED 803, Prisma v6 docs): Prisma
+ * compiles startsWith/contains to LIKE/ILIKE and passes
+ * the value through as a PATTERN — literal %, _ and \
+ * must be escaped by the caller ("\_benny" in the docs).
+ * Unescaped, the stem+'_' arm matched stem+ANY character
+ * (hiding CANCELLATIONS at the SQL layer, contrary to
+ * the claim above) and stem+'\\' matched a literal
+ * stem+% only. Every startsWith/contains value generated
+ * here escapes \\, % and _; the contains variants are
+ * single letters (no wildcards) and the rescue IN/equals
+ * arms are equality, not LIKE (Prisma docs distinguish
+ * equals/not expression indexes from LIKE operators), so
+ * rescue spellings ride literal. Real-Postgres execution
+ * is NOT TESTED (no DB access in the fix flow); the unit
+ * simulation implements Postgres LIKE semantics and pins
+ * the escaped values.
+ */
+export const escapeLikePattern = (value: string): string =>
+  value.replace(/[\\%_]/g, '\\$&')
 export const CHEAP_NOT_CANCELLED_PREFILTER = {
   NOT: {
     OR: CANCELLED_STEMS.flatMap((stem) => [
       { status: { equals: stem, mode: 'insensitive' as const } },
       ...PREFILTER_SEPARATORS.map((sep) => ({
-        status: { startsWith: `${stem}${sep}`, mode: 'insensitive' as const },
+        status: { startsWith: escapeLikePattern(`${stem}${sep}`), mode: 'insensitive' as const },
       })),
     ]),
   },
@@ -381,7 +403,7 @@ export const NOT_CANCELLED_STATUS_WHERE = {
       NOT: {
         AND: CANCELLED_SQL_REQUIRED_LETTERS.map((letter) => ({
           OR: CANCELLED_SQL_LETTER_VARIANTS[letter].map((variant) => ({
-            status: { contains: variant, mode: 'insensitive' as const },
+            status: { contains: escapeLikePattern(variant), mode: 'insensitive' as const },
           })),
         })),
       },

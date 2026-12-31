@@ -19,16 +19,28 @@
  * scanning unbounded on a cold fill.
  *
  * Refill bound, precisely: at most FEATURED_POOL_PAGES (4)
- * pages per pool; page 1 wants take+16 rows, each later
- * page wants (take-kept)+16. Worst-case scanned rows when
- * every fetched row is JS-dead: 4 x (take+16) — organic
- * take 60 scans <=304, week take 40 <=224, image take 120
- * <=544, promotions take 300 <=1264, boosts take 40 <=224.
- * A short page (set exhausted) stops earlier. The bound is
- * kept at 4 pages to protect the cold fill (RED 801 M2
- * residual, graded acceptable): raising it only helps a
- * pool crowded by >244 JS-dead rows at its head (take 60),
- * at cold-latency cost on exactly the fills already slow.
+ * pages per pool (boosts 10, below); page 1 wants take+16
+ * rows, each later page wants (take-kept)+16. Worst-case
+ * scanned rows when every fetched row is JS-dead or a
+ * duplicate event: 4 x (take+16) — organic take 60 scans
+ * <=304, week take 40 <=224, image take 120 <=544,
+ * promotions take 300 <=1264; boosts take 40 at 10 pages
+ * scans <=560, so 400 duplicate-event campaigns crowding
+ * the head still refill to 40 unique events (RED 803 L3)
+ * at small-page cost only when the head is crowded. A
+ * short page (set exhausted) stops earlier. The bound
+ * protects the cold fill (RED 801 M2 residual, graded
+ * acceptable); past it the pool serves short and logs.
+ *
+ * Dedupe claim, accurate as of RED 803 L3: every pool
+ * dedupes by EVENT id inside the refill, so duplicates
+ * never consume take slots — organic rows are events
+ * (row id is the event id); sponsored rows key on their
+ * event id (promotions partitioned front-row/package so
+ * a front-row add-on and a package for one event both
+ * survive, best package tier kept; boosts first live
+ * campaign per event). The rail boundary dedupe is a
+ * backstop, not the mechanism.
  */
 import { isCancelledStatus, isStatusSqlHidden, titleHeldBack } from '@/lib/community-shared'
 
@@ -50,7 +62,10 @@ export const featuredRowLive = (row: JudgedRow): boolean =>
 export const FEATURED_POOL_PAGES = 4
 export const FEATURED_POOL_MARGIN = 16
 
-/** Dedupe by id, first occurrence wins (RED 802 L1). */
+/** Dedupe by id, first occurrence wins (RED 802 L1).
+ * Organic pools only: row id IS the event id there.
+ * Sponsored pools dedupe by event id inside featuredPool
+ * via keyOf (RED 803 L3), never by promotion/campaign id. */
 export function dedupeById<T extends { id: string }>(rows: T[]): T[] {
   const seen = new Set<string>()
   return rows.filter((row) => {
@@ -65,34 +80,64 @@ export function dedupeById<T extends { id: string }>(rows: T[]): T[] {
  * first page carries a small margin so a handful of
  * judged-out rows crowding the top needs no second query;
  * further pages refill in the same order until the take is
- * filled or the set is exhausted. Rows dedupe by id across
- * pages (RED 802 L1), so a tied-order duplicate can never
- * consume two slots. Bounded at FEATURED_POOL_PAGES pages;
- * past that the pool serves short and logs.
+ * filled or the set is exhausted. Rows dedupe by event id
+ * across pages (RED 802 L1, sponsored keying RED 803 L3),
+ * so a tied-order duplicate or a duplicate-event
+ * promotion/campaign can never consume two slots. Bounded
+ * at FEATURED_POOL_PAGES pages unless overridden; past
+ * that the pool serves short and logs.
  */
+export type FeaturedPoolOptions<T> = {
+  /** Dedupe key; defaults to row id (the event id on
+   * organic pools). Sponsored pools pass their event id
+   * (RED 803 L3) so 400 promotions/campaigns for one
+   * event cannot fill the cap with 1 unique event. */
+  keyOf?: (row: T) => string
+  /** A later duplicate replaces the kept row in place
+   * (same slot, deterministic) when it is better — the
+   * best package tier per event on promotions. Default:
+   * first live row per key wins. */
+  better?: (candidate: T, kept: T) => boolean
+  /** Page bound override (boosts: small take, duplicate
+   * crowding needs more small pages to reach uniques). */
+  maxPages?: number
+}
+
 export async function featuredPool<T>(
   fetchPage: (skip: number, take: number) => Promise<T[]>,
   take: number,
   live: (row: T) => boolean | Promise<boolean>,
   label = 'pool',
+  options: FeaturedPoolOptions<T> = {},
 ): Promise<T[]> {
   const kept: T[] = []
-  const seen = new Set<string>()
+  const slotByKey = new Map<string, number>()
+  const maxPages = options.maxPages ?? FEATURED_POOL_PAGES
   let skip = 0
-  for (let page = 0; page < FEATURED_POOL_PAGES && kept.length < take; page++) {
+  for (let page = 0; page < maxPages && kept.length < take; page++) {
     const want = take - kept.length + FEATURED_POOL_MARGIN
     const rows = await fetchPage(skip, want)
     skip += rows.length
     for (const row of rows) {
-      const id = (row as { id?: unknown }).id
-      if (typeof id === 'string') {
-        if (seen.has(id)) continue
-        seen.add(id)
+      if (kept.length >= take && !options.better) break
+      const key = options.keyOf ? options.keyOf(row)
+        : typeof (row as { id?: unknown }).id === 'string' ? (row as { id: string }).id : null
+      const slot = key === null ? undefined : slotByKey.get(key)
+      if (kept.length >= take && slot === undefined) continue
+      // Judged-out rows never claim a key: a cap-exhausted
+      // first campaign must not block a live second
+      // campaign for the same event (RED 803 L3).
+      if (!(await live(row))) continue
+      if (slot !== undefined) {
+        if (options.better?.(row, kept[slot])) kept[slot] = row
+        continue
       }
-      if (await live(row)) kept.push(row)
+      if (kept.length >= take) continue
+      if (key !== null) slotByKey.set(key, kept.length)
+      kept.push(row)
     }
     if (rows.length < want) break
-    if (page === FEATURED_POOL_PAGES - 1 && kept.length < take) {
+    if (page === maxPages - 1 && kept.length < take) {
       console.error(`[featured] ${label} refill bound reached: kept ${kept.length}/${take} after ${skip} rows`)
     }
   }

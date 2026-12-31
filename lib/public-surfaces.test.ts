@@ -691,6 +691,17 @@ function touchesEventSource(src: string): boolean {
   for (const m of src.matchAll(/\[\s*([A-Za-z_$][\w$]*)\s*\]\s*=\s*\[([^\]]*)\]/g)) {
     if (/(?:\?\.\s*event\b|\.\s*event\b|\[\s*(['"`])event\1\s*\])/.test(m[2])) delegateAliases.add(m[1])
   }
+  // Numeric-key object destructure of an array literal
+  // (RED 803 P1): const { 0: e } = [prisma.event];
+  // e.findMany() — statically the same delegate.
+  for (const m of src.matchAll(/\{\s*0\s*:\s*([A-Za-z_$][\w$]*)\s*\}\s*=\s*\[([^\]]*)\]/g)) {
+    if (/(?:\?\.\s*event\b|\.\s*event\b|\[\s*(['"`])event\1\s*\])/.test(m[2])) delegateAliases.add(m[1])
+  }
+  // Array-index delegate alias (RED 803 P1):
+  // const e = [prisma.event][0]; e.findMany().
+  for (const m of src.matchAll(/(?:^|[;\n{])\s*(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*\[([^\]]*)\]\s*\[\s*0\s*\]/g)) {
+    if (/(?:\?\.\s*event\b|\.\s*event\b|\[\s*(['"`])event\1\s*\])/.test(m[2])) delegateAliases.add(m[1])
+  }
   for (const alias of delegateAliases) {
     if (new RegExp(String.raw`\b${alias}\s*(?:\?\.)?\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)) return true
     if (new RegExp(String.raw`\b${alias}\s*(?:\?\.)?\s*\[\s*(['"\`])(?:${EVENT_METHODS})\1\s*\]`).test(src)) return true
@@ -849,6 +860,37 @@ function touchesEventSource(src: string): boolean {
   for (const m of src.matchAll(/\[\s*([A-Za-z_$][\w$]*)\s*\]\s*=\s*\[\s*([A-Za-z_$][\w$]*)\s*\]/g)) {
     if (clientAliases.has(m[2])) clientAliases.add(m[1])
   }
+  // Numeric-key / array-index client aliases (RED 803 P1):
+  // const { 0: p } = [prisma]; p[model] and
+  // const p = [prisma][0]; p[model].findMany() classify
+  // exactly like prisma[model].
+  for (const m of src.matchAll(/\{\s*0\s*:\s*([A-Za-z_$][\w$]*)\s*\}\s*=\s*\[\s*([A-Za-z_$][\w$]*)\s*\]/g)) {
+    if (clientAliases.has(m[2])) clientAliases.add(m[1])
+  }
+  for (const m of src.matchAll(/(?:^|[;\n{])\s*(?:const|let|var)?\s*([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*\[\s*([A-Za-z_$][\w$]*)\s*\]\s*\[\s*0\s*\]/g)) {
+    if (clientAliases.has(m[2])) clientAliases.add(m[1])
+  }
+  // Concatenated / folded method name on the Event
+  // delegate (RED 803 P1): prisma.event?.['find' + 'Many'](),
+  // prisma.event['cou' + 'nt'](), a delegate alias with a
+  // folded method, and prisma['ev' + 'ent']['find' + 'Many'].
+  const methodNames = new Set(EVENT_METHODS.split('|'))
+  for (const m of src.matchAll(/\.\s*event\s*(?:\?\.)?\s*\[([^\]]+)\]/g)) {
+    const folded = foldString(m[1], stringVars)
+    if (folded !== null && methodNames.has(folded)) return true
+  }
+  for (const alias of delegateAliases) {
+    for (const m of src.matchAll(new RegExp(String.raw`\b${alias}\s*(?:\?\.)?\s*\[([^\]]+)\]`, 'g'))) {
+      const folded = foldString(m[1], stringVars)
+      if (folded !== null && methodNames.has(folded)) return true
+    }
+  }
+  for (const m of src.matchAll(/\[([^\[\]]+)\]\s*(?:\?\.)?\s*\[([^\[\]]+)\]/g)) {
+    if (foldString(m[1], stringVars) === 'event') {
+      const folded = foldString(m[2], stringVars)
+      if (folded !== null && methodNames.has(folded)) return true
+    }
+  }
   // Dynamic access on any client alias: p[model] classifies
   // (could be Event), p[<folded 'event'>] discovers.
   for (const alias of clientAliases) {
@@ -877,14 +919,16 @@ function touchesEventSource(src: string): boolean {
   }
   // eval / Function constructor carrying Event access in a
   // folded string (RED 799 P1): eval('prisma.event.findMany()').
-  // Declared boundary (accurate as of RED 802 P1): cast/call/
+  // Declared boundary (accurate as of RED 803 P1): cast/call/
   // non-null receivers, identifier and string escapes,
   // slice/substring, string-method and normalize() folding,
   // as-const/satisfies/paren/non-null wrappers, destructuring
   // defaults, optional-chain/bracket access (method bracket
-  // included), delegate-alias assignment, array-destructured
-  // delegate/client aliases and parameter destructuring are
-  // statically visible in-file and ARE discovered above. A
+  // and concatenated/folded method names included),
+  // delegate-alias assignment, array-destructured,
+  // numeric-key-destructured and array-index delegate/client
+  // aliases and parameter destructuring are statically
+  // visible in-file and ARE discovered above. A
   // model name constructed at runtime from outside the file
   // (env, network, a caller-passed parameter with no in-file
   // default, arithmetic beyond the folder above) is not
@@ -1178,6 +1222,19 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'event' as const).findMany({})"), true, "Reflect.get 'event' as const discovered")
   assert.equal(touchesEventSource("const rows = await prisma['event' as const].findMany({})"), true, "prisma['event' as const] discovered")
   assert.equal(touchesEventSource("const [u] = [prisma.user]; const rows = await u.findMany({})"), false, 'const [u]=[prisma.user] is not Event discovery')
+  // RED 803 P1 evasions, each proven detected:
+  assert.equal(touchesEventSource('const { 0: e } = [prisma.event]; const rows = await e.findMany({})'), true, 'const {0:e}=[prisma.event] discovered')
+  assert.equal(touchesEventSource("const rows = await prisma.event?.['find' + 'Many']({})"), true, "prisma.event?.['find'+'Many'] discovered")
+  assert.equal(touchesEventSource("const rows = await prisma.event['cou' + 'nt']({})"), true, "prisma.event['cou'+'nt'] discovered")
+  assert.equal(touchesEventSource('const p = [prisma][0]; const rows = await p[model].findMany({})'), true, 'const p=[prisma][0]; p[model] discovered')
+  assert.equal(touchesEventSource('const { 0: p } = [prisma]; const rows = await p[model].findMany({})'), true, 'const {0:p}=[prisma]; p[model] discovered')
+  assert.equal(touchesEventSource('const e = [prisma.event][0]; const rows = await e.findMany({})'), true, 'const e=[prisma.event][0] discovered')
+  assert.equal(touchesEventSource("const e = prisma.event; const rows = await e['find' + 'Many']({})"), true, "delegate alias e['find'+'Many'] discovered")
+  assert.equal(touchesEventSource("const rows = await prisma['ev' + 'ent']['find' + 'Many']({})"), true, "prisma['ev'+'ent']['find'+'Many'] discovered")
+  assert.equal(touchesEventSource('const { 0: u } = [prisma.user]; const rows = await u.findMany({})'), false, 'const {0:u}=[prisma.user] is not Event discovery')
+  assert.equal(touchesEventSource("const rows = await prisma.event?.['find' + 'User']({})"), false, "prisma.event?.['find'+'User'] is not a delegate method")
+  assert.equal(touchesEventSource('const p = [other][0]; const rows = await p[model].findMany({})'), false, 'const p=[other][0]; p[model] is not Event discovery')
+  assert.equal(touchesEventSource('const p = [prisma.user][0]; const rows = await p[model].findMany({})'), false, 'const p=[prisma.user][0] is not a client alias')
   assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'user'.normalize()).findMany({})"), false, "Reflect.get 'user'.normalize() is not Event discovery")
   assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'user' as const).findMany({})"), false, "Reflect.get 'user' as const is not Event discovery")
   assert.ok(discoverCacheKeys("const { unstable_cache: uc } = await import('next/cache')\nexport const f = uc(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'destructured dynamic import cache discovered')
@@ -1283,15 +1340,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
 // this list deliberately, with the reason in its report.
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v27'],
-    ['app/api/events/stats/route.ts', 'event-stats-v14'],
-    ['lib/event-detail.ts', 'event-core-v34'],
-    ['lib/board-feed.ts', 'board-events-v31'],
-    ['lib/seo-server.ts', 'landing-data-v13'],
-    ['lib/seo-server.ts', 'city-suburbs-v10'],
-    ['lib/seo-server.ts', 'topic-total-v10'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v10'],
-    ['lib/seo-server.ts', 'guide-model-v14'],
+    ['app/api/featured/route.ts', 'featured-v28'],
+    ['app/api/events/stats/route.ts', 'event-stats-v15'],
+    ['lib/event-detail.ts', 'event-core-v35'],
+    ['lib/board-feed.ts', 'board-events-v32'],
+    ['lib/seo-server.ts', 'landing-data-v14'],
+    ['lib/seo-server.ts', 'city-suburbs-v11'],
+    ['lib/seo-server.ts', 'topic-total-v11'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v11'],
+    ['lib/seo-server.ts', 'guide-model-v15'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -1330,21 +1387,21 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v14',
-    'app/api/featured/route.ts:featured-v27',
+    'app/api/events/stats/route.ts:event-stats-v15',
+    'app/api/featured/route.ts:featured-v28',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v31',
-    'lib/event-detail.ts:event-core-v34',
+    'lib/board-feed.ts:board-events-v32',
+    'lib/event-detail.ts:event-core-v35',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v10',
-    'lib/seo-server.ts:city-suburbs-v10',
-    'lib/seo-server.ts:guide-model-v14',
-    'lib/seo-server.ts:landing-data-v13',
-    'lib/seo-server.ts:topic-total-v10',
+    'lib/seo-server.ts:city-suburb-totals-v11',
+    'lib/seo-server.ts:city-suburbs-v11',
+    'lib/seo-server.ts:guide-model-v15',
+    'lib/seo-server.ts:landing-data-v14',
+    'lib/seo-server.ts:topic-total-v11',
   ].sort(), 'every unstable_cache key is pinned')
 })
 

@@ -207,7 +207,18 @@ async function queryFeatured(validCity: string, day: string) {
       orderBy: [{ event: { date: 'asc' } }, { id: 'asc' }],
       skip,
       take,
-      }), 300, (p) => featuredRowLive(p.event), 'promotions'),
+      }), 300, (p) => featuredRowLive(p.event), 'promotions', {
+        // Dedupe by EVENT id inside the refill (RED 803
+        // L3), not promotion id: 400 promotions for one
+        // event must not fill the 300 cap with 1 unique
+        // event. Front-row add-ons partition from package
+        // rows so both survive for one event; among
+        // package rows the best tier wins, in the first
+        // slot that event claimed (deterministic).
+        keyOf: (p) => `${p.eventId}:${p.tier === 'FRONTROW' ? 'frontrow' : 'package'}`,
+        better: (candidate, kept) => candidate.tier !== 'FRONTROW' && kept.tier !== 'FRONTROW'
+          && TIER_RANK[candidate.tier as Tier] > TIER_RANK[kept.tier as Tier],
+      }),
       () => featuredBoosts(validCity, today)
         .then((rows) => rows as Record<string, unknown>[]),
     )
@@ -290,9 +301,11 @@ async function queryFeatured(validCity: string, day: string) {
         select: crowdSelect,
       }), 120, featuredRowLive, 'image'),
     ])
-    // Every pool dedupes by id (RED 802 L1); featuredPool
-    // already dedupes across its pages, this holds the
-    // invariant at the rail boundary too.
+    // Every pool dedupes by EVENT id inside its refill
+    // (RED 802 L1 organic row id; RED 803 L3 sponsored
+    // event-id keying — the earlier "all pools dedupe by
+    // id" claim hid promotion/campaign-id dedupe). This
+    // rail-boundary dedupe is only a backstop.
     const todayCards = crowdCards(dedupeById(todayRows))
     const upcomingCards = crowdCards(dedupeById(weekRows))
     const imageCards = crowdCards(dedupeById(imageRows.filter((row) => hasStoredImage(row.imageUrl))))
@@ -311,7 +324,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v27'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v28'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 // Last-good stale serve (RED 801 M2, bounded RED 802 L3):
 // if a cold fill fails, an instance that served this

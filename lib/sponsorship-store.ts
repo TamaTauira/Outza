@@ -364,7 +364,18 @@ export async function featuredBoosts(city: string, today: Date) {
   }, 40, (row) =>
     filterPublicEventRows([row.event]).length > 0
     && !isStatusSqlHidden(row.event.status)
-    && (pageTotals.get(row.id) ?? 0) < row.impressionCap, 'boosts')
+    && (pageTotals.get(row.id) ?? 0) < row.impressionCap, 'boosts', {
+    // Dedupe by EVENT id inside the refill (RED 803 L3),
+    // not campaign id: duplicate-event campaigns cannot
+    // fill the 40 cap; first live campaign per event
+    // wins (order startsAt,id is deterministic), and a
+    // cap-exhausted first campaign does not block a live
+    // second one. 10 small pages reach past 400
+    // duplicate-event campaigns (scan <=560, declared in
+    // lib/featured-pool).
+    keyOf: (row) => row.event.id,
+    maxPages: 10,
+  })
   return rows.map((row) => ({
       ...row.event,
       tier: row.inventoryId,

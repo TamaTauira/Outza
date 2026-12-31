@@ -23,10 +23,24 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   if (w.NOT) return !evalStatusWhere(w.NOT, status)
   if (w.status && typeof w.status === 'object') {
     const cond = w.status as Record<string, unknown>
-    if (typeof cond.contains === 'string') return status.includes(cond.contains)
+    // Postgres LIKE semantics (RED 803): Prisma passes
+    // startsWith/contains values as patterns; generated
+    // values escape literal %, _ and \.
+    const like = (pattern: string) => {
+      let re = '^'
+      for (let i = 0; i < pattern.length; i++) {
+        const ch = pattern[i]
+        if (ch === '\\' && i + 1 < pattern.length) { re += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); continue }
+        if (ch === '%') { re += '[\\s\\S]*'; continue }
+        if (ch === '_') { re += '[\\s\\S]'; continue }
+        re += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      }
+      return new RegExp(`${re}$`, 'i').test(status)
+    }
+    if (typeof cond.contains === 'string') return like(`%${cond.contains}%`)
     if (typeof cond.equals === 'string') return status.toLowerCase() === cond.equals.toLowerCase()
     if (typeof cond.startsWith === 'string') {
-      return status.toLowerCase().startsWith(cond.startsWith.toLowerCase())
+      return like(`${cond.startsWith}%`)
     }
     if (Array.isArray(cond.in)) {
       const asciiFold = (v: string) => v.replace(/[A-Z]/g, (c) => c.toLowerCase())
@@ -247,9 +261,9 @@ test('L5 judgement cache keys bumped this slice', () => {
   const featured = readFileSync(new URL('../app/api/featured/route.ts', import.meta.url), 'utf8')
   const board = readFileSync(new URL('./board-feed.ts', import.meta.url), 'utf8')
   const stats = readFileSync(new URL('../app/api/events/stats/route.ts', import.meta.url), 'utf8')
-  assert.match(featured, /'featured-v27'/, 'featured key bumped')
-  assert.match(board, /'board-events-v31'/, 'board key bumped')
-  assert.match(stats, /'event-stats-v14'/, 'stats key bumped')
+  assert.match(featured, /'featured-v28'/, 'featured key bumped')
+  assert.match(board, /'board-events-v32'/, 'board key bumped')
+  assert.match(stats, /'event-stats-v15'/, 'stats key bumped')
 })
 
 // ---- L6 organiser ensemble, both directions ----

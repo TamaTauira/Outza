@@ -25,10 +25,24 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   if (w.NOT) return !evalStatusWhere(w.NOT, status)
   if (w.status && typeof w.status === 'object') {
     const cond = w.status as Record<string, unknown>
-    if (typeof cond.contains === 'string') return status.includes(cond.contains)
+    // Postgres LIKE semantics (RED 803): Prisma passes
+    // startsWith/contains values as patterns; generated
+    // values escape literal %, _ and \.
+    const like = (pattern: string) => {
+      let re = '^'
+      for (let i = 0; i < pattern.length; i++) {
+        const ch = pattern[i]
+        if (ch === '\\' && i + 1 < pattern.length) { re += pattern[++i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); continue }
+        if (ch === '%') { re += '[\\s\\S]*'; continue }
+        if (ch === '_') { re += '[\\s\\S]'; continue }
+        re += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      }
+      return new RegExp(`${re}$`, 'i').test(status)
+    }
+    if (typeof cond.contains === 'string') return like(`%${cond.contains}%`)
     if (typeof cond.equals === 'string') return status.toLowerCase() === cond.equals.toLowerCase()
     if (typeof cond.startsWith === 'string') {
-      return status.toLowerCase().startsWith(cond.startsWith.toLowerCase())
+      return like(`${cond.startsWith}%`)
     }
     if (Array.isArray(cond.in)) {
       const asciiFold = (v: string) => v.replace(/[A-Z]/g, (c) => c.toLowerCase())
@@ -325,7 +339,7 @@ test('L3 stale serve: age bound, eviction, impression accounting', async () => {
 
 // ---- Cache keys bumped with the judgement change ----
 test('judgement cache keys bumped this slice (RED 802)', () => {
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v27'/, 'featured key')
-  assert.match(read('./board-feed.ts'), /'board-events-v31'/, 'board key')
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v14'/, 'stats key')
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v28'/, 'featured key')
+  assert.match(read('./board-feed.ts'), /'board-events-v32'/, 'board key')
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v15'/, 'stats key')
 })
