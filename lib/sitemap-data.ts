@@ -13,12 +13,14 @@ import { footerPaths } from '@/lib/site-links'
 
 const PAGE = 2000
 const memory = new Map<string, { at: number; body: string }>()
-const TTL = 60 * 60 * 1000
+// Recall bound (RED #788 M5): memory 5m + s-maxage 300 + SWR 60
+// = a pulled listing leaves the sitemap within ~11 minutes.
+const TTL = 5 * 60 * 1000
 
 export function xmlHeaders(): HeadersInit {
   return {
     'Content-Type': 'application/xml; charset=utf-8',
-    'Cache-Control': 'public, s-maxage=3600, stale-while-revalidate=86400',
+    'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=60',
   }
 }
 
@@ -51,11 +53,45 @@ function urlset(urls: { loc: string; lastmod?: Date | null }[]) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
 }
 
+const SCAN_BATCH = 2000
+const SCAN_MAX_BATCHES = 25 // declared bound: 50,000 rows scanned
+
+type SitemapRow = {
+  id: string; title: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null
+  endsAt: Date | null; startsAt: Date | null; city: string; updatedAt: Date; lastVerifiedAt: Date | null
+  status: string | null; duplicateOfId: string | null
+  occurrences: { startsAt: Date; endsAt: Date | null; timezone: string; allDay: boolean; status: string }[]
+}
+
+/**
+ * Visible sitemap rows in id order, paginated AFTER shaping
+ * (RED #788 M5): held-back/ended/hidden rows never consume a
+ * page slot, so pages are full and the page count agrees.
+ * Scans in batches up to the declared bound; `need` stops the
+ * scan once enough visible rows are in hand.
+ */
+async function visibleSitemapRows(need = Number.POSITIVE_INFINITY): Promise<SitemapRow[]> {
+  const visible: SitemapRow[] = []
+  let cursor: string | undefined
+  for (let batch = 0; batch < SCAN_MAX_BATCHES && visible.length < need; batch++) {
+    const rows = await prisma.event.findMany({
+      where: eventWhere(),
+      select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, city: true, updatedAt: true, lastVerifiedAt: true, status: true, duplicateOfId: true, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
+      orderBy: { id: 'asc' },
+      take: SCAN_BATCH,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    }).catch(() => [] as SitemapRow[])
+    if (!rows.length) break
+    cursor = rows[rows.length - 1].id
+    visible.push(...filterPublicEventRows(rows).filter((e) => !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e)))
+    if (rows.length < SCAN_BATCH) break
+  }
+  return visible
+}
+
 export async function eventSitemapPages(): Promise<number> {
-  // Page count through the same shaping the pages apply, so a
-  // held-back/private title cannot mint an empty sitemap page.
-  const rows = await prisma.event.findMany({ where: eventWhere(), select: { title: true } }).catch(() => [])
-  return Math.max(0, Math.ceil(filterPublicEventRows(rows).length / PAGE))
+  const rows = await visibleSitemapRows()
+  return Math.max(0, Math.ceil(rows.length / PAGE))
 }
 
 export function sitemapIndexXml() {
@@ -133,14 +169,7 @@ export function eventsSitemapXml(page: number) {
   const safe = Math.max(1, page)
   return cached(`events-${safe}`, async () => {
     const origin = siteUrl()
-    const events = await prisma.event.findMany({
-      where: eventWhere(),
-      select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, city: true, updatedAt: true, lastVerifiedAt: true, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
-      orderBy: { id: 'asc' },
-      skip: (safe - 1) * PAGE,
-      take: PAGE,
-    }).catch(() => [])
-    const visible = filterPublicEventRows(events).filter((e) => !resolveEventEnded(e, e.occurrences) && !hiddenFromPublic(e))
+    const visible = (await visibleSitemapRows(safe * PAGE)).slice((safe - 1) * PAGE, safe * PAGE)
     return urlset(visible.map((e) => ({ loc: `${origin}${eventPath(e)}`, lastmod: e.lastVerifiedAt ?? e.updatedAt })))
   })
 }

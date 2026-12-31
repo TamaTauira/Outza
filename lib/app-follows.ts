@@ -43,6 +43,7 @@ import { heldBackTitle, publicSpanEligibility, redactCommunityPublic } from '@/l
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { publicDisplayManifest } from '@/lib/images/display-spec'
 import { publicImageAsset } from '@/lib/images/spec'
+import { safeHttpUrl, safeSocialUrl } from '@/lib/safe-url'
 
 /** New follows allowed per signed-in person per hour (reactions precedent). */
 export const FOLLOW_HOUR_CAP = 30
@@ -104,135 +105,8 @@ export function followMetricAllowed(birthYear: number | null | undefined, now = 
   return ageState(birthYear, now) === 'adult'
 }
 
-/** Only http(s) links leave the server; a stored javascript:/data: value becomes null. */
-export function safeHttpUrl(value: string | null | undefined): string | null {
-  if (!value) return null
-  const trimmed = value.trim()
-  // A backslash anywhere is refused: browsers read /\host and
-  // https:\\host as protocol-relative / host-swapping spellings,
-  // so no legitimate stored link needs one.
-  if (/[\\\s\u0000-\u001f\u007f]/.test(trimmed)) return null
-  if (/^https?:\/\//i.test(trimmed)) return trimmed
-  // Site-relative paths are first-party links (holding art, internal
-  // pages); a protocol-relative //host is not.
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
-  return null
-}
-
-/**
- * A social profile link: a full http(s) URL passes, a bare handle
- * (@name or name) normalises to the profile URL the web page builds,
- * anything else (a path fragment, a javascript: value) is null.
- */
-const SOCIAL_HOSTS: Record<string, string[]> = {
-  'instagram.com': ['instagram.com', 'www.instagram.com', 'm.instagram.com'],
-  // l.facebook.com is the outbound redirector (l.php?u=<anywhere>):
-  // never a profile host, however it is spelled.
-  'facebook.com': ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.com', 'www.fb.com', 'm.fb.com'],
-  'threads.net': ['threads.net', 'www.threads.net', 'threads.com', 'www.threads.com'],
-  'threads.com': ['threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'],
-  'tiktok.com': ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'],
-  'x.com': ['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'],
-  'twitter.com': ['twitter.com', 'www.twitter.com', 'mobile.twitter.com', 'x.com', 'www.x.com', 'mobile.x.com'],
-  'youtube.com': ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'],
-  'linkedin.com': ['linkedin.com', 'www.linkedin.com'],
-}
-
-/** Path first-segments that are site plumbing, never a profile. */
-const SOCIAL_RESERVED_PATHS = new Set([
-  'login', 'signup', 'sign-up', 'signin', 'sign-in', 'share', 'sharer', 'watch', 'results',
-  'search', 'explore', 'home', 'settings', 'privacy', 'terms', 'help', 'about', 'accounts',
-  'oauth', 'dialog', 'plugins', 'tr', 'redirect', 'out', 'intent',
-])
-
-const SOCIAL_RESERVED_BY_HOST: Record<string, Set<string>> = {
-  'facebook.com': new Set(['events', 'groups', 'watch', 'marketplace', 'gaming', 'pages', 'people', 'photo', 'photos', 'video', 'videos', 'reel', 'reels', 'stories', 'story', 'posts', 'l.php', 'sharer.php', 'profile.php', 'help', 'login', 'reg', 'recover', 'checkpoint', 'settings', 'notifications', 'messages', 'friends', 'memories', 'saved', 'ads', 'business', 'developers']),
-  'instagram.com': new Set(['p', 'reel', 'reels', 'stories', 'story', 'tv', 'explore', 'accounts', 'direct', 'about', 'legal', 'developer', 'press', 'api', 'oauth', 'challenge', 'session', 'emails']),
-  'threads.net': new Set(['t', 'post', 'search', 'activity', 'insights', 'login', 'signup', 'about', 'privacy', 'terms']),
-  'threads.com': new Set(['t', 'post', 'search', 'activity', 'insights', 'login', 'signup', 'about', 'privacy', 'terms']),
-  'tiktok.com': new Set(['video', 'tag', 'music', 'live', 'discover', 'following', 'foryou', 'upload', 'login', 'signup', 'about', 'legal', 'business', 'creators', 'effects', 'sticker', 'share']),
-  'x.com': new Set(['i', 'home', 'explore', 'search', 'notifications', 'messages', 'settings', 'login', 'signup', 'logout', 'compose', 'hashtag', 'intent', 'share', 'tos', 'privacy', 'about', 'help', 'account', 'following', 'followers', 'lists', 'topics', 'moments', 'status']),
-  'twitter.com': new Set(['i', 'home', 'explore', 'search', 'notifications', 'messages', 'settings', 'login', 'signup', 'logout', 'compose', 'hashtag', 'intent', 'share', 'tos', 'privacy', 'about', 'help', 'account', 'following', 'followers', 'lists', 'topics', 'moments', 'status']),
-  'youtube.com': new Set(['watch', 'shorts', 'live', 'playlist', 'results', 'feed', 'premium', 'music', 'gaming', 'news', 'sports', 'account', 'upload', 'studio', 'about', 't', 'embed', 'clip', 'hashtag']),
-  'linkedin.com': new Set(['jobs', 'feed', 'pulse', 'posts', 'events', 'groups', 'learning', 'sales', 'talent', 'ads', 'help', 'login', 'signup', 'authwall', 'uas', 'mynetwork', 'messaging', 'notifications', 'search', 'company-admin']),
-}
-
-const HANDLE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-
-/**
- * Profile-shaped only (RED #787 M3): a social link that leaves is
- * this venue's profile on that network, never a post, event,
- * group, redirector or site path wearing the network's host.
- * Typed prefixes (linkedin /in/, youtube /channel/) must carry a
- * non-empty name segment; a bare prefix or a bare '@' is plumbing.
- */
-function socialPathSane(host: string, url: URL): boolean {
-  let segments: string[]
-  try { segments = url.pathname.split('/').filter(Boolean).map((seg) => decodeURIComponent(seg)) } catch { return false }
-  if (!segments.length) return false
-  if (segments.some((seg) => seg === '.' || seg === '..' || /[\s\u0000-\u001f\u007f\\]/.test(seg))) return false
-  const first = segments[0].toLowerCase()
-  if (SOCIAL_RESERVED_PATHS.has(first)) return false
-  if (SOCIAL_RESERVED_BY_HOST[host]?.has(first) && !(host === 'facebook.com' && (first === 'profile.php' || first === 'people' || first === 'pages'))) return false
-  // Redirector shapes on any host: l.php / redirect / out with a
-  // target parameter never leave as a "profile".
-  if (/^(l\.php|redirect|out|away|exit)$/.test(first)) return false
-  if (host === 'linkedin.com') {
-    return ['in', 'company', 'school', 'showcase'].includes(first)
-      && segments.length === 2 && HANDLE.test(segments[1])
-  }
-  if (host === 'youtube.com') {
-    if (url.hostname.toLowerCase() === 'youtu.be') return segments.length === 1 && HANDLE.test(segments[0])
-    if (first.startsWith('@')) return segments.length === 1 && segments[0].length > 1 && HANDLE.test(segments[0].slice(1))
-    return ['channel', 'c', 'user'].includes(first) && segments.length === 2 && HANDLE.test(segments[1])
-  }
-  if (host === 'facebook.com') {
-    if (first === 'profile.php') return segments.length === 1 && /^\d+$/.test(url.searchParams.get('id') ?? '')
-    if (first === 'people' || first === 'pages') return segments.length === 3 && HANDLE.test(segments[1]) && /^\d+$/.test(segments[2])
-    return segments.length === 1 && HANDLE.test(segments[0])
-  }
-  if (host === 'tiktok.com') {
-    return segments.length === 1 && segments[0].startsWith('@') && segments[0].length > 1 && HANDLE.test(segments[0].slice(1))
-  }
-  // instagram / threads / x: one handle segment, nothing deeper —
-  // /p/<id>, /t/<id> and /<handle>/status/<id> are posts.
-  return segments.length === 1 && HANDLE.test(segments[0].replace(/^@/, ''))
-}
-
-export function safeSocialUrl(value: string | null | undefined, host: string): string | null {
-  if (!value) return null
-  const trimmed = value.trim()
-  if (/^https?:\/\//i.test(trimmed)) {
-    // Host allowlist per network: a stored URL for another host —
-    // including userinfo tricks (https://instagram.com@evil.example)
-    // and lookalikes (instagram.com.evil.example) — is not this
-    // network's profile link and never leaves. https only: a plain
-    // http profile link does not leave either.
-    if (!/^https:\/\//i.test(trimmed)) return null
-    const clean = safeHttpUrl(trimmed)
-    if (!clean) return null
-    let url: URL
-    try { url = new URL(clean) } catch { return null }
-    if (url.username || url.password || url.port) return null
-    const wanted = host.toLowerCase()
-    const hostname = url.hostname.toLowerCase()
-    const allowed = SOCIAL_HOSTS[wanted] ?? [wanted]
-    // LinkedIn country subdomains (au.linkedin.com and kin) are the
-    // same network; no other network gets a subdomain wildcard.
-    const hostOk = allowed.includes(hostname)
-      || (wanted === 'linkedin.com' && /^[a-z]{2,3}\.linkedin\.com$/.test(hostname))
-    if (!hostOk) return null
-    return socialPathSane(wanted, url) ? clean : null
-  }
-  const handle = trimmed.replace(/^@/, '')
-  // Dot-only / dot-edged handles ('..', '.name', 'name..x') resolve
-  // as path traversal against the profile host, never as a profile.
-  if (!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(handle) || handle.length > 64) return null
-  if (SOCIAL_RESERVED_PATHS.has(handle.toLowerCase())) return null
-  if (SOCIAL_RESERVED_BY_HOST[host.toLowerCase()]?.has(handle.toLowerCase())) return null
-  return `https://${host}/${handle}`
-}
-
+/** Outbound-link safety lives in lib/safe-url (shared write+render judgement); re-exported for existing callers. */
+export { safeHttpUrl, safeSocialUrl } from '@/lib/safe-url'
 /** Bound a public text field; stored copy longer than this truncates. */
 export function boundedText(value: string | null | undefined, max: number): string | null {
   if (value == null) return null
@@ -675,8 +549,13 @@ export function compareNextEventCandidates(
   // today: a Perth event dated Perth-today is upcoming even when
   // Sydney has already rolled to tomorrow.
   const todayFor = typeof today === 'function' ? today : () => today
+  // Invalid dates sort last, never NaN-poison the comparison.
+  const timeOf = (value: Date | null | undefined) => {
+    const t = value?.getTime()
+    return typeof t === 'number' && Number.isFinite(t) ? t : Number.POSITIVE_INFINITY
+  }
   const bucket = (row: { date: Date; city?: string | null }) =>
-    (row.date.getTime() >= todayFor(row.city).getTime() ? 0 : 1)
+    (timeOf(row.date) === Number.POSITIVE_INFINITY ? 2 : row.date.getTime() >= todayFor(row.city).getTime() ? 0 : 1)
   // Times compare as minutes, never as strings: '9:00' sorts after
   // '10:00' lexically, and a 12-hour spelling must not win either.
   const minutes = (time: string | null) => {
@@ -697,11 +576,11 @@ export function compareNextEventCandidates(
     // Ongoing fallback order: soonest to finish first (endsAt,
     // then endDate, open-ended last), then most recently started —
     // never the longest-running row first by start date alone.
-    const endOf = (row: typeof a) => row.endsAt?.getTime() ?? row.endDate?.getTime() ?? Number.POSITIVE_INFINITY
+    const endOf = (row: typeof a) => Math.min(timeOf(row.endsAt), timeOf(row.endDate))
     if (endOf(a) !== endOf(b)) return endOf(a) - endOf(b)
-    return b.date.getTime() - a.date.getTime() || byId
+    return (timeOf(b.date) === timeOf(a.date) ? 0 : timeOf(b.date) - timeOf(a.date)) || byId
   }
-  return a.date.getTime() - b.date.getTime() ||
+  return (timeOf(a.date) === timeOf(b.date) ? 0 : timeOf(a.date) - timeOf(b.date)) ||
     (minutes(a.time) === minutes(b.time) ? 0 : minutes(a.time) - minutes(b.time)) ||
     byId
 }

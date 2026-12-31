@@ -2,13 +2,44 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { buildConsumerExport, NEWSLETTER_CLICKS_PER_SEND_CAP, secretKeyPaths } from '@/lib/account-data'
+import { COMMUNITY_REDACTION_SELECT, redactCommunityPublic, savedRowTombstoned } from '@/lib/community-shared'
 
 export const dynamic = 'force-dynamic'
 
 const EVENT_SELECT = {
-  id: true, title: true, date: true, time: true, venueName: true, suburb: true,
+  id: true, title: true, date: true, time: true, venueName: true, venueAddress: true, suburb: true,
+  description: true, imageUrl: true, latitude: true, longitude: true,
   city: true, category: true, isFree: true, price: true, ticketUrl: true, sourceUrl: true,
+  deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true,
+  ...COMMUNITY_REDACTION_SELECT,
 } as const
+
+type ExportEvent = {
+  id: string; title: string; date: Date; time: string | null; venueName: string; venueAddress: string | null
+  suburb: string | null; description: string | null; imageUrl: string | null; latitude: number | null; longitude: number | null
+  city: string; category: string; isFree: boolean; price: string | null; ticketUrl: string | null; sourceUrl: string | null
+  deletedAt: Date | null; approvalState: string | null; hidden: boolean; moderationStatus: string | null
+  status: string | null; duplicateOfId: string | null
+  communityKey: string | null; locationVisibility: string | null; childrenInImage: boolean; imageKidSafe: boolean; communityFlags: string[]
+}
+
+/** Export shape: tombstoned rows collapse, community rows redact (H3). */
+function exportEvent(ev: ExportEvent) {
+  if (savedRowTombstoned(ev)) {
+    return {
+      id: ev.id, title: 'Listing no longer available', date: ev.date, time: ev.time,
+      venueName: '', suburb: null, city: null, category: '', isFree: false, price: null,
+      ticketUrl: null, sourceUrl: null,
+    }
+  }
+  const opened = redactCommunityPublic(ev)
+  return {
+    id: opened.id, title: opened.title, date: opened.date, time: opened.time,
+    venueName: opened.venueName, suburb: opened.suburb, city: opened.city,
+    category: opened.category, isFree: opened.isFree, price: opened.price,
+    ticketUrl: opened.ticketUrl, sourceUrl: opened.sourceUrl,
+  }
+}
 
 /**
  * Caps for the unbounded history lists. Each capped section also
@@ -145,8 +176,8 @@ export async function GET() {
   const body = buildConsumerExport({
     exportedAt: new Date(),
     user,
-    savedEvents: saved,
-    attendances: attending,
+    savedEvents: saved.map((row) => ({ ...row, event: exportEvent(row.event as ExportEvent) })),
+    attendances: attending.map((row) => ({ ...row, event: exportEvent(row.event as ExportEvent) })),
     collections,
     itinerary,
     localListings: localListings as unknown as Record<string, unknown>[],

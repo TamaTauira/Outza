@@ -9,6 +9,7 @@ import { placeholderPath } from '@/lib/placeholders'
 import { whenRange } from '@/lib/local-seo'
 import { stripTrackingParams } from '@/lib/listing-link'
 import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHEN_KEYS, type WhenKey } from '@/lib/seo'
+import { safeWebsiteUrl } from '@/lib/safe-url'
 
 export const COMMUNITY_SECTIONS = [
   { key: 'garage-sales', label: 'Garage sales', short: 'Garage sale', blurb: 'Driveway treasures, moving sales and the good kind of clutter.', boardCategory: 'Community', subTags: [] as string[] },
@@ -89,6 +90,18 @@ const HELD_BACK_TITLE_ARMS = [
   { title: { contains: 'private event', mode: 'insensitive' as const } },
   { title: { contains: '[model pending', mode: 'insensitive' as const } },
   { title: { contains: '[model unconfirmed', mode: 'insensitive' as const } },
+  // Private-gathering phrases in SQL too (RED #788 M7): the shaping
+  // predicate alone left counts/queries that never shape (supply,
+  // sitemap page count, publicListingFilter) counting private rows.
+  // Separator variants cover the double-space / underscore / hyphen
+  // spellings a substring arm can express; zero-width spellings are
+  // normalised in the JS predicate (heldBackTitle) and shaped out.
+  ...['private party', 'private parties', 'private function', 'private gathering',
+    'invite only', 'invites only', 'invitation only', 'by invitation',
+    'graduation dinner', 'graduation ball', 'school formal'].flatMap((phrase) =>
+    [' ', '  ', '_', '-'].map((sep) => ({
+      title: { contains: phrase.replace(/ /g, sep), mode: 'insensitive' as const },
+    }))),
 ]
 
 /**
@@ -157,16 +170,38 @@ export const PUBLIC_JUDGEMENT_SELECT = {
  * a title cannot be told apart from its own billing.
  */
 const PRIVATE_GATHERING_TITLE =
-  /\b(invite[- ]only|invitation[- ]only|by invitation|private[ -](party|parties|function|gathering)|graduation[ -](dinner|ball)s?|school[ -]formals?)\b/i
+  /\b(invites?[- ]only|invitation[- ]only|by invitation|private[ -](party|parties|function|gathering|event)|graduation[ -](dinner|ball)s?|school[ -]formals?)\b/i
+
+/**
+ * Title normalisation before judgement (RED #788 M7): zero-width
+ * characters stripped, underscores read as spaces, whitespace runs
+ * collapsed — "Private\u200b  Party", "private_party" and
+ * "invites\tonly" judge exactly as their plain spellings. The SQL
+ * arms carry the separator variants a substring can express; this
+ * normalisation is the JS half of the same rule.
+ */
+export function normaliseTitleForJudgement(title: string): string {
+  return title.replace(/[\u200b-\u200d\ufeff]/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim()
+}
 
 /** True when the title names a private or institutional gathering (see above). */
 export function heldBackTitle(title: string): boolean {
-  return PRIVATE_GATHERING_TITLE.test(title)
+  return PRIVATE_GATHERING_TITLE.test(normaliseTitleForJudgement(title))
 }
 
 const TICKET_HOST = /ticketmaster|ticketek|eventbrite|humanitix|moshtix|oztix|trybooking|stickytickets|universe\.com|dice\.fm/i
-const STREET = /\b\d{1,5}\s+[A-Za-z0-9][A-Za-z0-9.'’\-]*(?:\s+[A-Za-z0-9.'’\-]+){0,5}\s+(?:st|street|rd|road|ave|avenue|pde|parade|dr|drive|way|cres|crescent|cl|close|lane|ln|tce|terrace|pl|place|blvd|circuit|cct)\b\.?/gi
-const PRIVATE = /\b(birthday party|bday party|invite[- ]only|invitation[- ]only|by invitation|private (party|function|event|gathering)|wedding (reception|ceremony)|hens? (night|party)|bucks? (night|party)|baby shower|engagement party|family only|guests only)\b/i
+const STREET_SUFFIX = '(?:st|street|rd|road|ave|avenue|pde|parade|dr|drive|way|cres|crescent|cl|close|lane|ln|tce|terrace|pl|place|blvd|boulevard|circuit|cct|hwy|highway|esplanade|esp|walk|row|square|sq)'
+const STREET = new RegExp(
+  '\\b(?:' +
+  // 12A Smith Street / 1/12 Smith St / Lot 4 Smith Road
+  '(?:lot\\s+)?\\d{1,5}[a-zA-Z]?(?:\\s*/\\s*\\d{1,5}[a-zA-Z]?)?\\s+[A-Za-z0-9][A-Za-z0-9.\'’\\-]*(?:\\s+[A-Za-z0-9.\'’\\-]+){0,5}\\s+' + STREET_SUFFIX +
+  // PO Box 123 / P.O. Box 123
+  '|p\\.?\\s?o\\.?\\s+box\\s+\\d+' +
+  // corner of Smith Street and Jones Road / cnr Smith St & Jones Rd
+  '|(?:corner|cnr)\\.?\\s+(?:of\\s+)?[A-Za-z0-9.\'’\\-]+(?:\\s+[A-Za-z0-9.\'’\\-]+){0,3}\\s+' + STREET_SUFFIX +
+  '(?:\\s+(?:and|&|\\/)\\s+[A-Za-z0-9.\'’\\-]+(?:\\s+[A-Za-z0-9.\'’\\-]+){0,3}\\s+' + STREET_SUFFIX + ')?' +
+  ')\\b\\.?', 'gi')
+const PRIVATE = /\b(birthday party|bday party|invites?[- ]only|invitation[- ]only|by invitation|private (party|function|event|gathering)|wedding (reception|ceremony)|hens? (night|party)|bucks? (night|party)|baby shower|engagement party|family only|guests only)\b/i
 const BANNED = /\b(crypto|bitcoin|forex|casino|betting tips|viagra|cialis|escort|onlyfans|payday loan|make money fast|work from home income|weight ?loss pills?|adult (content|services)|xxx)\b/i
 const WEAPONS = /\b(guns?|firearms?|ammunition|ammo|vapes?|nicotine|prescription (drugs|meds))\s+(for sale|sale|available)\b/i
 
@@ -237,7 +272,10 @@ export function redactCommunityPublic<T extends {
     next.latitude = null
     next.longitude = null
     next.locationVisibility = 'SUBURB'
-    if (looksLikeStreetAddress(next.venueName)) next.venueName = ev.suburb || 'Neighbourhood spot'
+    // The school's own name is the address in words (RED #788 M7):
+    // a redacted school row generalises its venue name to the
+    // suburb, whatever form the stored name took.
+    if (next.venueName) next.venueName = ev.suburb || 'Neighbourhood spot'
     if (typeof next.description === 'string') next.description = stripStreetAddresses(next.description)
   }
   const flaggedImage = flags.includes('SCHOOL_IMAGE') || flags.includes('CHILDREN_IMAGE')
@@ -272,11 +310,17 @@ export function stripCommunityGateFields<T extends Record<string, unknown>>(ev: 
 
 /** A stored imageUrl that is only whitespace is no image at all. */
 export function hasStoredImage(imageUrl: string | null | undefined): boolean {
-  return typeof imageUrl === 'string' && imageUrl.trim().length > 0
+  return typeof imageUrl === 'string' && imageUrl.replace(/[\s\u200b-\u200d\ufeff]/g, '').length > 0
 }
 
 const HELD_BACK_TITLE_TEXT =
   /^(?:test(?:\s|$)|\[test|qa test(?:[\s\-:\u2013\u2014]|$)|\[qa(?:\]|\s|\-))|test test|private event|\[model (?:pending|unconfirmed)/i
+
+/** Held-back/private judgement on a title in hand, normalised (M7). */
+export function titleHeldBack(title: string | null | undefined): boolean {
+  const normalised = normaliseTitleForJudgement(title ?? '')
+  return HELD_BACK_TITLE_TEXT.test(normalised) || heldBackTitle(normalised)
+}
 
 /**
  * The PUBLIC_EVENT_AND judgement for a row already in hand (the
@@ -297,8 +341,7 @@ export function isPublicEventRow(ev: {
   if (ev.approvalState && ev.approvalState !== 'APPROVED') return false
   if (isHiddenFromPublic(ev)) return false
   if (ev.status === 'CANCELLED' || ev.duplicateOfId) return false
-  const title = ev.title ?? ''
-  return !HELD_BACK_TITLE_TEXT.test(title) && !heldBackTitle(title)
+  return !titleHeldBack(ev.title)
 }
 
 /**
@@ -328,14 +371,37 @@ export function filterPublicEventRows<T extends Parameters<typeof isPublicEventR
  * ancient row. `floor` is the earliest relevant city today.
  */
 export function publicSpanEligibility(floor: Date, now = new Date()) {
+  // Ancient bound (RED #788 Low): a span that started more than
+  // 400 days before the floor is not an ongoing run however far
+  // its endDate/endsAt reaches — a stale row with a far-future
+  // end must not ride every upcoming list forever.
+  const earliestStart = new Date(floor.getTime() - 400 * 86_400_000)
   return {
     OR: [
       { date: { gte: floor }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
       {
         endsAt: { gt: now },
+        date: { gte: earliestStart },
         OR: [{ endDate: { gte: floor } }, { endDate: null, date: { gte: floor } }],
       },
-      { endsAt: null, endDate: { gte: floor } },
+      { endsAt: null, endDate: { gte: floor }, date: { gte: earliestStart } },
+    ],
+  }
+}
+
+/**
+ * Address-match arm for search (RED #788 M5): a raw venueAddress
+ * may only match a search word when the row's address is public —
+ * a community/school/suburb-only row's stored street must not be
+ * findable by typing it, however the payload redacts it.
+ */
+export function publicAddressMatch(contains: string) {
+  return {
+    AND: [
+      { venueAddress: { contains, mode: 'insensitive' as const } },
+      { communityKey: null },
+      { OR: [{ locationVisibility: null }, { locationVisibility: { not: 'SUBURB' } }] },
+      { NOT: { communityFlags: { hasSome: ['SCHOOL', 'SCHOOL_ADDRESS'] } } },
     ],
   }
 }
@@ -346,12 +412,21 @@ export function savedRowTombstoned(ev: {
   approvalState?: string | null
   hidden?: boolean | null
   moderationStatus?: string | null
+  status?: string | null
+  duplicateOfId?: string | null
 } | null | undefined): boolean {
   if (!ev || ev.deletedAt) return true
   if (ev.approvalState && ev.approvalState !== 'APPROVED') return true
   if (isHiddenFromPublic(ev)) return true
-  const title = ev.title ?? ''
-  return HELD_BACK_TITLE_TEXT.test(title) || heldBackTitle(title)
+  // Cancelled/duplicate tombstone too (RED #788 H3, declared): no
+  // stored fact proves a save was made while the row was public
+  // (there is no status history), so a never-public row must never
+  // read in full through an any-id save — and the same tombstone
+  // covers the legitimately-saved-then-cancelled row. The saver
+  // keeps the save's place and timing; the listing's details stay
+  // behind the public judgement.
+  if (ev.status === 'CANCELLED' || ev.duplicateOfId) return true
+  return titleHeldBack(ev.title)
 }
 
 /**
@@ -392,8 +467,11 @@ export function listingCta(ev: {
   const community = !!(ev.communityKey || ev.source === 'community')
   const plain = (raw: string) => {
     const trimmed = raw.trim()
-    if (!/^https?:\/\//i.test(trimmed)) return trimmed
-    return stripTrackingParams(trimmed) ?? trimmed
+    if (!trimmed) return ''
+    if (!/^https?:\/\//i.test(trimmed)) return trimmed.startsWith('/') && !trimmed.startsWith('//') ? trimmed : ''
+    const safe = safeWebsiteUrl(trimmed) ?? (trimmed.startsWith('http://') ? trimmed : null)
+    if (!safe) return ''
+    return stripTrackingParams(safe) ?? safe
   }
   const ticket = plain(ev.ticketUrl ?? '')
   const site = plain(ev.organiserUrl ?? '')
@@ -509,17 +587,12 @@ export function parseCommunity(body: Record<string, unknown>, now = new Date()):
   if (organiserName.length < 2) return { error: 'Add the name that should appear on the listing.' }
   let websiteUrl: string | null = clean(body.websiteUrl, 300) || null
   if (websiteUrl) {
-    try {
-      const url = new URL(/^https?:\/\//i.test(websiteUrl) ? websiteUrl : `https://${websiteUrl}`)
-      if (!/^https?:$/i.test(url.protocol)) throw new Error('bad')
-      websiteUrl = url.toString()
-    } catch {
-      return { error: 'That website link doesn’t look right.' }
-    }
+    websiteUrl = safeWebsiteUrl(websiteUrl)
+    if (!websiteUrl) return { error: 'That website link doesn’t look right.' }
   }
   if (body.isPublic !== true) return { error: 'Confirm this is open to the public. Private gatherings stay off VibePeep.' }
 
-  const text = `${title} ${description}`
+  const text = normaliseTitleForJudgement(`${title} ${description}`)
   if (PRIVATE.test(text)) return { error: 'VibePeep community listings are for things neighbours can actually turn up to. Private or invitation-only gatherings can’t be listed.' }
   if (BANNED.test(text) || WEAPONS.test(text)) return { error: 'This listing includes something we can’t publish.' }
 

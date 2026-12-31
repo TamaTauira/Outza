@@ -111,7 +111,7 @@ test('before 1am the ended-today condition admits all of today, like the post-fi
   assert.equal(notEndedMatches(where, at(null)), true)
 })
 
-type VisibilityRow = { deletedAt: Date | null; hidden: boolean; approvalState: string | null; title?: string | null }
+type VisibilityRow = { deletedAt: Date | null; hidden: boolean; approvalState: string | null; moderationStatus?: string | null; title?: string | null }
 
 /** Interprets the arms askPublicVisibilityAnd builds, the way the SQL would. */
 function visibilityMatches(arms: unknown, row: VisibilityRow): boolean {
@@ -133,7 +133,15 @@ function visibilityMatches(arms: unknown, row: VisibilityRow): boolean {
       })
     }
     if (Array.isArray(rec.OR)) {
-      return rec.OR.some((child) => row.approvalState === (child as Record<string, unknown>).approvalState)
+      return rec.OR.some((child) => {
+        const c = child as Record<string, any>
+        if ('approvalState' in c) return row.approvalState === c.approvalState
+        if ('moderationStatus' in c) {
+          if (c.moderationStatus === null) return (row.moderationStatus ?? null) === null
+          if (c.moderationStatus?.notIn) return !c.moderationStatus.notIn.includes(row.moderationStatus)
+        }
+        return false
+      })
     }
     return false
   })
@@ -153,6 +161,9 @@ test('the public-visibility arms keep hidden listings out of Ask', () => {
   assert.equal(visibilityMatches(arms, row({ approvalState: 'PENDING' })), false) // unapproved stays out
   assert.equal(visibilityMatches(arms, row({ title: 'QA Test — Valley Late Set' })), false) // a QA row stays out (E2E-51)
   assert.equal(visibilityMatches(arms, row({ title: 'QA Testing Workshop' })), true) // a real QA-careers event stays in
+  assert.equal(visibilityMatches(arms, row({ moderationStatus: 'review' })), false) // in-review stays out
+  assert.equal(visibilityMatches(arms, row({ moderationStatus: 'hidden' })), false)
+  assert.equal(visibilityMatches(arms, row({ moderationStatus: 'ok' })), true)
 })
 
 test('FB3: the tag arm of a genre clause carries the combined catalogue tags', () => {

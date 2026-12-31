@@ -4,6 +4,7 @@
  * Venue rights and event rights are separate. Event.venueId is a location, never a grant.
  * A model score is never an ownership decision.
  */
+import { safeSocialUrl, safeWebsiteUrl } from '@/lib/safe-url'
 
 export const VENUE_ROLES = ['ADMINISTRATOR', 'MANAGER'] as const
 export type VenueRole = (typeof VENUE_ROLES)[number]
@@ -535,8 +536,10 @@ export function validateVenueFields(input: Record<string, unknown>): { ok: true;
       return { ok: false, error: 'Leave out angle brackets.' }
     }
     if (['website', 'instagram', 'facebook', 'logoUrl'].includes(key)) {
-      const url = usableHttp(text.startsWith('http') ? text : `https://${text}`)
-      if (!url || !url.startsWith('https:')) return { ok: false, error: `${key} needs an https link.` }
+      const url = key === 'instagram' ? safeSocialUrl(text, 'instagram.com')
+        : key === 'facebook' ? safeSocialUrl(text, 'facebook.com')
+        : safeWebsiteUrl(text)
+      if (!url) return { ok: false, error: `${key} needs a valid https link.` }
       fields[key] = url
       continue
     }
@@ -554,8 +557,8 @@ export function parsePhotoList(raw: unknown): { ok: true; photos: string[] } | {
   if (parts.length > 8) return { ok: false, error: 'Add up to 8 photos.' }
   const photos: string[] = []
   for (const part of parts) {
-    const url = usableHttp(part.startsWith('http') ? part : `https://${part}`)
-    if (!url || !url.startsWith('https:')) return { ok: false, error: 'Each photo needs an https link.' }
+    const url = safeWebsiteUrl(part)
+    if (!url) return { ok: false, error: 'Each photo needs an https link.' }
     if (!photos.includes(url)) photos.push(url)
   }
   return { ok: true, photos }

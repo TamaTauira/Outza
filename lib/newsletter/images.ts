@@ -72,7 +72,12 @@ export function sourceForEmail(ev: ImgSource): string | null {
   if (!ev.imageUrl?.trim()) return null
   const asset = ev.imageAsset
   if (asset?.status === 'FAILED') return bestSourceUrl(ev.imageUrl.trim())
-  return bestSourceUrl(asset?.sourceUrl || ev.imageUrl.trim())
+  // Derivative binding (RED #788 M2): the asset's source only
+  // serves when it is bound to the row's current imageUrl — a
+  // stale asset from a replaced picture never resurrects it.
+  const bound = asset?.sourceUrl && (asset.sourceUrl === ev.imageUrl.trim()
+    || bestSourceUrl(asset.sourceUrl) === bestSourceUrl(ev.imageUrl.trim()))
+  return bestSourceUrl(bound ? asset!.sourceUrl! : ev.imageUrl.trim())
 }
 
 /** https image URL that is safe to fetch server-side. Rejects SVG, data URIs, and private hosts. */

@@ -21,6 +21,7 @@ import { useSaved } from '@/lib/saved'
 import { cityDef } from '@/lib/cities'
 import { CATEGORIES, categoryInk } from '@/lib/categories'
 import { sectionByKey } from '@/lib/community-shared'
+import { safeWebsiteUrl } from '@/lib/safe-url'
 import { eventDetailPrice } from '@/lib/event-facts'
 import { formatDate } from '@/lib/format'
 import { fmtDay, fmtTime, localPath, localToBoard } from '@/lib/local-shared'
@@ -109,8 +110,8 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
               />
 
               <div className="min-w-0 space-y-4">
-                {l.websiteUrl && (
-                  <a href={l.websiteUrl} target="_blank" rel="noopener noreferrer nofollow" className="flex items-center justify-center gap-2 w-full py-3 bg-primary text-primary-foreground hover:opacity-90 font-semibold rounded-lg transition-all">
+                {safeWebsiteUrl(l.websiteUrl) && (
+                  <a href={safeWebsiteUrl(l.websiteUrl) ?? '#'} target="_blank" rel="noopener noreferrer nofollow" className="flex items-center justify-center gap-2 w-full py-3 bg-primary text-primary-foreground hover:opacity-90 font-semibold rounded-lg transition-all">
                     {l.sourceName ? 'Original listing' : <>Organiser&apos;s page</>} <ExternalLink className="w-4 h-4" />
                   </a>
                 )}
@@ -143,8 +144,8 @@ export function LocalDetailClient({ listing: l, date }: { listing: LocalDetail; 
               <div>
                 <h2 className="font-display font-semibold text-lg mb-3 flex items-center gap-2"><Building2 className="w-5 h-5 text-primary" />Organiser</h2>
                 <p className="font-medium">{l.organiserName}</p>
-                {l.websiteUrl
-                  ? <a href={l.websiteUrl} target="_blank" rel="noopener noreferrer nofollow" className="vp-hit-link text-sm text-primary underline break-all">{l.websiteUrl.replace(/^https?:\/\//, '')}</a>
+                {safeWebsiteUrl(l.websiteUrl)
+                  ? <a href={safeWebsiteUrl(l.websiteUrl) ?? '#'} target="_blank" rel="noopener noreferrer nofollow" className="vp-hit-link text-sm text-primary underline break-all">{(safeWebsiteUrl(l.websiteUrl) ?? '').replace(/^https?:\/\//, '')}</a>
                   : <p className="text-sm text-muted-foreground">The organiser hasn&apos;t listed a website.</p>}
               </div>
             </div>

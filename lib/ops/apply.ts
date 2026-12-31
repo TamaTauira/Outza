@@ -98,6 +98,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
   if (action === 'keep-hidden' && input.eventId) {
     before.event = await eventSnapshot(input.eventId)
     await prisma.event.update({ where: { id: input.eventId }, data: { hidden: true, moderationStatus: 'review' } })
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
     after.hidden = true
     return { before, after }
   }

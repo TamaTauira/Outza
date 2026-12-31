@@ -7,9 +7,9 @@ import { sortAreasAZ } from '@/lib/categories'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
 import { addDaysStr, occurrences, recurrenceLabel, seriesSchedule, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
-import { filterCommunityListings, hasStoredImage, HELD_BACK_TITLE_NOT, heldBackTitle, redactCommunityPublic, sectionByKey, stripStreetAddresses } from '@/lib/community-shared'
+import { filterCommunityListings, filterPublicEventRows, hasStoredImage, HELD_BACK_TITLE_NOT, heldBackTitle, redactCommunityPublic, sectionByKey, stripStreetAddresses } from '@/lib/community-shared'
 import { eventPath, isTonightSlot } from '@/lib/seo'
-import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, refineStoredSection, sectionCounts, sectionForLocal, type FeedItem } from '@/lib/local-feed'
+import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, localSchoolTreatment, refineStoredSection, sectionCounts, sectionForLocal, stripLocalSchoolFields, type FeedItem } from '@/lib/local-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
 import { filterLocalSearch, localDateBounds, localOccurrenceWindow, type LocalSearchItem } from '@/lib/local-search'
 import { listingPicture } from '@/lib/local-images'
@@ -93,8 +93,9 @@ function communityPhoto(ev: {
   return feedPhoto([assetUrl(ev.imageAsset), ev.imageUrl!.trim()])
 }
 
-function feedPin(section: string, city: string, suburb: string, lat?: number | null, lng?: number | null, text?: string | null) {
+function feedPin(section: string, city: string, suburb: string, lat?: number | null, lng?: number | null, text?: string | null, school = false) {
   const place = placeFromText({ city, suburb })
+  if (school) return chooseFeedPin('school-fundraisers', { lat, lng }, { lat: place.lat, lng: place.lng }, text)
   return chooseFeedPin(section, { lat, lng }, { lat: place.lat, lng: place.lng }, text)
 }
 
@@ -180,11 +181,13 @@ export async function GET(req: Request) {
     select: { ...PUBLIC, imagePath: true, sourceImageUrl: true, imageLocked: true, imageAsset: { select: imageAssetSelect } }, take: 600,
   })
   const seen = new Set<string>()
-  const localItems: Listed[] = rows.flatMap((l) => occurrences(l, from, to).map((date) => ({ l, date })))
+  const localItems: Listed[] = rows.filter((l) => !heldBackTitle(l.title)).flatMap((l) => occurrences(l, from, to).map((date) => ({ l, date })))
     .filter(({ l, date }) => { const k = `${localDupKey(l)}|${date}|${l.startTime}`; if (seen.has(k)) return false; seen.add(k); return true })
     .map(({ l, date }) => {
-      const section = refineStoredSection(sectionForLocal(l), l.title, l.description)
-      const pin = feedPin(section, l.city, l.suburb, l.lat, l.lng, l.title)
+      const section = refineStoredSection(sectionForLocal(l), l.title, l.description, l.organiserName, l.address)
+      const school = localSchoolTreatment({ section, title: l.title, description: l.description, venueName: l.organiserName, address: l.address })
+      const stripped = school ? stripLocalSchoolFields(l) : l
+      const pin = feedPin(section, l.city, l.suburb, l.lat, l.lng, l.title, school)
       return {
         id: l.id,
         title: l.title,
@@ -198,17 +201,18 @@ export async function GET(req: Request) {
         price: l.priceNote,
         category: sectionByKey(section)?.boardCategory ?? l.category,
         subTags: [...(sectionByKey(section)?.subTags ?? [])],
-        venueName: l.organiserName,
+        venueName: school ? null : l.organiserName,
         href: localPath(l, date),
         kind: 'local' as const,
         lat: pin?.lat ?? null,
         lng: pin?.lng ?? null,
-        // A school-section Local listing gets the school treatment
-        // too: suburb only, no street address in address or blurb.
-        blurb: feedBlurb(section === 'school-fundraisers' ? stripStreetAddresses(l.description ?? '') : l.description),
-        description: section === 'school-fundraisers' ? stripStreetAddresses(l.description ?? '') : l.description,
-        address: section === 'school-fundraisers' ? null : l.address,
-        postcode: l.postcode,
+        // School treatment by content (H2): suburb only, centroid
+        // pin, no street/postcode/organiser/website anywhere in
+        // the item, street text stripped from blurb/description.
+        blurb: feedBlurb(stripped.description),
+        description: stripped.description,
+        address: stripped.address,
+        postcode: stripped.postcode,
         // Locked/absent picture: the asset variants are that same
         // source picture, so they may not bypass the lock.
         imageUrl: (() => { const pic = listingPicture(l.imagePath, l.sourceImageUrl, publicUrl, l.imageLocked); return feedPhoto([pic ? assetUrl(l.imageAsset) : null, pic]) })(),
@@ -219,12 +223,12 @@ export async function GET(req: Request) {
     select: {
       id: true, title: true, description: true, date: true, endDate: true, time: true, endTime: true, suburb: true, city: true,
       venueName: true, venueAddress: true, isFree: true, price: true, priceMin: true, category: true, subTags: true, isLGBTI: true, status: true, recurrence: true, communityKey: true,
-      locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true, latitude: true, longitude: true,
+      locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true, latitude: true, longitude: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, duplicateOfId: true, organiserName: true, organiserUrl: true,
       imageUrl: true, imageAsset: { select: imageAssetSelect },
     },
     take: 400,
   }).catch(() => [])
-  const shaped = events.filter((ev) => !heldBackTitle(ev.title)).map((ev) => ({
+  const shaped = filterPublicEventRows(events).map((ev) => ({
     ...redactCommunityPublic(ev),
     id: ev.id,
     communityKey: ev.communityKey || '',
@@ -237,8 +241,9 @@ export async function GET(req: Request) {
     status: ev.status,
   }))
   const communityItems: Listed[] = filterCommunityListings(shaped, { city: validCity ? city : null, from, to }, zone).map((ev) => {
-    const section = refineStoredSection(ev.communityKey, ev.title, typeof ev.description === 'string' ? ev.description : null)
-    const pin = feedPin(section, ev.city, ev.suburb || '', ev.latitude, ev.longitude, ev.title)
+    const section = refineStoredSection(ev.communityKey, ev.title, typeof ev.description === 'string' ? ev.description : null, typeof ev.venueName === 'string' ? ev.venueName : null, typeof ev.venueAddress === 'string' ? ev.venueAddress : null)
+    const school = localSchoolTreatment({ section, title: ev.title, description: typeof ev.description === 'string' ? ev.description : null, venueName: typeof ev.venueName === 'string' ? ev.venueName : null, address: typeof ev.venueAddress === 'string' ? ev.venueAddress : null })
+    const pin = feedPin(section, ev.city, ev.suburb || '', ev.latitude, ev.longitude, ev.title, school)
     return {
       id: ev.id,
       title: ev.title,
@@ -259,10 +264,10 @@ export async function GET(req: Request) {
       status: ev.status,
       lat: pin?.lat ?? null,
       lng: pin?.lng ?? null,
-      blurb: feedBlurb(typeof ev.description === 'string' ? ev.description : null),
-      description: typeof ev.description === 'string' ? ev.description : null,
-      venueName: typeof ev.venueName === 'string' ? ev.venueName : null,
-      venueAddress: typeof ev.venueAddress === 'string' ? ev.venueAddress : null,
+      blurb: feedBlurb(school && typeof ev.description === 'string' ? stripStreetAddresses(ev.description) : typeof ev.description === 'string' ? ev.description : null),
+      description: school && typeof ev.description === 'string' ? stripStreetAddresses(ev.description) : typeof ev.description === 'string' ? ev.description : null,
+      venueName: school ? (ev.suburb || 'Neighbourhood spot') : typeof ev.venueName === 'string' ? ev.venueName : null,
+      venueAddress: school ? null : typeof ev.venueAddress === 'string' ? ev.venueAddress : null,
       imageUrl: communityPhoto(ev),
     }
   })
@@ -293,16 +298,16 @@ export async function GET(req: Request) {
       where: { status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
       select: { id: true, city: true, title: true, address: true, recurrence: true }, orderBy: { id: 'asc' }, take: 5000,
     }).catch(() => [])
-    for (const l of seriesLocal) bump(`${seriesKeyNorm(l.city)}|${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`)
-    for (const l of seriesLocal) judge(l.id, l.city, l.title, l.address, venueNameFromAddress(l.address), l.recurrence)
+    for (const l of seriesLocal.filter((row) => !heldBackTitle(row.title))) bump(`${seriesKeyNorm(l.city)}|${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`)
+    for (const l of seriesLocal.filter((row) => !heldBackTitle(row.title))) judge(l.id, l.city, l.title, l.address, venueNameFromAddress(l.address), l.recurrence)
     const seriesEvents = await prisma.event.findMany({
       // Same hidden/moderation arms as the display query: a hidden
       // copy must not mint a "venue" series the feed then labels.
       where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, hidden: false, OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }], ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
-      select: { id: true, city: true, title: true, venueName: true, recurrence: true }, orderBy: { id: 'asc' }, take: 2000,
+      select: { id: true, city: true, title: true, venueName: true, recurrence: true, status: true, duplicateOfId: true }, orderBy: { id: 'asc' }, take: 2000,
     }).catch(() => [])
-    for (const ev of seriesEvents) { if (ev.venueName) bump(`${seriesKeyNorm(ev.city)}|${seriesKeyNorm(ev.title)}|${seriesKeyNorm(ev.venueName)}`) }
-    for (const ev of seriesEvents) judge(ev.id, ev.city, ev.title, ev.venueName, ev.venueName, ev.recurrence)
+    for (const ev of filterPublicEventRows(seriesEvents)) { if (ev.venueName) bump(`${seriesKeyNorm(ev.city)}|${seriesKeyNorm(ev.title)}|${seriesKeyNorm(ev.venueName)}`) }
+    for (const ev of filterPublicEventRows(seriesEvents)) judge(ev.id, ev.city, ev.title, ev.venueName, ev.venueName, ev.recurrence)
   }
   for (const item of merged) if (venueIds.has(item.id)) item.venue = true
   const matched = parsed ? filterLocalSearch(merged, parsed, q, today) : merged

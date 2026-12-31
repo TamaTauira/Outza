@@ -3,6 +3,7 @@ import { CITIES } from '@/lib/cities'
 import { sydneyToday } from '@/lib/event-store'
 import { lastRefreshAt } from '@/lib/seo-server'
 import { visibleTopSaved } from '@/lib/promoter-rules'
+import { isPublicEventRow, PUBLIC_DISCOVERY_AND, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
 
 export type SupplySnapshot = {
   events: number
@@ -27,7 +28,10 @@ export async function supplySnapshot(): Promise<SupplySnapshot | null> {
   try {
     const today = sydneyToday()
     const from = new Date(`${today.toISOString().slice(0, 10)}T00:00:00.000Z`)
-    const where = { date: { gte: from } }
+    // Supply counts judge like discovery (RED #788 M1): held-back,
+    // hidden, unapproved, cancelled and duplicate rows are not
+    // supply, and ongoing runs count.
+    const where = { AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(from)] }
     const [events, cityRows, sourceRows, refresh] = await Promise.all([
       prisma.event.count({ where }),
       prisma.event.groupBy({ by: ['city'], where }),
@@ -67,12 +71,12 @@ async function audienceSnapshot(from: Date): Promise<SupplySnapshot['audience']>
     const [visitorRows, prevVisitorRows, saves, savesPrevWeek, savedGroups, topGroups] = await Promise.all([
       prisma.audienceDay.groupBy({ by: ['visitorId'], where: { day: { in: days } } }),
       prisma.audienceDay.groupBy({ by: ['visitorId'], where: { day: { in: prevDays } } }),
-      prisma.savedEvent.count({ where: { createdAt: { gte: windowStart } } }),
-      prisma.savedEvent.count({ where: { createdAt: { gte: prevWindowStart, lt: windowStart } } }),
-      prisma.savedEvent.groupBy({ by: ['eventId'], where: { createdAt: { gte: windowStart } } }),
+      prisma.savedEvent.count({ where: { createdAt: { gte: windowStart }, event: { AND: [...PUBLIC_DISCOVERY_AND] } } }),
+      prisma.savedEvent.count({ where: { createdAt: { gte: prevWindowStart, lt: windowStart }, event: { AND: [...PUBLIC_DISCOVERY_AND] } } }),
+      prisma.savedEvent.groupBy({ by: ['eventId'], where: { createdAt: { gte: windowStart }, event: { AND: [...PUBLIC_DISCOVERY_AND] } } }),
       prisma.savedEvent.groupBy({
         by: ['eventId'],
-        where: { createdAt: { gte: windowStart } },
+        where: { createdAt: { gte: windowStart }, event: { AND: [...PUBLIC_DISCOVERY_AND] } },
         _count: { eventId: true },
         orderBy: { _count: { eventId: 'desc' } },
         take: 25,
@@ -82,19 +86,14 @@ async function audienceSnapshot(from: Date): Promise<SupplySnapshot['audience']>
     const candidates = topGroups.filter((group) => group._count.eventId >= 3)
     if (candidates.length) {
       const events = await prisma.event.findMany({
-        where: { id: { in: candidates.map((group) => group.eventId) }, date: { gte: from }, hidden: false, deletedAt: null },
-        select: { id: true, title: true, venueName: true, moderationStatus: true, approvalState: true, status: true },
+        where: { id: { in: candidates.map((group) => group.eventId) }, AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(from)] },
+        select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, moderationStatus: true, approvalState: true, status: true, deletedAt: true, hidden: true, duplicateOfId: true, communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true },
       })
       const byId = new Map(events.map((event) => [event.id, event]))
       for (const group of candidates) {
         const event = byId.get(group.eventId)
-        if (!event) continue
-        // The codebase's public-visibility standard (publicReportHref):
-        // unapproved, moderation-hidden and cancelled listings are not public.
-        if (event.approvalState && event.approvalState !== 'APPROVED') continue
-        if (event.moderationStatus === 'review' || event.moderationStatus === 'hidden') continue
-        if (event.status === 'CANCELLED') continue
-        topSaved = { title: event.title, venue: event.venueName, saves: group._count.eventId }
+        if (!event || !isPublicEventRow(event)) continue
+        topSaved = { title: event.title, venue: redactCommunityPublic(event).venueName ?? '', saves: group._count.eventId }
         break
       }
     }

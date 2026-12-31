@@ -76,7 +76,7 @@ test('the email image URL carries the manifest hash as its version', () => {
   const ev: ImgSource = {
     ...base,
     imageWidth: 600,
-    imageDisplay: { v: 1, hash: 'abc123hash', base: 'https://cdn.example.com/d/', widths: [480, 600] },
+    imageDisplay: { v: 1, hash: 'abc123hash', base: 'https://cdn.example.com/d/abc123hash', widths: [480, 600] },
     updatedAt: new Date('2026-12-01T00:00:00.000Z'),
   }
   assert.equal(emailImageVersion(ev), 'r3.abc123hash')

@@ -4,6 +4,7 @@ import { getSessionUser, unauthorized } from '@/lib/session'
 import { eventsToIcs, SAVED_ICS_FILENAME } from '@/lib/ics'
 import { isPastEvent, eventPath } from '@/lib/seo'
 import { siteUrl } from '@/lib/site-url'
+import { COMMUNITY_REDACTION_SELECT, redactCommunityPublic, savedRowTombstoned } from '@/lib/community-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,14 +17,23 @@ export async function GET() {
     take: 80,
     select: {
       event: {
-        select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, city: true },
+        select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, city: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, ...COMMUNITY_REDACTION_SELECT },
       },
     },
   })
-  const events = rows.map((row) => row.event).filter((ev) => !isPastEvent(ev)).map((ev) => ({
-    ...ev,
-    url: `${siteUrl()}${eventPath(ev)}`,
-  }))
+  // Calendar export judges like the saved list (RED #788 H3):
+  // tombstoned rows (incl. cancelled/duplicate/held-back) never
+  // export, and community rows export redacted.
+  const events = rows.map((row) => row.event)
+    .filter((ev) => !savedRowTombstoned(ev) && !isPastEvent(ev))
+    .map((ev) => {
+      const opened = redactCommunityPublic(ev)
+      return {
+        id: opened.id, title: opened.title, date: opened.date, endDate: opened.endDate,
+        time: opened.time, endTime: opened.endTime, venueName: opened.venueName, city: opened.city,
+        url: `${siteUrl()}${eventPath(opened)}`,
+      }
+    })
   const body = eventsToIcs(events, { calendarName: 'My VibePeep' })
   const { METRIC, recordProductMetrics } = await import('@/lib/product-metrics')
   await recordProductMetrics(events.map((event) => ({ name: METRIC.calendar, subjectId: event.id, subjectKind: 'event' })))

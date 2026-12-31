@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, heldBackTitle, publicAddressMatch, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -88,7 +88,7 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
           { title: { contains: w, mode: 'insensitive' } },
           { venueName: { contains: w, mode: 'insensitive' } },
           { suburb: { contains: w, mode: 'insensitive' } },
-          { venueAddress: { contains: w, mode: 'insensitive' } },
+          publicAddressMatch(w),
           // The catalogue's own tags are a match arm for the person's word,
           // the way Ask's text clause already treats them: a jazz night the
           // catalogue tags 'Jazz' matches even when its title never says
@@ -127,7 +127,7 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
     and.push({
       OR: [
         { suburb: a.suburb },
-        { venueAddress: { contains: a.suburb, mode: 'insensitive' } },
+        publicAddressMatch(a.suburb),
         { venueName: { contains: a.suburb, mode: 'insensitive' } },
       ],
     })

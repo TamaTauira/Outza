@@ -427,7 +427,7 @@ test('card manifests are sanitised nested: no base on redaction, no internals ev
   }
   const redacted = boardCardPayload({
     ...base, imageUrl: null,
-    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], attempts: 2, hash: 'abc' },
+    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], attempts: 2, hash: 'kids' },
     imageAsset: { status: 'OK', width: 800, height: 600, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
   } as any)
   assert.equal(redacted.imageDisplay, null, 'redacted image has no derivative base')
@@ -438,7 +438,7 @@ test('card manifests are sanitised nested: no base on redaction, no internals ev
   const kept = boardCardPayload({
     ...base, ticketUrl: 'https://tickets.example/x', sourceUrl: '/events/e1',
     imageUrl: 'https://img.example/poster.jpg',
-    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], pending: false, attempts: 3, hash: 'secret-hash' },
+    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], pending: false, attempts: 3, hash: 'poster' },
     imageAsset: { status: 'OK', width: 800, height: 600, variants: { base: 'https://cdn.example/poster', sizes: { card: [400, 800] }, v: 1 } },
   } as any)
   assert.deepEqual(kept.imageDisplay, { v: 1, base: 'https://cdn.example/poster', widths: [480, 960] })
@@ -626,7 +626,7 @@ test('detail, related, home and featured shaping sanitise manifests nested', () 
   const detail = read('./event-detail.ts')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(rest))'), 'detail event sanitised')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(redactCommunityPublic(row)))'), 'related rows sanitised')
-  assert.ok(detail.includes("'event-core-v22'"), 'detail cache key bumped past raw manifests')
+  assert.ok(detail.includes("'event-core-v23'"), 'detail cache key bumped past raw manifests')
   const home = read('../app/api/me/home/route.ts')
   assert.ok(home.includes('sanitisePublicImage(presentListing(opened))'), 'home rail sanitised')
   const featured = read('../app/api/featured/route.ts')
@@ -655,7 +655,7 @@ test('board card clears blur/colour/dims with a redacted image, keeps them when 
     isLGBTI: false, isFree: true, price: null, priceMin: null, priceMax: null,
     ticketUrl: null, sourceUrl: null, latitude: null, longitude: null,
     imageWidth: 800, imageHeight: 600, imageColor: '#123', imageBlur: 'data:,KIDS',
-    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], hash: 'h' },
+    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], hash: 'kids' },
     imageAsset: { status: 'OK', width: 800, height: 600, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
   }
   const redacted = boardCardPayload({ ...base, imageUrl: null } as any)
@@ -715,7 +715,7 @@ test('social allowlist: plausible hosts pass, http and non-profile paths refuse'
   assert.equal(safeSocialUrl('https://l.facebook.com/enmore', 'facebook.com'), null, 'redirector host is never a profile')
   assert.equal(safeSocialUrl('https://www.threads.com/@enmore', 'threads.net'), 'https://www.threads.com/@enmore')
   assert.equal(safeSocialUrl('https://threads.net/@enmore', 'threads.net'), 'https://threads.net/@enmore')
-  assert.equal(safeSocialUrl('https://youtu.be/abc123', 'youtube.com'), 'https://youtu.be/abc123')
+  assert.equal(safeSocialUrl('https://youtu.be/abc123', 'youtube.com'), null, 'youtu.be is a video shortlink, not a channel profile')
   assert.equal(safeSocialUrl('https://au.linkedin.com/company/enmore', 'linkedin.com'), 'https://au.linkedin.com/company/enmore')
   assert.equal(safeSocialUrl('https://m.instagram.com/enmore', 'instagram.com'), 'https://m.instagram.com/enmore')
   assert.equal(safeSocialUrl('http://instagram.com/enmore', 'instagram.com'), null, 'https only')

@@ -17,7 +17,7 @@ const TODAY = new Date('2026-11-25T00:00:00.000Z')
 const PAST = new Date('2026-01-01T00:00:00.000Z')
 const READY = {
   imageWidth: 1440,
-  imageDisplay: { v: 1, pending: false, base: 'https://cdn.example/event-display/abc', widths: [480, 960, 1440] },
+  imageDisplay: { v: 1, pending: false, hash: 'abc', base: 'https://cdn.example/event-display/abc', widths: [480, 960, 1440] },
 }
 
 test('the default run only counts, and a batch is 50', () => {

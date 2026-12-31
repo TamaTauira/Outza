@@ -18,7 +18,7 @@ import { distinctReporterCount } from '@/lib/email-normalise'
 import { manageTokenExpired, mintManageToken } from '@/lib/manage-token'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
-  defaultWindow, filterCommunityListings, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, removalNoticeDue, sectionByKey, suburbMatches,
+  defaultWindow, filterCommunityListings, filterPublicEventRows, HELD_BACK_TITLE_NOT, isWhenKey, moderationResult, overRateLimit, parseCommunity, removalNoticeDue, sectionByKey, suburbMatches,
   type CommunityInput, type CommunityOccurrence, type CommunityPageKind,
 } from '@/lib/community-shared'
 
@@ -524,6 +524,9 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
     },
   })
   await audit(ev.id, next.audit, note ?? null, actorId)
+  // Moderation changes public visibility: drop the shared public
+  // cache tag now, not at its revalidate window (RED #788 M5).
+  await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
   if (action === 'approve') await metric('APPROVED', { city: ev.city, suburb: ev.suburb, category: ev.communityKey })
   if (ev.contactEmail && (action === 'approve' || action === 'reject')) {
     const { sendListingLive, sendListingRejected } = await import('@/lib/customer-mail')
@@ -584,6 +587,7 @@ const PUBLIC_SELECT = {
   venueName: true, venueAddress: true, suburb: true, city: true, category: true, isFree: true, price: true, priceMin: true, priceMax: true,
   imageUrl: true, ticketUrl: true, organiserUrl: true, organiserName: true, status: true, recurrence: true,
   communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
+  deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, duplicateOfId: true,
 } as const
 
 function ymd(value: Date | null): string | null {
@@ -616,6 +620,9 @@ export async function communityOccurrences(opts: {
       approvalState: 'APPROVED',
       deletedAt: null,
       duplicateOfId: null,
+      hidden: false,
+      status: { not: 'CANCELLED' },
+      OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }],
       ...HELD_BACK_TITLE_NOT,
       ...(city ? { city: city.name } : {}),
     },
@@ -623,7 +630,7 @@ export async function communityOccurrences(opts: {
     orderBy: { date: 'asc' },
     take: 400,
   })
-  const shaped = rows.map((row) => ({
+  const shaped = filterPublicEventRows(rows).map((row) => ({
     id: row.id,
     communityKey: row.communityKey || section.key,
     city: row.city,
@@ -706,13 +713,13 @@ export async function communityAdminSnapshot() {
 
 export async function communitySitemapPaths(): Promise<string[]> {
   const rows = await prisma.event.findMany({
-    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null },
-    select: { id: true, communityKey: true, city: true, suburb: true, date: true, endDate: true, recurrence: true, time: true, isFree: true, status: true },
+    where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, hidden: false, status: { not: 'CANCELLED' }, OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }], ...HELD_BACK_TITLE_NOT },
+    select: { id: true, title: true, communityKey: true, city: true, suburb: true, date: true, endDate: true, recurrence: true, time: true, isFree: true, status: true, duplicateOfId: true },
     take: 2000,
   })
   const paths = new Set<string>()
   for (const section of COMMUNITY_SECTIONS) {
-    const mine = rows.filter((row) => row.communityKey === section.key)
+    const mine = filterPublicEventRows(rows).filter((row) => row.communityKey === section.key)
     const asOcc: CommunityOccurrence[] = mine.map((row) => ({
       id: row.id, communityKey: row.communityKey || section.key, city: row.city, suburb: row.suburb,
       date: row.date.toISOString().slice(0, 10), endDate: row.endDate ? row.endDate.toISOString().slice(0, 10) : null,

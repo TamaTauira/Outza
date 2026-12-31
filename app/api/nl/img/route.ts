@@ -8,21 +8,23 @@ import { hasStoredImage, publicImageAllowed, redactCommunityPublic } from '@/lib
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-async function placeholder(category: string, kind: EmailKind, inputWidth = 0, refusal = false) {
-  const diag = { 'x-nl-img-served': 'placeholder', 'x-nl-img-input-width': String(inputWidth) }
-  const rendered = await categoryFillJpeg(category || 'Event', kind)
+/**
+ * One observable placeholder shape for every non-serving answer
+ * (RED #788 M2): refusal (non-public/redacted), imageless,
+ * render-failed, invalid id and error are indistinguishable —
+ * same generic art, same private/no-store cache, same constant
+ * diagnostics. No category, input-width or cache oracle.
+ * Served pictures declare their recall bound in the header
+ * below: max-age 3600 + SWR 300 = 65 minutes at most.
+ */
+async function placeholder(kind: EmailKind) {
+  const diag = { 'x-nl-img-served': 'placeholder', 'x-nl-img-input-width': '0' }
+  const rendered = await categoryFillJpeg('Event', kind)
   if (!rendered) return new NextResponse(null, { status: 404, headers: { 'x-robots-tag': 'noindex', 'cache-control': 'private, no-store', ...diag } })
   return new NextResponse(new Uint8Array(rendered.body), {
     headers: {
       'content-type': rendered.contentType,
-      // A placeholder is a transient state (no usable input yet), not a
-      // render: cache it briefly so a fixed source is picked up within
-      // minutes instead of sticking for a day. A refusal (the row is
-      // not public, or its picture is redacted) is never publicly
-      // cached: the same URL must answer the real picture the moment
-      // the listing becomes public, and no shared cache may hold the
-      // refusal against it.
-      'cache-control': refusal ? 'private, no-store' : 'public, max-age=300, s-maxage=300, stale-while-revalidate=60',
+      'cache-control': 'private, no-store',
       'x-robots-tag': 'noindex',
       ...diag,
     },
@@ -35,7 +37,7 @@ export async function GET(req: NextRequest) {
   const k = parsedQuery.ok ? parsedQuery.data.k : null
   const kind: EmailKind = k === 'hero' ? 'hero' : k === 'og' ? 'og' : 'thumb'
   const id = parsedQuery.ok ? parsedQuery.data.e ?? '' : ''
-  if (!/^[\w-]{8,40}$/.test(id)) return placeholder('Event', kind, 0, true)
+  if (!/^[\w-]{8,40}$/.test(id)) return placeholder(kind)
   try {
     const event = await prisma.event.findUnique({
       where: { id },
@@ -83,7 +85,7 @@ export async function GET(req: NextRequest) {
       // Generic placeholder on refusal: the stored category of a
       // non-public row is not this door's to disclose (no oracle
       // distinguishing a held row's category from a missing id).
-      return placeholder('Event', kind, 0, true)
+      return placeholder(kind)
     }
     const opened = redactCommunityPublic(event)
     const need = kind === 'thumb' ? 960 : 1200
@@ -105,7 +107,7 @@ export async function GET(req: NextRequest) {
       push(displayUrl, 'display')
     }
     push(rawUrl, 'source')
-    if (!attempts.length) return placeholder(event.category, kind, event.imageWidth ?? 0)
+    if (!attempts.length) return placeholder(kind)
 
     let inputWidth = event.imageWidth ?? 0
     for (const attempt of attempts) {
@@ -130,9 +132,9 @@ export async function GET(req: NextRequest) {
         },
       })
     }
-    return placeholder(event.category, kind, inputWidth)
+    return placeholder(kind)
   } catch (err) {
     console.error('[nl/img]', err instanceof Error ? err.message : err)
-    return placeholder('Event', kind, 0, true)
+    return placeholder(kind)
   }
 }

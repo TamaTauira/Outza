@@ -267,7 +267,7 @@ async function queryFeatured(validCity: string, day: string) {
             // Imaged means a stored imageUrl: asset-only rows are
             // imageless and must not consume the fill window.
             { imageUrl: { not: null } },
-            { NOT: { imageUrl: { in: ['', ' ', '  ', '\t', '\n', '\r', ' \t', '\u00a0'] } } },
+            { NOT: { imageUrl: { in: ['', ' ', '  ', '\t', '\n', '\r', ' \t', '\u00a0', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u205f', '\u3000', '\u200b', '\ufeff', ' \u00a0', '\u00a0 '] } } },
           ],
         },
         orderBy: [{ date: 'asc' }, { time: 'asc' }],

@@ -20,6 +20,7 @@ import { VenueLinks } from './venue-links'
 import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, heldBackTitle, publicSpanEligibility, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { sanitisePublicImage } from '@/lib/images/display-spec'
+import { safeHttpUrl } from '@/lib/safe-url'
 
 export const dynamic = 'force-dynamic'
 
@@ -69,7 +70,7 @@ export default async function VenueProfilePage({ params }: { params: Promise<{ i
       orderBy: [{ date: 'asc' }, { startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
       // Wider than the six shown: held-back/private titles and
       // hidden sessions shape out below and must not starve the list.
-      take: 120,
+      take: 240,
       select: {
         id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true,
         venueName: true, suburb: true, category: true,
@@ -86,7 +87,7 @@ export default async function VenueProfilePage({ params }: { params: Promise<{ i
   ])
   const tools = ownershipUiEnabled()
   const hours = venueHoursLine(venue)
-  const photos = venue.photos ?? []
+  const photos = (venue.photos ?? []).map(safeHttpUrl).filter((src): src is string => !!src)
   after(() => { bumpVenueMetric(id, 'PROFILE_VIEWS').catch(() => {}) })
 
   return (
