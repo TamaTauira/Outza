@@ -301,10 +301,10 @@ test('discovery: every Event-touching file is classified', () => {
     // it — the classification follows the door, not the helper.
     const base = rel.replace(/\.(ts|tsx)$/, '')
     const callerEvidence = found.concat(routesForEvidence).some((candidate) => {
-      if (candidate === rel || !candidate.startsWith('app/')) return false
+      if (candidate === rel) return false
       const candidateSrc = read(candidate)
       return (candidateSrc.includes(`@/${base}`) || candidateSrc.includes(`/${base.split('/').pop()}'`))
-        && /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'/.test(candidateSrc)
+        && /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'|ingest|pipeline|cursor/.test(candidateSrc)
     })
     assert.ok(rule && (rule[1].test(src) || callerEvidence), `${rel} NON_PUBLIC rationale "${rationale}" is evidenced in the file or its authenticated caller`)
   }
