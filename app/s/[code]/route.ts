@@ -28,3 +28,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   }
   return NextResponse.redirect(`${siteUrl()}${eventPath(link.event)}`)
 }
+
+// Explicit OPTIONS 405: this GET counts a visit (a side effect),
+// so it is not a declared public read.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'cache-control': 'no-store' } })
+}

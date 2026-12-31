@@ -5,10 +5,12 @@ import { canChangePrivateStop, cleanDisplayName, cleanPlanName, cleanPrivateStop
 import { CITY_NAMES } from '@/lib/cities'
 import { locateAddress } from '@/lib/geocode'
 import { coordsFitCity } from '@/lib/travel'
+import { COMMUNITY_REDACTION_SELECT, redactCommunityPublic, savedRowTombstoned } from '@/lib/community-shared'
 
 const eventSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, suburb: true,
   city: true, category: true, isFree: true, price: true, ticketUrl: true, imageUrl: true, latitude: true, longitude: true,
+  description: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, ...COMMUNITY_REDACTION_SELECT,
 } as const
 
 export type Actor = { userId: string | null; guestKey: string | null; name: string }
@@ -90,6 +92,16 @@ type PlanRow = {
       category: string
       latitude: number | null
       longitude: number | null
+      description: string | null
+      deletedAt: Date | null
+      approvalState: string | null
+      hidden: boolean
+      moderationStatus: string | null
+      communityKey: string | null
+      locationVisibility: string | null
+      childrenInImage: boolean
+      imageKidSafe: boolean
+      communityFlags: string[]
     } | null
   }[]
   votes: { itemId: string; userId: string | null; guestKey: string | null }[]
@@ -127,12 +139,19 @@ function planPayload(plan: PlanRow, who: Actor) {
     const votes = counts.get(item.id) ?? 0
     const picked = myVote === item.id
     if (item.event) {
-      const event = item.event
-      const pinned = event.latitude != null && event.longitude != null && coordsFitCity(event.latitude, event.longitude, event.city)
+      // A plan token is not a redaction bypass: a listing pulled
+      // since it was added collapses to its title, and a
+      // community/school listing carries only its public place
+      // and pin (suburb-only means no street, no precise pin).
+      const raw = item.event
+      const tombstoned = savedRowTombstoned(raw)
+      const event = redactCommunityPublic(raw)
+      const pinned = !tombstoned && event.latitude != null && event.longitude != null && coordsFitCity(event.latitude, event.longitude, event.city)
       rows.push({
         id: item.id, kind: 'event', votes, mine: picked, canEdit: false, eventId: event.id, title: event.title,
         date: event.date.toISOString().slice(0, 10), time: event.time, endTime: event.endTime,
-        place: event.venueAddress || event.venueName, note: null, venueName: event.venueName, suburb: event.suburb,
+        place: tombstoned ? null : event.venueAddress || event.venueName, note: null,
+        venueName: tombstoned ? '' : event.venueName, suburb: tombstoned ? null : event.suburb,
         city: event.city, category: event.category, lat: pinned ? event.latitude : null, lng: pinned ? event.longitude : null,
       })
     } else if (item.title) {

@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { PUBLIC_EVENT_AND, redactCommunityPublic } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
 import { presentListing } from '@/lib/categories'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { isPastEvent } from '@/lib/seo'
@@ -30,7 +30,7 @@ const savedEventSelect = {
   startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true,
   suburb: true, city: true, isOnline: true, category: true,
   subTags: true, status: true, duplicateOfId: true, deletedAt: true,
-  communityKey: true, locationVisibility: true, communityFlags: true,
+  communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
 } as const
 
 /** Pure: does any of these saved rows start tomorrow, by the daypart rule? */
@@ -61,7 +61,7 @@ export async function savedEventTomorrow(userId: string): Promise<boolean> {
   })
   const shaped = rows
     .map((row) => presentListing(redactCommunityPublic({ ...row.event })))
-    .filter((e) => !e.deletedAt && !isPastEvent(e) && !hiddenFromPublic(e))
+    .filter((e) => !e.deletedAt && !isPastEvent(e) && !hiddenFromPublic(e) && !heldBackTitle(e.title))
     .map((e) => ({
       eventId: e.id,
       title: e.title,

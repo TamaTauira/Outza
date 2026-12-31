@@ -10,7 +10,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { PUBLIC_EVENT_AND, redactCommunityPublic } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, hasStoredImage, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
@@ -104,6 +104,7 @@ function presentCard(row: Record<string, unknown>) {
     const org = promoter as { id?: string; orgName?: string; name?: string; email?: string }
     rest.promoter = { id: org.id, orgName: org.orgName }
   }
+  if (heldBackTitle(String(rest.title ?? ''))) return null
   if (fakePublicUrl(typeof rest.ticketUrl === 'string' ? rest.ticketUrl : null) || fakePublicUrl(typeof rest.imageUrl === 'string' ? rest.imageUrl : null)) return null
   if (isRally(String(rest.title ?? ''), typeof rest.description === 'string' ? rest.description : null)) return null
   // Board parity (ruthless audit v2, C8): the board feed runs every row
@@ -154,16 +155,21 @@ async function queryFeatured(validCity: string, day: string) {
           OR: [
             { date: { gte: today } },
             { date: { lt: today }, endDate: { gte: today } },
-            { endsAt: { gt: new Date() } },
+            // Board span rule: a future endsAt alone never
+            // resurrects an ancient row.
+            { endsAt: { gt: new Date() }, OR: [{ endDate: { gte: today } }, { endDate: null, date: { gte: new Date(today.getTime() - DAY_MS) } }] },
           ],
           duplicateOfId: null,
           deletedAt: null,
           status: { not: 'CANCELLED' },
-          AND: [...PUBLIC_EVENT_AND],
+          AND: [...PUBLIC_DISCOVERY_AND],
           ...(validCity ? { city: validCity } : {}),
         },
       },
       select: { tier: true, eventId: true, event: { select: evSelect } },
+      // Deterministic before the cap: soonest event first, so the
+      // take can never starve a paid placement by row order.
+      orderBy: [{ event: { date: 'asc' } }, { id: 'asc' }],
       take: 300,
     })
     const frontRow = new Set(promos.filter((p) => p.tier === 'FRONTROW').map((p) => p.eventId))
@@ -209,7 +215,7 @@ async function queryFeatured(validCity: string, day: string) {
       OR: [
         { date: { gte: today, lt: tomorrow } },
         { AND: [{ date: { lt: today } }, { endDate: { gte: today } }] },
-        { endsAt: { gt: now } },
+        { endsAt: { gt: now }, OR: [{ endDate: { gte: today } }, { endDate: null, date: { gte: new Date(today.getTime() - DAY_MS) } }] },
       ],
     }
     const [nowRows, todayRows, weekRows, fortnightRows, imageRows] = await Promise.all([
@@ -217,7 +223,7 @@ async function queryFeatured(validCity: string, day: string) {
         where: {
           ...open,
           AND: [
-            ...PUBLIC_EVENT_AND,
+            ...PUBLIC_DISCOVERY_AND,
             coverToday,
             {
               OR: [
@@ -235,19 +241,19 @@ async function queryFeatured(validCity: string, day: string) {
         select: crowdSelect,
       }),
       prisma.event.findMany({
-        where: { ...open, AND: [...PUBLIC_EVENT_AND, coverToday] },
+        where: { ...open, AND: [...PUBLIC_DISCOVERY_AND, coverToday] },
         orderBy: crowdOrder,
         take: 60,
         select: crowdSelect,
       }),
       prisma.event.findMany({
-        where: { ...open, date: { gte: tomorrow, lte: weekEnd }, AND: [...PUBLIC_EVENT_AND] },
+        where: { ...open, date: { gte: tomorrow, lte: weekEnd }, AND: [...PUBLIC_DISCOVERY_AND] },
         orderBy: crowdOrder,
         take: 40,
         select: crowdSelect,
       }),
       prisma.event.findMany({
-        where: { ...open, date: { gt: weekEnd, lte: fortnightEnd }, AND: [...PUBLIC_EVENT_AND] },
+        where: { ...open, date: { gt: weekEnd, lte: fortnightEnd }, AND: [...PUBLIC_DISCOVERY_AND] },
         orderBy: crowdOrder,
         take: 40,
         select: crowdSelect,
@@ -256,12 +262,12 @@ async function queryFeatured(validCity: string, day: string) {
         where: {
           ...open,
           AND: [
-            ...PUBLIC_EVENT_AND,
+            ...PUBLIC_DISCOVERY_AND,
             coverToday,
             // Imaged means a stored imageUrl: asset-only rows are
             // imageless and must not consume the fill window.
             { imageUrl: { not: null } },
-            { NOT: { imageUrl: { in: ['', ' '] } } },
+            { NOT: { imageUrl: { in: ['', ' ', '  ', '\t', '\n', '\r', ' \t', '\u00a0'] } } },
           ],
         },
         orderBy: [{ date: 'asc' }, { time: 'asc' }],
@@ -275,7 +281,7 @@ async function queryFeatured(validCity: string, day: string) {
     for (const row of todayRows) todayPool.set(row.id, row)
     const todayCards = crowdCards([...todayPool.values()])
     const upcomingCards = crowdCards(weekRows)
-    const imageCards = crowdCards(imageRows)
+    const imageCards = crowdCards(imageRows.filter((row) => hasStoredImage(row.imageUrl)))
     const heat = await heatForEvents([...todayCards, ...upcomingCards, ...imageCards].map((row) => row.id))
     const withHeat = <T extends { id: string }>(rows: T[]) => rows.map((row) => ({ ...row, heat: heat.get(row.id) ?? 0 }))
     const items = buildFeaturedRail({
@@ -291,7 +297,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v15'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v16'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {
@@ -308,4 +314,11 @@ export async function GET(req: NextRequest) {
     console.error('featured error', e?.message)
     return NextResponse.json({ items: [] }, { status: 500 })
   }
+}
+
+// Explicit OPTIONS 405: this GET records sponsored impressions,
+// so it is not a declared public read; the framework default
+// OPTIONS must not carry a public cache header for it.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'cache-control': 'no-store' } })
 }

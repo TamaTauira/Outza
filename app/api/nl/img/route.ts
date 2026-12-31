@@ -22,7 +22,7 @@ async function placeholder(category: string, kind: EmailKind, inputWidth = 0, re
       // cached: the same URL must answer the real picture the moment
       // the listing becomes public, and no shared cache may hold the
       // refusal against it.
-      'cache-control': refusal ? 'private, no-store' : 'public, max-age=300',
+      'cache-control': refusal ? 'private, no-store' : 'public, max-age=300, s-maxage=300, stale-while-revalidate=60',
       'x-robots-tag': 'noindex',
       ...diag,
     },
@@ -45,6 +45,8 @@ export async function GET(req: NextRequest) {
         category: true,
         deletedAt: true,
         approvalState: true,
+        status: true,
+        duplicateOfId: true,
         hidden: true,
         moderationStatus: true,
         communityKey: true,
@@ -78,7 +80,10 @@ export async function GET(req: NextRequest) {
     // listing gets — never the picture bytes, and never through the
     // asset/display derivatives an asset-only row still carries.
     if (!event || !publicImageAllowed(event)) {
-      return placeholder(event?.category ?? 'Event', kind, 0, true)
+      // Generic placeholder on refusal: the stored category of a
+      // non-public row is not this door's to disclose (no oracle
+      // distinguishing a held row's category from a missing id).
+      return placeholder('Event', kind, 0, true)
     }
     const opened = redactCommunityPublic(event)
     const need = kind === 'thumb' ? 960 : 1200
@@ -113,7 +118,12 @@ export async function GET(req: NextRequest) {
       return new NextResponse(new Uint8Array(rendered.body), {
         headers: {
           'content-type': rendered.contentType,
-          'cache-control': 'public, max-age=86400',
+          // Recall bound: a picture pulled after serving may live
+          // in a shared/browser cache for max-age (3600s) plus the
+          // stale-while-revalidate window (300s) — 65 minutes at
+          // most, balanced against email clients re-fetching art
+          // on every open for the life of the message.
+          'cache-control': 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=300',
           'x-robots-tag': 'noindex',
           'x-nl-img-served': attempt.served,
           'x-nl-img-input-width': String(rendered.inputWidth),

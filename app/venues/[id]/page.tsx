@@ -17,7 +17,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { FollowVenueButton } from './follow-button'
 import { firstHttpsShareUrl, openGraphImage } from '@/lib/share-image'
 import { VenueLinks } from './venue-links'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, heldBackTitle, publicSpanEligibility, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 import { sanitisePublicImage } from '@/lib/images/display-spec'
 
@@ -62,13 +62,16 @@ export default async function VenueProfilePage({ params }: { params: Promise<{ i
     prisma.event.findMany({
       // The board's public judgement, whole: held, hidden, in-review
       // and unapproved listings never list on a venue page either.
-      where: { venueId: id, duplicateOfId: null, date: { gte: sydneyToday() }, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
-      orderBy: [{ date: 'asc' }, { time: 'asc' }],
+      // Ongoing runs included, judged from a floor a day behind
+      // Sydney so a Perth/Darwin venue's local today is never cut;
+      // shaping drops what has actually finished.
+      where: { venueId: id, AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(new Date(sydneyToday().getTime() - 86_400_000))] },
+      orderBy: [{ date: 'asc' }, { startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
       // Wider than the six shown: held-back/private titles and
       // hidden sessions shape out below and must not starve the list.
-      take: 24,
+      take: 120,
       select: {
-        id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true,
+        id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true,
         venueName: true, suburb: true, category: true,
         subTags: true, isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true,
         imageUrl: true, venueAddress: true, city: true, ticketUrl: true, description: true,

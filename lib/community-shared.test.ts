@@ -156,3 +156,40 @@ test('stripCommunityGateFields removes gate fields, keeps the public section key
   })
   assert.deepEqual(out, { id: 'e1', communityKey: 'school-fundraisers' })
 })
+
+test('shared discovery judgement: cancelled/duplicate/held-back shape out, saver tombstone differs', async () => {
+  const { PUBLIC_DISCOVERY_AND, filterPublicEventRows, savedRowTombstoned } = await import('./community-shared')
+  assert.ok(PUBLIC_DISCOVERY_AND.some((arm: any) => arm.status?.not === 'CANCELLED'))
+  assert.ok(PUBLIC_DISCOVERY_AND.some((arm: any) => arm.duplicateOfId === null))
+  const rows = [
+    { title: 'Gig', status: 'SCHEDULED', duplicateOfId: null },
+    { title: 'Private Party', status: 'SCHEDULED', duplicateOfId: null },
+    { title: 'Gig', status: 'CANCELLED', duplicateOfId: null },
+    { title: 'Gig', status: 'SCHEDULED', duplicateOfId: 'x' },
+    { title: 'QA Test — Gig', status: 'SCHEDULED', duplicateOfId: null },
+  ]
+  assert.equal(filterPublicEventRows(rows).length, 1)
+  assert.equal(savedRowTombstoned({ title: 'Gig', deletedAt: new Date() }), true, 'deleted tombstones')
+  assert.equal(savedRowTombstoned({ title: 'Gig', approvalState: 'PENDING' }), true, 'unapproved tombstones')
+  assert.equal(savedRowTombstoned({ title: 'Private Party' }), true, 'held-back tombstones')
+  assert.equal(savedRowTombstoned({ title: 'Gig', approvalState: 'APPROVED' }), false, 'public stays full')
+})
+
+test('flags redact without a communityKey', () => {
+  const base = {
+    communityKey: null, locationVisibility: 'PRECISE', venueName: '1 King St', venueAddress: '1 King St',
+    suburb: 'Newtown', latitude: -33.9, longitude: 151.18, description: 'Meet at 1 King St please',
+    imageUrl: 'https://img.example/p.jpg', childrenInImage: false, imageKidSafe: false, communityFlags: [] as string[],
+  }
+  const school = redactCommunityPublic({ ...base, communityFlags: ['SCHOOL'] })
+  assert.equal(school.venueAddress, null)
+  assert.equal(school.latitude, null)
+  assert.equal(school.imageUrl, null, 'school picture withheld without kid-safe')
+  const children = redactCommunityPublic({ ...base, communityFlags: ['CHILDREN_IMAGE'] })
+  assert.equal(children.imageUrl, null)
+  const flagged = redactCommunityPublic({ ...base, communityKey: null, childrenInImage: true })
+  assert.equal(flagged.imageUrl, null)
+  assert.equal(publicImageAllowed({ title: 'Gig', ...base, communityFlags: ['SCHOOL_IMAGE'] }), false)
+  assert.equal(publicImageAllowed({ title: 'Gig', status: 'CANCELLED', ...base }), false, 'cancelled image refused')
+  assert.equal(publicImageAllowed({ title: 'Gig', duplicateOfId: 'x', ...base }), false, 'duplicate image refused')
+})

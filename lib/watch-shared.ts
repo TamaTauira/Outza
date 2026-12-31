@@ -7,6 +7,7 @@ import { CLAIMED_TICK_COPY } from '@/lib/ownership'
 import { cityToday } from '@/lib/seo'
 import { CANONICAL_SITE_URL } from '@/lib/site-url'
 import { hhmm, zonedWallTime } from '@/lib/zoned-time'
+import { heldBackTitle } from '@/lib/community-shared'
 
 export const MAIL_INTERVAL_MS: Record<string, number> = {
   daily: 22 * 3600e3,
@@ -99,6 +100,7 @@ export function followedCities(preferred: string[] | null | undefined, home?: st
 
 /** The listing has not finished in its own city. A start date of yesterday is not enough to keep it. */
 export function stillAhead(ev: WatchRow, now = new Date()): boolean {
+  if (heldBackTitle(ev.title)) return false
   if (ev.duplicateOfId) return false
   if (ev.status && CLOSED.has(ev.status)) return false
   const startKey = dateKeyOf(ev.date)

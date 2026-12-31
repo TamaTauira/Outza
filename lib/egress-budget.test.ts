@@ -53,9 +53,15 @@ test('list and map payloads omit descriptions and raw ingest blobs', () => {
   assert.equal(guideLanding.includes('...e, date:'), false)
   const guideStart = landing.indexOf('async function queryGuideRows')
   const guide = landing.slice(guideStart, landing.indexOf('localListing.findMany', guideStart))
-  // Guide inventory selects description for server-side community
-  // redaction only (RED #786); inventory rows never reach a client.
+  // Guide inventory selects description for server-side shaping
+  // only (presentListing category refinement, topic matching,
+  // community redaction); inventory rows never reach a client.
+  // Picture and pin fields are not selected at all — the gather
+  // reads neither (RED #787 guide minimise).
   assert.equal(guide.includes('description: true'), true)
+  assert.equal(guide.includes('imageUrl: true'), false)
+  assert.equal(guide.includes('latitude: true'), false)
+  assert.equal(guide.includes('longitude: true'), false)
 })
 
 test('page size for the board and map stays capped', () => {
@@ -127,7 +133,10 @@ test('the checked time follows whichever stamp is newer', () => {
   assert.equal(latestIso(null, '2026-11-04T01:00:00.000Z'), '2026-11-04T01:00:00.000Z')
 })
 
-test('modeled daily egress and compute drop', () => {
+test('modeled daily egress and compute drop (model arithmetic, not a measurement)', () => {
+  // Honest scope: estimateEgress is arithmetic over EGRESS_MODEL
+  // constants tuned to an observed total. This pins the model's
+  // internal drop, never a measured production egress figure.
   const estimate = estimateEgress()
   assert.ok(estimate.bytesBefore > 1.1e9 && estimate.bytesBefore < 1.4e9)
   assert.ok(estimate.bytesAfter < estimate.bytesBefore * 0.25)

@@ -7,7 +7,7 @@ import { sortAreasAZ } from '@/lib/categories'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { storagePath } from '@/lib/s3'
 import { addDaysStr, occurrences, recurrenceLabel, seriesSchedule, todayIn, localCategoryLabel, localDupKey, LOCAL_FLAG_LABEL, localPath } from '@/lib/local-shared'
-import { filterCommunityListings, hasStoredImage, HELD_BACK_TITLE_NOT, redactCommunityPublic, sectionByKey, stripStreetAddresses } from '@/lib/community-shared'
+import { filterCommunityListings, hasStoredImage, HELD_BACK_TITLE_NOT, heldBackTitle, redactCommunityPublic, sectionByKey, stripStreetAddresses } from '@/lib/community-shared'
 import { eventPath, isTonightSlot } from '@/lib/seo'
 import { chooseFeedPin, dedupeFeed, feedBlurb, feedPhoto, filterFeed, refineStoredSection, sectionCounts, sectionForLocal, type FeedItem } from '@/lib/local-feed'
 import { interpretQuery } from '@/lib/ai-search-parse'
@@ -224,7 +224,7 @@ export async function GET(req: Request) {
     },
     take: 400,
   }).catch(() => [])
-  const shaped = events.map((ev) => ({
+  const shaped = events.filter((ev) => !heldBackTitle(ev.title)).map((ev) => ({
     ...redactCommunityPublic(ev),
     id: ev.id,
     communityKey: ev.communityKey || '',
@@ -296,7 +296,9 @@ export async function GET(req: Request) {
     for (const l of seriesLocal) bump(`${seriesKeyNorm(l.city)}|${seriesKeyNorm(l.title)}|${seriesKeyNorm(l.address)}`)
     for (const l of seriesLocal) judge(l.id, l.city, l.title, l.address, venueNameFromAddress(l.address), l.recurrence)
     const seriesEvents = await prisma.event.findMany({
-      where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
+      // Same hidden/moderation arms as the display query: a hidden
+      // copy must not mint a "venue" series the feed then labels.
+      where: { communityKey: { not: null }, approvalState: 'APPROVED', deletedAt: null, duplicateOfId: null, hidden: false, OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }], ...HELD_BACK_TITLE_NOT, ...(validCity ? { city } : {}) },
       select: { id: true, city: true, title: true, venueName: true, recurrence: true }, orderBy: { id: 'asc' }, take: 2000,
     }).catch(() => [])
     for (const ev of seriesEvents) { if (ev.venueName) bump(`${seriesKeyNorm(ev.city)}|${seriesKeyNorm(ev.title)}|${seriesKeyNorm(ev.venueName)}`) }
@@ -405,5 +407,5 @@ export async function POST(req: Request) {
 // Explicit OPTIONS 405: the framework default carries a public
 // cache header, which no account/sensitive/write door may emit.
 export async function OPTIONS() {
-  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD, POST', 'cache-control': 'no-store' } })
 }

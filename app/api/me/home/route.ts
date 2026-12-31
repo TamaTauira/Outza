@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { BOARD_SELECT } from '@/lib/board-feed'
 import { sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { presentListing } from '@/lib/categories'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 import { isPastEvent } from '@/lib/seo'
@@ -47,7 +47,7 @@ function shapePublic(rows: PoolRow[]) {
       const shaped = stripCommunityGateFields(listed)
       return hidePin ? { ...shaped, latitude: null, longitude: null } : shaped
     })
-    .filter((row) => !isPastEvent(row) && !hiddenFromPublic(row))
+    .filter((row) => !isPastEvent(row) && !hiddenFromPublic(row) && !heldBackTitle(row.title))
   return collapseShowings(presented)
 }
 
@@ -125,7 +125,7 @@ export async function GET(request: NextRequest) {
         userId: me.id,
         event: {
           AND: [
-            ...PUBLIC_EVENT_AND,
+            ...PUBLIC_DISCOVERY_AND,
             { date: { gte: new Date(today.getTime() - 7 * 86_400_000), lt: new Date(today.getTime() + 2 * 86_400_000) } },
           ],
         },
@@ -186,7 +186,7 @@ export async function GET(request: NextRequest) {
   const picks = savedDayPicks(
     pickRows
       .map(presentSaved)
-      .filter((e) => !e.deletedAt && !isPastEvent(e) && !hiddenFromPublic(e))
+      .filter((e) => !e.deletedAt && !isPastEvent(e) && !hiddenFromPublic(e) && !heldBackTitle(e.title))
       .map((e) => ({
         eventId: e.id,
         title: e.title,
@@ -255,7 +255,7 @@ export async function GET(request: NextRequest) {
   }
   const poolWhere = (or: Prisma.EventWhereInput[]): Prisma.EventWhereInput => ({
     ...baseWhere,
-    AND: [...PUBLIC_EVENT_AND, { OR: or }, spanArm],
+    AND: [...PUBLIC_DISCOVERY_AND, { OR: or }, spanArm],
   })
   const poolSelect = { ...BOARD_SELECT, promoterId: true }
 
@@ -274,7 +274,7 @@ export async function GET(request: NextRequest) {
           where: {
             ...baseWhere,
             createdAt: { gt: since },
-            AND: [...PUBLIC_EVENT_AND, { OR: [...strongOr, ...categoryOr] }, spanArm],
+            AND: [...PUBLIC_DISCOVERY_AND, { OR: [...strongOr, ...categoryOr] }, spanArm],
           },
           orderBy: [{ createdAt: 'desc' }],
           take: 1000,
@@ -320,5 +320,5 @@ export async function GET(request: NextRequest) {
 // Explicit OPTIONS 405: the framework default carries a public
 // cache header, which no account/sensitive/write door may emit.
 export async function OPTIONS() {
-  return new Response(null, { status: 405, headers: { Allow: 'GET', 'cache-control': 'no-store' } })
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'cache-control': 'no-store' } })
 }

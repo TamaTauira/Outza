@@ -24,6 +24,17 @@ type SavepointClient = RateLimitClient & {
  * back to the savepoint clears the aborted state; the follow then
  * proceeds and commits. Exported for the simulated-failure test.
  */
+/**
+ * The follow transaction is aborted and could not be cleared:
+ * proceeding would only fail at commit (or worse, half-apply).
+ * Declared, not swallowed — the caller lets the transaction roll
+ * back whole and the door answers its ordinary failure, rather
+ * than a fail-open allow inside a poisoned transaction.
+ */
+export class AllowanceTxAbortedError extends Error {
+  constructor() { super('follow transaction aborted; allowance savepoint could not clear it') }
+}
+
 export async function withAllowanceSavepoint(
   client: SavepointClient | undefined,
   take: () => Promise<boolean>,
@@ -46,30 +57,41 @@ export async function withAllowanceSavepoint(
   //   refusal (false) must not become an allow because cleanup
   //   failed. Best-effort rollback/release to clear aborted state,
   //   then return the verdict.
-  const quietly = async (run: () => Promise<unknown>) => { try { await run() } catch { /* best effort */ } }
+  const quietly = async (run: () => Promise<unknown>) => { try { await run(); return true } catch { return false } }
+  // Recovered means the rollback itself landed: only then is the
+  // transaction usable again and fail-open honest. A rollback
+  // that also throws leaves an aborted transaction — declared
+  // via AllowanceTxAbortedError so it rolls back whole.
+  const recover = async () => {
+    const rolled = await quietly(() => client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`)
+    await quietly(() => client.$executeRaw`RELEASE SAVEPOINT follow_allowance`)
+    if (rolled) return
+    // The savepoint may never have existed (its own creation was
+    // the failure) on an otherwise healthy transaction: probe
+    // before declaring the transaction aborted.
+    const usable = await quietly(() => client.$executeRaw`SELECT 1`)
+    if (!usable) throw new AllowanceTxAbortedError()
+  }
   let verdict: boolean
   try {
     await client.$executeRaw`SAVEPOINT follow_allowance`
   } catch (err) {
     console.error('[follow-allowance] savepoint failed; allowing follow', err instanceof Error ? err.message : err)
-    await quietly(() => client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`)
-    await quietly(() => client.$executeRaw`RELEASE SAVEPOINT follow_allowance`)
+    await recover()
     return true
   }
   try {
     verdict = await take()
   } catch (err) {
     console.error('[follow-allowance] counter failed; allowing follow', err instanceof Error ? err.message : err)
-    await quietly(() => client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`)
-    await quietly(() => client.$executeRaw`RELEASE SAVEPOINT follow_allowance`)
+    await recover()
     return true
   }
   try {
     await client.$executeRaw`RELEASE SAVEPOINT follow_allowance`
   } catch (err) {
     console.error('[follow-allowance] savepoint release failed; verdict stands', err instanceof Error ? err.message : err)
-    await quietly(() => client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`)
-    await quietly(() => client.$executeRaw`RELEASE SAVEPOINT follow_allowance`)
+    await recover()
   }
   return verdict
 }

@@ -8,7 +8,7 @@ import { buildProfile, digestPlacementAllowed, hasEmailAsk, rankDigest, type Tas
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
 import { emailActivityAllowed } from '@/lib/email-activity'
 import { declaredPhotoIsLowQuality, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, hasStoredImage, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, hasStoredImage, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
@@ -67,10 +67,14 @@ function decorate(input: Row): Row & { hasImage: boolean; imageLowQuality: boole
 const anchor = (e: { id: string; title: string; category: string; venueName: string; suburb: string | null; subTags?: string[] }): TasteAnchor => ({
   id: e.id, title: e.title, category: e.category, venueName: e.venueName, suburb: e.suburb, subTags: e.subTags ?? [],
 })
+// A held-back/private title never becomes a taste anchor either:
+// its venue/category must not steer or name a why-line.
+const anchors = (rows: { id: string; title: string; category: string; venueName: string; suburb: string | null; subTags?: string[] }[]) =>
+  rows.filter((row) => !heldBackTitle(row.title)).map(anchor)
 
 async function loadPool(city: string, from: Date, to: Date) {
   return prisma.event.findMany({
-    where: { city, date: { gte: from, lt: to }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] },
+    where: { city, date: { gte: from, lt: to }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND] },
     orderBy: [{ date: 'asc' }], take: 600, select: nlEventSelect,
   })
 }
@@ -131,7 +135,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
   const [pool, savedRows, attended, clicks, recent, signals, venueFollows, promoterFollows, togetherItems, promos] = await Promise.all([
     loadPool(city, from, to),
     prisma.savedEvent.findMany({
-      where: { userId, event: { date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] } },
+      where: { userId, event: { date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND] } },
       orderBy: { event: { date: 'asc' } },
       take: 40,
       select: { event: { select: nlEventSelect } },
@@ -173,7 +177,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     prisma.promotion.findMany({
       where: {
         ...activePromoWhere(), tier: { in: ['SPOTLIGHT', 'GOLD'] },
-        event: { city, date: { gte: from, lte: new Date(from.getTime() + BOOST_HORIZON_DAYS * 86400e3) }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] },
+        event: { city, date: { gte: from, lte: new Date(from.getTime() + BOOST_HORIZON_DAYS * 86400e3) }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND] },
       },
       select: { tier: true, eventId: true, createdAt: true },
     }),
@@ -182,19 +186,19 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
   const byId = new Map<string, Row>()
   for (const row of pool) byId.set(row.id, row)
   for (const row of savedRows) byId.set(row.event.id, row.event)
-  const together = togetherItems.flatMap((row) => (row.event ? [anchor(row.event)] : []))
+  const together = anchors(togetherItems.flatMap((row) => (row.event ? [row.event] : [])))
   const missingTogether = together.map((row) => row.id).filter((id) => !byId.has(id))
   if (missingTogether.length) {
     const extra = await prisma.event.findMany({
-      where: { id: { in: missingTogether }, date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] },
+      where: { id: { in: missingTogether }, date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND] },
       select: nlEventSelect,
     })
     for (const row of extra) byId.set(row.id, row)
   }
 
-  const viewed = signals.filter((s) => s.kind === 'VIEW').map((s) => anchor(s.event))
-  const ticketed = signals.filter((s) => s.kind === 'TICKET').map((s) => anchor(s.event))
-  const itinerary = signals.filter((s) => s.kind === 'ITINERARY').map((s) => anchor(s.event))
+  const viewed = anchors(signals.filter((s) => s.kind === 'VIEW').map((s) => s.event))
+  const ticketed = anchors(signals.filter((s) => s.kind === 'TICKET').map((s) => s.event))
+  const itinerary = anchors(signals.filter((s) => s.kind === 'ITINERARY').map((s) => s.event))
   const history = [...savedRows.map((s) => s.event), ...attended.map((a) => a.event)]
   const profile = buildProfile({
     name: user.name,
@@ -206,8 +210,8 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     reminderOptIn: user.reminderOptIn,
     venueNames: venueFollows.map((v) => v.venueName),
     promoters: promoterFollows.map((p) => ({ id: p.promoterId, name: p.promoter.orgName ?? p.promoter.name ?? '' })),
-    saved: savedRows.map((s) => anchor(s.event)),
-    attended: attended.map((a) => anchor(a.event)),
+    saved: anchors(savedRows.map((s) => s.event)),
+    attended: anchors(attended.map((a) => a.event)),
     viewed,
     ticketed,
     itinerary,
@@ -258,7 +262,7 @@ type PromoRow = { tier: string; eventId: string; createdAt: Date }
  */
 async function pickSponsored(promos: PromoRow[], o: { from: Date; to: Date; todayKey: string; nowMin: number; lastIssue: Set<string>; free: (e: NlEvent) => boolean; take: (e: NlEvent) => void; allow: (e: Row) => boolean }) {
   if (!promos.length) return { sponsored: [] as Picked['sponsored'], missedBoosts: 0 }
-  const rows = await prisma.event.findMany({ where: { id: { in: [...new Set(promos.map((p) => p.eventId))] }, AND: [...PUBLIC_EVENT_AND] }, select: nlEventSelect })
+  const rows = filterPublicEventRows(await prisma.event.findMany({ where: { id: { in: [...new Set(promos.map((p) => p.eventId))] }, AND: [...PUBLIC_DISCOVERY_AND] }, select: nlEventSelect }))
   const byId = new Map(rows.map((r) => [r.id, r]))
   const startsTooSoon = (e: Row) => {
     if (e.date.toISOString().slice(0, 10) !== o.todayKey || !e.time) return false

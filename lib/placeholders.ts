@@ -212,8 +212,10 @@ export function hasListingPhoto(
   imageUrl?: string | null,
   variants?: { sizes?: Partial<Record<string, number[] | undefined>> } | null,
 ): boolean {
-  if (imageUrl?.trim() && /^https?:\/\//i.test(imageUrl.trim())) return true
-  const sizes = variants?.sizes
-  if (!sizes) return false
-  return Object.values(sizes).some((widths) => !!widths?.length)
+  // Asset-only is imageless everywhere: variants of an absent or
+  // redacted picture never make the listing "have a photo", so
+  // the frame stays a holding crop. Variants only count beside a
+  // stored picture.
+  void variants
+  return !!imageUrl?.trim() && /^https?:\/\//i.test(imageUrl.trim())
 }

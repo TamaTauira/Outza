@@ -627,7 +627,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
         events = slice.map((e) => {
           const f = byId.get(e.id)
           if (!f) { missing = true; return nulled(e) }
-          return { ...presentListing(f), availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent
+          return { ...presentListing(redactCommunityPublic(f)), availabilityKind: (e as { availabilityKind?: 'possibly' }).availabilityKind } as LandingEvent
         })
         if (!missing) rereadNulled = false
         gatherRereadMs = Date.now() - rereadStartedAt
@@ -653,7 +653,12 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // payloads): manifests rebuilt public, and every picture-derived
     // field nulled when the image is absent — the raw asset/display
     // (status, attempts, hash, blur) never reaches a client payload.
-    return { events: events.map((e) => stripCommunityGateFields(sanitisePublicImage(redactCommunityPublic(e)))), total, from, to, titles, degraded: truncated, rereadNulled }
+    // No second redaction here: the slice was redacted in
+    // shapeLandingRows (gate fields stripped, so a precise
+    // community listing would read as suburb-only and lose its
+    // street/pin to a double pass), and re-read rows are redacted
+    // at construction above. Sanitise + strip only.
+    return { events: events.map((e) => stripCommunityGateFields(sanitisePublicImage(e))), total, from, to, titles, degraded: truncated, rereadNulled }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
@@ -1124,7 +1129,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v3'],
+  ['landing-data-v4'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1682,7 +1687,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
       select: {
         id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, venueName: true, venueAddress: true, suburb: true,
         category: true, subTags: true, isFree: true, isLGBTI: true,
-        description: true, imageUrl: true, latitude: true, longitude: true,
+        description: true,
         ...COMMUNITY_REDACTION_SELECT,
         occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
       },
@@ -1789,7 +1794,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v5'],
+  ['guide-model-v6'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the

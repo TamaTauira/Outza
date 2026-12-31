@@ -136,6 +136,6 @@ test('each holding slot is a distinct aspect, at the size the file is stored', (
 test('a listing photo is a real url or a processed variant, not a holding image', () => {
   assert.equal(hasListingPhoto(null, null), false)
   assert.equal(hasListingPhoto('https://cdn.example/a.jpg', null), true)
-  assert.equal(hasListingPhoto(null, { sizes: { hero: [960, 1920] } }), true)
+  assert.equal(hasListingPhoto(null, { sizes: { hero: [960, 1920] } }), false, 'asset-only is imageless')
   assert.equal(hasListingPhoto(null, { sizes: {} }), false)
 })

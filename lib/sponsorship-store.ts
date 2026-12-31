@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
+import { PUBLIC_DISCOVERY_AND, filterPublicEventRows } from '@/lib/community-shared'
 import { BOOSTS, ORGANISER_PLANS, type PlanId } from '@/lib/sponsorship'
 import {
   ATTRIBUTION_NOTE,
@@ -311,12 +311,19 @@ export async function featuredBoosts(city: string, today: Date) {
       endsAt: { gt: now },
       // A boost buys placement, not a public-filter bypass.
       event: {
-        // Paid ongoing multi-day runs stay eligible inside their span.
-        OR: [{ date: { gte: today } }, { date: { lt: today }, endDate: { gte: today } }, { endsAt: { gt: now } }],
-        duplicateOfId: null, deletedAt: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND],
+        // Paid ongoing multi-day runs stay eligible inside their
+        // span; a future endsAt alone never resurrects an ancient
+        // row (the board's span rule).
+        OR: [
+          { date: { gte: today } },
+          { date: { lt: today }, endDate: { gte: today } },
+          { endsAt: { gt: now }, OR: [{ endDate: { gte: today } }, { endDate: null, date: { gte: new Date(today.getTime() - 86_400_000) } }] },
+        ],
+        duplicateOfId: null, deletedAt: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_DISCOVERY_AND],
       },
       ...(city ? { city } : {}),
     },
+    orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     take: 40,
     select: {
       id: true,
@@ -339,6 +346,7 @@ export async function featuredBoosts(city: string, today: Date) {
   if (!rows.length) return []
   const totals = await impressionTotals(rows.map((row) => row.id))
   return rows
+    .filter((row) => filterPublicEventRows([row.event]).length > 0)
     .filter((row) => (totals.get(row.id) ?? 0) < row.impressionCap)
     .map((row) => ({
       ...row.event,
