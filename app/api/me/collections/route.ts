@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { readJsonBodyCharCapped } from '@/lib/request-body'
 import { safeHttpUrl } from '@/lib/safe-url'
-import { makeSnapshotJudge, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
+import { judgeCollectionSnapshots, makeSnapshotJudge, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
 import { isDateStr, isTimeStr } from '@/lib/local-shared'
 
 export const dynamic = 'force-dynamic'
@@ -96,22 +96,28 @@ function cleanCollection(raw: unknown): { id: string; name: string; events: Clea
  * ids — local included — fail closed to a tombstone. A lookup
  * error tombstones rather than trusting stored fields.
  */
-async function rejudge(events: CleanEvent[]): Promise<CleanEvent[]> {
+type CollectionsDeps = {
+  getSessionUser: typeof getSessionUser
+  prisma: typeof prisma
+}
+const defaultDeps: CollectionsDeps = { getSessionUser, prisma }
+
+async function rejudge(events: CleanEvent[], deps: CollectionsDeps = defaultDeps): Promise<CleanEvent[]> {
   // Transient lookup failure propagates (RED #790 M3): callers
   // answer unavailable / 503 and never overwrite stored snapshots
   // with tombstones minted from an outage.
   if (!events.length) return events
   const ids = [...new Set(events.map((e) => e.id))].slice(0, MAX_EVENTS)
   const [rows, locals] = await Promise.all([
-    prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
-    prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
+    deps.prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
+    deps.prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
   ])
   return judgeCollectionSnapshots(events, rows as never, locals as never)
 }
 
-async function list(userId: string) {
+async function list(userId: string, deps: CollectionsDeps = defaultDeps) {
   try {
-    const rows = await prisma.userCollection.findMany({
+    const rows = await deps.prisma.userCollection.findMany({
       where: { userId },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
       take: MAX_COLLECTIONS + 1,
@@ -123,8 +129,11 @@ async function list(userId: string) {
     let budget = MAX_LIST_EVENTS
     let listTruncated = rows.length > MAX_COLLECTIONS
     const cleaned = rows.slice(0, MAX_COLLECTIONS).map((row) => {
-      const events = (Array.isArray(row.events) ? row.events.slice(0, MAX_EVENTS) : [])
+      const stored = Array.isArray(row.events) ? row.events : []
+      if (stored.length > MAX_EVENTS) listTruncated = true
+      const events = stored.slice(0, MAX_EVENTS)
         .map(cleanEvent).filter((e): e is CleanEvent => !!e)
+      if (events.length < Math.min(stored.length, MAX_EVENTS)) listTruncated = true
       const kept = events.slice(0, Math.max(budget, 0))
       if (kept.length < events.length) listTruncated = true
       budget -= kept.length
@@ -132,8 +141,8 @@ async function list(userId: string) {
     })
     const ids = [...new Set(cleaned.flatMap((c) => c.events.map((e) => e.id)))]
     const [liveRows, liveLocals] = ids.length ? await Promise.all([
-      prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
-      prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
+      deps.prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),
+      deps.prisma.localListing.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_LOCAL_SELECT }),
     ]) : [[], []]
     const judgeOne = makeSnapshotJudge(liveRows as never, liveLocals as never)
     const collections = cleaned.map(({ row, events }) => ({
@@ -149,12 +158,17 @@ async function list(userId: string) {
   }
 }
 
-export async function GET(req: Request) {
+export async function handleCollectionsGet(req: Request, deps: CollectionsDeps = defaultDeps) {
+  const { getSessionUser } = deps
   const me = await getSessionUser()
   if (!me) return unauthorized()
   const owner = new URL(req.url).searchParams.get('owner')
   if (owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, collections: [] }, { status: 409 })
-  return list(me.id)
+  return list(me.id, deps)
+}
+
+export async function GET(req: Request) {
+  return handleCollectionsGet(req)
 }
 
 /**
@@ -163,7 +177,8 @@ export async function GET(req: Request) {
  * A bulk list import is refused for the same reason saved refuses it —
  * it could carry one account's data into another's.
  */
-export async function POST(req: Request) {
+export async function handleCollectionsPost(req: Request, deps: CollectionsDeps = defaultDeps) {
+  const { getSessionUser } = deps
   const me = await getSessionUser()
   if (!me) return unauthorized()
   // Streaming char cap: the limit is a character count (the stored
@@ -182,21 +197,21 @@ export async function POST(req: Request) {
   }
   try {
     if (typeof b?.deleteId === 'string' && b.deleteId) {
-      await prisma.userCollection.deleteMany({ where: { userId: me.id, id: b.deleteId.slice(0, 80) } })
+      await deps.prisma.userCollection.deleteMany({ where: { userId: me.id, id: b.deleteId.slice(0, 80) } })
       return NextResponse.json({ ok: true })
     }
     const clean = cleanCollection(b?.collection)
     if (!clean) return NextResponse.json({ error: 'That collection could not be saved.' }, { status: 400 })
-    const existing = await prisma.userCollection.findUnique({
+    const existing = await deps.prisma.userCollection.findUnique({
       where: { userId_id: { userId: me.id, id: clean.id } },
       select: { id: true },
     })
     if (!existing) {
-      const count = await prisma.userCollection.count({ where: { userId: me.id } })
+      const count = await deps.prisma.userCollection.count({ where: { userId: me.id } })
       if (count >= MAX_COLLECTIONS) return NextResponse.json({ error: 'Collection limit reached.' }, { status: 400 })
     }
-    const judged = await rejudge(clean.events)
-    await prisma.userCollection.upsert({
+    const judged = await rejudge(clean.events, deps)
+    await deps.prisma.userCollection.upsert({
       where: { userId_id: { userId: me.id, id: clean.id } },
       create: { userId: me.id, id: clean.id, name: clean.name, events: judged },
       update: { name: clean.name, events: judged },
@@ -206,6 +221,10 @@ export async function POST(req: Request) {
     console.error('Collections write failed:', err)
     return NextResponse.json({ ok: false, unavailable: true }, { status: 503 })
   }
+}
+
+export async function POST(req: Request) {
+  return handleCollectionsPost(req)
 }
 
 // Explicit OPTIONS 405: the framework default carries a public

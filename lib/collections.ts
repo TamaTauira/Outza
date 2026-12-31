@@ -114,7 +114,7 @@ function queueOps(userId: string, changed: Collection[], deletedIds: string[]) {
 }
 
 type ServerState =
-  | { state: 'ok'; collections: Collection[] }
+  | { state: 'ok'; collections: Collection[]; truncated?: boolean }
   | { state: 'unavailable' }
   | { state: 'stale' }
   | { state: 'offline' }
@@ -126,14 +126,14 @@ type ServerState =
  * then, and nothing is read or written under a stale owner.
  */
 async function fetchServerCollections(userId: string): Promise<ServerState> {
-  const loaded = await readJson<{ collections: Collection[]; available?: boolean }>(`/api/me/collections?owner=${encodeURIComponent(userId)}`)
+  const loaded = await readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean }>(`/api/me/collections?owner=${encodeURIComponent(userId)}`)
   if (!loaded.ok) {
     if (loaded.reason === 'http' && loaded.status === 409) return { state: 'stale' }
     if (loaded.reason === 'network') return { state: 'offline' }
     return { state: 'unavailable' }
   }
   if (loaded.data?.available === false) return { state: 'unavailable' }
-  return { state: 'ok', collections: saneCollections<Collection>(loaded.data.collections).map(stamp) }
+  return { state: 'ok', collections: saneCollections<Collection>(loaded.data.collections).map(stamp), truncated: loaded.data.truncated === true }
 }
 
 type PushResult = 'ok' | 'retry' | 'stale'
@@ -174,7 +174,10 @@ async function drainPending(userId: string): Promise<boolean> {
   const ops = readPending(userId)
   if (!ops.upserts.length && !ops.deletes.length) return true
   const server = await fetchServerCollections(userId)
-  if (server.state !== 'ok') return false
+  // A truncated guard read cannot prove an upsert is not stale
+  // (RED 792 M3): keep the queue whole rather than push over a
+  // newer version the truncated list did not show.
+  if (server.state !== 'ok' || server.truncated) return false
   // Upserts the server has moved past are never pushed — a newer edit
   // from another device would be overwritten — and they are retired in
   // the reconciliation at the end, not by an early write here: an early
@@ -281,9 +284,11 @@ export function syncCollectionsWithAccount(userId: string): Promise<void> {
     if (!(await drainPending(userId))) collectionsSyncMissed = true
     const server = await fetchServerCollections(userId)
     if (server.state === 'stale') return
-    if (server.state !== 'ok') {
-      // Offline, or the server table has not landed yet: keep the
-      // device cache and the queue exactly as they are.
+    if (server.state !== 'ok' || server.truncated) {
+      // Offline, unavailable, or a truncated list (RED 792 M3):
+      // keep the device cache and the queue exactly as they are
+      // — a partial server list never overwrites the fuller
+      // device copy.
       collectionsSyncMissed = true
       return
     }
@@ -319,43 +324,117 @@ export function useCollections() {
     // `live` on unmount AND on sign-in (activeKey/userId change),
     // so a late guest response can never paint over, or write
     // into, the signed-in list.
-    const judgeGuest = async (raw: Collection[]): Promise<Collection[] | null> => {
+    const judgeGuest = async (raw: Collection[]): Promise<{ judged: Collection[]; complete: boolean } | null> => {
+      // Chunk under every judge-door cap at once (RED 792 H4):
+      // collections, total events AND body bytes — a chunk of
+      // long-titled snapshots or 101 empty collections used to
+      // 413 whole and hide every guest collection.
+      const MAX_CHUNK_COLLECTIONS = 50
+      const MAX_CHUNK_EVENTS = 400
+      const MAX_CHUNK_BYTES = 180_000
+      const byteLen = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length
       const chunks: Collection[][] = []
       let chunk: Collection[] = []
       let chunkEvents = 0
+      const flush = () => { if (chunk.length) { chunks.push(chunk); chunk = []; chunkEvents = 0 } }
       for (const c of raw) {
-        if (c.events.length > 400) {
-          // One oversized collection judges in event slices and
-          // reassembles; nothing is dropped to fit the cap.
-          if (chunk.length) { chunks.push(chunk); chunk = []; chunkEvents = 0 }
-          for (let i = 0; i < c.events.length; i += 400) {
-            chunks.push([{ ...c, events: c.events.slice(i, i + 400) }])
+        if (c.events.length > MAX_CHUNK_EVENTS || byteLen(c) > MAX_CHUNK_BYTES) {
+          flush()
+          // One oversized collection judges in event slices
+          // (byte-aware) and reassembles; nothing is dropped.
+          let slice: CollectionEvent[] = []
+          for (const ev of c.events) {
+            if (slice.length >= MAX_CHUNK_EVENTS || (slice.length && byteLen({ ...c, events: [...slice, ev] }) > MAX_CHUNK_BYTES)) {
+              chunks.push([{ ...c, events: slice }]); slice = []
+            }
+            slice.push(ev)
           }
+          if (slice.length || !c.events.length) chunks.push([{ ...c, events: slice }])
           continue
         }
-        if (chunkEvents + c.events.length > 400 && chunk.length) {
-          chunks.push(chunk); chunk = []; chunkEvents = 0
-        }
+        if (chunk.length >= MAX_CHUNK_COLLECTIONS
+          || chunkEvents + c.events.length > MAX_CHUNK_EVENTS
+          || (chunk.length && byteLen([...chunk, c]) > MAX_CHUNK_BYTES)) flush()
         chunk.push(c); chunkEvents += c.events.length
       }
-      if (chunk.length) chunks.push(chunk)
-      const judgedById = new Map<string, Collection>()
-      for (const part of chunks) {
+      flush()
+      // Split-retry + rate backoff (RED 792 H4): a 413 splits
+      // the chunk in half and retries each half; a 429/503
+      // waits (Retry-After honoured, capped) and retries, so a
+      // rate-limited judge does not hide the whole list.
+      const judgeChunk = async (part: Collection[], attempt = 0): Promise<Collection[] | null> => {
         const res = await fetch('/api/collections/judge', {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ collections: part }),
         }).catch(() => null)
+        if (res && (res.status === 429 || res.status === 503) && attempt < 4) {
+          const retryAfter = Number(res.headers.get('retry-after'))
+          const waitMs = Math.min(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt, 10_000)
+          await new Promise((resolve) => setTimeout(resolve, waitMs))
+          return judgeChunk(part, attempt + 1)
+        }
+        if (res?.status === 413) {
+          const totalEvents = part.reduce((n, c) => n + c.events.length, 0)
+          if (part.length > 1) {
+            const mid = Math.ceil(part.length / 2)
+            const left = await judgeChunk(part.slice(0, mid))
+            if (!left) return null
+            const right = await judgeChunk(part.slice(mid))
+            return right ? [...left, ...right] : null
+          }
+          if (totalEvents > 1) {
+            const only = part[0]
+            const mid = Math.ceil(only.events.length / 2)
+            const left = await judgeChunk([{ ...only, events: only.events.slice(0, mid) }])
+            if (!left) return null
+            const right = await judgeChunk([{ ...only, events: only.events.slice(mid) }])
+            return right ? [...left, ...right] : null
+          }
+          return null
+        }
         if (!res?.ok) return null
         const data = await res.json().catch(() => null) as { available?: boolean; collections?: Collection[] } | null
         if (!data?.available || !Array.isArray(data.collections)) return null
-        for (const c of saneCollections<Collection>(data.collections).map(stamp)) {
-          const prior = judgedById.get(c.id)
-          judgedById.set(c.id, prior ? { ...prior, events: [...prior.events, ...c.events] } : c)
+        return saneCollections<Collection>(data.collections).map(stamp)
+      }
+      // Duplicate collection ids (RED 792 H4): judged answers
+      // queue per id in order, so two stored collections that
+      // share an id each get their own judged copy instead of
+      // one merged Franken-collection painted twice.
+      const judgedQueues = new Map<string, Collection[]>()
+      for (const part of chunks) {
+        const judgedPart = await judgeChunk(part)
+        if (!judgedPart) return null
+        for (const c of judgedPart) {
+          const queue = judgedQueues.get(c.id) ?? []
+          const prior = queue[queue.length - 1]
+          // Slices of one oversized collection reassemble into
+          // the queue tail; a fresh collection with the same id
+          // starts a new queue entry. Slice parts are told apart
+          // by the chunk shape: only single-collection chunks
+          // with a partial event count are slices.
+          if (prior && part.length === 1 && raw.filter((r) => r.id === c.id).length === 1
+            && prior.events.length < (raw.find((r) => r.id === c.id)?.events.length ?? 0)) {
+            queue[queue.length - 1] = { ...prior, events: [...prior.events, ...c.events] }
+          } else queue.push(c)
+          judgedQueues.set(c.id, queue)
         }
       }
-      // Preserve stored order and any collection the judge did
-      // not echo (hidden this load, never overwritten away).
-      return raw.map((c) => judgedById.get(c.id)).filter((c): c is Collection => !!c)
+      const judged: Collection[] = []
+      let complete = true
+      for (const c of raw) {
+        const queue = judgedQueues.get(c.id)
+        const next = queue?.shift()
+        if (!next) { complete = false; continue }
+        // Server-dropped events (RED 792 H4): a judged copy
+        // with fewer events than stored is shown, but the
+        // stored copy is never overwritten with the shorter
+        // one — complete=false keeps it preserved.
+        if (next.events.length !== c.events.length) complete = false
+        judged.push(next)
+      }
+      if (judged.length !== raw.length) complete = false
+      return { judged, complete }
     }
     let judging = false
     let judgeQueued = false
@@ -368,18 +447,19 @@ export function useCollections() {
       if (!raw.length) { if (live) setCollections([]); return }
       if (judging) { judgeQueued = true; return }
       judging = true
-      void judgeGuest(raw).then((judged) => {
+      void judgeGuest(raw).then((result) => {
         judging = false
         if (!live) return
-        if (judged) {
+        if (result) {
           // Only overwrite the stored copy when every stored
-          // collection came back judged; a partial answer hides
-          // for this load and preserves the stored overflow.
-          if (judged.length === raw.length) {
-            lastJudgedJson = JSON.stringify(judged)
-            writeList(activeKey, judged)
+          // collection AND event came back judged; a partial or
+          // server-dropped answer paints judged-only and
+          // preserves the stored copy whole.
+          if (result.complete) {
+            lastJudgedJson = JSON.stringify(result.judged)
+            writeList(activeKey, result.judged)
           }
-          setCollections(judged)
+          setCollections(result.judged)
         } else setCollections([])
         if (judgeQueued) { judgeQueued = false; syncGuest() }
       })
@@ -413,7 +493,12 @@ export function useCollections() {
       // a signed-in person's collection would sit visible to the next
       // guest on this browser and never reach their account.
       if (status === 'loading') return
-      setCollections(next)
+      // Guest commit never paints raw snapshots (RED 792 H4):
+      // the stored list judges through the judge door first
+      // (writeList's change event drives syncGuest), so a raw
+      // school title/venue in a just-added snapshot is never
+      // rendered unjudged, even for one frame.
+      if (userId) setCollections(next)
       if (userId) {
         writeList(collectionsStorageKey(userId), next)
         queueOps(userId, changed, deletedIds)

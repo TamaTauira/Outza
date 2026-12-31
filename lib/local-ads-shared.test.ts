@@ -147,7 +147,7 @@ test('the other purchase fields are measured the way the server measures them', 
   // along — all of it counts toward the length the server judges.
   assert.equal(serialiseLocalAdUrl('http://Example.com/Path'), 'http://example.com/Path')
   assert.equal(serialiseLocalAdUrl('HTTP://A.B'), 'http://a.b/')
-  assert.equal(serialiseLocalAdUrl('example.com:8080/x?q=1#frag'), null)
+  assert.equal(serialiseLocalAdUrl('example.com:8080/x?q=1#frag'), 'https://example.com:8080/x?q=1#frag')
   // Percent-encoding can make the serialised form longer than the typed
   // text — the case where counting raw input would under-count.
   assert.equal(serialiseLocalAdUrl('example.com/café'), 'https://example.com/caf%C3%A9')

@@ -89,7 +89,7 @@ test('H4 website write judgement', () => {
   assert.equal(safeWebsiteUrl('example.com'), 'https://example.com/')
   assert.equal(safeWebsiteUrl('javascript:alert(1)'), null)
   assert.equal(safeWebsiteUrl('https://user:pass@example.com'), null)
-  assert.equal(safeWebsiteUrl('https://example.com:8443'), null)
+  assert.equal(safeWebsiteUrl('https://example.com:8443'), 'https://example.com:8443/')
   assert.equal(safeWebsiteUrl('http://example.com'), null)
   assert.equal(safeWebsiteUrl('//evil.example'), null)
 })

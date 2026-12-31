@@ -14,12 +14,17 @@ export function normaliseBindingUrl(value: string | null | undefined): string | 
     const url = new URL(trimmed)
     url.hostname = url.hostname.toLowerCase().replace(/\.$/, '')
     if ((url.protocol === 'https:' && url.port === '443') || (url.protocol === 'http:' && url.port === '80')) url.port = ''
+    // Fragment never changes the fetched picture; userinfo
+    // does change the credential the source was fetched with,
+    // so it is part of the binding (RED 792 M2) — a credentialed
+    // spelling never matches the bare host spelling.
     url.hash = ''
-    let path = url.pathname.replace(/\/+$/, '') || '/'
+    const userinfo = url.username ? `${url.username}${url.password ? `:${url.password}` : ''}@` : ''
+    let path = url.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
     try { path = path.split('/').map((seg) => encodeURIComponent(decodeURIComponent(seg))).join('/') } catch { /* keep raw path */ }
     const params = [...url.searchParams.entries()].sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv))
     const query = params.length ? `?${new URLSearchParams(params).toString()}` : ''
-    return `${url.protocol}//${url.host}${path}${query}`
+    return `${url.protocol}//${userinfo}${url.host}${path}${query}`
   } catch {
     return trimmed.replace(/\/+$/, '')
   }

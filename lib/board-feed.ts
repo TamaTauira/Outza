@@ -227,9 +227,19 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
       // must carry the asked suburb itself — and a suburb value
       // that is really a school/street string holds every row,
       // however the raw fields matched it in SQL.
-      const want = suburb.trim().toLowerCase()
+      const fold = (v: string) => v.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()
+      const want = fold(suburb)
       const oracleShape = schoolContentTreatment({ venueName: suburb }) || looksLikeStreetAddress(suburb)
-      shown = oracleShape ? [] : shown.filter((e) => (e.suburb ?? '').trim().toLowerCase() === want)
+      // Legitimate board suburb (RED 792 H3): the presented
+      // suburb itself, or the suburb as a whole phrase in the
+      // presented (public) venue/address — a listing filed
+      // under a neighbouring suburb name whose public address
+      // says the asked suburb is in that suburb. Raw fields
+      // never count: e here is the redacted row.
+      shown = oracleShape ? [] : shown.filter((e) =>
+        fold(e.suburb ?? '') === want
+        || ` ${fold(e.venueName ?? '')} `.includes(` ${want} `)
+        || ` ${fold(e.venueAddress ?? '')} `.includes(` ${want} `))
     }
   }
   if (isFree) shown = shown.filter((e) => !isPaidListing(e))
@@ -526,7 +536,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v22'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v23'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

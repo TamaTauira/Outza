@@ -100,15 +100,22 @@ async function queryEventCore(id: string) {
   if (event.duplicateOfId) {
     const seen = new Set<string>([event.id])
     let cursor: string | null = event.duplicateOfId
-    let finalRow: { id: string; title: string; deletedAt: Date | null; approvalState: string | null; hidden: boolean; moderationStatus: string | null; status: string | null; duplicateOfId: string | null } | null = null
-    for (let hop = 0; hop < 8 && cursor; hop++) {
+    type DupRow = { id: string; title: string; deletedAt: Date | null; approvalState: string | null; hidden: boolean; moderationStatus: string | null; status: string | null; duplicateOfId: string | null }
+    let finalRow: DupRow | null = null
+    // Deep chains resolve (RED 792 M6: 32 hops, cycle-guarded),
+    // and every intermediate hop is judged on its own public
+    // state ignoring only its duplicate pointer — a chain
+    // through a hidden/cancelled/held-back copy serves nothing,
+    // however public the final target is.
+    for (let hop = 0; hop < 32 && cursor; hop++) {
       if (seen.has(cursor)) return null
       seen.add(cursor)
-      const row: typeof finalRow = await prisma.event.findUnique({
+      const row: DupRow | null = await prisma.event.findUnique({
         where: { id: cursor },
         select: { id: true, title: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
       }).catch(() => null)
       if (!row) return null
+      if (!isPublicEventRow({ ...row, duplicateOfId: null })) return null
       finalRow = row
       cursor = row.duplicateOfId
     }
@@ -176,7 +183,7 @@ async function queryEventCore(id: string) {
     duplicateFinalId
       ? prisma.event.findUnique({
           where: { id: duplicateFinalId },
-          select: { id: true, title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, suburb: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
+          select: { id: true, title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, suburb: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
         }).then((target) => (target && isPublicEventRow(target) ? { id: target.id, title: redactCommunityPublic(target).title } : null))
       : Promise.resolve(null),
     contributedFieldSources(event.id, event.source),
@@ -228,9 +235,33 @@ async function queryEventCore(id: string) {
   // (RED #788 H1 flags-no-key).
   if (rest.venueAddress && venueRecordAddress && venueRecordAddress !== rest.venueAddress.trim()) rest.venueAddress = venueRecordAddress
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
+  // Allowlist payload (RED 792 H2): the detail door picks its
+  // public fields explicitly. A denylist over the full row let
+  // imageAssetId (the source hash), duplicateOfId, submission/
+  // approval state, statusSource, hidden/moderation/deleted
+  // state and every future column ride along; none of those
+  // are in this list, so none can leave. isDuplicate carries
+  // the one bit the page's metadata/JSON-LD judgement needs.
+  const presented = stripCommunityGateFields(sanitisePublicImage(presentListing(rest))) as Record<string, unknown>
+  const DETAIL_FIELDS = [
+    'id', 'title', 'description', 'date', 'endDate', 'time', 'endTime', 'allDay',
+    'startsAt', 'endsAt', 'timezone', 'venueName', 'venueAddress', 'isOnline',
+    'suburb', 'city', 'latitude', 'longitude', 'category', 'subTags', 'isLGBTI',
+    'isFree', 'price', 'priceMin', 'priceMax', 'feesIncluded', 'imageUrl',
+    'imageWidth', 'imageHeight', 'imageColor', 'imageBlur', 'imageDisplay',
+    'imageAsset', 'galleryUrls', 'ticketUrl', 'sourceUrl', 'organiserName',
+    'organiserUrl', 'source', 'sources', 'status', 'recurrence', 'seriesKey',
+    'venueId', 'promoterId', 'communityKey', 'accessibilityInfo',
+    'ageRestriction', 'transportInfo', 'capacity', 'lastVerifiedAt',
+    'updatedAt', 'createdAt', 'occurrences',
+  ] as const
+  const picked: Record<string, unknown> = {}
+  for (const field of DETAIL_FIELDS) if (field in presented) picked[field] = presented[field]
+  picked.isDuplicate = !!rest.duplicateOfId
+  const schoolRow = isSchoolTreatmentRow(event)
   const payload = {
     event: {
-      ...stripCommunityGateFields(sanitisePublicImage(presentListing(rest))),
+      ...(picked as typeof rest & { isDuplicate: boolean }),
       // P1-010: publicProfile mirrors the organiser page gate exactly
       // (role + isPublicPromoterProfile over the same published count);
       // the client links "Presented by" only when it is true. The
@@ -239,7 +270,7 @@ async function queryEventCore(id: string) {
       attendeeCount: _count.attendees,
       promoTier: tiers[event.id] ?? null,
       quality: {
-        status: statusInfo(event.status, event.statusSource),
+        status: statusInfo(event.status, schoolRow ? null : event.statusSource),
         price: priceSummary(event),
         recurrence: publicRecurrenceLabel(event.recurrence),
         sources: [...new Set([redacted.source, ...(redacted.sources ?? [])].filter(Boolean))].map((s) => sourceLabel(s as string)),
@@ -279,7 +310,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v26'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v27'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 
@@ -329,7 +360,7 @@ export async function personalizeEvent(core: PublicEvent, opts: DetailOpts = {})
       endTime: event.endTime,
       city: event.city,
       status: event.status,
-      duplicateOfId: event.duplicateOfId,
+      duplicateOfId: event.isDuplicate ? event.id : null,
       source: event.source,
       isFree: event.isFree,
       lastVerifiedAt: event.lastVerifiedAt,

@@ -4,7 +4,7 @@ import QRCode from 'qrcode'
 import { prisma } from '@/lib/db'
 import { siteUrl } from '@/lib/site-url'
 import { eventPath } from '@/lib/seo'
-import { isHiddenFromPublic, isSchoolTreatmentRow, redactCommunityPublic, redactSchoolNames, sectionByKey, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
+import { isHiddenFromPublic, isSchoolTreatmentRow, redactCommunityPublic, sectionByKey, titleHeldBack } from '@/lib/community-shared'
 import { boardClockLine } from '@/lib/listing-window'
 
 export const dynamic = 'force-dynamic'
@@ -31,24 +31,41 @@ export default async function CommunityPosterPage({ params }: { params: Promise<
   // date, place, section or organiser of the pulled listing.
   // School poster reads only the redacted row (safe.title already
   // carries name+street redaction), never raw ev fields.
-  const posterTitle = cancelled ? 'Listing no longer available' : safe.title
-  const posterDescription = cancelled ? null : safe.description
-  const posterOrganiser = school || cancelled ? null : (safe.organiserName ? redactSchoolNames(stripStreetAddresses(safe.organiserName)) : null)
-  const section = cancelled ? null : sectionByKey(ev.communityKey)
-  const url = `${siteUrl()}${school || cancelled ? `/events/listing-${ev.id}` : eventPath(safe)}`
+  // Cancelled poster is generic whole (RED 792 M5, declared
+  // visual change): no id in any URL, no QR code, no blank
+  // section line, no price line — a plain cancelled sheet.
+  if (cancelled) {
+    return (
+      <main className="mx-auto max-w-xl bg-white px-6 py-8 text-neutral-900 print:max-w-none">
+        <p className="text-sm font-semibold uppercase tracking-wide text-neutral-500">VibePeep</p>
+        <h1 className="mt-3 font-display text-4xl font-bold leading-tight">Listing no longer available</h1>
+        <p className="mt-2 text-lg font-semibold">Cancelled</p>
+        <p className="mt-8 text-xs text-neutral-500">Details can change. VibePeep doesn’t sell tickets for this listing.</p>
+        <style>{`@media print { a, button { display: none } }`}</style>
+      </main>
+    )
+  }
+  const posterTitle = safe.title
+  const posterDescription = safe.description
+  // Organiser redaction scope (RED 792 M5): a school row's
+  // organiser is already withheld by redactCommunityPublic;
+  // a non-school organiser ("Academy of Fine Arts") is public
+  // copy and is not school-redacted into "the school".
+  const posterOrganiser = school ? null : safe.organiserName
+  const section = sectionByKey(ev.communityKey)
+  const url = `${siteUrl()}${school ? `/events/listing-${ev.id}` : eventPath(safe)}`
   const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
-  const when = cancelled ? '' : ev.date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
-  const clock = cancelled ? null : boardClockLine(ev)
-  const where = cancelled ? '' : [school ? (ev.suburb || 'Neighbourhood spot') : safe.venueName, safe.suburb, safe.city].filter((part, i, all) => part && all.indexOf(part) === i).join(', ')
+  const when = ev.date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const clock = boardClockLine(ev)
+  const where = [school ? (ev.suburb || 'Neighbourhood spot') : safe.venueName, safe.suburb, safe.city].filter((part, i, all) => part && all.indexOf(part) === i).join(', ')
   return (
     <main className="mx-auto max-w-xl bg-white px-6 py-8 text-neutral-900 print:max-w-none">
       <p className="text-sm font-semibold uppercase tracking-wide text-neutral-500">VibePeep · {section?.label}</p>
       <h1 className="mt-3 font-display text-4xl font-bold leading-tight">{posterTitle}</h1>
-      {ev.status === 'CANCELLED' && <p className="mt-2 text-lg font-semibold">Cancelled</p>}
       {ev.status === 'POSTPONED' && <p className="mt-2 text-lg font-semibold">Postponed</p>}
       {when && <p className="mt-4 text-lg">{when}{clock ? ` · ${clock}` : ''}</p>}
       {where && <p className="text-lg">{where}</p>}
-      <p className="mt-2 text-lg font-semibold">{cancelled ? 'Cancelled' : ev.isFree ? 'Free' : (safe.price || 'See the listing')}</p>
+      <p className="mt-2 text-lg font-semibold">{ev.isFree ? 'Free' : (safe.price || 'See the listing')}</p>
       {posterDescription && <p className="mt-4 text-base leading-relaxed">{posterDescription}</p>}
       {posterOrganiser && <p className="mt-4 text-sm">Run by {posterOrganiser}</p>}
       <div className="mt-8 flex items-end justify-between gap-6">

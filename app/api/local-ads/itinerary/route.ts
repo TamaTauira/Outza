@@ -9,6 +9,8 @@ export const dynamic = 'force-dynamic'
 
 const idsFrom = (raw: unknown) =>
   [...new Set((Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((s) => String(s).trim()).filter(Boolean))].slice(0, 40)
+const idsTruncated = (raw: unknown) =>
+  new Set((Array.isArray(raw) ? raw : String(raw ?? '').split(',')).map((s) => String(s).trim()).filter(Boolean)).size > 40
 
 const live = () => ({ status: 'ACTIVE', endsAt: { gt: new Date() } })
 
@@ -20,10 +22,10 @@ export async function GET(req: Request) {
   const parsedQuery = parseSchema(localAdsIdsQuery, { ids: new URL(req.url).searchParams.get('ids') })
   if (!parsedQuery.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
   const ids = idsFrom(parsedQuery.data.ids)
-  if (!ids.length) return NextResponse.json({ picks: {} })
+  if (!ids.length) return NextResponse.json({ picks: {}, truncated: false })
   const ads = await prisma.localAd.findMany({
     where: { eventId: { in: ids }, ...live() }, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }], take: 200,
-    select: { id: true, eventId: true, kind: true, businessName: true, blurb: true, address: true, url: true, event: { select: { title: true, venueName: true, venueAddress: true, suburb: true, description: true, organiserName: true, ...PUBLIC_JUDGEMENT_SELECT, ...COMMUNITY_REDACTION_SELECT } } },
+    select: { id: true, eventId: true, kind: true, businessName: true, blurb: true, address: true, url: true, event: { select: { venueName: true, venueAddress: true, suburb: true, description: true, organiserName: true, ...PUBLIC_JUDGEMENT_SELECT, ...COMMUNITY_REDACTION_SELECT } } },
   })
   const picks: Record<string, unknown[]> = {}
   for (const { url, event, ...a } of ads) {
@@ -37,9 +39,12 @@ export async function GET(req: Request) {
     const clean = (v: string | null) => v == null ? v : tombstoned || titleHeldBack(v) ? null : school ? redactSchoolNames(stripStreetAddresses(v)) : v
     // Metadata minimised (RED 791 Low): id + copy + host/venue
     // only; kind/eventId do not ride inside each pick.
-    ;(picks[a.eventId] ??= []).push({ id: a.id, businessName: clean(a.businessName), blurb: clean(a.blurb), address: school || tombstoned ? null : a.address, host: school || tombstoned ? '' : host, venue })
+    const businessName = clean(a.businessName)
+    const blurb = clean(a.blurb)
+    if (!businessName || !blurb) continue
+    ;(picks[a.eventId] ??= []).push({ id: a.id, businessName, blurb, address: school || tombstoned ? null : a.address, host: school || tombstoned ? '' : host, venue })
   }
-  return NextResponse.json({ picks })
+  return NextResponse.json({ picks, truncated: idsTruncated(parsedQuery.data.ids) || ads.length >= 200 })
 }
 
 /** POST { ids: adIds } -> counts one impression when a visitor opens the suggestions between their stops. */

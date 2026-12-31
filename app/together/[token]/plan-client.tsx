@@ -42,6 +42,7 @@ type Plan = {
   members: string[]
   myVote: string | null
   items: Item[]
+  truncated?: boolean
 }
 
 export function PlanClient({ token }: { token: string }) {
@@ -210,6 +211,7 @@ export function PlanClient({ token }: { token: string }) {
       <label className="block mt-6 text-sm font-semibold" htmlFor="voter-name">Your name on this plan</label>
       <input id="voter-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="What should we call you?" className="mt-1 w-full sm:max-w-xs h-11 rounded-md border border-border bg-background px-3 text-sm" />
       {plan.members.length > 0 && <p className="mt-2 text-sm text-muted-foreground">In the room: {plan.members.join(', ')}</p>}
+      {plan.truncated && <p className="mt-2 text-sm text-muted-foreground">This plan is long, so only the first stops and names are shown here.</p>}
 
       <div className="vp-card-grid mt-[var(--vp-card-gap)] items-start lg:grid-cols-[minmax(0,1fr)_22rem]">
       <ol className="space-y-3">
