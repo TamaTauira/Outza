@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isPublicPromoterProfile } from './public-promoter'
+import { isPublicPromoterProfile, publicFollowerFilter, publicListingFilter } from './public-promoter'
 
 const published = { publishedListings: 2 }
 
@@ -16,4 +16,21 @@ test('the public directory keeps a real organiser and drops tests, drafts and pe
   assert.equal(isPublicPromoterProfile({ orgName: 'Quality Sounds', name: 'QA Viewport Promoter', email: 'hi@qualitysounds.com.au', ...published }), false)
   assert.equal(isPublicPromoterProfile({ orgName: 'Quality Sounds', email: 'qa.promoter@qualitysounds.com.au', ...published }), false)
   assert.equal(isPublicPromoterProfile({ orgName: 'Quality Sounds', email: 'hello@qualitysounds.com.au', ...published }), true)
+})
+
+
+test('a published listing must be approved where an approval state exists', () => {
+  const filter = publicListingFilter() as any
+  const approval = filter.AND.find((arm: any) => JSON.stringify(arm).includes('approvalState'))
+  assert.deepEqual(approval, { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
+    'PENDING/REJECTED/REMOVED never make a promoter public; ingested null stays published')
+  const moderation = filter.AND.find((arm: any) => JSON.stringify(arm).includes('moderationStatus'))
+  assert.ok(moderation, 'moderation arm kept alongside, not replaced')
+})
+
+test('follower counts exclude QA/test fixture markers', () => {
+  const where = JSON.stringify(publicFollowerFilter())
+  for (const marker of ['+qa', 'qa@', '+test', '@example.', 'qa test']) {
+    assert.ok(where.includes(marker), marker)
+  }
 })

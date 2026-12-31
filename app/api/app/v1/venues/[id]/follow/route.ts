@@ -10,6 +10,7 @@ import {
 import { FOLLOWS_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 import { venueKey } from '@/lib/together'
 import { publicVenue } from '@/lib/venue-access'
+import { takeFollowAllowance } from '@/lib/follow-allowance'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,6 +35,19 @@ function json(body: unknown, init?: { status?: number }) {
  * records is mirrored for adults only.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    return await post(req, params)
+  } catch (err) {
+    console.error('[app venue follow] failed', err instanceof Error ? err.message : err)
+    return json({ error: 'Something went wrong. Try again.', code: 'internal_error' }, { status: 500 })
+  }
+}
+
+export async function GET() {
+  return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 })
+}
+
+async function post(req: Request, params: Promise<{ id: string }>) {
   const me = await authenticateAppRequest(req)
   if (!me) return json({ error: 'Please sign in to do that.', code: 'unauthorized' }, { status: 401 })
   const { id: routeParam } = await params
@@ -49,7 +63,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return json({ error: 'Venue not found', code: 'venue_not_found' }, { status: 404 })
   }
   const venue = await publicVenue(routeParam)
-  if (!venue) return json({ error: 'Venue not found', code: 'venue_not_found' }, { status: 404 })
+  if (!venue && body.follow) return json({ error: 'Venue not found', code: 'venue_not_found' }, { status: 404 })
+  if (!venue) {
+    // Unfollowing never needs the venue to still exist: the segment
+    // may itself be a follow key spelling (the venue's own key, or
+    // venueKey(name, city)), so remove by that spelling directly. A
+    // deleted venue addressed by its old id cannot be mapped to a
+    // key — that row stays removable from the following list by
+    // name through the web door.
+    await setVenueFollow(prisma, {
+      userId: me.id, key: routeParam, keys: [routeParam],
+      venueName: '', city: null, follow: false,
+      takeAllowance: () => takeFollowAllowance(me.id),
+    })
+    return json({ following: false, followers: null })
+  }
 
   if (body.follow) {
     const ageGate = followAgeGate(me.birthYear)
@@ -74,6 +102,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     venueName: venue.name,
     city: venue.city,
     follow: body.follow,
+    takeAllowance: () => takeFollowAllowance(me.id),
   })
   if (result.status !== 200) return json({ error: result.error, code: result.code }, { status: result.status })
 

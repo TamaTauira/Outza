@@ -10,8 +10,8 @@ import { addressInOtherState, isPastEvent, namesAnotherTown } from '@/lib/seo'
 import { coordsFitCity } from '@/lib/travel'
 import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } from '@/lib/listing-visibility'
 import { correctPin, placeFromText } from '@/lib/venue-place'
-import { imageAssetSelect } from '@/lib/images/spec'
-import { eventPictureSelect } from '@/lib/images/display-spec'
+import { imageAssetSelect, publicImageAsset } from '@/lib/images/spec'
+import { eventPictureSelect, publicDisplayManifest } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
@@ -164,11 +164,29 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
   return where
 }
 
+/**
+ * Public image fields for one shaped row. A redacted image (community
+ * school/children rules nulled imageUrl) must not survive through a
+ * derivative manifest: imageDisplay.base and imageAsset variants both
+ * construct URLs of the same picture, so both null with it. A kept
+ * image carries only the public manifest shape — derivative base and
+ * widths a client resolves from, never pipeline status, attempts or
+ * source hash. Every public board and app-door card passes through
+ * here, so this is the one sanitising point.
+ */
+export function sanitiseBoardImage<T extends { imageUrl?: string | null; imageDisplay?: unknown; imageAsset?: unknown }>(row: T): T {
+  if (!row.imageUrl) return { ...row, imageDisplay: null, imageAsset: null }
+  return {
+    ...row,
+    imageDisplay: publicDisplayManifest(row.imageDisplay),
+    imageAsset: publicImageAsset(row.imageAsset as Parameters<typeof publicImageAsset>[0]),
+  }
+}
+
 function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT }>[], city: string, categories: string[], suburb: string, isFree = false, maxPrice: number | null = null) {
   let shown = events.map((e) => {
     const opened = redactCommunityPublic(e)
-    if (!opened.imageUrl) opened.imageAsset = null
-    const listed = presentListing(opened)
+    const listed = sanitiseBoardImage(presentListing(opened))
     const place = placeFromText({ venueAddress: listed.venueAddress, venueName: listed.venueName, suburb: listed.suburb, city: listed.city })
     const hidePin = (!!listed.communityKey && listed.locationVisibility !== 'PRECISE') || !!listed.isOnline
     const pin = hidePin ? { lat: null, lng: null } : correctPin(listed.latitude, listed.longitude, place, listed.city)
@@ -494,7 +512,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v15'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v16'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

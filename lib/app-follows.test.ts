@@ -4,6 +4,9 @@ import { test } from 'node:test'
 import {
   boardCardPayload,
   followAgeGate,
+  nextEventPayload,
+  safeHttpUrl,
+  safeSocialUrl,
   followMetricAllowed,
   followRateLimited,
   parseFollowBody,
@@ -132,7 +135,18 @@ function fakeDb() {
       },
     },
   }
-  return { db: db as unknown as FollowDb, promoterRows, venueRows }
+  // Serialising $transaction fake: parallel calls queue behind one
+  // another exactly as the advisory lock serialises them in Postgres.
+  let chain: Promise<unknown> = Promise.resolve()
+  const store = {
+    ...db,
+    $transaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
+      const run = chain.then(() => fn({ ...db, $executeRaw: async () => 1 }))
+      chain = run.catch(() => undefined)
+      return run
+    },
+  }
+  return { db: store as unknown as FollowDb, promoterRows, venueRows }
 }
 
 test('promoter follow is idempotent in both directions', async () => {
@@ -322,4 +336,181 @@ test('the doors are wired to the shared core, auth and capped bodies', () => {
   const board = read('./board-feed.ts')
   assert.ok(board.includes('if (a.venueId) where.venueId = a.venueId'))
   assert.ok(!board.includes("sp.get('venueId')"), 'venue scope is never a public query param')
+})
+
+
+test('corrupt birth years read unascertained at the gate and the metric', () => {
+  for (const bad of [0, -5, 1800]) {
+    assert.equal(followAgeGate(bad, NOW)?.code, 'age_declaration_required', String(bad))
+    assert.equal(followMetricAllowed(bad, NOW), false, String(bad))
+  }
+})
+
+test('the allowance counts attempts: unfollow never refunds, duplicates spend once', async () => {
+  const { db, promoterRows } = fakeDb()
+  let spent = 0
+  const takeAllowance = async () => { spent += 1; return spent <= 2 }
+  const on = await setPromoterFollow(db, { followerId: 'u1', promoterId: 'p1', follow: true, takeAllowance })
+  assert.deepEqual(on, { status: 200, following: true, changed: true })
+  const again = await setPromoterFollow(db, { followerId: 'u1', promoterId: 'p1', follow: true, takeAllowance })
+  assert.equal(again.status === 200 && again.changed, false, 're-assert spends nothing')
+  assert.equal(spent, 1)
+  await setPromoterFollow(db, { followerId: 'u1', promoterId: 'p1', follow: false, takeAllowance })
+  const reAdd = await setPromoterFollow(db, { followerId: 'u1', promoterId: 'p1', follow: true, takeAllowance })
+  assert.equal(reAdd.status, 200)
+  assert.equal(spent, 2, 'the re-add spent a fresh allowance; the unfollow refunded nothing')
+  await setPromoterFollow(db, { followerId: 'u1', promoterId: 'p1', follow: false, takeAllowance })
+  const blocked = await setPromoterFollow(db, { followerId: 'u1', promoterId: 'p2', follow: true, takeAllowance })
+  assert.equal(blocked.status, 429, 'cap reached on attempts, not surviving rows')
+  assert.equal(promoterRows.length, 0)
+})
+
+test('parallel duplicate follows serialise: one changed, one allowance', async () => {
+  const { db, promoterRows } = fakeDb()
+  let spent = 0
+  const takeAllowance = async () => { spent += 1; return true }
+  const input = { followerId: 'u1', promoterId: 'p1', follow: true, takeAllowance }
+  const [a, b] = await Promise.all([setPromoterFollow(db, input), setPromoterFollow(db, input)])
+  const changed = [a, b].filter((r) => r.status === 200 && r.changed)
+  assert.equal(changed.length, 1, 'exactly one call actually inserted')
+  assert.equal(spent, 1, 'exactly one allowance spent')
+  assert.equal(promoterRows.length, 1)
+
+  const venueInput = {
+    userId: 'u1', key: 'sydney|enmore theatre', keys: ['sydney|enmore theatre'],
+    venueName: 'Enmore Theatre', city: 'Sydney', follow: true, takeAllowance,
+  }
+  const [c, d] = await Promise.all([setVenueFollow(db, venueInput), setVenueFollow(db, venueInput)])
+  assert.equal([c, d].filter((r) => r.status === 200 && r.changed).length, 1)
+  assert.equal(spent, 2, 'venue duplicate spent no second allowance')
+})
+
+const nextRow = (over: Record<string, unknown> = {}) => ({
+  id: 'e1', title: 'School Fete', date: new Date('2027-03-01T00:00:00Z'), endDate: null,
+  time: '10:00', endTime: '14:00', allDay: false, startsAt: null, endsAt: null,
+  venueName: '12 Smith Street Hall', venueAddress: '12 Smith Street', suburb: 'Newtown',
+  city: 'Sydney', imageUrl: 'https://img.example/kids.jpg', promoterId: 'submitter1', venueId: null,
+  communityKey: 'school-fundraisers', locationVisibility: 'PRECISE',
+  childrenInImage: true, imageKidSafe: false, communityFlags: [],
+  ...over,
+}) as any
+
+test('nextEvent redacts a community school listing and holds back private gatherings', () => {
+  const shaped = nextEventPayload(nextRow(), NOW)
+  assert.ok(shaped)
+  assert.equal(shaped.imageUrl, null, 'children image never surfaces')
+  assert.ok(!shaped.venueName.includes('12 Smith'), 'street address never surfaces')
+  assert.equal(nextEventPayload(nextRow({ title: 'Private Party — invite only', communityKey: null }), NOW), null)
+  assert.equal(nextEventPayload(nextRow({ title: 'School Formal', communityKey: null }), NOW), null)
+  const plain = nextEventPayload(nextRow({
+    title: 'Gig', communityKey: null, venueName: 'Enmore Theatre', childrenInImage: false,
+  }), NOW)
+  assert.equal(plain?.venueName, 'Enmore Theatre')
+  assert.equal(plain?.imageUrl, 'https://img.example/kids.jpg')
+})
+
+test('card manifests are sanitised nested: no base on redaction, no internals ever', () => {
+  const base = {
+    id: 'e1', title: 'Gig', date: '2027-03-01T00:00:00.000Z', endDate: null,
+    time: '20:00', endTime: null, allDay: false, startsAt: null, endsAt: null,
+    venueName: 'Enmore Theatre', venueAddress: null, suburb: 'Newtown', city: 'Sydney',
+    isOnline: false, category: 'Music', subTags: [], isLGBTI: false, isFree: false,
+    price: null, priceMin: null, priceMax: null,
+    ticketUrl: 'javascript:alert(1)', sourceUrl: '//evil.example/x',
+    latitude: null, longitude: null,
+  }
+  const redacted = boardCardPayload({
+    ...base, imageUrl: null,
+    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], attempts: 2, hash: 'abc' },
+    imageAsset: { status: 'OK', width: 800, height: 600, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
+  } as any)
+  assert.equal(redacted.imageDisplay, null, 'redacted image has no derivative base')
+  assert.equal(redacted.imageAsset, null)
+  assert.equal(redacted.ticketUrl, null)
+  assert.equal(redacted.sourceUrl, null)
+
+  const kept = boardCardPayload({
+    ...base, ticketUrl: 'https://tickets.example/x', sourceUrl: '/events/e1',
+    imageUrl: 'https://img.example/poster.jpg',
+    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], pending: false, attempts: 3, hash: 'secret-hash' },
+    imageAsset: { status: 'OK', width: 800, height: 600, variants: { base: 'https://cdn.example/poster', sizes: { card: [400, 800] }, v: 1 } },
+  } as any)
+  assert.deepEqual(kept.imageDisplay, { v: 1, base: 'https://cdn.example/poster', widths: [480, 960] })
+  assert.deepEqual(kept.imageAsset, {
+    width: 800, height: 600,
+    variants: { base: 'https://cdn.example/poster', sizes: { card: [400, 800] }, v: 1 },
+  })
+  assert.ok(!JSON.stringify(kept).includes('secret-hash'))
+  assert.ok(!JSON.stringify(kept).includes('attempts'))
+  assert.equal(kept.sourceUrl, '/events/e1', 'site-relative links pass')
+})
+
+test('safe urls: relative passes, protocol-relative and schemes refuse, handles normalise', () => {
+  assert.equal(safeHttpUrl('/placeholders/card.webp'), '/placeholders/card.webp')
+  assert.equal(safeHttpUrl('//evil.example/x'), null)
+  assert.equal(safeHttpUrl('javascript:alert(1)'), null)
+  assert.equal(safeSocialUrl('@enmoretheatre', 'instagram.com'), 'https://instagram.com/enmoretheatre')
+  assert.equal(safeSocialUrl('enmore.theatre', 'facebook.com'), 'https://facebook.com/enmore.theatre')
+  assert.equal(safeSocialUrl('a/b', 'instagram.com'), null)
+})
+
+test('payload text and lists are bounded', () => {
+  const promoter = publicPromoterPayload(
+    { id: 'p1', orgName: 'Harbour Nights', bio: 'x'.repeat(5000), website: null, image: null, homeCity: 'Sydney' },
+    { claimed: false, followers: 0, following: false },
+  )
+  assert.equal(promoter.bio?.length, 2000)
+  const venue = publicVenuePayload(
+    {
+      id: 'v1', name: 'Enmore Theatre', city: 'Sydney', address: null,
+      website: null, description: 'y'.repeat(9000), contactPhone: null,
+      instagram: '@enmore', facebook: null,
+      categories: Array.from({ length: 60 }, () => 'Music'), facilities: [],
+      accessibilityInfo: null, gettingThere: null, hoursNote: null,
+      logoUrl: null, photos: [], announcement: 'z'.repeat(3000),
+      openTime: null, closeTime: null, latitude: null, longitude: null, managed: true,
+    },
+    { following: false },
+  )
+  assert.equal(venue.description?.length, 4000)
+  assert.equal(venue.announcement?.length, 1000)
+  assert.equal(venue.categories.length, 24)
+  assert.equal(venue.instagram, 'https://instagram.com/enmore')
+})
+
+test('the web doors run through the same core and gates as the app doors', () => {
+  const webPromoter = read('../app/api/promoters/[id]/follow/route.ts')
+  assert.ok(webPromoter.includes('parseFollowBody(capped.value)'), 'strict body, no default-true')
+  assert.ok(webPromoter.includes('resolvePublicPromoter(prisma, id)'), 'public target only')
+  assert.ok(webPromoter.includes('followAgeGate(account?.birthYear)'), 'age gate from the account row')
+  assert.ok(webPromoter.includes('takeFollowAllowance(me.id)'), 'hourly cap')
+  assert.ok(
+    webPromoter.indexOf('if (!body.follow)') < webPromoter.indexOf('followAgeGate(account?.birthYear)'),
+    'unfollow judged before the age gate',
+  )
+  assert.ok(!webPromoter.includes("role !== 'ADMIN'"), 'admin accounts are not followable targets')
+
+  const webFollows = read('../app/api/me/follows/route.ts')
+  assert.ok(webFollows.includes("typeof body.follow !== 'boolean'"), 'strict boolean')
+  assert.ok(webFollows.includes('followAgeGate(account?.birthYear)'))
+  assert.ok(webFollows.includes('setVenueFollow(prisma,'), 'shared venue core')
+  assert.ok(webFollows.includes('takeFollowAllowance(me.id)'))
+  assert.ok(webFollows.includes('result.changed && metricAllowed'), 'metric only on actual change, adults only')
+  assert.ok(webFollows.includes('PUBLIC_EVENT_AND'), 'venue add needs a public target')
+  assert.ok(!webFollows.includes('body.follow !== false'), 'no default-true')
+
+  const appPromoter = read('../app/api/app/v1/promoters/[id]/follow/route.ts')
+  const appVenue = read('../app/api/app/v1/venues/[id]/follow/route.ts')
+  assert.ok(appPromoter.includes('takeFollowAllowance(me.id)'))
+  assert.ok(appVenue.includes('takeFollowAllowance(me.id)'))
+  assert.ok(
+    appVenue.indexOf('if (!venue && body.follow)') < appVenue.indexOf('followAgeGate(me.birthYear)'),
+    'venue unfollow judged before resolve/age gate, so a deleted venue still unfollows',
+  )
+
+  const following = read('../app/api/app/v1/me/following/route.ts')
+  assert.ok(following.includes('nextEventPayload(event)'), 'next events shaped, not raw')
+  assert.ok(following.includes('communityKey: true'), 'redaction fields selected')
+  assert.ok(following.includes('organiserNamesClaimed(promoterIds)'), 'claimed flags batched')
+  assert.ok(following.includes('truncated'), 'truncation is declared, not silent')
 })

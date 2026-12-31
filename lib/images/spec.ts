@@ -20,7 +20,8 @@ export interface VariantManifest {
 }
 
 export interface ClientImage {
-  status: string
+  /** Pipeline status; public payloads strip it (publicImageAsset). */
+  status?: string
   width: number | null
   height: number | null
   variants: VariantManifest | null
@@ -36,4 +37,32 @@ export function srcSet(m: VariantManifest, kind: VariantKind, fmt: string): stri
   const ws = m.sizes[kind]
   if (!ws?.length) return null
   return ws.map((w) => `${variantUrl(m, kind, w, fmt)} ${w}w`).join(', ')
+}
+
+/**
+ * The asset as a public payload may carry it: dimensions and the
+ * variant manifest a client resolves URLs from. The pipeline status
+ * (pending/ready/failed) is internal state and never leaves; an
+ * asset whose variants are not ready is null.
+ */
+export function publicImageAsset(
+  asset: { status?: string | null; width?: number | null; height?: number | null; variants?: unknown } | null | undefined,
+): { width: number | null; height: number | null; variants: VariantManifest } | null {
+  if (!asset || !['OK', 'ENHANCED', 'LOW_RES', 'REVIEW'].includes(asset.status ?? '')) return null
+  const variants = asset.variants as VariantManifest | null
+  if (!variants || typeof variants !== 'object' || typeof variants.base !== 'string' || !variants.base) return null
+  const sizes: VariantManifest['sizes'] = {}
+  for (const kind of ['card', 'featured', 'hero', 'square'] as const) {
+    const widths = variants.sizes?.[kind]
+    if (Array.isArray(widths)) {
+      const clean = widths.filter((w) => Number.isFinite(w) && w > 0)
+      if (clean.length) sizes[kind] = clean
+    }
+  }
+  if (!Object.keys(sizes).length) return null
+  return {
+    width: asset.width ?? null,
+    height: asset.height ?? null,
+    variants: { base: variants.base, sizes, ...(typeof variants.v === 'number' ? { v: variants.v } : {}) },
+  }
 }

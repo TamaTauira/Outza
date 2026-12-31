@@ -42,6 +42,9 @@ test('age state: a missing year is unascertained, never adult (Children’s Code
   assert.equal(ageState(2008, OCT), 'child')
   assert.equal(ageState(2007, OCT), 'adult')
   assert.equal(ageState(1990, OCT), 'adult')
+  assert.equal(ageState(0, OCT), 'unascertained', 'corrupt year is not adult')
+  assert.equal(ageState(-5, OCT), 'unascertained')
+  assert.equal(ageState(1800, OCT), 'unascertained', 'older than any living person')
 })
 
 test('promoter age gate: only a promoter with no declared year is gated (F1 legacy gap)', () => {

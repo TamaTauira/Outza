@@ -39,6 +39,10 @@ import type { PrismaClient } from '@prisma/client'
 import { ageState, conservativeAge, MIN_AGE, type AgeState } from '@/lib/profile-shared'
 import { venueHoursLine } from '@/lib/venue-profile'
 import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
+import { heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
+import { hiddenFromPublic } from '@/lib/listing-visibility'
+import { publicDisplayManifest } from '@/lib/images/display-spec'
+import { publicImageAsset } from '@/lib/images/spec'
 
 /** New follows allowed per signed-in person per hour (reactions precedent). */
 export const FOLLOW_HOUR_CAP = 30
@@ -104,7 +108,34 @@ export function followMetricAllowed(birthYear: number | null | undefined, now = 
 export function safeHttpUrl(value: string | null | undefined): string | null {
   if (!value) return null
   const trimmed = value.trim()
-  return /^https?:\/\//i.test(trimmed) ? trimmed : null
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  // Site-relative paths are first-party links (holding art, internal
+  // pages); a protocol-relative //host is not.
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/\s/.test(trimmed)) return trimmed
+  return null
+}
+
+/**
+ * A social profile link: a full http(s) URL passes, a bare handle
+ * (@name or name) normalises to the profile URL the web page builds,
+ * anything else (a path fragment, a javascript: value) is null.
+ */
+export function safeSocialUrl(value: string | null | undefined, host: string): string | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  const handle = trimmed.replace(/^@/, '')
+  return /^[A-Za-z0-9._-]{1,64}$/.test(handle) ? `https://${host}/${handle}` : null
+}
+
+/** Bound a public text field; stored copy longer than this truncates. */
+export function boundedText(value: string | null | undefined, max: number): string | null {
+  if (value == null) return null
+  return value.length > max ? value.slice(0, max) : value
+}
+
+export function boundedList(values: string[] | null | undefined, maxItems: number, maxChars: number): string[] {
+  return (values ?? []).slice(0, maxItems).map((v) => String(v).slice(0, maxChars))
 }
 
 export type PublicPromoterRow = {
@@ -132,7 +163,7 @@ export function publicPromoterPayload(
     name: (row.orgName ?? '').trim(),
     orgName: (row.orgName ?? '').trim(),
     claimed: input.claimed,
-    bio: row.bio,
+    bio: boundedText(row.bio, 2000),
     website: safeHttpUrl(row.website),
     image: safeHttpUrl(row.image),
     homeCity: row.homeCity,
@@ -178,23 +209,23 @@ export function publicVenuePayload(row: PublicVenueRow, input: { following: bool
     id: row.id,
     name: row.name,
     city: row.city,
-    address: row.address,
+    address: boundedText(row.address, 300),
     website: safeHttpUrl(row.website),
-    description: row.description,
+    description: boundedText(row.description, 4000),
     contactPhone: row.contactPhone,
-    instagram: safeHttpUrl(row.instagram),
-    facebook: safeHttpUrl(row.facebook),
-    categories: row.categories ?? [],
-    facilities: row.facilities ?? [],
-    accessibilityInfo: row.accessibilityInfo,
-    gettingThere: row.gettingThere,
+    instagram: safeSocialUrl(row.instagram, 'instagram.com'),
+    facebook: safeSocialUrl(row.facebook, 'facebook.com'),
+    categories: boundedList(row.categories, 24, 80),
+    facilities: boundedList(row.facilities, 24, 80),
+    accessibilityInfo: boundedText(row.accessibilityInfo, 2000),
+    gettingThere: boundedText(row.gettingThere, 2000),
     hours: venueHoursLine(row),
-    hoursNote: row.hoursNote,
+    hoursNote: boundedText(row.hoursNote, 500),
     openTime: row.openTime,
     closeTime: row.closeTime,
     logoUrl: safeHttpUrl(row.logoUrl),
     photos: (row.photos ?? []).map(safeHttpUrl).filter(Boolean).slice(0, 12) as string[],
-    announcement: row.announcement,
+    announcement: boundedText(row.announcement, 1000),
     latitude: row.latitude,
     longitude: row.longitude,
     managed: row.managed,
@@ -262,21 +293,24 @@ export function boardCardPayload(event: BoardCardRow) {
     city: event.city,
     isOnline: event.isOnline,
     category: event.category,
-    subTags: event.subTags ?? [],
+    subTags: boundedList(event.subTags, 24, 80),
     isLGBTI: event.isLGBTI,
     isFree: event.isFree,
     price: event.price,
     priceMin: event.priceMin,
     priceMax: event.priceMax,
-    ticketUrl: event.ticketUrl,
-    sourceUrl: event.sourceUrl,
-    imageUrl: event.imageUrl,
+    ticketUrl: safeHttpUrl(event.ticketUrl),
+    sourceUrl: safeHttpUrl(event.sourceUrl),
+    imageUrl: safeHttpUrl(event.imageUrl),
     imageWidth: event.imageWidth ?? null,
     imageHeight: event.imageHeight ?? null,
     imageColor: event.imageColor ?? null,
     imageBlur: event.imageBlur ?? null,
-    imageDisplay: event.imageDisplay ?? null,
-    imageAsset: event.imageAsset ?? null,
+    // A redacted/absent image must not survive through a derivative
+    // manifest, and pipeline internals never leave (board-feed
+    // shaping already sanitises; this is the door-side twin).
+    imageDisplay: event.imageUrl ? publicDisplayManifest(event.imageDisplay) : null,
+    imageAsset: event.imageUrl ? publicImageAsset(event.imageAsset as Parameters<typeof publicImageAsset>[0]) : null,
     latitude: event.latitude,
     longitude: event.longitude,
   }
@@ -284,6 +318,37 @@ export function boardCardPayload(event: BoardCardRow) {
 
 /** The delegates the follow store reads and writes. Tests pass a fake. */
 export type FollowDb = Pick<PrismaClient, 'promoterFollow' | 'venueFollow'>
+
+/**
+ * The store as production passes it: the full client, whose
+ * $transaction runs the write under a per-person advisory lock so
+ * parallel duplicates serialise — the second sees the first's row,
+ * reports changed:false, and spends no allowance and no metric.
+ * A fake without $transaction (unit tests) runs unlocked; the
+ * createMany count still derives `changed` from the actual insert.
+ */
+export type FollowStore = FollowDb & {
+  // Prisma's interactive-transaction form; typed loosely so the full
+  // client assigns without a cast at every door.
+  $transaction?: (fn: (tx: any) => Promise<any>) => Promise<any>
+}
+
+async function withFollowLock<T>(db: FollowStore, userId: string, fn: (tx: FollowDb) => Promise<T>): Promise<T> {
+  if (!db.$transaction) return fn(db)
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`follow:${userId}`}))`
+    return fn(tx)
+  })
+}
+
+/**
+ * Spends one new-follow allowance for this person; false when the
+ * hourly cap is reached. Production doors pass the durable atomic
+ * counter (lib/follow-allowance over the UploadRateLimit table), so
+ * the cap counts write attempts in the window — unfollowing does
+ * not refund it, and parallel attempts cannot both slip past.
+ */
+export type TakeFollowAllowance = () => Promise<boolean>
 
 /** Follow rows this person created in the last hour, both kinds. */
 export async function recentFollowWrites(db: FollowDb, userId: string, now = new Date()): Promise<number> {
@@ -299,34 +364,55 @@ export type SetFollowResult =
   | { status: 200; following: boolean; changed: boolean }
   | { status: 429; error: string; code: 'follow_rate_limited' }
 
+const RATE_LIMITED: SetFollowResult = {
+  status: 429,
+  error: 'Too many follows in the last hour. Try again later.',
+  code: 'follow_rate_limited',
+}
+
+async function allowanceSpent(
+  db: FollowDb,
+  userId: string,
+  takeAllowance: TakeFollowAllowance | undefined,
+  now: Date | undefined,
+): Promise<boolean> {
+  if (takeAllowance) return takeAllowance()
+  // No counter wired (unit fakes): fall back to counting surviving
+  // rows. Production doors always wire the counter — the wiring
+  // test pins that — because this count is refundable by unfollow.
+  return !followRateLimited(await recentFollowWrites(db, userId, now))
+}
+
 /**
  * Idempotent promoter follow toggle on the web's own table. Adding a
  * new row spends the hourly allowance; re-asserting an existing
- * follow and removing one never do.
+ * follow and removing one never do. `changed` is derived from the
+ * actual insert/delete count, under the per-person lock when the
+ * store provides one.
  */
 export async function setPromoterFollow(
-  db: FollowDb,
-  input: { followerId: string; promoterId: string; follow: boolean; now?: Date },
+  db: FollowStore,
+  input: { followerId: string; promoterId: string; follow: boolean; now?: Date; takeAllowance?: TakeFollowAllowance },
 ): Promise<SetFollowResult> {
-  const existing = await db.promoterFollow.findUnique({
-    where: { followerId_promoterId: { followerId: input.followerId, promoterId: input.promoterId } },
-    select: { followerId: true },
-  })
-  if (input.follow === !!existing) return { status: 200, following: input.follow, changed: false }
-  if (!input.follow) {
-    await db.promoterFollow.deleteMany({
-      where: { followerId: input.followerId, promoterId: input.promoterId },
+  return withFollowLock(db, input.followerId, async (tx) => {
+    const existing = await tx.promoterFollow.findUnique({
+      where: { followerId_promoterId: { followerId: input.followerId, promoterId: input.promoterId } },
+      select: { followerId: true },
     })
-    return { status: 200, following: false, changed: true }
-  }
-  if (followRateLimited(await recentFollowWrites(db, input.followerId, input.now))) {
-    return { status: 429, error: 'Too many follows in the last hour. Try again later.', code: 'follow_rate_limited' }
-  }
-  await db.promoterFollow.createMany({
-    data: [{ followerId: input.followerId, promoterId: input.promoterId }],
-    skipDuplicates: true,
+    if (input.follow === !!existing) return { status: 200, following: input.follow, changed: false }
+    if (!input.follow) {
+      const removed = await tx.promoterFollow.deleteMany({
+        where: { followerId: input.followerId, promoterId: input.promoterId },
+      })
+      return { status: 200, following: false, changed: removed.count > 0 }
+    }
+    if (!(await allowanceSpent(tx, input.followerId, input.takeAllowance, input.now))) return RATE_LIMITED
+    const created = await tx.promoterFollow.createMany({
+      data: [{ followerId: input.followerId, promoterId: input.promoterId }],
+      skipDuplicates: true,
+    })
+    return { status: 200, following: true, changed: created.count > 0 }
   })
-  return { status: 200, following: true, changed: true }
 }
 
 /**
@@ -334,10 +420,11 @@ export async function setPromoterFollow(
  * keyed exactly as the venue page keys it — venueKey(name, city) —
  * while reads and removals also honour the venue's own key, the same
  * pair venueFollowerCount counts, so a follow recorded under either
- * spelling is one follow here.
+ * spelling is one follow here. Removal judges every key spelling
+ * the caller can name, so it works when the venue record is gone.
  */
 export async function setVenueFollow(
-  db: FollowDb,
+  db: FollowStore,
   input: {
     userId: string
     /** Primary key to write: venueKey(name, city), as the web writes it. */
@@ -348,39 +435,95 @@ export async function setVenueFollow(
     city: string | null
     follow: boolean
     now?: Date
+    takeAllowance?: TakeFollowAllowance
   },
 ): Promise<SetFollowResult> {
-  const existing = await db.venueFollow.findFirst({
-    where: { userId: input.userId, venueKey: { in: input.keys } },
-    select: { venueKey: true },
-  })
-  if (input.follow === !!existing) {
-    // A re-assert under the primary key still refreshes the stored
-    // name/city spelling, exactly as the web upsert does.
-    if (input.follow && existing?.venueKey === input.key) {
-      await db.venueFollow.upsert({
-        where: { userId_venueKey: { userId: input.userId, venueKey: input.key } },
-        create: { userId: input.userId, venueKey: input.key, venueName: input.venueName, city: input.city },
-        update: { venueName: input.venueName, city: input.city },
-      })
-    }
-    return { status: 200, following: input.follow, changed: false }
-  }
-  if (!input.follow) {
-    await db.venueFollow.deleteMany({
+  return withFollowLock(db, input.userId, async (tx) => {
+    const existing = await tx.venueFollow.findFirst({
       where: { userId: input.userId, venueKey: { in: input.keys } },
+      select: { venueKey: true },
     })
-    return { status: 200, following: false, changed: true }
-  }
-  if (followRateLimited(await recentFollowWrites(db, input.userId, input.now))) {
-    return { status: 429, error: 'Too many follows in the last hour. Try again later.', code: 'follow_rate_limited' }
-  }
-  await db.venueFollow.upsert({
-    where: { userId_venueKey: { userId: input.userId, venueKey: input.key } },
-    create: { userId: input.userId, venueKey: input.key, venueName: input.venueName, city: input.city },
-    update: { venueName: input.venueName, city: input.city },
+    if (input.follow === !!existing) {
+      // A re-assert under the primary key still refreshes the stored
+      // name/city spelling, exactly as the web upsert does.
+      if (input.follow && existing?.venueKey === input.key) {
+        await tx.venueFollow.upsert({
+          where: { userId_venueKey: { userId: input.userId, venueKey: input.key } },
+          create: { userId: input.userId, venueKey: input.key, venueName: input.venueName, city: input.city },
+          update: { venueName: input.venueName, city: input.city },
+        })
+      }
+      return { status: 200, following: input.follow, changed: false }
+    }
+    if (!input.follow) {
+      const removed = await tx.venueFollow.deleteMany({
+        where: { userId: input.userId, venueKey: { in: input.keys } },
+      })
+      return { status: 200, following: false, changed: removed.count > 0 }
+    }
+    if (!(await allowanceSpent(tx, input.userId, input.takeAllowance, input.now))) return RATE_LIMITED
+    await tx.venueFollow.upsert({
+      where: { userId_venueKey: { userId: input.userId, venueKey: input.key } },
+      create: { userId: input.userId, venueKey: input.key, venueName: input.venueName, city: input.city },
+      update: { venueName: input.venueName, city: input.city },
+    })
+    // Under the per-person lock the existing-check above is exact, so
+    // reaching the upsert means this call created the follow.
+    return { status: 200, following: true, changed: true }
   })
-  return { status: 200, following: true, changed: true }
+}
+
+/** A next-event row as the following list selects it, redaction fields included. */
+export type NextEventRow = {
+  id: string
+  title: string
+  date: Date
+  endDate: Date | null
+  time: string | null
+  endTime: string | null
+  allDay: boolean
+  startsAt: Date | null
+  endsAt: Date | null
+  venueName: string
+  venueAddress: string | null
+  suburb: string | null
+  city: string
+  imageUrl: string | null
+  promoterId: string | null
+  venueId: string | null
+  communityKey: string | null
+  locationVisibility: string | null
+  childrenInImage: boolean | null
+  imageKidSafe: boolean | null
+  communityFlags: string[] | null
+}
+
+/**
+ * One followed promoter/venue's next event, shaped by the same rules
+ * as every public surface: a private-gathering title or a hidden
+ * session is not a next event at all (null — the caller moves to the
+ * following candidate), and a community listing passes through
+ * redactCommunityPublic, so a school listing's street address and
+ * children image never surface here. A community listing's
+ * promoterId is its submitter; that is why this shaping, not the
+ * raw row, is what the following list may show.
+ */
+export function nextEventPayload(event: NextEventRow | undefined, now = new Date()) {
+  if (!event) return null
+  if (heldBackTitle(event.title) || hiddenFromPublic(event, now)) return null
+  const opened = redactCommunityPublic(event)
+  return {
+    id: opened.id,
+    title: opened.title,
+    date: opened.date.toISOString(),
+    endDate: opened.endDate?.toISOString() ?? null,
+    time: opened.time,
+    endTime: opened.endTime,
+    venueName: opened.venueName,
+    suburb: opened.suburb,
+    city: opened.city,
+    imageUrl: safeHttpUrl(opened.imageUrl),
+  }
 }
 
 /** The delegates the public-promoter resolver reads. Tests pass a fake. */

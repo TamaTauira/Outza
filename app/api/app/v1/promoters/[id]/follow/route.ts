@@ -8,6 +8,8 @@ import {
   setPromoterFollow,
 } from '@/lib/app-follows'
 import { FOLLOWS_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
+import { takeFollowAllowance } from '@/lib/follow-allowance'
+import { publicFollowerFilter } from '@/lib/public-promoter'
 
 export const dynamic = 'force-dynamic'
 
@@ -32,6 +34,19 @@ function json(body: unknown, init?: { status?: number }) {
  * widens no Going/attendance visibility.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    return await post(req, params)
+  } catch (err) {
+    console.error('[app promoter follow] failed', err instanceof Error ? err.message : err)
+    return json({ error: 'Something went wrong. Try again.', code: 'internal_error' }, { status: 500 })
+  }
+}
+
+export async function GET() {
+  return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 })
+}
+
+async function post(req: Request, params: Promise<{ id: string }>) {
   const me = await authenticateAppRequest(req)
   if (!me) return json({ error: 'Please sign in to do that.', code: 'unauthorized' }, { status: 401 })
   const { id } = await params
@@ -47,11 +62,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!body.follow) {
     const result = await setPromoterFollow(prisma, {
       followerId: me.id, promoterId: id, follow: false,
+      takeAllowance: () => takeFollowAllowance(me.id),
     })
     if (result.status !== 200) return json({ error: result.error, code: result.code }, { status: result.status })
     const promoter = await resolvePublicPromoter(prisma, id)
     const followers = promoter
-      ? await prisma.promoterFollow.count({ where: { promoterId: id } })
+      ? await prisma.promoterFollow.count({ where: { promoterId: id, ...publicFollowerFilter() } })
       : null
     return json({ following: false, followers })
   }
@@ -71,8 +87,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   const result = await setPromoterFollow(prisma, {
     followerId: me.id, promoterId: id, follow: true,
+    takeAllowance: () => takeFollowAllowance(me.id),
   })
   if (result.status !== 200) return json({ error: result.error, code: result.code }, { status: result.status })
-  const followers = await prisma.promoterFollow.count({ where: { promoterId: id } })
+  const followers = await prisma.promoterFollow.count({ where: { promoterId: id, ...publicFollowerFilter() } })
   return json({ following: true, followers })
 }

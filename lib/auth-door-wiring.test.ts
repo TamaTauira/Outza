@@ -313,11 +313,11 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
       bump(readerForms, 'readJsonBodyCharCapped'); bump(capArgs, m[1].trim())
     }
   }
-  assert.deepEqual(handlerForms, { function: 251, const: 6, destructured: 2 }, 'handler forms')
-  assert.deepEqual(methods, { GET: 104, POST: 130, PUT: 2, PATCH: 14, DELETE: 8, HEAD: 1 }, 'handler methods')
+  assert.deepEqual(handlerForms, { function: 257, const: 6, destructured: 2 }, 'handler forms')
+  assert.deepEqual(methods, { GET: 107, POST: 133, PUT: 2, PATCH: 14, DELETE: 8, HEAD: 1 }, 'handler methods')
   assert.deepEqual(
     readerForms,
-    { 'req.json': 71, 'req.text': 3, 'req.formData': 5, readJsonBodyCapped: 29, readJsonBodyCharCapped: 2 },
+    { 'req.json': 70, 'req.text': 3, 'req.formData': 5, readJsonBodyCapped: 30, readJsonBodyCharCapped: 2 },
     'reader forms',
   )
   assert.deepEqual(capArgs, {
@@ -337,7 +337,7 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
     REACTION_BODY_MAX_BYTES: 1,
     BIRTH_YEAR_BODY_MAX_BYTES: 1,
     LEGAL_ACCEPT_BODY_MAX_BYTES: 1,
-    FOLLOWS_BODY_MAX_BYTES: 3,
+    FOLLOWS_BODY_MAX_BYTES: 4,
     GOOGLE_LINK_BODY_MAX_BYTES: 1,
     MAX_BODY_CHARS: 2,
   }, 'cap arguments at every capped door')

@@ -615,21 +615,27 @@ export async function ownershipPresentation(eventId: string, materialConflict: s
 
 /** True when this account still belongs to a checked organiser organisation. */
 export async function organiserNameClaimed(userId: string): Promise<boolean> {
+  return (await organiserNamesClaimed([userId])).has(userId)
+}
+
+/** Batched organiserNameClaimed: one query however long the list is. */
+export async function organiserNamesClaimed(userIds: string[]): Promise<Set<string>> {
+  if (!userIds.length) return new Set()
   try {
-    const membership = await prisma.organisationMembership.findFirst({
+    const memberships = await prisma.organisationMembership.findMany({
       where: {
-        userId,
+        userId: { in: userIds },
         status: 'ACTIVE',
         revokedAt: null,
         role: { in: ['ORGANISER', 'ADMINISTRATOR'] },
         organisation: { organisationType: 'ORGANISER', verificationStatus: 'VERIFIED' },
       },
-      select: { id: true },
+      select: { userId: true },
     })
-    return !!membership
+    return new Set(memberships.map((m) => m.userId))
   } catch (err) {
     if (!missingRelation(err)) console.error('organiser name claim lookup failed', (err as { message?: string })?.message)
-    return false
+    return new Set()
   }
 }
 

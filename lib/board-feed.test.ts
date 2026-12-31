@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { boardEndedCount, boardMapCounts, boardScanPlan, boardWhere, gatherBoardRows, gatherShapedRow, newBoardGather, type BoardArgs } from './board-feed'
+import { boardEndedCount, boardMapCounts, boardScanPlan, boardWhere, gatherBoardRows, gatherShapedRow, newBoardGather, sanitiseBoardImage, type BoardArgs } from './board-feed'
 
 const args: BoardArgs = {
   page: 1, limit: 20, search: '', categories: [], subTags: [], suburb: '',
@@ -290,4 +290,34 @@ test('the map counts hold at the boundaries: empty set, none pinned, all pinned'
   // A half-located row is no pin at all — the markers draw on the same pair.
   const half = [{ date: new Date('2026-12-05T00:00:00Z'), time: '19:00', endTime: '20:00', latitude: -33.89, longitude: null }]
   assert.deepEqual(boardMapCounts(half, span, today, 12 * 60), { pinned: 0, total: 1, unpinned: 1 })
+})
+
+
+test('board shaping nulls derivative manifests with a redacted image and strips internals', () => {
+  const redacted = sanitiseBoardImage({
+    imageUrl: null,
+    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], attempts: 1, hash: 'h' },
+    imageAsset: { status: 'OK', width: 10, height: 10, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
+  })
+  assert.equal(redacted.imageDisplay, null)
+  assert.equal(redacted.imageAsset, null)
+
+  const kept = sanitiseBoardImage({
+    imageUrl: 'https://img.example/poster.jpg',
+    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], attempts: 2, hash: 'h', failed: false },
+    imageAsset: { status: 'ENHANCED', width: 800, height: 600, variants: { base: 'https://cdn.example/poster', sizes: { card: [400] } } },
+  })
+  assert.deepEqual(kept.imageDisplay, { v: 1, base: 'https://cdn.example/poster', widths: [480, 960] })
+  assert.deepEqual(kept.imageAsset, {
+    width: 800, height: 600,
+    variants: { base: 'https://cdn.example/poster', sizes: { card: [400] } },
+  })
+
+  const pending = sanitiseBoardImage({
+    imageUrl: 'https://img.example/poster.jpg',
+    imageDisplay: { v: 1, pending: true, attempts: 0 },
+    imageAsset: { status: 'PENDING', width: null, height: null, variants: null },
+  })
+  assert.equal(pending.imageDisplay, null, 'pending internals never leave')
+  assert.equal(pending.imageAsset, null)
 })

@@ -9,14 +9,24 @@ const TEST_EMAIL = /(?:^|[.+_-])(?:qa|test|probe)(?:$|[.+_@-])|@example\.(?:com|
 
 export function publicListingFilter() {
   return {
+    // Published means approved where an approval state exists: a
+    // first-listing hold or community submission still PENDING (or
+    // REJECTED/REMOVED) must not make its promoter public. Ingested
+    // rows carry a null state and stay published — the same arm
+    // PUBLIC_EVENT_AND uses for the board.
+    AND: [
+      { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
+      {
+        OR: [
+          { moderationStatus: null },
+          { moderationStatus: { notIn: ['review', 'hidden'] } },
+        ],
+      },
+    ],
     hidden: false,
     deletedAt: null,
     duplicateOfId: null,
     status: { not: 'CANCELLED' as const },
-    OR: [
-      { moderationStatus: null },
-      { moderationStatus: { notIn: ['review', 'hidden'] } },
-    ],
   }
 }
 
@@ -45,4 +55,29 @@ export function isPublicPromoterProfile(input: {
   if (isTestPromoterLabel(org) || isTestPromoterLabel(input.name)) return false
   if (isTestPromoterEmail(input.email)) return false
   return true
+}
+
+/**
+ * Follower-count filter: QA/test fixture accounts do not inflate a
+ * public tally. This is the queryable subset of the label/email
+ * markers above (Prisma has no regex arm); the residual is a fixture
+ * whose markers match neither arm, and ordinary sybil accounts,
+ * which no count filter can tell from real followers — the hourly
+ * follow cap bounds how fast one account can mint follows, not how
+ * many accounts exist.
+ */
+export function publicFollowerFilter() {
+  return {
+    follower: {
+      NOT: [
+        { email: { contains: '+qa', mode: 'insensitive' as const } },
+        { email: { contains: 'qa@', mode: 'insensitive' as const } },
+        { email: { contains: '+test', mode: 'insensitive' as const } },
+        { email: { contains: 'test@', mode: 'insensitive' as const } },
+        { email: { contains: '@example.', mode: 'insensitive' as const } },
+        { name: { contains: 'qa test', mode: 'insensitive' as const } },
+        { orgName: { contains: 'qa test', mode: 'insensitive' as const } },
+      ],
+    },
+  }
 }

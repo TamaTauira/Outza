@@ -391,9 +391,23 @@ export function libPinHolds(libSource: string, pin: { fn: string; guard: RegExp 
 //   'delegated-optional' — identity is delegated to a lib function that
 //                          consults the session but proceeds as a guest
 //                          without one (lib/together-server actor()).
-type PublicEntry = { reason: string; sessionUse?: 'optional' | 'delegated-optional' }
+//   'optional-app'       — the route CALLS authenticateAppRequest()
+//                          only optionally (a bearer adds the viewer's
+//                          own follow state; it fully works signed-out).
+//                          No other guard may be referenced.
+type PublicEntry = { reason: string; sessionUse?: 'optional' | 'delegated-optional' | 'optional-app' }
 
 const PUBLIC_WITH_REASONS: Record<string, PublicEntry> = {
+  'app/api/app/v1/promoters/[id]/route.ts': {
+    reason:
+      'Public promoter page for the native app with OPTIONAL app-bearer use: it fully works signed-out (the same public profile and board events the organiser page shows everyone); authenticateAppRequest() only adds the viewer\u2019s own following flag and never gates the handler. Abuse controls: the public-promoter judgement (private/test/consumer ids are the same 404), a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit), and no-store responses. Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
+    sessionUse: 'optional-app',
+  },
+  'app/api/app/v1/venues/[id]/route.ts': {
+    reason:
+      'Public venue page for the native app with OPTIONAL app-bearer use: it fully works signed-out (the same public venue fields and board events the venue page shows everyone; contact email and the follower tally never leave); authenticateAppRequest() only adds the viewer\u2019s own following flag and never gates the handler. Abuse controls: a per-IP rate limit of 120 calls a minute via takePublicIpLimit (lib/public-rate-limit) and no-store responses. Caveats: per-IP only; the limiter fails open on counter errors; requests with no trustworthy client IP are not limited.',
+    sessionUse: 'optional-app',
+  },
   'app/api/[[...slug]]/route.ts': {
     reason:
       'Catch-all for unknown /api paths: it only ever returns a 404 JSON body and serves no data.',
@@ -671,7 +685,11 @@ export function publicEntryProblems(
     }
     return problems
   }
-  const allowed = new Set(['session user (getSessionUser)'])
+  const allowed = new Set(
+    entry.sessionUse === 'optional-app'
+      ? ['app bearer token (authenticateAppRequest)']
+      : ['session user (getSessionUser)'],
+  )
   const extra = names.filter((n) => !allowed.has(n))
   if (extra.length) {
     problems.push(
@@ -681,6 +699,11 @@ export function publicEntryProblems(
   if (entry.sessionUse === 'optional' && !/(?<![\w.])getSessionUser\s*\(/.test(code)) {
     problems.push(
       `${route} is marked sessionUse: 'optional' but never calls getSessionUser() in code — drop the marker or fix the entry`,
+    )
+  }
+  if (entry.sessionUse === 'optional-app' && !/(?<![\w.])authenticateAppRequest\s*\(/.test(code)) {
+    problems.push(
+      `${route} is marked sessionUse: 'optional-app' but never calls authenticateAppRequest() in code — drop the marker or fix the entry`,
     )
   }
   if (entry.sessionUse === 'delegated-optional' && !/(?<![\w.])actor\s*\(/.test(code)) {
@@ -728,8 +751,8 @@ test('every route handler is guard-classified or public-with-reasons — nothing
   // Pinned category counts. Updating either pin is a deliberate, reviewed
   // act: it must happen in the same change that adds/removes a route or
   // reclassifies one, never as a drive-by to make this test pass.
-  assert.equal(guardedCount, 151, 'guard-called count changed — see the pin comment above')
-  assert.equal(publicCount, 43, 'public-with-reasons count changed — see the pin comment above')
+  assert.equal(guardedCount, 149, 'guard-called count changed — see the pin comment above')
+  assert.equal(publicCount, 45, 'public-with-reasons count changed — see the pin comment above')
   console.log(
     `guard census: ${routes.length} route handlers — ${guardedCount} guard-called, ${publicCount} public-with-reasons`,
   )
