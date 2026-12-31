@@ -24,8 +24,11 @@ import { readFileSync } from 'node:fs'
 //   out of scope).
 const baseline = JSON.parse(readFileSync(new URL('./typecheck-baseline.json', import.meta.url), 'utf8')) as string[]
 
+const CONTEXT_SUFFIX = /\|[0-9a-f]{12}$/
 function prefixOf(entry: string): string {
-  return entry.split('|').slice(0, 3).join('|')
+  // Messages themselves contain '|' (union types); only a
+  // trailing 12-hex context hash marks a contextual entry.
+  return entry.replace(CONTEXT_SUFFIX, '')
 }
 
 function countsByPrefix(entries: string[]): Map<string, number> {
@@ -154,7 +157,7 @@ if (problems.length) {
 const exact = new Map<string, number>()
 const legacy = new Map<string, number>()
 for (const entry of baseline) {
-  if (entry.split('|').length >= 4) exact.set(entry, (exact.get(entry) ?? 0) + 1)
+  if (CONTEXT_SUFFIX.test(entry)) exact.set(entry, (exact.get(entry) ?? 0) + 1)
   else legacy.set(entry, (legacy.get(entry) ?? 0) + 1)
 }
 const fresh: Diagnostic[] = []
