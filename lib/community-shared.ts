@@ -10,9 +10,9 @@ import { whenRange } from '@/lib/local-seo'
 import { stripTrackingParams } from '@/lib/listing-link'
 import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHEN_KEYS, type WhenKey } from '@/lib/seo'
 import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
-import { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE } from '@/lib/status-judgement'
+import { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
 
-export { isCancelledStatus, isStatusSqlHidden, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER } from '@/lib/status-judgement'
+export { isCancelledStatus, isStatusSqlHidden, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER, escapeLikePattern } from '@/lib/status-judgement'
 
 export const COMMUNITY_SECTIONS = [
   { key: 'garage-sales', label: 'Garage sales', short: 'Garage sale', blurb: 'Driveway treasures, moving sales and the good kind of clutter.', boardCategory: 'Community', subTags: [] as string[] },
@@ -101,47 +101,56 @@ const TITLE_SEPARATORS = [' ', '\t', '_', '-', ':', '.', '|', '/', '(', ')', '\u
 // with a separator SQL lacks is still held; SQL is only the
 // pre-filter, and the gather's totalExact flag covers a chunk
 // that fills with JS-held rows.
+// LIKE escaping (RED 804 M1): Prisma compiles startsWith/
+// contains to LIKE/ILIKE with the value as a PATTERN, so
+// every generated arm value escapes \\, % and _ through
+// escapeLikePattern — the '_' separator arm must match a
+// literal underscore ('test_gig' held, 'Testing Workshop'
+// and '[QAGOMA] After Dark' live), and the '\\' phrase
+// separator must match a literal backslash
+// ('private\\event' held, 'privateevent' not SQL-held).
+// equals arms are equality, not LIKE, and ride literal.
 const PHRASE_SEPARATORS = [' ', '\t', '-', '_', '.', '|', '/', '\\', ':', ';', '\u00a0', '\u200b']
 const toFullwidth = (value: string) => value.replace(/[!-~]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0xfee0)).replace(/ /g, '\u3000')
 const HELD_BACK_TITLE_ARMS = [
   ...TITLE_SEPARATORS.flatMap((sep) => [
-    { title: { startsWith: `test${sep}`, mode: 'insensitive' as const } },
-    { title: { startsWith: `qa${sep}test${sep}`, mode: 'insensitive' as const } },
-    { title: { startsWith: `[qa${sep}`, mode: 'insensitive' as const } },
-    { title: { startsWith: `[test${sep}`, mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`test${sep}`), mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`qa${sep}test${sep}`), mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`[qa${sep}`), mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`[test${sep}`), mode: 'insensitive' as const } },
   ]),
-  ...TITLE_SEPARATORS.map((sep) => ({ title: { startsWith: `qa test${sep}`, mode: 'insensitive' as const } })),
-  { title: { startsWith: '[qa]', mode: 'insensitive' as const } },
-  { title: { startsWith: '[test]', mode: 'insensitive' as const } },
-  { title: { startsWith: 'qa test \u2014', mode: 'insensitive' as const } },
-  { title: { startsWith: 'qa test \u2013', mode: 'insensitive' as const } },
-  { title: { startsWith: 'test \u2014', mode: 'insensitive' as const } },
-  { title: { startsWith: 'test \u2013', mode: 'insensitive' as const } },
+  ...TITLE_SEPARATORS.map((sep) => ({ title: { startsWith: escapeLikePattern(`qa test${sep}`), mode: 'insensitive' as const } })),
+  { title: { startsWith: escapeLikePattern('[qa]'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('[test]'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('qa test \u2014'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('qa test \u2013'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('test \u2014'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('test \u2013'), mode: 'insensitive' as const } },
   // Leading-space spellings (RED 791 M7): a stored " Private
   // Event" / " Test Gig" must not walk past the startsWith arms.
   ...[' ', '  ', '\t', '\u00a0'].flatMap((lead) => [
-    { title: { startsWith: `${lead}test `, mode: 'insensitive' as const } },
-    { title: { startsWith: `${lead}qa test`, mode: 'insensitive' as const } },
-    { title: { startsWith: `${lead}[test`, mode: 'insensitive' as const } },
-    { title: { startsWith: `${lead}[qa`, mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`${lead}test `), mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`${lead}qa test`), mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`${lead}[test`), mode: 'insensitive' as const } },
+    { title: { startsWith: escapeLikePattern(`${lead}[qa`), mode: 'insensitive' as const } },
   ]),
   { title: { equals: 'test', mode: 'insensitive' as const } },
-  { title: { startsWith: '[test', mode: 'insensitive' as const } },
-  { title: { startsWith: '[qa]', mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('[test'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('[qa]'), mode: 'insensitive' as const } },
   { title: { equals: 'qa test', mode: 'insensitive' as const } },
   ...['test test', 'private event', '[model pending', '[model unconfirmed',
     'private party', 'private parties', 'private function', 'private gathering',
     'invite only', 'invites only', 'invitation only', 'by invitation',
     'graduation dinner', 'graduation ball', 'school formal'].flatMap((phrase) =>
     PHRASE_SEPARATORS.map((sep) => ({
-      title: { contains: phrase.replace(/ /g, sep), mode: 'insensitive' as const },
+      title: { contains: escapeLikePattern(phrase.replace(/ /g, sep)), mode: 'insensitive' as const },
     }))),
   // Fullwidth spellings (RED 795 M8): the SQL layer carries the
   // fullwidth phrase itself; JS normalisation is the second half.
   ...['test test', 'private event', 'private party', 'invite only', 'invitation only', 'school formal', 'graduation dinner', 'graduation ball']
-    .map((phrase) => ({ title: { contains: toFullwidth(phrase), mode: 'insensitive' as const } })),
-  { title: { startsWith: toFullwidth('test '), mode: 'insensitive' as const } },
-  { title: { startsWith: toFullwidth('qa test'), mode: 'insensitive' as const } },
+    .map((phrase) => ({ title: { contains: escapeLikePattern(toFullwidth(phrase)), mode: 'insensitive' as const } })),
+  { title: { startsWith: escapeLikePattern(toFullwidth('test ')), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern(toFullwidth('qa test')), mode: 'insensitive' as const } },
 ]
 
 /**
@@ -389,6 +398,12 @@ export const SCHOOL_BARE_INSTITUTIONS = [
   // the oracle term list from this one list.
   'help of christians', 'star of the sea',
   'mary help of christians', 'mary star of the sea',
+  // Bare Mary Queen of Peace (RED 804 L2): the Mary- form
+  // of Queen of Peace judges/generalises exactly as
+  // Queen of Peace / Mary Help / Mary Star — "Mary Queen
+  // of Peace Tigers U12" is a school team, "Mary Queen of
+  // Peace Church" stays a public place by the idiom.
+  'mary queen of peace',
 ] as const
 /** Place nouns that make a saint/bare name a public venue. */
 export const SCHOOL_PLACE_NOUNS = [
@@ -569,8 +584,19 @@ const JOINED_ENSEMBLE_WORDS: Record<string, string> = {
   orchestra: 'Orchestra', ensemble: 'Ensemble', society: 'Society',
   records: 'Records', label: 'Label',
 }
+const JOINED_AGE = String.raw`u\d{1,2}s?|under\d{1,2}s?`
+const JOINED_ENSEMBLE = Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length).join('|')
+const JOINED_TEAM = [...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')
+// Double tails (RED 804 L2): age+ensemble+age
+// (tigersu12bandu12), ensemble+age+trailing word
+// (tigersbandu12live) and age+trailing word (tigersu12live)
+// split to the spaced shapes, which judge because an
+// age-grade anywhere wins. A trailing word rides only
+// after an age-grade, so a team name that is merely the
+// prefix of a longer word (tigershark) never splits.
+const TEAM_AGE_TAIL = String.raw`(?:(${JOINED_AGE})(?:(${JOINED_ENSEMBLE})(?:(${JOINED_AGE}))?)?([a-z]{2,})?|(${JOINED_ENSEMBLE})(?:(${JOINED_AGE})([a-z]{2,})?)?)?`
 const TEAM_AGE_REMAINDER = new RegExp(
-  String.raw`^(primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(?:(u\d{1,2}s?|under\d{1,2}s?)(${Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length).join('|')})?|(${Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length).join('|')})(u\d{1,2}s?|under\d{1,2}s?)?)?$`, 'i')
+  String.raw`^(primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(${JOINED_TEAM})${TEAM_AGE_TAIL}$`, 'i')
 function splitTeamAgeRemainder(remainder: string): string | null {
   const m = remainder.match(TEAM_AGE_REMAINDER)
   if (!m) return null
@@ -591,8 +617,11 @@ function splitTeamAgeRemainder(remainder: string): string | null {
   // of leaking whole. Order is preserved in the split.
   if (m[3]) parts.push(age(m[3]))
   if (m[4]) parts.push(JOINED_ENSEMBLE_WORDS[m[4].toLowerCase()])
-  if (m[5]) parts.push(JOINED_ENSEMBLE_WORDS[m[5].toLowerCase()])
-  if (m[6]) parts.push(age(m[6]))
+  if (m[5]) parts.push(age(m[5]))
+  if (m[6]) parts.push(capitaliseWord(m[6]))
+  if (m[7]) parts.push(JOINED_ENSEMBLE_WORDS[m[7].toLowerCase()])
+  if (m[8]) parts.push(age(m[8]))
+  if (m[9]) parts.push(capitaliseWord(m[9]))
   return parts.join(' ')
 }
 export function splitInstitutionJoins(text: string): string {
@@ -614,7 +643,7 @@ export function splitInstitutionJoins(text: string): string {
         const split = splitTeamAgeRemainder(rest)
         return split ? `${head} ${split}` : m
       })
-    .replace(new RegExp(String.raw`\bourlady(helpof|starofthe|of)([a-z]+?)((?:primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(?:${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(?:(?:u\d{1,2}s?|under\d{1,2}s?)(?:${Object.keys(JOINED_ENSEMBLE_WORDS).join('|')})?|(?:${Object.keys(JOINED_ENSEMBLE_WORDS).join('|')})(?:u\d{1,2}s?|under\d{1,2}s?)?)?)\b`, 'gi'),
+    .replace(new RegExp(String.raw`\bourlady(helpof|starofthe|of)([a-z]+?)((?:primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(?:${JOINED_TEAM})${TEAM_AGE_TAIL.replace(/\((?!\?)/g, '(?:')})\b`, 'gi'),
       (m, kind: string, nameWord: string, rest: string) => {
         const split = splitTeamAgeRemainder(rest)
         if (!split) return m
@@ -730,7 +759,7 @@ const INSTITUTION_SUFFIX = String.raw`(?:\s+(?:primary\s+school|high\s+school|co
 const INSTITUTION_HEAD = String.raw`(?:${BARE_ALT}|${OUR_LADY_HEAD}|(?:st|saint)\s+mary\s+mac\s?killop|(?:st|saint)\s+${SAINT_ALT})${INSTITUTION_SUFFIX}`
 const SCHOOL_TEAM_ORGANISER = new RegExp(
   String.raw`^(?:the\s+)?${INSTITUTION_HEAD}(?:\s+s|s)?\s+(${TEAM_ALT.slice(3, -1)})((?:\s+[\w'’-]+)*)$`, 'i')
-const AGE_GRADE_TAIL = /\b(?:u\s?\d{1,2}|under[-\s]?\d{1,2}s?|\d{1,2}s)\b/i
+const AGE_GRADE_TAIL = /\b(?:u[-\s]?\d{1,2}s?|under[-\s]?\d{1,2}s?|\d{1,2}s)\b/i
 const ENSEMBLE_SHAPED_TAIL = /^\s+(?:band|theatre company|theater company|theatre|theater|company|collective|choir|orchestra|ensemble|society|records|label|tribute band|tribute show)\b/i
 const PRO_TEAM_HEAD = /^st george (?:illawarra )?dragons((?:\s+[\w'’-]+)*)$/
 const PRO_TEAM_TAIL = /^(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra|wollongong|foundation|community|supporters|supporter|charity|junior|group|trust))*$/
@@ -826,7 +855,7 @@ export function schoolContentTreatment(input: {
       && (SCHOOL_TERM.test(field) || SCHOOL_PROPER.test(field) || SCHOOL_NAME.test(field))) return true
     if (SCHOOL_PC.test(field)) return true
     // Bare "Primary"/"Kinder"/"ELC" as the whole venue/organiser.
-    if (/^(?:primary|high|secondary|grammar|junior|infants|middle|senior|kinder|kindy|elc|e l c|preschool|kindergarten|college|academy|childcare|child care(?: centre| center)?|daycare|day care|vacation care|outside school hours(?: care)?|before (?:and|&) after(?: school)? care|before school care|after school care|oshc|o\s+s\s+h\s+c|oosh|o\s+o\s+s\s+h|basc|b\s+a\s+s\s+c|out\s+of\s+school\s+hours(?:\s+care)?|montessori|pandc|queen of peace|help of christians|star of the sea|mary help of christians|mary star of the sea|our lady(?: (?:queen of peace|help of [\w'’-]+|star of the [\w'’-]+|of [\w'’-]+(?: [\w'’-]+){0,2}|[\w'’-]+(?: [\w'’-]+)?))?|(?:st|saint) mary'?s?)$/i.test(field.trim())) return true
+    if (/^(?:primary|high|secondary|grammar|junior|infants|middle|senior|kinder|kindy|elc|e l c|preschool|kindergarten|college|academy|childcare|child care(?: centre| center)?|daycare|day care|vacation care|outside school hours(?: care)?|before (?:and|&) after(?: school)? care|before school care|after school care|oshc|o\s+s\s+h\s+c|oosh|o\s+o\s+s\s+h|basc|b\s+a\s+s\s+c|out\s+of\s+school\s+hours(?:\s+care)?|montessori|pandc|queen of peace|help of christians|star of the sea|mary help of christians|mary star of the sea|mary queen of peace|our lady(?: (?:queen of peace|help of [\w'’-]+|star of the [\w'’-]+|of [\w'’-]+(?: [\w'’-]+){0,2}|[\w'’-]+(?: [\w'’-]+)?))?|(?:st|saint) mary'?s?)$/i.test(field.trim())) return true
   }
   // Title: a named institution with an event shape, a possessive
   // host, or a P&C host; a bare term needs the event shape too.
@@ -1294,7 +1323,7 @@ export function titleHeldBack(title: string | null | undefined): boolean {
   // and "[test] Gig"; normalisation strips the brackets, so
   // judge the bracket form on the raw title first.
   if (/^\s*[\[(]\s*(?:qa|test)\s*[\])]/i.test(raw.normalize('NFKC'))) return true
-  if (/^\s*[\[(]\s*(?:qa|test)[\s\-:|]/i.test(raw.normalize('NFKC'))) return true
+  if (/^\s*[\[(]\s*(?:qa|test)[\s\-:|_]/i.test(raw.normalize('NFKC'))) return true
   const normalised = normaliseTitleForJudgement(raw)
   const separatorVariant = normaliseTitleSeparatorVariant(raw)
   return HELD_BACK_TITLE_TEXT.test(normalised)

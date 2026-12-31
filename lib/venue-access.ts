@@ -10,6 +10,7 @@ import { notifyTrustTeam } from '@/lib/trust'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { siteUrl } from '@/lib/site-url'
 import { sydneyToday } from '@/lib/event-store'
+import { escapeLikePattern } from '@/lib/status-judgement'
 import { venueKey as followKey } from '@/lib/together'
 import {
   ANALYTICS_CAVEAT,
@@ -120,9 +121,9 @@ export function venueSearchWhere(q: string) {
   if (term.length < 2) return null
   return {
     OR: [
-      { name: { contains: term, mode: 'insensitive' as const } },
-      { city: { contains: term, mode: 'insensitive' as const } },
-      { address: { contains: term, mode: 'insensitive' as const } },
+      { name: { contains: escapeLikePattern(term), mode: 'insensitive' as const } },
+      { city: { contains: escapeLikePattern(term), mode: 'insensitive' as const } },
+      { address: { contains: escapeLikePattern(term), mode: 'insensitive' as const } },
     ],
   }
 }

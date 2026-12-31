@@ -13,7 +13,7 @@ import { clickRate } from '@/lib/organiser-reach'
 import { formatPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { csvEscape } from '@/lib/organiser-reach'
-import { isCancelledStatus, CANCELLED_STATUS_WHERE } from '@/lib/status-judgement'
+import { isCancelledStatus, CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
 
 export const PARTNER_ROLE = 'PARTNER'
 export const PARTNER_PAGE_SIZE = 40
@@ -180,12 +180,12 @@ export function partnerScopeWhere(scope: PartnerSourceScope[]): Prisma.EventWher
   for (const host of hosts) {
     const needles = [`://${host}`, `://www.${host}`, `.${host}`]
     for (const needle of needles) {
-      or.push({ ticketUrl: { contains: needle, mode: 'insensitive' } })
-      or.push({ sourceUrl: { contains: needle, mode: 'insensitive' } })
+      or.push({ ticketUrl: { contains: escapeLikePattern(needle), mode: 'insensitive' } })
+      or.push({ sourceUrl: { contains: escapeLikePattern(needle), mode: 'insensitive' } })
     }
     or.push({ sourceRecords: { some: { OR: [
-      { canonicalUrl: { contains: host, mode: 'insensitive' } },
-      { sourceUrl: { contains: host, mode: 'insensitive' } },
+      { canonicalUrl: { contains: escapeLikePattern(host), mode: 'insensitive' } },
+      { sourceUrl: { contains: escapeLikePattern(host), mode: 'insensitive' } },
     ] } } })
   }
   if (!or.length) return { id: { in: [] } }
@@ -287,45 +287,45 @@ export function titleHeldBack(title: string | null | undefined): boolean {
 export function titleHeldBackWhere(): Prisma.EventWhereInput {
   return { OR: [
     { title: { equals: 'test', mode: 'insensitive' } },
-    { title: { startsWith: 'test ', mode: 'insensitive' } },
-    { title: { startsWith: '[test', mode: 'insensitive' } },
-    { title: { contains: 'test test', mode: 'insensitive' } },
-    { title: { startsWith: 'qa test ', mode: 'insensitive' } },
-    { title: { startsWith: 'qa test-', mode: 'insensitive' } },
-    { title: { startsWith: 'qa test:', mode: 'insensitive' } },
-    { title: { startsWith: 'qa test–', mode: 'insensitive' } },
-    { title: { startsWith: 'qa test—', mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('test '), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('[test'), mode: 'insensitive' } },
+    { title: { contains: escapeLikePattern('test test'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('qa test '), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('qa test-'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('qa test:'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('qa test–'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('qa test—'), mode: 'insensitive' } },
     { title: { equals: 'qa test', mode: 'insensitive' } },
-    { title: { startsWith: '[qa]', mode: 'insensitive' } },
-    { title: { startsWith: '[qa ', mode: 'insensitive' } },
-    { title: { startsWith: '[qa-', mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('[qa]'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('[qa '), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('[qa-'), mode: 'insensitive' } },
     { title: { equals: 'app test', mode: 'insensitive' } },
-    { title: { startsWith: 'app test ', mode: 'insensitive' } },
-    { title: { startsWith: 'app test-', mode: 'insensitive' } },
-    { title: { startsWith: 'app test:', mode: 'insensitive' } },
-    { title: { startsWith: 'app test–', mode: 'insensitive' } },
-    { title: { startsWith: 'app test—', mode: 'insensitive' } },
-    { title: { startsWith: '[app test]', mode: 'insensitive' } },
-    { title: { startsWith: '[app test ', mode: 'insensitive' } },
-    { title: { startsWith: '[app test-', mode: 'insensitive' } },
-    { title: { contains: 'private event', mode: 'insensitive' } },
-    { title: { contains: '[model pending', mode: 'insensitive' } },
-    { title: { contains: '[model unconfirmed', mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('app test '), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('app test-'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('app test:'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('app test–'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('app test—'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('[app test]'), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('[app test '), mode: 'insensitive' } },
+    { title: { startsWith: escapeLikePattern('[app test-'), mode: 'insensitive' } },
+    { title: { contains: escapeLikePattern('private event'), mode: 'insensitive' } },
+    { title: { contains: escapeLikePattern('[model pending'), mode: 'insensitive' } },
+    { title: { contains: escapeLikePattern('[model unconfirmed'), mode: 'insensitive' } },
     // Vendor test/trial phrases, mirroring titleHeldBack exactly: the phrase is the
     // whole title, or is fenced by a leading and a trailing separator (see the
     // VENDOR_PHRASE sets above). Generated arms, one per separator combination.
     ...VENDOR_TEST_PHRASE_TEXT.flatMap((phrase) => [
       { title: { equals: phrase, mode: 'insensitive' as const } },
-      ...VENDOR_PHRASE_TRAILING.map((sep) => ({ title: { startsWith: `${phrase}${sep}`, mode: 'insensitive' as const } })),
-      ...VENDOR_PHRASE_LEADING.map((sep) => ({ title: { endsWith: `${sep}${phrase}`, mode: 'insensitive' as const } })),
-      ...VENDOR_PHRASE_LEADING.flatMap((lead) => VENDOR_PHRASE_TRAILING.map((trail) => ({ title: { contains: `${lead}${phrase}${trail}`, mode: 'insensitive' as const } }))),
+      ...VENDOR_PHRASE_TRAILING.map((sep) => ({ title: { startsWith: escapeLikePattern(`${phrase}${sep}`), mode: 'insensitive' as const } })),
+      ...VENDOR_PHRASE_LEADING.map((sep) => ({ title: { endsWith: escapeLikePattern(`${sep}${phrase}`), mode: 'insensitive' as const } })),
+      ...VENDOR_PHRASE_LEADING.flatMap((lead) => VENDOR_PHRASE_TRAILING.map((trail) => ({ title: { contains: escapeLikePattern(`${lead}${phrase}${trail}`), mode: 'insensitive' as const } }))),
     ]),
     // A "test" token glued to a digit, mirroring VENDOR_TEST_DIGIT_REGEX: the
     // token at the title's start, or fenced on its left by a separator. What
     // follows the digit is unconstrained, exactly as in the regex.
     ...VENDOR_TEST_DIGITS.flatMap((digit) => [
-      { title: { startsWith: `test${digit}`, mode: 'insensitive' as const } },
-      ...VENDOR_PHRASE_LEADING.map((sep) => ({ title: { contains: `${sep}test${digit}`, mode: 'insensitive' as const } })),
+      { title: { startsWith: escapeLikePattern(`test${digit}`), mode: 'insensitive' as const } },
+      ...VENDOR_PHRASE_LEADING.map((sep) => ({ title: { contains: escapeLikePattern(`${sep}test${digit}`), mode: 'insensitive' as const } })),
     ]),
   ] }
 }
@@ -500,10 +500,10 @@ export function partnerListWhere(scope: PartnerSourceScope[], filters: PartnerFi
   const words = filters.q.split(/\s+/).map((word) => word.trim()).filter((word) => word.length > 1).slice(0, 6)
   for (const word of words) {
     and.push({ OR: [
-      { title: { contains: word, mode: 'insensitive' } },
-      { venueName: { contains: word, mode: 'insensitive' } },
-      { suburb: { contains: word, mode: 'insensitive' } },
-      { city: { contains: word, mode: 'insensitive' } },
+      { title: { contains: escapeLikePattern(word), mode: 'insensitive' } },
+      { venueName: { contains: escapeLikePattern(word), mode: 'insensitive' } },
+      { suburb: { contains: escapeLikePattern(word), mode: 'insensitive' } },
+      { city: { contains: escapeLikePattern(word), mode: 'insensitive' } },
     ] })
   }
   return { AND: and }

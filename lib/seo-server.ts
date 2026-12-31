@@ -17,7 +17,7 @@ import { resolveEventEnded, type EventOccurrenceLike } from '@/lib/event-ended'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
 import { localSchoolTreatment, stripLocalSchoolFields } from '@/lib/local-feed'
-import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, isSchoolTreatmentRow, PUBLIC_EVENT_AND, titleHeldBack, redactCommunityPublic, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, isSchoolTreatmentRow, PUBLIC_EVENT_AND, titleHeldBack, redactCommunityPublic, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/community-shared'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { listingBucket, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
@@ -89,7 +89,7 @@ const totalsScanSelect = {
 } satisfies Prisma.EventSelect
 
 export const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-const ci = (s: string) => ({ title: { contains: s, mode: 'insensitive' as const } })
+const ci = (s: string) => ({ title: { contains: escapeLikePattern(s), mode: 'insensitive' as const } })
 const POST_FILTER = new Set<TopicKey>(['markets', 'pop-up-sales', 'warehouse-sales', 'garage-sales', 'community-events', 'live-music'])
 
 /** Title-pattern topics need an in-code filter after the DB query, so their totals come from the filtered rows. */
@@ -1060,7 +1060,7 @@ const cachedSuburbs = unstable_cache(
     if (!city) return [] as SuburbCount[]
     return queryCitySuburbs(city, today, min)
   },
-  ['city-suburbs-v11'],
+  ['city-suburbs-v12'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1139,7 +1139,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v14'],
+  ['landing-data-v15'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1166,7 +1166,7 @@ const cachedTopicTotal = unstable_cache(
     if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
-  ['topic-total-v11'],
+  ['topic-total-v12'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1452,7 +1452,7 @@ const cachedSuburbTotals = unstable_cache(
     const totals = await queryCitySuburbTotals(city, today)
     return { totals, computedAt: Date.now() }
   },
-  ['city-suburb-totals-v11'],
+  ['city-suburb-totals-v12'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1808,7 +1808,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v15'],
+  ['guide-model-v16'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the
