@@ -19,7 +19,7 @@
  "app/api/me/itinerary/route.ts|TS2322|Type 'ItineraryItemLike[]' is not assignable to type 'JsonNull | InputJsonValue | undefined'.",
  "app/api/me/saved/route.ts|TS2345|Argument of type '(this: undefined, r: { event: { id: string; title: string; description: string | null; date: Date; endDate: Date | null; time: string | null; endTime: string | null; venueName: string; venueAddress: string | null; ... 29 more ...; communityFlags: string[]; }; }) => { ...; }[] | { ...; }[]' is not assignable to parameter of type '(this: undefined, value: { event: { id: string; title: string; description: string | null; date: Date; endDate: Date | null; time: string | null; endTime: string | null; venueName: string; venueAddress: string | null; ... 29 more ...; communityFlags: string[]; }; }, index: number, array: { ...; }[]) => { ...; } | re...'.",
  "app/local/local-client.tsx|TS2345|Argument of type 'string' is not assignable to parameter of type 'SetStateAction<\"mine\" | \"submit\" | \"browse\" | \"how\">'.",
- "app/search/page.tsx|TS2322|Type '{ date: string; endDate: string | null; startsAt: string | null; endsAt: string | null; lastVerifiedAt: string | null; updatedAt: string; promoTier: Tier; friendsGoing: string[]; ... 39 more ...; imageAsset: { ...; } | null; }[]' is not assignable to type 'EventData[]'.",
+ "app/search/page.tsx|TS2322|Type '{ date: string; endDate: string | null; startsAt: string | null; endsAt: string | null; lastVerifiedAt: string | null; updatedAt: string; promoTier: Tier; friendsGoing: string[]; ... 40 more ...; imageAsset: { ...; } | null; }[]' is not assignable to type 'EventData[]'.",
  "auth.ts|TS18047|'user' is possibly 'null'.",
  "auth.ts|TS18047|'user' is possibly 'null'.",
  "auth.ts|TS18047|'user' is possibly 'null'.",
