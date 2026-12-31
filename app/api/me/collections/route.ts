@@ -57,7 +57,7 @@ function cleanEvent(raw: unknown): CleanEvent | null {
     suburb: str(e.suburb, 120),
     city: str(e.city, 60),
     category: str(e.category, 60),
-    imageUrl: str(e.imageUrl, 1000),
+    imageUrl: str(e.imageUrl, 1000)?.trim() || null,
     isFree: e.isFree === true,
     price: str(e.price, 80),
     href: str(e.href, 500),
@@ -161,4 +161,10 @@ export async function POST(req: Request) {
     console.error('Collections write failed:', err)
     return NextResponse.json({ ok: false, unavailable: true }, { status: 503 })
   }
+}
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
 }

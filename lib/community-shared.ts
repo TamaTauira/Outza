@@ -97,6 +97,13 @@ const HELD_BACK_TITLE_ARMS = [
  */
 export const HELD_BACK_TITLE_NOT = { NOT: { OR: HELD_BACK_TITLE_ARMS } }
 
+/** The fields redactCommunityPublic judges by. Every public select that
+ * carries venueAddress/latitude/longitude/description/imageUrl for an
+ * event must carry these too, or the redaction silently cannot run. */
+export const COMMUNITY_REDACTION_SELECT = {
+  communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
+} as const
+
 export const PUBLIC_EVENT_AND = [
   { deletedAt: null },
   { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
@@ -213,6 +220,75 @@ export function omitCommunitySecrets<T extends Record<string, unknown>>(ev: T): 
   const next = { ...ev }
   for (const key of PRIVATE_EVENT_KEYS) delete next[key]
   return next
+}
+
+/**
+ * The gate fields themselves never ride a public payload: they state
+ * why a street address or picture was withheld (children in the
+ * photo, school flags, suburb-only visibility). communityKey stays —
+ * the website card reads it to choose holding art for an imageless
+ * community listing, and it names only the public section.
+ */
+export function stripCommunityGateFields<T extends Record<string, unknown>>(ev: T): T {
+  const next = { ...ev }
+  delete next.locationVisibility
+  delete next.childrenInImage
+  delete next.imageKidSafe
+  delete next.communityFlags
+  return next
+}
+
+/** A stored imageUrl that is only whitespace is no image at all. */
+export function hasStoredImage(imageUrl: string | null | undefined): boolean {
+  return typeof imageUrl === 'string' && imageUrl.trim().length > 0
+}
+
+const HELD_BACK_TITLE_TEXT =
+  /^(?:test(?:\s|$)|\[test|qa test(?:[\s\-:\u2013\u2014]|$)|\[qa(?:\]|\s|\-))|test test|private event|\[model (?:pending|unconfirmed)/i
+
+/**
+ * The PUBLIC_EVENT_AND judgement for a row already in hand (the
+ * image door reads one event by id, where no query filter ran):
+ * deleted, unapproved, hidden, in-review and held-back/private
+ * titles are not public, exactly as the query arms judge them.
+ */
+export function isPublicEventRow(ev: {
+  title?: string | null
+  deletedAt?: Date | string | null
+  approvalState?: string | null
+  hidden?: boolean | null
+  moderationStatus?: string | null
+} | null | undefined): boolean {
+  if (!ev || ev.deletedAt) return false
+  if (ev.approvalState && ev.approvalState !== 'APPROVED') return false
+  if (isHiddenFromPublic(ev)) return false
+  const title = ev.title ?? ''
+  return !HELD_BACK_TITLE_TEXT.test(title) && !heldBackTitle(title)
+}
+
+/**
+ * Whether this row's picture may be served/shown publicly: the row
+ * is public AND its image survives community redaction AND a real
+ * imageUrl is stored. An asset/display derivative without a stored
+ * imageUrl is the redacted/absent picture itself, never a way back
+ * to it (asset-only rows are imageless everywhere).
+ */
+export function publicImageAllowed(ev: Parameters<typeof isPublicEventRow>[0] & {
+  communityKey?: string | null
+  locationVisibility?: string | null
+  venueName?: string | null
+  venueAddress?: string | null
+  suburb?: string | null
+  latitude?: number | null
+  longitude?: number | null
+  description?: string | null
+  imageUrl?: string | null
+  childrenInImage?: boolean | null
+  imageKidSafe?: boolean | null
+  communityFlags?: string[] | null
+} | null | undefined): boolean {
+  if (!ev || !isPublicEventRow(ev)) return false
+  return hasStoredImage(redactCommunityPublic(ev).imageUrl)
 }
 
 export function listingCta(ev: {

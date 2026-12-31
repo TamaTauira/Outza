@@ -17,6 +17,9 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { FollowVenueButton } from './follow-button'
 import { firstHttpsShareUrl, openGraphImage } from '@/lib/share-image'
 import { VenueLinks } from './venue-links'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { hiddenFromPublic } from '@/lib/listing-visibility'
+import { sanitisePublicImage } from '@/lib/images/display-spec'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,15 +60,26 @@ export default async function VenueProfilePage({ params }: { params: Promise<{ i
       : Promise.resolve(false),
     access.allowed ? venueFollowerCount(id).catch(() => null) : Promise.resolve(null),
     prisma.event.findMany({
-      where: { venueId: id, duplicateOfId: null, deletedAt: null, date: { gte: sydneyToday() }, status: { not: 'CANCELLED' } },
+      // The board's public judgement, whole: held, hidden, in-review
+      // and unapproved listings never list on a venue page either.
+      where: { venueId: id, duplicateOfId: null, date: { gte: sydneyToday() }, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
       orderBy: [{ date: 'asc' }, { time: 'asc' }],
-      take: 6,
+      // Wider than the six shown: held-back/private titles and
+      // hidden sessions shape out below and must not starve the list.
+      take: 24,
       select: {
-        id: true, title: true, date: true, time: true, venueName: true, suburb: true, category: true,
+        id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true,
+        venueName: true, suburb: true, category: true,
         subTags: true, isLGBTI: true, isFree: true, price: true, priceMin: true, priceMax: true,
-        imageUrl: true, venueAddress: true, city: true, ticketUrl: true,
+        imageUrl: true, venueAddress: true, city: true, ticketUrl: true, description: true,
+        latitude: true, longitude: true,
+        ...COMMUNITY_REDACTION_SELECT,
       },
-    }).catch(() => []),
+    }).then((rows) => rows
+      .filter((row) => !heldBackTitle(row.title) && !hiddenFromPublic(row))
+      .slice(0, 6)
+      .map((row) => stripCommunityGateFields(sanitisePublicImage(redactCommunityPublic(row)))))
+      .catch(() => []),
   ])
   const tools = ownershipUiEnabled()
   const hours = venueHoursLine(venue)

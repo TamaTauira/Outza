@@ -36,17 +36,42 @@ export async function withAllowanceSavepoint(
       return true
     }
   }
-  await client.$executeRaw`SAVEPOINT follow_allowance`
+  // Every throw point fails open, and the cap verdict, once reached,
+  // is never bypassed by savepoint housekeeping:
+  // - SAVEPOINT itself throws: the transaction may be untouched or
+  //   aborted; try to clear any aborted state, then allow.
+  // - take() throws: roll back to the savepoint (guarded), release
+  //   (guarded), allow.
+  // - RELEASE throws after a verdict: the verdict stands — a cap
+  //   refusal (false) must not become an allow because cleanup
+  //   failed. Best-effort rollback/release to clear aborted state,
+  //   then return the verdict.
+  const quietly = async (run: () => Promise<unknown>) => { try { await run() } catch { /* best effort */ } }
+  let verdict: boolean
   try {
-    const allowed = await take()
-    await client.$executeRaw`RELEASE SAVEPOINT follow_allowance`
-    return allowed
+    await client.$executeRaw`SAVEPOINT follow_allowance`
   } catch (err) {
-    console.error('[follow-allowance] counter failed; allowing follow', err instanceof Error ? err.message : err)
-    await client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`
-    await client.$executeRaw`RELEASE SAVEPOINT follow_allowance`
+    console.error('[follow-allowance] savepoint failed; allowing follow', err instanceof Error ? err.message : err)
+    await quietly(() => client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`)
+    await quietly(() => client.$executeRaw`RELEASE SAVEPOINT follow_allowance`)
     return true
   }
+  try {
+    verdict = await take()
+  } catch (err) {
+    console.error('[follow-allowance] counter failed; allowing follow', err instanceof Error ? err.message : err)
+    await quietly(() => client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`)
+    await quietly(() => client.$executeRaw`RELEASE SAVEPOINT follow_allowance`)
+    return true
+  }
+  try {
+    await client.$executeRaw`RELEASE SAVEPOINT follow_allowance`
+  } catch (err) {
+    console.error('[follow-allowance] savepoint release failed; verdict stands', err instanceof Error ? err.message : err)
+    await quietly(() => client.$executeRaw`ROLLBACK TO SAVEPOINT follow_allowance`)
+    await quietly(() => client.$executeRaw`RELEASE SAVEPOINT follow_allowance`)
+  }
+  return verdict
 }
 
 export async function takeFollowAllowance(userId: string, tx?: unknown): Promise<boolean> {

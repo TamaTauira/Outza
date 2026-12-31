@@ -49,3 +49,9 @@ export async function POST(req: Request) {
   if (!made) return NextResponse.json({ error: 'Could not mint that link. Try again.' }, { status: 500 })
   return NextResponse.json({ ok: true, url: `${siteUrl()}/s/${made.code}`, code: made.code })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST', 'cache-control': 'no-store' } })
+}

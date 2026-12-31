@@ -8,6 +8,7 @@ import { buildProfile, digestPlacementAllowed, hasEmailAsk, rankDigest, type Tas
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
 import { emailActivityAllowed } from '@/lib/email-activity'
 import { declaredPhotoIsLowQuality, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, hasStoredImage, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
@@ -21,6 +22,7 @@ export const nlEventSelect = {
   suburb: true, city: true, category: true, subTags: true, isFree: true, isLGBTI: true, price: true, priceMin: true, priceMax: true, feesIncluded: true,
   imageUrl: true, imageColor: true, imageWidth: true, imageHeight: true, imageDisplay: true, ticketUrl: true, source: true, sources: true, status: true, statusSource: true, lastVerifiedAt: true, updatedAt: true,
   createdAt: true, latitude: true, longitude: true, ageRestriction: true, recurrence: true, duplicateOfId: true, promoterId: true, views: true, ticketClicks: true,
+  ...COMMUNITY_REDACTION_SELECT,
   imageAsset: { select: { id: true, originalPath: true, sourceUrl: true, isPublic: true, status: true } },
   _count: { select: { savedBy: true, attendees: true } },
 } as const
@@ -37,18 +39,27 @@ export type NlEvent = Row & {
   popularity: number
 }
 
-function decorate(row: Row): Row & { hasImage: boolean; imageLowQuality: boolean; popularity: number } {
+function decorate(input: Row): Row & { hasImage: boolean; imageLowQuality: boolean; popularity: number } {
+  // Community redaction before ranking, copy, render or directions
+  // read the row: a school/suburb-only listing enters the digest
+  // only in its public shape (no street, no pin, no children
+  // picture, description streets stripped), gate fields stripped.
+  const row = stripCommunityGateFields(redactCommunityPublic(input))
+  const imaged = hasStoredImage(row.imageUrl)
   return {
     ...row,
-    hasImage: !!(row.imageUrl || (row.imageAsset && row.imageAsset.status !== 'FAILED')),
-    imageLowQuality: storedPhotoIsLowQuality(row.imageWidth, row.imageHeight) || declaredPhotoIsLowQuality(row.imageUrl),
+    // Picture-derived fields clear with a redacted/absent picture.
+    ...(imaged ? {} : { imageUrl: null, imageColor: null, imageWidth: null, imageHeight: null, imageDisplay: null, imageAsset: null }),
+    // Asset-only is imageless, as on every public surface.
+    hasImage: imaged,
+    imageLowQuality: imaged && (storedPhotoIsLowQuality(row.imageWidth, row.imageHeight) || declaredPhotoIsLowQuality(row.imageUrl)),
     popularity: popularity({
       saves: row._count.savedBy,
       attendees: row._count.attendees,
       views: row.views,
       ticketClicks: row.ticketClicks,
       sources: row.sources,
-      imageUrl: row.imageUrl,
+      imageUrl: imaged ? row.imageUrl : null,
     }),
   }
 }
@@ -59,7 +70,7 @@ const anchor = (e: { id: string; title: string; category: string; venueName: str
 
 async function loadPool(city: string, from: Date, to: Date) {
   return prisma.event.findMany({
-    where: { city, date: { gte: from, lt: to }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [{ deletedAt: null }, { hidden: false }, { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] }] },
+    where: { city, date: { gte: from, lt: to }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] },
     orderBy: [{ date: 'asc' }], take: 600, select: nlEventSelect,
   })
 }
@@ -120,7 +131,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
   const [pool, savedRows, attended, clicks, recent, signals, venueFollows, promoterFollows, togetherItems, promos] = await Promise.all([
     loadPool(city, from, to),
     prisma.savedEvent.findMany({
-      where: { userId, event: { date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null } },
+      where: { userId, event: { date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] } },
       orderBy: { event: { date: 'asc' } },
       take: 40,
       select: { event: { select: nlEventSelect } },
@@ -162,7 +173,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     prisma.promotion.findMany({
       where: {
         ...activePromoWhere(), tier: { in: ['SPOTLIGHT', 'GOLD'] },
-        event: { city, date: { gte: from, lte: new Date(from.getTime() + BOOST_HORIZON_DAYS * 86400e3) }, status: { in: BOOKABLE }, duplicateOfId: null },
+        event: { city, date: { gte: from, lte: new Date(from.getTime() + BOOST_HORIZON_DAYS * 86400e3) }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] },
       },
       select: { tier: true, eventId: true, createdAt: true },
     }),
@@ -175,7 +186,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
   const missingTogether = together.map((row) => row.id).filter((id) => !byId.has(id))
   if (missingTogether.length) {
     const extra = await prisma.event.findMany({
-      where: { id: { in: missingTogether }, date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null },
+      where: { id: { in: missingTogether }, date: { gte: from, lt: savedUntil }, status: { in: BOOKABLE }, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND] },
       select: nlEventSelect,
     })
     for (const row of extra) byId.set(row.id, row)
@@ -247,7 +258,7 @@ type PromoRow = { tier: string; eventId: string; createdAt: Date }
  */
 async function pickSponsored(promos: PromoRow[], o: { from: Date; to: Date; todayKey: string; nowMin: number; lastIssue: Set<string>; free: (e: NlEvent) => boolean; take: (e: NlEvent) => void; allow: (e: Row) => boolean }) {
   if (!promos.length) return { sponsored: [] as Picked['sponsored'], missedBoosts: 0 }
-  const rows = await prisma.event.findMany({ where: { id: { in: [...new Set(promos.map((p) => p.eventId))] } }, select: nlEventSelect })
+  const rows = await prisma.event.findMany({ where: { id: { in: [...new Set(promos.map((p) => p.eventId))] }, AND: [...PUBLIC_EVENT_AND] }, select: nlEventSelect })
   const byId = new Map(rows.map((r) => [r.id, r]))
   const startsTooSoon = (e: Row) => {
     if (e.date.toISOString().slice(0, 10) !== o.todayKey || !e.time) return false

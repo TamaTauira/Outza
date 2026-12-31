@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cityCoolingDown, clearFillCooldown, degradedLandingResult, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, namesAnotherTown, slugify } from './seo'
@@ -1102,4 +1102,36 @@ test('the warmed suburbs, totals and guide model entries stay fresh for the warm
   assert.match(totalsCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the totals entry uses the warmed window')
   const modelCache = src.slice(src.indexOf('const cachedGuideModel'), src.indexOf('export interface CityGuideModel'))
   assert.match(modelCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the guide model entry uses the warmed window')
+})
+
+test('landing shaping redacts community rows and strips gate fields', () => {
+  const kept = shapeLandingRows([sub({
+    id: 'school', title: 'School Fete', venueName: '5 Park Road Hall',
+    venueAddress: '5 Park Road, Randwick NSW 2031', suburb: 'Randwick',
+    description: 'Meet at 5 Park Road.', latitude: -33.91, longitude: 151.24,
+    imageUrl: 'https://img.example/kids.jpg', communityKey: 'school-fundraisers',
+    locationVisibility: 'PRECISE', childrenInImage: false, imageKidSafe: false,
+    communityFlags: ['SCHOOL_IMAGE'],
+  })], sydney) as any[]
+  assert.equal(kept.length, 1)
+  assert.equal(kept[0].venueAddress, null)
+  assert.equal(kept[0].latitude, null)
+  assert.equal(kept[0].longitude, null)
+  assert.equal(kept[0].imageUrl, null)
+  assert.ok(!String(kept[0].description).includes('Park Road'))
+  for (const k of ['locationVisibility','childrenInImage','imageKidSafe','communityFlags']) assert.ok(!(k in kept[0]), k)
+  assert.equal(shapeLandingRows([sub({ id: 'private', title: 'Private Party' })], sydney).length, 0, 'held-back private title dropped')
+})
+
+test('event JSON-LD redacts a school row at the structured-data boundary', () => {
+  const ld = eventJsonLd(ev({
+    title: 'School Fete', venueName: '5 Park Road Hall', venueAddress: '5 Park Road, Randwick NSW 2031',
+    suburb: 'Randwick', description: 'Meet at 5 Park Road.', latitude: -33.91, longitude: 151.24,
+    imageUrl: 'https://img.example/kids.jpg', communityKey: 'school-fundraisers',
+    locationVisibility: 'PRECISE', childrenInImage: false, imageKidSafe: false, communityFlags: [],
+  }) as any, 'https://example.test') as any
+  const json = JSON.stringify(ld)
+  assert.ok(!json.includes('Park Road'), 'no street in JSON-LD')
+  assert.ok(!json.includes('kids.jpg'), 'no withheld picture in JSON-LD')
+  assert.equal(ld.location.geo, undefined)
 })

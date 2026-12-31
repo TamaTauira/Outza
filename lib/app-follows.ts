@@ -125,14 +125,39 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
  * anything else (a path fragment, a javascript: value) is null.
  */
 const SOCIAL_HOSTS: Record<string, string[]> = {
-  'instagram.com': ['instagram.com', 'www.instagram.com'],
-  'facebook.com': ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'fb.com', 'www.fb.com'],
-  'threads.net': ['threads.net', 'www.threads.net'],
-  'tiktok.com': ['tiktok.com', 'www.tiktok.com'],
-  'x.com': ['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'],
-  'twitter.com': ['twitter.com', 'www.twitter.com', 'x.com', 'www.x.com'],
-  'youtube.com': ['youtube.com', 'www.youtube.com', 'm.youtube.com'],
+  'instagram.com': ['instagram.com', 'www.instagram.com', 'm.instagram.com'],
+  'facebook.com': ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'l.facebook.com', 'fb.com', 'www.fb.com', 'm.fb.com'],
+  'threads.net': ['threads.net', 'www.threads.net', 'threads.com', 'www.threads.com'],
+  'threads.com': ['threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'],
+  'tiktok.com': ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'],
+  'x.com': ['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'],
+  'twitter.com': ['twitter.com', 'www.twitter.com', 'mobile.twitter.com', 'x.com', 'www.x.com', 'mobile.x.com'],
+  'youtube.com': ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'],
   'linkedin.com': ['linkedin.com', 'www.linkedin.com'],
+}
+
+/** Path first-segments that are site plumbing, never a profile. */
+const SOCIAL_RESERVED_PATHS = new Set([
+  'login', 'signup', 'sign-up', 'signin', 'sign-in', 'share', 'sharer', 'watch', 'results',
+  'search', 'explore', 'home', 'settings', 'privacy', 'terms', 'help', 'about', 'accounts',
+  'oauth', 'dialog', 'plugins', 'tr', 'redirect', 'out', 'intent',
+])
+
+function socialPathSane(host: string, url: URL): boolean {
+  const segments = url.pathname.split('/').filter(Boolean)
+  if (!segments.length) return false
+  if (segments.some((seg) => seg === '.' || seg === '..')) return false
+  const first = segments[0].toLowerCase()
+  if (SOCIAL_RESERVED_PATHS.has(first)) return false
+  // LinkedIn profiles live under a typed prefix; anything else on
+  // the host (jobs, feed, pulse) is not this venue's profile link.
+  if (host === 'linkedin.com' && !['in', 'company', 'school', 'showcase'].includes(first)) return false
+  // YouTube channels are @handle / channel / c / user; a bare
+  // youtube.com/<word> is a site path, while youtu.be/<id> is the
+  // short-link form people paste for a channel video.
+  if (host === 'youtube.com' && url.hostname.toLowerCase() !== 'youtu.be'
+    && !(first.startsWith('@') || ['channel', 'c', 'user'].includes(first))) return false
+  return true
 }
 
 export function safeSocialUrl(value: string | null | undefined, host: string): string | null {
@@ -142,19 +167,29 @@ export function safeSocialUrl(value: string | null | undefined, host: string): s
     // Host allowlist per network: a stored URL for another host —
     // including userinfo tricks (https://instagram.com@evil.example)
     // and lookalikes (instagram.com.evil.example) — is not this
-    // network's profile link and never leaves.
+    // network's profile link and never leaves. https only: a plain
+    // http profile link does not leave either.
+    if (!/^https:\/\//i.test(trimmed)) return null
     const clean = safeHttpUrl(trimmed)
     if (!clean) return null
     let url: URL
     try { url = new URL(clean) } catch { return null }
     if (url.username || url.password || url.port) return null
-    const allowed = SOCIAL_HOSTS[host.toLowerCase()] ?? [host.toLowerCase()]
-    return allowed.includes(url.hostname.toLowerCase()) ? clean : null
+    const wanted = host.toLowerCase()
+    const hostname = url.hostname.toLowerCase()
+    const allowed = SOCIAL_HOSTS[wanted] ?? [wanted]
+    // LinkedIn country subdomains (au.linkedin.com and kin) are the
+    // same network; no other network gets a subdomain wildcard.
+    const hostOk = allowed.includes(hostname)
+      || (wanted === 'linkedin.com' && /^[a-z]{2,3}\.linkedin\.com$/.test(hostname))
+    if (!hostOk) return null
+    return socialPathSane(wanted, url) ? clean : null
   }
   const handle = trimmed.replace(/^@/, '')
   // Dot-only / dot-edged handles ('..', '.name', 'name..x') resolve
   // as path traversal against the profile host, never as a profile.
   if (!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(handle) || handle.length > 64) return null
+  if (SOCIAL_RESERVED_PATHS.has(handle.toLowerCase())) return null
   return `https://${host}/${handle}`
 }
 
@@ -525,6 +560,21 @@ export type ListedVenueRow = { venueName: string; city: string }
  * first city, then name, alphabetical (case-insensitive) — the
  * follow is canonical either way, never caller-invented.
  */
+/**
+ * Codepoint order on the lowercased value, then the raw value —
+ * never localeCompare, whose answer depends on the runtime's ICU
+ * locale/collation and can disagree with the database's ORDER BY
+ * collation, so a capped fetch and this sort could pick different
+ * winners for the same rows.
+ */
+function compareFolded(a: string, b: string): number {
+  const la = a.toLowerCase()
+  const lb = b.toLowerCase()
+  if (la !== lb) return la < lb ? -1 : 1
+  if (a !== b) return a < b ? -1 : 1
+  return 0
+}
+
 export function resolveListedVenue(
   rows: ListedVenueRow[],
   city: string | null | undefined,
@@ -535,12 +585,11 @@ export function resolveListedVenue(
   )
   if (!pool.length) return null
   const sorted = [...pool].sort((a, b) =>
-    a.city.toLowerCase().localeCompare(b.city.toLowerCase()) ||
-    a.venueName.toLowerCase().localeCompare(b.venueName.toLowerCase()))
+    compareFolded(a.city, b.city) || compareFolded(a.venueName, b.venueName))
   return { venueName: sorted[0].venueName, city: sorted[0].city }
 }
 
-export type VenueRecordRow = { key: string; name: string; city: string }
+export type VenueRecordRow = { key: string; name: string; city: string; id?: string }
 
 /**
  * Resolve a caller-named venue against venue RECORDS, the twin of
@@ -554,15 +603,20 @@ export function resolveVenueRecord(
   rows: VenueRecordRow[],
   input: { key: string; city: string | null | undefined },
 ): VenueRecordRow | null {
-  const byKey = rows.find((row) => row.key === input.key)
+  const byKey = rows
+    .filter((row) => row.key === input.key)
+    // Duplicate keys resolve deterministically (first id), never by
+    // whichever row the database returned first.
+    .sort((a, b) => compareFolded(a.id ?? '', b.id ?? '') || compareFolded(a.name, b.name) || compareFolded(a.city, b.city))[0]
   if (byKey) return byKey
   const wanted = (input.city ?? '').trim().toLowerCase()
   const pool = rows.filter((row) => row.name?.trim() && row.city?.trim() && (!wanted || row.city.trim().toLowerCase() === wanted))
   if (!pool.length) return null
   return [...pool].sort((a, b) =>
-    a.city.toLowerCase().localeCompare(b.city.toLowerCase()) ||
-    a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
-    a.key.toLowerCase().localeCompare(b.key.toLowerCase()))[0]
+    compareFolded(a.city, b.city) ||
+    compareFolded(a.name, b.name) ||
+    compareFolded(a.key, b.key) ||
+    compareFolded(a.id ?? '', b.id ?? ''))[0]
 }
 
 /**
@@ -573,15 +627,34 @@ export function resolveVenueRecord(
  * Within each bucket: date, then time (untimed last), then id.
  */
 export function compareNextEventCandidates(
-  a: { date: Date; time: string | null; id: string },
-  b: { date: Date; time: string | null; id: string },
-  today: Date,
+  a: { date: Date; time: string | null; id: string; city?: string | null },
+  b: { date: Date; time: string | null; id: string; city?: string | null },
+  today: Date | ((city: string | null | undefined) => Date),
 ): number {
-  const bucket = (row: { date: Date }) => (row.date.getTime() >= today.getTime() ? 0 : 1)
+  // The upcoming/ongoing bucket is judged on the event's own city
+  // today: a Perth event dated Perth-today is upcoming even when
+  // Sydney has already rolled to tomorrow.
+  const todayFor = typeof today === 'function' ? today : () => today
+  const bucket = (row: { date: Date; city?: string | null }) =>
+    (row.date.getTime() >= todayFor(row.city).getTime() ? 0 : 1)
+  // Times compare as minutes, never as strings: '9:00' sorts after
+  // '10:00' lexically, and a 12-hour spelling must not win either.
+  const minutes = (time: string | null) => {
+    const m = time?.trim().match(/^(\d{1,2}):(\d{2})(?:\s*([ap])\.?m\.?)?$/i)
+    if (!m) return Number.POSITIVE_INFINITY
+    let h = Number(m[1])
+    const min = Number(m[2])
+    if (min > 59) return Number.POSITIVE_INFINITY
+    if (m[3]) {
+      if (h < 1 || h > 12) return Number.POSITIVE_INFINITY
+      h = (h % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0)
+    } else if (h > 23) return Number.POSITIVE_INFINITY
+    return h * 60 + min
+  }
   return bucket(a) - bucket(b) ||
     a.date.getTime() - b.date.getTime() ||
-    (a.time ?? '99:99').localeCompare(b.time ?? '99:99') ||
-    a.id.localeCompare(b.id)
+    (minutes(a.time) === minutes(b.time) ? 0 : minutes(a.time) - minutes(b.time)) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
 /**

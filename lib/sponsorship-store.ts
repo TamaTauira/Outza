@@ -310,7 +310,11 @@ export async function featuredBoosts(city: string, today: Date) {
       startsAt: { lte: now },
       endsAt: { gt: now },
       // A boost buys placement, not a public-filter bypass.
-      event: { date: { gte: today }, duplicateOfId: null, deletedAt: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
+      event: {
+        // Paid ongoing multi-day runs stay eligible inside their span.
+        OR: [{ date: { gte: today } }, { date: { lt: today }, endDate: { gte: today } }, { endsAt: { gt: now } }],
+        duplicateOfId: null, deletedAt: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND],
+      },
       ...(city ? { city } : {}),
     },
     take: 40,

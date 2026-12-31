@@ -597,6 +597,6 @@ export function eventToItem(ev: { id: string; title: string; date: string; endDa
     id: ev.id, kind: 'event', title: ev.title, date: String(ev.date).slice(0, 10), ...(endDate ? { endDate } : {}), time: ev.time ?? null, endTime: ev.endTime ?? null,
     venueName: ev.venueName ?? null, suburb: ev.suburb ?? null, note: null, ...(ev.href ? { href: ev.href } : {}),
     place, city: ev.city ?? null, ...(lat != null && lng != null ? { lat, lng } : {}),
-    ...(ev.imageUrl ? { imageUrl: ev.imageUrl } : {}),
+    ...(ev.imageUrl?.trim() ? { imageUrl: ev.imageUrl.trim() } : {}),
   }
 }

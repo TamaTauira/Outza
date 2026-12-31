@@ -8,6 +8,7 @@ import { emailDateRange, emailMetaLine } from '@/lib/email-brand'
 import { unsubscribeApiUrl, unsubscribeUrl } from '@/lib/newsletter/links'
 import { eventPath } from '@/lib/seo'
 import { mapsDirectionsUrl } from '@/lib/place'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, hasStoredImage, redactCommunityPublic } from '@/lib/community-shared'
 import {
   composeWatchEmail,
   emailPlace,
@@ -27,7 +28,8 @@ const eventBits = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true,
   city: true, category: true, suburb: true, seriesKey: true, status: true, duplicateOfId: true, isFree: true,
   price: true, priceMin: true, priceMax: true, allDay: true, imageUrl: true, imageColor: true,
-  latitude: true, longitude: true,
+  latitude: true, longitude: true, description: true,
+  ...COMMUNITY_REDACTION_SELECT,
   imageAsset: { select: { status: true } },
   venue: { select: { claimStatus: true } },
 } as const
@@ -54,13 +56,18 @@ function watchMeta(events: { date: Date | string; city?: string | null }[], citi
   return emailMetaLine(city, emailDateRange(band.from, band.toExclusive))
 }
 
-function cardImage(ev: { id: string; imageUrl: string | null; imageAsset: { status: string } | null }): string | null {
-  const assetOk = !!ev.imageAsset && ev.imageAsset.status !== 'FAILED'
-  if (!ev.imageUrl && !assetOk) return null
+function cardImage(ev: { id: string; imageUrl: string | null }): string | null {
+  // Asset-only is imageless: the derivative of an absent/redacted
+  // picture never becomes the mail card's picture.
+  if (!hasStoredImage(ev.imageUrl)) return null
   return `${CANONICAL_SITE_URL}/api/nl/img?e=${encodeURIComponent(ev.id)}&k=thumb`
 }
 
-function toMail(ev: Listed): MailEvent {
+function toMail(input: Listed): MailEvent {
+  // Public shape only: school/suburb-only street, pin and children
+  // picture are redacted before place, directions or image read
+  // the row — directions for a redacted school resolve to null.
+  const ev = redactCommunityPublic(input)
   const price = emailPrice(ev)
   return {
     id: ev.id,
@@ -72,7 +79,7 @@ function toMail(ev: Listed): MailEvent {
     price: price?.text ?? null,
     priceKind: price?.kind ?? null,
     category: ev.category,
-    imageColor: ev.imageColor,
+    imageColor: hasStoredImage(ev.imageUrl) ? ev.imageColor : null,
     directionsHref: mapsDirectionsUrl({
       latitude: ev.latitude,
       longitude: ev.longitude,
@@ -87,7 +94,7 @@ function toMail(ev: Listed): MailEvent {
 
 async function savedUpcoming(userId: string, now = new Date()) {
   const rows = await prisma.savedEvent.findMany({
-    where: { userId, event: { deletedAt: null } },
+    where: { userId, event: { AND: [...PUBLIC_EVENT_AND] } },
     orderBy: { event: { date: 'asc' } },
     take: 40,
     select: { event: { select: eventBits } },
@@ -129,6 +136,7 @@ async function matchingNew(
       // city's today, so a city still on yesterday (Perth on Monday
       // evening) keeps its listings; the per-event filter judges exactly.
       date: { gte: matchCandidateFloor(cities, now) },
+      AND: [...PUBLIC_EVENT_AND],
       OR: or,
     },
     orderBy: [{ date: 'asc' }, { time: 'asc' }],

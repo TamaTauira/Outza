@@ -14,3 +14,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   await prisma.localListing.update({ where: { id }, data: { status: 'REMOVED' } })
   return NextResponse.json({ ok: true })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'DELETE', 'cache-control': 'no-store' } })
+}

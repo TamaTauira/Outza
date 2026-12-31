@@ -3,7 +3,7 @@ import { cookies } from 'next/headers'
 import { prisma } from '@/lib/db'
 import { recordLandingFromCookieJar } from '@/lib/landing-stats'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { isHiddenFromPublic, omitCommunitySecrets, redactCommunityPublic } from '@/lib/community-shared'
+import { hasStoredImage, isHiddenFromPublic, omitCommunitySecrets, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { SAVED_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
@@ -106,12 +106,12 @@ async function list(userId: string) {
       // dropping the save from the list altogether.
       if (isHiddenFromPublic(r.event)) return [tombstoneOf(r.event)]
       const event = r.event
-      const opened = omitCommunitySecrets(redactCommunityPublic({
+      const opened = stripCommunityGateFields(omitCommunitySecrets(redactCommunityPublic({
         ...event,
         description: event.description?.slice(0, 400) ?? null,
         lastVerifiedAt: event.lastVerifiedAt?.toISOString() ?? null,
-      }))
-      return [opened]
+      })))
+      return [{ ...opened, imageUrl: hasStoredImage(opened.imageUrl) ? opened.imageUrl!.trim() : null }]
     }),
   })
 }
@@ -234,4 +234,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true })
   }
   return list(me.id)
+}
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
 }

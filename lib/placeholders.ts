@@ -203,7 +203,7 @@ export function placeholderAbsolute(category: string | null | undefined, slot: P
 
 /** A real http(s) picture, otherwise the genre holding image for the slot. */
 export function eventPictureSrc(imageUrl: string | null | undefined, category: string | null | undefined, slot: PlaceholderSlot = 'hero', subTags?: string[] | null): string {
-  if (imageUrl && /^https?:\/\//i.test(imageUrl)) return imageUrl
+  if (imageUrl?.trim() && /^https?:\/\//i.test(imageUrl.trim())) return imageUrl.trim()
   return placeholderPath(category, slot, subTags)
 }
 
@@ -212,7 +212,7 @@ export function hasListingPhoto(
   imageUrl?: string | null,
   variants?: { sizes?: Partial<Record<string, number[] | undefined>> } | null,
 ): boolean {
-  if (imageUrl && /^https?:\/\//i.test(imageUrl)) return true
+  if (imageUrl?.trim() && /^https?:\/\//i.test(imageUrl.trim())) return true
   const sizes = variants?.sizes
   if (!sizes) return false
   return Object.values(sizes).some((widths) => !!widths?.length)

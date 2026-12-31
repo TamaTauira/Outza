@@ -626,24 +626,24 @@ test('detail, related, home and featured shaping sanitise manifests nested', () 
   const detail = read('./event-detail.ts')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(rest))'), 'detail event sanitised')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(redactCommunityPublic(row)))'), 'related rows sanitised')
-  assert.ok(detail.includes("'event-core-v20'"), 'detail cache key bumped past raw manifests')
+  assert.ok(detail.includes("'event-core-v21'"), 'detail cache key bumped past raw manifests')
   const home = read('../app/api/me/home/route.ts')
   assert.ok(home.includes('sanitisePublicImage(presentListing(opened))'), 'home rail sanitised')
   const featured = read('../app/api/featured/route.ts')
   assert.ok(featured.includes('sanitisePublicImage(rest'), 'featured asset sanitised, null-image included')
   assert.ok(featured.includes('redactCommunityPublic(row'), 'featured redaction on every arm')
   assert.ok(featured.includes('AND: [...PUBLIC_EVENT_AND]'), 'promotions arm public-filtered')
-  assert.ok(featured.includes("'featured-v14'"), 'featured cache key bumped')
+  assert.ok(featured.includes("'featured-v15'"), 'featured cache key bumped')
   const boosts = read('./sponsorship-store.ts')
   assert.ok(boosts.includes('AND: [...PUBLIC_EVENT_AND]'), 'featuredBoosts public-filtered')
   const listing = read('../app/local/listing-load.ts')
   assert.ok(listing.includes('imageUrl ? publicImageAsset(imageAsset) : null'), 'local detail asset public or null')
   assert.ok(!listing.includes('as ClientImage'), 'local detail never casts the raw asset into the payload')
   const seo = read('./seo-server.ts')
-  assert.ok(seo.includes('events.map((e) => sanitisePublicImage(e))'), 'landing slice sanitised')
-  assert.ok(seo.includes("'landing-data-v2'"), 'landing cache key bumped')
+  assert.ok(seo.includes('stripCommunityGateFields(sanitisePublicImage(redactCommunityPublic(e)))'), 'landing slice sanitised')
+  assert.ok(seo.includes("'landing-data-v3'"), 'landing cache key bumped')
   const board = read('./board-feed.ts')
-  assert.ok(board.includes("'board-events-v18'"), 'board cache key bumped past blur fields')
+  assert.ok(board.includes("'board-events-v19'"), 'board cache key bumped past blur fields')
 })
 
 test('board card clears blur/colour/dims with a redacted image, keeps them when present', () => {
@@ -707,4 +707,64 @@ test('allowance counter failure inside the transaction fails open via savepoint 
   statements.length = 0
   assert.equal(await withAllowanceSavepoint(client as any, async () => false), false, 'cap verdict passes through')
   assert.deepEqual(statements, ['SAVEPOINT follow_allowance', 'RELEASE SAVEPOINT follow_allowance'])
+})
+
+test('social allowlist: plausible hosts pass, http and non-profile paths refuse', () => {
+  assert.equal(safeSocialUrl('https://web.facebook.com/enmore', 'facebook.com'), 'https://web.facebook.com/enmore')
+  assert.equal(safeSocialUrl('https://l.facebook.com/enmore', 'facebook.com'), 'https://l.facebook.com/enmore')
+  assert.equal(safeSocialUrl('https://www.threads.com/@enmore', 'threads.net'), 'https://www.threads.com/@enmore')
+  assert.equal(safeSocialUrl('https://threads.net/@enmore', 'threads.net'), 'https://threads.net/@enmore')
+  assert.equal(safeSocialUrl('https://youtu.be/abc123', 'youtube.com'), 'https://youtu.be/abc123')
+  assert.equal(safeSocialUrl('https://au.linkedin.com/company/enmore', 'linkedin.com'), 'https://au.linkedin.com/company/enmore')
+  assert.equal(safeSocialUrl('https://m.instagram.com/enmore', 'instagram.com'), 'https://m.instagram.com/enmore')
+  assert.equal(safeSocialUrl('http://instagram.com/enmore', 'instagram.com'), null, 'https only')
+  assert.equal(safeSocialUrl('https://instagram.com/', 'instagram.com'), null, 'root is not a profile')
+  assert.equal(safeSocialUrl('https://instagram.com/login', 'instagram.com'), null, 'reserved path')
+  assert.equal(safeSocialUrl('https://facebook.com/sharer/sharer.php', 'facebook.com'), null, 'share path')
+  assert.equal(safeSocialUrl('https://linkedin.com/feed', 'linkedin.com'), null, 'linkedin needs a profile path')
+  assert.equal(safeSocialUrl('https://youtube.com/watch?v=abc', 'youtube.com'), null, 'watch path is not a channel')
+  assert.equal(safeSocialUrl('https://youtube.com/@enmore', 'youtube.com'), 'https://youtube.com/@enmore')
+  assert.equal(safeSocialUrl('https://evil.au.linkedin.com/company/x', 'linkedin.com'), null, 'deep subdomain refused')
+})
+
+test('venue record ambiguity: duplicate exact keys and collation resolve deterministically', () => {
+  const dupes = [
+    { id: 'v2', key: 'sydney|hall', name: 'Hall', city: 'Sydney' },
+    { id: 'v1', key: 'sydney|hall', name: 'Hall', city: 'Sydney' },
+  ]
+  assert.equal(resolveVenueRecord(dupes, { key: 'sydney|hall', city: null })?.id, 'v1', 'duplicate exact keys by id, not row order')
+  assert.equal(resolveVenueRecord([...dupes].reverse(), { key: 'sydney|hall', city: null })?.id, 'v1')
+  const rows = [
+    { id: 'b', key: 'perth|hall', name: 'Hall', city: 'Perth' },
+    { id: 'a', key: 'adelaide|hall', name: 'Hall', city: 'Adelaide' },
+  ]
+  assert.equal(resolveVenueRecord(rows, { key: 'hall', city: null })?.city, 'Adelaide', 'folded codepoint order, no locale collation')
+})
+
+test('next-event ordering: city-local bucket and numeric time', () => {
+  const perthToday = new Date('2026-12-31T00:00:00Z')
+  const sydneyToday = new Date('2027-01-01T00:00:00Z')
+  const todayFor = (city?: string | null) => city === 'Perth' ? perthToday : sydneyToday
+  const perthTonight = { id: 'p', city: 'Perth', date: perthToday, time: '9:00' }
+  const sydneyOngoing = { id: 's', city: 'Sydney', date: perthToday, time: '10:00' }
+  const sorted = [sydneyOngoing, perthTonight].sort((x, y) => compareNextEventCandidates(x, y, todayFor))
+  assert.deepEqual(sorted.map((r) => r.id), ['p', 's'], 'Perth row is upcoming on its own city today')
+  const nine = { id: 'nine', city: 'Sydney', date: sydneyToday, time: '9:00' }
+  const ten = { id: 'ten', city: 'Sydney', date: sydneyToday, time: '10:00' }
+  assert.deepEqual([ten, nine].sort((x, y) => compareNextEventCandidates(x, y, todayFor)).map((r) => r.id), ['nine', 'ten'], '9:00 before 10:00 numerically')
+})
+
+test('allowance savepoint: every throw point fails open, cap verdict survives release failure', async () => {
+  const failing = (failOn: string[]) => ({
+    $executeRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join('?')
+      if (failOn.some((f) => sql.startsWith(f))) throw new Error(`down: ${sql}`)
+      return 1
+    },
+  })
+  assert.equal(await withAllowanceSavepoint(failing(['SAVEPOINT']) as any, async () => false), true, 'savepoint throws: fail open')
+  assert.equal(await withAllowanceSavepoint(failing(['ROLLBACK', 'RELEASE']) as any, async () => { throw new Error('take down') }), true, 'take + housekeeping throw: fail open')
+  assert.equal(await withAllowanceSavepoint(failing(['RELEASE']) as any, async () => true), true, 'release throws after allow: allow stands')
+  assert.equal(await withAllowanceSavepoint(failing(['RELEASE']) as any, async () => false), false, 'release throws after cap verdict: cap stands, never bypassed')
+  assert.equal(await withAllowanceSavepoint(failing(['SAVEPOINT', 'ROLLBACK', 'RELEASE']) as any, async () => false), true, 'all housekeeping throws: fail open')
 })

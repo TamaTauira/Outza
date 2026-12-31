@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { BOARD_SELECT } from '@/lib/board-feed'
 import { sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, redactCommunityPublic } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { presentListing } from '@/lib/categories'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
 import { isPastEvent } from '@/lib/seo'
@@ -44,7 +44,8 @@ function shapePublic(rows: PoolRow[]) {
       const opened = redactCommunityPublic(row)
       const listed = sanitisePublicImage(presentListing(opened))
       const hidePin = (!!listed.communityKey && listed.locationVisibility !== 'PRECISE') || !!listed.isOnline
-      return hidePin ? { ...listed, latitude: null, longitude: null } : listed
+      const shaped = stripCommunityGateFields(listed)
+      return hidePin ? { ...shaped, latitude: null, longitude: null } : shaped
     })
     .filter((row) => !isPastEvent(row) && !hiddenFromPublic(row))
   return collapseShowings(presented)
@@ -85,7 +86,7 @@ export async function GET(request: NextRequest) {
     startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true,
     suburb: true, city: true, isOnline: true, category: true,
     subTags: true, status: true, duplicateOfId: true, deletedAt: true,
-    communityKey: true, locationVisibility: true, communityFlags: true,
+    communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
   } as const
 
   const [user, venueFollows, promoterFollows, savedRows, pickRows] = await Promise.all([
@@ -314,4 +315,10 @@ export async function GET(request: NextRequest) {
     { city: boardCity, hasSignals: true, rail, reasons: railReasons(ranked), strip },
     { headers: PRIVATE_NO_STORE },
   )
+}
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET', 'cache-control': 'no-store' } })
 }

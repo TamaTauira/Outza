@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import sharp from 'sharp'
 import { CANONICAL_SITE_URL } from '../site-url'
 import { setSafeFetchLookupForTests } from '../safe-fetch'
-import { emailImageSrc, emailImageVersion, renderEmailImage, renderEmailImageWithMeta, type ImgSource } from './images'
+import { emailImageSrc, emailImageVersion, renderEmailImage, renderEmailImageWithMeta, sourceForEmail, type ImgSource } from './images'
 
 /**
  * The byte-level gate and the versioned URL are the email path's half of
@@ -115,4 +115,15 @@ test('the gate boundary: a 300px long edge renders, a 299px one is refused', asy
   } finally {
     no()
   }
+})
+
+test('email image: asset-only and whitespace rows get the placeholder, never the image door', () => {
+  const assetOnly = { id: 'ev1', category: 'Music', imageUrl: null, imageAsset: { sourceUrl: 'https://img.example/p.jpg', status: 'OK' } } as ImgSource
+  assert.ok(!emailImageSrc(assetOnly, 'thumb').includes('/api/nl/img'), 'asset-only does not point at the door')
+  assert.equal(sourceForEmail(assetOnly), null, 'asset source never resurrects an absent picture')
+  const whitespace = { ...assetOnly, imageUrl: '   ' } as ImgSource
+  assert.ok(!emailImageSrc(whitespace, 'hero').includes('/api/nl/img'), 'whitespace image is absent')
+  assert.equal(sourceForEmail(whitespace), null)
+  const imaged = { ...assetOnly, imageUrl: 'https://img.example/p.jpg' } as ImgSource
+  assert.ok(emailImageSrc(imaged, 'thumb').includes('/api/nl/img?e=ev1'), 'imaged row uses the door')
 })

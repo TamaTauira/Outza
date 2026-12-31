@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COMMUNITY_SECTIONS, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from './community-shared'
+import { COMMUNITY_SECTIONS, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, hasStoredImage, heldBackTitle, isPublicEventRow, publicImageAllowed, redactCommunityPublic, stripCommunityGateFields } from './community-shared'
 
 /**
  * The public /api/local feed passes community venue fields through to the
@@ -120,4 +120,39 @@ test('the public event queries still hold back test/QA and private-event titles'
   const contains = arms.map((a) => a.title?.contains).filter(Boolean)
   assert.ok(contains.includes('private event'))
   assert.ok(PUBLIC_EVENT_AND.includes(HELD_BACK_TITLE_NOT))
+})
+
+test('public image gate: non-public and redacted rows never serve a picture', () => {
+  const base = {
+    title: 'Gig', deletedAt: null, approvalState: null, hidden: false, moderationStatus: null,
+    communityKey: null, locationVisibility: null, childrenInImage: false, imageKidSafe: false,
+    communityFlags: [] as string[], venueName: 'Hall', venueAddress: '1 King St', suburb: 'Newtown',
+    latitude: -33.9, longitude: 151.18, description: 'A gig.', imageUrl: 'https://img.example/p.jpg',
+  }
+  assert.equal(publicImageAllowed(base), true, 'truly public imaged')
+  assert.equal(publicImageAllowed({ ...base, deletedAt: new Date() }), false, 'deleted')
+  assert.equal(publicImageAllowed({ ...base, hidden: true }), false, 'hidden')
+  assert.equal(publicImageAllowed({ ...base, moderationStatus: 'review' }), false, 'in review')
+  assert.equal(publicImageAllowed({ ...base, moderationStatus: 'hidden' }), false, 'moderation hidden')
+  assert.equal(publicImageAllowed({ ...base, approvalState: 'PENDING' }), false, 'unapproved')
+  assert.equal(publicImageAllowed({ ...base, title: 'QA Test — Gig' }), false, 'held-back title')
+  assert.equal(publicImageAllowed({ ...base, title: 'Private Party' }), false, 'private gathering')
+  assert.equal(publicImageAllowed({ ...base, imageUrl: null }), false, 'asset-only is imageless')
+  assert.equal(publicImageAllowed({ ...base, imageUrl: '   ' }), false, 'whitespace image is absent')
+  assert.equal(publicImageAllowed({ ...base, communityKey: 'school-fundraisers', imageKidSafe: false }), false, 'school picture withheld')
+  assert.equal(publicImageAllowed({ ...base, communityKey: 'school-fundraisers', imageKidSafe: true }), true, 'kid-safe school picture')
+  assert.equal(publicImageAllowed({ ...base, communityKey: 'community-events', childrenInImage: true }), false, 'children in image')
+  assert.equal(publicImageAllowed({ ...base, communityKey: 'community-events', communityFlags: ['SCHOOL_IMAGE'] }), false, 'flagged school image')
+  assert.equal(publicImageAllowed(null), false, 'absent row')
+  assert.equal(isPublicEventRow({ ...base, approvalState: 'APPROVED' }), true)
+  assert.equal(hasStoredImage(' x '), true)
+  assert.equal(hasStoredImage(' '), false)
+})
+
+test('stripCommunityGateFields removes gate fields, keeps the public section key', () => {
+  const out = stripCommunityGateFields({
+    id: 'e1', communityKey: 'school-fundraisers', locationVisibility: 'SUBURB',
+    childrenInImage: true, imageKidSafe: false, communityFlags: ['SCHOOL_IMAGE'],
+  })
+  assert.deepEqual(out, { id: 'e1', communityKey: 'school-fundraisers' })
 })

@@ -48,3 +48,9 @@ export async function POST(req: Request) {
   if (ids.length) await prisma.localAd.updateMany({ where: { id: { in: ids }, ...live() }, data: { views: { increment: 1 } } }).catch((e) => console.error('itinerary local-ad views', e))
   return NextResponse.json({ ok: true })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST', 'cache-control': 'no-store' } })
+}

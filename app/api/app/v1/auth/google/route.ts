@@ -138,3 +138,9 @@ export async function POST(req: Request) {
   const pair = await issueAppTokens(user, secret)
   return NextResponse.json(pair, { headers: NO_STORE })
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST', 'cache-control': 'no-store' } })
+}

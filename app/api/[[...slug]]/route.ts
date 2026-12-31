@@ -13,3 +13,9 @@ export const PUT = miss
 export const PATCH = miss
 export const DELETE = miss
 export const HEAD = miss
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST, PUT, PATCH, DELETE, HEAD', 'cache-control': 'no-store' } })
+}

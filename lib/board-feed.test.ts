@@ -370,3 +370,15 @@ test('LOW_RES exposes only the lowQuality holding boolean, nested included', () 
   assert.equal(redacted.imageDisplay, null)
   assert.equal(redacted.imageAsset, null)
 })
+
+test('whitespace imageUrl is absent and clears every picture derivative', () => {
+  const out = sanitiseBoardImage({
+    imageUrl: '   ', imageWidth: 10, imageHeight: 10, imageColor: '#123', imageBlur: 'data:x',
+    imageDisplay: { v: 1, base: 'https://cdn.example/x', widths: [480] },
+    imageAsset: { status: 'OK', width: 10, height: 10, variants: { base: 'https://cdn.example/x', sizes: { card: [400] } } },
+  } as any)
+  assert.equal(out.imageUrl, null)
+  assert.equal(out.imageDisplay, null)
+  assert.equal(out.imageAsset, null)
+  assert.equal(out.imageBlur, null)
+})

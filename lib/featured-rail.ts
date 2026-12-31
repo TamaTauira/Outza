@@ -390,7 +390,7 @@ function selectCrowdFavourites<T extends CrowdCard>(
 
   if (picked.length < CROWD_FLOOR) {
     const imaged = open(input.imaged)
-      .filter((row) => hasListingImage(row) && dateKeyOf(row.date) >= day)
+      .filter((row) => hasListingImage(row) && (dateKeyOf(row.date) >= day || dateKeyOf(row.endDate) >= day))
       .sort(bySoonest)
     take(imaged, CROWD_FLOOR)
   }

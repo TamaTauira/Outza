@@ -15,3 +15,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (result.status !== 200) return NextResponse.json({ error: result.error }, { status: result.status })
   return NextResponse.json(result.performance)
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET', 'cache-control': 'no-store' } })
+}

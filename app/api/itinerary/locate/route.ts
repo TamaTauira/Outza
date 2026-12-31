@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { coordsFitCity } from '@/lib/travel'
 import { geocode, geocodeCached, simplifyQuery, type Geo } from '@/lib/geocode'
 import { itineraryLocateBody, parseSchema } from '@/lib/api-schemas'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic } from '@/lib/community-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,10 +26,10 @@ export async function POST(req: Request) {
     const eventIds = stops.filter((s) => !s.id.startsWith('custom-') && !s.id.startsWith('local-')).map((s) => s.id)
     const localIds = stops.filter((s) => s.id.startsWith('local-')).map((s) => s.id.split('-')[1])
     const [events, locals] = await Promise.all([
-      eventIds.length ? prisma.event.findMany({ where: { id: { in: eventIds } }, select: { id: true, latitude: true, longitude: true } }) : [],
+      eventIds.length ? prisma.event.findMany({ where: { id: { in: eventIds }, AND: [...PUBLIC_EVENT_AND] }, select: { id: true, title: true, venueName: true, venueAddress: true, suburb: true, description: true, imageUrl: true, latitude: true, longitude: true, ...COMMUNITY_REDACTION_SELECT } }) : [],
       localIds.length ? prisma.localListing.findMany({ where: { id: { in: localIds } }, select: { id: true, lat: true, lng: true } }) : [],
     ])
-    const evMap = new Map(events.map((e) => [e.id, ok(e.latitude, e.longitude)]))
+    const evMap = new Map(events.filter((e) => !heldBackTitle(e.title)).map((e) => { const opened = redactCommunityPublic(e); return [e.id, ok(opened.latitude, opened.longitude)] as const }))
     const loMap = new Map(locals.map((l) => [l.id, ok(l.lat, l.lng)]))
 
     let lookups = 0
@@ -50,4 +51,10 @@ export async function POST(req: Request) {
     console.error('Itinerary locate error:', err)
     return NextResponse.json({ error: 'Could not locate stops' }, { status: 500 })
   }
+}
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'POST', 'cache-control': 'no-store' } })
 }

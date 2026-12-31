@@ -148,7 +148,14 @@ async function queryFeatured(validCity: string, day: string) {
         ...activePromoWhere(),
         tier: { in: [...TIER_KEYS, 'FRONTROW'] },
         event: {
-          date: { gte: today },
+          // Paid ongoing multi-day runs stay eligible: a run that
+          // started before today but is still inside its span (or
+          // still running by endsAt) is not dropped for its start.
+          OR: [
+            { date: { gte: today } },
+            { date: { lt: today }, endDate: { gte: today } },
+            { endsAt: { gt: new Date() } },
+          ],
           duplicateOfId: null,
           deletedAt: null,
           status: { not: 'CANCELLED' },
@@ -248,14 +255,19 @@ async function queryFeatured(validCity: string, day: string) {
       prisma.event.findMany({
         where: {
           ...open,
-          date: { gte: today },
           AND: [
             ...PUBLIC_EVENT_AND,
-            { OR: [{ imageUrl: { not: null } }, { imageAssetId: { not: null } }] },
+            coverToday,
+            // Imaged means a stored imageUrl: asset-only rows are
+            // imageless and must not consume the fill window.
+            { imageUrl: { not: null } },
+            { NOT: { imageUrl: { in: ['', ' '] } } },
           ],
         },
         orderBy: [{ date: 'asc' }, { time: 'asc' }],
-        take: 24,
+        // Wider than the fill needs: whitespace/redacted-image rows
+        // shape out in presentCard and must not starve the rail.
+        take: 60,
         select: crowdSelect,
       }),
     ])
@@ -279,7 +291,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v14'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v15'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {

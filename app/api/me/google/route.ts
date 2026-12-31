@@ -86,3 +86,9 @@ export async function DELETE() {
   res.cookies.set(GOOGLE_LINK_COOKIE, '', cookieClearOptions(GOOGLE_LINK_COOKIE, process.env.NODE_ENV === 'production'))
   return res
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, POST, DELETE', 'cache-control': 'no-store' } })
+}

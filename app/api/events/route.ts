@@ -51,3 +51,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ events: [], total: 0, mapCounts: null, page: 1, totalPages: 0 }, { status: 500 })
   }
 }
+
+// Explicit OPTIONS 405: the framework default carries a public
+// cache header, which no account/sensitive/write door may emit.
+export async function OPTIONS() {
+  return new Response(null, { status: 405, headers: { Allow: 'GET', 'cache-control': 'no-store' } })
+}
