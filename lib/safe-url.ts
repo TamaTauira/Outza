@@ -76,10 +76,13 @@ export function isPrivateHost(hostname: string): boolean {
     // NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
     // embed the IPv4 (RED 791 M8); a private embedded address is
     // private however it is wrapped.
-    if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0) {
-      // Well-known NAT64: judge the embedded IPv4 only — a
-      // public embedded address is a public host (RED 792 M8).
-      return isPrivateIpv4(embedded)
+    if (g0 === 0x0064 && g1 === 0xff9b) {
+      // Well-known NAT64 is 64:ff9b::/96 exactly (RED 793 M9):
+      // groups 2-5 zero, embedded IPv4 in the last 32 bits.
+      // Any other 64:ff9b form is an encoded address spelling,
+      // never a public website host.
+      if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isPrivateIpv4(embedded)
+      return true
     }
     if (g0 === 0x0064 && g1 === 0xff9b && g2 === 1) return true // local-use NAT64 /48, never a public website
     // Teredo 2001:0000::/32: the client IPv4 is XOR-obfuscated
@@ -111,9 +114,15 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
     let url: URL
     try { url = new URL(trimmed) } catch { return null }
     if (url.username || url.password) return null
-    // A non-default port on a public host is legitimate (RED
-    // 792 M8: venue/ticket sites on :8443); the private-host
-    // judgement below is the boundary, not the port.
+    // Ports (RED 793 M9): a public venue/ticket site on :8443
+    // is legitimate; port 0 and privileged/service ports
+    // (22 ssh, 25 smtp, 53, 111, 389, 445, 3306, 5432, 6379,
+    // 9200, 27017...) are never a public website door.
+    if (url.port) {
+      const port = Number(url.port)
+      const servicePorts = new Set([0, 21, 22, 23, 25, 53, 69, 111, 135, 139, 389, 445, 465, 587, 636, 873, 993, 995, 1433, 1521, 2049, 3306, 3389, 5432, 5900, 6379, 9200, 9300, 11211, 27017])
+      if (!Number.isInteger(port) || port < 1024 || servicePorts.has(port)) return null
+    }
     if (!url.hostname.includes('.') && !url.hostname.includes(':')) return null
     if (isPrivateHost(url.hostname)) return null
     return trimmed
@@ -250,7 +259,7 @@ export function safeSocialUrl(value: string | null | undefined, host: string): s
     if (!clean) return null
     let url: URL
     try { url = new URL(clean) } catch { return null }
-    if (url.username || url.password) return null
+    if (url.username || url.password || url.port) return null
     const wanted = host.toLowerCase()
     const hostname = url.hostname.toLowerCase()
     const allowed = SOCIAL_HOSTS[wanted] ?? [wanted]
