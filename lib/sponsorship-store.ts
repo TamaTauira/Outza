@@ -3,7 +3,8 @@ import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, filterPublicEventRows } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, filterPublicEventRows, isStatusSqlHidden } from '@/lib/community-shared'
+import { featuredPool } from '@/lib/featured-pool'
 import { BOOSTS, ORGANISER_PLANS, type PlanId } from '@/lib/sponsorship'
 import {
   ATTRIBUTION_NOTE,
@@ -304,7 +305,15 @@ export async function listPromoterCampaigns(promoterId: string, pro: boolean) {
 
 export async function featuredBoosts(city: string, today: Date) {
   const now = new Date()
-  const rows = await prisma.campaign.findMany({
+  // Refill under JS judgement to the 40 cap (RED 802 L1):
+  // judged-out or cap-exhausted boosts crowding the head
+  // refill from later pages within the featuredPool bound,
+  // instead of starving paid placements past 40 dead rows
+  // in a fixed take-80. Impression totals load per fetched
+  // page, only for that page's campaigns.
+  let pageTotals = new Map<string, number>()
+  const rows = await featuredPool(async (skip, take) => {
+    const page = await prisma.campaign.findMany({
     where: {
       status: 'ACTIVE',
       startsAt: { lte: now },
@@ -320,18 +329,18 @@ export async function featuredBoosts(city: string, today: Date) {
           { endsAt: { gt: now }, OR: [{ endDate: { gte: today } }, { endDate: null, date: { gte: new Date(today.getTime() - 86_400_000) } }] },
         ],
         duplicateOfId: null, deletedAt: null,
-        // Cheap prefilter + JS judgement below (RED 801 M2):
-        // filterPublicEventRows drops cancelled/held-back/
-        // duplicate rows the prefilter passed, exactly as
-        // the full status arm judged them.
+        // Cheap prefilter + JS judgement below (RED 801 M2,
+        // SQL-hidden alignment RED 802 L2):
+        // filterPublicEventRows + isStatusSqlHidden drop
+        // cancelled/held-back/SQL-hidden/duplicate rows the
+        // prefilter passed, exactly as board/stats hold them.
         AND: [...PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }],
       },
       ...(city ? { city } : {}),
     },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-    // Wider than the cap so JS-judged-out rows cannot
-    // starve it; sliced back to 40 after filtering below.
-    take: 80,
+    skip,
+    take,
     select: {
       id: true,
       impressionCap: true,
@@ -349,14 +358,14 @@ export async function featuredBoosts(city: string, today: Date) {
         },
       },
     },
-  })
-  if (!rows.length) return []
-  const totals = await impressionTotals(rows.map((row) => row.id))
-  return rows
-    .filter((row) => filterPublicEventRows([row.event]).length > 0)
-    .filter((row) => (totals.get(row.id) ?? 0) < row.impressionCap)
-    .slice(0, 40)
-    .map((row) => ({
+    })
+    pageTotals = page.length ? await impressionTotals(page.map((row) => row.id)) : new Map()
+    return page
+  }, 40, (row) =>
+    filterPublicEventRows([row.event]).length > 0
+    && !isStatusSqlHidden(row.event.status)
+    && (pageTotals.get(row.id) ?? 0) < row.impressionCap, 'boosts')
+  return rows.map((row) => ({
       ...row.event,
       tier: row.inventoryId,
       frontRow: false,

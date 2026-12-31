@@ -31,8 +31,13 @@ test('the featured route loads rail price participants at board parity', () => {
   // with refill — the same exclusion the full arm produced,
   // without its 131 ILIKE arms + IN list on the cold fill.
   assert.ok(src.includes('CHEAP_NOT_CANCELLED_PREFILTER'), 'loader carries the cheap cancelled prefilter')
-  assert.ok(src.includes('isCancelledStatus(row.status)'), 'JS judgement drops compound-cancelled copies')
+  // Judgement + refill live in lib/featured-pool (RED 802
+  // L1/P2, behavioural-tested in lib/red802.test.ts).
+  const pool = read('./featured-pool.ts')
+  assert.ok(pool.includes('isCancelledStatus(row.status)'), 'JS judgement drops compound-cancelled copies')
+  assert.ok(pool.includes('isStatusSqlHidden(row.status)'), 'JS judgement holds SQL-hidden spellings (RED 802 L2)')
   assert.ok(src.includes('featuredPool'), 'pools refill so judged-out copies cannot starve the take')
+  assert.ok(src.includes('featuredRowLive'), 'route judges rows with the shared featured judgement')
   assert.ok(!src.includes("status: { not: 'CANCELLED' }"), 'no exact-only cancelled exclusion')
 })
 

@@ -53,7 +53,13 @@
  * NEGATED_CANCELLED_SPELLINGS below (RED 798 L2, RED 799 L6,
  * widened RED 800 L-a/L-b).
  *
- * Declared residuals, accurate as of RED 801:
+ * Declared residuals, accurate as of RED 802 (featured/
+ * boosts now apply this same SQL-hidden set in JS via
+ * isStatusSqlHidden, RED 802 L2, so the fail-closed class
+ * below is held on featured exactly as on board/stats/SEO;
+ * the cheap prefilter no longer hides stem-prefix JS-live
+ * forms at the SQL layer — they pass it and the JS
+ * SQL-hidden judgement holds them, at refill cost only):
  *  - Fail-closed in SQL only (SQL hides, JS does not label
  *    cancelled): any non-stem status containing c+a+n+l in
  *    variant forms ('CLINICAL'/'CANAL_LOCK' style compounds
@@ -300,24 +306,73 @@ export function isCancelledStatus(status: string | null | undefined): boolean {
 /**
  * Cheap status prefilter for loaders that judge the rows in
  * hand in JS and refill/widen against crowding (RED 801 M2,
- * featured): excludes only statuses that START with a
- * cancelled stem — every such status is JS-cancelled, and
- * no JS-not-cancelled status starts with a stem (negations
- * and uncancelled forms start with their negator), so the
- * prefilter never hides a live row. Compound/obfuscated
- * cancelled spellings pass it and are dropped by
- * isCancelledStatus on the fetched rows, exactly as the
- * full arm judged them. It is NOT a standalone judgement:
- * a consumer without JS judgement + refill must use
- * NOT_CANCELLED_STATUS_WHERE. Cost: 3 startsWith arms
- * instead of 131 ILIKE arms + the exact-IN rescue list.
+ * featured; stem-prefix boundary corrected RED 802 L2):
+ * excludes only a status that IS a cancelled stem, or starts
+ * with a stem followed by a separator character — every such
+ * status is JS-cancelled (its first segment is the stem),
+ * and no JS-not-cancelled status has that shape: negations
+ * and uncancelled forms start with their negator, and a
+ * stem-prefix compound whose stem runs into more letters
+ * (CANCELLATIONS, CANCELLEDNESS, canceledout — JS-live,
+ * first segment is not a stem) passes. So the prefilter
+ * never hides a JS-live row; the RED 801 3-startsWith shape
+ * did hide those stem-prefix forms (no regression vs the
+ * full arm, which hid them too — see isStatusSqlHidden).
+ * Compound/obfuscated cancelled spellings pass it and are
+ * dropped by isCancelledStatus on the fetched rows. It is
+ * NOT a standalone judgement: a consumer without JS
+ * judgement + refill must use NOT_CANCELLED_STATUS_WHERE.
+ * Cost: 3 equals + 3x19 startsWith arms instead of 131
+ * ILIKE arms + the exact-IN rescue list.
  */
+const PREFILTER_SEPARATORS = [' ', '\t', '\n', '\r', '\v', '\f', '\u00a0',
+  '-', '_', '.', '/', '|', ':', ';', '\\', '!', ',', ')', ']', '}'] as const
 export const CHEAP_NOT_CANCELLED_PREFILTER = {
   NOT: {
-    OR: CANCELLED_STEMS.map((stem) => ({
-      status: { startsWith: stem, mode: 'insensitive' as const },
-    })),
+    OR: CANCELLED_STEMS.flatMap((stem) => [
+      { status: { equals: stem, mode: 'insensitive' as const } },
+      ...PREFILTER_SEPARATORS.map((sep) => ({
+        status: { startsWith: `${stem}${sep}`, mode: 'insensitive' as const },
+      })),
+    ]),
   },
+}
+
+/**
+ * The SQL arm's judgement for a row already in hand (RED 802
+ * L2): true exactly when NOT_CANCELLED_STATUS_WHERE hides
+ * the status — it carries a c-variant AND an a-variant AND
+ * an n-variant AND an l-variant, and is not an exact-IN
+ * rescue spelling. Featured/boosts judge fetched rows with
+ * this beside isCancelledStatus, so a JS-live but
+ * SQL-hidden spelling (CLINICAL, CANAL_LOCK, FINAL   CALL,
+ * NOT   CANCELLED, CANCELLATIONS) is held on featured
+ * exactly as board/stats/SEO hold it, instead of surfacing
+ * on the one surface that dropped the arm for cold cost.
+ * Plausible-live shapes stay rescued by the allowlist
+ * (FINAL_CALL etc. are not hidden); an unlisted c+a+n+l
+ * compound hides everywhere until allowlisted, which is
+ * the declared fail-closed boundary in the header.
+ */
+const RESCUE_SPELLINGS = new Set(
+  [...NEGATED_CANCELLED_SPELLINGS, ...NON_CANCELLED_ALLOWLIST_SPELLINGS]
+    .map((spelling) => spelling.toLowerCase()))
+const VARIANT_LETTER_OF = new Map<string, string>()
+for (const letter of CANCELLED_SQL_REQUIRED_LETTERS) {
+  for (const variant of CANCELLED_SQL_LETTER_VARIANTS[letter]) {
+    VARIANT_LETTER_OF.set(variant, letter)
+  }
+}
+export function isStatusSqlHidden(status: string | null | undefined): boolean {
+  if (!status) return false
+  if (RESCUE_SPELLINGS.has(status.toLowerCase())) return false
+  const present = new Set<string>()
+  for (const ch of status) {
+    const letter = VARIANT_LETTER_OF.get(ch)
+    if (letter) present.add(letter)
+    if (present.size === CANCELLED_SQL_REQUIRED_LETTERS.length) return true
+  }
+  return false
 }
 
 export const NOT_CANCELLED_STATUS_WHERE = {
