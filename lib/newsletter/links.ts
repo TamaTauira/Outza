@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import { siteUrl } from '@/lib/email'
 import { stripTrackingParams } from '@/lib/listing-link'
+import { mintUnsubscribeParams, verifyUnsubscribeToken } from './unsubscribe-token'
 
 /** Signing key for email links. Production refuses a missing secret instead of a brand-name fallback. */
 export function emailLinkSecret(): string {
@@ -62,32 +63,52 @@ export function trackUrl(ctx: UtmCtx, placement: Placement, target: Target, even
 
 export const openPixelUrl = (sendId: string) => `${siteUrl()}/api/nl/o?s=${sendId}&k=${sign(sendId, 'open')}`
 
+/** New unsubscribe links expire after 12 months (F-16); legacy links
+ *  without iat/exp still verify indefinitely. See unsubscribe-token.ts. */
+export function unsubscribeParams(userId: string, purpose: string) {
+  return new URLSearchParams(mintUnsubscribeParams(sign, userId, purpose))
+}
+
+export function verifyUnsubscribe(
+  k: string | null | undefined,
+  userId: string,
+  purpose: string,
+  iat: string | null | undefined,
+  exp: string | null | undefined,
+) {
+  return verifyUnsubscribeToken(verify, k, userId, purpose, iat, exp)
+}
+
 export function unsubscribeUrl(userId: string, sendId?: string) {
-  const q = new URLSearchParams({ u: userId, k: sign(userId, 'unsub') })
+  const q = unsubscribeParams(userId, 'unsub')
   if (sendId) q.set('s', sendId)
   return `${siteUrl()}/unsubscribe?${q}`
 }
 
 /** RFC 8058 target. The token stays in the query so a form POST can unsubscribe. */
 export function unsubscribeApiUrl(userId: string, sendId?: string) {
-  const q = new URLSearchParams({ u: userId, k: sign(userId, 'unsub') })
+  const q = unsubscribeParams(userId, 'unsub')
   if (sendId) q.set('s', sendId)
   return `${siteUrl()}/api/nl/unsubscribe?${q}`
 }
 
 /** Query string first, then a JSON or form body. One-click posts the token in the URL. */
-export async function readUnsubscribeFields(req: Request): Promise<{ u: string; k: string; s: string }> {
+export async function readUnsubscribeFields(req: Request): Promise<{ u: string; k: string; s: string; iat: string; exp: string }> {
   const url = new URL(req.url)
   let u = url.searchParams.get('u') ?? ''
   let k = url.searchParams.get('k') ?? ''
   let s = url.searchParams.get('s') ?? ''
+  let iat = url.searchParams.get('iat') ?? ''
+  let exp = url.searchParams.get('exp') ?? ''
   const type = req.headers.get('content-type') ?? ''
   if (!u || !k) {
     if (type.includes('application/json')) {
-      const body = await req.json().catch(() => ({})) as { u?: unknown; k?: unknown; s?: unknown }
+      const body = await req.json().catch(() => ({})) as { u?: unknown; k?: unknown; s?: unknown; iat?: unknown; exp?: unknown }
       if (!u && typeof body.u === 'string') u = body.u
       if (!k && typeof body.k === 'string') k = body.k
       if (!s && typeof body.s === 'string') s = body.s
+      if (!iat && typeof body.iat === 'string') iat = body.iat
+      if (!exp && typeof body.exp === 'string') exp = body.exp
     } else {
       const text = await req.text().catch(() => '')
       if (text) {
@@ -95,10 +116,12 @@ export async function readUnsubscribeFields(req: Request): Promise<{ u: string; 
         if (!u) u = params.get('u') ?? ''
         if (!k) k = params.get('k') ?? ''
         if (!s) s = params.get('s') ?? ''
+        if (!iat) iat = params.get('iat') ?? ''
+        if (!exp) exp = params.get('exp') ?? ''
       }
     }
   }
-  return { u, k, s }
+  return { u, k, s, iat, exp }
 }
 
 export const exploreUrl = (city: string) => `${siteUrl()}/?city=${encodeURIComponent(city)}`

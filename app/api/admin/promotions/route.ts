@@ -4,6 +4,7 @@ import { endCampaignMessage } from '@/lib/promotion-end'
 import { endActivePromotions } from '@/lib/promotion-end-server'
 import { forbidden, getSessionUser, unauthorized } from '@/lib/session'
 import { productName } from '@/lib/tiers'
+import { adminPromotionsBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,7 +52,9 @@ export async function GET() {
 export async function POST(req: Request) {
   const gate = await admin()
   if ('error' in gate && gate.error) return gate.error
-  const body = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminPromotionsBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Choose a campaign.' }, { status: 400 })
+  const body = parsed.data
   const eventId = typeof body?.eventId === 'string' ? body.eventId : ''
   if (!eventId) return NextResponse.json({ error: 'Choose a campaign.' }, { status: 400 })
   try {

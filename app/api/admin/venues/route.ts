@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden } from '@/lib/session'
 import { approveVenueClaim, rejectVenueClaim } from '@/lib/venue-access'
+import { adminVenuesBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,7 +42,9 @@ export async function GET() {
 export async function POST(req: Request) {
   const gate = await admin()
   if (gate.error || !gate.me) return gate.error
-  const body = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminVenuesBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
+  const body = parsed.data
   if (body?.kind === 'claim' && body?.id) {
     if (body.action === 'approve') await approveVenueClaim(String(body.id), gate.me.id, 'Approved by an admin')
     else await rejectVenueClaim(String(body.id), gate.me.id, 'Rejected by an admin')

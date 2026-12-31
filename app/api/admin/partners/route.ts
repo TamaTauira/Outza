@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { forbidden, getSessionUser, unauthorized } from '@/lib/session'
 import { listPartnerAccounts } from '@/lib/partner-data'
 import { generatePartnerPassword, parsePartnerSources, savePartnerAccount } from '@/lib/partner-admin'
+import { adminPartnersBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,14 +22,8 @@ export async function GET() {
 export async function POST(req: Request) {
   const gate = await admin()
   if ('error' in gate) return gate.error
-  const body = await req.json().catch(() => null) as {
-    email?: unknown
-    name?: unknown
-    displayName?: unknown
-    password?: unknown
-    generatePassword?: unknown
-    sources?: unknown
-  } | null
+  const parsedBody = parseSchema(adminPartnersBody, await req.json().catch(() => null))
+  const body = parsedBody.ok ? parsedBody.data : null
   const parsed = parsePartnerSources(body?.sources)
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
   const generated = body?.generatePassword === true ? generatePartnerPassword() : ''

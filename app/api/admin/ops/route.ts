@@ -3,7 +3,8 @@ import { getSessionUser, unauthorized, forbidden } from '@/lib/session'
 import { loadOpsPage } from '@/lib/ops/admin-data'
 import { saveRuleConfig, undoDecision } from '@/lib/ops/decide'
 import { decideDigestItemInAdmin } from '@/lib/ops/decide-item'
-import { RULE_KEYS } from '@/lib/ops/types'
+import { RULE_KEYS, type Thresholds } from '@/lib/ops/types'
+import { adminOpsBody, adminOpsQuery, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,14 +18,16 @@ async function admin() {
 export async function GET(req: Request) {
   const a = await admin()
   if (a.error) return a.error
-  const decided = new URL(req.url).searchParams.get('decided')
-  return NextResponse.json(await loadOpsPage(new Date(), decided))
+  const parsed = parseSchema(adminOpsQuery, { decided: new URL(req.url).searchParams.get('decided') ?? undefined })
+  return NextResponse.json(await loadOpsPage(new Date(), parsed.ok ? (parsed.data.decided ?? null) : null))
 }
 
 export async function POST(req: Request) {
   const a = await admin()
   if (a.error) return a.error
-  const body = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminOpsBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
+  const body = parsed.data
   if (body.action === 'decide' && typeof body.id === 'string' && (body.decision === 'approve' || body.decision === 'decline')) {
     try {
       const result = await decideDigestItemInAdmin(body.id, body.decision, `admin:${a.me.id}`)
@@ -42,7 +45,11 @@ export async function POST(req: Request) {
   if (body.action === 'settings') {
     const key = typeof body.key === 'string' ? body.key : ''
     if (key === 'thresholds' && body.thresholds && typeof body.thresholds === 'object') {
-      await saveRuleConfig({ key: 'thresholds', thresholds: body.thresholds })
+      // Schema-picked thresholds: only the four known keys, finite numbers.
+      const thresholds = Object.fromEntries(
+        Object.entries(body.thresholds).filter(([, v]) => typeof v === 'number'),
+      ) as Partial<Thresholds>
+      await saveRuleConfig({ key: 'thresholds', thresholds })
     } else if ((RULE_KEYS as readonly string[]).includes(key) && typeof body.enabled === 'boolean') {
       await saveRuleConfig({ key, enabled: body.enabled })
     } else {

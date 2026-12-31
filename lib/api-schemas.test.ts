@@ -2,6 +2,21 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
+  adminCommunityBody,
+  adminEmailPreviewQuery,
+  adminEmailTestBody,
+  adminImagesBody,
+  adminIntelBody,
+  adminLocalBody,
+  adminNewsletterBody,
+  adminOpsBody,
+  adminOpsQuery,
+  adminPartnersBody,
+  adminPromotionsBody,
+  adminSpendBody,
+  adminTrustBody,
+  adminTrustQuery,
+  adminVenuesBody,
   aiSearchBody,
   analyticsSearchBody,
   cityQuery,
@@ -194,4 +209,94 @@ test('wiring: handlers consume the parsed query/form, never a raw re-read of the
 test('outings edit body', () => {
   assert.equal(parseSchema(outingsEditBody, { slug: 'saturday', action: 'swap', eventIds: ['e1'], replaceId: null }).ok, true)
   assert.equal(parseSchema(outingsEditBody, { slug: 'saturday', action: 'swap', planId: 'x' }).ok, false)
+})
+
+// F-19 admin tranche: strict body schemas for app/api/admin/**. Payloads
+// below are the exact shapes the admin UI call sites send.
+
+test('admin: valid first-party payloads pass', () => {
+  assert.equal(parseSchema(adminCommunityBody, { id: 'c1', action: 'remove', note: 'Removed from public pages. Audit kept.' }).ok, true)
+  assert.equal(parseSchema(adminCommunityBody, { id: 'c1', action: 'approve', note: null }).ok, true)
+  assert.equal(parseSchema(adminEmailTestBody, { id: 'S4', to: 'test@example.com' }).ok, true)
+  assert.equal(parseSchema(adminImagesBody, { action: 'run', limit: 200 }).ok, true)
+  assert.equal(parseSchema(adminImagesBody, { action: 'replace', eventId: 'e1', url: 'https://example.com/a.jpg' }).ok, true)
+  assert.equal(parseSchema(adminImagesBody, { action: 'lookup', eventId: 'https://example.com/events/e1' }).ok, true)
+  assert.equal(parseSchema(adminIntelBody, { source: 'abs_region' }).ok, true)
+  assert.equal(parseSchema(adminLocalBody, { id: 'l1', action: 'APPROVE' }).ok, true)
+  assert.equal(parseSchema(adminSpendBody, { month: '2026-12', amount: '120.50', note: '' }).ok, true)
+  assert.equal(parseSchema(adminNewsletterBody, { action: 'preview', email: undefined, city: undefined, edition: undefined }).ok, true)
+  assert.equal(parseSchema(adminNewsletterBody, { action: 'test', email: 'a@b.co', city: 'Sydney', edition: 'weekly' }).ok, true)
+  assert.equal(parseSchema(adminOpsBody, { action: 'decide', id: 'd1', decision: 'approve' }).ok, true)
+  assert.equal(parseSchema(adminOpsBody, { action: 'undo', id: 'd1' }).ok, true)
+  assert.equal(parseSchema(adminOpsBody, { action: 'settings', key: 'duplicate_flagged', enabled: true }).ok, true)
+  assert.equal(parseSchema(adminOpsBody, {
+    action: 'settings', key: 'thresholds',
+    thresholds: { duplicateLink: 0.9, duplicateDismiss: 0.2, timeConflict: 0.75, heldApprove: 0.85 },
+  }).ok, true)
+  assert.equal(parseSchema(adminPartnersBody, {
+    email: 'p@example.com', name: 'Partner', displayName: 'Partner', password: 'long-enough',
+    sources: [{ sourceKey: 'ticketmaster', hostPatterns: ['example.com'] }],
+  }).ok, true)
+  assert.equal(parseSchema(adminPromotionsBody, { eventId: 'e1' }).ok, true)
+  assert.equal(parseSchema(adminTrustBody, { action: 'approve', items: [{ kind: 'report', id: 'r1' }, { kind: 'flag', id: 'f1' }] }).ok, true)
+  assert.equal(parseSchema(adminTrustBody, { kind: 'claim', id: 'c1', action: 'dismiss' }).ok, true)
+  assert.equal(parseSchema(adminVenuesBody, { kind: 'claim', id: 'v1', action: 'approve' }).ok, true)
+})
+
+test('admin: unknown keys are rejected (strict), incl. nested thresholds/sources/items', () => {
+  assert.equal(parseSchema(adminCommunityBody, { id: 'c1', action: 'approve', role: 'ADMIN' }).ok, false)
+  assert.equal(parseSchema(adminLocalBody, { id: 'l1', action: 'APPROVE', status: 'APPROVED' }).ok, false)
+  assert.equal(parseSchema(adminOpsBody, { action: 'settings', key: 'thresholds', thresholds: { duplicateLink: 0.9, evil: 1 } }).ok, false)
+  assert.equal(parseSchema(adminPartnersBody, { email: 'p@example.com', sources: [{ sourceKey: 'x', hostPatterns: [], admin: true }] }).ok, false)
+  assert.equal(parseSchema(adminTrustBody, { action: 'approve', items: [{ kind: 'report', id: 'r1', extra: 1 }] }).ok, false)
+  assert.equal(parseSchema(adminVenuesBody, { kind: 'claim', id: 'v1', action: 'approve', fieldName: 'website' }).ok, false)
+})
+
+test('admin: wrong types and oversized values are rejected; bounds are abuse ceilings', () => {
+  assert.equal(parseSchema(adminIntelBody, { source: 42 }).ok, false)
+  assert.equal(parseSchema(adminLocalBody, { id: 42, action: 'APPROVE' }).ok, false)
+  assert.equal(parseSchema(adminOpsBody, { action: 'settings', key: 'thresholds', thresholds: { duplicateLink: 'high' } }).ok, false)
+  assert.equal(parseSchema(adminOpsBody, { action: 'settings', key: 'thresholds', thresholds: { duplicateLink: Infinity } }).ok, false)
+  assert.equal(parseSchema(adminTrustBody, { action: 'approve', items: Array.from({ length: 501 }, () => ({ kind: 'report', id: 'r' })) }).ok, false)
+  assert.equal(parseSchema(adminPartnersBody, { sources: Array.from({ length: 51 }, () => ({ sourceKey: 'x' })) }).ok, false)
+  assert.equal(parseSchema(adminNewsletterBody, { action: 'test', email: 'x'.repeat(1025) }).ok, false)
+  assert.equal(parseSchema(adminImagesBody, { action: 'replace', eventId: 'e1', url: 'x'.repeat(5001) }).ok, false)
+  // Coerced-id routes keep accepting the numeric ids the handlers String().
+  assert.equal(parseSchema(adminVenuesBody, { kind: 'report', id: 7, action: 'dismiss' }).ok, true)
+  assert.equal(parseSchema(adminCommunityBody, { id: 7, action: 'reject', note: null }).ok, true)
+})
+
+test('admin: query schemas strip unknown keys', () => {
+  const preview = parseSchema(adminEmailPreviewQuery, { id: 'S4', format: 'text', utm_source: 'x' })
+  assert.equal(preview.ok, true)
+  if (preview.ok) assert.equal('utm_source' in preview.data, false)
+  assert.equal(parseSchema(adminOpsQuery, { decided: 'd1' }).ok, true)
+  assert.equal(parseSchema(adminTrustQuery, { count: '1' }).ok, true)
+  assert.equal(parseSchema(adminTrustQuery, { count: 'x'.repeat(11) }).ok, false)
+})
+
+test('admin wiring: every admin route parses through its schema; digest takes no input', () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
+  const wiring: Array<[string, string]> = [
+    ['../app/api/admin/community/route.ts', 'adminCommunityBody'],
+    ['../app/api/admin/emails/preview/route.ts', 'adminEmailPreviewQuery'],
+    ['../app/api/admin/emails/test/route.ts', 'adminEmailTestBody'],
+    ['../app/api/admin/images/route.ts', 'adminImagesBody'],
+    ['../app/api/admin/intel/route.ts', 'adminIntelBody'],
+    ['../app/api/admin/local/route.ts', 'adminLocalBody'],
+    ['../app/api/admin/metrics/spend/route.ts', 'adminSpendBody'],
+    ['../app/api/admin/newsletter/route.ts', 'adminNewsletterBody'],
+    ['../app/api/admin/ops/route.ts', 'adminOpsBody'],
+    ['../app/api/admin/partners/route.ts', 'adminPartnersBody'],
+    ['../app/api/admin/promotions/route.ts', 'adminPromotionsBody'],
+    ['../app/api/admin/trust/route.ts', 'adminTrustBody'],
+    ['../app/api/admin/venues/route.ts', 'adminVenuesBody'],
+  ]
+  for (const [rel, schema] of wiring) {
+    assert.match(read(rel), new RegExp(`parseSchema\\(${schema}`), `${rel} parses through ${schema}`)
+  }
+  // POST /api/admin/digest reads no body and GET takes no params, so it
+  // deliberately has no schema; pin that it stays input-free.
+  const digest = read('../app/api/admin/digest/route.ts')
+  assert.ok(!digest.includes('req.json') && !digest.includes('searchParams'), 'admin/digest stays input-free')
 })

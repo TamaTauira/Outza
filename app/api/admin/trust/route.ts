@@ -6,6 +6,7 @@ import { sourceLabel } from '@/lib/quality'
 import { QUEUE_FLAG_ACTIONS, flagIssueLabel, pendingTotal, type QueueKind } from '@/lib/trust-queue'
 import { loadListingHealth } from '@/lib/data-health'
 import { applyTrustItems } from '@/lib/trust-review'
+import { adminTrustBody, adminTrustQuery, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +22,8 @@ const ev = { select: { id: true, title: true, city: true, date: true, source: tr
 export async function GET(req: Request) {
   const a = await admin()
   if (a.error) return a.error
-  const countOnly = new URL(req.url).searchParams.get('count') === '1'
+  const parsedQuery = parseSchema(adminTrustQuery, { count: new URL(req.url).searchParams.get('count') ?? undefined })
+  const countOnly = parsedQuery.ok && parsedQuery.data.count === '1'
   const [reportCount, claimCount, flagCount] = await Promise.all([
     prisma.eventReport.count({ where: { status: 'OPEN' } }),
     prisma.eventClaim.count({ where: { status: 'PENDING' } }),
@@ -74,7 +76,9 @@ const kinds = new Set<QueueKind>(['report', 'claim', 'flag'])
 export async function PATCH(req: Request) {
   const a = await admin()
   if (a.error) return a.error
-  const b = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminTrustBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Choose at least one item' }, { status: 400 })
+  const b = parsed.data
   const action = b.action === 'approve' || b.action === 'APPROVE' || b.action === 'RESOLVED' ? 'approve'
     : b.action === 'dismiss' || b.action === 'DISMISSED' || b.action === 'REJECT' ? 'dismiss'
     : null
@@ -82,7 +86,7 @@ export async function PATCH(req: Request) {
     ? b.items.flatMap((item: { kind?: unknown; id?: unknown }) => (
       kinds.has(item?.kind as QueueKind) && typeof item?.id === 'string' ? [{ kind: item.kind as QueueKind, id: item.id }] : []
     )).slice(0, 100)
-    : (kinds.has(b.kind) && typeof b.id === 'string' && action ? [{ kind: b.kind as QueueKind, id: b.id }] : [])
+    : (b.kind && kinds.has(b.kind as QueueKind) && typeof b.id === 'string' && action ? [{ kind: b.kind as QueueKind, id: b.id }] : [])
   if (!action || !items.length) return NextResponse.json({ error: 'Choose at least one item' }, { status: 400 })
   const result = await applyTrustItems(items, action)
   return NextResponse.json({ ok: true, ...result })

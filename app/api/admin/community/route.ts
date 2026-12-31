@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { auth } from '@/auth'
 import { communityAdminSnapshot, moderateCommunity } from '@/lib/community'
+import { adminCommunityBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,7 +22,9 @@ export async function GET() {
 export async function POST(req: Request) {
   const id = await adminId()
   if (!id) return NextResponse.json({ error: 'Admins only' }, { status: 403 })
-  const body = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminCommunityBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Choose approve, reject or remove.' }, { status: 400 })
+  const body = parsed.data
   const action = body?.action
   if (action !== 'approve' && action !== 'reject' && action !== 'remove') {
     return NextResponse.json({ error: 'Choose approve, reject or remove.' }, { status: 400 })

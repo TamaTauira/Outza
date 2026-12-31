@@ -3,7 +3,7 @@ import { sendEmail, emailSendingEnabled, escapeHtml, siteUrl, DEFAULT_FROM_EMAIL
 import { REFERRAL_LABELS, REFERRAL_SOURCES, type ReferralSource } from '@/lib/referrals'
 import { eventPath, isPastEvent } from '@/lib/seo'
 import { isHiddenFromPublic } from '@/lib/community-shared'
-import { sign } from '@/lib/newsletter/links'
+import { unsubscribeParams } from '@/lib/newsletter/links'
 import { metricDay, peakWeekday, reachTips, recapFragment, shiftDay } from '@/lib/organiser-reach'
 import { getAudienceInsights, type Share, type TopEvent } from '@/lib/audience-insights'
 import { AUDIENCE_DISCLAIMER, MIN_GROUP } from '@/lib/profile-shared'
@@ -13,13 +13,13 @@ import { isQaAccountEmail } from '@/lib/qa-account'
 const n = (v: number) => v.toLocaleString('en-AU')
 
 export function reportUnsubscribeUrl(userId: string) {
-  const q = new URLSearchParams({ u: userId, k: sign(userId, 'report-unsub') })
+  const q = unsubscribeParams(userId, 'report-unsub')
   return `${siteUrl()}/unsubscribe/report?${q}`
 }
 
 /** One-click target. The footer keeps the page link. */
 export function reportUnsubscribeApiUrl(userId: string) {
-  const q = new URLSearchParams({ u: userId, k: sign(userId, 'report-unsub') })
+  const q = unsubscribeParams(userId, 'report-unsub')
   return `${siteUrl()}/api/promoter/report/unsubscribe?${q}`
 }
 

@@ -1,19 +1,19 @@
 import { prisma } from '@/lib/db'
 import { sendEmail, emailSendingEnabled, escapeHtml, siteUrl, DEFAULT_FROM_EMAIL, activeMailTransport } from '@/lib/email'
 import { EMAIL_C, emailBodyCell, emailButton, emailDocument, emailLink, emailPlainFooter, emailStatTable } from '@/lib/email-brand'
-import { sign } from '@/lib/newsletter/links'
+import { unsubscribeParams } from '@/lib/newsletter/links'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { loadVenueActivity } from '@/lib/venue-activity-load'
 import { venueFollowerCount } from '@/lib/venue-access'
 
 export function venueReportUnsubscribeUrl(userId: string) {
-  const q = new URLSearchParams({ u: userId, k: sign(userId, 'venue-report-unsub') })
+  const q = unsubscribeParams(userId, 'venue-report-unsub')
   return `${siteUrl()}/unsubscribe/venue?${q}`
 }
 
 /** One-click target. The footer keeps the page link. */
 export function venueReportUnsubscribeApiUrl(userId: string) {
-  const q = new URLSearchParams({ u: userId, k: sign(userId, 'venue-report-unsub') })
+  const q = unsubscribeParams(userId, 'venue-report-unsub')
   return `${siteUrl()}/api/venues/report/unsubscribe?${q}`
 }
 
