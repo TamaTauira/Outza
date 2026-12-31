@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { peekRateLimit, refundRateLimit, resetRateLimit, takeRateLimit } from '@/lib/upload-rate-limit'
 import { normaliseEmailIdentity } from '@/lib/email-normalise'
-import { clientIpFromHeaders } from '@/lib/report-rate-limit'
+import { canonicalIp, clientIpFromHeaders } from '@/lib/report-rate-limit'
 
 /**
  * Failure throttling for the credential doors (RT-C29): POST /api/auth/login
@@ -69,15 +69,15 @@ export function loginEmailKey(email: string): string {
 }
 
 export function loginIpKey(ip: string): string {
-  return `login:ip:${hashKey(ip)}`
+  return `login:ip:${hashKey(canonicalIp(ip) ?? ip)}`
 }
 
 export function signupIpKey(ip: string): string {
-  return `signup:ip:${hashKey(ip)}`
+  return `signup:ip:${hashKey(canonicalIp(ip) ?? ip)}`
 }
 
 export function forgotIpKey(ip: string): string {
-  return `forgot:ip:${hashKey(ip)}`
+  return `forgot:ip:${hashKey(canonicalIp(ip) ?? ip)}`
 }
 
 /** Keyed on the normalised inbox identity, not the typed spelling:
@@ -98,7 +98,7 @@ export function passwordChangeAccountKey(userId: string): string {
  *  missing IP shares the single 'unknown' bucket rather than skipping
  *  the bound — fail closed, the register/forgot posture. */
 export function passwordChangeIpKey(ip: string | null): string {
-  return `pwchange:ip:${hashKey(ip ?? 'unknown')}`
+  return `pwchange:ip:${hashKey(ip ? (canonicalIp(ip) ?? ip) : 'unknown')}`
 }
 
 /** The client IP for a login-family request, in the platform trust order.
@@ -191,6 +191,24 @@ export type PasswordChangeReservation =
  * would hand a stolen session unlimited guesses for as long as the
  * store is down. The caller answers an honest 503.
  */
+/** Refund one reservation take, retrying a transient store error a
+ *  bounded number of times: a single failed refund leaves a
+ *  successful password change counted as a failure guess, and enough
+ *  of those lock the account's change door. Never throws — the
+ *  final failure is logged, as before. */
+async function refundWithRetry(key: string, windowStart: Date): Promise<void> {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await refundRateLimit(key, windowStart)
+      return
+    } catch (err) {
+      if (attempt === 3) {
+        console.error('[login-rate-limit] password-change refund failed', err instanceof Error ? err.message : err)
+      }
+    }
+  }
+}
+
 export async function reservePasswordChangeAttempt(userId: string, ip: string | null): Promise<PasswordChangeReservation> {
   const accountKey = passwordChangeAccountKey(userId)
   const ipKey = passwordChangeIpKey(ip)
@@ -209,13 +227,11 @@ export async function reservePasswordChangeAttempt(userId: string, ip: string | 
     ipTake = await takeRateLimit(ipKey, PASSWORD_CHANGE_IP_FAILURE_LIMIT, LOGIN_WINDOW_MS)
   } catch (err) {
     console.error('[login-rate-limit] password-change counter failed; refusing change', err instanceof Error ? err.message : err)
-    await refundRateLimit(accountKey, account.windowStart).catch(() => {})
+    await refundWithRetry(accountKey, account.windowStart)
     return { ok: false, throttled: false, unavailable: true }
   }
   if (!ipTake.allowed) {
-    await refundRateLimit(accountKey, account.windowStart).catch((err) =>
-      console.error('[login-rate-limit] password-change refund failed', err instanceof Error ? err.message : err),
-    )
+    await refundWithRetry(accountKey, account.windowStart)
     return { ok: false, throttled: true, scope: 'ip', retryAfterSec: ipTake.retryAfterSec }
   }
   let refunded = false
@@ -225,11 +241,9 @@ export async function reservePasswordChangeAttempt(userId: string, ip: string | 
       if (refunded) return
       refunded = true
       await Promise.all([
-        refundRateLimit(accountKey, account.windowStart),
-        refundRateLimit(ipKey, ipTake.windowStart),
-      ]).catch((err) =>
-        console.error('[login-rate-limit] password-change refund failed', err instanceof Error ? err.message : err),
-      )
+        refundWithRetry(accountKey, account.windowStart),
+        refundWithRetry(ipKey, ipTake.windowStart),
+      ])
     },
   }
 }
@@ -244,12 +258,18 @@ export function logPasswordChangeThrottled(decision: { scope: 'account' | 'ip' |
  * forgot-password): counts every attempt, not just failures. Same store,
  * same fail-open stance as the rest of the family.
  */
-export async function takeAuthAttempt(key: string, limit: number): Promise<{ allowed: boolean; retryAfterSec: number }> {
+export async function takeAuthAttempt(
+  key: string,
+  limit: number,
+): Promise<{ allowed: boolean; retryAfterSec: number; unavailable?: boolean }> {
   try {
     const v = await takeRateLimit(key, limit, AUTH_ATTEMPT_WINDOW_MS)
     return { allowed: v.allowed, retryAfterSec: v.retryAfterSec }
   } catch (err) {
     console.error('[login-rate-limit] attempt counter failed; allowing', err instanceof Error ? err.message : err)
-    return { allowed: true, retryAfterSec: 0 }
+    // Still fail-open for the doors that chose availability, but the
+    // error is now visible in the verdict: a door whose issuance
+    // must not run uncounted (forgot-password) refuses on it.
+    return { allowed: true, retryAfterSec: 0, unavailable: true }
   }
 }

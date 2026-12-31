@@ -10,6 +10,7 @@ import {
   appleJwksUsableKeys,
   appleResolution,
   sanitiseAppleName,
+  usableAppleJwksKeys,
   verifyAppleIdentityToken,
   type AppleClaims,
   type AppleJwk,
@@ -67,8 +68,8 @@ async function fetchAppleKeys(): Promise<AppleJwk[] | null> {
     if (!res.ok) return null
     const body = (await res.json()) as { keys?: unknown }
     if (!Array.isArray(body.keys)) return null
-    const keys = body.keys.filter(
-      (k): k is AppleJwk => !!k && typeof k === 'object',
+    const keys = usableAppleJwksKeys(
+      body.keys.filter((k): k is AppleJwk => !!k && typeof k === 'object'),
     )
     // An empty set is not cached (it would verify nothing while the
     // attempt floor refused the recovering retry); the previous set,
@@ -168,6 +169,15 @@ async function resolveAppleClaims(claims: AppleClaims, rawName: unknown): Promis
       // landed — never a verified state the database does not hold.
       if (written && written.count === 1) {
         return { ok: true, user: { ...user, emailVerified: stamped }, isNewAccount: false, isPrivateEmail: claims.isPrivateEmail }
+      }
+      // A zero-row stamp usually means a concurrent verify landed
+      // first (the where clause requires emailVerified: null):
+      // reread rather than report the stale unverified state.
+      const reread = await prisma.user
+        .findUnique({ where: { id: user.id }, select: { emailVerified: true } })
+        .catch(() => null)
+      if (reread?.emailVerified) {
+        return { ok: true, user: { ...user, emailVerified: reread.emailVerified }, isNewAccount: false, isPrivateEmail: claims.isPrivateEmail }
       }
     }
     return { ok: true, user, isNewAccount: false, isPrivateEmail: claims.isPrivateEmail }

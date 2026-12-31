@@ -1,4 +1,5 @@
 import 'server-only'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Adapter, AdapterAccount } from 'next-auth/adapters'
 
 /**
@@ -35,6 +36,42 @@ import type { Adapter, AdapterAccount } from 'next-auth/adapters'
 
 type AccountLike = Record<string, unknown>
 
+/**
+ * Atomic connect-link guard. The signIn callback validates the
+ * session's sessionVersion, but core calls linkAccount afterwards —
+ * a password change/reset landing between the two bumps
+ * sessionVersion and severs provider links, and an unguarded link
+ * would then re-attach the identity to the reclaimed account. The
+ * callback arms this guard (the account and the sessionVersion it
+ * validated) in an AsyncLocalStorage store that wraps the Auth.js
+ * handlers for the whole request; linkAccount then refuses unless
+ * the guarded write the caller supplies lands the link inside the
+ * same transaction that re-checks sessionVersion under the user
+ * row's lock. No store, no guard: ordinary first sign-in creation
+ * is untouched.
+ */
+export type GoogleLinkGuard = { userId: string; sessionVersion: number }
+
+const linkGuardStore = new AsyncLocalStorage<{ guard: GoogleLinkGuard | null }>()
+
+export function runWithGoogleLinkGuardStore<T>(fn: () => Promise<T>): Promise<T> {
+  return linkGuardStore.run({ guard: null }, fn)
+}
+
+/** Arm the guard for this request. Returns false outside the
+ *  handler store (the caller then cannot rely on the atomic check
+ *  and must refuse the link itself). */
+export function armGoogleLinkGuard(guard: GoogleLinkGuard): boolean {
+  const store = linkGuardStore.getStore()
+  if (!store) return false
+  store.guard = guard
+  return true
+}
+
+export function currentGoogleLinkGuard(): GoogleLinkGuard | null {
+  return linkGuardStore.getStore()?.guard ?? null
+}
+
 const ACCOUNT_TOKEN_FIELDS = ['refresh_token', 'access_token', 'id_token'] as const
 
 /** A copy of the account with the three persisted OAuth token fields nulled. */
@@ -57,12 +94,26 @@ function stripIfAccount(value: unknown): unknown {
  * read as defence in depth. Methods the base adapter does not have are
  * never invented.
  */
-export function withAccountTokensStripped(adapter: Adapter): Adapter {
+export function withAccountTokensStripped(
+  adapter: Adapter,
+  guardedLinkAccount?: (account: AdapterAccount, guard: GoogleLinkGuard) => Promise<unknown>,
+): Adapter {
   const wrapped: Adapter = { ...adapter }
 
   if (adapter.linkAccount) {
     const linkAccount = adapter.linkAccount.bind(adapter)
     wrapped.linkAccount = async (account: AdapterAccount) => {
+      const guard = currentGoogleLinkGuard()
+      if (guard) {
+        // Fail closed: a guarded link lands only through the
+        // caller's atomic sessionVersion-checked write, and only
+        // onto the very account the callback validated.
+        if (account.userId !== guard.userId || !guardedLinkAccount) {
+          throw new Error('[auth] google link refused: session no longer live')
+        }
+        const result = await guardedLinkAccount(stripAccountTokens(account), guard)
+        return stripIfAccount(result) as Awaited<ReturnType<typeof linkAccount>>
+      }
       const result = await linkAccount(stripAccountTokens(account))
       return stripIfAccount(result) as typeof result
     }

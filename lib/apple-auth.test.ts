@@ -185,3 +185,36 @@ test('JWKS cache policy: fresh window, stale ceiling, attempt floor, empty set',
   assert.equal(appleJwksUsableKeys({ keys: [], fetchedAt: t0, lastAttemptAt: t0 }, t0), null)
   assert.equal(appleJwksStaleFallback({ keys: null, fetchedAt: 0, lastAttemptAt: 0 }, t0), null)
 })
+
+test('Apple email and private-relay claim must agree', () => {
+  const now = Math.floor(Date.now() / 1000)
+  const base = { sub: 'apple-sub', exp: now + 600, iat: now, nonce: NONCE_CLAIM }
+  const relay = validateAppleClaims(
+    { ...base, email: 'abc@privaterelay.appleid.com', email_verified: true, is_private_email: true },
+    RAW_NONCE, now,
+  )
+  assert.equal(relay?.isPrivateEmail, true)
+  // Relay address without the claim, claim on a real address, and
+  // claim with no address are all inconsistent tokens.
+  assert.equal(validateAppleClaims(
+    { ...base, email: 'abc@privaterelay.appleid.com', email_verified: true }, RAW_NONCE, now), null)
+  assert.equal(validateAppleClaims(
+    { ...base, email: 'person@example.com', email_verified: true, is_private_email: true }, RAW_NONCE, now), null)
+  assert.equal(validateAppleClaims(
+    { ...base, is_private_email: true }, RAW_NONCE, now), null)
+  const real = validateAppleClaims(
+    { ...base, email: 'person@example.com', email_verified: true }, RAW_NONCE, now)
+  assert.equal(real?.isPrivateEmail, false)
+})
+
+test('JWKS cacheability requires a usable RSA signing key', () => {
+  assert.equal(appleJwksCacheable([{ kid: 'k', kty: 'EC', x: 'a', y: 'b' }]), false)
+  assert.equal(appleJwksCacheable([{ kid: 'k', kty: 'RSA' }]), false)
+  assert.equal(appleJwksCacheable([{ ...jwk, use: 'enc' }]), false)
+  assert.equal(appleJwksCacheable([{ ...jwk, alg: 'RS384' }]), false)
+  assert.equal(appleJwksCacheable([{ kid: 'k', kty: 'EC' }, jwk]), true)
+  const t0 = 1_000_000_000_000
+  const unusable = { keys: [{ kid: 'k', kty: 'EC' }], fetchedAt: t0, lastAttemptAt: t0 }
+  assert.equal(appleJwksUsableKeys(unusable, t0), null)
+  assert.equal(appleJwksStaleFallback(unusable, t0), null)
+})

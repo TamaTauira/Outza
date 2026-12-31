@@ -81,3 +81,12 @@ test('forgot email keys canonicalise plus/dot variants to one inbox allowance', 
   // Dots stay significant off Gmail.
   assert.notEqual(forgotEmailKey('v.ictim@example.com'), forgotEmailKey('victim@example.com'))
 })
+
+test('IP keys canonicalise respellings of one address to one allowance', () => {
+  assert.equal(loginIpKey('203.0.113.7'), loginIpKey('::ffff:203.0.113.7'))
+  assert.equal(loginIpKey('203.0.113.7'), loginIpKey('0:0:0:0:0:ffff:cb00:7107'))
+  assert.equal(forgotIpKey('2001:0DB8:0000:0000:0000:0000:0000:0001'), forgotIpKey('2001:db8::1'))
+  assert.equal(signupIpKey('fe80::1%eth0'), signupIpKey('FE80:0:0:0:0:0:0:1'))
+  assert.equal(passwordChangeIpKey('::ffff:203.0.113.7'), passwordChangeIpKey('203.0.113.7'))
+  assert.notEqual(loginIpKey('2001:db8::1'), loginIpKey('2001:db8::2'))
+})

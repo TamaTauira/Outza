@@ -8,8 +8,8 @@ import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
 import { creationStampDue } from '@/lib/google-onboarding'
-import { withAccountTokensStripped } from '@/lib/auth-adapter'
-import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent, resolveSessionIdentity } from '@/lib/google-link'
+import { armGoogleLinkGuard, runWithGoogleLinkGuardStore, withAccountTokensStripped } from '@/lib/auth-adapter'
+import { GOOGLE_LINK_COOKIE, hasSessionCookie, linkIntentOutcome, resolveGoogleLinkIntent, resolveSessionIdentity, sessionCookieNames } from '@/lib/google-link'
 import { comparePasswordOrDummy } from '@/lib/credential-timing'
 import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 
@@ -19,11 +19,30 @@ const SESSION_REVALIDATE_MS = 60_000
 const secureCookies = process.env.NODE_ENV === 'production'
 const cookieOpts = { httpOnly: true, sameSite: 'lax' as const, path: '/', secure: secureCookies }
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+const nextAuth = NextAuth({
   // F-07: the wrapper stops the adapter persisting the Account
   // table's OAuth tokens (refresh/access/id), which nothing in the
-  // app ever reads back — see lib/auth-adapter.ts.
-  adapter: withAccountTokensStripped(PrismaAdapter(prisma)),
+  // app ever reads back — see lib/auth-adapter.ts. The guarded
+  // linker is the atomic half of the connect-Google sever check:
+  // when the signIn callback armed a guard, the link insert runs in
+  // the same transaction that re-checks sessionVersion under the
+  // user row's lock (the no-op updateMany takes the lock; a
+  // password change/reset that already bumped the version makes it
+  // match zero rows, and one still in flight waits on the lock and
+  // then severs this link in its own transaction). Zero rows throws,
+  // so core never completes a link onto a severed session.
+  adapter: withAccountTokensStripped(PrismaAdapter(prisma), async (account, guard) =>
+    prisma.$transaction(async (tx) => {
+      const locked = await tx.user.updateMany({
+        where: { id: guard.userId, sessionVersion: guard.sessionVersion },
+        data: { sessionVersion: guard.sessionVersion },
+      })
+      if (locked.count !== 1) throw new Error('[auth] google link refused: session no longer live')
+      return tx.account.create({
+        data: account as Parameters<typeof tx.account.create>[0]['data'],
+      })
+    }),
+  ),
   session: { strategy: 'jwt' },
   trustHost: true,
   pages: { signIn: '/login' },
@@ -164,6 +183,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
                 })
               }
             }
+            // Arm the atomic guard for core's linkAccount call: the
+            // sessionVersion validated above is re-checked under
+            // the user row's lock in the link's own transaction, so
+            // a sever landing between here and the insert cannot be
+            // re-linked over. Outside the handler store there is no
+            // atomic check to arm, so the connect refuses instead.
+            if (!armGoogleLinkGuard({ userId: intent.userId, sessionVersion: intent.sessionVersion })) {
+              return `${intent.returnTo}?google=expired`
+            }
             return true
           }
         }
@@ -171,23 +199,38 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // The same sever revalidation without an intent cookie: core
       // links an unlinked Google identity to whoever holds the
       // session, and a session minted before a password change/reset
-      // still decodes after the sever. If a session is present but
-      // its sessionVersion no longer matches the row, refuse rather
-      // than let the stale session arbitrate a link (or a sign-in
-      // carry-over). No session at all is the ordinary Google
-      // sign-in and is untouched; a lookup error falls through to
-      // ordinary handling, as before.
+      // still decodes after the sever. Fail closed on every doubt:
+      // a session cookie that is present but undecodable (forged,
+      // chunk-gapped, minted under a rotated or empty secret), a
+      // lookup error, a vanished row, or a sessionVersion mismatch
+      // all refuse rather than let an unchecked session arbitrate a
+      // link. Only NO session cookie at all is the ordinary Google
+      // sign-in. A refused cookie is cleared so the retry starts
+      // signed-out instead of tripping this check forever. A live
+      // session arms the atomic link guard, exactly as the intent
+      // path does.
       if (account?.provider === 'google' && account.providerAccountId) {
         const store = await cookies()
-        const session = await resolveSessionIdentity(
-          store.getAll(),
-          process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '',
-        )
-        if (session) {
-          const row = await prisma.user
-            .findUnique({ where: { id: session.userId }, select: { sessionVersion: true } })
-            .catch(() => undefined)
-          if (row === null || (row && row.sessionVersion !== session.sessionVersion)) {
+        const pairs = store.getAll()
+        if (hasSessionCookie(pairs)) {
+          const session = await resolveSessionIdentity(
+            pairs,
+            process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || '',
+          )
+          const row = session
+            ? await prisma.user
+                .findUnique({ where: { id: session.userId }, select: { sessionVersion: true } })
+                .catch(() => undefined)
+            : undefined
+          if (!session || row === undefined || row === null || row.sessionVersion !== session.sessionVersion) {
+            try {
+              for (const name of sessionCookieNames(pairs)) store.set(name, '', { path: '/', maxAge: 0 })
+            } catch {
+              // Read-only cookie store in some callback contexts.
+            }
+            return '/login?error=SessionExpired'
+          }
+          if (!armGoogleLinkGuard({ userId: session.userId, sessionVersion: session.sessionVersion })) {
             return '/login?error=SessionExpired'
           }
         }
@@ -344,3 +387,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
   },
 })
+
+export const { auth, signIn, signOut } = nextAuth
+
+// The handlers run inside the link-guard store for the whole
+// request, so the guard the signIn callback arms is still in scope
+// when core calls the adapter's linkAccount afterwards.
+export const handlers = {
+  GET: (req: Parameters<typeof nextAuth.handlers.GET>[0]) =>
+    runWithGoogleLinkGuardStore(() => nextAuth.handlers.GET(req)),
+  POST: (req: Parameters<typeof nextAuth.handlers.POST>[0]) =>
+    runWithGoogleLinkGuardStore(() => nextAuth.handlers.POST(req)),
+}

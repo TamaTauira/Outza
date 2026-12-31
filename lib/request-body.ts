@@ -62,3 +62,15 @@ export const PASSWORD_CHANGE_BODY_MAX_BYTES = 16 * 1024
 export const APPLE_BODY_MAX_BYTES = 16 * 1024
 /** Google bodies carry one ID token (capped at 8192 chars in the route). */
 export const GOOGLE_BODY_MAX_BYTES = 16 * 1024
+/** Login bodies are an email plus a password (1024 chars each at most
+ *  in practice; the cap is generous headroom, not a field rule). */
+export const LOGIN_BODY_MAX_BYTES = 16 * 1024
+/** Reset bodies are a token (512 chars at the app door) plus a password. */
+export const RESET_BODY_MAX_BYTES = 16 * 1024
+/** Verify bodies are one token (512 chars at the app door) or {resend}. */
+export const VERIFY_BODY_MAX_BYTES = 8 * 1024
+/** Refresh/logout bodies are one refresh token. */
+export const REFRESH_BODY_MAX_BYTES = 8 * 1024
+export const LOGOUT_BODY_MAX_BYTES = 8 * 1024
+/** Connect-Google intent bodies are one short returnTo enum value. */
+export const GOOGLE_LINK_BODY_MAX_BYTES = 4 * 1024
