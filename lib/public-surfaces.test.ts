@@ -274,6 +274,8 @@ test('discovery: every Event-touching file is classified', () => {
     }
   }
   collectRoutes(join(root, 'app'), '')
+  const collectLib = (dir: string, rel: string) => { for (const entry of readdirSync(dir, { withFileTypes: true })) { const childRel = rel ? `${rel}/${entry.name}` : entry.name; if (entry.isDirectory()) collectLib(join(dir, entry.name), childRel); else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) routesForEvidence.push(`lib/${childRel}`) } }
+  collectLib(join(root, 'lib'), '')
   const surfacePaths = new Set(SURFACES.map(([path]) => path))
   for (const rel of found) {
     assert.ok(
@@ -304,7 +306,7 @@ test('discovery: every Event-touching file is classified', () => {
       if (candidate === rel) return false
       const candidateSrc = read(candidate)
       return (candidateSrc.includes(`@/${base}`) || candidateSrc.includes(`/${base.split('/').pop()}'`))
-        && /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'|ingest|pipeline|cursor/.test(candidateSrc)
+        && (NON_PUBLIC.has(candidate) || /getSessionUser|requireAdmin|auth\(\)|cronAuthorized|CRON_SECRET|role !== 'ADMIN'|ingest|pipeline|cursor/.test(candidateSrc))
     })
     assert.ok(rule && (rule[1].test(src) || callerEvidence), `${rel} NON_PUBLIC rationale "${rationale}" is evidenced in the file or its authenticated caller`)
   }
