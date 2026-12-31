@@ -378,6 +378,17 @@ export const SCHOOL_BARE_INSTITUTIONS = [
   // school team, "Queen of Peace Church" stays a place by
   // the idiom below.
   'queen of peace',
+  // Bare Help of Christians / Star of the Sea and their
+  // Mary- forms (RED 803 M1): the same institution heads
+  // without the Our Lady prefix judge/generalise exactly
+  // as the full forms — "Help of Christians Tigers U12",
+  // "Star of the Sea Fete", "Mary Help of Christians
+  // Tigers" are school forms; "Help of Christians Church"
+  // stays a public place by the idiom below. Generated
+  // into judgement, idiom, redaction, joined-split and
+  // the oracle term list from this one list.
+  'help of christians', 'star of the sea',
+  'mary help of christians', 'mary star of the sea',
 ] as const
 /** Place nouns that make a saint/bare name a public venue. */
 export const SCHOOL_PLACE_NOUNS = [
@@ -503,13 +514,13 @@ function joinZeroWidth(value: string): string {
 // no school token at all; the generated judgement/redaction
 // regexes only run when one is present, so board shaping over
 // thousands of description candidates stays fast.
-const SCHOOL_FAST = /(?:(?<![a-z])(?:st|saint|saints|holy|sacred|trinity|loreto|stella|corpus|monte|shepherd|mackillop|lady|queen|school|college|academy|primary|secondary|grammar|infants|preschool|kindergarten|kinder|kindy|childcare|daycare|oshc|oosh|basc|elc|montessori|steiner|waldorf|pandc|before|after|vacation|middle|senior|junior|high|ps|hs)(?![a-z])|p\s*&\s*c|p\s+and\s+c|child[\s-]?care|day[\s-]?care|early\s+learning|parents\s*(?:&|and)?\s*citizens|primaryschool|highschool|St[A-Z]|HolyCross|HolyFamily|SacredHeart|GoodShepherd|StellaMaris|CorpusChristi|MonteSantAngelo|AllSaints|MaryMacKillop|OurLady|[kp]-?12|o[.\s]s[.\s]h[.\s]c|e[.\s]l[.\s]c|b[.\s]a[.\s]s[.\s]c|p[.\s]s\b|h[.\s]s\b|[a-z]{5,}ps\b|[a-z]{5,}hs\b)/i
+const SCHOOL_FAST = /(?:(?<![a-z])(?:st|saint|saints|holy|sacred|trinity|loreto|stella|corpus|monte|shepherd|mackillop|lady|queen|school|college|academy|primary|secondary|grammar|infants|preschool|kindergarten|kinder|kindy|childcare|daycare|oshc|oosh|basc|elc|montessori|steiner|waldorf|pandc|before|after|vacation|middle|senior|junior|high|ps|hs)(?![a-z])|p\s*&\s*c|p\s+and\s+c|child[\s-]?care|day[\s-]?care|early\s+learning|parents\s*(?:&|and)?\s*citizens|help\s+of\s+christians|star\s+of\s+the\s+sea|mary\s+(?:help|star)\b|primaryschool|highschool|St[A-Z]|HolyCross|HolyFamily|SacredHeart|GoodShepherd|StellaMaris|CorpusChristi|MonteSantAngelo|AllSaints|MaryMacKillop|OurLady|[kp]-?12|o[.\s]s[.\s]h[.\s]c|e[.\s]l[.\s]c|b[.\s]a[.\s]s[.\s]c|p[.\s]s\b|h[.\s]s\b|[a-z]{5,}ps\b|[a-z]{5,}hs\b)/i
 
 // Description gate is narrower: site-copy/P&C/term paths need
 // a school token, not the bare before/after/high/ps words that
 // appear in most live-music copy and forced full judgement
 // over every long description in board shaping.
-const SCHOOL_FAST_DESC = /(?:(?<![a-z])(?:st|saint|saints|holy|sacred|trinity|loreto|stella|corpus|monte|shepherd|mackillop|lady|queen|school|college|academy|primary|secondary|grammar|infants|preschool|kindergarten|kinder|kindy|childcare|daycare|oshc|oosh|basc|elc|montessori|steiner|waldorf|pandc|vacation|care|learning|citizens)(?![a-z])|p\s*&\s*c|p\s+and\s+c|child[\s-]?care|day[\s-]?care|primaryschool|highschool|St[A-Z]|HolyCross|HolyFamily|SacredHeart|GoodShepherd|StellaMaris|CorpusChristi|MonteSantAngelo|AllSaints|MaryMacKillop|OurLady|[kp]-?12|o[.\s]s[.\s]h[.\s]c|e[.\s]l[.\s]c)/i
+const SCHOOL_FAST_DESC = /(?:(?<![a-z])(?:st|saint|saints|holy|sacred|trinity|loreto|stella|corpus|monte|shepherd|mackillop|lady|queen|school|college|academy|primary|secondary|grammar|infants|preschool|kindergarten|kinder|kindy|childcare|daycare|oshc|oosh|basc|elc|montessori|steiner|waldorf|pandc|vacation|care|learning|citizens)(?![a-z])|p\s*&\s*c|p\s+and\s+c|child[\s-]?care|day[\s-]?care|help\s+of\s+christians|star\s+of\s+the\s+sea|mary\s+(?:help|star)\b|primaryschool|highschool|St[A-Z]|HolyCross|HolyFamily|SacredHeart|GoodShepherd|StellaMaris|CorpusChristi|MonteSantAngelo|AllSaints|MaryMacKillop|OurLady|[kp]-?12|o[.\s]s[.\s]h[.\s]c|e[.\s]l[.\s]c)/i
 
 /** Shared institution-join normaliser (RED 798 M2, extended
  * RED 799 L1): judgement and redaction split the SAME joined
@@ -559,7 +570,7 @@ const JOINED_ENSEMBLE_WORDS: Record<string, string> = {
   records: 'Records', label: 'Label',
 }
 const TEAM_AGE_REMAINDER = new RegExp(
-  String.raw`^(primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(u\d{1,2}|under\d{1,2}s?)?(${Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length).join('|')})?$`, 'i')
+  String.raw`^(primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(?:(u\d{1,2}s?|under\d{1,2}s?)(${Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length).join('|')})?|(${Object.keys(JOINED_ENSEMBLE_WORDS).sort((a, b) => b.length - a.length).join('|')})(u\d{1,2}s?|under\d{1,2}s?)?)?$`, 'i')
 function splitTeamAgeRemainder(remainder: string): string | null {
   const m = remainder.match(TEAM_AGE_REMAINDER)
   if (!m) return null
@@ -567,11 +578,21 @@ function splitTeamAgeRemainder(remainder: string): string | null {
   if (m[1]) parts.push(m[1].toLowerCase() === 'primaryschool' ? 'Primary School'
     : m[1].toLowerCase() === 'highschool' ? 'High School' : capitaliseWord(m[1]))
   parts.push(capitaliseWord(m[2]))
-  if (m[3]) {
-    const under = m[3].match(/^under(\d{1,2})(s?)$/i)
-    parts.push(under ? `Under ${under[1]}${under[2].toLowerCase()}` : m[3].toUpperCase())
+  const age = (value: string) => {
+    const under = value.match(/^under(\d{1,2})(s?)$/i)
+    if (under) return `Under ${under[1]}${under[2].toLowerCase()}`
+    const u = value.match(/^u(\d{1,2})(s?)$/i)
+    return u ? `U${u[1]}${u[2].toLowerCase()}` : value.toUpperCase()
   }
+  // Age+ensemble in EITHER order (RED 803 L2): the spaced
+  // "Tigers Band U12" judges (age-grade anywhere wins), so
+  // the joined tigersbandu12 / tigerschoiru12 /
+  // tigersu12sband split to the same spaced shape instead
+  // of leaking whole. Order is preserved in the split.
+  if (m[3]) parts.push(age(m[3]))
   if (m[4]) parts.push(JOINED_ENSEMBLE_WORDS[m[4].toLowerCase()])
+  if (m[5]) parts.push(JOINED_ENSEMBLE_WORDS[m[5].toLowerCase()])
+  if (m[6]) parts.push(age(m[6]))
   return parts.join(' ')
 }
 export function splitInstitutionJoins(text: string): string {
@@ -593,7 +614,7 @@ export function splitInstitutionJoins(text: string): string {
         const split = splitTeamAgeRemainder(rest)
         return split ? `${head} ${split}` : m
       })
-    .replace(new RegExp(String.raw`\bourlady(helpof|starofthe|of)([a-z]+?)((?:primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(?:${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(?:u\d{1,2}|under\d{1,2}s?)?(?:${Object.keys(JOINED_ENSEMBLE_WORDS).join('|')})?)\b`, 'gi'),
+    .replace(new RegExp(String.raw`\bourlady(helpof|starofthe|of)([a-z]+?)((?:primaryschool|highschool|college|primary|school|academy|grammar|secondary|high)?(?:${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(?:(?:u\d{1,2}s?|under\d{1,2}s?)(?:${Object.keys(JOINED_ENSEMBLE_WORDS).join('|')})?|(?:${Object.keys(JOINED_ENSEMBLE_WORDS).join('|')})(?:u\d{1,2}s?|under\d{1,2}s?)?)?)\b`, 'gi'),
       (m, kind: string, nameWord: string, rest: string) => {
         const split = splitTeamAgeRemainder(rest)
         if (!split) return m
@@ -713,6 +734,30 @@ const AGE_GRADE_TAIL = /\b(?:u\s?\d{1,2}|under[-\s]?\d{1,2}s?|\d{1,2}s)\b/i
 const ENSEMBLE_SHAPED_TAIL = /^\s+(?:band|theatre company|theater company|theatre|theater|company|collective|choir|orchestra|ensemble|society|records|label|tribute band|tribute show)\b/i
 const PRO_TEAM_HEAD = /^st george (?:illawarra )?dragons((?:\s+[\w'’-]+)*)$/
 const PRO_TEAM_TAIL = /^(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra|wollongong|foundation|community|supporters|supporter|charity|junior|group|trust))*$/
+/**
+ * Ensemble exemption, one shape for every institution form
+ * (RED 803 L1): institution (+ optional college/school
+ * suffix) + team + ensemble noun directly after the team,
+ * with no age-grade anywhere, is a genuine public ensemble
+ * — "Queen of Peace College Tigers Band", "Holy Cross
+ * College Tigers Band", "St Mary MacKillop College Tigers
+ * Band" and the joined stmarymackillopcollegetigersband
+ * exactly as "Our Lady Help of Christians College Tigers
+ * Band" already was. The exemption must hold in TREATMENT
+ * too, not only in the team judgement: the college/school
+ * suffix word otherwise re-judges the organiser as a site
+ * (SCHOOL_TERM) for every form whose head does not eat the
+ * suffix as a name word. An age-grade tail still wins
+ * ("Tigers Band U12", "Tigers U12 Band" judge).
+ */
+export function isSchoolEnsembleOrganiser(name: string): boolean {
+  const normalised = normaliseTitleForJudgement(splitInstitutionJoins(joinZeroWidth(name.normalize('NFKC')))).toLowerCase()
+  const pro = normalised.match(PRO_TEAM_HEAD)
+  const tail = pro ? (pro[1] ?? '') : (normalised.match(SCHOOL_TEAM_ORGANISER)?.[2] ?? null)
+  if (tail === null) return false
+  return !AGE_GRADE_TAIL.test(tail) && ENSEMBLE_SHAPED_TAIL.test(tail)
+}
+
 export function isSchoolTeamOrganiser(name: string): boolean {
   const normalised = normaliseTitleForJudgement(splitInstitutionJoins(joinZeroWidth(name.normalize('NFKC')))).toLowerCase()
   // The named professional club, both forms, one rule
@@ -765,6 +810,11 @@ export function schoolContentTreatment(input: {
   // "St George Dragons". Title/venue team forms remain
   // public sports forms; only organiser context holds.
   if (input.organiserName && isSchoolTeamOrganiser(input.organiserName)) return true
+  // Ensemble organiser (RED 803 L1): the college/school
+  // suffix inside a genuine ensemble name must not re-judge
+  // it as a site below; other fields still judge on their
+  // own, and a P&C organiser still judges.
+  const ensembleOrganiser = !!input.organiserName && isSchoolEnsembleOrganiser(input.organiserName)
   const title = schoolText(input.title)
   const description = schoolText(input.description)
   // Site fields: the place/organiser itself is the institution,
@@ -772,10 +822,11 @@ export function schoolContentTreatment(input: {
   // school parents-and-citizens body by itself.
   for (const field of [venue, address, organiser]) {
     if (!field) continue
-    if (SCHOOL_TERM.test(field) || SCHOOL_PROPER.test(field) || SCHOOL_NAME.test(field)) return true
+    if (!(ensembleOrganiser && field === organiser)
+      && (SCHOOL_TERM.test(field) || SCHOOL_PROPER.test(field) || SCHOOL_NAME.test(field))) return true
     if (SCHOOL_PC.test(field)) return true
     // Bare "Primary"/"Kinder"/"ELC" as the whole venue/organiser.
-    if (/^(?:primary|high|secondary|grammar|junior|infants|middle|senior|kinder|kindy|elc|e l c|preschool|kindergarten|college|academy|childcare|child care(?: centre| center)?|daycare|day care|vacation care|outside school hours(?: care)?|before (?:and|&) after(?: school)? care|before school care|after school care|oshc|o\s+s\s+h\s+c|oosh|o\s+o\s+s\s+h|basc|b\s+a\s+s\s+c|out\s+of\s+school\s+hours(?:\s+care)?|montessori|pandc|queen of peace|our lady(?: (?:queen of peace|help of [\w'’-]+|star of the [\w'’-]+|of [\w'’-]+(?: [\w'’-]+){0,2}|[\w'’-]+(?: [\w'’-]+)?))?|(?:st|saint) mary'?s?)$/i.test(field.trim())) return true
+    if (/^(?:primary|high|secondary|grammar|junior|infants|middle|senior|kinder|kindy|elc|e l c|preschool|kindergarten|college|academy|childcare|child care(?: centre| center)?|daycare|day care|vacation care|outside school hours(?: care)?|before (?:and|&) after(?: school)? care|before school care|after school care|oshc|o\s+s\s+h\s+c|oosh|o\s+o\s+s\s+h|basc|b\s+a\s+s\s+c|out\s+of\s+school\s+hours(?:\s+care)?|montessori|pandc|queen of peace|help of christians|star of the sea|mary help of christians|mary star of the sea|our lady(?: (?:queen of peace|help of [\w'’-]+|star of the [\w'’-]+|of [\w'’-]+(?: [\w'’-]+){0,2}|[\w'’-]+(?: [\w'’-]+)?))?|(?:st|saint) mary'?s?)$/i.test(field.trim())) return true
   }
   // Title: a named institution with an event shape, a possessive
   // host, or a P&C host; a bare term needs the event shape too.
