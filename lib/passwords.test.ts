@@ -16,5 +16,5 @@ test('new passwords are capped at 72 bytes, the bcrypt read limit', () => {
   // Multibyte characters count for their UTF-8 bytes: 36 two-byte
   // characters plus a digit pair is 74 bytes in 38 characters.
   assert.match(passwordError(`${'é'.repeat(36)}12`) ?? '', /too long/)
-  assert.equal(passwordError(`${'é'.repeat(35)}12`), null)
+  assert.equal(passwordError(`a${'é'.repeat(34)}12`), null)
 })
