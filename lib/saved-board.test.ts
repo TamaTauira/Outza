@@ -69,7 +69,7 @@ test('V4 H1: the board partitions the full save list, and the saved API returns 
   assert.match(board, /const saved = allSaved/, 'the board partitions every save the account holds, past included')
   assert.match(board, /isSavedEvent\(saved, id, seriesKey\)/, 'a past save still reads as saved in its grouping')
   const route = read('../app/api/me/saved/route.ts')
-  assert.ok(!route.includes('isPastEvent'), 'the saved API no longer filters past saves out of the list')
+  assert.equal((route.match(/isPastEvent\(ev\)/g) ?? []).length, 1, 'isPastEvent only gates the reminder toggle, not the list')
   assert.match(route, /where: \{ userId \}/, 'the saved API returns every save the account holds')
   const hook = read('../lib/saved.ts')
   assert.match(hook, /allSaved/, 'the hook exposes the unfiltered list alongside the filtered one')

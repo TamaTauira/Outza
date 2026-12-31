@@ -7,6 +7,7 @@ import { unverifiedGate } from '@/lib/account-flow'
 import { renderTemplate } from '@/lib/email-catalogue'
 import { sendEmail } from '@/lib/email'
 import { isQaAccountEmail } from '@/lib/qa-account'
+import { safeHttpUrl } from '@/lib/safe-url'
 
 type Me = { id: string; role: string; email: string; name: string }
 const clean = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max) || null
@@ -27,7 +28,7 @@ export async function submitClaim(me: Me, eventId: string, b: Record<string, unk
   if (!orgName) return { status: 400, body: { error: 'Enter your organisation name' } }
   let evidenceUrl = clean(b.evidenceUrl, 500)
   if (evidenceUrl && !/^https?:\/\//i.test(evidenceUrl)) evidenceUrl = `https://${evidenceUrl}`
-  if (evidenceUrl) { try { new URL(evidenceUrl) } catch { return { status: 400, body: { error: 'That link doesn’t look right' } } } }
+  if (evidenceUrl) { const safe = safeHttpUrl(evidenceUrl); if (!safe || !/^https:\/\//i.test(safe)) return { status: 400, body: { error: 'That link doesn’t look right' } }; evidenceUrl = safe }
 
   const existing = await prisma.eventClaim.findUnique({ where: { eventId_userId: { eventId: ev.id, userId: me.id } } })
   if (existing?.status === 'PENDING') return { status: 200, body: { ok: true, status: 'PENDING', created: false } }

@@ -312,32 +312,83 @@ export function useCollections() {
       setCollections([])
       return
     }
-    const sync = () => { if (userId) setCollections(readList(activeKey)) }
-    sync()
-    if (!userId) {
-      // Guest snapshots live-judge before render (RED #790 M4):
-      // raw device snapshots never render; failure hides the list
-      // for this load without overwriting the stored copy.
-      const raw = readList(activeKey)
-      if (!raw.length) setCollections([])
-      else {
-        let live = true
-        fetch('/api/collections/judge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ collections: raw }) })
-          .then(async (res) => {
-            if (!res.ok) { if (live) setCollections([]); return }
-            const data = await res.json().catch(() => null) as { available?: boolean; collections?: Collection[] } | null
-            if (!live) return
-            if (data?.available && Array.isArray(data.collections)) {
-              const judged = saneCollections<Collection>(data.collections).map(stamp)
-              writeList(activeKey, judged)
-              setCollections(judged)
-            } else setCollections([])
-          }).catch(() => { if (live) setCollections([]) })
-        const stop = () => { live = false }
-        // Cleanup runs through the effect return below via flag.
-        ;(window as unknown as { __vpGuestJudgeStop?: () => void }).__vpGuestJudgeStop = stop
+    let live = true
+    // Guest snapshots live-judge before render (RED 790 M4),
+    // chunked under the judge door's total cap so overflow is
+    // judged, never truncated away (RED 791 M4). Cleanup flips
+    // `live` on unmount AND on sign-in (activeKey/userId change),
+    // so a late guest response can never paint over, or write
+    // into, the signed-in list.
+    const judgeGuest = async (raw: Collection[]): Promise<Collection[] | null> => {
+      const chunks: Collection[][] = []
+      let chunk: Collection[] = []
+      let chunkEvents = 0
+      for (const c of raw) {
+        if (c.events.length > 400) {
+          // One oversized collection judges in event slices and
+          // reassembles; nothing is dropped to fit the cap.
+          if (chunk.length) { chunks.push(chunk); chunk = []; chunkEvents = 0 }
+          for (let i = 0; i < c.events.length; i += 400) {
+            chunks.push([{ ...c, events: c.events.slice(i, i + 400) }])
+          }
+          continue
+        }
+        if (chunkEvents + c.events.length > 400 && chunk.length) {
+          chunks.push(chunk); chunk = []; chunkEvents = 0
+        }
+        chunk.push(c); chunkEvents += c.events.length
       }
+      if (chunk.length) chunks.push(chunk)
+      const judgedById = new Map<string, Collection>()
+      for (const part of chunks) {
+        const res = await fetch('/api/collections/judge', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ collections: part }),
+        }).catch(() => null)
+        if (!res?.ok) return null
+        const data = await res.json().catch(() => null) as { available?: boolean; collections?: Collection[] } | null
+        if (!data?.available || !Array.isArray(data.collections)) return null
+        for (const c of saneCollections<Collection>(data.collections).map(stamp)) {
+          const prior = judgedById.get(c.id)
+          judgedById.set(c.id, prior ? { ...prior, events: [...prior.events, ...c.events] } : c)
+        }
+      }
+      // Preserve stored order and any collection the judge did
+      // not echo (hidden this load, never overwritten away).
+      return raw.map((c) => judgedById.get(c.id)).filter((c): c is Collection => !!c)
     }
+    let judging = false
+    let judgeQueued = false
+    let lastJudgedJson = ''
+    const syncGuest = () => {
+      const raw = readList(activeKey)
+      // Our own judged write dispatches the change event; do not
+      // re-judge the list we just wrote (loop guard).
+      if (JSON.stringify(raw) === lastJudgedJson) { if (live) setCollections(raw); return }
+      if (!raw.length) { if (live) setCollections([]); return }
+      if (judging) { judgeQueued = true; return }
+      judging = true
+      void judgeGuest(raw).then((judged) => {
+        judging = false
+        if (!live) return
+        if (judged) {
+          // Only overwrite the stored copy when every stored
+          // collection came back judged; a partial answer hides
+          // for this load and preserves the stored overflow.
+          if (judged.length === raw.length) {
+            lastJudgedJson = JSON.stringify(judged)
+            writeList(activeKey, judged)
+          }
+          setCollections(judged)
+        } else setCollections([])
+        if (judgeQueued) { judgeQueued = false; syncGuest() }
+      })
+    }
+    const sync = () => {
+      if (userId) setCollections(readList(activeKey))
+      else syncGuest()
+    }
+    sync()
     window.addEventListener(EVT, sync)
     window.addEventListener('storage', sync)
     let stopRetry: (() => void) | undefined
@@ -348,6 +399,7 @@ export function useCollections() {
       }, () => collectionsSyncMissed)
     }
     return () => {
+      live = false
       window.removeEventListener(EVT, sync)
       window.removeEventListener('storage', sync)
       stopRetry?.()
@@ -361,6 +413,7 @@ export function useCollections() {
       // a signed-in person's collection would sit visible to the next
       // guest on this browser and never reach their account.
       if (status === 'loading') return
+      setCollections(next)
       if (userId) {
         writeList(collectionsStorageKey(userId), next)
         queueOps(userId, changed, deletedIds)

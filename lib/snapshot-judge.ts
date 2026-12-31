@@ -121,15 +121,20 @@ export function judgeCollectionSnapshot(
   return snapshotTombstone(snapshot.id, isDateStr(snapshot.date) ? snapshot.date : '1970-01-01')
 }
 
+/** A judge with the id maps built once (RED 791 M3): per-snapshot
+ * judging must not rebuild both maps for every snapshot. */
+export function makeSnapshotJudge(events: LiveEvent[], locals: LiveLocal[] = []) {
+  const eventById = new Map(events.map((row) => [row.id, row]))
+  const localById = new Map(locals.map((row) => [row.id, row]))
+  return (snapshot: CollectionSnapshot): CollectionSnapshot =>
+    judgeCollectionSnapshot(snapshot, eventById.get(snapshot.id), localById.get(snapshot.id))
+}
+
 /** Judge a list against fetched live rows, keyed by id. */
 export function judgeCollectionSnapshots(
   snapshots: CollectionSnapshot[],
   events: LiveEvent[],
   locals: LiveLocal[] = [],
 ): CollectionSnapshot[] {
-  const eventById = new Map(events.map((row) => [row.id, row]))
-  const localById = new Map(locals.map((row) => [row.id, row]))
-  return snapshots.map((snapshot) => judgeCollectionSnapshot(
-    snapshot, eventById.get(snapshot.id), localById.get(snapshot.id),
-  ))
+  return snapshots.map(makeSnapshotJudge(events, locals))
 }

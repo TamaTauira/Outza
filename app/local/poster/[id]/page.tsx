@@ -22,28 +22,32 @@ export default async function CommunityPosterPage({ params }: { params: Promise<
   }).catch(() => null)
   if (!ev?.communityKey || ev.deletedAt || ev.approvalState !== 'APPROVED' || ev.duplicateOfId || isHiddenFromPublic(ev) || titleHeldBack(ev.title)) notFound()
   const safe = redactCommunityPublic(ev)
-  // Content-school poster (RED #789 M-G): organiser withheld,
+  // Content-school poster (RED 789 M-G): organiser withheld,
   // school name and street text redacted from title/description,
   // venue generalised — the printed sheet is a public surface.
   const school = isSchoolTreatmentRow(ev)
   const cancelled = ev.status === 'CANCELLED'
-  const posterTitle = cancelled ? 'Listing no longer available' : school ? redactSchoolNames(ev.title, ev.suburb || 'the school') : ev.title
-  const posterDescription = cancelled ? null : school && safe.description ? redactSchoolNames(stripStreetAddresses(safe.description)) : safe.description
-  const posterOrganiser = school || cancelled ? null : ev.organiserName
-  const section = sectionByKey(ev.communityKey)
+  // Cancelled poster is generic whole (RED 791 M5): no title,
+  // date, place, section or organiser of the pulled listing.
+  // School poster reads only the redacted row (safe.title already
+  // carries name+street redaction), never raw ev fields.
+  const posterTitle = cancelled ? 'Listing no longer available' : safe.title
+  const posterDescription = cancelled ? null : safe.description
+  const posterOrganiser = school || cancelled ? null : (safe.organiserName ? redactSchoolNames(stripStreetAddresses(safe.organiserName)) : null)
+  const section = cancelled ? null : sectionByKey(ev.communityKey)
   const url = `${siteUrl()}${school || cancelled ? `/events/listing-${ev.id}` : eventPath(safe)}`
   const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
-  const when = ev.date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
-  const clock = boardClockLine(ev)
-  const where = cancelled ? [safe.suburb, safe.city].filter(Boolean).join(', ') : [school ? (ev.suburb || 'Neighbourhood spot') : safe.venueName, safe.suburb, safe.city].filter((part, i, all) => part && all.indexOf(part) === i).join(', ')
+  const when = cancelled ? '' : ev.date.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const clock = cancelled ? null : boardClockLine(ev)
+  const where = cancelled ? '' : [school ? (ev.suburb || 'Neighbourhood spot') : safe.venueName, safe.suburb, safe.city].filter((part, i, all) => part && all.indexOf(part) === i).join(', ')
   return (
     <main className="mx-auto max-w-xl bg-white px-6 py-8 text-neutral-900 print:max-w-none">
       <p className="text-sm font-semibold uppercase tracking-wide text-neutral-500">VibePeep · {section?.label}</p>
       <h1 className="mt-3 font-display text-4xl font-bold leading-tight">{posterTitle}</h1>
       {ev.status === 'CANCELLED' && <p className="mt-2 text-lg font-semibold">Cancelled</p>}
       {ev.status === 'POSTPONED' && <p className="mt-2 text-lg font-semibold">Postponed</p>}
-      <p className="mt-4 text-lg">{when}{clock ? ` · ${clock}` : ''}</p>
-      <p className="text-lg">{where}</p>
+      {when && <p className="mt-4 text-lg">{when}{clock ? ` · ${clock}` : ''}</p>}
+      {where && <p className="text-lg">{where}</p>}
       <p className="mt-2 text-lg font-semibold">{cancelled ? 'Cancelled' : ev.isFree ? 'Free' : (safe.price || 'See the listing')}</p>
       {posterDescription && <p className="mt-4 text-base leading-relaxed">{posterDescription}</p>}
       {posterOrganiser && <p className="mt-4 text-sm">Run by {posterOrganiser}</p>}

@@ -70,7 +70,7 @@ export function CollectionsPanel({ showExamples = true, hasRealSaves = false }: 
     setIncoming(null)
     if (hideShared || !sharedToken) return
     let live = true
-    // Live-judged before render/add (RED #790 M4); failure hides.
+    // Live-judged before render/add (RED 790 M4); failure hides.
     fetch('/api/collections/judge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: sharedToken }) })
       .then(async (res) => {
         if (!res.ok) return

@@ -5,11 +5,14 @@ import { titleHeldBack } from '@/lib/community-shared'
 import { isDateStr, isTimeStr } from '@/lib/local-shared'
 import { readJsonBodyCapped } from '@/lib/request-body'
 import { judgeCollectionSnapshots, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT, type CollectionSnapshot } from '@/lib/snapshot-judge'
+import { COLLECTIONS_JUDGE_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 
 export const dynamic = 'force-dynamic'
 
 const MAX_COLLECTIONS = 100
 const MAX_EVENTS = 500
+const MAX_TOTAL_EVENTS = 500
+const MAX_BODY_BYTES = 256_000
 
 function cleanSnapshot(raw: unknown): CollectionSnapshot | null {
   if (!raw || typeof raw !== 'object') return null
@@ -35,7 +38,11 @@ function cleanSnapshot(raw: unknown): CollectionSnapshot | null {
  * than rendering raw snapshot fields.
  */
 export async function POST(req: Request) {
-  const capped = await readJsonBodyCapped(req, 1_000_000)
+  // Unauthenticated DB lookup door (RED 791 M4): per-IP rate
+  // limit, tighter body cap, total ids cap below.
+  const limit = await takePublicIpLimit(req, 'collections-judge', [{ limit: COLLECTIONS_JUDGE_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
+  if (!limit.allowed) return publicRateLimitResponse('Too many requests', limit.retryAfterSec)
+  const capped = await readJsonBodyCapped(req, MAX_BODY_BYTES)
   if (!capped.ok) return NextResponse.json({ available: false }, { status: capped.tooLarge ? 413 : 400, headers: { 'cache-control': 'no-store' } })
   const body = (capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, unknown>
   let collections: { id: string; name: string; events: CollectionSnapshot[]; updatedAt?: number }[] = []
@@ -57,8 +64,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ available: false }, { status: 400, headers: { 'cache-control': 'no-store' } })
   }
   const total = collections.reduce((n, c) => n + c.events.length, 0)
-  if (total > MAX_EVENTS * 4) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
-  const ids = [...new Set(collections.flatMap((c) => c.events.map((e) => e.id)))].slice(0, MAX_EVENTS * 4)
+  if (total > MAX_TOTAL_EVENTS) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
+  const ids = [...new Set(collections.flatMap((c) => c.events.map((e) => e.id)))]
   try {
     const [rows, locals] = await Promise.all([
       prisma.event.findMany({ where: { id: { in: ids } }, select: SNAPSHOT_EVENT_SELECT }),

@@ -93,12 +93,27 @@ async function queryEventCore(id: string) {
   // gone) does not serve its full main payload by id — the copy
   // is not a way around the target's judgement. A duplicate of a
   // public target still resolves and names that target below.
+  // Duplicate chains resolve to the final public target, with
+  // self/cycle detection (RED 791 M6): A->B->C serves C's
+  // canonical, A->A and A->B->A serve nothing.
+  let duplicateFinalId: string | null = null
   if (event.duplicateOfId) {
-    const target = await prisma.event.findUnique({
-      where: { id: event.duplicateOfId },
-      select: { id: true, title: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
-    }).catch(() => null)
-    if (!target || !isPublicEventRow(target)) return null
+    const seen = new Set<string>([event.id])
+    let cursor: string | null = event.duplicateOfId
+    let finalRow: { id: string; title: string; deletedAt: Date | null; approvalState: string | null; hidden: boolean; moderationStatus: string | null; status: string | null; duplicateOfId: string | null } | null = null
+    for (let hop = 0; hop < 8 && cursor; hop++) {
+      if (seen.has(cursor)) return null
+      seen.add(cursor)
+      const row: typeof finalRow = await prisma.event.findUnique({
+        where: { id: cursor },
+        select: { id: true, title: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
+      }).catch(() => null)
+      if (!row) return null
+      finalRow = row
+      cursor = row.duplicateOfId
+    }
+    if (cursor || !finalRow || !isPublicEventRow(finalRow)) return null
+    duplicateFinalId = finalRow.id
   }
   const redacted = redactCommunityPublic(event)
 
@@ -158,9 +173,9 @@ async function queryEventCore(id: string) {
   // binding after tiers; the count now sits last in both.)
   const [tiers, duplicateTarget, fieldSources, showingSiblings, promoterPublished] = await Promise.all([
     activeTierMap([event.id]),
-    event.duplicateOfId
+    duplicateFinalId
       ? prisma.event.findUnique({
-          where: { id: event.duplicateOfId },
+          where: { id: duplicateFinalId },
           select: { id: true, title: true, description: true, venueName: true, venueAddress: true, organiserName: true, communityKey: true, communityFlags: true, suburb: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
         }).then((target) => (target && isPublicEventRow(target) ? { id: target.id, title: redactCommunityPublic(target).title } : null))
       : Promise.resolve(null),
@@ -201,7 +216,7 @@ async function queryEventCore(id: string) {
     return shaped
   })
 
-  const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, venue: _venueRecord, ...rest } = redacted as typeof redacted & { venue?: { address: string | null } | null }
+  const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, venue: _venueRecord, dedupeHash: _dedupe, sourceEditUrl: _sourceEdit, materialConflict: _conflict, templateKey: _template, submissionState: _submission, approvalState: _approval, priceCheckedAt: _priceChecked, priceUnknownReason: _priceReason, imageLocked: _imageLocked, imageLookupAt: _imageLookup, organiserEditedAt: _organiserEdited, shares: _shares, itineraryAdds: _itineraryAdds, ...rest } = redacted as typeof redacted & { venue?: { address: string | null } | null }
   // H4 (Ruthless Audit v3): when the event's own address and the structured
   // Venue record disagree, the Venue record wins — the page renders one
   // address, never both. The venue relation itself is not sent to the client.
@@ -227,7 +242,7 @@ async function queryEventCore(id: string) {
         status: statusInfo(event.status, event.statusSource),
         price: priceSummary(event),
         recurrence: publicRecurrenceLabel(event.recurrence),
-        sources: [...new Set([event.source, ...(event.sources ?? [])])].map(sourceLabel),
+        sources: [...new Set([redacted.source, ...(redacted.sources ?? [])].filter(Boolean))].map((s) => sourceLabel(s as string)),
         checkedAt: (event.lastVerifiedAt ?? event.updatedAt).toISOString(),
         schedule: scheduleCue(event),
       },
@@ -264,7 +279,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v25'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v26'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

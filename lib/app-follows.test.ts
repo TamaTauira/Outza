@@ -438,8 +438,8 @@ test('card manifests are sanitised nested: no base on redaction, no internals ev
   const kept = boardCardPayload({
     ...base, ticketUrl: 'https://tickets.example/x', sourceUrl: '/events/e1',
     imageUrl: 'https://img.example/poster.jpg',
-    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], pending: false, attempts: 3, hash: 'poster' },
-    imageAsset: { status: 'OK', width: 800, height: 600, variants: { base: 'https://cdn.example/poster', sizes: { card: [400, 800] }, v: 1 } },
+    imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], pending: false, attempts: 3, hash: 'poster', sourceUrl: 'https://img.example/poster.jpg' },
+    imageAsset: { status: 'OK', width: 800, height: 600, sourceUrl: 'https://img.example/poster.jpg', variants: { base: 'https://cdn.example/poster', sizes: { card: [400, 800] }, v: 1 } },
   } as any)
   assert.deepEqual(kept.imageDisplay, { v: 1, base: 'https://cdn.example/poster', widths: [480, 960] })
   assert.deepEqual(kept.imageAsset, {
@@ -626,25 +626,25 @@ test('detail, related, home and featured shaping sanitise manifests nested', () 
   const detail = read('./event-detail.ts')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(rest))'), 'detail event sanitised')
   assert.ok(detail.includes('sanitisePublicImage(presentListing(redactCommunityPublic(row)))'), 'related rows sanitised')
-  assert.ok(detail.includes("'event-core-v25'"), 'detail cache key bumped past raw manifests')
+  assert.ok(detail.includes("'event-core-v26'"), 'detail cache key bumped past raw manifests')
   const home = read('../app/api/me/home/route.ts')
   assert.ok(home.includes('sanitisePublicImage(presentListing(opened))'), 'home rail sanitised')
   const featured = read('../app/api/featured/route.ts')
   assert.ok(featured.includes('sanitisePublicImage(rest'), 'featured asset sanitised, null-image included')
   assert.ok(featured.includes('redactCommunityPublic(row'), 'featured redaction on every arm')
   assert.ok(featured.includes('AND: [...PUBLIC_DISCOVERY_AND]'), 'promotions arm discovery-filtered')
-  assert.ok(featured.includes("'featured-v18'"), 'featured cache key bumped')
+  assert.ok(featured.includes("'featured-v19'"), 'featured cache key bumped')
   const boosts = read('./sponsorship-store.ts')
   assert.ok(boosts.includes('AND: [...PUBLIC_DISCOVERY_AND]'), 'featuredBoosts discovery-filtered')
   const listing = read('../app/local/listing-load.ts')
-  assert.ok(listing.includes('imageUrl ? publicImageAsset(imageAsset) : null'), 'local detail asset public or null')
+  assert.ok(listing.includes('publicImageAsset(imageAsset, imagePath ? publicUrl(imagePath) : sourceImageUrl)'), 'local detail asset public or null')
   assert.ok(!listing.includes('as ClientImage'), 'local detail never casts the raw asset into the payload')
   const seo = read('./seo-server.ts')
   assert.ok(seo.includes('presentListing(redactCommunityPublic(f))'), 'landing rows redacted once at construction')
   assert.ok(seo.includes('stripCommunityGateFields(sanitisePublicImage(e))'), 'landing slice sanitised, never re-redacted')
-  assert.ok(seo.includes("'landing-data-v4'"), 'landing cache key bumped')
+  assert.ok(seo.includes("'landing-data-v5'"), 'landing cache key bumped')
   const board = read('./board-feed.ts')
-  assert.ok(board.includes("'board-events-v21'"), 'board cache key bumped past blur fields')
+  assert.ok(board.includes("'board-events-v22'"), 'board cache key bumped past blur fields')
 })
 
 test('board card clears blur/colour/dims with a redacted image, keeps them when present', () => {

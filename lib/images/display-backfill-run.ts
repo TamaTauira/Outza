@@ -30,11 +30,13 @@ export async function backfillReport(today: Date): Promise<BackfillReport> {
     SELECT count(DISTINCT "imageUrl")::int AS n
     FROM "Event"
     WHERE "imageUrl" IS NOT NULL
-      AND "imageWidth" IS NULL
       AND (
-        "imageDisplay" IS NULL
-        OR COALESCE("imageDisplay"->>'failed', '') <> 'true'
+        "imageWidth" IS NULL
+        OR "imageDisplay" IS NULL
+        OR COALESCE("imageDisplay"->>'pending', '') = 'true'
+        OR "imageDisplay"->>'sourceUrl' IS NULL
       )
+      AND COALESCE("imageDisplay"->>'failed', '') <> 'true'
       AND (
         ("duplicateOfId" IS NULL AND date >= ${today})
         OR "imageUrl" LIKE ${'%' + HOME_PASSTHROUGH_HANDLE + '%'}
@@ -114,7 +116,7 @@ export async function runBackfillBatch(
   const rows = await prisma.event.findMany({
     where: backfillWhere(today),
     select: { id: true, imageUrl: true, imageWidth: true, imageDisplay: true, duplicateOfId: true, date: true },
-    orderBy: { id: 'asc' },
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
     take: batch,
   })
   const todo = rows.filter((row: BackfillCandidate) => shouldBackfill(row, today))
