@@ -12,7 +12,7 @@ import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHE
 import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 import { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE } from '@/lib/status-judgement'
 
-export { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE } from '@/lib/status-judgement'
+export { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER } from '@/lib/status-judgement'
 
 export const COMMUNITY_SECTIONS = [
   { key: 'garage-sales', label: 'Garage sales', short: 'Garage sale', blurb: 'Driveway treasures, moving sales and the good kind of clutter.', boardCategory: 'Community', subTags: [] as string[] },
@@ -508,7 +508,7 @@ const JOINED_INSTITUTIONS = new Map<string, string>(
     .map((phrase) => [phrase.replace(/ /g, ''), phrase.split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')]),
 )
 const JOINED_INSTITUTION_RE = new RegExp(
-  String.raw`\b(${[...JOINED_INSTITUTIONS.keys()].sort((a, b) => b.length - a.length).join('|')})([A-Za-z]+)?\b`, 'gi')
+  String.raw`\b(${[...JOINED_INSTITUTIONS.keys()].sort((a, b) => b.length - a.length).join('|')})([A-Za-z][A-Za-z0-9]*)?\b`, 'gi')
 const JOIN_REMAINDER_WORDS = new Set<string>([
   ...SCHOOL_EVENT_SHAPES.flatMap((shape) => shape.split(' ')),
   ...SCHOOL_SUFFIX_TERMS, 'campus', 'hall', 'grounds', 'oval', 'gym',
@@ -518,15 +518,44 @@ const JOIN_REMAINDER_WORDS = new Set<string>([
   ...SCHOOL_TEAM_NAMES,
 ])
 const capitaliseWord = (w: string) => w[0].toUpperCase() + w.slice(1).toLowerCase()
+/** Joined team+age-grade remainder (RED 801 M1):
+ * holycrosstigersu12 / trinitydragonsu12 / stjosephtigersu12
+ * split exactly as the spaced "Tigers U12" judges. */
+const TEAM_AGE_REMAINDER = new RegExp(
+  String.raw`^(${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(u\d{1,2}|under\d{1,2}s?)?$`, 'i')
+function splitTeamAgeRemainder(remainder: string): string | null {
+  const m = remainder.match(TEAM_AGE_REMAINDER)
+  if (!m) return null
+  return m[2] ? `${capitaliseWord(m[1])} ${m[2].toUpperCase()}` : capitaliseWord(m[1])
+}
 export function splitInstitutionJoins(text: string): string {
   return text
+    // Multiword Our Lady joined forms (RED 801 M1):
+    // ourladyoflourdestigersu12, ourladyqueenofpeacetigers.
+    // The team+age suffix anchors the token end, so the
+    // of-word cannot greedily eat the team name.
+    .replace(new RegExp(String.raw`\bourladyqueenofpeace(${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(u\d{1,2}|under\d{1,2}s?)?\b`, 'gi'),
+      (_m, team: string, age?: string) => `Our Lady Queen of Peace ${capitaliseWord(team)}${age ? ` ${age.toUpperCase()}` : ''}`)
+    .replace(new RegExp(String.raw`\bourladyof([a-z]+?)(${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(u\d{1,2}|under\d{1,2}s?)?\b`, 'gi'),
+      (_m, ofWord: string, team: string, age?: string) =>
+        `Our Lady Of ${capitaliseWord(ofWord)} ${capitaliseWord(team)}${age ? ` ${age.toUpperCase()}` : ''}`)
+    .replace(/\bourladyqueenofpeace\b/gi, 'Our Lady Queen of Peace')
+    .replace(/\bourladyof([a-z]+)\b/gi, (_m, ofWord: string) => `Our Lady Of ${capitaliseWord(ofWord)}`)
+    .replace(/\b(st|saint)marymac\s?killop([a-z][a-z0-9]*)?\b/gi, (m, prefix: string, rest?: string) => {
+      const head = `${capitaliseWord(prefix)} Mary MacKillop`
+      if (!rest) return head
+      const split = splitTeamAgeRemainder(rest)
+      if (split) return `${head} ${split}`
+      if (/^[A-Z]/.test(rest) || JOIN_REMAINDER_WORDS.has(rest.toLowerCase())) return `${head} ${capitaliseWord(rest)}`
+      return m
+    })
     // Apostrophe join inside a bare institution word, with or
     // without a joined prefix (MonteSant'Angelo).
     .replace(/Monte\s*Sant['’]Angelo/gi, 'Monte Sant Angelo')
     .replace(/Sant['’]Angelo/gi, 'Sant Angelo')
     // Saint joins in any casing, optionally joined to the
     // next word: stJoseph / StJoseph / STJOSEPH / StJosephFete.
-    .replace(/\b(st|saint)([A-Za-z]+)\b/gi, (m, prefix: string, rest: string) => {
+    .replace(/\b(st|saint)([A-Za-z][A-Za-z0-9]*)\b/gi, (m, prefix: string, rest: string) => {
       const lower = rest.toLowerCase()
       const name = [...SCHOOL_SAINT_NAMES]
         .sort((a, b) => b.length - a.length)
@@ -535,6 +564,8 @@ export function splitInstitutionJoins(text: string): string {
       const remainder = rest.slice(name.length)
       const head = `${capitaliseWord(prefix)} ${capitaliseWord(name)}`
       if (!remainder) return head
+      const teamAge = splitTeamAgeRemainder(remainder)
+      if (teamAge) return `${head} ${teamAge}`
       if (/^[A-Z]/.test(remainder) || JOIN_REMAINDER_WORDS.has(remainder.toLowerCase())) {
         return `${head} ${capitaliseWord(remainder)}`
       }
@@ -542,14 +573,17 @@ export function splitInstitutionJoins(text: string): string {
     })
     // Single-word bare institution joined to a team name
     // (trinitydragons, loretohawks — RED 800 M1 parity).
-    .replace(new RegExp(String.raw`\b(${SCHOOL_BARE_INSTITUTIONS.filter((b) => !b.includes(' ')).join('|')})(${[...new Set(SCHOOL_TEAM_NAMES)].join('|')})\b`, 'gi'),
-      (_m, institution: string, team: string) => `${capitaliseWord(institution)} ${capitaliseWord(team)}`)
+    .replace(new RegExp(String.raw`\b(${SCHOOL_BARE_INSTITUTIONS.filter((b) => !b.includes(' ')).join('|')})(${[...new Set(SCHOOL_TEAM_NAMES)].sort((a, b) => b.length - a.length).join('|')})(u\d{1,2}|under\d{1,2}s?)?\b`, 'gi'),
+      (_m, institution: string, team: string, age?: string) =>
+        `${capitaliseWord(institution)} ${capitaliseWord(team)}${age ? ` ${age.toUpperCase()}` : ''}`)
     // Bare institution / our-lady joins in any casing,
     // optionally joined to the next word.
     .replace(JOINED_INSTITUTION_RE, (m, joined: string, remainder?: string) => {
       const spaced = JOINED_INSTITUTIONS.get(joined.toLowerCase())
       if (!spaced) return m
       if (!remainder) return spaced
+      const teamAge = splitTeamAgeRemainder(remainder)
+      if (teamAge) return `${spaced} ${teamAge}`
       if (/^[A-Z]/.test(remainder) || JOIN_REMAINDER_WORDS.has(remainder.toLowerCase())) {
         return `${spaced} ${capitaliseWord(remainder)}`
       }
@@ -579,31 +613,53 @@ function schoolText(value: string | null | undefined): string {
 /** Institution directly + team name, organiser context only
  * (RED 799 L1). Shared by judgement and publicOrganiserName
  * so the two cannot disagree. */
-// Suffix-tolerant tail (RED 800 M1): age grades (U12, Under
-// 12s), a suburb/city, Inc, & Friends, a parenthetical — any
-// tail words at all — still judge, because institution+team
-// at the head of an ORGANISER name is the school signal. The
-// exceptions are the genuine-public shapes: an ensemble /
-// place tail (band, theatre, records, winery, church, ...)
-// is a public act/venue, not a school team, and the named
-// professional club below is exempt for sport/club tails
-// only (an age-grade Dragons tail is a school team again).
-const SCHOOL_TEAM_ENSEMBLE_TAIL = /\b(band|theatre|theater|company|collective|choir|orchestra|ensemble|records|music|label|presents|tribute|winery|vineyard|hotel|tavern|restaurant|cafe|bar|brewery|gallery|museum|cathedral|church|parish|cinema|coffee|bakery|hospital|bank|leagues)\b/i
+// Suffix-tolerant tail (RED 800 M1, tightened RED 801 M1/L1):
+// age grades (U12, Under 12s), a suburb/city, Inc, & Friends,
+// a parenthetical — any tail words at all — still judge,
+// because institution+team at the head of an ORGANISER name
+// is the school signal. Every institution form heads the
+// pattern, multiword Our Lady of X / Our Lady Queen of Peace
+// and St Mary MacKillop included, so judgement and
+// generalisation cannot disagree by institution shape. The
+// genuine-public exceptions are anchored shapes, not tail
+// words anywhere: an ensemble-shaped tail (the ensemble noun
+// directly after the team name — "Tigers Band", "Hawks
+// Theatre Company"), a service-club tail ("Trinity Lions
+// Club" is the public Lions Club, not a school team), and
+// the named professional club for sport/club tails. An
+// age-grade signal anywhere in the tail wins over every
+// exemption ("Tigers U12 Band", "Dragons U12" are school
+// teams); place/presenter words in the tail (Bar, Hotel,
+// Church Fete, Presents, Music Night) exempt nothing.
+const INSTITUTION_HEAD = String.raw`(?:${BARE_ALT}|our lady(?:\s+queen of peace|\s+of\s+[\w'’-]+(?:\s+[\w'’-]+){0,2}|(?:\s+[\w'’-]+){1,2})?|(?:st|saint)\s+mary\s+mac\s?killop|(?:st|saint)\s+${SAINT_ALT})`
 const SCHOOL_TEAM_ORGANISER = new RegExp(
-  String.raw`^(?:the\s+)?(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:\s+s|s)?\s+${TEAM_ALT}(?:\s+[\w]+)*$`, 'i')
-const KNOWN_PRO_TEAM_ORGANISER = /^st george (?:illawarra )?dragons(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra))*$/
+  String.raw`^(?:the\s+)?${INSTITUTION_HEAD}(?:\s+s|s)?\s+(${TEAM_ALT.slice(3, -1)})((?:\s+[\w'’-]+)*)$`, 'i')
+const AGE_GRADE_TAIL = /\b(?:u\s?\d{1,2}|under[-\s]?\d{1,2}s?|\d{1,2}s)\b/i
+const ENSEMBLE_SHAPED_TAIL = /^\s+(?:band|theatre company|theater company|theatre|theater|company|collective|choir|orchestra|ensemble|society|records|label|tribute band|tribute show)\b/i
+const PRO_TEAM_HEAD = /^st george (?:illawarra )?dragons((?:\s+[\w'’-]+)*)$/
+const PRO_TEAM_TAIL = /^(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra|wollongong|foundation|community|supporters|supporter|charity|junior|group|trust))*$/
 export function isSchoolTeamOrganiser(name: string): boolean {
   const normalised = normaliseTitleForJudgement(splitInstitutionJoins(joinZeroWidth(name.normalize('NFKC')))).toLowerCase()
-  if (KNOWN_PRO_TEAM_ORGANISER.test(normalised)) return false
-  if (!SCHOOL_TEAM_ORGANISER.test(normalised)) return false
-  // Ensemble/place words in the TAIL (past institution+team)
-  // keep a public act public; the institution+team head
-  // itself carries none of them.
-  const tail = normalised.replace(SCHOOL_TEAM_ORGANISER_HEAD, '')
-  return !SCHOOL_TEAM_ENSEMBLE_TAIL.test(tail)
+  // The named professional club, both forms, one rule
+  // (RED 801 L1): sport/club/foundation/community tails are
+  // the public club; an age-grade tail is a school team;
+  // any other tail judges exactly as the plain form does.
+  const pro = normalised.match(PRO_TEAM_HEAD)
+  if (pro) {
+    if (AGE_GRADE_TAIL.test(pro[1])) return true
+    if (PRO_TEAM_TAIL.test(pro[1]) || ENSEMBLE_SHAPED_TAIL.test(pro[1])) return false
+    return true
+  }
+  const m = normalised.match(SCHOOL_TEAM_ORGANISER)
+  if (!m) return false
+  const team = m[1].toLowerCase()
+  const tail = m[2] ?? ''
+  if (AGE_GRADE_TAIL.test(tail)) return true
+  if (ENSEMBLE_SHAPED_TAIL.test(tail)) return false
+  // Public service club (RED 801 L1): "<place> Lions Club".
+  if (team === 'lions' && /^\s+club\b/i.test(tail)) return false
+  return true
 }
-const SCHOOL_TEAM_ORGANISER_HEAD = new RegExp(
-  String.raw`^(?:the\s+)?(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:\s+s|s)?\s+${TEAM_ALT}\b`, 'i')
 
 export function schoolContentTreatment(input: {
   section?: string | null
@@ -835,9 +891,16 @@ export function publicOrganiserName(name: string | null | undefined): string | n
       // address (no box number), and a corner-phrase ensemble
       // ("Corner Smith & Jones Band") likewise keeps whole.
       const ensembleWord = String.raw`(?:band|theatre|theater|company|collective|society|club|choir|orchestra|ensemble|records|music|label)`
+      // RED 801 L6, both directions: a STANDALONE box/corner
+      // ensemble keeps whole with or without a box number
+      // ("Locked Bag123 Records", "PO Box123 Band"), but the
+      // same segment after a comma is an address tail on a
+      // named organiser ("Foo, Locked Bag Records",
+      // "Foo, Corner Smith & Jones Band") and drops — it is
+      // not a co-organiser.
       if (ensemble.test(seg) && (new RegExp(String.raw`\b${SUFFIX}\s+${ensembleWord}\b`, 'i').test(seg)
-        || new RegExp(String.raw`^(?:(?:g\.?\s?p\.?\s?o\.?|p\.?\s?o\.?)\s*box|locked\s+bag)(?![\s]*\d)\s+${ensembleWord}\b`, 'i').test(seg)
-        || new RegExp(String.raw`^(?:corner|cnr)\.?\s+(?:of\s+)?.+\s${ensembleWord}$`, 'i').test(seg))) cleaned.push(seg)
+        || (index === 0 && new RegExp(String.raw`^(?:(?:g\.?\s?p\.?\s?o\.?|p\.?\s?o\.?)\s*box|locked\s+bag)(?:\s*\d+)?\s+${ensembleWord}\b`, 'i').test(seg))
+        || (index === 0 && new RegExp(String.raw`^(?:corner|cnr)\.?\s+(?:of\s+)?.+\s${ensembleWord}$`, 'i').test(seg)))) cleaned.push(seg)
       return
     }
     const head = seg.slice(0, tailAt).replace(/[\s,:;/@|–—-]+$/, '').trim()
@@ -859,8 +922,13 @@ export function publicOrganiserName(name: string | null | undefined): string | n
     const split = splitInstitutionJoins(joinZeroWidth(joined.normalize('NFKC')))
     const SEP = String.raw`[\s\-_./|]+`
     const BARE_SEP = alt(SCHOOL_BARE_INSTITUTIONS, SEP)
+    // Every institution form judgement heads (RED 801 M1):
+    // multiword Our Lady of X / Queen of Peace and St Mary
+    // MacKillop generalise too, and the Illawarra word in an
+    // age-grade Dragons form goes with the institution.
+    const HEAD_SEP = String.raw`(?:${BARE_SEP}|our${SEP}lady(?:${SEP}queen${SEP}of${SEP}peace|${SEP}of${SEP}[\w'’-]+(?:${SEP}[\w'’-]+){0,2}|(?:${SEP}[\w'’-]+){1,2})?|(?:st|saint)\.?${SEP}mary${SEP}mac\s?killop|(?:st|saint)\.?${SEP}${SAINT_ALT})`
     return split.replace(
-      new RegExp(String.raw`^(?:the${SEP})?(?:${BARE_SEP}|our${SEP}lady|(?:st|saint)\.?${SEP}${SAINT_ALT})(?:['’]s|['’]|s)?${SEP}`, 'i'),
+      new RegExp(String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?`, 'i'),
       'the school ')
   }
   return schoolContentTreatment({ organiserName: joined }) ? redactSchoolNames(joined) : joined
