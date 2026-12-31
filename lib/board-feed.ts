@@ -12,7 +12,7 @@ import { collapseShowings, createShowingCollapser, hiddenFromPublic, sameShowing
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, isCancelledStatus, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicSearchWords, publicSearchWordsTruncated, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, isCancelledStatus, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicSearchWords, publicSearchWordsTruncated, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -91,9 +91,9 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
     for (const w of words) {
       and.push({
         OR: [
-          { title: { contains: w, mode: 'insensitive' } },
+          { title: { contains: escapeLikePattern(w), mode: 'insensitive' } },
           publicVenueMatch(w),
-          { suburb: { contains: w, mode: 'insensitive' } },
+          { suburb: { contains: escapeLikePattern(w), mode: 'insensitive' } },
           publicAddressMatch(w),
           publicDescriptionMatch(w),
           // The catalogue's own tags are a match arm for the person's word,
@@ -697,7 +697,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v32'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v33'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 
