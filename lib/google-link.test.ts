@@ -98,5 +98,7 @@ test('the resolver reads a chunked session cookie', async () => {
 test('a password reset severs the account’s Google link in the same transaction', () => {
   const flow = read('./account-flow.ts')
   const reset = flow.slice(flow.indexOf('export async function resetPassword'))
-  assert.ok(reset.includes("prisma.account.deleteMany({ where: { userId: row.userId, provider: 'google' } })"), 'resetPassword deletes the Google Account rows')
+  // Google and Apple alike: a planted provider identity must not
+  // survive the account reclaim, whichever provider planted it.
+  assert.ok(reset.includes("prisma.account.deleteMany({ where: { userId: row.userId, provider: { in: ['google', 'apple'] } } })"), 'resetPassword deletes the Google (and Apple) Account rows')
 })

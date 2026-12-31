@@ -71,8 +71,13 @@ test('Children’s Code P0 at sign-up: the digest box starts unticked and only a
   assert.ok(!page.includes('const [digestOptIn, setDigestOptIn] = useState(true)'), 'the pre-ticked default must not return')
   assert.ok(page.includes('Email me the weekly digest'), 'the offer is stated on the form')
   assert.ok(page.includes('digestOptIn'), 'the form sends the box state')
-  const route = read('../app/api/signup/route.ts')
-  assert.ok(route.includes("role === 'CONSUMER' && body.digestOptIn === true"), 'only a presented, affirmatively ticked box enrols an event-goer')
+  // The enrolment rule lives in lib/account-signup, shared by the web
+  // sign-up door and the native-app register door; pin the rule there
+  // and pin both doors to the shared implementation.
+  const signup = read('./account-signup.ts')
+  assert.ok(signup.includes("role === 'CONSUMER' && body.digestOptIn === true"), 'only a presented, affirmatively ticked box enrols an event-goer')
+  assert.ok(read('../app/api/signup/route.ts').includes('registerAccount('), 'the web sign-up door delegates to the shared registration')
+  assert.ok(read('../app/api/app/v1/auth/register/route.ts').includes('registerAccount('), 'the app register door delegates to the shared registration')
   const auth = read('../auth.ts')
   // Children's Code P0 (P0-PLAN §1.2): the Google door's tick is no
   // longer applied at account creation — the account is
