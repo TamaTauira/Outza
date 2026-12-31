@@ -32,8 +32,14 @@ function prefixOf(entry: string): string {
 }
 
 function countsByPrefix(entries: string[]): Map<string, number> {
+  // Ratchet key is file|code: a message drift (type shape
+  // changed by the same fix) may migrate an entry, but the
+  // count per file|code and the total may never grow.
   const counts = new Map<string, number>()
-  for (const e of entries) counts.set(prefixOf(e), (counts.get(prefixOf(e)) ?? 0) + 1)
+  for (const e of entries) {
+    const key = prefixOf(e).split('|').slice(0, 2).join('|')
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
   return counts
 }
 
