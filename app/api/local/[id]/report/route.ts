@@ -5,7 +5,8 @@ import { reportReasonLabel } from '@/lib/trust-shared'
 import { localListingHold, localReportSummary, parseLocalReportInput } from '@/lib/local-report'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { bumpCounter } from '@/lib/data-health'
-import { checkReportRateLimit, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
+import { checkReportRateLimit, claimGuestReportAck, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
+import { normaliseEmailIdentity } from '@/lib/email-normalise'
 import { sendReportThanks } from '@/lib/customer-mail'
 import { parseSchema, reportBody } from '@/lib/api-schemas'
 
@@ -27,6 +28,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     const me = await getSessionUser().catch(() => null)
 
+    const reportIp = clientIpFromHeaders((n) => req.headers.get(n))
     const outcome = await prisma.$transaction(async (tx) => {
       const listing = await tx.localListing.findFirst({
         where: { id, status: 'APPROVED', expiresAt: { gte: new Date() } },
@@ -36,29 +38,45 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
       // Light abuse guard, same as event reports: one open report per reason per listing
       // from the same signed-in user or email.
-      const who = me?.id ? { userId: me.id } : email ? { email } : null
-      if (who) {
-        const dupe = await tx.localListingReport.findFirst({ where: { listingId: listing.id, reason, status: 'OPEN', ...who }, select: { id: true } })
+      if (me?.id) {
+        const dupe = await tx.localListingReport.findFirst({ where: { listingId: listing.id, reason, status: 'OPEN', userId: me.id }, select: { id: true } })
         if (dupe) return { status: 'duplicate' as const, title: listing.title }
+      } else if (email) {
+        // Guest dedupe on normalised inbox identity (plus-tag / Gmail
+        // dot variants are the same reporter), as on the event route.
+        const identity = normaliseEmailIdentity(email)
+        const open = await tx.localListingReport.findMany({
+          where: { listingId: listing.id, reason, status: 'OPEN', email: { not: null } },
+          select: { email: true },
+          take: 5000,
+        })
+        if (open.some((r) => normaliseEmailIdentity(r.email) === identity)) {
+          return { status: 'duplicate' as const, title: listing.title }
+        }
       }
       // Rate limit (lib/report-rate-limit): identified reporters are counted
       // from their stored reports across both report tables, anonymous
       // reporters by client IP. A duplicate above creates nothing, so it
       // never consumes allowance.
-      const limit = await checkReportRateLimit({ userId: me?.id ?? null, email: email || null, ip: clientIpFromHeaders((n) => req.headers.get(n)) })
+      const limit = await checkReportRateLimit({ userId: me?.id ?? null, email: email || null, ip: reportIp })
       if (!limit.allowed) return { status: 'limited' as const, retryAfterSec: limit.retryAfterSec, limitedBy: limit.limitedBy }
       const report = await tx.localListingReport.create({ data: { listingId: listing.id, userId: me?.id ?? null, reason, details, email: email || me?.email || null } })
 
       // Keep the admin Local queue fed (count + note, newest kept) and hold the listing
       // once three distinct identified reporters have open reports — the threshold
       // community events use, counted per reporter so nobody unpublishes a listing alone.
-      const open = await tx.localListingReport.findMany({ where: { listingId: listing.id, status: 'OPEN' }, select: { userId: true, email: true } })
+      const open = await tx.localListingReport.findMany({
+        where: { listingId: listing.id, status: 'OPEN' },
+        select: { userId: true, email: true },
+        orderBy: { createdAt: 'desc' },
+        take: 5000,
+      })
       await tx.localListing.update({
         where: { id: listing.id },
         data: {
           reportCount: { increment: 1 },
           reviewNote: [listing.reviewNote, `Report: ${reportReasonLabel(reason)}`].filter(Boolean).join(' · ').slice(-1000),
-          ...(localListingHold(open.map((r) => r.userId ?? r.email)) ? { status: 'PENDING', flags: [...new Set([...listing.flags, 'REPORTED'])] } : {}),
+          ...(localListingHold(open) ? { status: 'PENDING', flags: [...new Set([...listing.flags, 'REPORTED'])] } : {}),
         },
       })
       return { status: 'created' as const, title: listing.title, reportId: report.id }
@@ -81,14 +99,24 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       targetId: id,
       summary: localReportSummary(reason, outcome.title),
     })
-    // S4, same discipline as the event report route: created reports only
-    // (duplicates and rate-limited attempts return earlier), and the mail
-    // goes only to a signed-in reporter's account address — never the
-    // unverified address typed into the form, which is stored on the
-    // report for follow-up but never mailed (red M2). sendTemplate
-    // excludes QA/fixture addresses.
-    const reporterEmail = me?.email ?? null
-    if (reporterEmail) {
+    // S4, same discipline as the event report route: created reports
+    // only (duplicates and rate-limited attempts return earlier). A
+    // signed-in reporter is thanked at their account address; a guest
+    // who supplied an email (stored on the report) is thanked at that
+    // address, bounded by the dedupe and rate limit above and sent via
+    // sendTemplate, which honours suppression and excludes QA/fixture
+    // addresses.
+    const reporterEmail = me?.email ?? (email || null)
+    // Guest acks mail an unverified typed address, so they claim
+    // against the ack caps first (per-IP and per-normalised-
+    // recipient; fail-closed). Signed-in reporters are thanked at
+    // their account address exactly as before, uncapped by this.
+    const ackAllowed = me?.email
+      ? true
+      : reporterEmail
+        ? await claimGuestReportAck({ email: reporterEmail, ip: reportIp })
+        : false
+    if (reporterEmail && ackAllowed) {
       await sendReportThanks(reporterEmail).catch((err) => console.error('[email] report thanks', err instanceof Error ? err.message : err))
     }
     return NextResponse.json({ ok: true })

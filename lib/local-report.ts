@@ -1,5 +1,6 @@
 import { REPORT_REASONS, reportReasonLabel } from '@/lib/trust-shared'
 import { COMMUNITY_HOLD_REPORTS } from '@/lib/community-shared'
+import { distinctReporterCount, type ReporterIdentityRow } from '@/lib/email-normalise'
 
 /**
  * Shared rules for reporting a VibePeep Local listing. The validation mirrors
@@ -23,16 +24,18 @@ export function parseLocalReportInput(b: any): LocalReportInput {
 }
 
 /**
- * The hold counts distinct identified reporters, not raw reports — a deliberate
- * strengthening over the event pattern. On event pages an auto-hold only ever
- * applies to community-keyed events, but every Local listing is hold-eligible,
- * so one person filing under several reasons (or a burst of anonymous reports
- * with no identity to dedupe) must not be able to unpublish a listing alone.
- * Anonymous reports are still recorded and queued for the team; they just
- * cannot trip the hold by themselves.
+ * The hold counts distinct identified reporters, not raw reports. Every
+ * Local listing is hold-eligible, so one person filing under several
+ * reasons (or a burst of anonymous reports with no identity to dedupe)
+ * must not be able to unpublish a listing alone. Guest reporters are
+ * counted by normalised inbox identity (lib/email-normalise), so
+ * `victim@x`, `victim+1@x` and `VICTIM@x` are one reporter, not three.
+ * Anonymous reports are still recorded and queued for the team; they
+ * just cannot trip the hold by themselves. The event-side community
+ * hold (noteCommunityReport in lib/community) counts the same way.
  */
-export function localListingHold(reporterIdentities: (string | null)[]): boolean {
-  return new Set(reporterIdentities.filter(Boolean)).size >= COMMUNITY_HOLD_REPORTS
+export function localListingHold(reports: readonly ReporterIdentityRow[]): boolean {
+  return distinctReporterCount(reports) >= COMMUNITY_HOLD_REPORTS
 }
 
 /** The trust-queue line for a local report, in the event report's format. */

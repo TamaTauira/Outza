@@ -18,6 +18,7 @@ const input: ExportInput = {
     birthYear: 1990,
     preferredCategories: ['Music'],
     preferredCities: ['Sydney'],
+    vibeProfile: { vibes: ['Live gigs'], crew: ['Mates'], bio: 'Gigs first', unknownKey: ['must-not-export'] },
     emailOptIn: true,
     emailFrequency: 'weekly',
     reminderOptIn: false,
@@ -65,6 +66,29 @@ const input: ExportInput = {
   ],
   venueFollows: [{ venueKey: 'v1', venueName: 'Hall', city: 'Sydney', createdAt: new Date() }],
   promoterFollows: [{ promoterId: 'pr1', createdAt: new Date() }],
+  eventSignals: [{ kind: 'TICKET', eventId: 'e1', eventTitle: 'Gig', createdAt: new Date('2026-02-02T00:00:00.000Z') }],
+  eventSignalsTotal: 1500,
+  newsletterSends: [{
+    id: 'ns1', city: 'Sydney', edition: 'weekly', subject: 'This week', status: 'SENT',
+    sentAt: new Date('2026-02-03T00:00:00.000Z'), openedAt: new Date('2026-02-03T01:00:00.000Z'),
+    eventIds: ['e1'],
+    clicks: [{ eventId: 'e1', placement: 'picks', target: 'ticket', category: 'Music', createdAt: new Date('2026-02-03T01:05:00.000Z') }],
+  }],
+  newsletterSendsTotal: 1,
+  newsletterClicksTotal: 1,
+  termsAcceptances: [{ doc: 'terms', version: '2026-11', context: 'signup', createdAt: new Date('2026-01-01T00:00:00.000Z') }],
+  termsAcceptancesTotal: 1,
+  eventReports: [{
+    id: 'er1', eventId: 'e1', eventTitle: 'Gig', reason: 'WRONG_DATE', details: 'It moved',
+    status: 'RESOLVED', createdAt: new Date('2026-02-04T00:00:00.000Z'), resolvedAt: new Date('2026-02-05T00:00:00.000Z'),
+  }],
+  eventReportsTotal: 1,
+  localListingReports: [],
+  localListingReportsTotal: 0,
+  venueEventReports: [],
+  venueEventReportsTotal: 0,
+  suggestions: [{ id: 'sg1', message: 'More jazz please', role: 'CONSUMER', createdAt: new Date('2026-02-06T00:00:00.000Z') }],
+  suggestionsTotal: 1,
 }
 
 test('export carries the account profile and own data sections', () => {
@@ -149,4 +173,67 @@ test('signed-out listing matched by contact email gets the same take-down treatm
   const needles = ['person@example.com', 'Test Person', 'Test Person', 'person@example.com']
   assert.equal(listingNeedsTakeDown(['Garage sale', 'Email person@example.com to hold items'], needles), true)
   assert.equal(listingNeedsTakeDown(['Garage sale', 'Lots of pre-loved gear, cash only'], needles), false)
+})
+
+test('export completion: vibe profile, activity, newsletter, terms, reports and suggestions', () => {
+  const out = buildConsumerExport(input)
+  // Vibe answers cleaned to known keys only.
+  assert.deepEqual(out.account.vibeProfile, { vibes: ['Live gigs'], crew: ['Mates'], bio: 'Gigs first' })
+  // Capped sections state their full total and truncation plainly.
+  assert.equal(out.eventSignals.total, 1500)
+  assert.equal(out.eventSignals.returned, 1)
+  assert.equal(out.eventSignals.truncated, true)
+  assert.equal(out.eventSignals.items[0].kind, 'TICKET')
+  assert.equal(out.newsletter.sends.items[0].subject, 'This week')
+  assert.equal(out.newsletter.sends.items[0].clicks[0].target, 'ticket')
+  assert.equal(out.newsletter.clicksTotal, 1)
+  assert.equal(out.termsAcceptances.items[0].version, '2026-11')
+  assert.equal(out.reportsFiled.eventReports.items[0].reason, 'WRONG_DATE')
+  assert.equal(out.reportsFiled.localListingReports.total, 0)
+  assert.equal(out.suggestions.items[0].message, 'More jazz please')
+  const json = JSON.stringify(out)
+  assert.ok(!json.includes('must-not-export'), 'unknown vibe keys must not be copied into the export')
+  assert.deepEqual(secretKeyPaths(out), [])
+})
+
+test('export history sections default to empty when a caller does not supply them', () => {
+  const {
+    eventSignals, eventSignalsTotal, newsletterSends, newsletterSendsTotal, newsletterClicksTotal,
+    termsAcceptances, termsAcceptancesTotal, eventReports, eventReportsTotal,
+    localListingReports, localListingReportsTotal, venueEventReports, venueEventReportsTotal,
+    suggestions, suggestionsTotal, ...rest
+  } = input
+  const out = buildConsumerExport(rest)
+  assert.deepEqual(out.eventSignals, { total: 0, returned: 0, truncated: false, items: [] })
+  assert.equal(out.newsletter.sends.total, 0)
+  assert.equal(out.termsAcceptances.total, 0)
+  assert.equal(out.reportsFiled.eventReports.total, 0)
+  assert.equal(out.suggestions.total, 0)
+})
+
+test('per-send clicks truncation says so plainly and is capped', () => {
+  const manyClicks = Array.from({ length: 80 }, (_, i) => ({
+    eventId: `e${i}`, placement: 'picks', target: 'ticket', category: null,
+    createdAt: new Date('2026-02-03T01:05:00.000Z'),
+  }))
+  const out = buildConsumerExport({
+    ...input,
+    newsletterSends: [{
+      id: 'ns2', city: 'Sydney', edition: 'weekly', subject: 'Busy', status: 'SENT',
+      sentAt: new Date('2026-02-03T00:00:00.000Z'), openedAt: null, eventIds: [],
+      clicks: manyClicks, clicksTotal: 123,
+    }],
+    newsletterSendsTotal: 1,
+    newsletterClicksTotal: 123,
+  })
+  const send = out.newsletter.sends.items[0]
+  assert.equal(send.clicksTotal, 123)
+  assert.equal(send.clicksReturned, 50)
+  assert.equal(send.clicks.length, 50)
+  assert.equal(send.clicksTruncated, true)
+  // An untruncated send says so too.
+  const small = buildConsumerExport(input).newsletter.sends.items[0]
+  assert.equal(small.clicksTotal, 1)
+  assert.equal(small.clicksReturned, 1)
+  assert.equal(small.clicksTruncated, false)
 })

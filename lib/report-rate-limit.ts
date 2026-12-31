@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { prisma } from '@/lib/db'
 import { takeRateLimit } from '@/lib/upload-rate-limit'
+import { emailIdentityCandidateDomains, normaliseEmailIdentity } from '@/lib/email-normalise'
 
 /**
  * Rate limits for the two public report endpoints (POST /api/events/[id]/report
@@ -53,6 +54,25 @@ export const REPORT_IP_LIMIT_PER_HOUR = 60
 export const REPORT_IP_LIMIT_PER_DAY = 300
 export const REPORT_ANON_IP_LIMIT_PER_HOUR = 15
 export const REPORT_ANON_IP_LIMIT_PER_DAY = 60
+/** Guest acknowledgement (S4) caps. The ack mails an unverified typed
+ *  address, so it gets its own, tighter bounds on top of the report
+ *  limits: per normalised recipient inbox (plus/dot variants share
+ *  one allowance, so distributed IPs cannot flood one inbox) and per
+ *  client IP. Signed-in reporters are thanked at their account
+ *  address exactly as before and never pass through these caps. */
+export const REPORT_ACK_RECIPIENT_LIMIT_PER_DAY = 5
+export const REPORT_ACK_IP_LIMIT_PER_HOUR = 10
+export const REPORT_ACK_IP_LIMIT_PER_DAY = 20
+
+/** Newest-first cap on each table's candidate fetch in
+ *  recentIdentityReportTimestamps. The identity decision needs at
+ *  most the day allowance (30) of the identity's own rows to judge;
+ *  500 newest same-domain (or same-account) rows per table is far
+ *  past that, and if a flood of other same-domain reports ever
+ *  saturated the window, the atomic identity counter below is the
+ *  enforcing bound — the stored-row read is the durable belt to its
+ *  braces, never the only control. */
+export const REPORT_IDENTITY_CANDIDATE_TAKE = 500
 
 export const REPORT_WINDOW_HOUR_MS = 60 * 60 * 1000
 export const REPORT_WINDOW_DAY_MS = 24 * 60 * 60 * 1000
@@ -61,11 +81,14 @@ export type ReportIdentity = { type: 'user'; value: string } | { type: 'email'; 
 
 /** The reporter identity the identity bound judges: the account when signed
  *  in, else the email the reporter provided, else null (anonymous). Emails
- *  are normalised the way the routes store them (trimmed) and lowercased so
- *  case variants of one address share one allowance. */
+ *  are normalised to inbox identity (lib/email-normalise) so case,
+ *  plus-tag and Gmail dot variants of one inbox share one allowance. */
 export function reportIdentity(input: { userId?: string | null; email?: string | null }): ReportIdentity | null {
   if (input.userId) return { type: 'user', value: input.userId }
-  const email = String(input.email ?? '').trim().toLowerCase()
+  // Normalised inbox identity: plus-tag and Gmail dot variants of
+  // one inbox share one allowance instead of each minting a fresh
+  // identity (the ack-spam vector the guest thanks mail opened).
+  const email = normaliseEmailIdentity(input.email)
   if (email) return { type: 'email', value: email }
   return null
 }
@@ -145,15 +168,60 @@ export function identityReportLimitDecision(
 
 /** The stored-report timestamps for one identity over the last day, from both
  *  report tables combined. Email matching is case-insensitive because the
- *  routes store the address as typed. */
+ *  routes store the address as typed. Every fetch is capped newest-first
+ *  (REPORT_IDENTITY_CANDIDATE_TAKE per table) so a public endpoint never
+ *  pulls an unbounded same-domain day of reports into memory. */
 export async function recentIdentityReportTimestamps(identity: ReportIdentity, now = new Date()): Promise<Date[]> {
   const since = new Date(now.getTime() - REPORT_WINDOW_DAY_MS)
-  const who = identity.type === 'user' ? { userId: identity.value } : { email: { equals: identity.value, mode: 'insensitive' as const } }
+  if (identity.type === 'user') {
+    const [events, local] = await Promise.all([
+      prisma.eventReport.findMany({
+        where: { userId: identity.value, createdAt: { gte: since } },
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: REPORT_IDENTITY_CANDIDATE_TAKE,
+      }),
+      prisma.localListingReport.findMany({
+        where: { userId: identity.value, createdAt: { gte: since } },
+        select: { createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: REPORT_IDENTITY_CANDIDATE_TAKE,
+      }),
+    ])
+    return [...events, ...local].map((r) => r.createdAt)
+  }
+  // Email identity is the normalised inbox, but rows store the
+  // address as typed (plus-tags and all). Fetch the day's candidate
+  // rows under the identity's domain(s) and keep the ones that
+  // normalise to this inbox, so variants count together. The domain
+  // is sanitised before it reaches the endsWith pattern:
+  // emailIdentityCandidateDomains rejects anything that is not plain
+  // hostname labels (LIKE wildcards %/_ included), and a rejected
+  // domain fetches nothing — the atomic identity counter in
+  // checkReportRateLimit still bounds that identity.
+  const domains = emailIdentityCandidateDomains(identity.value)
+  if (!domains.length) return []
+  const candidate = {
+    createdAt: { gte: since },
+    OR: domains.map((domain) => ({ email: { endsWith: `@${domain}`, mode: 'insensitive' as const } })),
+  }
   const [events, local] = await Promise.all([
-    prisma.eventReport.findMany({ where: { ...who, createdAt: { gte: since } }, select: { createdAt: true } }),
-    prisma.localListingReport.findMany({ where: { ...who, createdAt: { gte: since } }, select: { createdAt: true } }),
+    prisma.eventReport.findMany({
+      where: candidate,
+      select: { createdAt: true, email: true },
+      orderBy: { createdAt: 'desc' },
+      take: REPORT_IDENTITY_CANDIDATE_TAKE,
+    }),
+    prisma.localListingReport.findMany({
+      where: candidate,
+      select: { createdAt: true, email: true },
+      orderBy: { createdAt: 'desc' },
+      take: REPORT_IDENTITY_CANDIDATE_TAKE,
+    }),
   ])
-  return [...events, ...local].map((r) => r.createdAt)
+  return [...events, ...local]
+    .filter((r) => normaliseEmailIdentity(r.email) === identity.value)
+    .map((r) => r.createdAt)
 }
 
 /** Truthful 429 copy, phrased from the window that tripped — never from the
@@ -162,6 +230,48 @@ export function reportLimitMessage(limitedBy: ReportLimitWindow): string {
   return limitedBy === 'day'
     ? 'You’ve sent a lot of reports today. Please try again tomorrow.'
     : 'You’ve sent a lot of reports in a short time. Please wait a while before sending another.'
+}
+
+/** Counter key for the guest-ack recipient cap. The normalised inbox
+ *  is hashed, so no raw address is stored in the counter table. */
+export function reportAckRecipientKey(email: string): string {
+  return `report-ack:recipient:${createHash('sha256').update(normaliseEmailIdentity(email)).digest('hex').slice(0, 32)}`
+}
+
+/** Counter key for the guest-ack per-IP cap (hashed, like reportIpKey). */
+export function reportAckIpKey(ip: string): string {
+  return `report-ack:ip:${hashIp(ip)}`
+}
+
+/**
+ * Claim one guest acknowledgement send against the ack caps: per-IP
+ * first (so one flooding IP does not burn a recipient's allowance),
+ * then the per-normalised-recipient daily cap that bounds mail to
+ * one inbox across plus/dot variants and across IPs. Atomic takes,
+ * so parallel requests cannot race past either cap. Fails CLOSED:
+ * if the counter store errors, no ack is sent — the report itself
+ * still succeeds, only the unverified-address mail is withheld.
+ * Callers must only claim for guest (typed-address) acks; signed-in
+ * reporters keep the unchanged account-address path.
+ */
+export async function claimGuestReportAck(input: { email: string; ip: string | null }): Promise<boolean> {
+  try {
+    if (input.ip) {
+      const hour = await takeRateLimit(`${reportAckIpKey(input.ip)}:hour`, REPORT_ACK_IP_LIMIT_PER_HOUR, REPORT_WINDOW_HOUR_MS)
+      if (!hour.allowed) return false
+      const day = await takeRateLimit(`${reportAckIpKey(input.ip)}:day`, REPORT_ACK_IP_LIMIT_PER_DAY, REPORT_WINDOW_DAY_MS)
+      if (!day.allowed) return false
+    }
+    const recipient = await takeRateLimit(
+      `${reportAckRecipientKey(input.email)}:day`,
+      REPORT_ACK_RECIPIENT_LIMIT_PER_DAY,
+      REPORT_WINDOW_DAY_MS,
+    )
+    return recipient.allowed
+  } catch (err) {
+    console.error('[report-rate-limit] ack counter failed; withholding guest ack', err instanceof Error ? err.message : err)
+    return false
+  }
 }
 
 export type ReportRateLimitVerdict =
@@ -204,6 +314,24 @@ export async function checkReportRateLimit(input: {
       if (!day.allowed) return { allowed: false, retryAfterSec: day.retryAfterSec, limitedBy: 'day', scope: 'ip' }
     } catch (err) {
       console.error('[report-rate-limit] IP counter failed; allowing report', err instanceof Error ? err.message : err)
+    }
+  }
+  // Email identities also take an atomic counter keyed on the
+  // normalised inbox: the stored-row decision above is a
+  // count-then-create read that parallel requests can race, and
+  // variant addresses must share the bound even before their rows
+  // land. Signed-in (user) identities keep the stored-row bound
+  // alone, unchanged. Fails open like the IP bound — the ack caps
+  // above are the fail-closed control on the mail itself.
+  if (identity?.type === 'email') {
+    try {
+      const key = `report:email-identity:${createHash('sha256').update(identity.value).digest('hex').slice(0, 32)}`
+      const hour = await takeRateLimit(`${key}:hour`, REPORT_IDENTITY_LIMIT_PER_HOUR, REPORT_WINDOW_HOUR_MS)
+      if (!hour.allowed) return { allowed: false, retryAfterSec: hour.retryAfterSec, limitedBy: 'hour', scope: 'identity' }
+      const day = await takeRateLimit(`${key}:day`, REPORT_IDENTITY_LIMIT_PER_DAY, REPORT_WINDOW_DAY_MS)
+      if (!day.allowed) return { allowed: false, retryAfterSec: day.retryAfterSec, limitedBy: 'day', scope: 'identity' }
+    } catch (err) {
+      console.error('[report-rate-limit] email identity counter failed; allowing report', err instanceof Error ? err.message : err)
     }
   }
   return { allowed: true }

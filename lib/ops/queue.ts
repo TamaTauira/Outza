@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { ensureOpsTables } from '@/lib/ops/ensure'
 import { duplicatePrimaryId, sameDuplicatePair } from '@/lib/trust-queue'
+import { timeConflictDigestSuppression } from '@/lib/ops/rules'
 
 export async function markDigestItem(targetType: string, targetId: string, status: 'HANDLED' | 'OPEN' | 'QUEUED'): Promise<void> {
   await ensureOpsTables()
@@ -130,4 +131,32 @@ export async function queueTrustItem(input: {
   } catch (err) {
     console.error('[ops] queue write failed', err instanceof Error ? err.message : err)
   }
+}
+
+/** Load the TIME_CONFLICT digest items that could suppress a new
+ *  one for this event and apply timeConflictDigestSuppression. */
+export async function timeConflictDigestAlreadyHandled(input: {
+  eventId: string
+  identity: string
+  exceptTargetId: string
+  now?: Date
+}): Promise<'skip-self' | 'close-sibling' | null> {
+  await ensureOpsTables()
+  const now = input.now ?? new Date()
+  const cutoff = new Date(now.getTime() - 30 * 86_400_000)
+  const items = await prisma.opsDigestItem.findMany({
+    where: {
+      kind: 'TIME_CONFLICT',
+      targetType: 'quality_audit',
+      OR: [
+        { status: { in: ['QUEUED', 'OPEN'] } },
+        { createdAt: { gte: cutoff } },
+        { resolvedAt: { gte: cutoff } },
+      ],
+    },
+    select: { targetId: true, status: true, createdAt: true, resolvedAt: true, payload: true },
+    orderBy: { createdAt: 'desc' },
+    take: 500,
+  })
+  return timeConflictDigestSuppression(items, { ...input, now })
 }

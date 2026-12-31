@@ -46,7 +46,31 @@ test('admin images rejects anonymous callers', async () => {
 
 test('the admin guard accepts an ADMIN session and refuses everyone else', async () => {
   const user = (role: string): SessionUser => ({ id: 'u1', role, email: 'a@example.com', name: 'A', verified: true })
-  assert.equal(await requireAdmin(async () => user('ADMIN')), null)
-  assert.equal((await requireAdmin(async () => user('CONSUMER')))?.status, 403)
-  assert.equal((await requireAdmin(async () => null))?.status, 401)
+  // The role lookup stands in for the fresh user-row read; it echoes
+  // the session role here so this test pins the session-side shape.
+  const echoRole = (role: string) => async () => role
+  assert.equal(await requireAdmin(async () => user('ADMIN'), echoRole('ADMIN')), null)
+  assert.equal((await requireAdmin(async () => user('CONSUMER'), echoRole('CONSUMER')))?.status, 403)
+  assert.equal((await requireAdmin(async () => null, echoRole('ADMIN')))?.status, 401)
+})
+
+test('the admin guard trusts the fresh row, not the session role claim (F-15)', async () => {
+  const user = (role: string): SessionUser => ({ id: 'u1', role, email: 'a@example.com', name: 'A', verified: true })
+  // Demoted since the JWT was minted: an ADMIN session claim over a
+  // CONSUMER row is refused — the session role alone is not enough.
+  assert.equal((await requireAdmin(async () => user('ADMIN'), async () => 'CONSUMER'))?.status, 403)
+  // Promoted since the JWT was minted: the row is the authority in
+  // both directions.
+  assert.equal(await requireAdmin(async () => user('CONSUMER'), async () => 'ADMIN'), null)
+  // Missing user row fails closed.
+  assert.equal((await requireAdmin(async () => user('ADMIN'), async () => null))?.status, 403)
+  // A failed role read fails closed, never open.
+  assert.equal(
+    (await requireAdmin(async () => user('ADMIN'), async () => { throw new Error('db down') }))?.status,
+    403,
+  )
+  // The lookup is asked about the session user's own id.
+  let askedAbout: string | null = null
+  await requireAdmin(async () => user('ADMIN'), async (id) => { askedAbout = id; return 'ADMIN' })
+  assert.equal(askedAbout, 'u1')
 })

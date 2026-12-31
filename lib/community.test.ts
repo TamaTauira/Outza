@@ -237,3 +237,14 @@ test('the public query sites actually spread the held-back rule (E2E-51)', async
   assert.ok(count(read('./ai-search-query.ts')) >= 2, 'ai-search-query')
   assert.ok(count(read('../app/api/local/route.ts')) >= 3, 'api/local route')
 })
+
+test('the community hold counts distinct normalised reporters, not raw open reports', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('./community.ts', import.meta.url), 'utf8')
+  const fn = source.slice(source.indexOf('export async function noteCommunityReport'))
+  const body = fn.slice(0, fn.indexOf('\nexport async function moderateCommunity'))
+  assert.ok(body.includes('distinctReporterCount(open)'), 'hold counts distinct identified reporters')
+  assert.ok(body.includes('reporters >= COMMUNITY_HOLD_REPORTS'), 'threshold judged on reporters')
+  assert.equal(body.includes('eventReport.count'), false, 'raw open-report count must not trip the hold')
+  assert.ok(body.includes('take: 5000'), 'hold read is capped')
+})

@@ -14,6 +14,7 @@ import { cityDef, CITIES } from '@/lib/cities'
 import { eventPath, citySlug, cityToday, addDaysKey } from '@/lib/seo'
 import { makeSeriesKey } from '@/lib/event-store'
 import { mintGuestUploadToken } from '@/lib/guest-upload-token'
+import { distinctReporterCount } from '@/lib/email-normalise'
 import { manageTokenExpired, mintManageToken } from '@/lib/manage-token'
 import {
   COMMUNITY_HOLD_REPORTS, COMMUNITY_SECTIONS, communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath,
@@ -484,11 +485,24 @@ export async function noteCommunityReport(eventId: string) {
   const ev = await prisma.event.findUnique({ where: { id: eventId }, select: { id: true, communityKey: true, communityFlags: true, city: true, suburb: true } })
   if (!ev?.communityKey) return
   await audit(ev.id, 'REPORT', null)
-  const open = await prisma.eventReport.count({ where: { eventId: ev.id, status: 'OPEN' } })
-  if (open >= COMMUNITY_HOLD_REPORTS) {
+  // The hold counts distinct identified reporters, exactly as the
+  // Local hold does (lib/local-report): guest address variants
+  // (victim@x / victim+1@x / VICTIM@x) are one normalised inbox, and
+  // anonymous reports carry no identity to count — so nobody holds a
+  // community listing alone by re-typing an address or filing under
+  // several reasons. Newest-first cap like the report routes' dedupe
+  // reads; the count only has to reach the threshold.
+  const open = await prisma.eventReport.findMany({
+    where: { eventId: ev.id, status: 'OPEN' },
+    select: { userId: true, email: true },
+    orderBy: { createdAt: 'desc' },
+    take: 5000,
+  })
+  const reporters = distinctReporterCount(open)
+  if (reporters >= COMMUNITY_HOLD_REPORTS) {
     const flags = [...new Set([...(ev.communityFlags ?? []), 'REPORTED'])]
     await prisma.event.update({ where: { id: ev.id }, data: { approvalState: 'PENDING', communityFlags: flags } })
-    await audit(ev.id, 'HOLD', `${open} open reports`)
+    await audit(ev.id, 'HOLD', `${reporters} distinct identified reporters`)
   }
 }
 

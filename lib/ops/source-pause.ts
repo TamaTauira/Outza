@@ -4,23 +4,29 @@ import { nextSourcePause, sourceShouldRun, type SourcePauseState } from '@/lib/s
 
 let ready: Promise<void> | null = null
 
+/**
+ * Probe-only since the F-13 stage-2 retirement (31 Dec 2026): the
+ * table exists in production (provisioned by
+ * prisma/sql/20261124_source_health.sql and, until now, by lazy DDL
+ * here), so this only verifies it is there. The runtime database
+ * role must not need DDL rights. A missing table is a loud throw
+ * naming the table and the SQL file that provisions it; the
+ * noteSource* callers already log-and-continue, so a missing table
+ * degrades to no pausing plus a loud log, never a crash loop.
+ */
 function ensure(): Promise<void> {
   if (!ready) {
-    ready = prisma.$executeRaw`
-      CREATE TABLE IF NOT EXISTS "SourceHealthState" (
-        "source" TEXT NOT NULL,
-        "failStreak" INTEGER NOT NULL DEFAULT 0,
-        "pausedAt" TIMESTAMP(3),
-        "lastAttempt" TIMESTAMP(3),
-        "lastSuccess" TIMESTAMP(3),
-        "lastFailure" TIMESTAMP(3),
-        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT "SourceHealthState_pkey" PRIMARY KEY ("source")
-      )
-    `.then(() => undefined).catch((err) => {
-      ready = null
-      throw err
-    })
+    ready = prisma.$queryRaw`SELECT 1 FROM "SourceHealthState" LIMIT 1`
+      .then(() => undefined)
+      .catch((err) => {
+        ready = null
+        throw new Error(
+          '[ops] required table "SourceHealthState" is missing or unreadable. ' +
+          'Provision it as the database owner (prisma/sql/20261124_source_health.sql, ' +
+          'after a snapshot); the app no longer creates tables at runtime. ' +
+          `Probe error: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
   }
   return ready
 }

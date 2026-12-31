@@ -23,20 +23,27 @@
  *  - CRON_SECRET present AND at least the floor — post-Job-1 crons have
  *    executed successfully through cronAuthorized, which refuses
  *    secrets under the floor.
- *  - OPS_DIGEST_SECRET present — verified (names only) via the Vercel
- *    connector.
- *  - At least one of AUTH_SECRET / NEXTAUTH_SECRET present —
- *    production sessions work.
+ *  - OPS_DIGEST_SECRET present AND at least the floor — presence was
+ *    verified (names only) via the Vercel connector, and one
+ *    production deploy's warning logs (19 Dec 2026) showed no
+ *    short-secret warning for it, meeting the promotion criteria
+ *    below; its length was promoted from warning to fatal on
+ *    31 Dec 2026.
+ *  - At least one of AUTH_SECRET / NEXTAUTH_SECRET present, with the
+ *    strongest present alias at least the floor — production sessions
+ *    work, and the same 19 Dec 2026 production warning logs showed no
+ *    weak-auth-group warning, so the group's length was promoted from
+ *    warning to fatal on 31 Dec 2026.
  *
  * UNPROVEN, therefore warnings only for now:
- *  - OPS_DIGEST_SECRET's length — the weekly ops-digest cron has never
- *    fired since the Job 1 split, and a firing might not reach signing.
- *  - The auth secret's length — no use site enforces a floor.
  *  - Shared-value distinctness — nobody may read the values to check.
- *  These can be promoted to fatal in a later PR once verified: via one
- *  production deploy's warning logs showing them clean, the ops-digest
- *  cron demonstrably signing with the dedicated secret, or an
- *  operator-side length-only check.
+ *    Shared-value pairs stay warnings and never throw; that includes
+ *    the AUTH_SECRET/NEXTAUTH_SECRET alias pair, which names one
+ *    secret two ways and must never become fatal for agreeing.
+ *  A warning-tier condition can be promoted to fatal in a later PR
+ *  once verified: via one production deploy's warning logs showing it
+ *  clean, or an operator-side length-only check. (That is the route
+ *  the two length checks above took.)
  *
  * The required set is deliberately small and every entry is justified
  * in the module-classification note (security-hardening-phase1,
@@ -84,13 +91,12 @@ export type EnvMap = Record<string, string | undefined>
 
 export interface EnvCheckResult {
   /** Boot-fatal findings: names (or name groups) whose production
-   *  pass is proven, absent/empty — or, for CRON_SECRET, below the
-   *  floor its use site already enforces. Names only. */
+   *  pass is proven, absent/empty or below the secret floor.
+   *  Names only. */
   fatal: string[]
-  /** Loud-warning findings: names (or 'NAME_A+NAME_B' pairs) for
-   *  unproven conditions — a present-but-short OPS_DIGEST_SECRET, a
-   *  weak auth group, or distinct-purpose secrets sharing one value.
-   *  Names only, never values. */
+  /** Loud-warning findings: 'NAME_A+NAME_B' pairs for the one
+   *  unproven condition left — distinct-purpose secrets sharing one
+   *  value. Names only, never values. */
   warnings: string[]
 }
 
@@ -100,18 +106,22 @@ export interface EnvCheckResult {
  *  database. It is presence-checked (any non-empty value); the secret
  *  floor does not apply to it. OPS_DIGEST_SECRET is the sole HMAC key
  *  for ops decision tokens since the F-01 split and its production
- *  presence was verified before this check shipped — but only its
- *  presence is proven, so only presence is fatal here; its length is
- *  a warning (see validateCriticalEnv). */
-export const REQUIRED_PRESENT: readonly string[] = ['DATABASE_URL', 'OPS_DIGEST_SECRET']
+ *  presence and length are both fatal, but through REQUIRED_SECRETS
+ *  below — it is deliberately not repeated here, so a missing value
+ *  is named once in the fatal list, not twice. */
+export const REQUIRED_PRESENT: readonly string[] = ['DATABASE_URL']
 
 /** Secret-class names that must be present AND at least
  *  SECRET_MIN_LENGTH characters in production, boot-fatal on either
- *  failure. CRON_SECRET is the only member: it gates every cron route
- *  (lib/cron-auth.ts already refuses secrets under the floor at use;
- *  boot is defence-in-depth) and its production pass at the floor is
- *  proven by crons executing successfully through that use site. */
-export const REQUIRED_SECRETS: readonly string[] = ['CRON_SECRET']
+ *  failure. CRON_SECRET gates every cron route (lib/cron-auth.ts
+ *  already refuses secrets under the floor at use; boot is
+ *  defence-in-depth) and its production pass at the floor is proven
+ *  by crons executing successfully through that use site.
+ *  OPS_DIGEST_SECRET is the sole HMAC key for ops decision tokens
+ *  since the F-01 split; its presence was verified before this check
+ *  shipped and its length was proven by clean production warning
+ *  logs on 19 Dec 2026, so both are fatal here. */
+export const REQUIRED_SECRETS: readonly string[] = ['CRON_SECRET', 'OPS_DIGEST_SECRET']
 
 /** Alternative names for one secret: Auth.js reads AUTH_SECRET and its
  *  NEXTAUTH_SECRET predecessor interchangeably, and the codebase does
@@ -120,10 +130,10 @@ export const REQUIRED_SECRETS: readonly string[] = ['CRON_SECRET']
  *  group is reported as 'AUTH_SECRET/NEXTAUTH_SECRET'. This secret
  *  signs the session JWTs — without it there is no authenticated
  *  surface at all. Presence of at least one alias is proven and
- *  therefore fatal; the group's LENGTH is unproven (no use site
- *  enforces a floor), so weakness is a warning only, assessed on the
- *  strongest present alias: the group is weak only if EVERY present
- *  alias is below the floor. */
+ *  therefore fatal; the group's LENGTH was promoted to fatal on
+ *  31 Dec 2026 on the 19 Dec production-log evidence, assessed on
+ *  the strongest present alias: the group is weak only if EVERY
+ *  present alias is below the floor. */
 export const AUTH_SECRET_NAMES: readonly string[] = ['AUTH_SECRET', 'NEXTAUTH_SECRET']
 
 function present(env: EnvMap, name: string): string | undefined {
@@ -147,25 +157,23 @@ export function validateCriticalEnv(env: EnvMap): EnvCheckResult {
     else if (value.length < SECRET_MIN_LENGTH) fatal.push(name)
   }
 
-  // OPS_DIGEST_SECRET length: presence was handled above as fatal;
-  // a present-but-short value is unproven territory, so it warns.
-  const opsSecret = present(env, 'OPS_DIGEST_SECRET')
-  if (opsSecret && opsSecret.length < SECRET_MIN_LENGTH) warnings.push('OPS_DIGEST_SECRET')
-
-  // Auth group: missing entirely is proven-fatal. Weakness is assessed
-  // on the strongest present alias — the group warns only when EVERY
-  // present alias is below the floor, so one strong alias silences it.
+  // Auth group: missing entirely is proven-fatal, and so is weakness
+  // (promoted 31 Dec 2026 on the 19 Dec production-log evidence).
+  // Weakness is assessed on the strongest present alias — the group
+  // is fatal only when EVERY present alias is below the floor, so
+  // one strong alias satisfies it.
   const authAliases = AUTH_SECRET_NAMES.map((name) => ({ name, value: present(env, name) })).filter(
     (entry): entry is { name: string; value: string } => entry.value !== undefined,
   )
   if (!authAliases.length) fatal.push(AUTH_SECRET_NAMES.join('/'))
   else if (authAliases.every((entry) => entry.value.length < SECRET_MIN_LENGTH)) {
-    warnings.push(AUTH_SECRET_NAMES.join('/'))
+    fatal.push(AUTH_SECRET_NAMES.join('/'))
   }
 
   // Shared-value check: distinct-purpose secrets holding the same value
   // collapse the separation Job 1 created. Unproven in production, so
-  // pairs warn and never throw. Values are compared here and never
+  // pairs warn and never throw — including the alias-alias pair
+  // (AUTH_SECRET+NEXTAUTH_SECRET), which must never become fatal. Values are compared here and never
   // leave this function — only the pair of names is reported.
   // AUTH_SECRET/NEXTAUTH_SECRET are aliases for ONE purpose, but each
   // present alias enters as its OWN representative: a share between

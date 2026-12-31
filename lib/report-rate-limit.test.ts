@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   clientIpFromHeaders,
@@ -121,4 +122,61 @@ test('the client IP prefers the platform-set Vercel header over any forwarded-fo
 test('the limit messages are truthful per window', () => {
   assert.match(reportLimitMessage('hour'), /short time/)
   assert.match(reportLimitMessage('day'), /today/)
+})
+
+test('email identity is the normalised inbox: plus/dot variants share one allowance', () => {
+  const base = reportIdentity({ email: 'victim@example.com' })
+  assert.deepEqual(reportIdentity({ email: 'Victim+1@Example.com' }), base)
+  assert.deepEqual(reportIdentity({ email: 'victim+2@example.com' }), base)
+  const gmail = reportIdentity({ email: 'person@gmail.com' })
+  assert.deepEqual(reportIdentity({ email: 'p.e.r.s.o.n@googlemail.com' }), gmail)
+  assert.deepEqual(reportIdentity({ email: 'person+tag@gmail.com' }), gmail)
+  // Trailing-dot domains share the base allowance (red delta-2 M-a′),
+  // and a degenerate address has no identity at all, so it falls
+  // back to the anonymous IP bound instead of minting a fresh one.
+  assert.deepEqual(reportIdentity({ email: 'victim@example.com.' }), base)
+  assert.deepEqual(reportIdentity({ email: 'p.e.r.s.o.n@gmail.com.' }), gmail)
+  assert.equal(reportIdentity({ email: '+1@example.com' }), null)
+  assert.equal(reportIdentity({ email: '.@gmail.com' }), null)
+  // Signed-in identity is unchanged: the account wins over any email.
+  assert.deepEqual(reportIdentity({ userId: 'user-a', email: 'victim+1@example.com' }), { type: 'user', value: 'user-a' })
+})
+
+test('guest ack caps key on the normalised recipient and the IP, never the raw address', async () => {
+  const { reportAckIpKey, reportAckRecipientKey, REPORT_ACK_RECIPIENT_LIMIT_PER_DAY } = await import('./report-rate-limit')
+  assert.equal(reportAckRecipientKey('victim+1@example.com'), reportAckRecipientKey('victim@example.com'))
+  assert.equal(reportAckRecipientKey('victim@example.com.'), reportAckRecipientKey('victim@example.com'))
+  assert.equal(reportAckRecipientKey('p.e.r.s.o.n@googlemail.com'), reportAckRecipientKey('person@gmail.com'))
+  // Degenerate addresses share one recipient hash, never a fresh
+  // allowance per spelling.
+  assert.equal(reportAckRecipientKey('+1@example.com'), reportAckRecipientKey('+2@example.com'))
+  assert.equal(reportAckRecipientKey('.@gmail.com'), reportAckRecipientKey('+1@example.com'))
+  assert.notEqual(reportAckRecipientKey('victim@example.com'), reportAckRecipientKey('other@example.com'))
+  assert.equal(reportAckRecipientKey('victim@example.com').includes('victim'), false)
+  assert.equal(reportAckIpKey('203.0.113.7'), reportAckIpKey('203.0.113.7'))
+  assert.notEqual(reportAckIpKey('203.0.113.7'), reportAckIpKey('203.0.113.8'))
+  assert.equal(reportAckIpKey('203.0.113.7').includes('203.0.113.7'), false)
+  // The per-inbox daily ack bound is a small number, not the report bound.
+  assert.ok(REPORT_ACK_RECIPIENT_LIMIT_PER_DAY <= 5)
+})
+
+test('the identity candidate fetch is capped newest-first on both tables, domain sanitised', async () => {
+  const { REPORT_IDENTITY_CANDIDATE_TAKE } = await import('./report-rate-limit')
+  // Sufficient for the decision: far past the 30/day identity
+  // allowance the stored-row read has to judge, small enough that a
+  // same-domain flood cannot pull an unbounded day into memory.
+  assert.ok(REPORT_IDENTITY_CANDIDATE_TAKE >= REPORT_IDENTITY_LIMIT_PER_DAY)
+  assert.ok(REPORT_IDENTITY_CANDIDATE_TAKE <= 1000)
+  const source = readFileSync(new URL('./report-rate-limit.ts', import.meta.url), 'utf8')
+  const fn = source.slice(source.indexOf('export async function recentIdentityReportTimestamps'))
+  const body = fn.slice(0, fn.indexOf('\n}\n'))
+  // All four fetches (user + email, both tables) capped newest-first.
+  assert.equal(body.split("orderBy: { createdAt: 'desc' }").length - 1, 4)
+  assert.equal(body.split('take: REPORT_IDENTITY_CANDIDATE_TAKE').length - 1, 4)
+  assert.ok(body.includes('prisma.eventReport.findMany'), 'event table fetched')
+  assert.ok(body.includes('prisma.localListingReport.findMany'), 'local table fetched')
+  // The endsWith domain comes only from the sanitising helper, and a
+  // rejected domain fetches nothing.
+  assert.ok(body.includes('emailIdentityCandidateDomains(identity.value)'))
+  assert.ok(body.includes('if (!domains.length) return []'))
 })

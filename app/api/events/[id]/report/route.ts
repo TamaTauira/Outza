@@ -5,7 +5,8 @@ import { REPORT_REASONS, reportReasonLabel } from '@/lib/trust-shared'
 import { queueTrustItem } from '@/lib/ops/queue'
 import { noteCommunityReport } from '@/lib/community'
 import { bumpCounter } from '@/lib/data-health'
-import { checkReportRateLimit, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
+import { checkReportRateLimit, claimGuestReportAck, clientIpFromHeaders, reportLimitMessage } from '@/lib/report-rate-limit'
+import { normaliseEmailIdentity } from '@/lib/email-normalise'
 import { sendReportThanks } from '@/lib/customer-mail'
 import { parseSchema, reportBody } from '@/lib/api-schemas'
 
@@ -31,15 +32,27 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const me = await getSessionUser().catch(() => null)
 
     // Light abuse guard: one open report per reason per event from the same signed-in user or email.
-    const who = me?.id ? { userId: me.id } : email ? { email } : null
-    if (who) {
-      const dupe = await prisma.eventReport.findFirst({ where: { eventId: ev.id, reason, status: 'OPEN', ...who }, select: { id: true } })
+    if (me?.id) {
+      const dupe = await prisma.eventReport.findFirst({ where: { eventId: ev.id, reason, status: 'OPEN', userId: me.id }, select: { id: true } })
       if (dupe) return NextResponse.json({ ok: true, duplicate: true })
+    } else if (email) {
+      // Guest dedupe on normalised inbox identity: plus-tag / Gmail
+      // dot variants of one inbox are the same reporter.
+      const identity = normaliseEmailIdentity(email)
+      const open = await prisma.eventReport.findMany({
+        where: { eventId: ev.id, reason, status: 'OPEN', email: { not: null } },
+        select: { email: true },
+        take: 5000,
+      })
+      if (open.some((r) => normaliseEmailIdentity(r.email) === identity)) {
+        return NextResponse.json({ ok: true, duplicate: true })
+      }
     }
     // Rate limit (lib/report-rate-limit): identified reporters are counted from
     // their stored reports, anonymous reporters by client IP. A duplicate above
     // creates nothing, so it never consumes allowance.
-    const limit = await checkReportRateLimit({ userId: me?.id ?? null, email: email || null, ip: clientIpFromHeaders((n) => req.headers.get(n)) })
+    const reportIp = clientIpFromHeaders((n) => req.headers.get(n))
+    const limit = await checkReportRateLimit({ userId: me?.id ?? null, email: email || null, ip: reportIp })
     if (!limit.allowed) {
       return NextResponse.json(
         { error: reportLimitMessage(limit.limitedBy), retryAfterSec: limit.retryAfterSec },
@@ -56,17 +69,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       summary: `Listing report: ${reportReasonLabel(reason)} — ${ev.title.slice(0, 80)}`,
     })
     // S4 (board email audit P2-7): thank the reporter at submission. Only
-    // on a created report (duplicates return earlier and send nothing),
-    // and only to a signed-in reporter's account address — the address on
-    // file for the session, never the address typed into the form. A
-    // body-supplied address is unverified: anyone could name a third
-    // party and have the thanks mail sent to them, so it is stored on the
-    // report for follow-up but never mailed (red M2). Anonymous reporters
-    // still get the in-response acknowledgement; they just get no email.
-    // The rate limit above bounds how often anyone can trigger a send,
-    // and sendTemplate excludes QA/fixture addresses.
-    const reporterEmail = me?.email ?? null
-    if (reporterEmail) {
+    // on a created report — duplicates and rate-limited attempts return
+    // earlier and send nothing. A signed-in reporter is thanked at
+    // their account address, exactly as before. A guest who supplied an
+    // email (stored on the report) is thanked at that address: the
+    // dedupe above (one open report per reason per event per email)
+    // and the report rate limit bound how often any address can be
+    // mailed this way, and sendReportThanks goes through sendTemplate,
+    // which honours suppression and excludes QA/fixture addresses.
+    const reporterEmail = me?.email ?? (email || null)
+    // Guest acks mail an unverified typed address, so they claim
+    // against the ack caps first (per-IP and per-normalised-
+    // recipient; fail-closed). Signed-in reporters are thanked at
+    // their account address exactly as before, uncapped by this.
+    const ackAllowed = me?.email
+      ? true
+      : reporterEmail
+        ? await claimGuestReportAck({ email: reporterEmail, ip: reportIp })
+        : false
+    if (reporterEmail && ackAllowed) {
       await sendReportThanks(reporterEmail).catch((err) => console.error('[email] report thanks', err instanceof Error ? err.message : err))
     }
     return NextResponse.json({ ok: true })

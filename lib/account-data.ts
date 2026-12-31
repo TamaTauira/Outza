@@ -9,6 +9,8 @@
  * copied across, because no input field for them exists below.
  */
 
+import { cleanVibe } from './vibe-shared'
+
 export type ExportDate = Date | string | null | undefined
 
 const iso = (v: ExportDate): string | null => {
@@ -31,6 +33,9 @@ export interface ExportUserRow {
   birthYear: number | null
   preferredCategories: string[]
   preferredCities: string[]
+  /** Raw vibeProfile JSON from the user row; cleaned to known answers
+   *  only on the way out (cleanVibe), so no unknown key can ride along. */
+  vibeProfile?: unknown
   emailOptIn: boolean
   emailFrequency: string
   reminderOptIn: boolean
@@ -65,6 +70,55 @@ export interface ExportInput {
   togetherPlans: Record<string, unknown>[]
   venueFollows: { venueKey: string; venueName: string; city: string | null; createdAt: ExportDate }[]
   promoterFollows: { promoterId: string; createdAt: ExportDate }[]
+  /**
+   * Activity and history sections (export completion, 31 Dec 2026).
+   * Each list is capped by the route; the matching *Total is the full
+   * row count so a truncated export says so instead of silently
+   * dropping history. Optional so existing callers keep compiling —
+   * an absent section exports as an empty, zero-total section.
+   */
+  eventSignals?: { kind: string; eventId: string; eventTitle: string | null; createdAt: ExportDate }[]
+  eventSignalsTotal?: number
+  newsletterSends?: {
+    id: string; city: string; edition: string; subject: string; status: string
+    sentAt: ExportDate; openedAt: ExportDate; eventIds: string[]
+    clicks: { eventId: string | null; placement: string; target: string; category: string | null; createdAt: ExportDate }[]
+    /** Full click count for this send, so per-send truncation says so. */
+    clicksTotal?: number
+  }[]
+  newsletterSendsTotal?: number
+  newsletterClicksTotal?: number
+  termsAcceptances?: { doc: string; version: string; context: string; createdAt: ExportDate }[]
+  termsAcceptancesTotal?: number
+  eventReports?: {
+    id: string; eventId: string; eventTitle: string | null; reason: string
+    details: string | null; status: string; createdAt: ExportDate; resolvedAt: ExportDate
+  }[]
+  eventReportsTotal?: number
+  localListingReports?: {
+    id: string; listingId: string; listingTitle: string | null; reason: string
+    details: string | null; status: string; createdAt: ExportDate; resolvedAt: ExportDate
+  }[]
+  localListingReportsTotal?: number
+  venueEventReports?: {
+    id: string; venueId: string; eventId: string; reason: string
+    details: string | null; status: string; createdAt: ExportDate; reviewedAt: ExportDate
+  }[]
+  venueEventReportsTotal?: number
+  suggestions?: { id: string; message: string; role: string; createdAt: ExportDate }[]
+  suggestionsTotal?: number
+}
+
+/** One capped history section: what was returned, how much exists. */
+/** Per-send click cap in the export. With the route's send cap this
+ *  bounds the newsletter section to a sane worst case instead of
+ *  sends x clicks growing without limit. */
+export const NEWSLETTER_CLICKS_PER_SEND_CAP = 50
+
+function capped<T>(items: T[] | undefined, total: number | undefined) {
+  const list = items ?? []
+  const full = total ?? list.length
+  return { total: full, returned: list.length, truncated: full > list.length, items: list }
 }
 
 const eventSummary = (e: ExportEventSummary) => ({
@@ -152,6 +206,7 @@ export function buildConsumerExport(input: ExportInput) {
       birthYear: input.user.birthYear,
       preferredCategories: input.user.preferredCategories,
       preferredCities: input.user.preferredCities,
+      vibeProfile: cleanVibe(input.user.vibeProfile),
       emailOptIn: input.user.emailOptIn,
       emailFrequency: input.user.emailFrequency,
       reminderOptIn: input.user.reminderOptIn,
@@ -180,6 +235,104 @@ export function buildConsumerExport(input: ExportInput) {
       followedAt: iso(f.createdAt),
     })),
     promoterFollows: input.promoterFollows.map((f) => ({ promoterId: f.promoterId, followedAt: iso(f.createdAt) })),
+    // Own activity only: every row below was fetched by the route
+    // scoped to this account's id, and fields are picked explicitly —
+    // no provider ids (NewsletterSend.resendId), no internal QA or
+    // error fields, nothing of another person's.
+    eventSignals: capped(
+      input.eventSignals?.map((s) => ({
+        kind: s.kind,
+        eventId: s.eventId,
+        eventTitle: s.eventTitle,
+        at: iso(s.createdAt),
+      })),
+      input.eventSignalsTotal,
+    ),
+    newsletter: {
+      sends: capped(
+        input.newsletterSends?.map((s) => ({
+          id: s.id,
+          city: s.city,
+          edition: s.edition,
+          subject: s.subject,
+          status: s.status,
+          sentAt: iso(s.sentAt),
+          openedAt: iso(s.openedAt),
+          eventIds: s.eventIds,
+          clicksTotal: s.clicksTotal ?? s.clicks.length,
+          clicksReturned: Math.min(s.clicks.length, NEWSLETTER_CLICKS_PER_SEND_CAP),
+          clicksTruncated: (s.clicksTotal ?? s.clicks.length) > Math.min(s.clicks.length, NEWSLETTER_CLICKS_PER_SEND_CAP),
+          clicks: s.clicks.slice(0, NEWSLETTER_CLICKS_PER_SEND_CAP).map((c) => ({
+            eventId: c.eventId,
+            placement: c.placement,
+            target: c.target,
+            category: c.category,
+            at: iso(c.createdAt),
+          })),
+        })),
+        input.newsletterSendsTotal,
+      ),
+      clicksTotal: input.newsletterClicksTotal ?? 0,
+    },
+    termsAcceptances: capped(
+      input.termsAcceptances?.map((t) => ({
+        doc: t.doc,
+        version: t.version,
+        context: t.context,
+        acceptedAt: iso(t.createdAt),
+      })),
+      input.termsAcceptancesTotal,
+    ),
+    reportsFiled: {
+      eventReports: capped(
+        input.eventReports?.map((r) => ({
+          id: r.id,
+          eventId: r.eventId,
+          eventTitle: r.eventTitle,
+          reason: r.reason,
+          details: r.details,
+          status: r.status,
+          filedAt: iso(r.createdAt),
+          resolvedAt: iso(r.resolvedAt),
+        })),
+        input.eventReportsTotal,
+      ),
+      localListingReports: capped(
+        input.localListingReports?.map((r) => ({
+          id: r.id,
+          listingId: r.listingId,
+          listingTitle: r.listingTitle,
+          reason: r.reason,
+          details: r.details,
+          status: r.status,
+          filedAt: iso(r.createdAt),
+          resolvedAt: iso(r.resolvedAt),
+        })),
+        input.localListingReportsTotal,
+      ),
+      venueEventReports: capped(
+        input.venueEventReports?.map((r) => ({
+          id: r.id,
+          venueId: r.venueId,
+          eventId: r.eventId,
+          reason: r.reason,
+          details: r.details,
+          status: r.status,
+          filedAt: iso(r.createdAt),
+          reviewedAt: iso(r.reviewedAt),
+        })),
+        input.venueEventReportsTotal,
+      ),
+    },
+    suggestions: capped(
+      input.suggestions?.map((s) => ({
+        id: s.id,
+        message: s.message,
+        role: s.role,
+        filedAt: iso(s.createdAt),
+      })),
+      input.suggestionsTotal,
+    ),
   }
 }
 

@@ -4,9 +4,10 @@ import { prisma } from '@/lib/prisma'
  * Per-account rate limit for the promoter event image upload
  * (app/api/promoter/events/image). The codebase has no shared rate limiter;
  * its durable counters live in Postgres (verification-code attempt caps,
- * ImageAsset attempts), and auxiliary tables are created lazily at first
- * use (lib/job-watermark.ts). This follows both: a fixed-window counter in
- * a small table the module creates itself, incremented by one atomic
+ * ImageAsset attempts), and auxiliary tables are provisioned by SQL
+ * files and only probed at first use (lib/job-watermark.ts). This
+ * follows both: a fixed-window counter in a small table provisioned by
+ * prisma/sql/20261231_ensure_aux_tables.sql, incremented by one atomic
  * upsert so concurrent uploads cannot slip past the cap together.
  *
  * The numbers are deliberately generous for real use — the edit form
@@ -53,37 +54,25 @@ export function rateLimitVerdict(state: RateWindowState, now: Date, limit: numbe
 let tableReady: Promise<void> | null = null
 
 /**
- * Postgres can raise a unique-violation for one of two concurrent
- * CREATE TABLE IF NOT EXISTS calls (a known pg_class/pg_type race) even
- * though the statement is nominally idempotent. That error means the
- * table now exists — which is all ensureTable needs — so it is treated
- * as success, but only after a probe confirms the table really is
- * there: a swallowed error that left it missing would otherwise be
- * memoised as success and silently disable the limit for the life of
- * the process.
+ * Probe-only (F-13 stage-2 retirement, 31 Dec 2026): the table
+ * exists in production, so this only verifies it is there; the
+ * runtime database role must not need DDL rights. A missing table
+ * throws loudly here; callers that fail open (upload, login throttle)
+ * keep doing so, with this message in the log.
  */
-function isAlreadyExistsError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false
-  const e = err as { code?: unknown; message?: unknown; meta?: { code?: unknown } }
-  if (e.code === '23505' || e.meta?.code === '23505') return true
-  return typeof e.message === 'string' && /pg_(class|type)/i.test(e.message) && /duplicate|already exists/i.test(e.message)
-}
-
 function ensureTable(): Promise<void> {
   if (!tableReady) {
     tableReady = (async () => {
-      await prisma.$executeRaw`
-        CREATE TABLE IF NOT EXISTS "UploadRateLimit" (
-          "key" TEXT NOT NULL,
-          "windowStart" TIMESTAMP(3) NOT NULL,
-          "count" INTEGER NOT NULL DEFAULT 0,
-          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          CONSTRAINT "UploadRateLimit_pkey" PRIMARY KEY ("key")
-        )
-      `.catch(async (err) => {
-        if (!isAlreadyExistsError(err)) throw err
+      try {
         await prisma.$queryRaw`SELECT 1 FROM "UploadRateLimit" LIMIT 1`
-      })
+      } catch (err) {
+        throw new Error(
+          '[upload-rate-limit] required table "UploadRateLimit" is missing or unreadable. ' +
+          'Provision it as the database owner (prisma/sql/20261231_ensure_aux_tables.sql, ' +
+          'after a snapshot); the app no longer creates tables at runtime. ' +
+          `Probe error: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     })().catch((err) => {
       tableReady = null
       throw err

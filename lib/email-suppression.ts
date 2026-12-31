@@ -1,4 +1,5 @@
 import { configuredTestInbox } from '@/lib/email-test-inbox'
+import { normaliseEmailIdentity } from '@/lib/email-normalise'
 
 async function lookupSuppression(email: string): Promise<boolean> {
   const { prisma } = await import('@/lib/db')
@@ -38,7 +39,12 @@ export async function emailSuppressed(to: string, deps: SuppressionDeps = {}): P
   const lookup = deps.lookup ?? (process.env.DATABASE_URL ? lookupSuppression : null)
   if (!lookup) return false
   try {
-    return await lookup(email)
+    if (await lookup(email)) return true
+    // A suppressed inbox stays suppressed at its plus-tag / Gmail
+    // dot variants: check the normalised identity too, so a variant
+    // address cannot walk around the suppression list.
+    const normalised = normaliseEmailIdentity(email)
+    return normalised !== email ? await lookup(normalised) : false
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error('[email] suppression lookup failed; failing open', message)

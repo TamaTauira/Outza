@@ -218,8 +218,17 @@ test('signup API refuses an under-15 declaration before creating an account', as
 
 test('signup API blocks an EU under-16 before creating an account', async () => {
   // A 15-year-old passes the age floor but is still blocked from an
-  // EU/EEA/UK country header by the geo rule.
-  const year = String(new Date().getFullYear() - 16)
+  // EU/EEA/UK country header by the geo rule. Pick the birth year by
+  // conservative age rather than calendar subtraction: on 31 Dec
+  // Sydney time conservativeAge steps up (everyone born that year
+  // has had their birthday), so currentYear-16 is already 16 and the
+  // geo rule correctly does not fire — this test failed every
+  // 31 Dec until it asked for a year that is 15 today.
+  const now = new Date()
+  let birthYear = now.getFullYear() - 15
+  while (conservativeAge(birthYear, now) > 15) birthYear += 1
+  while (conservativeAge(birthYear, now) < 15) birthYear -= 1
+  const year = String(birthYear)
   const res = await POST(new NextRequest('http://localhost/api/signup', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-vercel-ip-country': 'DE' },

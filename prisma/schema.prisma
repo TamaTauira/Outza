@@ -1458,10 +1458,40 @@ model AnalyticsCounter {
 }
 
 /// Last row a background job finished. The next run reads Event.updatedAt after this.
+/// Cursor columns added for feeds that cannot finish in one invocation
+/// (lib/job-watermark.ts probes for them; provisioned by
+/// prisma/sql/20261104_job_watermark.sql + 20261231_ensure_aux_tables.sql).
 model JobWatermark {
-  job       String   @id
-  cursorAt  DateTime
-  updatedAt DateTime @updatedAt
+  job            String   @id
+  cursorAt       DateTime
+  cursorPage     Int      @default(0)
+  cursorPageSize Int      @default(0)
+  sweepId        String   @default("")
+  updatedAt      DateTime @updatedAt
+}
+
+/// Single-use guest image-upload tokens, stored as SHA-256 hashes only
+/// (lib/guest-upload-token.ts). Provisioned by
+/// prisma/sql/20261231_ensure_aux_tables.sql; recorded here for
+/// inventory completeness — no migration tooling runs on deploy.
+model GuestImageUploadToken {
+  tokenHash String    @id
+  kind      String
+  listingId String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
+
+/// Fixed-window rate-limit counters (lib/upload-rate-limit.ts).
+/// Provisioned by prisma/sql/20261231_ensure_aux_tables.sql; recorded
+/// here for inventory completeness — no migration tooling runs on
+/// deploy.
+model UploadRateLimit {
+  key         String   @id
+  windowStart DateTime
+  count       Int      @default(0)
+  updatedAt   DateTime @default(now())
 }
 
 /// A venue business or an event organiser. Verification is separate from a user login.

@@ -82,14 +82,156 @@ export function ruleMissingCoords(input: {
 
 export type SourceFreshness = { source: string; refreshedAt: string | null }
 
+/** Normalise one clock reading from a conflict detail to HH:MM, or
+ *  null when it is not a real time of day. Accepts the shapes
+ *  fieldConflicts emits (stored listing times, e.g. "19:30",
+ *  "7:30pm") and rejects nonsense like "99:99". */
+function conflictClock(raw: string): string | null {
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?$/i.exec(raw.trim())
+  if (!m) return null
+  let hour = Number(m[1])
+  const minute = Number(m[2])
+  const second = m[3] ? Number(m[3]) : 0
+  if (minute > 59 || second > 59) return null
+  const suffix = m[4]?.toLowerCase()
+  if (suffix) {
+    if (hour < 1 || hour > 12) return null
+    if (suffix === 'pm' && hour !== 12) hour += 12
+    if (suffix === 'am' && hour === 12) hour = 0
+  } else if (hour > 23) return null
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
+/**
+ * The identity of a TIME_CONFLICT disagreement: the conflicting
+ * start/end times, and nothing else. The detail text embeds the
+ * kept listing's title and can gain or lose venue/status conflicts,
+ * so exact-detail matching reset the repeat count on any title edit
+ * or extra conflict. Keying on the times alone survives those edits
+ * (and a kept/dissenting swap: each pair is sorted). A detail with
+ * no parseable time/end conflict — the venue-hours flavour, or a
+ * venue/status-only disagreement — falls back to a flavour key, so
+ * repeats for the same event still count together.
+ */
+export function timeConflictIdentity(detail: string | null | undefined): string {
+  const text = detail ?? ''
+  const parts: string[] = []
+  const re = /\b(time|end)\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)\s+vs\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)/gi
+  for (const m of text.matchAll(re)) {
+    const a = conflictClock(m[2])
+    const b = conflictClock(m[3])
+    if (a && b && a !== b) parts.push(`${m[1].toLowerCase()}:${[a, b].sort().join('vs')}`)
+  }
+  if (parts.length) return [...new Set(parts)].sort().join(';')
+  return /outside .* hours/i.test(text) ? 'hours' : 'event'
+}
+
+/**
+ * How many prior TIME_CONFLICT rows for the same disagreement
+ * (same timeConflictIdentity) were dismissed inside the window.
+ * The window runs from dismissal time (reviewedAt, stamped when
+ * the row is closed) — a row created 8 days ago and dismissed
+ * yesterday is a dismissal in the last 7 days. Rows dismissed
+ * before reviewedAt was stamped fall back to createdAt.
+ */
+export function countRepeatTimeConflicts(
+  rows: { detail: string | null; createdAt: Date; reviewedAt?: Date | null }[],
+  currentDetail: string | null | undefined,
+  now: Date,
+  windowDays = 7,
+): number {
+  const identity = timeConflictIdentity(currentDetail)
+  const cutoff = now.getTime() - windowDays * 86_400_000
+  return rows.filter((row) => {
+    if (timeConflictIdentity(row.detail) !== identity) return false
+    const dismissedAt = (row.reviewedAt ?? row.createdAt).getTime()
+    return dismissedAt >= cutoff && dismissedAt <= now.getTime()
+  }).length
+}
+
+export type TimeConflictDigestItem = {
+  targetId: string
+  status: string
+  createdAt: Date
+  resolvedAt: Date | null
+  payload: unknown
+}
+
+/**
+ * Event-level TIME_CONFLICT digest dedupe. Quality-pass re-mints a
+ * fresh audit row for the same disagreement once the prior row ages
+ * out of its seen window, and per-row dedupe cannot see across row
+ * ids — so the same disagreement could be digested on every pass,
+ * including after the owner declined it. This decides, from the
+ * digest items already on file for the event's disagreement
+ * (payload eventId + timeConflictIdentity; items minted before the
+ * identity was recorded match on event alone):
+ *
+ * - 'skip-self': the waiting/decided item is this row's own — leave
+ *   the row as it is (waiting, or left open by a decline) and do not
+ *   re-digest it inside the window.
+ * - 'close-sibling': another row's item already covers this
+ *   disagreement — close this surplus row, mirroring the duplicate
+ *   pair guard, so the disagreement is decided once.
+ * - null: nothing recent covers it; digest as usual.
+ *
+ * An item still QUEUED/OPEN suppresses at any age (it is already
+ * waiting on the owner). A decided item (APPROVED / DECLINED /
+ * HANDLED) suppresses for `windowDays` from when it was decided
+ * (resolvedAt), falling back to creation time.
+ */
+export function timeConflictDigestSuppression(
+  items: TimeConflictDigestItem[],
+  input: { eventId: string; identity: string; exceptTargetId: string; now?: Date; windowDays?: number },
+): 'skip-self' | 'close-sibling' | null {
+  const now = input.now ?? new Date()
+  const cutoff = now.getTime() - (input.windowDays ?? 30) * 86_400_000
+  let sibling = false
+  for (const item of items) {
+    const payload = item.payload && typeof item.payload === 'object' && !Array.isArray(item.payload)
+      ? (item.payload as Record<string, unknown>)
+      : {}
+    if (payload.eventId !== input.eventId) continue
+    const recorded = typeof payload.timeConflictIdentity === 'string' ? payload.timeConflictIdentity : null
+    if (recorded !== null && recorded !== input.identity) continue
+    const waiting = item.status === 'QUEUED' || item.status === 'OPEN'
+    const decidedAt = (item.resolvedAt ?? item.createdAt).getTime()
+    if (!waiting && decidedAt < cutoff) continue
+    if (item.targetId === input.exceptTargetId) return 'skip-self'
+    sibling = true
+  }
+  return sibling ? 'close-sibling' : null
+}
+
+
 export function ruleTimeConflict(input: {
   kind: 'sources' | 'hours'
   ticketUrl?: string | null
   organiserUrl?: string | null
   sources: SourceFreshness[]
   thresholds?: Thresholds
+  /**
+   * How many TIME_CONFLICT flags for this event's same disagreement
+   * (same conflicting times — timeConflictIdentity, not exact detail
+   * text) were already dismissed in the last 7 days, counted from
+   * dismissal time. A source that keeps dissenting on the same start
+   * time is not a one-off disagreement to auto-close unseen: at three
+   * prior dismissals the flag goes to the ops digest for a person
+   * instead of being closed again.
+   */
+  repeatCount?: number
 }): Ruling {
   const thresholds = input.thresholds ?? DEFAULT_THRESHOLDS
+  const repeats = Math.max(0, input.repeatCount ?? 0)
+  if (repeats >= 3) {
+    return digest(
+      `The same ${input.kind === 'hours' ? 'venue-hours' : 'start-time'} disagreement has already been dismissed ${repeats} times in the last 7 days and keeps coming back, so it was not closed unseen again. Approve closes the flag and keeps the current listing. Decline leaves it in the queue.`,
+      'Repeated time-conflict dissent on the same times needs a person, not another auto-dismissal.',
+      0.5,
+      'close-audit',
+      'leave-open',
+    )
+  }
   if (input.kind === 'hours') {
     // Approve and decline both closed the flag and changed nothing, so
     // there is no decision for a person to make. Hours data is advisory.

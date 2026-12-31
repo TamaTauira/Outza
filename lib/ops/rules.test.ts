@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { undoAllowed } from './undo'
-import { safetyHoldFamilyKey, shouldResolveExisting, ruleClaim, ruleDuplicateFlagged, ruleDuplicateReview, ruleEventReport, ruleExpiredHidden, ruleHeldEvent, ruleMissingCoords, ruleTimeConflict, ruleVenueProfile, sourceFromUrl } from './rules'
+import { safetyHoldFamilyKey, shouldResolveExisting, ruleClaim, ruleDuplicateFlagged, ruleDuplicateReview, ruleEventReport, ruleExpiredHidden, ruleHeldEvent, ruleMissingCoords, ruleTimeConflict, ruleVenueProfile, sourceFromUrl, timeConflictIdentity, countRepeatTimeConflicts, timeConflictDigestSuppression } from './rules'
 import { DEFAULT_THRESHOLDS } from './types'
 
 const day = 24 * 60 * 60 * 1000
@@ -71,6 +71,33 @@ test('time conflicts prefer the ticket host, then the newer source', () => {
   const noTimes = ruleTimeConflict({ kind: 'sources', sources: [{ source: 'oztix', refreshedAt: null }] })
   assert.equal(noTimes.outcome, 'act')
   if (noTimes.outcome === 'act') assert.equal(noTimes.action, 'close-audit')
+})
+
+test('a repeatedly dismissed identical time conflict surfaces in the digest instead of closing unseen', () => {
+  const base = {
+    kind: 'sources' as const,
+    ticketUrl: 'https://www.ticketmaster.com.au/event/abc',
+    sources: [{ source: 'ticketmaster', refreshedAt: '2026-12-30T00:00:00.000Z' }],
+  }
+  // First, second and third sightings still auto-close as before.
+  for (const repeatCount of [0, 1, 2]) {
+    const ruling = ruleTimeConflict({ ...base, repeatCount })
+    assert.equal(ruling.outcome, 'act', `repeatCount ${repeatCount} should still act`)
+  }
+  // Three prior identical dismissals in 7 days: a person decides.
+  for (const repeatCount of [3, 16]) {
+    const ruling = ruleTimeConflict({ ...base, repeatCount })
+    assert.equal(ruling.outcome, 'digest', `repeatCount ${repeatCount} should reach the digest`)
+    if (ruling.outcome === 'digest') {
+      assert.equal(ruling.approveAction, 'close-audit')
+      assert.equal(ruling.declineAction, 'leave-open')
+      assert.match(ruling.summary, new RegExp(`${repeatCount} times`))
+    }
+  }
+  // The hours flavour is not exempt: a repeat dissenter surfaces too.
+  assert.equal(ruleTimeConflict({ kind: 'hours', sources: [], repeatCount: 3 }).outcome, 'digest')
+  // No repeatCount supplied keeps the original behaviour exactly.
+  assert.equal(ruleTimeConflict(base).outcome, 'act')
 })
 
 test('owner-protected duplicates stay separate unless both are promoted', () => {
@@ -319,4 +346,123 @@ test('undo is open for 30 days and then closed', () => {
   assert.equal(undoAllowed(created, null, new Date(created.getTime() + 29 * day)).ok, true)
   assert.equal(undoAllowed(created, null, new Date(created.getTime() + 31 * day)).ok, false)
   assert.equal(undoAllowed(created, created, new Date(created.getTime() + day)).ok, false)
+})
+
+test('time-conflict identity is the conflicting times: title/venue/status edits do not reset it', () => {
+  const original = 'Kept abc (Old Title). ticketmaster disagreed: time 17:30 vs 17:45. Provenance stays on sources. Nothing was deleted.'
+  const retitled = 'Kept abc (New Title — Live!). ticketmaster disagreed: time 17:30 vs 17:45; venue The Old Hall vs The New Hall; status SCHEDULED vs POSTPONED. Provenance stays on sources. Nothing was deleted.'
+  assert.equal(timeConflictIdentity(original), 'time:17:30vs17:45')
+  assert.equal(timeConflictIdentity(retitled), timeConflictIdentity(original))
+  // Kept/dissenting swap and 12-hour shapes are the same disagreement.
+  assert.equal(timeConflictIdentity('x disagreed: time 17:45 vs 5:30pm'), timeConflictIdentity(original))
+  // End-time conflicts join the identity; a different time is a different disagreement.
+  assert.equal(
+    timeConflictIdentity('x disagreed: time 17:30 vs 17:45; end 19:00 vs 19:30'),
+    'end:19:00vs19:30;time:17:30vs17:45',
+  )
+  assert.notEqual(timeConflictIdentity('x disagreed: time 18:30 vs 18:45'), timeConflictIdentity(original))
+  // No parseable times: flavour fallback, still stable per event.
+  assert.equal(timeConflictIdentity('Start outside venue hours'), 'hours')
+  assert.equal(timeConflictIdentity('venue A vs venue B'), 'event')
+  assert.equal(timeConflictIdentity(null), 'event')
+  assert.equal(timeConflictIdentity('time 99:99 vs 17:45'), 'event')
+})
+
+test('repeat count windows from dismissal time and matches on identity, not detail text', () => {
+  const now = new Date('2026-12-31T00:00:00.000Z')
+  const current = 'Kept abc (New Title). ticketmaster disagreed: time 17:30 vs 17:45; venue X vs Y.'
+  const rows = [
+    // Created 8 days ago, dismissed yesterday: counts (dismissal window).
+    { detail: 'Kept abc (Old Title). ticketmaster disagreed: time 17:30 vs 17:45.', createdAt: new Date(now.getTime() - 8 * day), reviewedAt: new Date(now.getTime() - 1 * day) },
+    // Dismissed 8 days ago: outside the window.
+    { detail: 'Kept abc (Old Title). ticketmaster disagreed: time 17:30 vs 17:45.', createdAt: new Date(now.getTime() - 9 * day), reviewedAt: new Date(now.getTime() - 8 * day) },
+    // Different disagreement, dismissed yesterday: does not count.
+    { detail: 'Kept abc (Old Title). ticketmaster disagreed: time 18:30 vs 18:45.', createdAt: new Date(now.getTime() - 2 * day), reviewedAt: new Date(now.getTime() - 1 * day) },
+    // No reviewedAt stamp: falls back to createdAt.
+    { detail: 'Kept abc (Older). brisbanecouncil disagreed: time 5:30pm vs 17:45.', createdAt: new Date(now.getTime() - 2 * day), reviewedAt: null },
+  ]
+  assert.equal(countRepeatTimeConflicts(rows, current, now), 2)
+})
+
+test('dismissals made earlier today count: the repeat window ends at the real now', () => {
+  // Red-delta Low: loadAudits used to pass UTC midnight as `now`, so
+  // three dismissals today plus a fourth flag today still
+  // auto-closed unseen. With the real now they count.
+  const now = new Date('2026-12-31T15:00:00.000Z')
+  const midnight = new Date('2026-12-31T00:00:00.000Z')
+  const current = 'Kept abc (Title). ticketmaster disagreed: time 17:30 vs 17:45.'
+  const rows = [1, 2, 3].map((h) => ({
+    detail: 'Kept abc (Title). ticketmaster disagreed: time 17:30 vs 17:45.',
+    createdAt: new Date(now.getTime() - (h + 1) * 60 * 60 * 1000),
+    reviewedAt: new Date(now.getTime() - h * 60 * 60 * 1000),
+  }))
+  assert.equal(countRepeatTimeConflicts(rows, current, now), 3)
+  assert.equal(countRepeatTimeConflicts(rows, current, midnight), 0)
+})
+
+test('the resolver passes the real now to the repeat window, not UTC midnight', async () => {
+  const { readFileSync } = await import('node:fs')
+  const source = readFileSync(new URL('./auto-resolve.ts', import.meta.url), 'utf8')
+  assert.ok(source.includes('const dismissedSince = new Date(now.getTime() - 7 * 86_400_000)'))
+  assert.equal(source.includes('new Date(today.getTime() - 7 * 86_400_000)'), false)
+})
+
+test('event-level digest dedupe: waiting/decided items suppress re-digest across row ids, decline included', () => {
+  const now = new Date('2026-12-31T00:00:00.000Z')
+  const identity = 'time:17:30vs17:45'
+  const item = (over: Record<string, unknown>) => ({
+    targetId: 'row-1',
+    status: 'OPEN',
+    createdAt: new Date(now.getTime() - 2 * day),
+    resolvedAt: null,
+    payload: { eventId: 'ev1', timeConflictIdentity: identity },
+    ...over,
+  }) as never
+  const ask = { eventId: 'ev1', identity, exceptTargetId: 'row-2', now }
+  // A sibling row already waiting: close this surplus row.
+  assert.equal(timeConflictDigestSuppression([item({})], ask), 'close-sibling')
+  // Owner declined (leave-open) yesterday on a sibling: still suppresses.
+  assert.equal(
+    timeConflictDigestSuppression([item({ status: 'DECLINED', resolvedAt: new Date(now.getTime() - day) })], ask),
+    'close-sibling',
+  )
+  // Owner approved a sibling recently: suppresses.
+  assert.equal(
+    timeConflictDigestSuppression([item({ status: 'APPROVED', resolvedAt: new Date(now.getTime() - day) })], ask),
+    'close-sibling',
+  )
+  // This row's own declined item: leave it open, do not re-digest.
+  assert.equal(
+    timeConflictDigestSuppression(
+      [item({ targetId: 'row-2', status: 'DECLINED', resolvedAt: new Date(now.getTime() - day) })],
+      ask,
+    ),
+    'skip-self',
+  )
+  // Decided 31 days ago: window passed, digest again.
+  assert.equal(
+    timeConflictDigestSuppression(
+      [item({ status: 'DECLINED', createdAt: new Date(now.getTime() - 40 * day), resolvedAt: new Date(now.getTime() - 31 * day) })],
+      ask,
+    ),
+    null,
+  )
+  // A different disagreement or a different event does not suppress.
+  assert.equal(
+    timeConflictDigestSuppression([item({ payload: { eventId: 'ev1', timeConflictIdentity: 'time:18:30vs18:45' } })], ask),
+    null,
+  )
+  assert.equal(
+    timeConflictDigestSuppression([item({ payload: { eventId: 'ev2', timeConflictIdentity: identity } })], ask),
+    null,
+  )
+  // Legacy item without a recorded identity matches on event alone.
+  assert.equal(
+    timeConflictDigestSuppression([item({ payload: { eventId: 'ev1' } })], ask),
+    'close-sibling',
+  )
+  // Hours-flavour digest copy names the right disagreement.
+  const hours = ruleTimeConflict({ kind: 'hours', sources: [], repeatCount: 3 })
+  assert.equal(hours.outcome, 'digest')
+  if (hours.outcome === 'digest') assert.match(hours.summary, /venue-hours disagreement/)
 })
