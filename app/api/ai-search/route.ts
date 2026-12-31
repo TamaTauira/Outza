@@ -383,7 +383,7 @@ export async function POST(req: NextRequest) {
         startsAt: e.startsAt ? e.startsAt.toISOString() : null, endsAt: e.endsAt ? e.endsAt.toISOString() : null,
         venueName: e.venueName, venueAddress: e.venueAddress, suburb: e.suburb, city: e.city, category: e.category,
         subTags: e.subTags ?? [], isLGBTI: e.isLGBTI, isFree: e.isFree, price: e.price, priceMin: e.priceMin, priceMax: e.priceMax,
-        ticketUrl: e.ticketUrl, status: e.status, ...(() => { const g = stripCommunityGateFields({ statusSource: e.statusSource, source: e.source, seriesKey: e.seriesKey }); return { statusSourceLabel: g.statusSourceLabel ?? null, seriesKey: g.seriesKey ?? null } })(),
+        ticketUrl: e.ticketUrl, status: e.status, ...(() => { const g = stripCommunityGateFields({ statusSource: e.statusSource, source: e.source, seriesKey: e.seriesKey }) as { statusSourceLabel?: string | null; seriesKey?: string | null }; return { statusSourceLabel: g.statusSourceLabel ?? null, seriesKey: g.seriesKey ?? null } })(),
         imageUrl: hasStoredImage(e.imageUrl) ? e.imageUrl!.trim() : null, latitude: e.latitude, longitude: e.longitude,
         lastVerifiedAt: e.lastVerifiedAt ? e.lastVerifiedAt.toISOString() : null,
         updatedAt: e.updatedAt ? e.updatedAt.toISOString() : undefined,
