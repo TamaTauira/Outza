@@ -258,7 +258,10 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       // Quarantine contract (RED 798 L3): the stored count
       // rides so a fresh device knows its copy is truncated
       // and signals that on upsert instead of dropping the tail.
-      ...(rowQuarantined ? { quarantined: true, storedEventCount: Array.isArray(row.events) ? row.events.length : events.length } : {}),
+      // Honest stored count (RED 799 L2): non-array storage
+      // has no count — null says unknown, never the cleaned
+      // length dressed as the stored length.
+      ...(rowQuarantined ? { quarantined: true, storedEventCount: Array.isArray(row.events) ? row.events.length : null } : {}),
     }))
     const last = cleaned[cleaned.length - 1]?.row
     return NextResponse.json({
@@ -331,8 +334,9 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
       // Skew-edge delete cap (RED 798 M4): a stamp at the +5min
       // skew edge must not delete edits made minutes after the
       // delete was queued; the effective stamp caps at
-      // server-now + epsilon, like the stored upsert token.
-      const effectiveDeleteAt = deleteAt ? Math.min(deleteAt, Date.now() + 1000) : null
+      // server-now, like the stored upsert token (RED 799 L3
+      // removed the +1s epsilon both caps carried).
+      const effectiveDeleteAt = deleteAt ? Math.min(deleteAt, Date.now()) : null
       const deleted = effectiveDeleteAt && stampWithinSkew(deleteAt as number) ? await deps.prisma.userCollection.deleteMany({
         where: { userId: me.id, id: b.deleteId, updatedAt: { lte: new Date(effectiveDeleteAt) } },
       }) : { count: 0 }
@@ -404,28 +408,66 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
         // client explicitly acknowledges the truncation.
         const storedEvents = Array.isArray(existing.events) ? existing.events : []
         let writeEvents = judged
-        if (storedEvents.length > MAX_EVENTS && judged.length <= MAX_EVENTS) {
+        // Quarantine guard, all classes (RED 799 L2): oversized
+        // stored tail, malformed stored snapshots at any size,
+        // and non-array storage. An un-signalled upsert would
+        // silently drop stored events the client never saw, so
+        // it is refused; the client derives the signal from
+        // its guard read's quarantined list. Signalled: an
+        // oversized tail merge-preserves (below); malformed /
+        // non-array storage writes the incoming cleaned copy —
+        // the signal is the client's acknowledgement that its
+        // cleaned copy is the basis, and the malformed rows
+        // (unrenderable, unjudgeable) drop explicitly, never
+        // silently. acknowledgeQuarantinedTruncation drops an
+        // oversized tail explicitly instead of preserving it.
+        const storedMalformed = !Array.isArray(existing.events)
+          || storedEvents.some((e: unknown) => !cleanEvent(e))
+        if ((storedEvents.length > MAX_EVENTS || storedMalformed) && judged.length <= MAX_EVENTS) {
           if (b.acknowledgeQuarantinedTruncation === true) {
             writeEvents = judged
           } else if (b.quarantinedTruncated === true) {
-            const incomingIds = new Set(judged.map((e) => e.id))
-            const tail = storedEvents.slice(MAX_EVENTS)
-              .map(cleanEvent).filter((e): e is CleanEvent => !!e && !incomingIds.has(e.id))
-            writeEvents = [...judged, ...(await rejudge(tail, deps))]
+            if (storedEvents.length > MAX_EVENTS) {
+              const incomingIds = new Set(judged.map((e) => e.id))
+              // Dedupe by event id (RED 799 L2): a tail copy of
+              // a head event is a duplicate, not a resurrection
+              // — if the client deleted that event, the tail
+              // copy must not bring it back; duplicates within
+              // the tail itself keep first occurrence only.
+              const headIds = new Set(storedEvents.slice(0, MAX_EVENTS)
+                .map((e: unknown) => (e as { id?: unknown })?.id).filter((id: unknown): id is string => typeof id === 'string'))
+              const seenTail = new Set<string>()
+              const tail = storedEvents.slice(MAX_EVENTS)
+                .map(cleanEvent).filter((e): e is CleanEvent => {
+                  if (!e || incomingIds.has(e.id) || headIds.has(e.id) || seenTail.has(e.id)) return false
+                  seenTail.add(e.id)
+                  return true
+                })
+              writeEvents = [...judged, ...(await rejudge(tail, deps))]
+            }
           } else {
             return NextResponse.json({ error: 'That collection is quarantined; sync before saving.', code: 'quarantined_truncated' }, { status: 409 })
           }
         }
-        // Stored-token cap (RED 798 M4): a skew-edge client
-        // stamp (+5min) is accepted as a write but never stored
-        // as the token — correctly-clocked devices would 409
-        // for five minutes. The token caps at server-now +
-        // epsilon; semantics declared: version order is
-        // server-anchored at the cap, client stamps order
-        // writes only inside the skew window.
-        const token = new Date(Math.min(
-          Math.max(clientAt, existing.updatedAt.getTime() + 1),
-          Date.now() + 1000,
+        // Stored token (RED 798 M4 cap, RED 799 L3 monotonic):
+        // token = max(existing + 1, min(clientAt, server-now)).
+        // A skew-edge client stamp (+5min) is accepted as a
+        // write but never stored whole — correctly-clocked
+        // devices would 409 for five minutes — and the token
+        // NEVER goes backwards: the old min(max(...), now+1s)
+        // rewound a legacy future token, re-admitting stale
+        // writers it had already refused, and same-millisecond
+        // capped writes did not advance. Declared legacy
+        // lockout: while a legacy future token stands (it can
+        // be at most the +5min skew bound past its write,
+        // because clientAt must beat it to write at all),
+        // correctly-clocked writes 409 stale until server-now
+        // passes it — self-healing within five minutes, and
+        // the alternative (rewinding) silently re-admits the
+        // stale writers the token exists to refuse.
+        const token = new Date(Math.max(
+          existing.updatedAt.getTime() + 1,
+          Math.min(clientAt, Date.now()),
         ))
         const written = await deps.prisma.userCollection.updateMany({
           where: { userId: me.id, id: clean.id, updatedAt: existing.updatedAt },
@@ -447,7 +489,7 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
         const nowMs = Date.now()
         const createAt = clientAt && stampWithinSkew(clientAt)
           && clientAt >= nowMs - COLLECTIONS_CLOCK_SKEW_MS
-          ? Math.min(clientAt, nowMs + 1000)
+          ? Math.min(clientAt, nowMs)
           : nowMs
         await deps.prisma.userCollection.create({
           data: {

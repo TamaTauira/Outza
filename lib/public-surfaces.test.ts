@@ -660,7 +660,27 @@ function touchesEventSource(src: string): boolean {
   const foldString = (expr: string, vars: Map<string, string>): string | null => {
     const e = expr.trim()
     const lit = e.match(/^(['"`])((?:(?!\1).)*)\1$/)
-    if (lit) return lit[2]
+    if (lit && !lit[2].includes('${')) return lit[2]
+    // Template literal with folded interpolations (RED 799
+    // P1): const m = `ev${'ent'}`; `ev${suffix}` with a folded
+    // suffix variable.
+    const tpl = e.match(/^`((?:[^`\\]|\\.)*)`$/)
+    if (tpl) {
+      let out = ''
+      let rest = tpl[1]
+      for (;;) {
+        const at = rest.indexOf('${')
+        if (at === -1) { out += rest; break }
+        out += rest.slice(0, at)
+        const close = rest.indexOf('}', at)
+        if (close === -1) return null
+        const inner = foldString(rest.slice(at + 2, close), vars)
+        if (inner === null) return null
+        out += inner
+        rest = rest.slice(close + 1)
+      }
+      return out
+    }
     if (/^[A-Za-z_$][\w$]*$/.test(e)) return vars.get(e) ?? null
     const join = e.match(/^\[([^\]]*)\]\s*\.\s*join\s*\(\s*(['"`])((?:(?!\2).)*)\2\s*\)$/)
     if (join) {
@@ -687,8 +707,31 @@ function touchesEventSource(src: string): boolean {
       const folded = foldString(m[2], stringVars)
       if (folded !== null) stringVars.set(m[1], folded)
     }
+    // Bare assignment after declaration (RED 799 P1):
+    // let m; m = 'event'; Reflect.get(prisma, m).
+    for (const m of src.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*=(?!=|>)\s*([^;\n]+)/g)) {
+      const folded = foldString(m[2], stringVars)
+      if (folded !== null) stringVars.set(m[1], folded)
+    }
+    // Parameter / destructuring defaults (RED 799 P1):
+    // function f(m = 'event') { return prisma[m] }.
+    for (const m of src.matchAll(/[(,{]\s*([A-Za-z_$][\w$]*)\s*(?::[^=,)]+)?=\s*([^,);\n}]+)/g)) {
+      const folded = foldString(m[2], stringVars)
+      if (folded !== null) stringVars.set(m[1], folded)
+    }
   }
   const clientAliases = new Set(['prisma', 'tx', 'db', 'client'])
+  // Import alias (RED 799 P1): import { prisma as p } — p is a
+  // client alias, so p[model] classifies like prisma[model].
+  for (const m of src.matchAll(/\bimport\s*\{([^}]*)\}\s*from\s*(['"`])[^'"`]*\2/g)) {
+    for (const spec of m[1].split(',')) {
+      const alias = spec.trim().match(/^(prisma|db|client|tx)\s+as\s+([A-Za-z_$][\w$]*)$/)
+      if (alias) clientAliases.add(alias[2])
+    }
+  }
+  for (const m of src.matchAll(/\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*(['"`])[^'"`]*\b(?:prisma|db)\2/g)) {
+    clientAliases.add(m[1])
+  }
   for (let pass = 0; pass < 3; pass++) {
     for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*(?:;|\n|,)/g)) {
       if (clientAliases.has(m[2])) clientAliases.add(m[1])
@@ -714,6 +757,22 @@ function touchesEventSource(src: string): boolean {
   }
   for (const m of src.matchAll(/\bReflect\s*\.\s*get\s*\(\s*\w+\s*,\s*([^)]+)\)/g)) {
     if (foldString(m[1], stringVars) === 'event') return true
+  }
+  // Object.getOwnPropertyDescriptor(prisma, 'event').value
+  // (RED 799 P1), literal or folded, on any client alias.
+  for (const m of src.matchAll(/Object\s*\.\s*getOwnPropertyDescriptor\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([^)]+)\)/g)) {
+    if (clientAliases.has(m[1]) && foldString(m[2], stringVars) === 'event') return true
+  }
+  // eval / Function constructor carrying Event access in a
+  // folded string (RED 799 P1): eval('prisma.event.findMany()').
+  // Declared boundary: a model name constructed at runtime
+  // from outside the file (env, network, arithmetic beyond
+  // the folder above) is not statically discoverable — this
+  // census is a gate on source shapes, not a runtime proof;
+  // no live leak of that class is evidenced.
+  for (const m of src.matchAll(/\b(?:eval|Function)\s*\(\s*([^)]+)\)/g)) {
+    const folded = foldString(m[1], stringVars)
+    if (folded && /(?:\bevent\b|\[\s*['"`]event['"`]\s*\])/.test(folded)) return true
   }
   return false
 }
@@ -948,6 +1007,20 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(touchesEventSource("const rows = await prisma[atob('ZXZlbnQ=')].findMany({})"), true, 'atob discovered')
   assert.equal(touchesEventSource('const p = prisma\nconst rows = await p[model].findMany({})'), true, 'alias p[model] discovered')
   assert.equal(touchesEventSource("const m = 'user'\nconst rows = await Reflect.get(prisma, m).findMany({})"), false, 'const m=user is not Event discovery')
+  // RED 799 P1 evasions, each proven detected:
+  assert.equal(touchesEventSource("let m; m = 'event'; const rows = await Reflect.get(prisma, m).findMany({})"), true, 'let m; m=event + Reflect.get discovered')
+  assert.equal(touchesEventSource("const m = `ev${'ent'}`; const rows = await Reflect.get(prisma, m).findMany({})"), true, 'template const m discovered')
+  assert.equal(touchesEventSource("const suffix = 'ent'; const m = `ev${suffix}`; const rows = await prisma[m].findMany({})"), true, 'template with folded suffix discovered')
+  assert.equal(touchesEventSource("import { prisma as p } from '@/lib/prisma'\nconst rows = await p[model].findMany({})"), true, 'import {prisma as p}; p[model] discovered')
+  assert.equal(touchesEventSource("import { prisma as p } from '@/lib/db'\nconst rows = await p.event.findMany({})"), true, 'import {prisma as p}; p.event discovered')
+  assert.equal(touchesEventSource("const rows = await Object.getOwnPropertyDescriptor(prisma, 'event').value.findMany({})"), true, 'getOwnPropertyDescriptor discovered')
+  assert.equal(touchesEventSource("const m = 'event'; const rows = await Object.getOwnPropertyDescriptor(prisma, m).value.findMany({})"), true, 'getOwnPropertyDescriptor folded discovered')
+  assert.equal(touchesEventSource("export const f = (m = 'event') => prisma[m].findMany({})"), true, 'parameter default discovered')
+  assert.equal(touchesEventSource("export function f({ m = 'event' } = {}) { return Reflect.get(prisma, m).findMany({}) }"), true, 'destructuring default discovered')
+  assert.equal(touchesEventSource("const rows = await eval('prisma.event.findMany({})')"), true, 'eval discovered')
+  assert.equal(touchesEventSource("const code = 'prisma.event.findMany({})'; const rows = await eval(code)"), true, 'eval of folded code discovered')
+  assert.equal(touchesEventSource("const rows = await eval('1 + 1')"), false, 'eval without Event access is not discovery')
+  assert.equal(touchesEventSource("let m; m = 'user'; const rows = await Reflect.get(prisma, m).findMany({})"), false, 'let m; m=user is not Event discovery')
   assert.ok(discoverCacheKeys("const { unstable_cache: uc } = await import('next/cache')\nexport const f = uc(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'destructured dynamic import cache discovered')
   assert.ok(discoverCacheKeys("const { cache } = await import('react')\nexport const f = cache(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'destructured dynamic react cache discovered')
   assert.ok(discoverCacheKeys("import * as nc from 'next/cache'\nexport const f = nc.unstable_cache(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'nc.unstable_cache discovered')
@@ -1045,7 +1118,7 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
     ['app/api/featured/route.ts', 'featured-v25'],
     ['app/api/events/stats/route.ts', 'event-stats-v12'],
     ['lib/event-detail.ts', 'event-core-v32'],
-    ['lib/board-feed.ts', 'board-events-v28'],
+    ['lib/board-feed.ts', 'board-events-v29'],
     ['lib/seo-server.ts', 'landing-data-v11'],
     ['lib/seo-server.ts', 'city-suburbs-v8'],
     ['lib/seo-server.ts', 'topic-total-v8'],
@@ -1096,7 +1169,7 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v28',
+    'lib/board-feed.ts:board-events-v29',
     'lib/event-detail.ts:event-core-v32',
     'lib/event-detail.ts:event-resolve-v1',
     'lib/seo-server.ts:city-suburb-totals-v8',

@@ -8,7 +8,7 @@ import { CITY_NAMES, boardCitiesFor, cityDef } from '@/lib/cities'
 import { areaGroupFor, categoryStyles, knownCategories, knownSubTags, matchesAreaGroup, presentListing } from '@/lib/categories'
 import { addressInOtherState, isPastEvent, namesAnotherTown } from '@/lib/seo'
 import { coordsFitCity } from '@/lib/travel'
-import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } from '@/lib/listing-visibility'
+import { collapseShowings, createShowingCollapser, hiddenFromPublic, type PublicSession, type ShowingCollapser } from '@/lib/listing-visibility'
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
@@ -188,7 +188,12 @@ export function sanitiseBoardImage<T extends { imageUrl?: string | null; imageDi
   return sanitisePublicImage(row)
 }
 
-function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT }>[], city: string, categories: string[], suburb: string, isFree = false, maxPrice: number | null = null, search = '') {
+/** Pre-collapse shaping: redact, judge, search-oracle hold.
+ * Collapse is NOT applied here (RED 799 M-A) — the gather
+ * carries slot state across shaping slices, so a duplicate
+ * pair straddling a slice boundary collapses exactly as it
+ * would in the whole set. */
+export function shapeBoardRows(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT }>[], city: string, search = '') {
   let shown = events.map((e) => {
     const opened = redactCommunityPublic(e)
     const listed = sanitiseBoardImage(presentListing(opened))
@@ -225,7 +230,22 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
     shown = words.length ? shown.filter((e) => publicSearchWordsMatch(e, words)) : []
   }
   shown = shown.map(({ description: _description, ...rest }) => rest) as typeof shown
-  shown = collapseShowings(shown)
+  return shown
+}
+
+type ShapedBoardRow = ReturnType<typeof shapeBoardRows>[number]
+
+/**
+ * Post-collapse filters, applied to collapsed rows exactly as
+ * whole-set shaping always applied them (winner's category,
+ * merged price): category, suburb oracle hold, free/price.
+ * The gather finalises through this, so page-mode needed
+ * counts post-filter rows and a price disagreement blanked
+ * by collapse is judged on the merged fields, never on one
+ * copy (RED 799 M-A).
+ */
+export function filterCollapsedBoardRows(rows: ShapedBoardRow[], city: string, categories: string[], suburb: string, isFree = false, maxPrice: number | null = null): ShapedBoardRow[] {
+  let shown = rows
   if (categories.length) shown = shown.filter((e) => categories.includes(e.category))
   if (suburb) {
     const group = areaGroupFor(city, suburb)
@@ -251,64 +271,47 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
   return shown
 }
 
+/** Whole-set shaping: shape, collapse, filter. The gather
+ * path produces the identical sequence incrementally. */
+export function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT }>[], city: string, categories: string[], suburb: string, isFree = false, maxPrice: number | null = null, search = '') {
+  return filterCollapsedBoardRows(collapseShowings(shapeBoardRows(events, city, search)), city, categories, suburb, isFree, maxPrice)
+}
+
 type ShapedRow = ReturnType<typeof shapeBoard>[number]
 
 /** A shaped row as the gather dedupe sees it: an id plus the session fields sameShowing reads. */
 type ShowingRow = PublicSession & { id: string; date: Date }
 
-const SHOWING_BLOCK_MINUTES = 45
-
-function startMinutes(time?: string | null): number | null {
-  const match = time?.match(/^(\d{1,2}):(\d{2})/)
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null
-}
-
 /**
- * Accumulates the shaped rows of one board query, dropping a row when an
- * already-kept row is the same showing (or carries the same id). Kept rows
- * are bucketed by session day and 45-minute start block — the exact
- * preconditions sameShowing itself checks (same day; starts within 45
- * minutes unless one side is untimed) — so every pair sameShowing could
- * join is compared, and no other pair needs to be.
+ * Accumulates the shaped rows of one board query through ONE
+ * showing collapser (RED 799 M-A): slot state — winner,
+ * profile, every copy's price statement — carries across
+ * shaping slices and scan chunks, so collapse semantics are
+ * whole-set semantics over the gathered rows however the
+ * slices fall. A repeated id is one listing, dropped before
+ * the collapser (the same row re-read across a chunk edge is
+ * not a second price statement).
  */
 export interface BoardGather<T extends ShowingRow> {
-  rows: T[]
+  readonly rows: T[]
   ids: Set<string>
-  days: Map<string, { blocks: Map<number, T[]>; untimed: T[] }>
+  collapser: ShowingCollapser<T>
 }
 
 export function newBoardGather<T extends ShowingRow>(): BoardGather<T> {
-  return { rows: [], ids: new Set(), days: new Map() }
+  const collapser = createShowingCollapser<T>()
+  return {
+    ids: new Set(),
+    collapser,
+    get rows() { return collapser.rows() },
+  }
 }
 
 /** Adds one shaped row to the gather. Returns false when it copies a kept row. */
 export function gatherShapedRow<T extends ShowingRow>(gather: BoardGather<T>, row: T): boolean {
   if (gather.ids.has(row.id)) return false
-  const day = row.date.toISOString().slice(0, 10)
-  let bucket = gather.days.get(day)
-  if (!bucket) {
-    bucket = { blocks: new Map(), untimed: [] }
-    gather.days.set(day, bucket)
-  }
-  const start = startMinutes(row.time)
-  const candidates: T[] = [...bucket.untimed]
-  if (start == null) {
-    for (const rows of bucket.blocks.values()) candidates.push(...rows)
-  } else {
-    const block = Math.floor(start / SHOWING_BLOCK_MINUTES)
-    for (const b of [block - 1, block, block + 1]) candidates.push(...(bucket.blocks.get(b) ?? []))
-  }
-  if (candidates.some((earlier) => sameShowing(earlier, row))) return false
   gather.ids.add(row.id)
-  if (start == null) bucket.untimed.push(row)
-  else {
-    const block = Math.floor(start / SHOWING_BLOCK_MINUTES)
-    const rows = bucket.blocks.get(block) ?? []
-    rows.push(row)
-    bucket.blocks.set(block, rows)
-  }
-  gather.rows.push(row)
-  return true
+  return gather.collapser.add(row)
 }
 
 // How a board query scans its matching set. The board itself (EventList
@@ -371,19 +374,35 @@ export interface BoardGatherOutcome<T> {
 }
 
 /**
- * Walks the matching set in chunks, shaping and deduping as it goes.
- * Exact mode walks to the end; page mode stops once the requested page
- * (plus one lookahead row, so hasMore is known) is gathered.
+ * Walks the matching set in chunks, shaping and collapsing as
+ * it goes. Exact mode walks to the end; page mode stops once
+ * the requested page (plus one lookahead row, so hasMore is
+ * known) is gathered. `finalise` applies the post-collapse
+ * filters; page-mode needed counts finalised rows, so a slot
+ * whose merged price/category filters it out never fills the
+ * page on paper (RED 799 M-A).
+ *
+ * Deep pages (RED 799 L5, declared): page N re-gathers from
+ * the start of the matching set — there is no cursor into a
+ * shaped sequence whose order depends on collapse — so a
+ * cold deep page costs roughly N pages of shaping plus the
+ * SQL offset scan (measured pre-fix: comedy page 7 cold
+ * 10.23s). The adaptive slice below bounds the overshoot and
+ * the finalise recomputation; it does not change the
+ * re-gather shape. Cached pages (60s feed cache) do not pay
+ * it twice.
  */
 export async function gatherBoardRows<T extends ShowingRow>(
   fetchChunk: (skip: number, take: number) => Promise<unknown[]>,
   shape: (rows: never[]) => T[],
   plan: BoardScanPlan,
+  finalise: (rows: T[]) => T[] = (rows) => rows,
 ): Promise<BoardGatherOutcome<T>> {
   const gather = newBoardGather<T>()
   let scanned = 0
   let exhausted = false
   let scanTruncated = false
+  const finalisedCount = () => finalise(gather.rows).length
   for (;;) {
     if (scanned >= plan.maxRaw) {
       scanTruncated = true
@@ -400,12 +419,31 @@ export async function gatherBoardRows<T extends ShowingRow>(
     // the unshaped remainder is not counted — total stays the
     // gathered lower bound with totalExact:false, exactly as
     // declared. Exact mode shapes everything, as before.
-    const SHAPE_SLICE = 50
+    // Collapse slot state carries across slices (RED 799 M-A),
+    // so the slice size cannot change collapse semantics.
+    // Adaptive slice (RED 799 L5): a deep page shapes in
+    // larger slices (bounded overshoot past needed) instead
+    // of re-finalising every 50 rows.
+    const SHAPE_SLICE = plan.mode === 'page'
+      ? Math.max(50, Math.min(300, plan.needed))
+      : 50
+    // Cheap-remainder exactness (RED 799 L5): when this chunk
+    // ends the matching set (short chunk) and the unshaped
+    // remainder is one cheap slice, shape it and keep the
+    // total exact instead of forfeiting exactness for a
+    // handful of rows (raw 80, limit 48 was inexact).
+    const CHEAP_REMAINDER = 250
     let shapedAll = true
     for (let at = 0; at < events.length; at += SHAPE_SLICE) {
       for (const row of shape(events.slice(at, at + SHAPE_SLICE) as never[])) gatherShapedRow(gather, row)
-      if (plan.mode === 'page' && gather.rows.length >= plan.needed) {
-        shapedAll = at + SHAPE_SLICE >= events.length
+      if (plan.mode === 'page' && finalisedCount() >= plan.needed) {
+        const remainder = events.length - (at + SHAPE_SLICE)
+        if (remainder > 0 && remainder <= CHEAP_REMAINDER && events.length < take) {
+          for (const row of shape(events.slice(at + SHAPE_SLICE) as never[])) gatherShapedRow(gather, row)
+          shapedAll = true
+        } else {
+          shapedAll = at + SHAPE_SLICE >= events.length
+        }
         break
       }
     }
@@ -414,15 +452,21 @@ export async function gatherBoardRows<T extends ShowingRow>(
     // total is a lower bound however short the chunk was.
     if (events.length < take && shapedAll) { exhausted = true; break }
     if (!shapedAll) break
-    if (plan.mode === 'page' && gather.rows.length >= plan.needed) break
+    if (plan.mode === 'page' && finalisedCount() >= plan.needed) break
   }
+  const rows = finalise(gather.rows)
   return {
-    rows: gather.rows,
+    rows,
     scanned,
     exhausted,
     scanTruncated,
     totalExact: exhausted && !scanTruncated,
-    hasMore: gather.rows.length > plan.pageEnd,
+    // Honest hasMore at the scan cap (RED 799 L5): a truncated
+    // scan does not know the set ended, so hasMore claims the
+    // possible next page (totalPages = page + 1) instead of
+    // silently ending the board; scanTruncated rides beside
+    // it in the API for any consumer that wants the reason.
+    hasMore: rows.length > plan.pageEnd || scanTruncated,
   }
 }
 
@@ -514,8 +558,9 @@ async function queryBoard(raw: string) {
   const plan = boardScanPlan(a, rawCount)
   const outcome = await gatherBoardRows<ShapedRow>(
     (chunkSkip, chunkTake) => prisma.event.findMany({ where, orderBy, skip: chunkSkip, take: chunkTake, select: BOARD_SELECT }),
-    (events) => shapeBoard(events, a.city, a.categories, a.suburb, a.isFree, a.maxPrice ?? null, a.search),
+    (events) => shapeBoardRows(events, a.city, a.search),
     plan,
+    (rows) => filterCollapsedBoardRows(rows, a.city, a.categories, a.suburb, a.isFree, a.maxPrice ?? null),
   )
   const shown = outcome.rows.slice(skip, skip + a.limit)
   const tiers = await activeTierMap(shown.map((e) => e.id))
@@ -570,7 +615,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v28'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v29'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

@@ -68,7 +68,7 @@ test('H-B search word boundaries and board suburb oracle hold', () => {
   assert.equal(publicSearchWordsMatch(presented, ['fete', 'newtown']), true)
   const board = read('lib/board-feed.ts')
   assert.match(board, /oracleShape/)
-  assert.match(board, /board-events-v28/)
+  assert.match(board, /board-events-v29/)
   // Board egress: judgement-only fields stripped before payload.
   assert.match(board, /description: _description, \.\.\.rest/)
 })

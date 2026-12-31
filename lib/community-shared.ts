@@ -88,12 +88,17 @@ export function isHiddenFromPublic(event: { hidden?: boolean | null; moderationS
 // the full normalisation — quotes, fullwidth, accents and the
 // remaining unicode spaces — so no surface depends on SQL alone.
 const TITLE_SEPARATORS = [' ', '\t', '_', '-', ':', '.', '|', '/', '(', ')', '\u00a0', '\u2014', '\u2013', '  ', ' - ']
-// RED 798 M5: unicode-dash runs, double spaces and ' - '/'--'
-// phrase separators left the SQL arm list (150 contains arms
-// evaluated per scanned row on every board search — the
-// common-word search latency). titleHeldBack normalises every
-// separator in JS shaping on every surface, so a private title
-// spelled with those separators is still held; SQL is only the
+// RED 798 M5, counts corrected RED 799 P2: the phrase
+// contains arms are 15 phrases x 12 PHRASE_SEPARATORS = 180
+// contains arms, plus 8 fullwidth phrase arms = 188; the
+// whole HELD_BACK_TITLE_ARMS list is 291 arms. Unicode-dash
+// runs, double spaces and ' - ' left the PHRASE separator
+// list only — TITLE_SEPARATORS (the startsWith arms) still
+// carries '  ', ' - ', '\u2014' and '\u2013', because a
+// startsWith arm is cheap and 'qa  test' / 'test - gig' have
+// no shorter arm. titleHeldBack normalises every separator
+// in JS shaping on every surface, so a private title spelled
+// with a separator SQL lacks is still held; SQL is only the
 // pre-filter, and the gather's totalExact flag covers a chunk
 // that fills with JS-held rows.
 const PHRASE_SEPARATORS = [' ', '\t', '-', '_', '.', '|', '/', '\\', ':', ';', '\u00a0', '\u200b']
@@ -483,39 +488,65 @@ const SCHOOL_FAST = /(?:(?<![a-z])(?:st|saint|saints|holy|sacred|trinity|loreto|
 // over every long description in board shaping.
 const SCHOOL_FAST_DESC = /(?:(?<![a-z])(?:st|saint|saints|holy|sacred|trinity|loreto|stella|corpus|monte|shepherd|mackillop|lady|school|college|academy|primary|secondary|grammar|infants|preschool|kindergarten|kinder|kindy|childcare|daycare|oshc|oosh|basc|elc|montessori|steiner|waldorf|pandc|vacation|care|learning|citizens)(?![a-z])|p\s*&\s*c|p\s+and\s+c|child[\s-]?care|day[\s-]?care|primaryschool|highschool|St[A-Z]|HolyCross|HolyFamily|SacredHeart|GoodShepherd|StellaMaris|CorpusChristi|MonteSantAngelo|AllSaints|MaryMacKillop|OurLady|[kp]-?12|o[.\s]s[.\s]h[.\s]c|e[.\s]l[.\s]c)/i
 
-/** Shared institution-join normaliser (RED 798 M2): judgement
- * and redaction split the SAME joined spellings — upper-camel
- * (StJoseph, HolyCross), lower-camel (stJoseph, holyCross,
- * sacredHeart, goodShepherd, ourLady), all-caps concatenated
- * (STJOSEPH, HOLYCROSS, OURLADY) and apostrophe joins
- * (Monte Sant'Angelo) — generated from the shared lists, so a
+/** Shared institution-join normaliser (RED 798 M2, extended
+ * RED 799 L1): judgement and redaction split the SAME joined
+ * spellings — upper-camel (StJoseph, HolyCross), lower-camel
+ * (stJoseph, holyCross), all-caps/all-lower concatenated
+ * (STJOSEPH, holycross), MIXED-case concatenated
+ * (hOlYcRoSs, sAcReDhEaRt, OuRlAdY), apostrophe joins
+ * (Monte Sant'Angelo, MonteSant'Angelo) and institution
+ * joined to the next word (StJosephFete, HolyCrossFete,
+ * holycrossfete) — generated from the shared lists, so a
  * form cannot judge without redacting or redact without
- * judging. Only known institution joins split; ordinary camel
- * names are untouched. */
+ * judging. Only known institution joins split; a remainder
+ * word splits off only when it is capitalised or a known
+ * event-shape/suffix word, so ordinary camel names and
+ * words like "holycrossing" are untouched. */
+const JOINED_INSTITUTIONS = new Map<string, string>(
+  [...SCHOOL_BARE_INSTITUTIONS, 'our lady']
+    .filter((phrase) => phrase.includes(' '))
+    .map((phrase) => [phrase.replace(/ /g, ''), phrase.split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')]),
+)
+const JOINED_INSTITUTION_RE = new RegExp(
+  String.raw`\b(${[...JOINED_INSTITUTIONS.keys()].sort((a, b) => b.length - a.length).join('|')})([A-Za-z]+)?\b`, 'gi')
+const JOIN_REMAINDER_WORDS = new Set<string>([
+  ...SCHOOL_EVENT_SHAPES.flatMap((shape) => shape.split(' ')),
+  ...SCHOOL_SUFFIX_TERMS, 'campus', 'hall', 'grounds', 'oval', 'gym',
+])
+const capitaliseWord = (w: string) => w[0].toUpperCase() + w.slice(1).toLowerCase()
 export function splitInstitutionJoins(text: string): string {
-  let out = text
-    // Apostrophe join inside a bare institution word.
-    .replace(/\bSant['’]Angelo\b/gi, 'Sant Angelo')
-    // Saint joins in any casing: stJoseph / StJoseph / STJOSEPH.
-    .replace(/\b(st|saint)([A-Za-z]+)\b/gi, (m, prefix: string, name: string) =>
-      (SCHOOL_SAINT_NAMES as readonly string[]).includes(name.toLowerCase())
-        ? `${prefix[0].toUpperCase()}${prefix.slice(1).toLowerCase()} ${name[0].toUpperCase()}${name.slice(1).toLowerCase()}`
-        : m)
-  for (const phrase of [...SCHOOL_BARE_INSTITUTIONS, 'our lady']) {
-    const words = phrase.split(' ')
-    if (words.length < 2) continue
-    const camel = words.map((w) => w[0].toUpperCase() + w.slice(1)).join('')
-    const lowerCamel = words[0] + words.slice(1).map((w) => w[0].toUpperCase() + w.slice(1)).join('')
-    const joined = words.join('')
-    const spaced = words.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
-    out = out
-      .replace(new RegExp(String.raw`\b${camel}\b`, 'g'), spaced)
-      .replace(new RegExp(String.raw`\b${lowerCamel}\b`, 'g'), spaced)
-      // All-caps / all-lower concatenated: HOLYCROSS, holycross.
-      .replace(new RegExp(String.raw`\b${joined.toUpperCase()}\b`, 'g'), spaced)
-      .replace(new RegExp(String.raw`\b${joined}\b`, 'g'), spaced)
-  }
-  return out
+  return text
+    // Apostrophe join inside a bare institution word, with or
+    // without a joined prefix (MonteSant'Angelo).
+    .replace(/Monte\s*Sant['’]Angelo/gi, 'Monte Sant Angelo')
+    .replace(/Sant['’]Angelo/gi, 'Sant Angelo')
+    // Saint joins in any casing, optionally joined to the
+    // next word: stJoseph / StJoseph / STJOSEPH / StJosephFete.
+    .replace(/\b(st|saint)([A-Za-z]+)\b/gi, (m, prefix: string, rest: string) => {
+      const lower = rest.toLowerCase()
+      const name = [...SCHOOL_SAINT_NAMES]
+        .sort((a, b) => b.length - a.length)
+        .find((candidate) => lower.startsWith(candidate))
+      if (!name) return m
+      const remainder = rest.slice(name.length)
+      const head = `${capitaliseWord(prefix)} ${capitaliseWord(name)}`
+      if (!remainder) return head
+      if (/^[A-Z]/.test(remainder) || JOIN_REMAINDER_WORDS.has(remainder.toLowerCase())) {
+        return `${head} ${capitaliseWord(remainder)}`
+      }
+      return m
+    })
+    // Bare institution / our-lady joins in any casing,
+    // optionally joined to the next word.
+    .replace(JOINED_INSTITUTION_RE, (m, joined: string, remainder?: string) => {
+      const spaced = JOINED_INSTITUTIONS.get(joined.toLowerCase())
+      if (!spaced) return m
+      if (!remainder) return spaced
+      if (/^[A-Z]/.test(remainder) || JOIN_REMAINDER_WORDS.has(remainder.toLowerCase())) {
+        return `${spaced} ${capitaliseWord(remainder)}`
+      }
+      return m
+    })
 }
 
 function schoolText(value: string | null | undefined): string {
@@ -537,6 +568,18 @@ function schoolText(value: string | null | undefined): string {
     .replace(SCHOOL_IDIOM, ' ')
 }
 
+/** Institution directly + team name, organiser context only
+ * (RED 799 L1). Shared by judgement and publicOrganiserName
+ * so the two cannot disagree. */
+const SCHOOL_TEAM_ORGANISER = new RegExp(
+  String.raw`^(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:\s+s|s)?\s+${TEAM_ALT}(?:\s+${alt([...SCHOOL_SPORT_WORDS, 'club', 'association', 'junior', 'senior', ...SCHOOL_EVENT_SHAPES])})*$`, 'i')
+const KNOWN_PRO_TEAM_ORGANISERS = new Set(['st george dragons'])
+export function isSchoolTeamOrganiser(name: string): boolean {
+  const normalised = normaliseTitleForJudgement(splitInstitutionJoins(joinZeroWidth(name.normalize('NFKC')))).toLowerCase()
+  if (KNOWN_PRO_TEAM_ORGANISERS.has(normalised)) return false
+  return SCHOOL_TEAM_ORGANISER.test(normalised)
+}
+
 export function schoolContentTreatment(input: {
   section?: string | null
   title?: string | null
@@ -547,11 +590,25 @@ export function schoolContentTreatment(input: {
 }): boolean {
   if (input.section === 'school-fundraisers') return true
   const shortFields = [input.title, input.venueName, input.address, input.organiserName]
-  if (!shortFields.some((f) => f && SCHOOL_FAST.test(joinZeroWidth(f.normalize('NFKC'))))
-    && !(input.description && SCHOOL_FAST_DESC.test(joinZeroWidth(input.description.normalize('NFKC'))))) return false
+  // Gate on the join-split form (RED 799 L1): mixed-case and
+  // next-word joins (hOlYcRoSs, MonteSant'Angelo) carry no
+  // fast token until split, and judgement must not gate them
+  // out before schoolText can split them.
+  if (!shortFields.some((f) => f && SCHOOL_FAST.test(splitInstitutionJoins(joinZeroWidth(f.normalize('NFKC')))))
+    && !(input.description && SCHOOL_FAST_DESC.test(splitInstitutionJoins(joinZeroWidth(input.description.normalize('NFKC')))))) return false
   const venue = schoolText(input.venueName)
   const address = schoolText(input.address)
   const organiser = schoolText(input.organiserName)
+  // School-team organiser (RED 799 L1): an institution named
+  // DIRECTLY with a team name as the organiser ("Holy Cross
+  // Tigers", "St Joseph's Hawks") is a school team — the
+  // place/team idiom that keeps sports reporting public must
+  // not make the organiser public. A saint + place-word +
+  // team ("St George Illawarra Dragons") is a professional
+  // club and stays public, as does the exact known pro form
+  // "St George Dragons". Title/venue team forms remain
+  // public sports forms; only organiser context holds.
+  if (input.organiserName && isSchoolTeamOrganiser(input.organiserName)) return true
   const title = schoolText(input.title)
   const description = schoolText(input.description)
   // Site fields: the place/organiser itself is the institution,
@@ -634,7 +691,7 @@ export function redactSchoolNames(text: string, replacement = 'the school'): str
     .replace(/\b(?:Academy|College) of (?:Fine Arts|Arts|Music|Drama|Dance)\b/gi, park)
     .replace(/\b(?:Childcare|Child-Care|Daycare|Day-Care) (?:Union|Records|Music|Label)\b/gi, park)
     .replace(new RegExp(String.raw`\b(?:Senior Citizens(?: Club| Hall| Centre| Center)?|Middle Eastern|Infants (?:Clothing|Wear|Shop|Store|Boutique)|Before (?:and |& )?After (?:Band|Music|Records|Label)|(?:BASC|OOSH|OSHC) (?:Records|Music|Label|Band)|${INSTITUTION_RED}(?:['’]s|['’]|s)?${SEP}(?:${PLACE_RED})(?:${SEP}club)?|(?:st|saint)\.?${SEP}${SAINT_RED}(?:['’]s|['’]|s)?${SEP}day${SEP}(?:festival|parade)|(?:st|saint)\.?${SEP}${SAINT_RED}${SEP}[\w'’-]+${SEP}(?:${alt(SCHOOL_TEAM_NAMES)}))\b`, 'gi'), park)
-    .replace(/\bSt Marys(?=\s*(?:$|[,.;:!?)]))/g, park)
+    .replace(/\bst marys(?=\s*(?:$|[,.;:!?)]))/gi, park)
     // Named institution whole (RED 797 H2): an optional
     // preceding name word ("Riverside St Joseph"), the
     // institution, and an optional campus/place tail
@@ -676,11 +733,13 @@ export function publicOrganiserName(name: string | null | undefined): string | n
   const SUFFIX = String.raw`(?:st|street|rd|road|ave|avenue|pde|parade|dr|drive|way|cres|crescent|cl|close|lane|ln|tce|terrace|pl|place|blvd|boulevard|circuit|cct|hwy|highway|esplanade|esp|walk|row|square|sq)`
   // Address tail start inside a segment: numbered/range street,
   // unit/shop/suite prefix, PO box (PO / P.O.), corner/cnr.
-  const PLURAL_SUFFIX = String.raw`(?:streets|roads|avenues|lanes|drives|crescents|terraces|places|boulevards|circuits|highways|esplanades|walks|rows|squares|parades|closes)`
-  // RED 798 L4: PO Box with no number, and corner tails whose
-  // suffix is plural or shared ("Corner Smith and Jones
+  const PLURAL_SUFFIX = String.raw`(?:streets|sts|roads|rds|avenues|aves|lanes|lns|drives|crescents|terraces|places|boulevards|circuits|highways|esplanades|walks|rows|squares|parades|closes)`
+  // RED 798 L4 + RED 799 L4: PO Box with no number, GPO Box
+  // and POBox (common Australian forms), Locked Bag, and
+  // corner tails whose suffix is plural/abbreviated or
+  // shared ("Corner Smith and Jones Sts", "Cnr Smith/Jones
   // Streets") are address tails too.
-  const TAIL = new RegExp(String.raw`\b(?:(?:unit|shop|suite|level|apt|apartment|lot)\s+[\w-]+\s*,?\s*)?(?:\d{1,5}[a-zA-Z]?(?:\s*[-/]\s*\d{1,5}[a-zA-Z]?)?\s+[A-Za-z0-9][A-Za-z0-9.'’-]*(?:\s+[A-Za-z0-9.'’-]+){0,5}\s+${SUFFIX}\b|p\.?\s?o\.?\s+box(?:\s+\d+)?\b|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s+(?:and|&)\s+[A-Za-z0-9.'’-]+)?(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+${SUFFIX}\b(?:\s+(?:and|&|\/)\s+[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b)?)`, 'i')
+  const TAIL = new RegExp(String.raw`\b(?:(?:unit|shop|suite|level|apt|apartment|lot)\s+[\w-]+\s*,?\s*)?(?:\d{1,5}[a-zA-Z]?(?:\s*[-/]\s*\d{1,5}[a-zA-Z]?)?\s+[A-Za-z0-9][A-Za-z0-9.'’-]*(?:\s+[A-Za-z0-9.'’-]+){0,5}\s+${SUFFIX}\b|(?:g\.?\s?p\.?\s?o\.?|p\.?\s?o\.?)\s*box(?:\s+\d+)?\b|locked\s+bag(?:\s+\d+)?\b|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s*(?:and|&|\/)\s*[A-Za-z0-9.'’-]+)?(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b|(?:corner|cnr)\.?\s+(?:of\s+)?[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+${SUFFIX}\b(?:\s+(?:and|&|\/)\s+[A-Za-z0-9.'’-]+(?:\s+[A-Za-z0-9.'’-]+){0,3}\s+(?:${SUFFIX}|${PLURAL_SUFFIX})\b)?)`, 'i')
   const UNIT_ONLY = /^(?:unit|shop|suite|level|apt|apartment|lot)\s+[\w-]+$/i
   const SUBURB_POSTCODE = /^[A-Za-z][A-Za-z'’ -]*\s+(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\s+\d{4}$/i
   const STATE_POSTCODE = /^(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\s+\d{4}$/i
@@ -751,6 +810,13 @@ export function publicOrganiserName(name: string | null | undefined): string | n
   if (!cleaned.length) return null
   const joined = cleaned.join(', ').replace(/[\s,:;/@|–—-]+$/, '').trim()
   if (!joined) return null
+  // School-team organiser (RED 799 L1): judgement holds, and
+  // redaction must not park the institution+team as a public
+  // sports form — the institution generalises, the team name
+  // (not identifying on its own) stays.
+  if (isSchoolTeamOrganiser(joined)) {
+    return joined.replace(new RegExp(String.raw`^(?:${BARE_ALT}|our lady|(?:st|saint)\s+${SAINT_ALT})(?:['’]s|['’]|s)?\s+`, 'i'), 'the school ')
+  }
   return schoolContentTreatment({ organiserName: joined }) ? redactSchoolNames(joined) : joined
 }
 

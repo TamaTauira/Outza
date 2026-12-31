@@ -222,60 +222,97 @@ function sameShowingProfile(a: ShowingProfile, b: ShowingProfile): boolean {
   return sharesDistinctiveToken(a.core, b.core)
 }
 
-/** Keep one row per real night. The higher score replaces an earlier copy in the same slot. */
-export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
+/**
+ * Incremental showing collapse (RED 799 M-A): the slot state
+ * collapseShowings builds over a whole set, carried across
+ * batches. The board gather shapes in 50-row slices for
+ * page-mode early stop; collapsing per slice changed semantics
+ * at slice boundaries (first-seen copy kept, second copy's
+ * price never merged, winner never re-picked). Feeding every
+ * shaped row through ONE collapser makes the gathered result
+ * identical to whole-set collapseShowings over the same rows
+ * in the same order, however the slices fall.
+ */
+export interface ShowingCollapser<T extends PublicSession> {
+  /** Adds one row. Returns true when it opens a new slot. */
+  add(row: T): boolean
+  /** Number of slots (collapsed rows) so far. */
+  readonly size: number
+  /** Collapsed rows in slot order, prices resolved per slot. */
+  rows(): T[]
+}
+
+export function createShowingCollapser<T extends PublicSession>(): ShowingCollapser<T> {
   const kept: T[] = []
   const profiles: ShowingProfile[] = []
-  // Every price the rows collapsed into a slot stated, kept or dropped.
-  // The winner used to be picked on ticket link and source trust alone,
-  // so when two sources priced the same night differently (a free venue
-  // listing beside a paid ticketing range) the board silently showed
-  // whichever copy scored higher — while the featured rail and the
-  // event page, picking differently, showed the other figures.
+  // Every price the rows collapsed into a slot stated, kept or
+  // dropped (see collapseShowings price note below).
   const slotPrices: StoredPriceFields[][] = []
   const byDay = new Map<string, number[]>()
-  for (const row of rows) {
-    const profile = showingProfile(row)
-    let index = -1
-    // A row with no day key can never match (sameShowing refuses it),
-    // and a match must share the day, so only the day's bucket is
-    // scanned — in kept order, exactly as the full scan found it.
-    if (profile.dayKey) {
-      for (const k of byDay.get(profile.dayKey) ?? []) {
-        if (sameShowingProfile(profiles[k], profile)) {
-          index = k
-          break
+  return {
+    get size() { return kept.length },
+    add(row: T): boolean {
+      const profile = showingProfile(row)
+      let index = -1
+      // A row with no day key can never match (sameShowing
+      // refuses it), and a match must share the day, so only
+      // the day's bucket is scanned — in kept order, exactly
+      // as the full scan found it.
+      if (profile.dayKey) {
+        for (const k of byDay.get(profile.dayKey) ?? []) {
+          if (sameShowingProfile(profiles[k], profile)) {
+            index = k
+            break
+          }
         }
       }
-    }
-    if (index < 0) {
-      if (profile.dayKey) {
-        const bucket = byDay.get(profile.dayKey)
-        if (bucket) bucket.push(kept.length)
-        else byDay.set(profile.dayKey, [kept.length])
+      if (index < 0) {
+        if (profile.dayKey) {
+          const bucket = byDay.get(profile.dayKey)
+          if (bucket) bucket.push(kept.length)
+          else byDay.set(profile.dayKey, [kept.length])
+        }
+        kept.push(row)
+        profiles.push(profile)
+        slotPrices.push([row])
+        return true
       }
-      kept.push(row)
-      profiles.push(profile)
-      slotPrices.push([row])
-      continue
-    }
-    slotPrices[index].push(row)
-    if (listingScore(row) > listingScore(kept[index])) {
-      kept[index] = row
-      profiles[index] = profile
-    }
+      slotPrices[index].push(row)
+      if (listingScore(row) > listingScore(kept[index])) {
+        kept[index] = row
+        profiles[index] = profile
+      }
+      return false
+    },
+    rows(): T[] {
+      // One price per slot, resolved from every copy that
+      // stated one: a genuine disagreement renders with no
+      // price at all — the honest "See website" — never one
+      // copy's figure picked silently, and compatible
+      // statements stamp the canonical (fuller) statement's
+      // fields onto the winner. Slots where no copy stated a
+      // price are untouched.
+      return kept.map((row, i) => {
+        const fields = resolveShowingPriceFields(slotPrices[i])
+        return fields ? { ...row, ...fields } : row
+      })
+    },
   }
-  // One price per slot, resolved from every copy that stated one: a
-  // genuine disagreement renders with no price at all — the honest
-  // "See website" — never one copy's figure picked silently, and
-  // compatible statements stamp the canonical (fuller) statement's
-  // fields onto the winner, so a priced copy beside an unpriced winner
-  // still shows its price and a "From" floor beside its range shows
-  // the range. Slots where no copy stated a price are untouched.
-  return kept.map((row, i) => {
-    const fields = resolveShowingPriceFields(slotPrices[i])
-    return fields ? { ...row, ...fields } : row
-  })
+}
+
+/**
+ * Keep one row per real night. The higher score (ticket link,
+ * then a title that names this session, then source trust)
+ * replaces an earlier copy in the same slot; every copy's
+ * price statement feeds the slot's resolved price, so a free
+ * venue listing beside a paid ticketing range renders the
+ * disagreement honestly instead of whichever copy scored
+ * higher. Whole-set form of createShowingCollapser.
+ */
+export function collapseShowings<T extends PublicSession>(rows: T[]): T[] {
+  const collapser = createShowingCollapser<T>()
+  for (const row of rows) collapser.add(row)
+  return collapser.rows()
 }
 
 /**
