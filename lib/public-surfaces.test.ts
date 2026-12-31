@@ -651,6 +651,70 @@ function touchesEventSource(src: string): boolean {
     if (spelled === 'event') return true
   }
   if (/\bReflect\s*\.\s*get\s*\([^)]*String\s*\.\s*fromCharCode/.test(src)) return true
+  // Constant-folded model names + client aliases (RED 798
+  // Process): const m = 'event'; Reflect.get(prisma, m);
+  // hex String.fromCharCode(0x65, ...); String.fromCodePoint;
+  // ['ev', 'ent'].join(''); atob('ZXZlbnQ='); and dynamic
+  // access on a non-{prisma,tx,db,client} alias
+  // (const p = prisma; p[model]).
+  const foldString = (expr: string, vars: Map<string, string>): string | null => {
+    const e = expr.trim()
+    const lit = e.match(/^(['"`])((?:(?!\1).)*)\1$/)
+    if (lit) return lit[2]
+    if (/^[A-Za-z_$][\w$]*$/.test(e)) return vars.get(e) ?? null
+    const join = e.match(/^\[([^\]]*)\]\s*\.\s*join\s*\(\s*(['"`])((?:(?!\2).)*)\2\s*\)$/)
+    if (join) {
+      const parts = [...join[1].matchAll(/(['"`])((?:(?!\1).)*)\1/g)].map((x) => x[2])
+      return parts.join(join[3])
+    }
+    const codes = e.match(/^String\s*\.\s*from(?:CharCode|CodePoint)\s*\(([0-9a-fA-FxX\s,]+)\)$/)
+    if (codes) {
+      return codes[1].split(',').map((n) => String.fromCodePoint(Number(n.trim()))).join('')
+    }
+    const b64 = e.match(/^(?:atob|Buffer\s*\.\s*from)\s*\(\s*(['"`])([A-Za-z0-9+/=]+)\1(?:\s*,\s*(['"`])base64\3)?\s*\)(?:\s*\.\s*toString\s*\(\s*\))?$/)
+    if (b64) {
+      try { return Buffer.from(b64[2], 'base64').toString('utf8') } catch { return null }
+    }
+    if (e.includes('+')) {
+      const parts = e.split('+').map((part) => foldString(part, vars))
+      if (parts.every((part) => part !== null)) return parts.join('')
+    }
+    return null
+  }
+  const stringVars = new Map<string, string>()
+  for (let pass = 0; pass < 3; pass++) {
+    for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+)/g)) {
+      const folded = foldString(m[2], stringVars)
+      if (folded !== null) stringVars.set(m[1], folded)
+    }
+  }
+  const clientAliases = new Set(['prisma', 'tx', 'db', 'client'])
+  for (let pass = 0; pass < 3; pass++) {
+    for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*(?:;|\n|,)/g)) {
+      if (clientAliases.has(m[2])) clientAliases.add(m[1])
+    }
+  }
+  // Dynamic access on any client alias: p[model] classifies
+  // (could be Event), p[<folded 'event'>] discovers.
+  for (const alias of clientAliases) {
+    for (const m of src.matchAll(new RegExp(String.raw`\b${alias}\s*\[([^\]]+)\]`, 'g'))) {
+      const inner = m[1].trim()
+      if (/^[A-Za-z_$][\w$]*$/.test(inner)) return true
+      if (foldString(inner, stringVars) === 'event') return true
+    }
+    for (const m of src.matchAll(new RegExp(String.raw`\bReflect\s*\.\s*get\s*\(\s*${alias}\s*,\s*([^)]+)\)`, 'g'))) {
+      const inner = m[1].trim()
+      if (/^[A-Za-z_$][\w$]*$/.test(inner) && stringVars.get(inner) === 'event') return true
+      if (foldString(inner, stringVars) === 'event') return true
+    }
+  }
+  // Folded 'event' used in any bracket access / Reflect.get.
+  for (const m of src.matchAll(/\[([^\[\]]+)\]\s*(?:\.|\[)/g)) {
+    if (foldString(m[1], stringVars) === 'event') return true
+  }
+  for (const m of src.matchAll(/\bReflect\s*\.\s*get\s*\(\s*\w+\s*,\s*([^)]+)\)/g)) {
+    if (foldString(m[1], stringVars) === 'event') return true
+  }
   return false
 }
 
@@ -876,6 +940,14 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(touchesEventSource('const rows = await prisma . event . findMany({})'), true, 'spaced prisma . event discovered')
   assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'event').findMany({})"), true, 'Reflect.get discovered')
   assert.equal(touchesEventSource('const rows = await prisma[String.fromCharCode(101,118,101,110,116)].findMany({})'), true, 'fromCharCode discovered')
+  // RED 798 Process evasions, each proven detected:
+  assert.equal(touchesEventSource("const m = 'event'\nconst rows = await Reflect.get(prisma, m).findMany({})"), true, 'const m + Reflect.get discovered')
+  assert.equal(touchesEventSource('const rows = await prisma[String.fromCharCode(0x65,0x76,0x65,0x6e,0x74)].findMany({})'), true, 'hex fromCharCode discovered')
+  assert.equal(touchesEventSource('const rows = await prisma[String.fromCodePoint(101,118,101,110,116)].findMany({})'), true, 'fromCodePoint discovered')
+  assert.equal(touchesEventSource("const rows = await prisma[['ev','ent'].join('')].findMany({})"), true, 'join discovered')
+  assert.equal(touchesEventSource("const rows = await prisma[atob('ZXZlbnQ=')].findMany({})"), true, 'atob discovered')
+  assert.equal(touchesEventSource('const p = prisma\nconst rows = await p[model].findMany({})'), true, 'alias p[model] discovered')
+  assert.equal(touchesEventSource("const m = 'user'\nconst rows = await Reflect.get(prisma, m).findMany({})"), false, 'const m=user is not Event discovery')
   assert.ok(discoverCacheKeys("const { unstable_cache: uc } = await import('next/cache')\nexport const f = uc(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'destructured dynamic import cache discovered')
   assert.ok(discoverCacheKeys("const { cache } = await import('react')\nexport const f = cache(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'destructured dynamic react cache discovered')
   assert.ok(discoverCacheKeys("import * as nc from 'next/cache'\nexport const f = nc.unstable_cache(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'nc.unstable_cache discovered')
@@ -970,15 +1042,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
 
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v24'],
-    ['app/api/events/stats/route.ts', 'event-stats-v11'],
-    ['lib/event-detail.ts', 'event-core-v31'],
-    ['lib/board-feed.ts', 'board-events-v27'],
-    ['lib/seo-server.ts', 'landing-data-v10'],
-    ['lib/seo-server.ts', 'city-suburbs-v7'],
-    ['lib/seo-server.ts', 'topic-total-v7'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v7'],
-    ['lib/seo-server.ts', 'guide-model-v11'],
+    ['app/api/featured/route.ts', 'featured-v25'],
+    ['app/api/events/stats/route.ts', 'event-stats-v12'],
+    ['lib/event-detail.ts', 'event-core-v32'],
+    ['lib/board-feed.ts', 'board-events-v28'],
+    ['lib/seo-server.ts', 'landing-data-v11'],
+    ['lib/seo-server.ts', 'city-suburbs-v8'],
+    ['lib/seo-server.ts', 'topic-total-v8'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v8'],
+    ['lib/seo-server.ts', 'guide-model-v12'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -1017,21 +1089,21 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v11',
-    'app/api/featured/route.ts:featured-v24',
+    'app/api/events/stats/route.ts:event-stats-v12',
+    'app/api/featured/route.ts:featured-v25',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v27',
-    'lib/event-detail.ts:event-core-v31',
+    'lib/board-feed.ts:board-events-v28',
+    'lib/event-detail.ts:event-core-v32',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v7',
-    'lib/seo-server.ts:city-suburbs-v7',
-    'lib/seo-server.ts:guide-model-v11',
-    'lib/seo-server.ts:landing-data-v10',
-    'lib/seo-server.ts:topic-total-v7',
+    'lib/seo-server.ts:city-suburb-totals-v8',
+    'lib/seo-server.ts:city-suburbs-v8',
+    'lib/seo-server.ts:guide-model-v12',
+    'lib/seo-server.ts:landing-data-v11',
+    'lib/seo-server.ts:topic-total-v8',
   ].sort(), 'every unstable_cache key is pinned')
 })
 

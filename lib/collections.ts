@@ -14,6 +14,7 @@ import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
 import { judgeGuestCollections } from '@/lib/collections-judge'
 import { redactSchoolNames, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 import { decodeCollectionLink as decodeLink, encodeCollectionLink as encodeLink, sanitiseCollectionLinkEvent } from '@/lib/collection-link'
+import { canonicalJson } from '@/lib/canonical-json'
 export { snapshotStatusHeld } from '@/lib/collection-link'
 
 export type CollectionEvent = {
@@ -40,6 +41,7 @@ export type Collection = {
   events: CollectionEvent[]
   updatedAt: number
   quarantined?: boolean
+  storedEventCount?: number
 }
 
 const EVT = 'vibepeep-collections-change'
@@ -233,6 +235,12 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
     // H3): retrying a long-id or malformed op forever wedges
     // the queue behind it.
     if (data?.code === 'invalid_collection' || data?.code === 'invalid_delete' || data?.code === 'stale_version') return 'invalid'
+    // Quarantined-truncated refusal (RED 798 L3): keep the op
+    // queued; the next sync carries the quarantine signal and
+    // the server merge-preserves the tail. Never retire it —
+    // retiring would silently drop the edit, and pushing it
+    // un-signalled would drop the stored tail.
+    if (data?.code === 'quarantined_truncated') return 'retry'
     if (res.status === 409) return 'stale'
     // Every other failure keeps the op queued. A refusal at this layer
     // is indistinguishable from a transient failure (an expired session
@@ -299,14 +307,20 @@ async function drainPending(userId: string): Promise<boolean> {
       failedUpserts.push(c)
       continue
     }
-    const r = await postCollection(userId, { collection: c })
+    // Quarantine signal (RED 798 L3): a collection this device
+    // only holds truncated says so; the server merges the
+    // stored tail instead of dropping it.
+    const r = await postCollection(userId, {
+      collection: c,
+      ...(c.quarantined ? { quarantinedTruncated: true } : {}),
+    })
     if (r === 'stale') {
       aborted = true
       failedUpserts.push(c)
       continue
     }
     if (r === 'retry') failedUpserts.push(c)
-    else pushedUpserts.set(c.id, { at: c.updatedAt, json: JSON.stringify(c) })
+    else pushedUpserts.set(c.id, { at: c.updatedAt, json: canonicalJson(c) })
   }
   for (const del of ops.deletes) {
     if (!validOpId(del.id)) continue // invalid op retires
@@ -350,7 +364,7 @@ async function reconcileDrained(userId: string, drain: {
     // is kept; the stale snapshot itself is dropped.
     if (stillStale(c)) continue
     const pushed = pushedUpserts.get(c.id)
-    const retired = !!pushed && (c.updatedAt < pushed.at || (c.updatedAt === pushed.at && JSON.stringify(c) === pushed.json))
+    const retired = !!pushed && (c.updatedAt < pushed.at || (c.updatedAt === pushed.at && canonicalJson(c) === pushed.json))
     if (!retired) upserts.push(c)
   }
   // A failed op the fresh queue no longer holds at all (cleared by

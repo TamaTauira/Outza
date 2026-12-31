@@ -65,7 +65,10 @@ test('M-a cancelled corpus: JS judgement and SQL arm agree', () => {
       `SQL/JS diverge on ${JSON.stringify(status)}`)
   }
   // Declared fail-closed residuals: SQL hides, JS does not label.
-  for (const status of ['NOT   CANCELLED', 'NOT CAN\u200bCELLED', 'CANCER_AWARENESS']) {
+  // (RED 798 M1: CANCER_AWARENESS left this class — the letter
+  // conjunction needs an l it does not carry.)
+  assert.equal(sqlVisible('CANCER_AWARENESS'), true, 'cancer awareness visible under letter arm')
+  for (const status of ['NOT   CANCELLED', 'NOT CAN\u200bCELLED']) {
     assert.equal(sqlVisible(status), false, `residual ${status} fail-closed in SQL`)
   }
 })
@@ -316,9 +319,21 @@ test('M-c unstamped identical retry compares judged form, non-empty events', asy
 })
 
 // ---- M-d backfill ----
-test('M-d composed query shape + deterministic rotation + wrap dedupe', async () => {
+test('M-d composed query shape + deterministic rotation + wrap dedupe', async (t) => {
   const today = new Date('2027-01-01T00:00:00Z')
-  const noCursor = mismatchedBindingQuery(today, 50, null)
+  let noCursor: ReturnType<typeof mismatchedBindingQuery>
+  try {
+    noCursor = mismatchedBindingQuery(today, 50, null)
+  } catch (err) {
+    // Environment-honest (RED 798 Process): Prisma.sql needs a
+    // generated client; local checkouts without one skip with
+    // the reason stated, CI (generated) still runs it.
+    if (err instanceof TypeError && /Prisma\.sql is not a function/.test(err.message)) {
+      t.skip('Prisma client ungenerated in this environment; runs in CI')
+      return
+    }
+    throw err
+  }
   assert.ok(!noCursor.text.includes('(date, id) >'), 'no cursor clause without cursor')
   assert.ok(noCursor.text.includes('ORDER BY date ASC, id ASC'))
   const withCursor = mismatchedBindingQuery(today, 50, { date: today, id: 'ev1' })
