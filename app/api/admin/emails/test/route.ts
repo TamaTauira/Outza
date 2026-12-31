@@ -5,6 +5,7 @@ import { renderTemplate, catalogueEntry, type TemplateId, CATALOGUE_IDS } from '
 import { assertTestInbox } from '@/lib/email-test-inbox'
 import { recordMailDelivery } from '@/lib/mail-log'
 import { siteUrl } from '@/lib/site-url'
+import { adminEmailTestBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -13,7 +14,9 @@ export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   if (me.role !== 'ADMIN') return forbidden()
-  const body = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminEmailTestBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Bad request' }, { status: 400 })
+  const body = parsed.data
   const id = String(body.id || '')
   if (!CATALOGUE_IDS.includes(id as TemplateId)) return NextResponse.json({ error: 'Unknown template' }, { status: 404 })
   const allowed = assertTestInbox(String(body.to || ''))

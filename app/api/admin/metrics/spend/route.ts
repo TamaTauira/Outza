@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { parseSpend, sydneyMonth } from '@/lib/commercial-metrics'
 import { isMissingTable } from '@/lib/commercial-metrics-load'
 import { forbidden, getSessionUser, unauthorized } from '@/lib/session'
+import { adminSpendBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,8 @@ export async function POST(req: Request) {
   if (site && site !== 'same-origin' && site !== 'same-site' && site !== 'none') {
     return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   }
-  const parsed = parseSpend(await req.json().catch(() => null), sydneyMonth())
+  const body = parseSchema(adminSpendBody, await req.json().catch(() => null))
+  const parsed = parseSpend(body.ok ? body.data : null, sydneyMonth())
   if ('error' in parsed) return NextResponse.json({ error: parsed.error }, { status: 400 })
   try {
     await prisma.marketingSpend.upsert({

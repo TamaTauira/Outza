@@ -32,8 +32,9 @@ import { z } from 'zod'
  *    invalid-input response — never with zod issue details (no internal
  *    paths or submitted values are echoed).
  *
- * Authenticated / admin / cron route families are later B-7 tranches and
- * are deliberately not covered here.
+ * The admin family (app/api/admin/**) is covered at the bottom of this
+ * file (F-19 admin tranche). Authenticated non-admin and cron families
+ * are later B-7 tranches and are deliberately not covered here.
  */
 
 const s = (max: number) => z.string().max(max)
@@ -335,3 +336,184 @@ export const pageParam = z.object({ page: s(20).min(1) })
  *  itself (the file's size/type rules stay in the route, which owns the
  *  bytes). Strip: form posts can carry browser-added fields. */
 export const localExtractForm = z.object({ url: os(5000), city: os(100) })
+
+// ---------------------------------------------------------------------------
+// Admin family (F-19 admin tranche — app/api/admin/**)
+//
+// Every admin caller is the first-party admin UI and every payload below
+// was checked against its call site, so body schemas are .strict(): an
+// unknown key is a bug or an attack, never a legitimate field. Field
+// types mirror what the handlers accept today — where a handler coerces
+// with String(...) the schema still allows the coerced types, and where
+// a downstream validator owns the business rules (parseSpend,
+// parsePartnerSources, the CATALOGUE_IDS / SOURCE_KEYS allowlists, …)
+// it keeps them and keeps returning its own messages. A schema failure
+// means "wrong shape" and the route answers with its existing
+// invalid-input response — never zod issue details.
+//
+// Two admin routes take no input at all and need no schema:
+// POST /api/admin/digest (no body read) and the parameterless GETs.
+// ---------------------------------------------------------------------------
+
+/** An id the handler String()-coerces before lookup. */
+const coercedId = z.union([s(200), z.number()]).nullish()
+
+/** POST /api/admin/community — { id, action, note } (note may be null). */
+export const adminCommunityBody = z
+  .object({ id: coercedId, action: os(20), note: os(2000) })
+  .strict()
+
+/** POST /api/admin/emails/test — { id, to }; both String()-coerced, then
+ *  the catalogue allowlist and test-inbox assertion own the rules. */
+export const adminEmailTestBody = z
+  .object({ id: coercedId, to: z.union([s(1024), z.number()]).nullish() })
+  .strict()
+
+/** POST /api/admin/images — { action, eventId?, url?, limit? }. eventId
+ *  may be a pasted /events/ URL (the route strips it), url is sliced to
+ *  1000 by the route; caps here are abuse ceilings above both. */
+export const adminImagesBody = z
+  .object({
+    action: os(20),
+    eventId: os(2000),
+    url: os(5000),
+    limit: z.union([z.number(), s(20)]).nullish(),
+  })
+  .strict()
+
+/** POST /api/admin/intel — { source }; SOURCE_KEYS owns membership. */
+export const adminIntelBody = z.object({ source: os(100) }).strict()
+
+/** POST/PATCH /api/admin/local — { id, action, note? }. */
+export const adminLocalBody = z
+  .object({ id: os(200), action: os(20), note: os(2000) })
+  .strict()
+
+/** POST /api/admin/metrics/spend — { month, amount, note }; parseSpend
+ *  remains the business validator (month shape, amount range). */
+export const adminSpendBody = z
+  .object({
+    month: os(20),
+    amount: z.union([z.number(), s(50)]).nullish(),
+    note: os(1000),
+  })
+  .strict()
+
+/** POST /api/admin/newsletter — { action, email?, city?, edition? };
+ *  edition membership stays with the route's allowlist. */
+export const adminNewsletterBody = z
+  .object({ action: os(20), email: os(1024), city: os(100), edition: os(20) })
+  .strict()
+
+/**
+ * POST /api/admin/ops — decide / undo / settings share one body shape.
+ * thresholds is strict with exactly the four known keys: saveRuleConfig
+ * spreads it into the stored config, so an unknown key must never reach
+ * it. Values are finite numbers; the route/UI own sensible ranges.
+ */
+export const adminOpsBody = z
+  .object({
+    action: os(20),
+    id: os(200),
+    decision: os(20),
+    key: os(100),
+    enabled: z.boolean().nullish(),
+    thresholds: z
+      .object({
+        duplicateLink: z.number().finite().nullish(),
+        duplicateDismiss: z.number().finite().nullish(),
+        timeConflict: z.number().finite().nullish(),
+        heldApprove: z.number().finite().nullish(),
+      })
+      .strict()
+      .nullish(),
+  })
+  .strict()
+
+/**
+ * POST /api/admin/partners — { email, name, displayName, password,
+ * generatePassword?, sources }. parsePartnerSources remains the
+ * business validator for sources (it also accepts hostPatterns as a
+ * string); savePartnerAccount owns email/password rules.
+ */
+const adminPartnerSources = z
+  .array(
+    z
+      .object({
+        sourceKey: z.union([s(200), z.number()]).nullish(),
+        hostPatterns: z
+          .union([z.array(s(500)).max(100), s(5000)])
+          .nullish(),
+      })
+      .strict(),
+  )
+  .max(50)
+  .nullish()
+
+const adminPartnerFields = {
+  email: z.union([s(1024), z.number()]).nullish(),
+  name: z.union([s(300), z.number()]).nullish(),
+  displayName: z.union([s(300), z.number()]).nullish(),
+  password: os(1024),
+  generatePassword: z.boolean().nullish(),
+}
+
+export const adminPartnersBody = z
+  .object({ ...adminPartnerFields, sources: adminPartnerSources })
+  .strict()
+
+/**
+ * Message for an adminPartnersBody schema failure, distinguishing a
+ * sources fault from a fault in the other fields (unknown keys count
+ * as the latter) so the admin is not told to "choose a source" when
+ * the sources were fine. Still no zod paths or submitted values.
+ */
+export function adminPartnersSchemaError(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return 'Check the partner details and try again'
+  }
+  const { sources, ...fields } = value as Record<string, unknown>
+  const sourcesOk = parseSchema(adminPartnerSources, sources).ok
+  const fieldsOk = parseSchema(z.object(adminPartnerFields).strict(), fields).ok
+  if (!sourcesOk && !fieldsOk) return 'Check the sources and partner details and try again'
+  if (!sourcesOk) return 'Check the sources and try again'
+  return 'Check the partner details and try again'
+}
+
+/** POST /api/admin/promotions — { eventId }. */
+export const adminPromotionsBody = z.object({ eventId: os(200) }).strict()
+
+/**
+ * PATCH /api/admin/trust — one item { kind, id, action } or bulk
+ * { action, items: [{ kind, id }] }. The route filters unknown kinds
+ * and slices items to 100. The cap is the UI's true select-all
+ * maximum: GET returns three queues at take: 200 each (reports,
+ * claims, flags) merged into one list, so 600 must pass.
+ */
+export const adminTrustBody = z
+  .object({
+    action: os(20),
+    kind: os(20),
+    id: os(200),
+    items: z
+      .array(z.object({ kind: os(20), id: os(200) }).strict())
+      .max(600)
+      .nullish(),
+  })
+  .strict()
+
+/** POST /api/admin/venues — { kind, id, action }; id String()-coerced. */
+export const adminVenuesBody = z
+  .object({ kind: os(20), id: coercedId, action: os(20) })
+  .strict()
+
+// Admin query strings are strip, like every other query schema above.
+
+/** GET /api/admin/emails/preview — id is allowlist-checked in the route. */
+export const adminEmailPreviewQuery = z.object({ id: os(100), format: os(20) })
+
+/** GET /api/admin/ops — decided is a digest-item id to highlight. */
+export const adminOpsQuery = z.object({ decided: os(200) })
+
+/** GET /api/admin/trust — count=1 for the badge-only response. */
+export const adminTrustQuery = z.object({ count: os(10) })

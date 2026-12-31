@@ -1,21 +1,21 @@
 import Link from 'next/link'
 import { SiteHeader } from '@/components/site-header'
-import { verify } from '@/lib/newsletter/links'
+import { verifyUnsubscribe } from '@/lib/newsletter/links'
 import { UnsubscribeClient } from './unsubscribe-client'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Unsubscribe', openGraph: { title: 'Unsubscribe · VibePeep' } }
 
 export default async function UnsubscribePage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { u = '', k = '', s = '' } = await searchParams
-  const valid = !!u && verify(k, u, 'unsub')
+  const { u = '', k = '', s = '', iat = '', exp = '' } = await searchParams
+  const valid = !!u && verifyUnsubscribe(k, u, 'unsub', iat, exp)
   return (
     <div className="min-h-screen bg-background">
     <SiteHeader variant="auth" />
     <main className="flex min-h-[70vh] items-center justify-center px-4 py-16">
       <div className="w-full max-w-md rounded-2xl bg-card p-8 text-center shadow-lg">
         {valid ? (
-          <UnsubscribeClient u={u} k={k} s={s} />
+          <UnsubscribeClient u={u} k={k} s={s} iat={iat} exp={exp} />
         ) : (
           <>
             <h1 className="mt-4 font-display text-h1">Link not recognised</h1>

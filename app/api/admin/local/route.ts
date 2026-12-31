@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden } from '@/lib/session'
 import { recurrenceLabel } from '@/lib/local-shared'
+import { adminLocalBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,9 +29,11 @@ export async function GET() {
 export async function PATCH(req: Request) {
   const err = await admin()
   if (err) return err
-  const b = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminLocalBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Bad request' }, { status: 400 })
+  const b = parsed.data
   const map: Record<string, string> = { APPROVE: 'APPROVED', REJECT: 'REJECTED', REMOVE: 'REMOVED' }
-  if (typeof b.id !== 'string' || !map[b.action]) return NextResponse.json({ error: 'Bad request' }, { status: 400 })
+  if (typeof b.id !== 'string' || !b.action || !map[b.action]) return NextResponse.json({ error: 'Bad request' }, { status: 400 })
   const data: { status: string; reportCount?: number; flags?: string[]; reviewNote?: string } = { status: map[b.action] }
   if (b.action === 'APPROVE') {
     // Approving is the resolution step for a held listing's reports: close them out

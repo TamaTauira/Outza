@@ -3,13 +3,13 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
-export function UnsubscribeClient({ u, k, s }: { u: string; k: string; s: string }) {
+export function UnsubscribeClient({ u, k, s, iat, exp }: { u: string; k: string; s: string; iat: string; exp: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle')
   const [msg, setMsg] = useState('')
   const go = async () => {
     setState('busy')
     try {
-      const r = await fetch('/api/nl/unsubscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ u, k, s }) })
+      const r = await fetch('/api/nl/unsubscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ u, k, s, iat, exp }) })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Something went wrong')
       setState('done')

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { getSessionUser, unauthorized, forbidden } from '@/lib/session'
 import { publicEmailError } from '@/lib/email'
 import { buildNewsletter, sendNewsletter } from '@/lib/newsletter'
+import { adminNewsletterBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -75,12 +76,14 @@ export async function GET() {
 export async function POST(req: Request) {
   const g = await admin()
   if (g.err) return g.err
-  const b = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminNewsletterBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Bad request' }, { status: 400 })
+  const b = parsed.data
   const email = typeof b.email === 'string' && b.email.trim() ? b.email.trim().toLowerCase() : g.me!.email
   const user = await prisma.user.findUnique({ where: { email }, select: { id: true } })
   if (!user) return NextResponse.json({ error: `No user with email ${email}` }, { status: 404 })
   const city = typeof b.city === 'string' && b.city ? b.city : undefined
-  const edition = ['daily', 'weekly', 'monthly'].includes(b.edition) ? b.edition : undefined
+  const edition = b.edition && ['daily', 'weekly', 'monthly'].includes(b.edition) ? (b.edition as 'daily' | 'weekly' | 'monthly') : undefined
   try {
     if (b.action === 'test') {
       const r = await sendNewsletter(user.id, { mode: 'test', to: g.me!.email, city, edition })

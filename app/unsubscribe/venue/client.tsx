@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
-export function VenueUnsubscribeClient({ u, k }: { u: string; k: string }) {
+export function VenueUnsubscribeClient({ u, k, iat, exp }: { u: string; k: string; iat: string; exp: string }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle')
   const [msg, setMsg] = useState('')
   const go = async () => {
@@ -12,7 +12,7 @@ export function VenueUnsubscribeClient({ u, k }: { u: string; k: string }) {
       const res = await fetch('/api/venues/report/unsubscribe', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ u, k }),
+        body: JSON.stringify({ u, k, iat, exp }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Something went wrong')

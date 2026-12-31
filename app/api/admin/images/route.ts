@@ -5,6 +5,7 @@ import { assetIdFor, bestSourceUrl } from '@/lib/images/source-url'
 import { processAsset } from '@/lib/images/pipeline'
 import { linkEventImage, runImagePass } from '@/lib/images/runner'
 import { imageAssetSelect } from '@/lib/images/spec'
+import { adminImagesBody, parseSchema } from '@/lib/api-schemas'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -60,7 +61,9 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const denied = await guard()
   if (denied) return denied
-  const b = await req.json().catch(() => ({}))
+  const parsed = parseSchema(adminImagesBody, await req.json().catch(() => ({})))
+  if (!parsed.ok) return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
+  const b = parsed.data
   if (b.action === 'run') {
     void runImagePass({ trigger: 'admin', limit: Math.min(Number(b.limit) || 150, 500) })
     return NextResponse.json({ ok: true, started: true })

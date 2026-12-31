@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
-import { readUnsubscribeFields, verify } from '@/lib/newsletter/links'
+import { readUnsubscribeFields, verifyUnsubscribe } from '@/lib/newsletter/links'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,7 +9,7 @@ export async function POST(req: Request) {
   const body = await readUnsubscribeFields(req)
   const userId = body.u
   const key = body.k
-  if (!userId || !verify(key, userId, 'venue-report-unsub')) {
+  if (!userId || !verifyUnsubscribe(key, userId, 'venue-report-unsub', body.iat, body.exp)) {
     return NextResponse.json({ error: 'This unsubscribe link is invalid. You can turn the monthly note off from the venue dashboard.' }, { status: 400 })
   }
   await prisma.user.update({ where: { id: userId }, data: { venueMonthlyOptOut: true } }).catch(() => null)
