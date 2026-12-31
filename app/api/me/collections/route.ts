@@ -115,9 +115,15 @@ async function rejudge(events: CleanEvent[], deps: CollectionsDeps = defaultDeps
   return judgeCollectionSnapshots(events, rows as never, locals as never)
 }
 
-type PageCursor = { u: number; c: number; i: string; b: number }
-const encodeCursor = (row: { updatedAt: Date; createdAt?: Date; id: string }, bound: number) =>
-  Buffer.from(JSON.stringify({ u: row.updatedAt.getTime(), c: row.createdAt?.getTime() ?? row.updatedAt.getTime(), i: row.id, b: bound })).toString('base64url')
+type PageCursor = { u: number; c: number; i: string; b: number; t?: number }
+/** Client-stamp sanity bound (RED 797 H1): a stamp further in
+ * the future than a small clock-skew allowance is refused, so
+ * a future-dated upsert/delete can never overwrite/remove a
+ * newer server row. */
+export const COLLECTIONS_CLOCK_SKEW_MS = 5 * 60_000
+const stampWithinSkew = (at: number) => at <= Date.now() + COLLECTIONS_CLOCK_SKEW_MS
+const encodeCursor = (row: { updatedAt: Date; createdAt?: Date; id: string }, bound: number, total?: number) =>
+  Buffer.from(JSON.stringify({ u: row.updatedAt.getTime(), c: row.createdAt?.getTime() ?? row.updatedAt.getTime(), i: row.id, b: bound, ...(total !== undefined ? { t: total } : {}) })).toString('base64url')
 function decodeCursor(raw: string | null): PageCursor | null {
   if (!raw || raw.length > 512) return null
   try {
@@ -125,7 +131,11 @@ function decodeCursor(raw: string | null): PageCursor | null {
     if (!Number.isFinite(v.u) || !Number.isFinite(v.c) || typeof v.i !== 'string' || !/^[\w-]{1,80}$/.test(v.i)) return null
     // Legacy cursors carry no snapshot bound: their page time
     // is the bound, so a shifted set still signals incomplete.
-    return { u: v.u as number, c: v.c as number, i: v.i, b: Number.isFinite(v.b) ? v.b as number : v.u as number }
+    const bound = Number.isFinite(v.b) ? v.b as number : v.u as number
+    // Crafted future cursor (RED 797 M-c): a bound past the
+    // skew allowance would page a set that does not exist yet.
+    if (!stampWithinSkew(bound) || !stampWithinSkew(v.u as number)) return null
+    return { u: v.u as number, c: v.c as number, i: v.i, b: bound, ...(Number.isFinite(v.t) ? { t: v.t as number } : {}) }
   } catch { return null }
 }
 
@@ -143,6 +153,20 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
     // incomplete — the client keeps its cache and re-syncs
     // instead of overwriting with a set that shifted.
     const bound = cursor?.b ?? Date.now()
+    if (!stampWithinSkew(bound)) {
+      return NextResponse.json({ error: 'invalid-cursor', available: false, collections: [] }, { status: 400 })
+    }
+    // Total at the bound (RED 797 M-c): recorded on the first
+    // page and carried in the cursor, so a mid-sync DELETION
+    // (invisible to an updatedAt>bound count) shifts the total
+    // and signals incomplete instead of silently dropping a row
+    // from the client's cache overwrite.
+    let totalAtBound = cursor?.t
+    if (totalAtBound === undefined && !cursor) {
+      totalAtBound = await deps.prisma.userCollection.count({
+        where: { userId, updatedAt: { lte: new Date(bound) } },
+      }).catch(() => undefined)
+    }
     const cursorWhere = cursor ? {
       OR: [
         { updatedAt: { lt: new Date(cursor.u) } },
@@ -176,7 +200,13 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       const stored = Array.isArray(row.events) ? row.events : []
       let rowQuarantined = false
       if (!Array.isArray(row.events)) rowQuarantined = true
-      if (stored.length > MAX_EVENTS) listTruncated = true
+      // Oversized stored collection (RED 797 M-c): quarantine
+      // THIS collection with its first MAX_EVENTS snapshots
+      // riding, instead of incomplete:true forever wedging
+      // every sync. Recovery: the client keeps its local copy
+      // (quarantine path) and the next whole-collection upsert
+      // at or under the cap repairs the row.
+      if (stored.length > MAX_EVENTS) rowQuarantined = true
       const events = stored.slice(0, MAX_EVENTS)
         .map(cleanEvent).filter((e): e is CleanEvent => !!e)
       if (events.length < Math.min(stored.length, MAX_EVENTS)) rowQuarantined = true
@@ -191,10 +221,20 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
     // while paging mean this set is not the whole account.
     let shifted = false
     if (cursor) {
-      const moved = await deps.prisma.userCollection.count({
-        where: { userId, updatedAt: { gt: new Date(bound) } },
-      }).catch(() => 0)
-      shifted = moved > 0
+      // Fail closed (RED 797 M-c): a shift-count error is
+      // incomplete, never a clean set.
+      try {
+        const moved = await deps.prisma.userCollection.count({
+          where: { userId, updatedAt: { gt: new Date(bound) } },
+        })
+        shifted = moved > 0
+        if (totalAtBound !== undefined) {
+          const nowTotal = await deps.prisma.userCollection.count({
+            where: { userId, updatedAt: { lte: new Date(bound) } },
+          })
+          if (nowTotal !== totalAtBound) shifted = true
+        }
+      } catch { shifted = true }
     }
     const hasMore = rows.length > cleaned.length
     const ids = [...new Set(cleaned.flatMap((c) => c.events.map((e) => e.id)))]
@@ -216,7 +256,7 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       incomplete: listTruncated || shifted,
       quarantined,
       nextOffset: hasMore ? offset + cleaned.length : null,
-      nextCursor: hasMore && last ? encodeCursor(last, bound) : null,
+      nextCursor: hasMore && last ? encodeCursor(last, bound, totalAtBound) : null,
     })
   } catch (err) {
     console.error('Collections list failed:', err instanceof Error ? err.name : 'unknown')
@@ -278,7 +318,7 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
       // Unstamped delete (RED 796 H-C): a legacy delete with no
       // version cannot remove a stamped server row — the newer
       // edit wins and the op retires as stale.
-      const deleted = deleteAt ? await deps.prisma.userCollection.deleteMany({
+      const deleted = deleteAt && stampWithinSkew(deleteAt) ? await deps.prisma.userCollection.deleteMany({
         where: { userId: me.id, id: b.deleteId, updatedAt: { lte: new Date(deleteAt) } },
       }) : { count: 0 }
       if (deleted.count === 0) {
@@ -309,15 +349,38 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
         select: { id: true, name: true, events: true, updatedAt: true },
       })
       if (existing) {
+        // Identical retry compares against the JUDGED form the
+        // server stored (RED 797 M-c): an unstamped retry of a
+        // collection whose snapshots were judged/redacted on
+        // write is identical, not a stale overwrite.
         const identical = existing.name === clean.name
-          && JSON.stringify(existing.events) === JSON.stringify(clean.events)
+          && (JSON.stringify(existing.events) === JSON.stringify(judged)
+            || JSON.stringify(existing.events) === JSON.stringify(clean.events))
         if (identical) return NextResponse.json({ ok: true })
-        if (!clientAt || existing.updatedAt.getTime() > clientAt) {
+        if (!clientAt || !stampWithinSkew(clientAt) || existing.updatedAt.getTime() > clientAt) {
           return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
         }
+        if (existing.updatedAt.getTime() === clientAt) {
+          // Equal-stamp different content (RED 797 H1): never a
+          // silent win. Deterministic tie-break on the judged
+          // content hash order — the greater form wins, the
+          // lesser is refused stale, on every device alike.
+          const incoming = JSON.stringify({ name: clean.name, events: judged })
+          const stored = JSON.stringify({ name: existing.name, events: existing.events })
+          if (incoming <= stored) {
+            return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
+          }
+        }
+        // Explicit version token (RED 797 H1): the CAS write
+        // SETS updatedAt — never resting on Prisma @updatedAt
+        // firing for a bulk updateMany. The token is the
+        // bounded client stamp (so a commit queued during
+        // another tab's drain, stamped later, still wins),
+        // advanced past the prior token on a tie-break win.
+        const token = new Date(Math.max(clientAt, existing.updatedAt.getTime() + 1))
         const written = await deps.prisma.userCollection.updateMany({
           where: { userId: me.id, id: clean.id, updatedAt: existing.updatedAt },
-          data: { name: clean.name, events: judged },
+          data: { name: clean.name, events: judged, updatedAt: token },
         })
         if (written.count === 1) return NextResponse.json({ ok: true })
         continue // lost the CAS race: re-read and re-judge staleness
@@ -326,7 +389,10 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
       if (count >= MAX_COLLECTIONS) return NextResponse.json({ error: 'Collection limit reached.', code: 'collection_limit' }, { status: 400 })
       try {
         await deps.prisma.userCollection.create({
-          data: { userId: me.id, id: clean.id, name: clean.name, events: judged },
+          data: {
+            userId: me.id, id: clean.id, name: clean.name, events: judged,
+            updatedAt: new Date(clientAt && stampWithinSkew(clientAt) ? clientAt : Date.now()),
+          },
         })
         return NextResponse.json({ ok: true })
       } catch (err) {

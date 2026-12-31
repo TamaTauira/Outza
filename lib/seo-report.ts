@@ -6,6 +6,7 @@ import { assessEditorial, EDITORIAL_GUIDES, editorialPath } from '@/lib/editoria
 import { INDEX_FRESH_DAYS, INDEX_MAX_PARENT_OVERLAP, INDEX_MIN_FRESH } from '@/lib/indexability'
 import { TOPICS, MIN_INDEX, cityPath, cityToday, addDaysKey, type TopicKey } from '@/lib/seo'
 import { lastRefreshAt, loadCityGuideModels, topicTotal } from '@/lib/seo-server'
+import { NOT_CANCELLED_STATUS_WHERE } from '@/lib/status-judgement'
 
 /**
  * Admin SEO report built ONLY from data VibePeep actually holds (database + page rules).
@@ -43,7 +44,7 @@ export async function getSeoReport(): Promise<SeoReport> {
   const earliest = CITIES.map((c) => cityToday(c)).sort()[0]
   const fromDay = new Date(`${earliest}T00:00:00Z`)
   const upcoming: Prisma.EventWhereInput = {
-    duplicateOfId: null, status: { not: 'CANCELLED' },
+    duplicateOfId: null, AND: [NOT_CANCELLED_STATUS_WHERE],
     OR: [{ date: { gte: fromDay } }, { endDate: { gte: fromDay } }],
     date: { lte: new Date(`${addDaysKey(earliest, 365)}T00:00:00Z`) },
   }

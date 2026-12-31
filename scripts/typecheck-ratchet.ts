@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
@@ -101,10 +101,12 @@ export function fetchBaseBaseline(opts: {
 }
 
 /** Genuinely third-party/vendored JS under public/, named
- * (RED 796 M3): the abacus-viz prototype runtime and any
- * minified bundle. Everything else under public/ — the
- * hand-rolled service worker public/sw.js first of all — is
- * first-party. */
+ * (RED 796 M3, tightened RED 797 Low): ONLY the named
+ * abacus-viz prototype runtime (incl. its echarts.min.js)
+ * and the named MapLibre worker are excluded. A first-party
+ * *.min.js anywhere else is discovered — the old blanket
+ * minified exclusion was an evasion. Everything else under
+ * public/ — public/sw.js first of all — is first-party. */
 const VENDORED_PUBLIC_DIRS = new Set(['abacus-viz'])
 /** Named vendored files: the MapLibre GL worker bundle shipped
  * verbatim for the map (third-party, generated). */
@@ -116,19 +118,37 @@ const VENDORED_PUBLIC_FILES = new Set(['public/maplibre-gl-worker.mjs'])
  * output. */
 export function discoverFirstPartyJs(root: string): string[] {
   const found: string[] = []
+  const visitedDirs = new Set<string>()
   const walk = (dir: string, rel: string) => {
+    // Symlinked directories are followed once per realpath
+    // (RED 797 Low): a symlink is not a discovery blind spot,
+    // and a cycle cannot loop the walk.
+    try {
+      const real = realpathSync(dir)
+      if (visitedDirs.has(real)) return
+      visitedDirs.add(real)
+    } catch { return }
     let entries
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
     for (const entry of entries) {
       const childRel = rel ? `${rel}/${entry.name}` : entry.name
-      if (entry.isDirectory()) {
+      let isDir = entry.isDirectory()
+      let isFile = entry.isFile()
+      if (entry.isSymbolicLink()) {
+        try {
+          const target = statSync(join(dir, entry.name))
+          isDir = target.isDirectory()
+          isFile = target.isFile()
+        } catch { continue }
+      }
+      if (isDir) {
         if (['node_modules', '.next', '.build', '.git'].includes(entry.name)) continue
         if (rel === 'public' && VENDORED_PUBLIC_DIRS.has(entry.name)) continue
         walk(join(dir, entry.name), childRel)
-      } else if (/\.(js|mjs|cjs)$/.test(entry.name) && !/\.min\.(js|mjs|cjs)$/.test(entry.name) && !VENDORED_PUBLIC_FILES.has(childRel)) found.push(childRel)
+      } else if (isFile && /\.(js|mjs|cjs)$/.test(entry.name) && !VENDORED_PUBLIC_FILES.has(childRel)) found.push(childRel)
     }
   }
-  for (const top of ['app', 'lib', 'components', 'scripts', 'src', 'public']) walk(join(root, top), top)
+  for (const top of ['app', 'lib', 'components', 'scripts', 'src', 'public', 'e2e', 'types', 'prisma']) walk(join(root, top), top)
   let rootEntries: import('node:fs').Dirent[]
   try { rootEntries = readdirSync(root, { withFileTypes: true }) } catch { rootEntries = [] }
   for (const entry of rootEntries) {

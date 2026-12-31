@@ -258,11 +258,16 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
  * what was pushed.
  */
 async function drainPending(userId: string): Promise<boolean> {
-  return withCollectionsLock(() => drainPendingLocked(userId))
-}
-
-async function drainPendingLocked(userId: string): Promise<boolean> {
-  const ops = readPending(userId)
+  // Narrowed critical section (RED 797 Low): the Web Lock is
+  // held only to snapshot the queue and to reconcile it —
+  // never across the network drain, so another tab's commit
+  // is not blocked behind this tab's fetches. Safety: upserts
+  // are whole-collection and idempotent, the server version
+  // token is the bounded client stamp (a commit queued during
+  // the drain carries a later stamp and wins its own drain),
+  // and reconciliation re-reads the fresh queue under the lock
+  // exactly as before.
+  const ops = await withCollectionsLock(async () => readPending(userId))
   if (!ops.upserts.length && !ops.deletes.length) return true
   const server = await fetchServerCollections(userId)
   if (server.state !== 'ok') return false
@@ -318,6 +323,20 @@ async function drainPendingLocked(userId: string): Promise<boolean> {
     if (r === 'retry') failedDeletes.push(del)
     else pushedDeletes.add(del.id)
   }
+  return withCollectionsLock(async () => reconcileDrained(userId, {
+    serverTs, stillStale, failedUpserts, failedDeletes, pushedUpserts, pushedDeletes,
+  }))
+}
+
+async function reconcileDrained(userId: string, drain: {
+  serverTs: Map<string, number>
+  stillStale: (c: Collection) => boolean
+  failedUpserts: Collection[]
+  failedDeletes: PendingDelete[]
+  pushedUpserts: Map<string, { at: number; json: string }>
+  pushedDeletes: Set<string>
+}): Promise<boolean> {
+  const { stillStale, failedUpserts, failedDeletes, pushedUpserts, pushedDeletes } = drain
   const now = readPending(userId)
   // Build the surviving queue from the FRESH queue, not from this
   // drain's snapshots: an edit of a collection whose push just failed

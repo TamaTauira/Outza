@@ -1,4 +1,5 @@
 import { titleHeldBack } from './community-shared'
+import { isCancelledStatus } from './status-judgement'
 import { isDateStr, isTimeStr } from './local-shared'
 import { safeHttpUrl } from './safe-url'
 
@@ -12,7 +13,8 @@ export type CollectionLinkEvent = {
 /** Status variants judge the same however a token spells them. */
 export function snapshotStatusHeld(raw: Record<string, unknown>): boolean {
   const norm = (v: unknown) => typeof v === 'string' ? v.trim().toLowerCase().replace(/[\s_-]+/g, '') : ''
-  if (['cancelled','canceled','hidden','deleted','removed','review','inreview','unapproved','rejected','duplicate'].includes(norm(raw.status))) return true
+  if (isCancelledStatus(typeof raw.status === 'string' ? raw.status : null)) return true
+  if (['hidden','deleted','removed','review','inreview','unapproved','rejected','duplicate'].includes(norm(raw.status))) return true
   if (['review','inreview','hidden','unapproved','rejected'].includes(norm(raw.moderationStatus))) return true
   if (raw.approvalState != null && norm(raw.approvalState) !== 'approved') return true
   if (raw.hidden === true || raw.hidden === 1 || norm(raw.hidden) === 'true' || norm(raw.hidden) === 'yes') return true

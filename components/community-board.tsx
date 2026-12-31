@@ -8,7 +8,7 @@ import { sortAreasAZ } from '@/lib/categories'
 import { loadCommunityPage, pageKindFor, recordCommunityEntrance } from '@/lib/community'
 import {
   communityCityPath, communityPageIndexable, communityPlacePath, communitySectionPath, freshListingCount,
-  isWhenKey, listingCta, redactCommunityPublic, sectionByKey,
+  isWhenKey, listingCta, redactCommunityPublic, sectionByKey, isCancelledStatus,
 } from '@/lib/community-shared'
 import { boardClockLine } from '@/lib/listing-window'
 import { listPriceLabel } from '@/lib/price'
@@ -169,7 +169,7 @@ export async function CommunityBoard({
                   <EventImage src={safe.imageUrl} kind="card" alt="" sizes="(min-width: 1280px) 30vw, 100vw" category={safe.communityKey || safe.category} crop slot="band" />
                 </div>
                 <div className="space-y-2 p-4">
-                  <p className="text-sm text-muted-foreground">{dayLabel(row.occursOn)}{clock ? ` · ${clock}` : ''}{row.status === 'CANCELLED' ? ' · Cancelled' : row.status === 'POSTPONED' ? ' · Postponed' : ''}</p>
+                  <p className="text-sm text-muted-foreground">{dayLabel(row.occursOn)}{clock ? ` · ${clock}` : ''}{isCancelledStatus(row.status) ? ' · Cancelled' : row.status === 'POSTPONED' ? ' · Postponed' : ''}</p>
                   <h2 className="font-display text-xl font-bold leading-snug"><Link href={eventPath(row)} className="hover:text-primary">{row.title}</Link></h2>
                   <p className="text-sm text-muted-foreground">{where}</p>
                   {safe.description && <p className="line-clamp-3 text-sm text-muted-foreground">{safe.description}</p>}

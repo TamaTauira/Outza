@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db'
 import { sydneyToday } from '@/lib/event-store'
 import { sydneyNow, toMinutes } from '@/lib/board'
 import { areaGroupForPlace, CATEGORIES, conflictsWithMusicIntent, presentListing } from '@/lib/categories'
-import { COMMUNITY_REDACTION_SELECT, hasStoredImage, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, presentedSuburbMatches, publicVenueMatch, redactCommunityPublic, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, hasStoredImage, titleHeldBack, publicAddressMatch, publicSearchWordsMatch, presentedSuburbMatches, publicVenueMatch, publicSearchWordsTruncated, redactCommunityPublic, stripCommunityGateFields, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
 import { boardCitiesFor, boardCityForPlace, CITY_NAMES } from '@/lib/cities'
 import { interpretQuery, keywordFreeFallbackAllowed, type AiFilters } from '@/lib/ai-search-parse'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere, priceWhere, shouldFilterCategory } from '@/lib/ai-search-query'
@@ -252,7 +252,10 @@ export async function POST(req: NextRequest) {
       // discards substring rows after the take, so a take-sized pool of
       // "Marketing" courses could still crowd the topic's own rows out
       // of the candidate set before the hold ever sees them.
-      const presented = oracleHold((await run(where, words.length >= 2 ? 2 : 1)).map((e) => presentListing(redactCommunityPublic(e))), words)
+      // Over-fetch headroom (RED 797 M-b): description SQL is a
+      // pre-filter and the oracle hold judges presented rows in
+      // JS, so held rows must not starve the candidate pool.
+      const presented = oracleHold((await run(where, words.length >= 2 ? 3 : 2)).map((e) => presentListing(redactCommunityPublic(e))), words)
       // The SQL scan is substring-based; the ranker is whole-word. Hold
       // the strict pass to the ranker's test, so "Marketing" cannot
       // impersonate "market" — substring rows used to satisfy the AND,
@@ -376,6 +379,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       filters, ai: !!parsed, relaxed, keywordMiss: miss, searchCity, total: matched.length, uncoveredPlace, pastIntent, degraded, noSignal: false,
+      searchWordsTruncated: publicSearchWordsTruncated(q) || filters.keywords.some((w) => publicSearchWordsTruncated(w)),
       results: shown.map((e) => ({
         id: e.id, title: e.title, description: e.description, date: e.date.toISOString().slice(0, 10),
         endDate: e.endDate ? e.endDate.toISOString().slice(0, 10) : null,

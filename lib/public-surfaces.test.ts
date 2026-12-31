@@ -338,6 +338,17 @@ function importedAndUsed(src: string, path: string): Set<string> {
   }
   collectShadow(sf)
   const used = new Set<string>()
+  // Variables emptied in place after assignment (RED 797):
+  // const a = [...ARMS]; a.splice(0); return a
+  const emptiedVars = new Set<string>()
+  const collectEmptied = (n: ts.Node) => {
+    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)
+      && n.expression.name.text === 'splice' && ts.isIdentifier(n.expression.expression)
+      && n.arguments.length >= 1 && ts.isNumericLiteral(n.arguments[0])
+      && Number(n.arguments[0].text) === 0) emptiedVars.add(n.expression.expression.text)
+    n.forEachChild(collectEmptied)
+  }
+  collectEmptied(sf)
   // Constant-false identifiers (RED 796 M5): const NEVER =
   // false / 0 / !true, then if (NEVER) is a dead branch.
   const falseConsts = new Set<string>()
@@ -347,6 +358,11 @@ function importedAndUsed(src: string, path: string): Set<string> {
       const decl = n.parent
       if (ts.isVariableDeclarationList(decl) && (decl.flags & ts.NodeFlags.Const)) {
         if (init.kind === ts.SyntaxKind.FalseKeyword
+          || (ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === 'Boolean'
+            && init.arguments.length === 1
+            && (init.arguments[0].kind === ts.SyntaxKind.FalseKeyword
+              || (ts.isNumericLiteral(init.arguments[0]) && Number(init.arguments[0].text) === 0)
+              || (ts.isStringLiteral(init.arguments[0]) && init.arguments[0].text === '')))
           || (ts.isNumericLiteral(init) && Number(init.text) === 0)
           || (ts.isStringLiteral(init) && init.text === '')
           || (ts.isPrefixUnaryExpression(init) && init.operator === ts.SyntaxKind.ExclamationToken
@@ -362,8 +378,29 @@ function importedAndUsed(src: string, path: string): Set<string> {
     : n.kind === ts.SyntaxKind.TrueKeyword ? 'b:true'
     : n.kind === ts.SyntaxKind.FalseKeyword ? 'b:false'
     : null
+  const numericValue = (n: ts.Node): number | null =>
+    ts.isNumericLiteral(n) ? Number(n.text)
+    : ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(n.operand)
+      ? -Number(n.operand.text) : null
+  const constantTrue = (n: ts.Node): boolean =>
+    n.kind === ts.SyntaxKind.TrueKeyword
+    || (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'Boolean'
+      && n.arguments.length === 1 && constantTrue(n.arguments[0]))
+    || (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken && constantFalse(n.operand))
+    || (ts.isParenthesizedExpression(n) && constantTrue(n.expression))
   const constantFalse = (n: ts.Node): boolean =>
     n.kind === ts.SyntaxKind.FalseKeyword
+    // Boolean(false) / Boolean(0) / !!false (RED 797 Process)
+    || (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'Boolean'
+      && n.arguments.length === 1 && constantFalse(n.arguments[0]))
+    || (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.ExclamationToken && constantTrue(n.operand))
+    // Impossible numeric comparison: 1 > 2, 2 <= 1 (RED 797)
+    || (ts.isBinaryExpression(n)
+      && numericValue(n.left) !== null && numericValue(n.right) !== null
+      && ((n.operatorToken.kind === ts.SyntaxKind.GreaterThanToken && !(numericValue(n.left)! > numericValue(n.right)!))
+        || (n.operatorToken.kind === ts.SyntaxKind.LessThanToken && !(numericValue(n.left)! < numericValue(n.right)!))
+        || (n.operatorToken.kind === ts.SyntaxKind.GreaterThanEqualsToken && !(numericValue(n.left)! >= numericValue(n.right)!))
+        || (n.operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken && !(numericValue(n.left)! <= numericValue(n.right)!))))
     || (ts.isIdentifier(n) && falseConsts.has(n.text))
     || (ts.isNumericLiteral(n) && Number(n.text) === 0)
     || (ts.isStringLiteral(n) && n.text === '')
@@ -390,6 +427,30 @@ function importedAndUsed(src: string, path: string): Set<string> {
       return
     }
     if (ts.isWhileStatement(node) && constantFalse(node.expression)) return
+    if (ts.isForStatement(node) && node.condition && constantFalse(node.condition)) {
+      if (node.initializer) walk(node.initializer, inImport, node, [...ancestors, node])
+      return
+    }
+    if (ts.isDoStatement(node) && constantFalse(node.expression)) {
+      // do-while body runs once: not dead.
+    }
+    if (ts.isSwitchStatement(node)) {
+      // switch(false) { case true: judge } never reaches the
+      // judgement (RED 797 Process): walk only the clause the
+      // literal discriminant selects (or default).
+      const disc = literalValue(node.expression)
+      if (disc !== null) {
+        let matched: ts.CaseClause | undefined
+        let fallback: ts.DefaultClause | undefined
+        for (const clause of node.caseBlock.clauses) {
+          if (ts.isCaseClause(clause) && literalValue(clause.expression) === disc) matched = clause
+          if (ts.isDefaultClause(clause)) fallback = clause
+        }
+        const live = matched ?? fallback
+        if (live) for (const stmt of live.statements) walk(stmt, inImport, node, [...ancestors, node])
+        return
+      }
+    }
     if (ts.isConditionalExpression(node) && constantFalse(node.condition)) {
       walk(node.whenFalse, inImport, node, [...ancestors, node])
       return
@@ -475,17 +536,32 @@ function importedAndUsed(src: string, path: string): Set<string> {
             || ts.isSpreadElement(a) || ts.isSpreadAssignment(a) || ts.isPropertyAssignment(a)
             || ts.isPropertyAccessExpression(a) || ts.isElementAccessExpression(a)
             || ts.isParenthesizedExpression(a)) continue
+          const numericArg = (arg: ts.Node): number | null =>
+            ts.isNumericLiteral(arg) ? Number(arg.text)
+            : ts.isPrefixUnaryExpression(arg) && arg.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(arg.operand)
+              ? -Number(arg.operand.text) : null
           if (ts.isCallExpression(a) && ts.isPropertyAccessExpression(a.expression)
             && a.expression.name.text === 'slice' && a.arguments.length === 2
-            && a.arguments.every((arg) => ts.isNumericLiteral(arg))
-            && Number((a.arguments[0] as ts.NumericLiteral).text) >= Number((a.arguments[1] as ts.NumericLiteral).text)) return true
+            && numericArg(a.arguments[0]) !== null && numericArg(a.arguments[1]) !== null
+            && (numericArg(a.arguments[0])! >= numericArg(a.arguments[1])!
+              // slice(0, -999) discards any realistic arm list
+              || numericArg(a.arguments[1])! < 0)) return true
+          // [...ARMS].splice(0) empties the list in place.
+          if (ts.isCallExpression(a) && ts.isPropertyAccessExpression(a.expression)
+            && a.expression.name.text === 'splice' && a.arguments.length >= 1
+            && numericArg(a.arguments[0]) === 0) return true
           // [...ARMS].filter(() => false) discards every arm.
           if (ts.isCallExpression(a) && ts.isPropertyAccessExpression(a.expression)
             && a.expression.name.text === 'filter' && a.arguments.length >= 1
             && (ts.isArrowFunction(a.arguments[0]) || ts.isFunctionExpression(a.arguments[0]))
             && (() => {
               const fn = a.arguments[0] as ts.ArrowFunction
-              return constantFalse(fn.body as ts.Node)
+              const negatesParam = ts.isPrefixUnaryExpression(fn.body as ts.Node)
+                && (fn.body as ts.PrefixUnaryExpression).operator === ts.SyntaxKind.ExclamationToken
+                && ts.isIdentifier((fn.body as ts.PrefixUnaryExpression).operand)
+                && fn.parameters.some((p) => ts.isIdentifier(p.name)
+                  && p.name.text === ((fn.body as ts.PrefixUnaryExpression).operand as ts.Identifier).text)
+              return negatesParam || constantFalse(fn.body as ts.Node)
                 || (ts.isBlock(fn.body) && fn.body.statements.length === 1
                   && ts.isReturnStatement(fn.body.statements[0])
                   && !!fn.body.statements[0].expression
@@ -493,6 +569,7 @@ function importedAndUsed(src: string, path: string): Set<string> {
             })()) return true
           if (ts.isExpressionStatement(a) || ts.isVoidExpression(a)) return true
           if (ts.isVariableDeclaration(a)) return unusedVar(a)
+            || (ts.isIdentifier(a.name) && emptiedVars.has(a.name.text))
           return false
         }
         return false
@@ -523,7 +600,8 @@ test('public surfaces call the shared judgement arms', () => {
 })
 
 const touchesEventRegex = (src: string) =>
-  /\b\w+\.event\.(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
+  /\b\w+(?:\s*\?\s*\.\s*|\s*\.\s*)event(?:\s*\?\s*\.\s*|\s*\.\s*)(?:findMany|findUnique|findFirst|findUniqueOrThrow|findFirstOrThrow|count|aggregate|groupBy|create|createMany|update|updateMany|upsert|delete|deleteMany)/.test(src)
+  || /\b(?:prisma|tx|db|client)\s*\?\.\s*event\b/.test(src)
   || /\b\w+\s*\[\s*(['"`])event\1\s*\]\s*(?:\.|\[)/.test(src)
   || /\b(?:include|select)\s*:\s*\{[\s\S]*?\bevents\s*:\s*(?:true|\{)/.test(src)
   || /\bconst\s*\{[^}]*\bevent\b[^}]*\}\s*=\s*\w+/.test(src) && /\bevent\.(?:findMany|findUnique|findFirst|count|aggregate|groupBy|create|update|upsert|delete)/.test(src)
@@ -565,6 +643,14 @@ function touchesEventSource(src: string): boolean {
     const parts = [...m[1].matchAll(/(['"`])((?:(?!\1).)*)\1/g)].map((x) => x[2])
     if (parts.join('') === 'event') return true
   }
+  // Reflect.get(prisma, 'event') and
+  // prisma[String.fromCharCode(101, 118, ...)] (RED 797).
+  if (/\bReflect\s*\.\s*get\s*\(\s*\w+\s*,\s*(['"`])event\1\s*\)/.test(src)) return true
+  for (const m of src.matchAll(/String\s*\.\s*fromCharCode\s*\(([\d\s,]+)\)/g)) {
+    const spelled = m[1].split(',').map((n) => String.fromCharCode(Number(n.trim()))).join('')
+    if (spelled === 'event') return true
+  }
+  if (/\bReflect\s*\.\s*get\s*\([^)]*String\s*\.\s*fromCharCode/.test(src)) return true
   return false
 }
 
@@ -772,6 +858,34 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
     .filter((prop): prop is ts.PropertyAssignment => ts.isPropertyAssignment(prop) && !selectValueSelectsNothing(prop.initializer))
     .map((prop) => prop.name.getText())
   assert.deepEqual(selected, ['suburb'], 'title:false as const and venueName:!true select nothing')
+  // RED 797 Process evasions, each proven detected:
+  const deadFixtures: Array<[string, string]> = [
+    [`import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { for (;false;) { titleHeldBack(row.title) } return true }`, 'for(;false;)'],
+    [`import { titleHeldBack } from '@/lib/community-shared'\nconst NEVER = Boolean(false)\nexport const f = (row: any) => { if (NEVER) return titleHeldBack(row.title); return false }`, 'const NEVER=Boolean(false)'],
+    [`import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { if (1 > 2) return titleHeldBack(row.title); return false }`, 'if(1>2)'],
+    [`import { titleHeldBack } from '@/lib/community-shared'\nexport const f = (row: any) => { switch (false) { case true: return titleHeldBack(row.title); default: return false } }`, 'switch(false)'],
+    [`import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => [...PUBLIC_EVENT_AND].slice(0, -999)`, 'slice(0,-999)'],
+    [`import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => { const a = [...PUBLIC_EVENT_AND]; a.splice(0); return a }`, 'splice(0)'],
+    [`import { PUBLIC_EVENT_AND } from '@/lib/community-shared'\nexport const f = () => [...PUBLIC_EVENT_AND].filter((x) => !x)`, 'filter(x=>!x)'],
+  ]
+  for (const [src, label] of deadFixtures) {
+    assert.equal(importedAndUsed(src, 'lib/x.ts').size, 0, `${label} does not pass the census`)
+  }
+  assert.equal(touchesEventSource('const rows = await prisma?.event.findMany({})'), true, 'prisma?.event discovered')
+  assert.equal(touchesEventSource('const rows = await prisma.event?.findMany({})'), true, 'prisma.event?.findMany discovered')
+  assert.equal(touchesEventSource('const rows = await prisma . event . findMany({})'), true, 'spaced prisma . event discovered')
+  assert.equal(touchesEventSource("const rows = await Reflect.get(prisma, 'event').findMany({})"), true, 'Reflect.get discovered')
+  assert.equal(touchesEventSource('const rows = await prisma[String.fromCharCode(101,118,101,110,116)].findMany({})'), true, 'fromCharCode discovered')
+  assert.ok(discoverCacheKeys("const { unstable_cache: uc } = await import('next/cache')\nexport const f = uc(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'destructured dynamic import cache discovered')
+  assert.ok(discoverCacheKeys("const { cache } = await import('react')\nexport const f = cache(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'destructured dynamic react cache discovered')
+  assert.ok(discoverCacheKeys("import * as nc from 'next/cache'\nexport const f = nc.unstable_cache(async () => 1, ['k-v1'])", 'lib/x.ts').has('lib/x.ts:k-v1'), 'nc.unstable_cache discovered')
+  assert.ok(discoverCacheKeys("import React from 'react'\nconst R = React\nexport const f = R.cache(async () => 1)", 'lib/x.ts').has('lib/x.ts:<react-cache>'), 'const R = React; R.cache() discovered')
+  const select2 = parse('export const S = { title: !!false, venueName: Boolean(false), suburb: true }', 'lib/x.ts')
+  const selectObj2 = (select2.statements[0] as ts.VariableStatement).declarationList.declarations[0].initializer as ts.ObjectLiteralExpression
+  const selected2 = selectObj2.properties
+    .filter((prop): prop is ts.PropertyAssignment => ts.isPropertyAssignment(prop) && !selectValueSelectsNothing(prop.initializer))
+    .map((prop) => prop.name.getText())
+  assert.deepEqual(selected2, ['suburb'], '!!false and Boolean(false) select nothing')
 })
 
 
@@ -804,6 +918,25 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
   const reactNamespaces = new Set<string>()
   for (const m of src.matchAll(/import\s+(\w+)\s+from\s*['"]react['"]/g)) reactNamespaces.add(m[1])
   for (const m of src.matchAll(/import\s*\*\s+as\s+(\w+)\s+from\s*['"]react['"]/g)) reactNamespaces.add(m[1])
+  // Destructured dynamic import (RED 797 Process):
+  // const { unstable_cache: uc } = await import('next/cache')
+  // const { cache } = await import('react')
+  for (const m of src.matchAll(/const\s*\{([^}]*)\}\s*=\s*(?:await\s*)?import\(\s*['"](next\/cache|react)['"]\s*\)/g)) {
+    for (const part of m[1].split(',')) {
+      const alias = part.trim().match(/^(unstable_cache|cache)(?:\s*:\s*(\w+))?$/)
+      if (!alias) continue
+      if (m[2] === 'next/cache' && alias[1] === 'unstable_cache') unstableAliases.add(alias[2] ?? alias[1])
+      if (m[2] === 'react' && alias[1] === 'cache') reactAliases.add(alias[2] ?? alias[1])
+    }
+  }
+  // Namespace cache doors: nc.unstable_cache(...) and
+  // const R = React; R.cache() (RED 797 Process).
+  const cacheNamespaces = new Set<string>()
+  for (const m of src.matchAll(/import\s*\*\s+as\s+(\w+)\s+from\s*['"]next\/cache['"]/g)) cacheNamespaces.add(m[1])
+  for (const m of src.matchAll(/\bconst\s+(\w+)\s*=\s*(\w+)\s*(?:;|\n)/g)) {
+    if (reactNamespaces.has(m[2]) || m[2] === 'React') reactNamespaces.add(m[1])
+    if (cacheNamespaces.has(m[2])) cacheNamespaces.add(m[1])
+  }
   if (/^\s*['"]use cache['"]/m.test(src)) discovered.add(`${childRel}:<use-cache>`)
   const sf = parse(src, childRel)
   const visit = (node: ts.Node) => {
@@ -820,6 +953,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
       && (reactNamespaces.has(node.expression.expression.text) || node.expression.expression.text === 'React')) {
       discovered.add(`${childRel}:<react-cache>`)
     }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+      && node.expression.name.text === 'unstable_cache'
+      && ts.isIdentifier(node.expression.expression)
+      && cacheNamespaces.has(node.expression.expression.text)) {
+      const keyArg = node.arguments[1]
+      if (keyArg && ts.isArrayLiteralExpression(keyArg)) {
+        for (const el of keyArg.elements) if (ts.isStringLiteral(el)) discovered.add(`${childRel}:${el.text}`)
+      } else discovered.add(`${childRel}:<computed-key>`)
+    }
     node.forEachChild(visit)
   }
   visit(sf)
@@ -828,15 +970,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
 
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v23'],
-    ['app/api/events/stats/route.ts', 'event-stats-v10'],
-    ['lib/event-detail.ts', 'event-core-v30'],
-    ['lib/board-feed.ts', 'board-events-v26'],
-    ['lib/seo-server.ts', 'landing-data-v9'],
-    ['lib/seo-server.ts', 'city-suburbs-v6'],
-    ['lib/seo-server.ts', 'topic-total-v6'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v6'],
-    ['lib/seo-server.ts', 'guide-model-v10'],
+    ['app/api/featured/route.ts', 'featured-v24'],
+    ['app/api/events/stats/route.ts', 'event-stats-v11'],
+    ['lib/event-detail.ts', 'event-core-v31'],
+    ['lib/board-feed.ts', 'board-events-v27'],
+    ['lib/seo-server.ts', 'landing-data-v10'],
+    ['lib/seo-server.ts', 'city-suburbs-v7'],
+    ['lib/seo-server.ts', 'topic-total-v7'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v7'],
+    ['lib/seo-server.ts', 'guide-model-v11'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -875,21 +1017,21 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v10',
-    'app/api/featured/route.ts:featured-v23',
+    'app/api/events/stats/route.ts:event-stats-v11',
+    'app/api/featured/route.ts:featured-v24',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v26',
-    'lib/event-detail.ts:event-core-v30',
+    'lib/board-feed.ts:board-events-v27',
+    'lib/event-detail.ts:event-core-v31',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v6',
-    'lib/seo-server.ts:city-suburbs-v6',
-    'lib/seo-server.ts:guide-model-v10',
-    'lib/seo-server.ts:landing-data-v9',
-    'lib/seo-server.ts:topic-total-v6',
+    'lib/seo-server.ts:city-suburb-totals-v7',
+    'lib/seo-server.ts:city-suburbs-v7',
+    'lib/seo-server.ts:guide-model-v11',
+    'lib/seo-server.ts:landing-data-v10',
+    'lib/seo-server.ts:topic-total-v7',
   ].sort(), 'every unstable_cache key is pinned')
 })
 
@@ -900,10 +1042,19 @@ function selectValueSelectsNothing(node: ts.Node): boolean {
   const unwrap = (n: ts.Node): ts.Node =>
     ts.isAsExpression(n) || ts.isSatisfiesExpression(n) || ts.isParenthesizedExpression(n) ? unwrap(n.expression) : n
   const init = unwrap(node)
-  return init.kind === ts.SyntaxKind.FalseKeyword
+  const isFalseyLiteral = (n: ts.Node): boolean =>
+    n.kind === ts.SyntaxKind.FalseKeyword
+    || (ts.isNumericLiteral(n) && Number(n.text) === 0)
+    || (ts.isStringLiteral(n) && n.text === '')
+  return isFalseyLiteral(init)
     || (ts.isPrefixUnaryExpression(init) && init.operator === ts.SyntaxKind.ExclamationToken
-      && unwrap(init.operand).kind === ts.SyntaxKind.TrueKeyword)
-    || (ts.isNumericLiteral(init) && Number(init.text) === 0)
+      && (unwrap(init.operand).kind === ts.SyntaxKind.TrueKeyword
+        // !!false selects nothing (RED 797 Process)
+        || (ts.isPrefixUnaryExpression(unwrap(init.operand))
+          && (unwrap(init.operand) as ts.PrefixUnaryExpression).operator === ts.SyntaxKind.ExclamationToken
+          && isFalseyLiteral(unwrap((unwrap(init.operand) as ts.PrefixUnaryExpression).operand)))))
+    || (ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === 'Boolean'
+      && init.arguments.length === 1 && isFalseyLiteral(unwrap(init.arguments[0])))
 }
 
 test('census input completeness: redaction surfaces select judgement fields per select', () => {

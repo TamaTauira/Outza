@@ -38,6 +38,7 @@ export async function GET(request: NextRequest) {
       // it is a lower bound (see board-feed), so totalPages then only
       // claims the pages known to exist instead of a derived page count.
       totalExact: board.totalExact,
+      searchWordsTruncated: board.searchWordsTruncated,
       scanTruncated: board.scanTruncated,
       endedTotal: board.endedTotal,
       page: args.page,

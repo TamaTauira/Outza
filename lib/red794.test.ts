@@ -80,7 +80,7 @@ test('H1 first-party JS discovery: app/lib/scripts/root + public first-party, ve
   writeFileSync(join(root, 'public/bundle.min.js'), '')
   writeFileSync(join(root, 'public/maplibre-gl-worker.mjs'), '') // named vendored bundle, out
   writeFileSync(join(root, 'node_modules/x/dep.js'), '')
-  assert.deepEqual(discoverFirstPartyJs(root), ['app/a.js', 'lib/b.mjs', 'public/sw.js', 'root.js', 'scripts/c.cjs'])
+  assert.deepEqual(discoverFirstPartyJs(root), ['app/a.js', 'lib/b.mjs', 'public/bundle.min.js', 'public/sw.js', 'root.js', 'scripts/c.cjs'])
 })
 
 // ---- H2 school judgement / redaction ----
@@ -249,10 +249,13 @@ test('M2 publicSearchWords: wildcards and punctuation are no word, single chars 
 test('M2 LIKE-safe contains arms and content-school description exclusion', () => {
   const addr = JSON.stringify(publicAddressMatch('100%_x'))
   assert.ok(!addr.includes('100%'), addr)
+  // RED 797 M-b: description arm is a cheap pre-filter; the
+  // JS oracle hold over presented copy is the judgement, so
+  // no venue/organiser ILIKE forest rides in SQL.
   const desc = JSON.stringify(publicDescriptionMatch('gig'))
-  assert.match(desc, /venueName/)
-  assert.match(desc, /organiserName/)
-  assert.match(desc, /p&c/)
+  assert.ok(!desc.includes('venueName'), desc)
+  assert.ok(!desc.includes('organiserName'), desc)
+  assert.match(desc, /description/)
 })
 
 test('M2 board: wildcard search/suburb match nothing, never everything', () => {
