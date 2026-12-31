@@ -8,7 +8,8 @@ import {
   shouldBackfill,
 } from './display-backfill'
 import type { BackfillOutcome } from './display-backfill'
-import { bindingUrlsMatch, estimateDisplayStorage } from './display-spec'
+import { estimateDisplayStorage } from './display-spec'
+import { bindingUrlsMatch } from './spec'
 import { prepareEventDisplay } from './display-store'
 
 export interface BackfillReport {
