@@ -5,7 +5,7 @@ import { canChangePrivateStop, cleanDisplayName, cleanPlanName, cleanPrivateStop
 import { CITY_NAMES } from '@/lib/cities'
 import { locateAddress } from '@/lib/geocode'
 import { coordsFitCity } from '@/lib/travel'
-import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic, redactSchoolNames, savedRowTombstoned, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, isSchoolTreatmentRow, PUBLIC_JUDGEMENT_SELECT, redactCommunityPublic, redactSchoolNames, savedRowTombstoned, stripStreetAddresses, titleHeldBack, SCHOOL_JUDGEMENT_SELECT } from '@/lib/community-shared'
 
 const eventSelect = {
   id: true, title: true, date: true, endDate: true, time: true, endTime: true, venueName: true, venueAddress: true, organiserName: true, suburb: true,
@@ -54,10 +54,15 @@ export async function listMyPlans(who: Actor) {
   const plans = await prisma.togetherPlan.findMany({
     where: { OR: or },
     orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
-    take: 30,
+    take: 31,
     select: { id: true, token: true, name: true, city: true, planDate: true, updatedAt: true, _count: { select: { items: true, votes: true } } },
   })
-  return plans.map((plan) => ({ ...plan, name: titleHeldBack(plan.name) ? 'Together plan' : plan.name }))
+  const truncated = plans.length > 30
+  return plans.slice(0, 30).map((plan) => ({
+    ...plan,
+    name: titleHeldBack(plan.name) ? 'Together plan' : redactSchoolNames(stripStreetAddresses(plan.name)),
+    truncated,
+  }))
 }
 
 type PlanRow = {
@@ -178,7 +183,7 @@ function planPayload(plan: PlanRow, who: Actor) {
   const items = orderPlanStops(rows)
   // Plan title gated: a plan auto-named from a now-held-back
   // event title must not keep stating it (RED #788 H3).
-  const planName = titleHeldBack(plan.name) ? 'Together plan' : plan.name
+  const planName = titleHeldBack(plan.name) ? 'Together plan' : redactSchoolNames(stripStreetAddresses(plan.name))
   return {
     token: plan.token,
     name: planName,
@@ -233,7 +238,7 @@ export async function createPlan(who: Actor, input: { name?: unknown; city?: unk
   const city = typeof input.city === 'string' && CITY_NAMES.includes(input.city) ? input.city : null
   const dateKey = planDateKey(input.planDate)
   const ids = Array.isArray(input.eventIds) ? input.eventIds.filter((id): id is string => typeof id === 'string').slice(0, 12) : []
-  const found = ids.length ? await prisma.event.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, ...PUBLIC_JUDGEMENT_SELECT } }) : []
+  const found = ids.length ? await prisma.event.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } }) : []
   const events = found.filter((event) => isPublicEventRow(event))
   if (ids.length && !events.length) return { error: 'Event not found', status: 404 as const }
   // The name is asked at share time, not up front (R-37): an unnamed plan
@@ -267,7 +272,7 @@ export async function addEvents(token: string, who: Actor, eventIds: string[], s
   if (!plan) return { error: 'Plan not found', status: 404 as const }
   const room = Math.max(0, 30 - plan._count.items)
   const ids = [...new Set(eventIds)].slice(0, room)
-  const found = ids.length ? await prisma.event.findMany({ where: { id: { in: ids } }, select: { id: true, ...PUBLIC_JUDGEMENT_SELECT } }) : []
+  const found = ids.length ? await prisma.event.findMany({ where: { id: { in: ids } }, select: { id: true, ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } }) : []
   const events = found.filter((event) => isPublicEventRow(event))
   if (ids.length && !events.length) return { error: 'Event not found', status: 404 as const }
   if (events.length) {
