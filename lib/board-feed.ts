@@ -48,6 +48,8 @@ export type BoardArgs = {
   sortBy: string
   city: string
   promoterId: string
+  /** Internal scope for the app venue page; never parsed from the public board query. */
+  venueId?: string
 }
 
 export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
@@ -76,6 +78,7 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
     if (a.city === 'Sydney') where.NOT = actMisfile
   }
   if (a.promoterId) where.promoterId = a.promoterId
+  if (a.venueId) where.venueId = a.venueId
   const and: Prisma.EventWhereInput[] = []
   if (a.search) {
     const words = a.search.split(/\s+/).map((w) => w.trim()).filter((w) => w.length > 1).slice(0, 6)
