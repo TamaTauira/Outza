@@ -237,7 +237,7 @@ async function fetchServerCollections(userId: string): Promise<ServerState> {
   return { state: 'ok', collections: all, truncated, incomplete, quarantined }
 }
 
-type PushResult = 'ok' | 'retry' | 'stale' | 'invalid' | 'quarantined'
+type PushResult = 'ok' | 'retry' | 'stale' | 'invalid' | 'quarantined' | 'merge_over_cap'
 
 async function postCollection(userId: string, body: Record<string, unknown>): Promise<PushResult> {
   try {
@@ -247,7 +247,7 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
       body: JSON.stringify({ ...body, ownerId: userId }),
     })
     if (res.ok) return 'ok'
-    const data = await res.json().catch(() => null) as { code?: string; error?: string } | null
+    const data = await res.json().catch(() => null) as { code?: string; reason?: string; error?: string } | null
     // Permanently invalid / stale-version ops retire (RED 795
     // H3): retrying a long-id or malformed op forever wedges
     // the queue behind it.
@@ -257,7 +257,15 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
     // then count bounded attempts. Never retire the op —
     // retiring would silently drop the edit, and pushing it
     // un-signalled would drop the stored tail.
-    if (data?.code === 'quarantined_truncated') return 'quarantined'
+    if (data?.code === 'quarantined_truncated') {
+      // Merge-over-cap is its own result (RED 801 L4): the
+      // refusal reason rides the response, so the drain can
+      // surface it immediately even when the quarantine only
+      // appeared between the guard read and the post (the
+      // un-signalled race path), instead of waiting out the
+      // bounded retry limit.
+      return data.reason === 'merge_over_cap' ? 'merge_over_cap' : 'quarantined'
+    }
     if (res.status === 409) return 'stale'
     // Every other failure keeps the op queued. A refusal at this layer
     // is indistinguishable from a transient failure (an expired session
@@ -344,7 +352,7 @@ async function drainPending(userId: string): Promise<boolean> {
       collection: c,
       ...(signalled ? { quarantinedTruncated: true } : {}),
     })
-    if (r === 'quarantined' && !signalled) {
+    if ((r === 'quarantined' || r === 'merge_over_cap') && !signalled) {
       // Quarantine appeared between guard read and post:
       // repost once with the signal (merge-preserve is safe).
       r = await postCollection(userId, { collection: c, quarantinedTruncated: true })
@@ -354,16 +362,18 @@ async function drainPending(userId: string): Promise<boolean> {
       failedUpserts.push(c)
       continue
     }
-    if (r === 'quarantined') {
+    if (r === 'quarantined' || r === 'merge_over_cap') {
       quarantineRefusals.push(c.id)
-      // Signalled refusal = merge-over-cap (RED 800 L-f): the
-      // server will not write past the cap and will not drop
-      // the tail silently, so retrying unchanged can never
-      // land. Surface the sync issue immediately, prompting
+      // Merge-over-cap refusal (RED 800 L-f, race path RED
+      // 801 L4): the server will not write past the cap and
+      // will not drop the tail silently, so retrying
+      // unchanged can never land. Surface the sync issue
+      // immediately — signalled or not, the reason on the
+      // response is the evidence — prompting
       // acknowledgeQuarantine (drop tail) or trimming the
-      // collection so the merge fits — not after the bounded
+      // collection so the merge fits, not after the bounded
       // retry limit. The op stays queued either way.
-      if (signalled) noteSyncIssue(c.id)
+      if (r === 'merge_over_cap') noteSyncIssue(c.id, 'merge_over_cap')
       failedUpserts.push(c)
     } else if (r === 'retry') failedUpserts.push(c)
     else {
@@ -384,7 +394,7 @@ async function drainPending(userId: string): Promise<boolean> {
       failedDeletes.push(del)
       continue
     }
-    if (r === 'retry') failedDeletes.push(del)
+    if (r === 'retry' || r === 'quarantined' || r === 'merge_over_cap') failedDeletes.push(del)
     else pushedDeletes.add(del.id)
   }
   return withCollectionsLock(async () => reconcileDrained(userId, {
@@ -473,10 +483,14 @@ let collectionsSyncMissed = false
  * a signalled over-cap refusal re-surfaces immediately). */
 const collectionsSyncIssues = new Set<string>()
 export const COLLECTIONS_QUARANTINE_RETRY_LIMIT = 3
-function noteSyncIssue(id: string) {
+function noteSyncIssue(id: string, reason: 'retry_limit' | 'merge_over_cap' = 'retry_limit') {
   if (collectionsSyncIssues.has(id)) return
   collectionsSyncIssues.add(id)
-  console.error(`[collections] queued edit for ${id} refused as quarantined ${COLLECTIONS_QUARANTINE_RETRY_LIMIT} times; kept queued, needs acknowledgement or a fresh edit`)
+  // Log accuracy (RED 801 L4): an immediate merge-over-cap
+  // surface is not a 3-times refusal; say which happened.
+  console.error(reason === 'merge_over_cap'
+    ? `[collections] queued edit for ${id} refused: merge over cap; kept queued, needs acknowledgement or trimming`
+    : `[collections] queued edit for ${id} refused as quarantined ${COLLECTIONS_QUARANTINE_RETRY_LIMIT} times; kept queued, needs acknowledgement or a fresh edit`)
   try { window.dispatchEvent(new Event(EVT)) } catch {}
 }
 const syncInFlight = new Map<string, Promise<void>>()

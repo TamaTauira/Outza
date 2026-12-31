@@ -304,8 +304,8 @@ test('L-f merge-over-cap refuses with counts; trim or acknowledge repairs', asyn
   assert.equal(ack.status, 200, 'acknowledge is the explicit exit')
   // Client surfaces the prompt immediately on signalled refusal.
   const client = readFileSync(new URL('./collections.ts', import.meta.url), 'utf8')
-  assert.match(client, /if \(signalled\) noteSyncIssue\(c\.id\)/,
-    'signalled merge-over-cap refusal surfaces a sync issue immediately')
+  assert.match(client, /if \(r === 'merge_over_cap'\) noteSyncIssue\(c\.id, 'merge_over_cap'\)/,
+    'merge-over-cap refusal surfaces a sync issue immediately (race path too, RED 801 L4)')
   assert.match(client, /in-memory only/, 'syncIssues re-derivation declared')
   assert.match(client, /409s stale/, 'acknowledge stale-stamp behaviour declared')
 })

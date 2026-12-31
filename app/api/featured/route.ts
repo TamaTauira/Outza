@@ -10,7 +10,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { PUBLIC_DISCOVERY_AND, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic, NOT_CANCELLED_STATUS_WHERE } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, hasStoredImage, isCancelledStatus, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
 import { heatForEvents } from '@/lib/engagement-store'
@@ -36,8 +36,6 @@ const evSelect = {
 const WHITESPACE_CHARS = [' ', '\t', '\n', '\r', '\u000b', '\u000c', '\u00a0', '\u1680', '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\u00ad']
 const WHITESPACE_ONLY_IMAGE_URLS = ['', ...WHITESPACE_CHARS, ...WHITESPACE_CHARS.flatMap((a) => WHITESPACE_CHARS.map((b) => a + b))]
 const DAY_MS = 86400000
-/** Same span as the board's "starting soon" bucket, so the on-now query does not miss it. */
-const SOON_MS = 180 * 60 * 1000
 
 const crowdSelect = {
   ...evSelect,
@@ -52,19 +50,63 @@ const crowdOrder = [
   { date: 'asc' as const },
 ]
 
+// Featured cold fill (RED 801 M2): the full status arm
+// (131 letter-variant ILIKE arms + the exact-IN rescue list,
+// ~53KB of where JSON) rode every one of this loader's
+// queries, and a cold fill — first hit after deploy or
+// cache expiry, per city — ran ~31-32s and 500ed, filling
+// only on retry. The loader now carries the cheap status
+// prefilter (3 startsWith arms; never hides a JS-live row)
+// plus PUBLIC_EVENT_AND, and judges cancelled/held-back in
+// JS on the fetched rows with a bounded refill, so pool
+// composition is exactly what the full arm produced:
+// only CANCELLED copies are excluded at load (board parity —
+// POSTPONED/SOLD_OUT copies still arrive to price against a
+// showing in buildFeaturedRail, whose selection drops them
+// as cards), held-back titles are held by the SQL title
+// arms and again by titleHeldBack in presentCard, and
+// school rows redact in presentCard as before.
+const FEATURED_AND = [...PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }]
+
 function listable(validCity: string, exclude: string[]) {
   return {
     duplicateOfId: null,
-    // Board parity (boardWhere): only CANCELLED copies are excluded at
-    // load time. POSTPONED and SOLD_OUT copies must arrive so they can
-    // price against a showing in buildFeaturedRail, exactly as they do
-    // in the board collapse — the rail's own selection still drops them
-    // as cards (chooseOccurrence / featuredIneligible, via
-    // occurrenceOver / BLOCKED_STATUS), so none can be displayed.
-    AND: [NOT_CANCELLED_STATUS_WHERE],
     ...(exclude.length ? { id: { notIn: exclude } } : {}),
     ...(validCity ? { city: validCity } : {}),
   }
+}
+
+type JudgedRow = { title?: string | null; status?: string | null }
+const featuredRowLive = (row: JudgedRow) =>
+  !isCancelledStatus(row.status) && !titleHeldBack(row.title ?? '')
+
+/**
+ * Fetch one pool to its exact take under JS judgement: the
+ * first page carries a small margin so a handful of
+ * cancelled/held-back rows crowding the top needs no second
+ * query; further pages refill in the same order until the
+ * take is filled or the set is exhausted. Bounded at 4
+ * pages — past that (hundreds of held rows crowding one
+ * pool) the pool serves short and logs, rather than
+ * scanning unbounded on a cold fill.
+ */
+async function featuredPool<T extends JudgedRow>(
+  fetchPage: (skip: number, take: number) => Promise<T[]>,
+  take: number,
+): Promise<T[]> {
+  const kept: T[] = []
+  let skip = 0
+  for (let page = 0; page < 4 && kept.length < take; page++) {
+    const want = take - kept.length + 16
+    const rows = await fetchPage(skip, want)
+    skip += rows.length
+    for (const row of rows) if (featuredRowLive(row)) kept.push(row)
+    if (rows.length < want) break
+    if (page === 3 && kept.length < take) {
+      console.error(`[featured] pool refill bound reached: kept ${kept.length}/${take} after ${skip} rows`)
+    }
+  }
+  return kept.slice(0, take)
 }
 
 function crowdCards<T extends { id: string; views: number; _count: { savedBy: number; attendees: number } }>(rows: T[]) {
@@ -153,7 +195,10 @@ function presentCard(row: Record<string, unknown>) {
  */
 async function queryFeatured(validCity: string, day: string) {
     const today = new Date(`${day}T00:00:00.000Z`)
-    const promos = await prisma.promotion.findMany({
+    // Promotions and boosts are independent reads; run them
+    // together instead of serially on the cold fill (M2).
+    const [promoRows, boostCards] = await Promise.all([
+      prisma.promotion.findMany({
       where: {
         ...activePromoWhere(),
         tier: { in: [...TIER_KEYS, 'FRONTROW'] },
@@ -170,7 +215,7 @@ async function queryFeatured(validCity: string, day: string) {
           ],
           duplicateOfId: null,
           deletedAt: null,
-          AND: [...PUBLIC_DISCOVERY_AND],
+          AND: [...FEATURED_AND],
           ...(validCity ? { city: validCity } : {}),
         },
       },
@@ -178,8 +223,18 @@ async function queryFeatured(validCity: string, day: string) {
       // Deterministic before the cap: soonest event first, so the
       // take can never starve a paid placement by row order.
       orderBy: [{ event: { date: 'asc' } }, { id: 'asc' }],
-      take: 300,
-    })
+      // Wider than the cap: JS judgement below drops
+      // cancelled/held-back sponsored rows the cheap
+      // prefilter passed, and they must not starve the cap.
+      take: 360,
+      }),
+      featuredBoosts(validCity, today)
+        .then((rows) => rows as Record<string, unknown>[])
+        .catch((error) => { console.error('short boosts', error); return [] as Record<string, unknown>[] }),
+    ])
+    // Sponsored judgement in JS (M2): a paid placement buys
+    // position, never a cancelled/held-back bypass.
+    const promos = promoRows.filter((p) => featuredRowLive(p.event)).slice(0, 300)
     const frontRow = new Set(promos.filter((p) => p.tier === 'FRONTROW').map((p) => p.eventId))
     const best = new Map<string, { tier: Tier; event: (typeof promos)[number]['event'] }>()
     for (const p of promos) {
@@ -198,12 +253,6 @@ async function queryFeatured(validCity: string, day: string) {
       a.event.date.getTime() - b.event.date.getTime(),
     )
     const packageCards: Record<string, unknown>[] = promoted.map((i) => ({ ...i.event, tier: i.tier, frontRow: frontRow.has(i.event.id), sponsored: true }))
-    let boostCards: Record<string, unknown>[] = []
-    try {
-      boostCards = await featuredBoosts(validCity, today) as Record<string, unknown>[]
-    } catch (error) {
-      console.error('short boosts', error)
-    }
     const seen = new Set<string>()
     const sponsored: Record<string, unknown>[] = []
     for (const card of [...packageCards, ...boostCards]) {
@@ -213,10 +262,8 @@ async function queryFeatured(validCity: string, day: string) {
       sponsored.push(card)
     }
     const now = new Date()
-    const soonAt = new Date(now.getTime() + SOON_MS)
     const tomorrow = new Date(today.getTime() + DAY_MS)
     const weekEnd = new Date(today.getTime() + 7 * DAY_MS)
-    const fortnightEnd = new Date(today.getTime() + 14 * DAY_MS)
     const exclude = [...seen]
     const open = listable(validCity, exclude)
     const coverToday = {
@@ -226,51 +273,32 @@ async function queryFeatured(validCity: string, day: string) {
         { endsAt: { gt: now }, OR: [{ endDate: { gte: today } }, { endDate: null, date: { gte: new Date(today.getTime() - DAY_MS) } }] },
       ],
     }
-    const [nowRows, todayRows, weekRows, fortnightRows, imageRows] = await Promise.all([
-      prisma.event.findMany({
+    // Three organic pools (RED 801 M2): the previous loader
+    // also ran an on-now query (take 200) and a days-8-14
+    // query (take 40) whose rows were never read — dead
+    // queries on every cold fill, removed with output
+    // unchanged. Each pool refills under JS judgement to
+    // its exact take (featuredPool).
+    const [todayRows, weekRows, imageRows] = await Promise.all([
+      featuredPool((skip, take) => prisma.event.findMany({
+        where: { ...open, AND: [...FEATURED_AND, coverToday] },
+        orderBy: crowdOrder,
+        skip,
+        take,
+        select: crowdSelect,
+      }), 60),
+      featuredPool((skip, take) => prisma.event.findMany({
+        where: { ...open, date: { gte: tomorrow, lte: weekEnd }, AND: [...FEATURED_AND] },
+        orderBy: crowdOrder,
+        skip,
+        take,
+        select: crowdSelect,
+      }), 40),
+      featuredPool((skip, take) => prisma.event.findMany({
         where: {
           ...open,
           AND: [
-            ...PUBLIC_DISCOVERY_AND,
-            coverToday,
-            {
-              OR: [
-                { startsAt: { lte: soonAt }, endsAt: { gt: now } },
-                { startsAt: { lte: now }, endsAt: null },
-                { startsAt: { gt: now, lte: soonAt } },
-                { allDay: true, endsAt: { gt: now } },
-                { allDay: true, endsAt: null },
-              ],
-            },
-          ],
-        },
-        orderBy: [{ startsAt: 'desc' }],
-        take: 200,
-        select: crowdSelect,
-      }),
-      prisma.event.findMany({
-        where: { ...open, AND: [...PUBLIC_DISCOVERY_AND, coverToday] },
-        orderBy: crowdOrder,
-        take: 60,
-        select: crowdSelect,
-      }),
-      prisma.event.findMany({
-        where: { ...open, date: { gte: tomorrow, lte: weekEnd }, AND: [...PUBLIC_DISCOVERY_AND] },
-        orderBy: crowdOrder,
-        take: 40,
-        select: crowdSelect,
-      }),
-      prisma.event.findMany({
-        where: { ...open, date: { gt: weekEnd, lte: fortnightEnd }, AND: [...PUBLIC_DISCOVERY_AND] },
-        orderBy: crowdOrder,
-        take: 40,
-        select: crowdSelect,
-      }),
-      prisma.event.findMany({
-        where: {
-          ...open,
-          AND: [
-            ...PUBLIC_DISCOVERY_AND,
+            ...FEATURED_AND,
             coverToday,
             // Imaged means a stored imageUrl: asset-only rows are
             // imageless and must not consume the fill window.
@@ -279,13 +307,14 @@ async function queryFeatured(validCity: string, day: string) {
           ],
         },
         orderBy: [{ date: 'asc' }, { time: 'asc' }],
+        skip,
         // Wider than the fill needs: whitespace/redacted-image rows
         // shape out in presentCard and must not starve the rail.
-        take: 120,
+        take,
         select: crowdSelect,
-      }),
+      }), 120),
     ])
-    const todayPool = new Map<string, (typeof nowRows)[number]>()
+    const todayPool = new Map<string, (typeof todayRows)[number]>()
     for (const row of todayRows) todayPool.set(row.id, row)
     const todayCards = crowdCards([...todayPool.values()])
     const upcomingCards = crowdCards(weekRows)
@@ -305,7 +334,14 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v25'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v26'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+
+// Last-good stale serve (RED 801 M2): if a cold fill fails
+// (the recurring ~31s 500), an instance that has served
+// this city/day before serves its last good body instead
+// of an empty 500, and logs the degradation. A first-ever
+// fill with no last good still 500s honestly.
+const lastGoodFeatured = new Map<string, { items: Record<string, unknown>[] }>()
 
 export async function GET(req: NextRequest) {
   try {
@@ -315,11 +351,22 @@ export async function GET(req: NextRequest) {
     const validCity = CITY_NAMES.includes(city) ? city : ''
     const day = sydneyToday().toISOString().slice(0, 10)
     const body = await cachedFeatured(validCity, day)
+    lastGoodFeatured.set(`${validCity}|${day}`, body)
     const campaignIds = body.items.map((item) => item.campaignId).filter((id): id is string => typeof id === 'string')
     if (campaignIds.length) await recordImpressions(campaignIds, 'FEATURED')
     return NextResponse.json(body, { headers: publicCacheHeaders(PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS) })
   } catch (e: any) {
     console.error('featured error', e?.message)
+    try {
+      const parsedQuery = parseSchema(cityQuery, { city: req.nextUrl.searchParams.get('city') })
+      const city = parsedQuery.ok ? (parsedQuery.data.city ?? '') : ''
+      const validCity = CITY_NAMES.includes(city) ? city : ''
+      const stale = lastGoodFeatured.get(`${validCity}|${sydneyToday().toISOString().slice(0, 10)}`)
+      if (stale) {
+        console.error('[featured] serving last-good body after fill failure', validCity || 'all')
+        return NextResponse.json(stale, { headers: publicCacheHeaders(PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS) })
+      }
+    } catch { /* fall through to the honest 500 */ }
     return NextResponse.json({ items: [] }, { status: 500 })
   }
 }

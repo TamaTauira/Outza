@@ -480,26 +480,41 @@ export async function gatherBoardRows<T extends ShowingRow>(
           // are unchanged. Copies in unfetched chunks remain
           // the declared boundary above.
           if (remainder > 0) {
-            // Distinctive-token gate: a candidate must share a
-            // >=5-letter title token AND venue token with one
-            // gathered slot on the same day, so generic words
-            // (gig/hall/live) never shape the whole remainder.
-            const tokens = (v?: string | null) => new Set((v ?? '').toLowerCase()
-              .split(/[^a-z0-9]+/).filter((w) => w.length >= 5))
+            // Candidate gate (RED 801 L3): a candidate shares
+            // a >=5-letter title token AND venue token with a
+            // gathered slot on the same day, OR its whole
+            // normalised title equals a slot's and a >=3-letter
+            // venue token overlaps — short-token showings
+            // ("Gig Live" at "The Pub" / "Enmore Theatre")
+            // carry no >=5-letter title token and were missed
+            // inside the fetched chunk. Exact-title equality
+            // is rare, so generic words still never shape the
+            // whole remainder, and sameShowing below guards
+            // every merge (city/day/time/venue/title) exactly
+            // as whole-set collapse does.
+            const tokens = (v: string | null | undefined, min: number) => new Set((v ?? '').toLowerCase()
+              .split(/[^a-z0-9]+/).filter((w) => w.length >= min))
+            const norm = (v?: string | null) => (v ?? '').toLowerCase()
+              .replace(/[^a-z0-9]+/g, ' ').trim()
             const slots = gather.rows.map((r) => ({
               day: r.date.toISOString().slice(0, 10),
-              title: tokens(r.title), venue: tokens(r.venueName),
+              title: tokens(r.title, 5), venue: tokens(r.venueName, 5),
+              titleExact: norm(r.title), venueShort: tokens(r.venueName, 3),
             }))
             const candidates = events.slice(at + SHAPE_SLICE).filter((raw) => {
               const row = raw as { date?: Date | string; title?: string; venueName?: string }
               const day = row.date instanceof Date ? row.date.toISOString().slice(0, 10)
                 : typeof row.date === 'string' ? row.date.slice(0, 10) : ''
               if (!day) return false
-              const title = tokens(row.title)
-              const venue = tokens(row.venueName)
+              const title = tokens(row.title, 5)
+              const venue = tokens(row.venueName, 5)
+              const venueShort = tokens(row.venueName, 3)
+              const titleExact = norm(row.title)
               return slots.some((slot) => slot.day === day
-                && [...title].some((w) => slot.title.has(w))
-                && [...venue].some((w) => slot.venue.has(w)))
+                && (([...title].some((w) => slot.title.has(w))
+                    && [...venue].some((w) => slot.venue.has(w)))
+                  || (titleExact !== '' && titleExact === slot.titleExact
+                    && [...venueShort].some((w) => slot.venueShort.has(w)))))
             })
             for (const row of shape(candidates as never[])) {
               if (gather.rows.some((slot) => sameShowing(slot, row))) gatherShapedRow(gather, row)
@@ -682,7 +697,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v29'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v30'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

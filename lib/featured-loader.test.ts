@@ -21,12 +21,18 @@ test('the featured route loads rail price participants at board parity', () => {
     !src.includes("notIn: ['CANCELLED', 'POSTPONED', 'SOLD_OUT']"),
     'no rail-feeding query in the featured route may exclude POSTPONED/SOLD_OUT copies — they are price participants, as on the board',
   )
-  // Both rail-feeding status filters — listable() for the organic
-  // pools and the promotions event filter for package cards — exclude
+  // Both rail-feeding status filters — the organic pools and
+  // the promotions event filter for package cards — exclude
   // CANCELLED copies only.
-  // Compound-cancelled parity (RED 796 H-B): listable() carries
-  // the shared NOT_CANCELLED arm; promotions carry discovery.
-  assert.ok(src.includes('NOT_CANCELLED_STATUS_WHERE'), 'listable() excludes compound-cancelled copies')
+  // Compound-cancelled parity (RED 796 H-B, loader shape RED
+  // 801 M2): the cheap status prefilter excludes stem-leading
+  // cancelled copies in SQL and featuredRowLive judges the
+  // compound/obfuscated remainder in JS on the fetched rows,
+  // with refill — the same exclusion the full arm produced,
+  // without its 131 ILIKE arms + IN list on the cold fill.
+  assert.ok(src.includes('CHEAP_NOT_CANCELLED_PREFILTER'), 'loader carries the cheap cancelled prefilter')
+  assert.ok(src.includes('isCancelledStatus(row.status)'), 'JS judgement drops compound-cancelled copies')
+  assert.ok(src.includes('featuredPool'), 'pools refill so judged-out copies cannot starve the take')
   assert.ok(!src.includes("status: { not: 'CANCELLED' }"), 'no exact-only cancelled exclusion')
 })
 
@@ -36,8 +42,11 @@ test('the featured loader keeps the board duplicate and deleted-row guards', () 
   const promo = src.slice(src.indexOf('prisma.promotion.findMany'), src.indexOf('const frontRow'))
   assert.ok(promo.includes('duplicateOfId: null'), 'the promotions event filter still excludes merged duplicates')
   assert.ok(promo.includes('deletedAt: null'), 'the promotions event filter still excludes deleted rows')
-  // The organic pools take the shared discovery judgement (deletedAt, status, duplicate, held-back).
-  assert.ok(src.includes('...PUBLIC_DISCOVERY_AND'), 'the organic pools apply the shared discovery judgement')
+  // The organic pools take the shared public judgement
+  // (deletedAt, held-back titles, duplicate) plus the cheap
+  // cancelled prefilter, judged in JS on the fetched rows.
+  assert.ok(src.includes('...FEATURED_AND'), 'the organic pools apply the shared public judgement')
+  assert.ok(src.includes('PUBLIC_EVENT_AND'), 'FEATURED_AND carries the public event arms')
 })
 
 test('rail card selection still drops blocked statuses in the lib', () => {

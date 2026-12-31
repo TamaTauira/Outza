@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
-import { PUBLIC_DISCOVERY_AND, filterPublicEventRows } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, filterPublicEventRows } from '@/lib/community-shared'
 import { BOOSTS, ORGANISER_PLANS, type PlanId } from '@/lib/sponsorship'
 import {
   ATTRIBUTION_NOTE,
@@ -319,12 +319,19 @@ export async function featuredBoosts(city: string, today: Date) {
           { date: { lt: today }, endDate: { gte: today } },
           { endsAt: { gt: now }, OR: [{ endDate: { gte: today } }, { endDate: null, date: { gte: new Date(today.getTime() - 86_400_000) } }] },
         ],
-        duplicateOfId: null, deletedAt: null, AND: [...PUBLIC_DISCOVERY_AND],
+        duplicateOfId: null, deletedAt: null,
+        // Cheap prefilter + JS judgement below (RED 801 M2):
+        // filterPublicEventRows drops cancelled/held-back/
+        // duplicate rows the prefilter passed, exactly as
+        // the full status arm judged them.
+        AND: [...PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }],
       },
       ...(city ? { city } : {}),
     },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-    take: 40,
+    // Wider than the cap so JS-judged-out rows cannot
+    // starve it; sliced back to 40 after filtering below.
+    take: 80,
     select: {
       id: true,
       impressionCap: true,
@@ -348,6 +355,7 @@ export async function featuredBoosts(city: string, today: Date) {
   return rows
     .filter((row) => filterPublicEventRows([row.event]).length > 0)
     .filter((row) => (totals.get(row.id) ?? 0) < row.impressionCap)
+    .slice(0, 40)
     .map((row) => ({
       ...row.event,
       tier: row.inventoryId,
