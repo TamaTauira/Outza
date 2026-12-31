@@ -16,6 +16,7 @@ export async function GET() {
       items: plan._count.items,
       votes: plan._count.votes,
     })),
+    truncated: plans.some((plan) => plan.truncated),
   })
 }
 
