@@ -246,9 +246,12 @@ test('M8 SQL/JS parity corpus: separators and word boundaries', () => {
   // arm list for search latency; titleHeldBack above proves JS
   // shaping still holds those spellings on every surface.
   assert.equal(arms.includes('private  event'), false)
-  // LIKE underscore: no arm may carry a bare underscore wildcard
-  // spelling of a held phrase (DB LIKE behaviour NOT TESTED).
-  assert.equal(arms.includes('private_event'), true, 'underscore separator arm is literal text in the arm list')
+  // LIKE underscore (RED 804 M1): the underscore separator
+  // arm rides escaped, so it matches a literal underscore
+  // only — never a bare wildcard spelling of a held phrase
+  // (DB LIKE behaviour NOT TESTED).
+  assert.equal(arms.includes('private\\\\_event'), true, 'underscore separator arm is escaped literal text in the arm list')
+  assert.equal(arms.includes('private_event'), false, 'no bare underscore wildcard arm')
 })
 
 test('M9 ports, ticket subdomain trust, NAT64 forms', () => {
