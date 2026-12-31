@@ -219,7 +219,7 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
     // it is stripped from the board payload right after.
     shown = shown.filter((e) => publicSearchWordsMatch(e, words))
   }
-  shown = shown.map(({ description: _description, ...rest }) => rest)
+  shown = shown.map(({ description: _description, ...rest }) => rest) as typeof shown
   shown = collapseShowings(shown)
   if (categories.length) shown = shown.filter((e) => categories.includes(e.category))
   if (suburb) {
