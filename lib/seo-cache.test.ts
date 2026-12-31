@@ -93,7 +93,7 @@ test('landing data survives the data-cache round trip with real Dates', () => {
 test('landingData reads through the shared data cache on the totals pattern', () => {
   const src = read('./seo-server.ts')
   const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
-  assert.match(fill, /\['landing-data-v2'\]/)
+  assert.match(fill, /\['landing-data-v3'\]/)
   assert.match(fill, /revalidate: WARMED_READ_REVALIDATE_SECONDS/)
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/)
   assert.match(fill, /if \(gathered\.data\.degraded \|\| gathered\.partial\) throw new DegradedLandingData\(gathered\.data\)/, 'a degraded or partial gather throws out of the fill, so it is never the value the cache stores')
