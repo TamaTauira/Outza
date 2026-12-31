@@ -160,7 +160,7 @@ async function queryEventCore(id: string) {
   // PR #673 red review 3.1: the P1-010 count was first inserted as
   // element 2 while promoterPublished sat last here, shifting every
   // binding after tiers; the count now sits last in both.)
-  const [tiers, duplicateTarget, fieldSources: schoolRow ? null : fieldSources, showingSiblings, promoterPublished] = await Promise.all([
+  const [tiers, duplicateTarget, fieldSourcesRaw, showingSiblings, promoterPublished] = await Promise.all([
     activeTierMap([event.id]),
     duplicateFinalId
       ? prisma.event.findUnique({
@@ -181,6 +181,7 @@ async function queryEventCore(id: string) {
       ? prisma.event.count({ where: { promoterId: event.promoter.id, ...publicListingFilter() } }).catch(() => 0)
       : Promise.resolve(0),
   ])
+  const fieldSources = schoolRow ? null : fieldSourcesRaw
   const visibleSiblings = filterPublicEventRows(showingSiblings)
   const priceFields = resolveShowingPriceFields([event, ...publicShowingSiblings(event, visibleSiblings)])
   // Stamp the resolved price on the row this payload is built from:
