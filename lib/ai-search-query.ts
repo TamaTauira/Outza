@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { HELD_BACK_TITLE_NOT, publicAddressMatch, publicDescriptionMatch, publicVenueMatch } from './community-shared'
+import { HELD_BACK_TITLE_NOT, publicAddressMatch, publicDescriptionMatch, publicSearchWords, publicVenueMatch } from './community-shared'
 import type { AiFilters } from './ai-search-parse'
 import { tagForms } from './ai-search-rank'
 import { LGBTI_NEEDLES, isLgbtiTerm, searchSpellings } from './search-fold'
@@ -55,7 +55,7 @@ const mode = 'insensitive' as const
 type TextField = 'title' | 'description' | 'venueName' | 'suburb' | 'venueAddress'
 
 function fieldContains(field: TextField, needles: string[]): Prisma.EventWhereInput[] {
-  return needles.map((word) => ({ [field]: { contains: word, mode } }))
+  return needles.filter((w) => !/[%_\\]/.test(w)).map((word) => ({ [field]: { contains: word, mode } }))
 }
 
 function wordClause(word: string): Prisma.EventWhereInput {
@@ -86,7 +86,7 @@ function wordClause(word: string): Prisma.EventWhereInput {
  * one junk or second-intent word can no longer zero the whole sentence.
  */
 export function askTextWhere(keywords: string[], lgbtiq: boolean, mode: 'and' | 'or' = 'and'): Prisma.EventWhereInput {
-  const words = keywords.map((word) => word.toLowerCase()).filter(Boolean)
+  const words = keywords.flatMap((word) => publicSearchWords(word)) // LIKE wildcards never ride a contains arm (RED 795 M8)
   const required = words.filter((word) => !isLgbtiTerm(word))
   const widen = lgbtiq || words.some((word) => isLgbtiTerm(word))
   const parts: Prisma.EventWhereInput[] = required.map(wordClause)

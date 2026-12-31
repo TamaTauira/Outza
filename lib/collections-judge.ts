@@ -69,35 +69,42 @@ function transportCollection(raw: JudgeCollection, rawIndex: number, events: Jud
   }
 }
 
-/** Chunk raw collections into judge-door-sized parts, identity-tagged. */
+/** Chunk raw collections into judge-door-sized parts, identity-tagged.
+ * Linear (RED 795 H4): each event is transported and measured
+ * once; slice/part byte totals are cumulative, never re-serialised. */
 export function planJudgeParts(raw: JudgeCollection[]): JudgePart[][] {
   const parts: JudgePart[][] = []
   let part: JudgePart[] = []
   let partEvents = 0
-  const flush = () => { if (part.length) { parts.push(part); part = []; partEvents = 0 } }
-  raw.forEach((collection, rawIndex) => {
+  let partBytes = 2
+  const flush = () => { if (part.length) { parts.push(part); part = []; partEvents = 0; partBytes = 2 } }
+  for (let rawIndex = 0; rawIndex < raw.length; rawIndex++) {
+    const collection = raw[rawIndex]
     const events = Array.isArray(collection.events) ? collection.events : []
-    // Slice one collection by events/bytes first.
+    const transported = events.map(transportEvent)
+    const overhead = byteLen(transportCollection(collection, rawIndex, []))
     const slices: JudgeCollection[] = []
     let slice: JudgeEvent[] = []
-    for (const ev of events) {
-      const candidate = transportCollection(collection, rawIndex, [...slice, ev])
-      if (slice.length && (slice.length >= MAX_PART_EVENTS || byteLen(candidate) > MAX_PART_BYTES)) {
-        slices.push(transportCollection(collection, rawIndex, slice))
-        slice = []
+    let sliceBytes = overhead
+    transported.forEach((ev) => {
+      const evBytes = byteLen(ev) + 1
+      if (slice.length && (slice.length >= MAX_PART_EVENTS || sliceBytes + evBytes > MAX_PART_BYTES)) {
+        slices.push({ ...transportCollection(collection, rawIndex, []), events: slice })
+        slice = []; sliceBytes = overhead
       }
-      slice.push(ev)
-    }
-    if (slice.length || !events.length) slices.push(transportCollection(collection, rawIndex, slice))
+      slice.push(ev); sliceBytes += evBytes
+    })
+    if (slice.length || !events.length) slices.push({ ...transportCollection(collection, rawIndex, []), events: slice })
     for (const sliced of slices) {
-      const entry = { rawIndex, collection: sliced }
+      const entryBytes = byteLen(sliced) + 1
       if (part.length && (part.length >= MAX_PART_COLLECTIONS
         || partEvents + sliced.events.length > MAX_PART_EVENTS
-        || byteLen([...part.map((p) => p.collection), sliced]) > MAX_PART_BYTES)) flush()
-      part.push(entry)
+        || partBytes + entryBytes > MAX_PART_BYTES)) flush()
+      part.push({ rawIndex, collection: sliced })
       partEvents += sliced.events.length
+      partBytes += entryBytes
     }
-  })
+  }
   flush()
   return parts
 }
@@ -123,6 +130,10 @@ export async function judgeGuestCollections(
   sleepImpl: (ms: number) => Promise<unknown> = sleep,
   randomImpl: () => number = Math.random,
 ): Promise<{ judged: JudgeCollection[]; dropped: number } | null> {
+  // Aggregate wait budget (RED 795 H4): retries and 413 splits
+  // share one total, so a hostile Retry-After cannot park the
+  // guest list for many minutes across attempts.
+  const budget = { waitedMs: 0, maxWaitMs: 120_000 }
   const judgePart = async (part: JudgePart[], attempt = 0): Promise<JudgeCollection[] | null> => {
     const res = await fetchImpl('/api/collections/judge', {
       method: 'POST',
@@ -134,11 +145,19 @@ export async function judgeGuestCollections(
       // Retry-After in full (the judge limit window is a
       // minute), jittered so tabs/clients do not retry in
       // lockstep; network failures back off exponentially.
-      const retryAfter = res ? Number(res.headers.get('retry-after')) : NaN
-      const base = Number.isFinite(retryAfter) && retryAfter > 0
-        ? Math.min(retryAfter, 65) * 1000
+      const retryRaw = res ? res.headers.get('retry-after') : null
+      const retrySec = retryRaw && /^\d+$/.test(retryRaw.trim())
+        ? Number(retryRaw.trim())
+        : retryRaw && !Number.isNaN(Date.parse(retryRaw))
+          ? Math.max(0, Math.ceil((Date.parse(retryRaw) - Date.now()) / 1000))
+          : NaN
+      const base = Number.isFinite(retrySec) && retrySec > 0
+        ? Math.min(retrySec, 65) * 1000
         : Math.min(500 * 2 ** attempt, 30_000)
-      await sleepImpl(base + Math.floor(randomImpl() * 1000))
+      const wait = base + Math.floor(randomImpl() * 1000)
+      if (budget.waitedMs + wait > budget.maxWaitMs) return null
+      budget.waitedMs += wait
+      await sleepImpl(wait)
       return judgePart(part, attempt + 1)
     }
     if (res?.status === 413) {
@@ -170,6 +189,9 @@ export async function judgeGuestCollections(
     // Alignment signal (RED 793 H4/Low): a short answer is a
     // failed judge, never a shifted list.
     if (data.collections.length !== part.length || (data.droppedCollections ?? 0) > 0) return null
+    // Identity verify (RED 795 H4): every judged collection
+    // must carry the placeholder id it was sent with.
+    if (data.collections.some((c, i) => c.id !== part[i].collection.id)) return null
     return data.collections
   }
 
@@ -186,7 +208,8 @@ export async function judgeGuestCollections(
     })
   }
   const judged: JudgeCollection[] = []
-  raw.forEach((collection, rawIndex) => {
+  for (let rawIndex = 0; rawIndex < raw.length; rawIndex++) {
+    const collection = raw[rawIndex]
     const answer = byRaw.get(rawIndex)
     const rawEvents = Array.isArray(collection.events) ? collection.events : []
     if (!answer) {
@@ -195,18 +218,28 @@ export async function judgeGuestCollections(
         id: collection.id, name: 'Collection', updatedAt: collection.updatedAt ?? 0,
         events: rawEvents.map((ev) => tombstoneEvent(ev)),
       })
-      return
+      continue
     }
-    // Restore raw event ids positionally; a server-dropped or
-    // invalid event tombstones in place, never shifts the rest.
-    const events = rawEvents.map((ev, i) => {
+    // Restore raw event ids only where identity verifies
+    // (RED 795 H4): the judged sequence must carry the
+    // transport id sent for each position, or a known
+    // invalid/held placeholder (tombstoned in place). Any
+    // other id is a misaligned answer and fails closed.
+    if (answer.events.length !== rawEvents.length) return null
+    const events: JudgeEvent[] = []
+    for (let i = 0; i < rawEvents.length; i++) {
+      const ev = rawEvents[i]
       const judgedEvent = answer.events[i]
-      if (!judgedEvent) { dropped += 1; return tombstoneEvent(ev) }
-      return { ...judgedEvent, id: ev.id }
-    })
-    if (answer.events.length < rawEvents.length) dropped += rawEvents.length - answer.events.length
+      const expected = transportEvent(ev).id
+      if (judgedEvent.id === 'invalid-snapshot' || judgedEvent.id === 'held-back-snapshot') {
+        dropped += 1
+        events.push(tombstoneEvent(ev))
+      } else if (judgedEvent.id === expected) {
+        events.push({ ...judgedEvent, id: ev.id })
+      } else return null
+    }
     judged.push({ ...answer, id: collection.id, events })
-  })
+  }
   return { judged, dropped }
 }
 

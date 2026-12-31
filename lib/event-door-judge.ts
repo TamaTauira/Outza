@@ -6,7 +6,7 @@ export const EVENT_DOOR_SELECT = {
   id: true, title: true, description: true, venueName: true, venueAddress: true,
   organiserName: true, communityKey: true, communityFlags: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, suburb: true,
   deletedAt: true, approvalState: true, hidden: true, moderationStatus: true,
-  status: true, duplicateOfId: true,
+  status: true, duplicateOfId: true, updatedAt: true,
 } as const
 
 type DoorRow = {
@@ -14,7 +14,7 @@ type DoorRow = {
   venueAddress?: string | null; organiserName?: string | null; communityKey?: string | null
   communityFlags?: string[] | null; locationVisibility?: string | null; childrenInImage?: boolean | null; imageKidSafe?: boolean | null; suburb?: string | null; deletedAt?: Date | string | null
   approvalState?: string | null; hidden?: boolean | null; moderationStatus?: string | null
-  status?: string | null; duplicateOfId?: string | null
+  status?: string | null; duplicateOfId?: string | null; updatedAt?: Date | string | null
 }
 
 function otherwisePublic(row: DoorRow): boolean {
@@ -24,8 +24,12 @@ function otherwisePublic(row: DoorRow): boolean {
 }
 
 function pathFor(row: DoorRow): string {
-  return isSchoolTreatmentRow(row) ? `/events/listing-${row.id}` : eventPath(redactCommunityPublic(row))
+  // Cancelled rows disclose no title slug (RED 795 M7,
+  // declared safety behaviour): generic listing path, like
+  // school rows.
+  return isSchoolTreatmentRow(row) || isCancelledStatus(row.status) ? `/events/listing-${row.id}` : eventPath(redactCommunityPublic(row))
 }
+export const DUPLICATE_CHAIN_CAP = 32
 
 
 /**
@@ -42,20 +46,20 @@ export async function resolveDuplicateChain(startId: string, firstId: string): P
         SELECT id, title, description, "venueName", "venueAddress", "organiserName",
           "communityKey", "communityFlags", "locationVisibility", "childrenInImage",
           "imageKidSafe", suburb, "deletedAt", "approvalState", hidden,
-          "moderationStatus", status, "duplicateOfId", 0 AS depth, ARRAY[id] AS path
+          "moderationStatus", status, "duplicateOfId", "updatedAt", 0 AS depth, ARRAY[id] AS path
         FROM "Event" WHERE id = ${firstId}
         UNION ALL
         SELECT e.id, e.title, e.description, e."venueName", e."venueAddress", e."organiserName",
           e."communityKey", e."communityFlags", e."locationVisibility", e."childrenInImage",
           e."imageKidSafe", e.suburb, e."deletedAt", e."approvalState", e.hidden,
-          e."moderationStatus", e.status, e."duplicateOfId", c.depth + 1, c.path || e.id
+          e."moderationStatus", e.status, e."duplicateOfId", e."updatedAt", c.depth + 1, c.path || e.id
         FROM "Event" e JOIN chain c ON e.id = c."duplicateOfId"
-        WHERE c.depth < 32 AND NOT (e.id = ANY(c.path)) AND e.id <> ${startId}
+        WHERE c.depth < ${DUPLICATE_CHAIN_CAP} AND NOT (e.id = ANY(c.path)) AND e.id <> ${startId}
       )
       SELECT id, title, description, "venueName", "venueAddress", "organiserName",
         "communityKey", "communityFlags", "locationVisibility", "childrenInImage",
         "imageKidSafe", suburb, "deletedAt", "approvalState", hidden,
-        "moderationStatus", status, "duplicateOfId"
+        "moderationStatus", status, "duplicateOfId", "updatedAt"
       FROM chain ORDER BY depth ASC
     `
     if (!rows.length) return null
@@ -94,6 +98,13 @@ export async function publicEventDoorPath(row: DoorRow | null | undefined): Prom
     if (isCancelledStatus(row.status)) return null
     const target = judgedChainFinal(await resolveDuplicateChain(row.id, row.duplicateOfId))
     if (!target) return null
+    // TOCTOU (RED 795 M7): re-read the final row's version;
+    // if it changed since judging, disclose nothing this
+    // request rather than a slug judged on stale state.
+    if (target.updatedAt) {
+      const fresh = await prisma.event.findUnique({ where: { id: target.id }, select: { updatedAt: true, duplicateOfId: true, status: true } }).catch(() => null)
+      if (!fresh || fresh.duplicateOfId || new Date(fresh.updatedAt).getTime() !== new Date(target.updatedAt).getTime()) return null
+    }
     return pathFor(target)
   }
   if (isCancelledStatus(row.status)) return pathFor(row)

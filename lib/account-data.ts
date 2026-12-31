@@ -118,7 +118,7 @@ export const NEWSLETTER_CLICKS_PER_SEND_CAP = 50
 
 function capped<T>(items: T[] | undefined, total: number | undefined) {
   const list = items ?? []
-  const full = total ?? list.length
+  const full = Math.max(total ?? list.length, list.length) // list/count race can never report total < returned (RED 795 M5)
   return { total: full, returned: list.length, truncated: full > list.length, items: list }
 }
 
@@ -214,7 +214,7 @@ export function buildConsumerExport(input: ExportInput) {
       createdAt: iso(input.user.createdAt),
       updatedAt: iso(input.user.updatedAt),
     },
-    truncation: Object.fromEntries(Object.entries(input.sectionTotals ?? {}).map(([k, v]) => [k, { total: v.total, returned: v.returned, truncated: v.total > v.returned }])),
+    truncation: Object.fromEntries(Object.entries(input.sectionTotals ?? {}).map(([k, v]) => { const total = Math.max(v.total, v.returned); return [k, { total, returned: v.returned, truncated: total > v.returned }] })),
     savedEvents: input.savedEvents.map((s) => ({ savedAt: iso(s.createdAt), event: eventSummary(s.event) })),
     attendances: input.attendances.map((a) => ({ markedAt: iso(a.createdAt), event: eventSummary(a.event) })),
     collections: input.collections.map((c) => ({

@@ -12,7 +12,7 @@ import {
 } from '@/lib/collections-scope'
 import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
 import { judgeGuestCollections } from '@/lib/collections-judge'
-import { redactSchoolNames, titleHeldBack } from '@/lib/community-shared'
+import { redactSchoolNames, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 import { decodeCollectionLink as decodeLink, encodeCollectionLink as encodeLink, sanitiseCollectionLinkEvent } from '@/lib/collection-link'
 export { snapshotStatusHeld } from '@/lib/collection-link'
 
@@ -62,7 +62,20 @@ export function decodeCollectionLink(token: unknown): { name: string; events: Co
  * one person's collections on every later account in the same browser.
  */
 
-type PendingOps = { upserts: Collection[]; deletes: string[] }
+type PendingDelete = { id: string; at: number }
+type PendingOps = { upserts: Collection[]; deletes: PendingDelete[] }
+
+/** Cross-tab lock (RED 795 H4): queue read-modify-write, drain
+ * reconciliation and guest judge write-back run under one Web
+ * Lock where available, so two tabs cannot interleave them. */
+async function withCollectionsLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? (navigator as { locks?: { request: (name: string, cb: () => Promise<T>) => Promise<T> } }).locks : undefined
+  return locks ? locks.request('vibepeep-collections', fn) : fn()
+}
+const validOpId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,80}$/.test(id)
+const validUpsert = (c: Collection) => validOpId(c.id) && !!c.name?.trim() && Array.isArray(c.events) && c.events.length <= 500
+  && c.events.every((e) => e && typeof e.id === 'string' && /^[\w-]{1,120}$/.test(e.id) && typeof e.title === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(e.date ?? '') && typeof e.venueName === 'string')
 
 const stamp = (c: Collection): Collection => ({ ...c, updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0 })
 
@@ -87,10 +100,19 @@ function writeList(key: string | null, list: Collection[]) {
 function readPending(userId: string): PendingOps {
   try {
     const v = JSON.parse(localStorage.getItem(collectionsPendingKey(userId)) ?? '{}') as { upserts?: unknown; deletes?: unknown }
-    return {
-      upserts: saneCollections<Collection>(v?.upserts).map(stamp),
-      deletes: Array.isArray(v?.deletes) ? v.deletes.filter((x): x is string => typeof x === 'string') : [],
-    }
+    const rawDeletes = Array.isArray(v?.deletes) ? v.deletes : []
+    // Legacy string deletes migrate once to versioned deletes
+    // stamped at migration, then keep that stamp (RED 795 H3).
+    const deletes: PendingDelete[] = rawDeletes.flatMap((x) => {
+      if (typeof x === 'string') return [{ id: x, at: Date.now() }]
+      if (x && typeof x === 'object' && typeof (x as PendingDelete).id === 'string') {
+        return [{ id: (x as PendingDelete).id, at: typeof (x as PendingDelete).at === 'number' ? (x as PendingDelete).at : Date.now() }]
+      }
+      return []
+    })
+    const ops = { upserts: saneCollections<Collection>(v?.upserts).map(stamp), deletes }
+    if (rawDeletes.some((x) => typeof x === 'string')) writePending(userId, ops)
+    return ops
   } catch {
     return { upserts: [], deletes: [] }
   }
@@ -106,11 +128,11 @@ function queueOps(userId: string, changed: Collection[], deletedIds: string[]) {
   const ops = readPending(userId)
   for (const c of changed) {
     ops.upserts = [...ops.upserts.filter((x) => x.id !== c.id), c]
-    ops.deletes = ops.deletes.filter((id) => id !== c.id)
+    ops.deletes = ops.deletes.filter((d) => d.id !== c.id)
   }
   for (const id of deletedIds) {
     ops.upserts = ops.upserts.filter((x) => x.id !== id)
-    if (!ops.deletes.includes(id)) ops.deletes.push(id)
+    ops.deletes = [...ops.deletes.filter((d) => d.id !== id), { id, at: Date.now() }]
   }
   writePending(userId, ops)
 }
@@ -128,28 +150,39 @@ type ServerState =
  * then, and nothing is read or written under a stale owner.
  */
 async function fetchServerCollections(userId: string): Promise<ServerState> {
-  // Page through a large account (RED 793 H3): truncated means
-  // another page exists, not a wedge. Bounded at 100 pages.
+  // Cursor paging with dedupe (RED 795 H3): keyset pages, ids
+  // seen once, bounded at 400 pages so an account past 1,000
+  // collections still syncs whole.
   const all: Collection[] = []
+  const seen = new Set<string>()
   let incomplete = false
-  let offset: number | null = 0
-  for (let page = 0; page < 100 && offset !== null; page++) {
-    const loaded: Awaited<ReturnType<typeof readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextOffset?: number | null }>>> = await readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextOffset?: number | null }>(
-      `/api/me/collections?owner=${encodeURIComponent(userId)}&offset=${offset}`)
+  let cursor: string | null = null
+  let truncated = false
+  for (let page = 0; page < 400; page++) {
+    const loaded: Awaited<ReturnType<typeof readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextCursor?: string | null }>>> = await readJson<{ collections: Collection[]; available?: boolean; truncated?: boolean; incomplete?: boolean; nextCursor?: string | null }>(
+      `/api/me/collections?owner=${encodeURIComponent(userId)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
     if (!loaded.ok) {
       if (loaded.reason === 'http' && loaded.status === 409) return { state: 'stale' }
       if (loaded.reason === 'network') return { state: 'offline' }
       return { state: 'unavailable' }
     }
     if (loaded.data?.available === false) return { state: 'unavailable' }
-    all.push(...saneCollections<Collection>(loaded.data.collections).map(stamp))
+    for (const c of saneCollections<Collection>(loaded.data.collections).map(stamp)) {
+      if (seen.has(c.id)) { incomplete = true; continue }
+      seen.add(c.id)
+      all.push(c)
+    }
     incomplete = incomplete || loaded.data.incomplete === true
-    offset = loaded.data.truncated === true && typeof loaded.data.nextOffset === 'number' ? loaded.data.nextOffset : null
+    const next: string | null = loaded.data.truncated === true && typeof loaded.data.nextCursor === 'string' ? loaded.data.nextCursor : null
+    if (loaded.data.truncated === true && (!next || next === cursor)) { truncated = true; break }
+    cursor = next
+    if (!cursor) break
+    if (page === 399) truncated = true
   }
-  return { state: 'ok', collections: all, truncated: offset !== null, incomplete }
+  return { state: 'ok', collections: all, truncated, incomplete }
 }
 
-type PushResult = 'ok' | 'retry' | 'stale'
+type PushResult = 'ok' | 'retry' | 'stale' | 'invalid'
 
 async function postCollection(userId: string, body: Record<string, unknown>): Promise<PushResult> {
   try {
@@ -159,6 +192,11 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
       body: JSON.stringify({ ...body, ownerId: userId }),
     })
     if (res.ok) return 'ok'
+    const data = await res.json().catch(() => null) as { code?: string; error?: string } | null
+    // Permanently invalid / stale-version ops retire (RED 795
+    // H3): retrying a long-id or malformed op forever wedges
+    // the queue behind it.
+    if (data?.code === 'invalid_collection' || data?.code === 'invalid_delete' || data?.code === 'stale_version') return 'invalid'
     if (res.status === 409) return 'stale'
     // Every other failure keeps the op queued. A refusal at this layer
     // is indistinguishable from a transient failure (an expired session
@@ -184,6 +222,10 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
  * what was pushed.
  */
 async function drainPending(userId: string): Promise<boolean> {
+  return withCollectionsLock(() => drainPendingLocked(userId))
+}
+
+async function drainPendingLocked(userId: string): Promise<boolean> {
   const ops = readPending(userId)
   if (!ops.upserts.length && !ops.deletes.length) return true
   const server = await fetchServerCollections(userId)
@@ -204,10 +246,10 @@ async function drainPending(userId: string): Promise<boolean> {
     return at !== undefined && c.updatedAt < at
   }
   const stale = new Set(staleUpsertIds(server.collections, ops.upserts))
-  const liveUpserts = ops.upserts.filter((c) => !stale.has(c.id) && (!partialRead || serverTs.has(c.id)))
+  const liveUpserts = ops.upserts.filter((c) => validUpsert(c) && !stale.has(c.id) && (!partialRead || serverTs.has(c.id)))
 
   const failedUpserts: Collection[] = []
-  const failedDeletes: string[] = []
+  const failedDeletes: PendingDelete[] = []
   const pushedUpserts = new Map<string, { at: number; json: string }>()
   const pushedDeletes = new Set<string>()
   let aborted = false
@@ -225,19 +267,20 @@ async function drainPending(userId: string): Promise<boolean> {
     if (r === 'retry') failedUpserts.push(c)
     else pushedUpserts.set(c.id, { at: c.updatedAt, json: JSON.stringify(c) })
   }
-  for (const id of ops.deletes) {
+  for (const del of ops.deletes) {
+    if (!validOpId(del.id)) continue // invalid op retires
     if (aborted) {
-      failedDeletes.push(id)
+      failedDeletes.push(del)
       continue
     }
-    const r = await postCollection(userId, { deleteId: id })
+    const r = await postCollection(userId, { deleteId: del.id, deleteUpdatedAt: del.at })
     if (r === 'stale') {
       aborted = true
-      failedDeletes.push(id)
+      failedDeletes.push(del)
       continue
     }
-    if (r === 'retry') failedDeletes.push(id)
-    else pushedDeletes.add(id)
+    if (r === 'retry') failedDeletes.push(del)
+    else pushedDeletes.add(del.id)
   }
   const now = readPending(userId)
   // Build the surviving queue from the FRESH queue, not from this
@@ -262,10 +305,12 @@ async function drainPending(userId: string): Promise<boolean> {
     if (!now.upserts.some((x) => x.id === c.id) && !upserts.some((x) => x.id === c.id)) upserts.push(c)
   }
   const deletes = [...failedDeletes]
-  for (const id of now.deletes) {
-    if (!pushedDeletes.has(id) && !deletes.includes(id)) deletes.push(id)
+  for (const del of now.deletes) {
+    if (!validOpId(del.id)) continue
+    if (!pushedDeletes.has(del.id) && !deletes.some((d) => d.id === del.id)) deletes.push(del)
   }
-  writePending(userId, { upserts: upserts.filter((c) => !deletes.includes(c.id)), deletes })
+  const deleteIds = new Set(deletes.map((d) => d.id))
+  writePending(userId, { upserts: upserts.filter((c) => validUpsert(c) && !deleteIds.has(c.id)), deletes })
   return true
 }
 
@@ -273,7 +318,7 @@ async function drainPending(userId: string): Promise<boolean> {
 const accountChains = new Map<string, Promise<void>>()
 function enqueueAccountTask(userId: string, task: () => Promise<void>): Promise<void> {
   const prev = accountChains.get(userId) ?? Promise.resolve()
-  const next = prev.then(task, task)
+  const next: Promise<void> = prev.then(task, task)
   accountChains.set(userId, next)
   void next.finally(() => {
     if (accountChains.get(userId) === next) accountChains.delete(userId)
@@ -299,18 +344,18 @@ export function syncCollectionsWithAccount(userId: string): Promise<void> {
     if (!(await drainPending(userId))) collectionsSyncMissed = true
     const server = await fetchServerCollections(userId)
     if (server.state === 'stale') return
-    if (server.state !== 'ok' || server.truncated) {
-      // Offline/unavailable, or paging exhausted: keep the
-      // device cache and queue. An incomplete (malformed-tail)
-      // list still syncs — aligning the cache is the recovery
-      // path out of the wedge (RED 793 H3), pending ops merge
-      // over it below.
+    if (server.state !== 'ok' || server.truncated || server.incomplete) {
+      // Incomplete overwrite guard (RED 795 H3): a malformed/
+      // truncated-tail page never replaces the device cache —
+      // aligning to it would drop snapshots the server still
+      // holds, and a later upsert from that cache would erase
+      // them server-side. Deletes/upserts already drained.
       collectionsSyncMissed = true
       return
     }
     collectionsSyncMissed = false
     const pending = readPending(userId)
-    const merged = mergeServerCollections(server.collections, pending.upserts, pending.deletes)
+    const merged = mergeServerCollections(server.collections, pending.upserts, pending.deletes.map((d) => d.id))
     writeList(collectionsStorageKey(userId), merged)
   })
   syncInFlight.set(userId, run)
@@ -353,26 +398,22 @@ export function useCollections() {
       if (!raw.length) { if (live) setCollections([]); return }
       if (judging) { judgeQueued = true; return }
       judging = true
-      void judgeGuest(raw).then((result) => {
+      void judgeGuest(raw).then(async (result) => {
         judging = false
         if (!live) return
-        // Commit race (RED 793 H4): an edit landed while judging
-        // — the judged answer is stale, discard it whole and
-        // re-judge the current stored list.
-        if (JSON.stringify(readList(activeKey)) !== rawJson) {
-          judgeQueued = false
-          syncGuest()
-          return
-        }
-        if (result) {
-          // Purge raw (RED 793 H4): the judged copy (dropped
-          // events tombstoned in place) always replaces the
-          // stored raw snapshots, so a school title/street does
-          // not sit in localStorage being re-judged every load.
+        // Cross-tab lock (RED 795 H4): recheck + write-back are
+        // atomic against another tab's commit/judge purge.
+        const outcome = await withCollectionsLock(async () => {
+          if (JSON.stringify(readList(activeKey)) !== rawJson) return 'stale' as const
+          if (!result) return 'unavailable' as const
           lastJudgedJson = JSON.stringify(result.judged)
           writeList(activeKey, result.judged)
-          setCollections(result.judged as Collection[])
-        } else setCollections([])
+          return 'written' as const
+        })
+        if (!live) return
+        if (outcome === 'stale') { judgeQueued = false; syncGuest(); return }
+        if (outcome === 'written' && result) setCollections(result.judged as Collection[])
+        else setCollections([])
         if (judgeQueued) { judgeQueued = false; syncGuest() }
       })
     }
@@ -437,9 +478,21 @@ export function useCollections() {
         name: clean, events, updatedAt: Date.now(),
       }
       commit([next, ...readList(key)], [next], [])
-      // The return value is paintable by callers (toast): never
-      // hand back a held-back or school name raw (RED 793 H4).
-      return { ...next, name: titleHeldBack(clean) ? 'Collection' : redactSchoolNames(clean) }
+      // The return value is paintable by callers (toast): name
+      // and events are judged before hand-back (RED 795 H4) —
+      // held-back events tombstone, school/street text redacts.
+      const judgedEvents = events.map((event) => {
+        const cleanEvent = sanitiseCollectionEvent(event)
+        if (titleHeldBack(cleanEvent.title) || cleanEvent.hidden || cleanEvent.duplicateOfId) {
+          return { ...cleanEvent, title: 'Listing no longer available', venueName: '', suburb: null, imageUrl: null, price: null, href: null }
+        }
+        return {
+          ...cleanEvent,
+          title: redactSchoolNames(stripStreetAddresses(cleanEvent.title)),
+          venueName: redactSchoolNames(stripStreetAddresses(cleanEvent.venueName)),
+        }
+      })
+      return { ...next, events: judgedEvents, name: titleHeldBack(clean) ? 'Collection' : redactSchoolNames(clean) }
     },
     [commit, status, userId],
   )

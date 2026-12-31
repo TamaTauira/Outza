@@ -8,6 +8,26 @@ import { restoreVerdict, type Snapshot } from '@/lib/ops/types'
 
 const EVENT_STATUS = new Set(['SCHEDULED', 'CANCELLED', 'POSTPONED', 'RESCHEDULED', 'SOLD_OUT'])
 
+/** AU-plausible coords only (RED 795 Low): 0,0, swapped
+ * lat/lng and off-continent points are refused, so an ops
+ * ruling cannot pin a listing in the ocean or overseas. */
+export function plausibleAuCoords(lat: number, lng: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lng)
+    && lat >= -44 && lat <= -10 && lng >= 112 && lng <= 154
+    && !(lat === 0 && lng === 0)
+}
+
+async function invalidate(after: Record<string, unknown>): Promise<void> {
+  // Invalidation failure is recorded on the result, never
+  // swallowed silently (RED 795 Low).
+  try {
+    const m = await import('@/lib/public-cache')
+    await m.invalidatePublicEvents()
+  } catch {
+    after.cacheInvalidationFailed = true
+  }
+}
+
 export type ApplyInput = {
   action?: string
   auditId?: string | null
@@ -69,9 +89,9 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     const lng = typeof input.patch?.lng === 'number' || (typeof input.patch?.lng === 'string' && input.patch.lng.trim() !== '')
       ? Number(input.patch.lng) : NaN
     before.event = await eventSnapshot(input.eventId)
-    if (before.event && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+    if (before.event && plausibleAuCoords(lat, lng)) {
       await prisma.event.update({ where: { id: input.eventId }, data: { latitude: lat, longitude: lng } })
-      await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+      await invalidate(after)
       after.latitude = lat
       after.longitude = lng
     }
@@ -84,18 +104,20 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     const kept = await prisma.event.findUnique({ where: { id: input.primaryId }, select: { id: true, duplicateOfId: true } })
     if (kept && kept.duplicateOfId !== input.eventId && before.event && !before.event.duplicateOfId) {
       await prisma.event.update({ where: { id: input.eventId }, data: { duplicateOfId: input.primaryId } })
-    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+    await invalidate(after)
       after.duplicateOfId = input.primaryId
     }
-    if (input.auditId) await closeAudit(input.auditId, 'APPROVED', before)
-    if (input.reportId) await closeReport(input.reportId, 'RESOLVED', before)
+    if (after.duplicateOfId !== undefined) {
+      if (input.auditId) await closeAudit(input.auditId, 'APPROVED', before)
+      if (input.reportId) await closeReport(input.reportId, 'RESOLVED', before)
+    }
     return { before, after }
   }
 
   if (action === 'publish' && input.eventId) {
     before.event = await eventSnapshot(input.eventId)
     await prisma.event.update({ where: { id: input.eventId }, data: { hidden: false, moderationStatus: 'approved' } })
-    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+    await invalidate(after)
     after.hidden = false
     after.moderationStatus = 'approved'
     return { before, after }
@@ -104,7 +126,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
   if (action === 'keep-hidden' && input.eventId) {
     before.event = await eventSnapshot(input.eventId)
     await prisma.event.update({ where: { id: input.eventId }, data: { hidden: true, moderationStatus: 'review' } })
-    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+    await invalidate(after)
     after.hidden = true
     return { before, after }
   }
@@ -120,11 +142,13 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     before.event = await eventSnapshot(input.eventId)
     if (EVENT_STATUS.has(status)) {
       await prisma.event.update({ where: { id: input.eventId }, data: { status, statusSource: 'ops' } })
-    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+    await invalidate(after)
       after.status = status
     }
-    if (input.reportId) await closeReport(input.reportId, 'RESOLVED', before)
-    if (input.auditId) await closeAudit(input.auditId, 'APPROVED', before)
+    if (after.status !== undefined) {
+      if (input.reportId) await closeReport(input.reportId, 'RESOLVED', before)
+      if (input.auditId) await closeAudit(input.auditId, 'APPROVED', before)
+    }
     return { before, after }
   }
 
@@ -136,10 +160,10 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
     // not roll into March.
     if (parsedDate && parsedDate.toISOString().slice(0, 10) === date) {
       await prisma.event.update({ where: { id: input.eventId }, data: { date: parsedDate } })
-      await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+      await invalidate(after)
       after.date = date
     }
-    if (input.reportId) await closeReport(input.reportId, 'RESOLVED', before)
+    if (after.date !== undefined && input.reportId) await closeReport(input.reportId, 'RESOLVED', before)
     return { before, after }
   }
 
@@ -229,7 +253,7 @@ export async function applyOpsAction(input: ApplyInput): Promise<{ before: Snaps
         const value = input.value ?? change.proposedValue
         await prisma.venue.update({ where: { id: input.venueId }, data: { [field]: value } as Prisma.VenueUpdateInput })
         await prisma.venueProfileChange.update({ where: { id: change.id }, data: { status: 'APPROVED', reviewedAt: new Date() } })
-        await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+        await invalidate(after)
         after.field = field
       }
     }
@@ -285,6 +309,7 @@ async function closeReport(id: string, status: 'RESOLVED' | 'DISMISSED', before:
  * restore still skips it. See restoreVerdict in lib/ops/types.ts.
  */
 export async function restoreSnapshot(snapshot: Snapshot): Promise<void> {
+  const after: Record<string, unknown> = {}
   const failures: string[] = []
 
   // Runs one conditional restore. True when the row was put back —
@@ -396,7 +421,7 @@ export async function restoreSnapshot(snapshot: Snapshot): Promise<void> {
       })
       return { count: 1 }
     })
-    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+    await invalidate(after)
   }
   if (snapshot.eventReport) {
     const report = snapshot.eventReport

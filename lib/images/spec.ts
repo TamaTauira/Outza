@@ -12,6 +12,7 @@ export function normaliseBindingUrl(value: string | null | undefined): string | 
   if (!trimmed) return null
   try {
     const url = new URL(trimmed)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
     url.hostname = url.hostname.toLowerCase().replace(/\.$/, '')
     if ((url.protocol === 'https:' && url.port === '443') || (url.protocol === 'http:' && url.port === '80')) url.port = ''
     // Fragment never changes the fetched picture; userinfo
@@ -24,19 +25,30 @@ export function normaliseBindingUrl(value: string | null | undefined): string | 
     // itself never carries a password into a manifest or log.
     const canonCred = (v: string) => { try { return encodeURIComponent(decodeURIComponent(v)) } catch { return v } }
     let userinfo = ''
-    if (url.username) {
-      const cred = `${canonCred(url.username)}${url.password ? `:${canonCred(url.password)}` : ''}`
-      let hash = 0xcbf29ce484222325n
-      for (let i = 0; i < cred.length; i++) { hash ^= BigInt(cred.charCodeAt(i)); hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn }
-      userinfo = `cred-${hash.toString(16)}@`
+    if (url.username || url.password) {
+      // Username-only, empty-password and password spellings
+      // are distinct credentials; the separator records which.
+      // Two independent 64-bit lanes (FNV-1a + splitmix-style
+      // finaliser over a second seed) — a 128-bit client-safe
+      // digest, no password in the binding string.
+      const cred = `${canonCred(url.username)}\u0000${url.password ? `p:${canonCred(url.password)}` : url.href.includes('@') && /:[^@]*@/.test(url.href.slice(url.href.indexOf('//'))) ? 'empty:' : 'none:'}`
+      let h1 = 0xcbf29ce484222325n
+      let h2 = 0x9e3779b97f4a7c15n
+      for (let i = 0; i < cred.length; i++) {
+        const c = BigInt(cred.charCodeAt(i))
+        h1 = ((h1 ^ c) * 0x100000001b3n) & 0xffffffffffffffffn
+        h2 = ((h2 + c) * 0xbf58476d1ce4e5b9n) & 0xffffffffffffffffn
+        h2 ^= h2 >> 27n
+      }
+      userinfo = `cred-${h1.toString(16).padStart(16, '0')}${h2.toString(16).padStart(16, '0')}@`
     }
     let path = url.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
     try { path = path.split('/').map((seg) => encodeURIComponent(decodeURIComponent(seg))).join('/') } catch { /* keep raw path */ }
-    const params = [...url.searchParams.entries()].sort(([a, av], [b, bv]) => a.localeCompare(b) || av.localeCompare(bv))
+    const params = [...url.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b)) // stable: duplicate-key order is semantic
     const query = params.length ? `?${new URLSearchParams(params).toString()}` : ''
     return `${url.protocol}//${userinfo}${url.host}${path}${query}`
   } catch {
-    return trimmed.replace(/\/+$/, '')
+    return null // invalid/non-http spellings never bind (RED 795 M4)
   }
 }
 

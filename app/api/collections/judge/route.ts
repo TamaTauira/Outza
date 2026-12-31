@@ -14,6 +14,11 @@ const MAX_EVENTS = 500
 const MAX_TOTAL_EVENTS = 500
 const MAX_BODY_BYTES = 256_000
 
+const invalidPlaceholder = (): CollectionSnapshot => ({
+  id: 'invalid-snapshot', title: '', date: '1970-01-01', time: null, venueName: '',
+  suburb: null, city: null, category: null, imageUrl: null, isFree: false, price: null, href: null,
+})
+
 function cleanSnapshot(raw: unknown): CollectionSnapshot | null {
   if (!raw || typeof raw !== 'object') return null
   const e = raw as Record<string, unknown>
@@ -49,10 +54,14 @@ export async function POST(req: Request) {
   let droppedCollections = 0
   let invalidEvents = 0
   if (typeof body.token === 'string') {
+    // Token cap before decode (RED 795 Low).
+    if (body.token.length > 200_000) return NextResponse.json({ available: false, error: 'token-too-large' }, { status: 413, headers: { 'cache-control': 'no-store' } })
     const decoded = decodeCollectionLink(body.token)
     if (!decoded) return NextResponse.json({ available: false }, { status: 400, headers: { 'cache-control': 'no-store' } })
     if (decoded.events.length > MAX_TOTAL_EVENTS) return NextResponse.json({ available: false, error: 'too-many-events', totalEvents: decoded.events.length }, { status: 413, headers: { 'cache-control': 'no-store' } })
-    collections = [{ id: 'shared', name: decoded.name, events: decoded.events.map(cleanSnapshot).filter((e): e is CollectionSnapshot => !!e) }]
+    const cleanedToken = decoded.events.map(cleanSnapshot)
+    invalidEvents += cleanedToken.filter((e) => !e).length
+    collections = [{ id: 'shared', name: decoded.name, events: cleanedToken.map((e) => e ?? invalidPlaceholder()) }]
   } else if (Array.isArray(body.collections)) {
     if (body.collections.length > MAX_COLLECTIONS) return NextResponse.json({ available: false }, { status: 413, headers: { 'cache-control': 'no-store' } })
     collections = body.collections.flatMap((raw) => {
@@ -67,8 +76,10 @@ export async function POST(req: Request) {
       if (c.events.length > MAX_EVENTS) return [{ id: c.id, name: 'Collection', events: Array.from({ length: MAX_TOTAL_EVENTS + 1 }, () => cleanSnapshot({ id: 'oversized', date: '1970-01-01' })!), updatedAt: 0 }]
       const cleanedEvents = c.events.map(cleanSnapshot)
       invalidEvents += cleanedEvents.filter((e) => !e).length
+      // Invalid events tombstone in place (RED 795 H4): a
+      // placeholder keeps every later event at its own index.
       return [{ id: c.id, name: titleHeldBack(c.name) ? 'Collection' : c.name.slice(0, 80),
-        events: cleanedEvents.filter((e): e is CollectionSnapshot => !!e),
+        events: cleanedEvents.map((e) => e ?? invalidPlaceholder()),
         updatedAt: typeof c.updatedAt === 'number' ? c.updatedAt : 0 }]
     })
   } else {

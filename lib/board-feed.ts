@@ -12,7 +12,7 @@ import { collapseShowings, hiddenFromPublic, sameShowing, type PublicSession } f
 import { correctPin, placeFromText } from '@/lib/venue-place'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields } from '@/lib/community-shared'
+import { PUBLIC_EVENT_AND, titleHeldBack, looksLikeStreetAddress, publicAddressMatch, publicDescriptionMatch, publicSearchWordsMatch, presentedSuburbMatches, publicSearchWords, publicVenueMatch, redactCommunityPublic, schoolContentTreatment, stripCommunityGateFields } from '@/lib/community-shared'
 import { priceWhere } from '@/lib/ai-search-query'
 import { tagForms } from '@/lib/ai-search-rank'
 import { minutesOf } from '@/lib/listing-window'
@@ -85,7 +85,10 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
   if (a.venueId) where.venueId = a.venueId
   const and: Prisma.EventWhereInput[] = []
   if (a.search) {
-    const words = a.search.split(/\s+/).map((w) => w.trim()).filter((w) => w.length > 1).slice(0, 6)
+    const words = publicSearchWords(a.search)
+    // Punctuation/wildcard-only search matches nothing, never
+    // the whole board (RED 795 M2/M8).
+    if (!words.length) and.push({ id: '__no_search_match__' })
     for (const w of words) {
       and.push({
         OR: [
@@ -128,7 +131,10 @@ export function boardWhere(a: BoardArgs): Prisma.EventWhereInput {
   // gathered; shapeBoard still applies the full predicate (pins included). The
   // home group is what is left over, so it cannot narrow and is shaped only.
   const areaGroup = a.suburb ? areaGroupFor(a.city, a.suburb) : undefined
-  if (a.suburb && !areaGroup) {
+  if (a.suburb && (!a.suburb.trim() || /[%_\\]/.test(a.suburb) || a.suburb.length > 80)) {
+    // Empty/wildcard suburb ask matches nothing (RED 795 M2/M8).
+    and.push({ id: '__no_suburb_match__' })
+  } else if (a.suburb && !areaGroup) {
     and.push({
       OR: [
         { suburb: a.suburb },
@@ -213,11 +219,11 @@ function shapeBoard(events: Prisma.EventGetPayload<{ select: typeof BOARD_SELECT
   // a redacted title/venue/address in SQL does not return the
   // row; every search word must be in the presented fields.
   if (search) {
-    const words = search.split(/\s+/).map((w) => w.trim()).filter((w) => w.length > 1).slice(0, 6)
+    const words = publicSearchWords(search)
     // Presented description (RED 793 M2): the redacted
     // description the detail page publishes is a search field;
     // it is stripped from the board payload right after.
-    shown = shown.filter((e) => publicSearchWordsMatch(e, words))
+    shown = words.length ? shown.filter((e) => publicSearchWordsMatch(e, words)) : []
   }
   shown = shown.map(({ description: _description, ...rest }) => rest) as typeof shown
   shown = collapseShowings(shown)
@@ -530,7 +536,7 @@ async function queryBoard(raw: string) {
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v24'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v25'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 

@@ -5,8 +5,8 @@
 const url = process.argv[2] || 'http://127.0.0.1:3456'
 const port = 9334
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function sleep(/** @type {any} */ ms) {
+  return new Promise((/** @type {any} */ resolve) => setTimeout(resolve, ms))
 }
 
 const chrome = await import('node:child_process')
@@ -27,8 +27,8 @@ chrome.spawn(
 async function page() {
   for (let i = 0; i < 40; i++) {
     try {
-      const pages = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json())
-      const found = pages.find((p) => p.type === 'page' && p.webSocketDebuggerUrl)
+      const pages = await fetch(`http://127.0.0.1:${port}/json`).then((/** @type {any} */ r) => r.json())
+      const found = pages.find((/** @type {any} */ p) => p.type === 'page' && p.webSocketDebuggerUrl)
       if (found) return found
     } catch { /* booting */ }
     await sleep(250)
@@ -40,22 +40,22 @@ const tab = await page()
 const ws = new WebSocket(tab.webSocketDebuggerUrl)
 let seq = 0
 const pending = new Map()
-ws.addEventListener('message', (event) => {
+ws.addEventListener('message', (/** @type {any} */ event) => {
   const msg = JSON.parse(event.data)
   if (msg.id && pending.has(msg.id)) {
     pending.get(msg.id)(msg)
     pending.delete(msg.id)
   }
 })
-await new Promise((resolve) => ws.addEventListener('open', resolve))
+await new Promise((/** @type {any} */ resolve) => ws.addEventListener('open', resolve))
 
-function send(method, params = {}) {
+function send(/** @type {any} */ method, /** @type {any} */ params = {}) {
   const id = ++seq
   ws.send(JSON.stringify({ id, method, params }))
-  return new Promise((resolve) => pending.set(id, resolve))
+  return new Promise((/** @type {any} */ resolve) => pending.set(id, resolve))
 }
 
-async function evaluate(expression) {
+async function evaluate(/** @type {any} */ expression) {
   const msg = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
   if (msg.result?.exceptionDetails) throw new Error(JSON.stringify(msg.result.exceptionDetails))
   return msg.result?.result?.value
@@ -75,7 +75,7 @@ async function center() {
   })()`)
 }
 
-async function shot(file) {
+async function shot(/** @type {any} */ file) {
   const box = await evaluate(`(() => {
     const r = document.querySelector('.vp-actor')?.getBoundingClientRect()
       || document.querySelector('.vp-hit')?.getBoundingClientRect()
@@ -93,11 +93,11 @@ async function shot(file) {
   const msg = await send('Page.captureScreenshot', { format: 'jpeg', quality: 85, clip: box, fromSurface: true })
   const data = msg.result?.data
   if (!data) return
-  await import('node:fs').then((fs) => fs.writeFileSync(file, Buffer.from(data, 'base64')))
+  await import('node:fs').then((/** @type {any} */ fs) => fs.writeFileSync(file, Buffer.from(data, 'base64')))
   console.log('shot', file)
 }
 
-async function clickAt(x, y) {
+async function clickAt(/** @type {any} */ x, /** @type {any} */ y) {
   await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
 }
@@ -125,7 +125,7 @@ for (let n = 0; n < 4; n++) {
 }
 
 const unique = new Set(dances)
-if (dances.some((id) => !id) || unique.size !== 4) {
+if (dances.some((/** @type {any} */ id) => !id) || unique.size !== 4) {
   console.error('expected 4 different dances, got', dances)
   process.exit(1)
 }

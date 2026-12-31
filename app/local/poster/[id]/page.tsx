@@ -4,7 +4,7 @@ import QRCode from 'qrcode'
 import { prisma } from '@/lib/db'
 import { siteUrl } from '@/lib/site-url'
 import { eventPath } from '@/lib/seo'
-import { isCancelledStatus, isHiddenFromPublic, isSchoolTreatmentRow, looksLikeStreetAddress, redactCommunityPublic, redactSchoolNames, sectionByKey, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
+import { isCancelledStatus, isHiddenFromPublic, isSchoolTreatmentRow, looksLikeStreetAddress, publicOrganiserName, redactCommunityPublic, sectionByKey, stripStreetAddresses, titleHeldBack } from '@/lib/community-shared'
 import { boardClockLine } from '@/lib/listing-window'
 
 export const dynamic = 'force-dynamic'
@@ -51,7 +51,7 @@ export default async function CommunityPosterPage({ params }: { params: Promise<
   // organiser is already withheld by redactCommunityPublic;
   // a non-school organiser ("Academy of Fine Arts") is public
   // copy and is not school-redacted into "the school".
-  const posterOrganiser = school || !safe.organiserName ? null : stripStreetAddresses(redactSchoolNames(safe.organiserName))
+  const posterOrganiser = school ? null : publicOrganiserName(safe.organiserName)
   const section = sectionByKey(ev.communityKey)
   const url = `${siteUrl()}${school ? `/events/listing-${ev.id}` : eventPath(safe)}`
   const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })

@@ -134,14 +134,14 @@ test('M7 title separators: JS and SQL arms agree on colon/semicolon/parens', () 
   assert.ok(arms.includes('private\\tevent') || arms.includes('private\tevent'), 'SQL tab arm')
 })
 
-test('M8 ticket subdomains and legitimate ports; NAT64 public stays public', () => {
+test('M8 ticket subdomains and legitimate ports; NAT64 refused whole (RED 795 M9)', () => {
   const cta = listingCta({ id: 'ev1', title: 'Gig', ticketUrl: 'https://events.humanitix.com/gig', communityKey: null, source: 'humanitix' })
   assert.equal(cta?.label, 'Get Tickets')
   assert.equal(listingCta({ id: 'ev1', title: 'Gig', ticketUrl: 'https://humanitix.com.evil.example/gig', communityKey: null })?.label, 'Get Tickets',
     'non-ticket https still leaves as a ticket link by the plain arm')
   assert.equal(safeHttpUrl('https://venue.example:8443/book'), 'https://venue.example:8443/book')
   assert.equal(safeHttpUrl('https://127.0.0.1:8443/book'), null)
-  assert.equal(isPrivateHost('64:ff9b::808:808'), false, 'NAT64 wrapping a public IPv4 is public')
+  assert.equal(isPrivateHost('64:ff9b::808:808'), true, 'NAT64 refused whole, public embedded or not')
   assert.equal(isPrivateHost('64:ff9b::a9fe:a9fe'), true, 'NAT64 wrapping metadata stays private')
   assert.equal(isPrivateHost('64:ff9b:1::808:808'), true, 'local-use NAT64 stays private')
 })

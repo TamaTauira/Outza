@@ -153,6 +153,7 @@ export async function POST(req: NextRequest) {
         if (suburbGroup.suburbs.length) or.push({ suburb: { in: suburbGroup.suburbs, mode: 'insensitive' } })
         return or.length ? { OR: or } : null
       }
+      if (/[%_\\]/.test(filters.suburb) || filters.suburb.trim().length > 80) return { id: '__no_suburb_match__' }
       return { OR: [{ suburb: { contains: filters.suburb, mode: 'insensitive' as const } }, publicAddressMatch(filters.suburb), publicVenueMatch(filters.suburb)] }
     })()
     const narrowed: Prisma.EventWhereInput[] = [
