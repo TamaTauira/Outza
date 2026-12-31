@@ -156,6 +156,8 @@ model Event {
   @@index([isLGBTI])
   @@index([suburb])
   @@index([city, date])
+  // Live in production as Event_city_date_time_id_idx (created 31 Dec 2026, snapshot-gated SQL); declared here so schema and DB cannot drift.
+  @@index([city, date, time, id])
   @@index([source])
   @@index([city, date, status])
   @@index([city, category, date])
