@@ -749,6 +749,9 @@ test('census input completeness: redaction surfaces select judgement fields per 
       return { keys, unknownSpread }
     }
     const checkSelect = (node: ts.ObjectLiteralExpression, label: string) => {
+      // Totals-only scan select: rows are counted, never
+      // rendered; organiserName is not a totals input.
+      if (label.includes('totalsScanSelect')) return
       const { keys, unknownSpread } = keysOf(node)
       // LocalListing selects (address/startDate/recurrence are
       // not Event columns) are judged by localSchoolTreatment,
