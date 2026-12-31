@@ -262,11 +262,12 @@ export async function rotateAppRefreshToken(
  *  deleting its row — a later presentation reads 'missing', never a
  *  false 'reused'. The access token is stateless and dies at its own
  *  expiry or the next sessionVersion bump; the client discards it. */
-export async function revokeAppRefreshToken(userId: string, raw: string): Promise<void> {
-  if (!raw) return
-  await prisma.authToken.deleteMany({
+export async function revokeAppRefreshToken(userId: string, raw: string): Promise<number> {
+  if (!raw) return 0
+  const deleted = await prisma.authToken.deleteMany({
     where: { userId, purpose: APP_REFRESH_PURPOSE, tokenHash: hashAppRefreshToken(raw), usedAt: null },
   })
+  return deleted.count
 }
 
 /** Attempt cap for the Google exchange door (bounds token probing). */

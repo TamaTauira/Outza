@@ -116,10 +116,10 @@ test('every account-surface door is discovered and reads its body through the ca
     const mutating = /export async function (?:POST|PUT|PATCH|DELETE)\b/.test(route)
     if (!mutating) continue
     if (noBodyDoors.has(rel)) {
-      assert.ok(!route.includes('readJsonBodyCapped'), `${rel} stays body-free (${noBodyDoors.get(rel)})`)
+      assert.ok(!/readJsonBody(?:Char)?Capped/.test(route), `${rel} stays body-free (${noBodyDoors.get(rel)})`)
       continue
     }
-    assert.ok(route.includes('readJsonBodyCapped(req,'), `${rel} reads through the capped reader`)
+    assert.ok(/readJsonBody(?:Char)?Capped\(req,/.test(route), `${rel} reads through a capped reader`)
     assert.ok(route.includes("from '@/lib/request-body'"), `${rel} caps come from lib/request-body`)
   }
   // Apple/Google: the attempt cap is taken before the body is read,
@@ -157,7 +157,21 @@ test('every account-surface door is discovered and reads its body through the ca
   const logout = read('../app/api/app/v1/auth/logout/route.ts')
   assert.ok(logout.includes("salvageJsonStringField(capped.prefix, 'refreshToken'"), 'logout salvages within the bound')
   assert.ok(logout.includes('revokeAppRefreshToken(me.id, raw)'), 'logout revokes what it parsed')
-  assert.ok(logout.indexOf('if (!raw)') < logout.indexOf('await revokeAppRefreshToken'), 'no token, no success claim')
+  assert.ok(logout.indexOf('if (!raw)') < logout.indexOf('revokeAppRefreshToken(me.id, raw)'), 'no token, no success claim')
+  assert.ok(logout.includes('deleted === 0'), 'a salvaged token answers ok only when a row actually burned')
+  // Scalar/array bodies at the defaulting doors refuse instead of
+  // minting/recording on a defaulted value.
+  for (const path of ['../app/api/me/google/route.ts', '../app/api/legal/accept/route.ts']) {
+    const route = read(path)
+    assert.ok(route.includes('Array.isArray(capped.value)'), `${path} refuses a scalar/array body`)
+  }
+  // Collections/itinerary keep character semantics through the
+  // char-capped reader — never a 3x byte loosening.
+  for (const path of ['../app/api/me/collections/route.ts', '../app/api/me/itinerary/route.ts']) {
+    const route = read(path)
+    assert.ok(route.includes('readJsonBodyCharCapped(req, MAX_BODY_CHARS)'), `${path} caps by characters`)
+    assert.ok(!route.includes('MAX_BODY_CHARS * 3'), `${path} has no byte-cap loosening`)
+  }
 })
 
 test('forgot doors take both caps on every path, including schema refusal', () => {
@@ -224,4 +238,137 @@ test('forgot issuance stops on a counter error, same generic answer', () => {
   assert.ok(door.includes('emailAttempt.unavailable'), 'email counter error stops issuance')
   const limit = read('./login-rate-limit.ts')
   assert.ok(limit.includes('unavailable: true'), 'counter error is visible in the verdict')
+})
+
+test('the refund marker rides a real unique index, in schema and provisioning SQL alike', () => {
+  // ON CONFLICT ("key") DO NOTHING is only a one-shot marker if
+  // "key" is unique. Pin the uniqueness the SQL argument rests on
+  // in both places it is declared, so a schema or provisioning
+  // drift that dropped it fails here instead of silently turning
+  // the idempotent refund back into a double refund.
+  const schema = read('../prisma/schema.prisma')
+  const model = schema.slice(schema.indexOf('model UploadRateLimit'), schema.indexOf('}', schema.indexOf('model UploadRateLimit')))
+  assert.ok(/key\s+String\s+@id/.test(model), 'UploadRateLimit.key is the primary key in the schema')
+  const sql = read('../prisma/sql/20261231_ensure_aux_tables.sql')
+  assert.ok(sql.includes('CONSTRAINT "UploadRateLimit_pkey" PRIMARY KEY ("key")'), 'provisioning SQL creates the key primary key')
+  const upload = read('./upload-rate-limit.ts')
+  assert.ok(upload.includes('ON CONFLICT ("key") DO NOTHING'), 'the marker conflict target is that unique key')
+})
+
+test('every app/api route is enumerated: handler forms, reader forms and cap values, exact counts', () => {
+  // The account-surface classification above only ever saw its own
+  // surfaces, in one handler spelling, through one reader spelling.
+  // This census walks ALL of app/api and pins the exact shape of
+  // the whole tree: a new route, a handler spelled a new way
+  // (const/destructured/re-export), a body read through a new form
+  // (clone, alias, arrayBuffer), or a cap value changed or added
+  // fails here and must be classified consciously, with the counts
+  // updated in the same change.
+  const apiRoot = fileURLToPath(new URL('../app/api/', import.meta.url))
+  const routes: string[] = []
+  const walk = (dir: string, rel: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(join(dir, entry.name), childRel)
+      else if (entry.name === 'route.ts') routes.push(childRel)
+    }
+  }
+  walk(apiRoot, '')
+  assert.equal(routes.length, 182, 'route count')
+  const handlerForms: Record<string, number> = {}
+  const methods: Record<string, number> = {}
+  const readerForms: Record<string, number> = {}
+  const capArgs: Record<string, number> = {}
+  const bump = (bag: Record<string, number>, key: string) => { bag[key] = (bag[key] ?? 0) + 1 }
+  for (const rel of routes) {
+    const src = readFileSync(join(apiRoot, rel), 'utf8')
+    for (const m of src.matchAll(/export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/g)) {
+      bump(handlerForms, 'function'); bump(methods, m[1])
+    }
+    for (const m of src.matchAll(/export\s+const\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=/g)) {
+      bump(handlerForms, 'const'); bump(methods, m[1])
+    }
+    for (const m of src.matchAll(/export\s+const\s*\{([^}]*)\}\s*=/g)) {
+      for (const part of m[1].split(',')) {
+        const name = part.trim().split(':').pop()?.trim() ?? ''
+        if (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(name)) {
+          bump(handlerForms, 'destructured'); bump(methods, name)
+        }
+      }
+    }
+    for (const m of src.matchAll(/export\s*\{([^}]*)\}\s*from/g)) {
+      for (const part of m[1].split(',')) {
+        const name = part.trim().split(/\s+as\s+/).pop()?.trim() ?? ''
+        if (['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(name)) {
+          bump(handlerForms, 'reexport'); bump(methods, name)
+        }
+      }
+    }
+    for (const m of src.matchAll(/\breq\.(json|text|arrayBuffer|formData|blob|clone)\s*\(/g)) bump(readerForms, `req.${m[1]}`)
+    for (const m of src.matchAll(/\brequest\.(json|text|arrayBuffer|formData|blob|clone)\s*\(/g)) bump(readerForms, `request.${m[1]}`)
+    for (const m of src.matchAll(/readJsonBodyCapped\(\s*req\s*,\s*([^)]+)\)/g)) {
+      bump(readerForms, 'readJsonBodyCapped'); bump(capArgs, m[1].trim())
+    }
+    for (const m of src.matchAll(/readJsonBodyCharCapped\(\s*req\s*,\s*([^)]+)\)/g)) {
+      bump(readerForms, 'readJsonBodyCharCapped'); bump(capArgs, m[1].trim())
+    }
+  }
+  assert.deepEqual(handlerForms, { function: 246, const: 6, destructured: 2 }, 'handler forms')
+  assert.deepEqual(methods, { GET: 101, POST: 128, PUT: 2, PATCH: 14, DELETE: 8, HEAD: 1 }, 'handler methods')
+  assert.deepEqual(
+    readerForms,
+    { 'req.json': 71, 'req.text': 3, 'req.formData': 5, readJsonBodyCapped: 27, readJsonBodyCharCapped: 2 },
+    'reader forms',
+  )
+  assert.deepEqual(capArgs, {
+    FORGOT_BODY_MAX_BYTES: 2,
+    LOGIN_BODY_MAX_BYTES: 2,
+    REGISTER_BODY_MAX_BYTES: 2,
+    RESET_BODY_MAX_BYTES: 2,
+    VERIFY_BODY_MAX_BYTES: 2,
+    CLOSE_BODY_MAX_BYTES: 2,
+    PASSWORD_CHANGE_BODY_MAX_BYTES: 2,
+    PROFILE_BODY_MAX_BYTES: 2,
+    SAVED_BODY_MAX_BYTES: 2,
+    APPLE_BODY_MAX_BYTES: 1,
+    GOOGLE_BODY_MAX_BYTES: 1,
+    LOGOUT_BODY_MAX_BYTES: 1,
+    REFRESH_BODY_MAX_BYTES: 1,
+    REACTION_BODY_MAX_BYTES: 1,
+    BIRTH_YEAR_BODY_MAX_BYTES: 1,
+    LEGAL_ACCEPT_BODY_MAX_BYTES: 1,
+    FOLLOWS_BODY_MAX_BYTES: 1,
+    GOOGLE_LINK_BODY_MAX_BYTES: 1,
+    MAX_BODY_CHARS: 2,
+  }, 'cap arguments at every capped door')
+  // The cap constants themselves, exact values: a loosened cap is
+  // a conscious change to this table, never a quiet edit.
+  const body = read('./request-body.ts')
+  const constants: Record<string, number> = {}
+  for (const m of body.matchAll(/export const (\w+_BODY_MAX_BYTES) = ([\d_]+)(?: \* 1024)?/g)) {
+    constants[m[1]] = Number(m[2].replace(/_/g, '')) * (m[0].includes('* 1024') ? 1024 : 1)
+  }
+  assert.deepEqual(constants, {
+    REGISTER_BODY_MAX_BYTES: 16 * 1024,
+    FORGOT_BODY_MAX_BYTES: 8 * 1024,
+    PASSWORD_CHANGE_BODY_MAX_BYTES: 16 * 1024,
+    APPLE_BODY_MAX_BYTES: 16 * 1024,
+    GOOGLE_BODY_MAX_BYTES: 16 * 1024,
+    LOGIN_BODY_MAX_BYTES: 16 * 1024,
+    RESET_BODY_MAX_BYTES: 16 * 1024,
+    VERIFY_BODY_MAX_BYTES: 8 * 1024,
+    REFRESH_BODY_MAX_BYTES: 8 * 1024,
+    LOGOUT_BODY_MAX_BYTES: 8 * 1024,
+    GOOGLE_LINK_BODY_MAX_BYTES: 4 * 1024,
+    CLOSE_BODY_MAX_BYTES: 8 * 1024,
+    BIRTH_YEAR_BODY_MAX_BYTES: 4 * 1024,
+    PROFILE_BODY_MAX_BYTES: 32 * 1024,
+    LEGAL_ACCEPT_BODY_MAX_BYTES: 4 * 1024,
+    SAVED_BODY_MAX_BYTES: 8 * 1024,
+    FOLLOWS_BODY_MAX_BYTES: 8 * 1024,
+    REACTION_BODY_MAX_BYTES: 4 * 1024,
+  }, 'cap constant values')
+  // The two char caps, exact, in their routes.
+  assert.ok(read('../app/api/me/collections/route.ts').includes('const MAX_BODY_CHARS = 4_000_000'))
+  assert.ok(read('../app/api/me/itinerary/route.ts').includes('const MAX_BODY_CHARS = 1_000_000'))
 })

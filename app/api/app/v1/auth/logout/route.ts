@@ -36,6 +36,21 @@ export async function POST(req: Request) {
       { status: !capped.ok && capped.tooLarge ? 413 : 400, headers: NO_STORE },
     )
   }
-  await revokeAppRefreshToken(me.id, raw)
+  const deleted = await revokeAppRefreshToken(me.id, raw)
+  // A salvaged token is untrusted until a row actually burns: the
+  // prefix scan proves the spelling was top-level, but a duplicate
+  // spelling past the bound (JSON.parse takes the last) could mean
+  // the live token is a different one the prefix never contained.
+  // Zero rows deleted on the salvage path therefore refuses
+  // honestly instead of reporting { ok: true } over a live token.
+  // A token presented in a body that parsed whole needs no such
+  // proof — it is the presented token by JSON semantics, and
+  // re-logging-out an already-burned one stays an idempotent ok.
+  if (!capped.ok && deleted === 0) {
+    return NextResponse.json(
+      { error: capped.tooLarge ? 'That request is too large.' : 'No refresh token was presented to revoke.' },
+      { status: capped.tooLarge ? 413 : 400, headers: NO_STORE },
+    )
+  }
   return NextResponse.json({ ok: true }, { headers: NO_STORE })
 }

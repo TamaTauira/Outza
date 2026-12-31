@@ -20,6 +20,7 @@ import {
   RESET_BODY_MAX_BYTES,
   VERIFY_BODY_MAX_BYTES,
   readJsonBodyCapped,
+  readJsonBodyCharCapped,
   salvageJsonStringField,
 } from './request-body'
 
@@ -105,4 +106,67 @@ test('every account-door cap fits its schema maxima and stays bounded', () => {
   assert.ok(SAVED_BODY_MAX_BYTES > 256 && SAVED_BODY_MAX_BYTES <= 16 * 1024)
   assert.ok(FOLLOWS_BODY_MAX_BYTES > 256 && FOLLOWS_BODY_MAX_BYTES <= 16 * 1024)
   assert.ok(REACTION_BODY_MAX_BYTES > 64 && REACTION_BODY_MAX_BYTES <= 16 * 1024)
+})
+
+test('salvage is structural: nested, in-string and duplicate spellings never pass as the token', () => {
+  // The real top-level token behind a nested fake is the one salvaged.
+  assert.equal(
+    salvageJsonStringField('{"x":{"refreshToken":"fake_token_123"},"refreshToken":"real_token_456","pad":"', 'refreshToken', 512),
+    'real_token_456',
+  )
+  // A nested-only spelling is not the presented token.
+  assert.equal(salvageJsonStringField('{"x":{"refreshToken":"fake_token_123"},"pad":"xxxx', 'refreshToken', 512), null)
+  // A spelling inside another string's value is not a field.
+  assert.equal(
+    salvageJsonStringField('{"note":"\"refreshToken\":\"fake_token_123\"","pad":"xxxx', 'refreshToken', 512),
+    null,
+  )
+  // Duplicate top-level spellings are ambiguous (parse takes the
+  // last) and refuse, whichever order they arrive in.
+  assert.equal(
+    salvageJsonStringField('{"refreshToken":"fake_token_123","refreshToken":"real_token_456","pad":"', 'refreshToken', 512),
+    null,
+  )
+  assert.equal(
+    salvageJsonStringField('{"refreshToken":"real_token_456","refreshToken":"fake_token_123","pad":"', 'refreshToken', 512),
+    null,
+  )
+  // Arrays and escaped keys are stepped over structurally; a
+  // unicode-escaped spelling of the key is the same field.
+  assert.equal(
+    salvageJsonStringField('{"x":[1,{"refreshToken":"fake_token_123"}],"refresh\\u0054oken":"real_token_456"', 'refreshToken', 512),
+    'real_token_456',
+  )
+  // Malformed structure before the field proves nothing.
+  assert.equal(salvageJsonStringField('{"x": tru, "refreshToken":"real_token_456"', 'refreshToken', 512), null)
+  assert.equal(salvageJsonStringField('[{"refreshToken":"real_token_456"}]', 'refreshToken', 512), null)
+})
+
+test('the char-capped reader preserves character semantics without a byte loosening', async () => {
+  // 12 MB of ASCII against a 4M char max is refused, not parsed:
+  // the old 3x byte cap admitted it whole.
+  const ascii = JSON.stringify({ pad: 'x'.repeat(12_000_000) })
+  const refused = await readJsonBodyCharCapped(jsonRequest(ascii), 4_000_000)
+  assert.equal(refused.ok, false)
+  if (!refused.ok) assert.equal(refused.tooLarge, true)
+  // A declared length provably past the char max (over 3 bytes per
+  // char) is refused sight-unseen.
+  const declared = await readJsonBodyCharCapped(jsonRequest('{"a":1}', { 'content-length': '12000001' }), 4_000_000)
+  assert.equal(declared.ok, false)
+  if (!declared.ok) assert.equal(declared.tooLarge, true)
+  // Multibyte text within the char max still fits, exactly as the
+  // old buffered char check accepted it: 1000 chars, 3000 bytes.
+  const multibyte = JSON.stringify({ pad: '€'.repeat(1000) })
+  const fits = await readJsonBodyCharCapped(jsonRequest(multibyte), 1024)
+  assert.equal(fits.ok, true)
+  // One char past the max refuses while streaming, declared or not.
+  const over = JSON.stringify({ pad: '€'.repeat(2000) })
+  const streamed = await readJsonBodyCharCapped(jsonRequest(over), 1024)
+  assert.equal(streamed.ok, false)
+  if (!streamed.ok) assert.equal(streamed.tooLarge, true)
+  // Malformed and empty keep their ordinary verdicts.
+  const malformed = await readJsonBodyCharCapped(jsonRequest('not json'), 1024)
+  assert.deepEqual(malformed, { ok: false, tooLarge: false, empty: false, prefix: '' })
+  const empty = await readJsonBodyCharCapped(jsonRequest(''), 1024)
+  assert.deepEqual(empty, { ok: false, tooLarge: false, empty: true, prefix: '' })
 })

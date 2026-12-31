@@ -188,8 +188,15 @@ test('a guarded link refuses a mismatched account and lands through the guarded 
   await runWithGoogleLinkGuardStore(async () => {
     assert.equal(armGoogleLinkGuard({ userId: 'someone-else', sessionVersion: 3, ...identity }), true)
     await assert.rejects(() => adapter.linkAccount!({ ...GOOGLE_ACCOUNT }))
+    // No re-arm in the same request: a second arm would reset the
+    // once-only spend after the refusal.
+    assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity }), false, 're-arm refuses')
+    await assert.rejects(() => adapter.linkAccount!({ ...GOOGLE_ACCOUNT }), 'the spent guard still refuses')
+  })
+  await runWithGoogleLinkGuardStore(async () => {
     assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity }), true)
     await adapter.linkAccount!({ ...GOOGLE_ACCOUNT })
+    assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity }), false, 'no re-arm after landing either')
   })
   assert.equal(rows.length, 0, 'guarded link never reaches the base adapter')
   assert.equal(guarded.length, 1)
@@ -212,27 +219,39 @@ test('the guard binds the provider identity and is spent after one write', async
     unlinkAccount(a: AdapterAccount): Promise<AdapterAccount>
   }
   const identity = { provider: 'google', providerAccountId: 'google-sub-123' }
+  const arm = () => armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+  // A different provider identity than the one arbitrated refuses,
+  // even onto the right account.
   await runWithGoogleLinkGuardStore(async () => {
-    // A different provider identity than the one arbitrated refuses,
-    // even onto the right account.
-    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+    arm()
     await assert.rejects(() => adapter.linkAccount({ ...GOOGLE_ACCOUNT, providerAccountId: 'other-sub' }))
-    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+  })
+  await runWithGoogleLinkGuardStore(async () => {
+    arm()
     await assert.rejects(() => adapter.linkAccount({ ...GOOGLE_ACCOUNT, provider: 'apple' }))
-    // The arbitrated link lands once; a second write under the same
-    // arbitration refuses instead of riding it unguarded.
-    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+  })
+  // The arbitrated link lands once; a second write under the same
+  // arbitration refuses instead of riding it unguarded.
+  await runWithGoogleLinkGuardStore(async () => {
+    arm()
     await adapter.linkAccount({ ...GOOGLE_ACCOUNT })
     await assert.rejects(() => adapter.linkAccount({ ...GOOGLE_ACCOUNT }))
     await assert.rejects(() => adapter.createAccount({ ...GOOGLE_ACCOUNT }))
-    // A future adapter spelling creation createAccount goes through
-    // the same guarded writer, never the base adapter.
-    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+  })
+  // A future adapter spelling creation createAccount goes through
+  // the same guarded writer, never the base adapter.
+  await runWithGoogleLinkGuardStore(async () => {
+    arm()
     await adapter.createAccount({ ...GOOGLE_ACCOUNT })
-    // update/unlink under an armed guard refuse outright: they can
-    // reassign or sever identities the arbitration never saw.
-    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+  })
+  // update/unlink under an armed guard refuse outright: they can
+  // reassign or sever identities the arbitration never saw.
+  await runWithGoogleLinkGuardStore(async () => {
+    arm()
     await assert.rejects(() => adapter.updateAccount({ ...GOOGLE_ACCOUNT, userId: 'someone-else' }))
+  })
+  await runWithGoogleLinkGuardStore(async () => {
+    arm()
     await assert.rejects(() => adapter.unlinkAccount({ ...GOOGLE_ACCOUNT }))
   })
   assert.equal(rows.length, 0, 'no guarded write ever reaches the base adapter')
@@ -241,4 +260,37 @@ test('the guard binds the provider identity and is spent after one write', async
   const created = await adapter.createAccount({ ...GOOGLE_ACCOUNT })
   assert.equal(created.access_token, null)
   assert.equal(rows.length, 1)
+})
+
+test('a future account-mutating method refuses under the guard; reads pass through', async () => {
+  const calls: string[] = []
+  const base = {
+    async linkAccount(account: AdapterAccount) { return account },
+    // Spellings no current adapter exposes: a future version
+    // routing account writes through them must not walk around
+    // the guard, while its reads stay available mid-connect.
+    async deleteAccount(account: AdapterAccount) { calls.push('deleteAccount'); return account },
+    async upsertAccount(account: AdapterAccount) { calls.push('upsertAccount'); return account },
+    async deleteUser(id: string) { calls.push('deleteUser'); return { id } },
+    async getUserByAccount() { calls.push('getUserByAccount'); return { id: 'user-1' } },
+  }
+  const adapter = withAccountTokensStripped(base as unknown as Adapter, async (account) => account) as unknown as {
+    deleteAccount(a: AdapterAccount): Promise<AdapterAccount>
+    upsertAccount(a: AdapterAccount): Promise<AdapterAccount>
+    deleteUser(id: string): Promise<unknown>
+    getUserByAccount(): Promise<unknown>
+  }
+  const identity = { provider: 'google', providerAccountId: 'google-sub-123' }
+  await runWithGoogleLinkGuardStore(async () => {
+    armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3, ...identity })
+    await assert.rejects(() => adapter.deleteAccount({ ...GOOGLE_ACCOUNT }))
+    await assert.rejects(() => adapter.upsertAccount({ ...GOOGLE_ACCOUNT }))
+    await assert.rejects(() => adapter.deleteUser('user-1'))
+    assert.deepEqual(await adapter.getUserByAccount(), { id: 'user-1' }, 'reads pass through guarded')
+  })
+  assert.deepEqual(calls, ['getUserByAccount'], 'no future write reached the base adapter guarded')
+  // Unguarded, the future writes pass through token-stripped.
+  const deleted = await adapter.deleteAccount({ ...GOOGLE_ACCOUNT })
+  assert.equal(deleted.access_token, null)
+  assert.deepEqual(calls, ['getUserByAccount', 'deleteAccount'])
 })

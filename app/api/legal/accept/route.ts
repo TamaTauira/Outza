@@ -21,6 +21,13 @@ export async function POST(req: Request) {
       { status: capped.tooLarge ? 413 : 400 },
     )
   }
+  // A parsed scalar/array/null names no context: recording a legal
+  // acceptance under the defaulted context for it would be the
+  // same dishonesty as the malformed case above. Refuse; only a
+  // genuinely empty body keeps the login default.
+  if (capped.ok && (!capped.value || typeof capped.value !== 'object' || Array.isArray(capped.value))) {
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 })
+  }
   const body = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as { context?: unknown }
   const context = CONTEXTS.has(body.context as string) ? (body.context as string) : 'login'
   try {

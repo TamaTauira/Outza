@@ -67,12 +67,16 @@ export function runWithGoogleLinkGuardStore<T>(fn: () => Promise<T>): Promise<T>
   return linkGuardStore.run({ guard: null, consumed: false }, fn)
 }
 
-/** Arm the guard for this request. Returns false outside the
+/** Arm the guard for this request, once. Returns false outside the
  *  handler store (the caller then cannot rely on the atomic check
- *  and must refuse the link itself). */
+ *  and must refuse the link itself) and false on any second arm in
+ *  the same request: re-arming after a refusal or a landed write
+ *  would reset the once-only spend and let a second write ride a
+ *  fresh arbitration nobody validated. The callback arbitrates
+ *  exactly one link per request; a second arm is a refusal. */
 export function armGoogleLinkGuard(guard: GoogleLinkGuard): boolean {
   const store = linkGuardStore.getStore()
-  if (!store) return false
+  if (!store || store.guard) return false
   store.guard = guard
   store.consumed = false
   return true
@@ -202,6 +206,28 @@ export function withAccountTokensStripped(
   if (typeof getAccount === 'function') {
     target['getAccount'] = async (...args: unknown[]) =>
       stripIfAccount(await (getAccount as (...a: unknown[]) => Promise<unknown>).apply(adapter, args))
+  }
+  // Future account-mutating methods: any other function the base
+  // adapter exposes whose name spells an account write (a future
+  // deleteAccount, upsertAccount, ...) refuses under an armed or
+  // spent guard instead of passing through unguarded — the guard
+  // arbitrated one identity's creation, and a renamed door must
+  // not become a way around the sever check. Reads (get*) and
+  // non-account methods pass through untouched, guarded or not:
+  // core legitimately reads through the adapter mid-connect.
+  const handled = new Set(['linkAccount', 'createAccount', 'updateAccount', 'unlinkAccount', 'getAccount'])
+  for (const name of Object.keys(base)) {
+    if (handled.has(name)) continue
+    const fn = base[name]
+    if (typeof fn !== 'function') continue
+    const accountWrite = name === 'deleteUser' || (/account/i.test(name) && !/^get/i.test(name))
+    if (!accountWrite) continue
+    target[name] = async (...args: unknown[]) => {
+      if (linkGuardStore.getStore()?.guard) {
+        throw new Error('[auth] google link refused: session no longer live')
+      }
+      return stripIfAccount(await (fn as (...a: unknown[]) => Promise<unknown>).apply(adapter, args))
+    }
   }
 
   return wrapped

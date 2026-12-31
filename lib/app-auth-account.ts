@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { APP_USER_SELECT } from '@/lib/app-auth'
 import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 import {
+  APPLE_JWKS_MAX_BYTES,
   APPLE_JWKS_URL,
   appleJwksCacheable,
   appleJwksFetchAllowed,
@@ -10,7 +11,7 @@ import {
   appleJwksUsableKeys,
   appleResolution,
   sanitiseAppleName,
-  usableAppleJwksKeys,
+  parseAppleJwksBody,
   verifyAppleIdentityToken,
   type AppleClaims,
   type AppleJwk,
@@ -65,12 +66,33 @@ async function fetchAppleKeys(): Promise<AppleJwk[] | null> {
   jwksState.lastAttemptAt = Date.now()
   try {
     const res = await fetch(APPLE_JWKS_URL, { signal: AbortSignal.timeout(5000) })
-    if (!res.ok) return null
-    const body = (await res.json()) as { keys?: unknown }
-    if (!Array.isArray(body.keys)) return null
-    const keys = usableAppleJwksKeys(
-      body.keys.filter((k): k is AppleJwk => !!k && typeof k === 'object'),
-    )
+    if (!res.ok || !res.body) return null
+    // Bounded read: the JWKS document is a few KB of RSA keys, so
+    // a declared or streamed body past the cap is refused before
+    // it is buffered or parsed whole — the fetch target is fixed,
+    // but its response size is not this door's to trust.
+    if (Number(res.headers.get('content-length')) > APPLE_JWKS_MAX_BYTES) return null
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > APPLE_JWKS_MAX_BYTES) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    const keys = parseAppleJwksBody(new TextDecoder().decode(bytes))
+    if (!keys) return null
     // An empty set is not cached (it would verify nothing while the
     // attempt floor refused the recovering retry); the previous set,
     // if any, stays for the stale fallback.
