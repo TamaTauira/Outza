@@ -19,7 +19,7 @@ import { recordSignal } from '@/lib/event-signals'
 import { canManageEvent, ownershipPresentation } from '@/lib/event-overrides'
 import { VENUE_MANAGED_LABEL } from '@/lib/ownership'
 import { recordCampaignConversion } from '@/lib/sponsorship-store'
-import { isHiddenFromPublic, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { filterPublicEventRows, isHiddenFromPublic, isPublicEventRow, PUBLIC_DISCOVERY_AND, PUBLIC_EVENT_AND, redactCommunityPublic, stripCommunityGateFields, titleHeldBack } from '@/lib/community-shared'
 import { listingProvenance } from '@/lib/listing-provenance'
 import { contributedFieldSources } from '@/lib/source-record'
 import { areaForPostcode, includeInAudience } from '@/lib/profile-shared'
@@ -37,6 +37,7 @@ const RELATED_SELECT = {
   price: true, priceMin: true, priceMax: true, imageUrl: true, ...eventPictureSelect, ticketUrl: true, sourceUrl: true, organiserUrl: true, source: true,
   latitude: true, longitude: true, seriesKey: true,
   communityKey: true, locationVisibility: true, childrenInImage: true, imageKidSafe: true, communityFlags: true,
+  deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true,
   imageAsset: { select: imageAssetSelect },
 } as const
 
@@ -80,6 +81,13 @@ async function queryEventCore(id: string) {
   if (event.title && sessionKey && !titleAgreesWithSession(event.title, sessionKey)) return null
   if (event.approvalState && event.approvalState !== 'APPROVED') return null
   if (isHiddenFromPublic(event)) return null
+  // Held-back/private titles 404 here exactly as discovery holds
+  // them back (RED #788 H1): the detail door is not a way around
+  // the shared judgement by id. Cancelled/duplicate mains still
+  // resolve — the page states the cancellation / canonical
+  // target — but their related/sibling/canonical arms below are
+  // discovery-judged whole.
+  if (titleHeldBack(event.title)) return null
   const redacted = redactCommunityPublic(event)
 
   // Duplicate rows for this same showing (filed by another source, not
@@ -113,7 +121,7 @@ async function queryEventCore(id: string) {
     city: event.city,
     date: { gte: relatedWindowStart, lte: relatedWindowEnd },
     duplicateOfId: null,
-    AND: [...PUBLIC_EVENT_AND],
+    AND: [...PUBLIC_DISCOVERY_AND],
     ...(event.seriesKey ? { NOT: { seriesKey: event.seriesKey } } : {}),
   }
   // Pool matching is case-insensitive (mode: 'insensitive') — stored
@@ -139,12 +147,15 @@ async function queryEventCore(id: string) {
   const [tiers, duplicateTarget, fieldSources, showingSiblings, promoterPublished] = await Promise.all([
     activeTierMap([event.id]),
     event.duplicateOfId
-      ? prisma.event.findUnique({ where: { id: event.duplicateOfId }, select: { id: true, title: true } })
+      ? prisma.event.findUnique({
+          where: { id: event.duplicateOfId },
+          select: { id: true, title: true, deletedAt: true, approvalState: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true },
+        }).then((target) => (target && isPublicEventRow(target) ? { id: target.id, title: target.title } : null))
       : Promise.resolve(null),
     contributedFieldSources(event.id, event.source),
     prisma.event.findMany({
       where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
-      select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, isFree: true, price: true, priceMin: true, priceMax: true },
+      select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, deletedAt: true, approvalState: true, isFree: true, price: true, priceMin: true, priceMax: true },
     }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; status: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
     // P1-010 (LAST element, matching promoterPublished last above):
     // the same published-listing count the organiser page gate
@@ -154,7 +165,7 @@ async function queryEventCore(id: string) {
       ? prisma.event.count({ where: { promoterId: event.promoter.id, ...publicListingFilter() } }).catch(() => 0)
       : Promise.resolve(0),
   ])
-  const visibleSiblings = showingSiblings.filter((sibling) => !isHiddenFromPublic(sibling))
+  const visibleSiblings = filterPublicEventRows(showingSiblings)
   const priceFields = resolveShowingPriceFields([event, ...publicShowingSiblings(event, visibleSiblings)])
   // Stamp the resolved price on the row this payload is built from:
   // the canonical statement when the copies agree (the fuller one, so
@@ -168,16 +179,26 @@ async function queryEventCore(id: string) {
 
   const related = selectRelated(
     event,
-    relatedRows.filter((r) => !hiddenFromPublic(r) && !resolveEventEnded(r, r.occurrences)),
+    filterPublicEventRows(relatedRows).filter((r) => !hiddenFromPublic(r) && !resolveEventEnded(r, r.occurrences)),
     6,
-  ).map((row) => stripCommunityGateFields(sanitisePublicImage(presentListing(redactCommunityPublic(row)))))
+  ).map((row) => {
+    const shaped = stripCommunityGateFields(sanitisePublicImage(presentListing(redactCommunityPublic(row)))) as Record<string, unknown>
+    delete shaped.deletedAt; delete shaped.approvalState; delete shaped.hidden
+    delete shaped.moderationStatus; delete shaped.status; delete shaped.duplicateOfId
+    return shaped
+  })
 
   const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, venue: _venueRecord, ...rest } = redacted as typeof redacted & { venue?: { address: string | null } | null }
   // H4 (Ruthless Audit v3): when the event's own address and the structured
   // Venue record disagree, the Venue record wins — the page renders one
   // address, never both. The venue relation itself is not sent to the client.
   const venueRecordAddress = typeof _venueRecord?.address === 'string' ? _venueRecord.address.trim() : ''
-  if (!event.communityKey && venueRecordAddress && venueRecordAddress !== (rest.venueAddress ?? '').trim()) rest.venueAddress = venueRecordAddress
+  // The override only ever replaces a public address with the
+  // venue record's: where redaction withheld the street (school
+  // flags with no communityKey, suburb-only, children), rest.
+  // venueAddress is null and the record must not reinstate it
+  // (RED #788 H1 flags-no-key).
+  if (rest.venueAddress && venueRecordAddress && venueRecordAddress !== rest.venueAddress.trim()) rest.venueAddress = venueRecordAddress
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
   const payload = {
     event: {
@@ -225,7 +246,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v22'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v23'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

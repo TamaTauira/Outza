@@ -11,6 +11,8 @@ import {
   staleUpsertIds,
 } from '@/lib/collections-scope'
 import { listenForOneReconnect, readJson } from '@/lib/client-fetch'
+import { safeHttpUrl } from '@/lib/safe-url'
+import { titleHeldBack } from '@/lib/community-shared'
 
 export type CollectionEvent = {
   id: string
@@ -36,8 +38,18 @@ export type Collection = {
 
 const EVT = 'vibepeep-collections-change'
 
+/** Share-snapshot sanitise (RED #788 M8): href/image judged, held-back titles dropped by caller. */
+export function sanitiseCollectionEvent<T extends CollectionEvent>(event: T): T {
+  const href = typeof event.href === 'string' ? event.href.trim() : null
+  return {
+    ...event,
+    imageUrl: safeHttpUrl(event.imageUrl),
+    href: href && /^\/(events|local)\//.test(href) && !href.includes('\\') ? href : null,
+  }
+}
+
 export function encodeCollectionLink(collection: Pick<Collection, 'name' | 'events'>): string {
-  const payload = { name: collection.name.slice(0, 80), events: collection.events.slice(0, 40) }
+  const payload = { name: collection.name.slice(0, 80), events: collection.events.slice(0, 40).map(sanitiseCollectionEvent) }
   return btoa(unescape(encodeURIComponent(JSON.stringify(payload)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
@@ -52,7 +64,7 @@ export function decodeCollectionLink(token: unknown): { name: string; events: Co
     const events = parsed.events.flatMap((raw) => {
       if (!raw || typeof raw !== 'object') return []
       const event = raw as Record<string, unknown>
-      if (typeof event.id !== 'string' || !event.id || typeof event.title !== 'string') return []
+      if (typeof event.id !== 'string' || !event.id || typeof event.title !== 'string' || titleHeldBack(event.title)) return []
       return [{
         id: event.id.slice(0, 128),
         title: event.title.slice(0, 300),
@@ -62,10 +74,10 @@ export function decodeCollectionLink(token: unknown): { name: string; events: Co
         suburb: text(event.suburb, 120),
         city: text(event.city, 80),
         category: text(event.category, 80),
-        imageUrl: text(event.imageUrl, 1000)?.trim() || null,
+        imageUrl: safeHttpUrl(text(event.imageUrl, 1000)),
         isFree: event.isFree === true,
         price: text(event.price, 80),
-        href: text(event.href, 500),
+        href: (() => { const h = text(event.href, 500)?.trim(); return h && /^\/(events|local)\//.test(h) && !h.includes('\\') ? h : null })(),
       }]
     }).slice(0, 40)
     return { name: parsed.name.slice(0, 80), events }

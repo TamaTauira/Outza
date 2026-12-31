@@ -58,6 +58,13 @@ export function parseDisplayManifest(value: unknown): DisplayManifest | null {
   if (!value || typeof value !== 'object') return null
   const row = value as DisplayManifest
   if (row.v !== DISPLAY_VERSION) return null
+  // Derivative binding (RED #788 M2): a servable manifest must
+  // carry its source hash and the base must be that hash's
+  // folder — a manifest whose base points at another picture's
+  // derivatives is not bound and never serves.
+  if (row.base && !row.pending && !row.failed) {
+    if (!row.hash || !row.base.replace(/\/$/, '').endsWith(`/${row.hash}`)) return null
+  }
   return row
 }
 

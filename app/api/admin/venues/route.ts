@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized, forbidden } from '@/lib/session'
 import { approveVenueClaim, rejectVenueClaim } from '@/lib/venue-access'
 import { adminVenuesBody, parseSchema } from '@/lib/api-schemas'
+import { safeWebsiteUrl } from '@/lib/safe-url'
 
 export const dynamic = 'force-dynamic'
 
@@ -58,7 +59,10 @@ export async function POST(req: Request) {
       if (!allowed.has(change.fieldName)) return NextResponse.json({ error: 'That field is not reviewed here.' }, { status: 400 })
       const data: Record<string, string> = { [change.fieldName]: change.proposedValue }
       if (change.fieldName === 'website') {
-        try { data.officialDomain = new URL(change.proposedValue).hostname.replace(/^www\./, '') } catch { /* keep the website only */ }
+        const safe = safeWebsiteUrl(change.proposedValue)
+        if (!safe) return NextResponse.json({ error: 'That website link is not valid.' }, { status: 400 })
+        data.website = safe
+        try { data.officialDomain = new URL(safe).hostname.replace(/^www\./, '') } catch { /* keep the website only */ }
       }
       await prisma.venue.update({ where: { id: change.venueId }, data })
       await prisma.venueProfileChange.update({ where: { id: change.id }, data: { status: 'APPROVED', reviewedAt: new Date() } })

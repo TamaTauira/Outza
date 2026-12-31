@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { HELD_BACK_TITLE_NOT } from './community-shared'
+import { HELD_BACK_TITLE_NOT, publicAddressMatch } from './community-shared'
 import type { AiFilters } from './ai-search-parse'
 import { tagForms } from './ai-search-rank'
 import { LGBTI_NEEDLES, isLgbtiTerm, searchSpellings } from './search-fold'
@@ -67,7 +67,8 @@ function wordClause(word: string): Prisma.EventWhereInput {
       ...fieldContains('description', spellings),
       ...fieldContains('venueName', ascii),
       ...fieldContains('suburb', ascii),
-      ...fieldContains('venueAddress', ascii),
+      // Raw street only matches where the address is public (M5).
+      ...ascii.map((word) => publicAddressMatch(word)),
       { subTags: { hasSome: tagForms(word) } },
     ],
   }
@@ -173,6 +174,10 @@ export function askPublicVisibilityAnd(): Prisma.EventWhereInput[] {
     { deletedAt: null },
     { hidden: false },
     { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
+    // Moderation arm (RED #788 M1): Ask judged hidden/approval
+    // but not moderationStatus, so a review/hidden-moderated row
+    // could answer here while every other surface held it back.
+    { OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }] },
     HELD_BACK_TITLE_NOT,
   ]
 }

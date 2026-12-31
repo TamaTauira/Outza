@@ -3,8 +3,9 @@ import { prisma } from '@/lib/db'
 import { coordsFitCity } from '@/lib/travel'
 import { geocode, geocodeCached, simplifyQuery, type Geo } from '@/lib/geocode'
 import { itineraryLocateBody, parseSchema } from '@/lib/api-schemas'
-import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, redactCommunityPublic } from '@/lib/community-shared'
-import { chooseFeedPin, refineStoredSection, sectionForLocal } from '@/lib/local-feed'
+import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, heldBackTitle, PUBLIC_DISCOVERY_AND, filterPublicEventRows, redactCommunityPublic } from '@/lib/community-shared'
+import { chooseFeedPin, localSchoolTreatment, refineStoredSection, sectionForLocal } from '@/lib/local-feed'
+import { LOCATE_LIMIT_PER_MINUTE, PUBLIC_WINDOW_MINUTE_MS, publicRateLimitResponse, takePublicIpLimit } from '@/lib/public-rate-limit'
 import { placeFromText } from '@/lib/venue-place'
 
 export const dynamic = 'force-dynamic'
@@ -17,6 +18,8 @@ const ok = (lat: number | null | undefined, lng: number | null | undefined): Geo
 
 /** Resolves coordinates for itinerary stops: VibePeep events and Local listings from the database, custom stops by address. */
 export async function POST(req: Request) {
+  const limit = await takePublicIpLimit(req, 'itinerary-locate', [{ limit: LOCATE_LIMIT_PER_MINUTE, windowMs: PUBLIC_WINDOW_MINUTE_MS, label: 'minute' }])
+  if (!limit.allowed) return publicRateLimitResponse('Too many location lookups. Give it a moment, then try again.', limit.retryAfterSec)
   try {
     const rawBody = await req.json().catch(() => ({}))
     const parsedBody = parseSchema(itineraryLocateBody, rawBody)
@@ -33,26 +36,41 @@ export async function POST(req: Request) {
       // H1): APPROVED, unexpired, not a duplicate, title not held
       // back — an unmoderated or pulled listing's precise pin is
       // not this door's to give, however the stop id was learned.
-      localIds.length ? prisma.localListing.findMany({ where: { id: { in: localIds }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT }, select: { id: true, title: true, description: true, category: true, suburb: true, city: true, lat: true, lng: true } }) : [],
+      localIds.length ? prisma.localListing.findMany({ where: { id: { in: localIds } }, select: { id: true, title: true, description: true, category: true, suburb: true, city: true, lat: true, lng: true, status: true, duplicateOfId: true, expiresAt: true, address: true, organiserName: true } }) : [],
     ])
+    // Canonical local resolution (RED #788 M4): a duplicate stop
+    // resolves to its kept listing, judged by the same gate —
+    // a held-back/expired/unapproved canonical gives no pin.
+    const canonicalIds = [...new Set(locals.map((l) => l.duplicateOfId).filter((id): id is string => !!id))]
+    const canonicals = canonicalIds.length
+      ? await prisma.localListing.findMany({ where: { id: { in: canonicalIds } }, select: { id: true, title: true, description: true, category: true, suburb: true, city: true, lat: true, lng: true, status: true, duplicateOfId: true, expiresAt: true, address: true, organiserName: true } }).catch(() => [])
+      : []
+    const canonicalById = new Map(canonicals.map((l) => [l.id, l]))
+    const judgedLocals = locals.map((l) => (l.duplicateOfId ? canonicalById.get(l.duplicateOfId) : l))
+      .filter((l): l is NonNullable<typeof l> => !!l && l.status === 'APPROVED' && !l.duplicateOfId && l.expiresAt >= new Date() && !heldBackTitle(l.title))
+    const localPinByStopId = new Map<string, { lat: number; lng: number } | null>()
+    locals.forEach((l, i) => {
+      const judged = l.duplicateOfId ? canonicalById.get(l.duplicateOfId) : l
+      if (!judged || !judgedLocals.includes(judged)) { localPinByStopId.set(l.id, null); return }
+      const section = refineStoredSection(sectionForLocal(judged), judged.title, judged.description, judged.organiserName, judged.address)
+      const school = localSchoolTreatment({ section, title: judged.title, description: judged.description, venueName: judged.organiserName, address: judged.address })
+      const place = placeFromText({ city: judged.city, suburb: judged.suburb })
+      const pin = chooseFeedPin(school ? 'school-fundraisers' : section, { lat: judged.lat, lng: judged.lng }, { lat: place.lat, lng: place.lng }, judged.title)
+      localPinByStopId.set(l.id, ok(pin?.lat, pin?.lng))
+    })
     const evMap = new Map(filterPublicEventRows(events).map((e) => { const opened = redactCommunityPublic(e); return [e.id, ok(opened.latitude, opened.longitude)] as const }))
-    // Exactly the feed's pin rule (app/api/local feedPin): the
-    // refined section judges, a school section (or a kids-family
-    // listing sited at a named school) gets the suburb centroid,
-    // never the stored precise pin.
-    const loMap = new Map(filterPublicEventRows(locals).map((l) => {
-      const section = refineStoredSection(sectionForLocal(l), l.title, l.description)
-      const place = placeFromText({ city: l.city, suburb: l.suburb })
-      const pin = chooseFeedPin(section, { lat: l.lat, lng: l.lng }, { lat: place.lat, lng: place.lng }, l.title)
-      return [l.id, ok(pin?.lat, pin?.lng)] as const
-    }))
+    const loMap = localPinByStopId
 
     let lookups = 0
     for (const s of stops) {
       let geo: Geo = s.id.startsWith('local-') ? loMap.get(s.id.split('-')[1]) ?? null : evMap.get(s.id) ?? null
       if (geo && !coordsFitCity(geo.lat, geo.lng, s.city)) geo = null
       const q = typeof s.query === 'string' ? s.query.trim().slice(0, 200) : ''
-      if (!geo && q && lookups < 8) {
+      // Geocode fallback is for custom stops only (RED #788 M4):
+      // an event/local id that failed the public gate gets no
+      // geocode — the query text must not become a way to pin a
+      // gated/held listing, and the answer stays null either way.
+      if (!geo && q && s.id.startsWith('custom-') && lookups < 8) {
         const full = s.city && !q.toLowerCase().includes(s.city.toLowerCase()) ? `${q}, ${s.city}` : q
         if (!geocodeCached(full)) { if (lookups) await sleep(1100); lookups++ }
         geo = await geocode(full)

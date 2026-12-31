@@ -4,7 +4,7 @@ import QRCode from 'qrcode'
 import { prisma } from '@/lib/db'
 import { siteUrl } from '@/lib/site-url'
 import { eventPath } from '@/lib/seo'
-import { redactCommunityPublic, sectionByKey } from '@/lib/community-shared'
+import { isHiddenFromPublic, redactCommunityPublic, sectionByKey, titleHeldBack } from '@/lib/community-shared'
 import { boardClockLine } from '@/lib/listing-window'
 
 export const dynamic = 'force-dynamic'
@@ -17,10 +17,10 @@ export default async function CommunityPosterPage({ params }: { params: Promise<
     select: {
       id: true, title: true, description: true, date: true, time: true, endTime: true, suburb: true, city: true,
       venueName: true, venueAddress: true, communityKey: true, locationVisibility: true, approvalState: true,
-      deletedAt: true, status: true, isFree: true, price: true, organiserName: true, childrenInImage: true, imageKidSafe: true, imageUrl: true,
+      deletedAt: true, status: true, duplicateOfId: true, hidden: true, moderationStatus: true, communityFlags: true, latitude: true, longitude: true, isFree: true, price: true, organiserName: true, childrenInImage: true, imageKidSafe: true, imageUrl: true,
     },
   }).catch(() => null)
-  if (!ev?.communityKey || ev.deletedAt || ev.approvalState !== 'APPROVED') notFound()
+  if (!ev?.communityKey || ev.deletedAt || ev.approvalState !== 'APPROVED' || ev.duplicateOfId || isHiddenFromPublic(ev) || titleHeldBack(ev.title)) notFound()
   const safe = redactCommunityPublic(ev)
   const section = sectionByKey(ev.communityKey)
   const url = `${siteUrl()}${eventPath(ev)}`

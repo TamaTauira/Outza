@@ -17,7 +17,7 @@ test('a pending manifest is not a picture, and a stored one keeps its own files'
     imageHeight: 600,
     imageColor: '#112233',
     imageBlur: 'data:image/webp;base64,abc',
-    imageDisplay: { v: 1, base: 'https://cdn.example/event-display/abc/', widths: [480] },
+    imageDisplay: { v: 1, base: 'https://cdn.example/event-display/abc/', widths: [480] , hash: 'abc'},
   })
   assert.equal(picture?.width, 800)
   assert.equal(picture?.lowQuality, false)
@@ -29,20 +29,20 @@ test('only a tiny source is low quality, and an old flag on a real photo is igno
   const small = eventPictureFrom({
     imageWidth: 140,
     imageHeight: 140,
-    imageDisplay: { v: 1, base: 'https://cdn.example/event-display/tiny/', widths: [140] },
+    imageDisplay: { v: 1, base: 'https://cdn.example/event-display/tiny/', widths: [140] , hash: 'tiny'},
   })
   assert.equal(small?.lowQuality, true)
   assert.equal(small?.base, 'https://cdn.example/event-display/tiny')
   const tile = eventPictureFrom({
     imageWidth: 472,
     imageHeight: 315,
-    imageDisplay: { v: 1, lowQuality: true, base: 'https://cdn.example/event-display/tile/', widths: [472] },
+    imageDisplay: { v: 1, lowQuality: true, base: 'https://cdn.example/event-display/tile/', widths: [472] , hash: 'tile'},
   })
   assert.equal(tile?.lowQuality, false)
   const flagged = eventPictureFrom({
     imageWidth: 1440,
     imageHeight: 960,
-    imageDisplay: { v: 1, lowQuality: true, base: 'https://cdn.example/event-display/flag/', widths: [480, 960, 1440] },
+    imageDisplay: { v: 1, lowQuality: true, base: 'https://cdn.example/event-display/flag/', widths: [480, 960, 1440] , hash: 'flag'},
   })
   assert.equal(flagged?.lowQuality, false)
 })

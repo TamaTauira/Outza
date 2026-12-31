@@ -1,0 +1,185 @@
+/**
+ * Outbound-link safety, shared by every surface that renders or
+ * stores a user/organiser-supplied URL (RED #788 H4/M6): the app
+ * payload builders, the web venue/organiser/Local pages, and the
+ * write doors that accept these fields. One judgement at write
+ * and at render, so a stored javascript:/redirector/profile-
+ * impersonating value can neither land nor leave.
+ */
+
+/** Only http(s) links leave; a stored javascript:/data: value becomes null. */
+export function safeHttpUrl(value: string | null | undefined): string | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  // A backslash anywhere is refused: browsers read /\host and
+  // https:\\host as protocol-relative / host-swapping spellings,
+  // so no legitimate stored link needs one.
+  if (/[\\\s\u0000-\u001f\u007f]/.test(trimmed)) return null
+  if (/^https?:\/\//i.test(trimmed)) {
+    let url: URL
+    try { url = new URL(trimmed) } catch { return null }
+    if (url.username || url.password) return null
+    if (!url.hostname.includes('.')) return null
+    return trimmed
+  }
+  // Site-relative paths are first-party links (holding art, internal
+  // pages); a protocol-relative //host is not.
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
+  return null
+}
+
+/** https-only external website (write doors): bare domains gain https://. */
+export function safeWebsiteUrl(value: string | null | undefined): string | null {
+  if (!value) return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('//') || trimmed.startsWith('\\')) return null
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+  if (!/^https:\/\//i.test(candidate)) return null
+  const clean = safeHttpUrl(candidate)
+  if (!clean) return null
+  try {
+    const url = new URL(clean)
+    if (url.port) return null
+    return url.toString()
+  } catch { return null }
+}
+
+const SOCIAL_HOSTS: Record<string, string[]> = {
+  'instagram.com': ['instagram.com', 'www.instagram.com', 'm.instagram.com'],
+  // l.facebook.com is the outbound redirector (l.php?u=<anywhere>):
+  // never a profile host, however it is spelled.
+  'facebook.com': ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com', 'fb.com', 'www.fb.com', 'm.fb.com'],
+  'threads.net': ['threads.net', 'www.threads.net', 'threads.com', 'www.threads.com'],
+  'threads.com': ['threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'],
+  'tiktok.com': ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com'],
+  'x.com': ['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'],
+  'twitter.com': ['twitter.com', 'www.twitter.com', 'mobile.twitter.com', 'x.com', 'www.x.com', 'mobile.x.com'],
+  'youtube.com': ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'],
+  'linkedin.com': ['linkedin.com', 'www.linkedin.com'],
+}
+
+/** Path first-segments that are site plumbing, never a profile. */
+const SOCIAL_RESERVED_PATHS = new Set([
+  'login', 'signup', 'sign-up', 'signin', 'sign-in', 'share', 'sharer', 'watch', 'results',
+  'search', 'explore', 'home', 'settings', 'privacy', 'terms', 'help', 'about', 'accounts',
+  'oauth', 'dialog', 'plugins', 'tr', 'redirect', 'out', 'intent',
+])
+
+const SOCIAL_RESERVED_BY_HOST: Record<string, Set<string>> = {
+  'facebook.com': new Set(['events', 'groups', 'watch', 'marketplace', 'gaming', 'pages', 'people', 'photo', 'photos', 'video', 'videos', 'reel', 'reels', 'stories', 'story', 'posts', 'l.php', 'sharer.php', 'profile.php', 'help', 'login', 'reg', 'recover', 'checkpoint', 'settings', 'notifications', 'messages', 'friends', 'memories', 'saved', 'ads', 'business', 'developers']),
+  'instagram.com': new Set(['p', 'reel', 'reels', 'stories', 'story', 'tv', 'explore', 'accounts', 'direct', 'about', 'legal', 'developer', 'press', 'api', 'oauth', 'challenge', 'session', 'emails']),
+  'threads.net': new Set(['t', 'post', 'search', 'activity', 'insights', 'login', 'signup', 'about', 'privacy', 'terms']),
+  'threads.com': new Set(['t', 'post', 'search', 'activity', 'insights', 'login', 'signup', 'about', 'privacy', 'terms']),
+  'tiktok.com': new Set(['video', 'tag', 'music', 'live', 'discover', 'following', 'foryou', 'upload', 'login', 'signup', 'about', 'legal', 'business', 'creators', 'effects', 'sticker', 'share']),
+  'x.com': new Set(['i', 'home', 'explore', 'search', 'notifications', 'messages', 'settings', 'login', 'signup', 'logout', 'compose', 'hashtag', 'intent', 'share', 'tos', 'privacy', 'about', 'help', 'account', 'following', 'followers', 'lists', 'topics', 'moments', 'status']),
+  'twitter.com': new Set(['i', 'home', 'explore', 'search', 'notifications', 'messages', 'settings', 'login', 'signup', 'logout', 'compose', 'hashtag', 'intent', 'share', 'tos', 'privacy', 'about', 'help', 'account', 'following', 'followers', 'lists', 'topics', 'moments', 'status']),
+  'youtube.com': new Set(['watch', 'shorts', 'live', 'playlist', 'results', 'feed', 'premium', 'music', 'gaming', 'news', 'sports', 'account', 'upload', 'studio', 'about', 't', 'embed', 'clip', 'hashtag']),
+  'linkedin.com': new Set(['jobs', 'feed', 'pulse', 'posts', 'events', 'groups', 'learning', 'sales', 'talent', 'ads', 'help', 'login', 'signup', 'authwall', 'uas', 'mynetwork', 'messaging', 'notifications', 'search', 'company-admin']),
+}
+
+/**
+ * Reserved second segments (RED #788 M6): a profile-shaped first
+ * segment followed by site plumbing (…/handle/login, …/handle/share)
+ * is a redirect/share shape, not the profile.
+ */
+const SOCIAL_RESERVED_SECOND = new Set([
+  'login', 'signup', 'sign-up', 'signin', 'share', 'sharer', 'redirect', 'out', 'away', 'exit',
+  'status', 'post', 'posts', 'reel', 'reels', 'stories', 'story', 'video', 'videos', 'photo', 'photos',
+  'followers', 'following', 'settings', 'about', 'tagged', 'channel', 'live', 'watch',
+])
+
+const HANDLE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const MAX_HANDLE = 64
+const MAX_URL = 512
+
+function handleSane(handle: string): boolean {
+  return handle.length >= 1 && handle.length <= MAX_HANDLE && HANDLE.test(handle)
+    && !handle.endsWith('.') && !handle.includes('..')
+}
+
+/**
+ * Profile-shaped only: a social link that leaves is this venue's
+ * profile on that network, never a post, event, group, redirector
+ * or site path wearing the network's host. Query strings are
+ * stripped from what leaves (tracking/redirect parameters never
+ * ride a profile link; facebook profile.php?id= is the one
+ * exception, kept as exactly that pair). youtu.be is a video
+ * shortlink host, never a channel profile (RED #788 M6).
+ */
+function socialPathSane(host: string, url: URL): boolean {
+  let segments: string[]
+  try { segments = url.pathname.split('/').filter(Boolean).map((seg) => decodeURIComponent(seg)) } catch { return false }
+  if (!segments.length) return false
+  if (segments.some((seg) => seg === '.' || seg === '..' || /[\s\u0000-\u001f\u007f\\]/.test(seg))) return false
+  if (segments.length > 1 && SOCIAL_RESERVED_SECOND.has(segments[1].toLowerCase())) return false
+  const first = segments[0].toLowerCase()
+  if (SOCIAL_RESERVED_PATHS.has(first)) return false
+  if (SOCIAL_RESERVED_BY_HOST[host]?.has(first) && !(host === 'facebook.com' && (first === 'profile.php' || first === 'people' || first === 'pages'))) return false
+  if (/^(l\.php|redirect|out|away|exit)$/.test(first)) return false
+  if (host === 'linkedin.com') {
+    return ['in', 'company', 'school', 'showcase'].includes(first)
+      && segments.length === 2 && handleSane(segments[1])
+  }
+  if (host === 'youtube.com') {
+    if (url.hostname.toLowerCase() === 'youtu.be') return false
+    if (first.startsWith('@')) return segments.length === 1 && handleSane(segments[0].slice(1))
+    return ['channel', 'c', 'user'].includes(first) && segments.length === 2 && handleSane(segments[1])
+  }
+  if (host === 'facebook.com') {
+    if (first === 'profile.php') return segments.length === 1 && /^\d+$/.test(url.searchParams.get('id') ?? '')
+    if (first === 'people' || first === 'pages') return segments.length === 3 && handleSane(segments[1]) && /^\d+$/.test(segments[2])
+    return segments.length === 1 && handleSane(segments[0])
+  }
+  if (host === 'tiktok.com') {
+    return segments.length === 1 && segments[0].startsWith('@') && handleSane(segments[0].slice(1))
+  }
+  if (host === 'threads.net' || host === 'threads.com') {
+    return segments.length === 1 && segments[0].startsWith('@') && handleSane(segments[0].slice(1))
+  }
+  // instagram / x: one handle segment, nothing deeper — /p/<id>
+  // and /<handle>/status/<id> are posts. A leading @ is not an
+  // Instagram/X URL shape.
+  return segments.length === 1 && !segments[0].startsWith('@') && handleSane(segments[0])
+}
+
+export function safeSocialUrl(value: string | null | undefined, host: string): string | null {
+  if (!value) return null
+  const rawTrimmed = value.trim()
+  if (!rawTrimmed || rawTrimmed.length > MAX_URL) return null
+  // Bare-domain form (instagram.com/enmore) reads as https.
+  const trimmed = /^[a-z0-9-]+\.[a-z]{2,}\//i.test(rawTrimmed) ? `https://${rawTrimmed}` : rawTrimmed
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (!/^https:\/\//i.test(trimmed)) return null
+    const clean = safeHttpUrl(trimmed)
+    if (!clean) return null
+    let url: URL
+    try { url = new URL(clean) } catch { return null }
+    if (url.username || url.password || url.port) return null
+    const wanted = host.toLowerCase()
+    const hostname = url.hostname.toLowerCase()
+    const allowed = SOCIAL_HOSTS[wanted] ?? [wanted]
+    const hostOk = allowed.includes(hostname)
+      || (wanted === 'linkedin.com' && /^[a-z]{2,3}\.linkedin\.com$/.test(hostname))
+    if (!hostOk) return null
+    if (!socialPathSane(wanted, url)) return null
+    // What leaves carries no query/fragment except the facebook
+    // profile.php id pair (M6 query strip).
+    if (wanted === 'facebook.com' && url.pathname.replace(/\//g, '') === 'profile.php') {
+      return `${url.origin}/profile.php?id=${url.searchParams.get('id')}`
+    }
+    return `${url.origin}${url.pathname}`
+  }
+  // Bare handle: @name or name, normalised to the network's
+  // profile shape (@-prefixed where the network's URLs are).
+  const handle = trimmed.replace(/^@/, '')
+  if (!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(handle) || handle.length > MAX_HANDLE) return null
+  const wanted = host.toLowerCase()
+  if (SOCIAL_RESERVED_PATHS.has(handle.toLowerCase())) return null
+  if (SOCIAL_RESERVED_BY_HOST[wanted]?.has(handle.toLowerCase())) return null
+  if (wanted === 'youtube.com' || wanted === 'tiktok.com' || wanted === 'threads.net' || wanted === 'threads.com') {
+    return `https://${host}/@${handle}`
+  }
+  if (wanted === 'linkedin.com') return null // a bare handle cannot say in/ vs company/
+  return `https://${host}/${handle}`
+}

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { recordLandingFromCookieJar } from '@/lib/landing-stats'
 import { authenticateAppRequest } from '@/lib/app-auth'
-import { hasStoredImage, omitCommunitySecrets, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { hasStoredImage, omitCommunitySecrets, heldBackTitle, isPublicEventRow, PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { occurrences, parseLocalSaveId } from '@/lib/local-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { SAVED_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
@@ -50,7 +50,9 @@ function tombstoneOf(event: {
 }) {
   return {
     id: event.id,
-    title: event.title,
+    // The title itself is withheld: a held-back/private title
+    // must not ride its own tombstone (RED #788 Low).
+    title: 'Listing no longer available',
     description: null,
     date: event.date,
     endDate: event.endDate,
@@ -118,9 +120,9 @@ async function list(userId: string) {
     reminders: { globalOn: !!prefs?.reminderOptIn, off: muted.map((row) => row.eventId) },
     events: rows.flatMap((r) => {
       if (!r.event) return []
-      // Deleted, unapproved, hidden/in-review and held-back/private
-      // rows tombstone whole; cancelled/duplicate stay full for
-      // the saver (savedRowTombstoned).
+      // Deleted, unapproved, hidden/in-review, held-back/private
+      // and cancelled/duplicate rows tombstone whole
+      // (savedRowTombstoned, RED #788 H3 declared).
       if (savedRowTombstoned(r.event)) return [tombstoneOf(r.event)]
       const event = r.event
       const opened = stripCommunityGateFields(omitCommunitySecrets(redactCommunityPublic({
@@ -150,9 +152,9 @@ async function savedLocalListing(eventId: string) {
   if (!parsed) return null
   const row = await prisma.localListing.findUnique({
     where: { id: parsed.listingId },
-    select: { id: true, status: true, duplicateOfId: true, expiresAt: true, startDate: true, endDate: true, recurrence: true, recurUntil: true },
+    select: { id: true, title: true, status: true, duplicateOfId: true, expiresAt: true, startDate: true, endDate: true, recurrence: true, recurUntil: true },
   })
-  if (!row || row.status !== 'APPROVED' || row.duplicateOfId || row.expiresAt < new Date()) {
+  if (!row || row.status !== 'APPROVED' || row.duplicateOfId || row.expiresAt < new Date() || heldBackTitle(row.title)) {
     return json({ error: 'Listing not found' }, { status: 404 })
   }
   if (!occurrences(row, parsed.date, parsed.date).includes(parsed.date)) {
@@ -203,8 +205,8 @@ export async function POST(req: Request) {
     if (b.saved) {
       const local = await savedLocalListing(b.eventId)
       if (local) return local
-      const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true } })
-      if (!ev) return json({ error: 'Event not found' }, { status: 404 })
+      const ev = await prisma.event.findUnique({ where: { id: b.eventId }, select: { id: true, ...PUBLIC_JUDGEMENT_SELECT } })
+      if (!ev || !isPublicEventRow(ev)) return json({ error: 'Event not found' }, { status: 404 })
       const already = await prisma.savedEvent.findUnique({ where: { userId_eventId: { userId: me.id, eventId: ev.id } }, select: { eventId: true } })
       if (!already) {
         const priorSaves = await prisma.savedEvent.count({ where: { userId: me.id } })

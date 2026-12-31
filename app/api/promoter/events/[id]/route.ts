@@ -74,6 +74,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       const priorLive = await prisma.event.count({ where: priorLiveListingWhere(ev.promoterId ?? me.id, id) })
       if (firstListingHoldApplies(true, priorLive)) {
         await prisma.event.update({ where: { id }, data: { hidden: true, moderationStatus: 'review', organiserEditedAt: new Date() } })
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
         await queueHeldEventItem({
           eventId: id,
           summary: `First listing held for review: ${ev.title.slice(0, 80)} (${ev.venueName}, ${ev.city})`,
@@ -82,6 +83,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
     }
     await prisma.event.update({ where: { id }, data: { hidden: false, organiserEditedAt: new Date() } })
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
     return NextResponse.json({ ok: true, hidden: false })
   }
   const parsed = parsePromoterListing({ ...b, city: b.city ?? ev.city }, new Date(), { currentImageUrl: ev.imageUrl })
@@ -168,6 +170,7 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
     where: { id },
     data: { status: 'CANCELLED', statusSource: 'promoter', organiserEditedAt: new Date(), ...(withdrawingHeld ? { moderationStatus: 'hidden' } : {}) },
   })
+  await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
   if (withdrawingHeld) await markDigestItem('event', id, 'HANDLED').catch((err) => console.error('[ops] held item close on unpublish failed', err instanceof Error ? err.message : err))
   const { notifyEventStatusChange } = await import('@/lib/listing-change-mail')
   await notifyEventStatusChange(id, ev.status, 'CANCELLED', { date: ev.date, time: ev.time }).catch((err) => console.error('[email] listing change', err instanceof Error ? err.message : err))

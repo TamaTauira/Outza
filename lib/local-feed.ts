@@ -2,7 +2,7 @@
  * One neighbourhood feed. Local sales and community submissions share a section
  * and a date, and the same real-world listing is shown once.
  */
-import { suburbMatches } from '@/lib/community-shared'
+import { normaliseTitleForJudgement, stripStreetAddresses, suburbMatches } from '@/lib/community-shared'
 
 export interface FeedItem {
   id: string
@@ -172,9 +172,67 @@ export function sectionForLocal(listing: { category: string; title: string; desc
   return sectionForText(listing.title, listing.description, listing.category)
 }
 
+
+/**
+ * School treatment by content, not section/title only (RED #788
+ * H2): a listing is school-sited when its section is the school
+ * shelf, or school/fete/sausage-sizzle appears in title,
+ * description, venue or address, or a kids-family listing names
+ * a school anywhere in that text. "School holidays" alone is a
+ * season, not a site — it is removed before judging, so a
+ * holiday program at a library keeps its address, while the
+ * same program at a named school (venue/address says so) gets
+ * suburb-only treatment: centroid pin, no street address, no
+ * postcode/organiser/website, street text stripped from copy.
+ */
+export function localSchoolTreatment(input: {
+  section?: string | null
+  title?: string | null
+  description?: string | null
+  venueName?: string | null
+  address?: string | null
+  organiserName?: string | null
+}): boolean {
+  if (input.section === 'school-fundraisers') return true
+  const text = normaliseTitleForJudgement(
+    [input.title, input.description, input.venueName, input.address, input.organiserName]
+      .filter(Boolean).join(' '),
+  ).replace(/\bschool[- ]holidays?\b/gi, ' ')
+  return /\b(schools?|fete|sausage sizzle)\b/i.test(text)
+}
+
+/** Strip a school-sited Local listing to its public shape. */
+export function stripLocalSchoolFields<T extends {
+  address?: string | null
+  postcode?: string | null
+  organiserName?: string | null
+  websiteUrl?: string | null
+  description?: string | null
+}>(row: T): T {
+  return {
+    ...row,
+    address: null,
+    postcode: null,
+    organiserName: null,
+    websiteUrl: null,
+    description: typeof row.description === 'string' ? stripStreetAddresses(row.description) : row.description,
+  }
+}
+
 /** A stored Pop-up (or a generic community tag) loses to a clearer reading of the title. A deliberate other tag stays. */
-export function refineStoredSection(stored: string | null | undefined, title: string, description?: string | null): string {
+export function refineStoredSection(stored: string | null | undefined, title: string, description?: string | null, venueName?: string | null, address?: string | null): string {
   const text = `${title} ${description ?? ''}`
+  // School wins over every stored shelf (RED #788 H2): content
+  // that sites a listing at a school files it on the school
+  // shelf however it was stored, so section-driven treatment
+  // downstream can never be dodged by a stale tag. The one
+  // exception is the school-holiday season with no school site
+  // named, which stays kids-family (localSchoolTreatment still
+  // judges the site text separately for pin/address).
+  if (localSchoolTreatment({ section: stored, title, description, venueName, address })
+    && !(/\bschool[- ]holidays?\b/i.test(title) && !localSchoolTreatment({ title: '', description, venueName, address }))) {
+    return 'school-fundraisers'
+  }
   if (isCommunityGathering(text)) return 'community-events'
   const guessed = sectionForText(title, description)
   // A stored Pop-ups tag is always re-derived rather than trusted: the
@@ -225,8 +283,14 @@ export function chooseFeedPin(
   text?: string | null,
 ): { lat: number; lng: number } | null {
   if (section === 'school-fundraisers') return usablePin(suburb)
-  // A kids-family listing sited at a named school (e.g. a school-holiday
-  // program) keeps the school treatment: suburb centroid, never a precise pin.
+  // A listing sited at a named school in any section (e.g. a
+  // kids-family school-holiday program) keeps the school
+  // treatment: suburb centroid, never a precise pin.
+  if (localSchoolTreatment({ section, title: text })) return usablePin(suburb)
+  // Legacy pin rule: a kids-family listing naming a school in
+  // its text keeps the suburb pin even when the words are
+  // "school holiday" — the precise pin is the risk, and the
+  // safe side costs only precision.
   if (section === 'kids-family' && /\bschool\b/i.test(text ?? '')) return usablePin(suburb)
   return usablePin(stored) ?? usablePin(suburb)
 }

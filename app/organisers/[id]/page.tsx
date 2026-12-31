@@ -13,7 +13,8 @@ import { organiserNameClaimed } from '@/lib/event-overrides'
 import { isPublicPromoterProfile, publicListingFilter } from '@/lib/public-promoter'
 import { boardClockLine } from '@/lib/listing-window'
 import { openGraphImage } from '@/lib/share-image'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_EVENT_AND, heldBackTitle, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, heldBackTitle, publicSpanEligibility, redactCommunityPublic } from '@/lib/community-shared'
+import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 import { hiddenFromPublic } from '@/lib/listing-visibility'
 
 export const dynamic = 'force-dynamic'
@@ -56,7 +57,7 @@ export default async function OrganiserPage({ params }: Props) {
     // (a lagging city's today still counts); shaping drops
     // finished sessions. Wider take: held-back/hidden rows shape
     // out below and must not starve the 24 shown.
-    where: { promoterId: user.id, duplicateOfId: null, AND: [...PUBLIC_EVENT_AND, publicSpanEligibility(new Date(sydneyToday().getTime() - 86_400_000))], NOT: { status: 'CANCELLED', statusSource: 'promoter' } },
+    where: { promoterId: user.id, duplicateOfId: null, AND: [...PUBLIC_DISCOVERY_AND, publicSpanEligibility(new Date(sydneyToday().getTime() - 86_400_000))], status: { not: 'CANCELLED' } },
     orderBy: [{ date: 'asc' }, { startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
     take: 240,
     select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, startsAt: true, endsAt: true, allDay: true, venueName: true, venueAddress: true, suburb: true, city: true, category: true, description: true, latitude: true, longitude: true, imageUrl: true, hidden: true, moderationStatus: true, status: true, ...COMMUNITY_REDACTION_SELECT },
@@ -71,7 +72,7 @@ export default async function OrganiserPage({ params }: Props) {
       <main className="vp-wrap vp-page-top px-4 pb-8 sm:px-6 lg:pb-10">
         <BackToEventsLink className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="w-4 h-4" /> Back to events</BackToEventsLink>
         <div className="mt-6 flex items-start gap-4">
-          {user.image && <img src={user.image} alt="" className="w-16 h-16 rounded-full object-cover bg-muted" />}
+          {safeHttpUrl(user.image) && <img src={safeHttpUrl(user.image)!} alt="" className="w-16 h-16 rounded-full object-cover bg-muted" />}
           <div>
             <p className="font-mono text-xs uppercase tracking-[0.2em] text-primary">Organiser</p>
             <h1 className="font-display text-h1 flex items-center gap-2 flex-wrap">
@@ -82,7 +83,7 @@ export default async function OrganiserPage({ params }: Props) {
           </div>
         </div>
         {user.bio && <p className="mt-4 text-sm leading-relaxed whitespace-pre-wrap">{user.bio}</p>}
-        {user.website && <a href={user.website} target="_blank" rel="noopener noreferrer" className="vp-hit-link mt-[-2px] items-center gap-1 text-sm text-primary hover:underline">Website <ExternalLink className="w-3.5 h-3.5" /></a>}
+        {safeWebsiteUrl(user.website) && <a href={safeWebsiteUrl(user.website)!} target="_blank" rel="noopener noreferrer" className="vp-hit-link mt-[-2px] items-center gap-1 text-sm text-primary hover:underline">Website <ExternalLink className="w-3.5 h-3.5" /></a>}
         <h2 className="mt-8 font-semibold">Upcoming events</h2>
         {!events.length ? <p className="mt-2 text-sm text-muted-foreground">Nothing upcoming on VibePeep right now.</p> : (
           <ul className="mt-3 grid gap-3 lg:grid-cols-2">

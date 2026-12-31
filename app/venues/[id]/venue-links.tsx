@@ -1,6 +1,7 @@
 'use client'
 
 import { Button } from '@/components/ui/button'
+import { safeSocialUrl, safeWebsiteUrl } from '@/lib/safe-url'
 
 export function VenueLinks({ id, website, instagram, facebook, phone, destination }: {
   id: string
@@ -13,10 +14,15 @@ export function VenueLinks({ id, website, instagram, facebook, phone, destinatio
   const ping = (kind: string) => {
     fetch(`/api/venues/${id}/signal`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind }) }).catch(() => {})
   }
+  // Render judgement = write judgement (RED 788 H4): a stored
+  // raw href never reaches the page unsanitised.
+  const safeWebsite = safeWebsiteUrl(website)
+  const safeInstagram = safeSocialUrl(instagram, 'instagram.com')
+  const safeFacebook = safeSocialUrl(facebook, 'facebook.com')
   const links = [
-    website ? { href: website, label: 'Website', kind: 'website' } : null,
-    instagram ? { href: instagram, label: 'Instagram', kind: 'website' } : null,
-    facebook ? { href: facebook, label: 'Facebook', kind: 'website' } : null,
+    safeWebsite ? { href: safeWebsite, label: 'Website', kind: 'website' } : null,
+    safeInstagram ? { href: safeInstagram, label: 'Instagram', kind: 'website' } : null,
+    safeFacebook ? { href: safeFacebook, label: 'Facebook', kind: 'website' } : null,
     { href: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`, label: 'Directions', kind: 'directions' },
   ].filter((item): item is { href: string; label: string; kind: string } => !!item)
 

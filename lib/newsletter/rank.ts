@@ -8,7 +8,7 @@ import { buildProfile, digestPlacementAllowed, hasEmailAsk, rankDigest, type Tas
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
 import { emailActivityAllowed } from '@/lib/email-activity'
 import { declaredPhotoIsLowQuality, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
-import { COMMUNITY_REDACTION_SELECT, PUBLIC_DISCOVERY_AND, filterPublicEventRows, hasStoredImage, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, PUBLIC_DISCOVERY_AND, PUBLIC_JUDGEMENT_SELECT, filterPublicEventRows, hasStoredImage, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
@@ -22,7 +22,7 @@ export const nlEventSelect = {
   suburb: true, city: true, category: true, subTags: true, isFree: true, isLGBTI: true, price: true, priceMin: true, priceMax: true, feesIncluded: true,
   imageUrl: true, imageColor: true, imageWidth: true, imageHeight: true, imageDisplay: true, ticketUrl: true, source: true, sources: true, status: true, statusSource: true, lastVerifiedAt: true, updatedAt: true,
   createdAt: true, latitude: true, longitude: true, ageRestriction: true, recurrence: true, duplicateOfId: true, promoterId: true, views: true, ticketClicks: true,
-  ...COMMUNITY_REDACTION_SELECT,
+  ...COMMUNITY_REDACTION_SELECT, ...PUBLIC_JUDGEMENT_SELECT,
   imageAsset: { select: { id: true, originalPath: true, sourceUrl: true, isPublic: true, status: true } },
   _count: { select: { savedBy: true, attendees: true } },
 } as const
@@ -44,7 +44,9 @@ function decorate(input: Row): Row & { hasImage: boolean; imageLowQuality: boole
   // read the row: a school/suburb-only listing enters the digest
   // only in its public shape (no street, no pin, no children
   // picture, description streets stripped), gate fields stripped.
-  const row = stripCommunityGateFields(redactCommunityPublic(input))
+  const judged = { ...input } as Record<string, unknown>
+  delete judged.deletedAt; delete judged.approvalState; delete judged.hidden; delete judged.moderationStatus
+  const row = stripCommunityGateFields(redactCommunityPublic(judged as typeof input))
   const imaged = hasStoredImage(row.imageUrl)
   return {
     ...row,
@@ -69,8 +71,13 @@ const anchor = (e: { id: string; title: string; category: string; venueName: str
 })
 // A held-back/private title never becomes a taste anchor either:
 // its venue/category must not steer or name a why-line.
-const anchors = (rows: { id: string; title: string; category: string; venueName: string; suburb: string | null; subTags?: string[] }[]) =>
-  rows.filter((row) => !heldBackTitle(row.title)).map(anchor)
+type AnchorRow = { id: string; title: string; category: string; venueName: string; suburb: string | null; subTags?: string[]
+  deletedAt?: Date | null; approvalState?: string | null; hidden?: boolean | null; moderationStatus?: string | null; status?: string | null; duplicateOfId?: string | null }
+// Anchors judge by the whole shared judgement (RED #788 M1), not
+// title alone: a hidden/cancelled/duplicate save must not steer
+// or name a why-line.
+const anchors = (rows: AnchorRow[]) =>
+  rows.filter((row) => isPublicEventRow(row)).map(anchor)
 
 async function loadPool(city: string, from: Date, to: Date) {
   return prisma.event.findMany({
@@ -143,7 +150,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     prisma.attendance.findMany({
       where: { userId },
       take: 80,
-      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, isFree: true, priceMin: true, time: true } } },
+      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, isFree: true, priceMin: true, time: true, ...PUBLIC_JUDGEMENT_SELECT } } },
     }),
     useEmailClicks
       ? prisma.newsletterClick.findMany({
@@ -158,7 +165,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
       where: { userId, kind: { in: ['VIEW', 'TICKET', 'SHARE', 'ITINERARY'] } },
       orderBy: { createdAt: 'desc' },
       take: 400,
-      select: { kind: true, event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true } } },
+      select: { kind: true, event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, ...PUBLIC_JUDGEMENT_SELECT } } },
     }),
     prisma.venueFollow.findMany({ where: { userId }, select: { venueName: true }, take: 40 }),
     prisma.promoterFollow.findMany({
@@ -172,7 +179,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
         OR: [{ addedById: userId }, { plan: { creatorId: userId } }, { plan: { members: { some: { userId } } } }],
       },
       take: 80,
-      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true } } },
+      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, ...PUBLIC_JUDGEMENT_SELECT } } },
     }),
     prisma.promotion.findMany({
       where: {

@@ -7,6 +7,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { isPostcode } from '@/lib/profile-shared'
 import { isQaAccountEmail } from '@/lib/qa-account'
 import { PROFILE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
+import { safeWebsiteUrl } from '@/lib/safe-url'
 
 export const dynamic = 'force-dynamic'
 
@@ -125,13 +126,13 @@ export async function PATCH(req: Request) {
   if (typeof b.bio === 'string') data.bio = b.bio.trim().slice(0, 1000) || null
   if (typeof b.website === 'string') {
     const site = b.website.trim().slice(0, 300)
-    if (site && !/^https:\/\//i.test(site)) return json({ error: 'Website must start with https://' }, { status: 400 })
-    data.website = site || null
+    if (site && !safeWebsiteUrl(site)) return json({ error: 'Website must start with https://' }, { status: 400 })
+    data.website = site ? safeWebsiteUrl(site) : null
   }
   if (typeof b.image === 'string') {
     const img = b.image.trim().slice(0, 500)
-    if (img && !/^https:\/\//i.test(img)) return json({ error: 'Logo link must start with https://' }, { status: 400 })
-    data.image = img || null
+    if (img && !safeWebsiteUrl(img)) return json({ error: 'Logo link must start with https://' }, { status: 400 })
+    data.image = img ? safeWebsiteUrl(img) : null
   }
   if (typeof b.homeCity === 'string' && CITY_NAMES.includes(b.homeCity)) data.homeCity = b.homeCity
   if (Array.isArray(b.preferredCategories)) data.preferredCategories = b.preferredCategories.filter((c: unknown) => typeof c === 'string' && catNames.has(c))

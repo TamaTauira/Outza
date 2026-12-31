@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import { prisma } from '@/lib/db'
 import { completeJson, llmConfigured } from '@/lib/llm'
 import { CITIES, cityDef } from '@/lib/cities'
+import { safeWebsiteUrl } from '@/lib/safe-url'
 import {
   LOCAL_CATEGORIES, RECURRENCES, MAX_AHEAD_DAYS, MAX_RECUR_DAYS, MAX_SPAN_DAYS,
   addDaysStr, diffDays, isDateStr, isTimeStr, lastDate, occurrences, todayIn,
@@ -67,8 +68,8 @@ export function parseLocal(b: Record<string, unknown>): { error: string } | { in
   if (organiserName.length < 2) return { error: 'Please tell us who is running it.' }
   let websiteUrl: string | null = clean(b.websiteUrl, 300) || null
   if (websiteUrl) {
-    try { const u = new URL(/^https?:\/\//.test(websiteUrl) ? websiteUrl : `https://${websiteUrl}`); if (!/^https?:$/.test(u.protocol)) throw 0; websiteUrl = u.toString() }
-    catch { return { error: 'That website link doesn’t look right.' } }
+    websiteUrl = safeWebsiteUrl(websiteUrl)
+    if (!websiteUrl) return { error: 'That website link doesn’t look right.' }
   }
   if (b.isPublic !== true) return { error: 'Please confirm this is open to the public. Private or invitation-only events can’t be listed.' }
   return { input: { title, category, description, address, suburb, postcode, city, startDate, endDate, startTime: b.startTime, endTime: b.endTime, recurrence, recurUntil, priceNote: clean(b.priceNote, 80) || null, organiserName, contactEmail, websiteUrl } }

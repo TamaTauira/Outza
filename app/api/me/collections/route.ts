@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { readJsonBodyCharCapped } from '@/lib/request-body'
+import { safeHttpUrl } from '@/lib/safe-url'
+import { PUBLIC_JUDGEMENT_SELECT, savedRowTombstoned } from '@/lib/community-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,10 +59,10 @@ function cleanEvent(raw: unknown): CleanEvent | null {
     suburb: str(e.suburb, 120),
     city: str(e.city, 60),
     category: str(e.category, 60),
-    imageUrl: str(e.imageUrl, 1000)?.trim() || null,
+    imageUrl: safeHttpUrl(str(e.imageUrl, 1000)),
     isFree: e.isFree === true,
     price: str(e.price, 80),
-    href: str(e.href, 500),
+    href: (() => { const h = str(e.href, 500)?.trim(); return h && /^\/(events|local)\//.test(h) && !h.includes('\\') ? h : null })(),
   }
 }
 
@@ -84,21 +86,41 @@ function cleanCollection(raw: unknown): { id: string; name: string; events: Clea
   return { id, name, events }
 }
 
+/**
+ * Snapshot re-judge (RED #788 M8): a stored snapshot is re-judged
+ * against the live row on every read/write — a listing pulled,
+ * cancelled, duplicated or held back since it was collected
+ * collapses to a tombstone snapshot; unknown ids keep only
+ * their id/date with href/image stripped.
+ */
+async function rejudge(events: CleanEvent[]): Promise<CleanEvent[]> {
+  if (!events.length) return events
+  const rows = await prisma.event.findMany({
+    where: { id: { in: events.map((e) => e.id) } },
+    select: { id: true, ...PUBLIC_JUDGEMENT_SELECT },
+  }).catch(() => [])
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  return events.map((event) => {
+    const row = byId.get(event.id)
+    if (row && !savedRowTombstoned(row)) return event
+    if (!row && event.href?.startsWith('/local/')) return event
+    return { ...event, title: 'Listing no longer available', venueName: '', suburb: null, city: null, category: null, imageUrl: null, price: null, href: null }
+  })
+}
+
 async function list(userId: string) {
   try {
     const rows = await prisma.userCollection.findMany({
       where: { userId },
       orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
     })
-    return NextResponse.json({
-      available: true,
-      collections: rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        events: Array.isArray(row.events) ? row.events : [],
-        updatedAt: row.updatedAt.getTime(),
-      })),
-    })
+    const collections = await Promise.all(rows.map(async (row) => ({
+      id: row.id,
+      name: row.name,
+      events: await rejudge((Array.isArray(row.events) ? row.events : []).map(cleanEvent).filter((e): e is CleanEvent => !!e)),
+      updatedAt: row.updatedAt.getTime(),
+    })))
+    return NextResponse.json({ available: true, collections })
   } catch (err) {
     console.error('Collections list failed:', err)
     return NextResponse.json({ available: false, collections: [] })
@@ -151,10 +173,11 @@ export async function POST(req: Request) {
       const count = await prisma.userCollection.count({ where: { userId: me.id } })
       if (count >= MAX_COLLECTIONS) return NextResponse.json({ error: 'Collection limit reached.' }, { status: 400 })
     }
+    const judged = await rejudge(clean.events)
     await prisma.userCollection.upsert({
       where: { userId_id: { userId: me.id, id: clean.id } },
-      create: { userId: me.id, id: clean.id, name: clean.name, events: clean.events },
-      update: { name: clean.name, events: clean.events },
+      create: { userId: me.id, id: clean.id, name: clean.name, events: judged },
+      update: { name: clean.name, events: judged },
     })
     return NextResponse.json({ ok: true })
   } catch (err) {

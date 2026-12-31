@@ -1,3 +1,5 @@
+import { HELD_BACK_TITLE_NOT } from '@/lib/community-shared'
+
 /**
  * Who may appear on the public promoter directory and organiser page.
  * Test, QA and unpublished accounts stay out. A personal name with no
@@ -15,6 +17,7 @@ export function publicListingFilter() {
     // rows carry a null state and stay published — the same arm
     // PUBLIC_EVENT_AND uses for the board.
     AND: [
+      HELD_BACK_TITLE_NOT,
       { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
       {
         OR: [

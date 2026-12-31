@@ -34,7 +34,209 @@ const DECLARED_PUBLIC_READ = new Map<string, string>([
 ])
 
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
-const WRITE_CALLS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany'])
+
+/**
+ * Route registry (RED #788 M3): every route file is listed, so a
+ * new door fails this census until it is classified here and
+ * given its OPTIONS treatment — discovery, not a count pin.
+ */
+const ROUTE_REGISTRY = new Set<string>([
+  'app/admin/digest/preview/route.ts',
+  'app/api/[[...slug]]/route.ts',
+  'app/api/admin/community/route.ts',
+  'app/api/admin/digest/route.ts',
+  'app/api/admin/emails/preview/route.ts',
+  'app/api/admin/emails/test/route.ts',
+  'app/api/admin/images/route.ts',
+  'app/api/admin/intel/route.ts',
+  'app/api/admin/local/route.ts',
+  'app/api/admin/metrics/spend/route.ts',
+  'app/api/admin/newsletter/route.ts',
+  'app/api/admin/ops/route.ts',
+  'app/api/admin/partners/route.ts',
+  'app/api/admin/promotions/route.ts',
+  'app/api/admin/ticketmaster-event/route.ts',
+  'app/api/admin/trust/route.ts',
+  'app/api/admin/venues/route.ts',
+  'app/api/ai-search/route.ts',
+  'app/api/alerts/client-error/route.ts',
+  'app/api/analytics/discovery-click/route.ts',
+  'app/api/analytics/search-click/route.ts',
+  'app/api/analytics/search/route.ts',
+  'app/api/analytics/visit/route.ts',
+  'app/api/app/v1/auth/apple/route.ts',
+  'app/api/app/v1/auth/forgot-password/route.ts',
+  'app/api/app/v1/auth/google/route.ts',
+  'app/api/app/v1/auth/login/route.ts',
+  'app/api/app/v1/auth/logout/route.ts',
+  'app/api/app/v1/auth/refresh/route.ts',
+  'app/api/app/v1/auth/register/route.ts',
+  'app/api/app/v1/auth/reset-password/route.ts',
+  'app/api/app/v1/auth/verify-email/route.ts',
+  'app/api/app/v1/events/[id]/reactions/route.ts',
+  'app/api/app/v1/me/birth-year/route.ts',
+  'app/api/app/v1/me/close/route.ts',
+  'app/api/app/v1/me/following/route.ts',
+  'app/api/app/v1/me/password/route.ts',
+  'app/api/app/v1/me/profile/route.ts',
+  'app/api/app/v1/me/route.ts',
+  'app/api/app/v1/me/saved/route.ts',
+  'app/api/app/v1/me/verify-email/route.ts',
+  'app/api/app/v1/promoter/events/route.ts',
+  'app/api/app/v1/promoters/[id]/follow/route.ts',
+  'app/api/app/v1/promoters/[id]/route.ts',
+  'app/api/app/v1/venues/[id]/follow/route.ts',
+  'app/api/app/v1/venues/[id]/route.ts',
+  'app/api/auth/[...nextauth]/route.ts',
+  'app/api/auth/forgot-password/route.ts',
+  'app/api/auth/login/route.ts',
+  'app/api/auth/reset-password/route.ts',
+  'app/api/auth/verify-email/route.ts',
+  'app/api/community/claim/route.ts',
+  'app/api/community/manage/route.ts',
+  'app/api/community/manage/session/route.ts',
+  'app/api/community/route.ts',
+  'app/api/community/templates/route.ts',
+  'app/api/community/verify/route.ts',
+  'app/api/contact/route.ts',
+  'app/api/cron/backfill-display/apply/route.ts',
+  'app/api/cron/backfill-display/route.ts',
+  'app/api/cron/digest/route.ts',
+  'app/api/cron/intel/route.ts',
+  'app/api/cron/linked-fill/route.ts',
+  'app/api/cron/ops-digest/route.ts',
+  'app/api/cron/ops-resolve/route.ts',
+  'app/api/cron/owner-alerts/route.ts',
+  'app/api/cron/price-enrich/route.ts',
+  'app/api/cron/promoter-reports/route.ts',
+  'app/api/cron/quality/route.ts',
+  'app/api/cron/refresh/[chunk]/route.ts',
+  'app/api/cron/refresh/route.ts',
+  'app/api/cron/sponsorships/route.ts',
+  'app/api/cron/synthetic/route.ts',
+  'app/api/cron/trial-reminders/route.ts',
+  'app/api/cron/venue-monthly/route.ts',
+  'app/api/cron/watchlist/route.ts',
+  'app/api/digest/confirm/route.ts',
+  'app/api/digest/subscribe/route.ts',
+  'app/api/edge-city/route.ts',
+  'app/api/events/[id]/attend/route.ts',
+  'app/api/events/[id]/claim/route.ts',
+  'app/api/events/[id]/click/route.ts',
+  'app/api/events/[id]/overrides/route.ts',
+  'app/api/events/[id]/performance/route.ts',
+  'app/api/events/[id]/reactions/route.ts',
+  'app/api/events/[id]/report/route.ts',
+  'app/api/events/[id]/route.ts',
+  'app/api/events/[id]/signal/route.ts',
+  'app/api/events/route.ts',
+  'app/api/events/stats/route.ts',
+  'app/api/featured/route.ts',
+  'app/api/friends/route.ts',
+  'app/api/health/route.ts',
+  'app/api/itinerary/locate/route.ts',
+  'app/api/landing/hit/route.ts',
+  'app/api/legal/accept/route.ts',
+  'app/api/legal/status/route.ts',
+  'app/api/local-ads/[id]/go/route.ts',
+  'app/api/local-ads/[id]/route.ts',
+  'app/api/local-ads/checkout/route.ts',
+  'app/api/local-ads/itinerary/route.ts',
+  'app/api/local-ads/mine/route.ts',
+  'app/api/local-ads/route.ts',
+  'app/api/local/[id]/report/route.ts',
+  'app/api/local/[id]/route.ts',
+  'app/api/local/extract/route.ts',
+  'app/api/local/image/route.ts',
+  'app/api/local/route.ts',
+  'app/api/me/calendar/route.ts',
+  'app/api/me/close/route.ts',
+  'app/api/me/collections/route.ts',
+  'app/api/me/digest-preview/route.ts',
+  'app/api/me/export/route.ts',
+  'app/api/me/follows/route.ts',
+  'app/api/me/google/clear/route.ts',
+  'app/api/me/google/route.ts',
+  'app/api/me/home/route.ts',
+  'app/api/me/itinerary/route.ts',
+  'app/api/me/password/route.ts',
+  'app/api/me/profile-gate/route.ts',
+  'app/api/me/route.ts',
+  'app/api/me/saved/route.ts',
+  'app/api/me/verify-banner/route.ts',
+  'app/api/me/watchlist-preview/route.ts',
+  'app/api/nl/c/route.ts',
+  'app/api/nl/img/route.ts',
+  'app/api/nl/o/route.ts',
+  'app/api/nl/unsubscribe/route.ts',
+  'app/api/ops/digest/route.ts',
+  'app/api/ops/summary/route.ts',
+  'app/api/outings/route.ts',
+  'app/api/owner/ideas/approve/route.ts',
+  'app/api/partners/events/route.ts',
+  'app/api/partners/export/route.ts',
+  'app/api/partners/overview/route.ts',
+  'app/api/promoter/campaigns/export/route.ts',
+  'app/api/promoter/campaigns/route.ts',
+  'app/api/promoter/claim/route.ts',
+  'app/api/promoter/events/[id]/route.ts',
+  'app/api/promoter/events/export/route.ts',
+  'app/api/promoter/events/image/route.ts',
+  'app/api/promoter/events/route.ts',
+  'app/api/promoter/insights/route.ts',
+  'app/api/promoter/intel/route.ts',
+  'app/api/promoter/pro/cancel/route.ts',
+  'app/api/promoter/promotions/end/route.ts',
+  'app/api/promoter/reach/export/route.ts',
+  'app/api/promoter/reach/route.ts',
+  'app/api/promoter/report/route.ts',
+  'app/api/promoter/report/unsubscribe/route.ts',
+  'app/api/promoter/share-links/route.ts',
+  'app/api/promoter/subscription/route.ts',
+  'app/api/promoters/[id]/follow/route.ts',
+  'app/api/promoters/route.ts',
+  'app/api/promotions/checkout/route.ts',
+  'app/api/reach/route.ts',
+  'app/api/refresh-events/route.ts',
+  'app/api/search/route.ts',
+  'app/api/signup/route.ts',
+  'app/api/sponsorships/catalog/route.ts',
+  'app/api/sponsorships/checkout/route.ts',
+  'app/api/sponsorships/confirm/route.ts',
+  'app/api/sponsorships/quote/route.ts',
+  'app/api/suggestions/route.ts',
+  'app/api/together/[token]/items/route.ts',
+  'app/api/together/[token]/route.ts',
+  'app/api/together/[token]/stops/route.ts',
+  'app/api/together/[token]/vote/route.ts',
+  'app/api/together/route.ts',
+  'app/api/venues/[id]/analytics/route.ts',
+  'app/api/venues/[id]/claim/route.ts',
+  'app/api/venues/[id]/corrections/route.ts',
+  'app/api/venues/[id]/events/route.ts',
+  'app/api/venues/[id]/nearby/route.ts',
+  'app/api/venues/[id]/promote/route.ts',
+  'app/api/venues/[id]/reach/export/route.ts',
+  'app/api/venues/[id]/reach/route.ts',
+  'app/api/venues/[id]/reports/route.ts',
+  'app/api/venues/[id]/route.ts',
+  'app/api/venues/[id]/signal/route.ts',
+  'app/api/venues/[id]/spotlight/route.ts',
+  'app/api/venues/[id]/team/route.ts',
+  'app/api/venues/[id]/verify/route.ts',
+  'app/api/venues/report/route.ts',
+  'app/api/venues/report/unsubscribe/route.ts',
+  'app/api/venues/verify/route.ts',
+  'app/api/webhooks/resend/route.ts',
+  'app/api/webhooks/stripe/route.ts',
+  'app/email/preview/report/route.ts',
+  'app/email/preview/route.ts',
+  'app/s/[code]/route.ts',
+  'app/sitemap.xml/route.ts',
+  'app/sitemaps/events/[page]/route.ts',
+  'app/sitemaps/guides.xml/route.ts',
+])
+const WRITE_CALLS = new Set(['create', 'createMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany', 'executeRaw', 'queryRawUnsafe'])
 
 function parse(src: string, path: string): ts.SourceFile {
   return ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
@@ -68,9 +270,14 @@ function walk(node: ts.Node, visit: (node: ts.Node) => void) {
   node.forEachChild((child) => walk(child, visit))
 }
 
-/** Facts about the response an OPTIONS handler constructs. */
+/**
+ * Facts about the response an OPTIONS handler constructs, from
+ * reachable return statements only (RED #788 M3): a 405/Allow/
+ * no-store triple in a dead branch (if (false), after a return)
+ * does not pass, and the three facts must co-occur in one
+ * constructed response (or one local helper it returns).
+ */
 function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
-  const facts = { status405: false, allow: null as string | null, noStore: false }
   const helpers = new Map<string, ts.Node>()
   for (const stmt of sf.statements) {
     if (ts.isFunctionDeclaration(stmt) && stmt.name) helpers.set(stmt.name.text, stmt)
@@ -80,11 +287,35 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
       }
     }
   }
-  const seen = new Set<ts.Node>()
-  const scan = (node: ts.Node) => {
-    if (seen.has(node)) return
-    seen.add(node)
-    walk(node, (child) => {
+  const returns: ts.ReturnStatement[] = []
+  const collectReturns = (node: ts.Node, root: ts.Node) => {
+    if (node !== root && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return
+    if (ts.isIfStatement(node) && node.expression.kind === ts.SyntaxKind.FalseKeyword) {
+      if (node.elseStatement) collectReturns(node.elseStatement, root)
+      return
+    }
+    if (ts.isBlock(node)) {
+      for (const stmt of node.statements) {
+        collectReturns(stmt, root)
+        if (ts.isReturnStatement(stmt)) break // unreachable after return
+      }
+      return
+    }
+    if (ts.isReturnStatement(node)) returns.push(node)
+    node.forEachChild((child) => collectReturns(child, root))
+  }
+  collectReturns(handler, handler)
+  // Arrow handler with expression body: treat as one return.
+  const expressions: ts.Node[] = returns.map((r) => r.expression).filter((e): e is ts.Node => !!e)
+  if (!expressions.length && ts.isVariableDeclaration(handler) && handler.initializer
+    && (ts.isArrowFunction(handler.initializer) || ts.isFunctionExpression(handler.initializer))
+    && !ts.isBlock(handler.initializer.body)) {
+    expressions.push(handler.initializer.body)
+  }
+  const factsFor = (expr: ts.Node, depth: number): { status405: boolean; allow: string | null; noStore: boolean } => {
+    const facts = { status405: false, allow: null as string | null, noStore: false }
+    if (depth > 3) return facts
+    walk(expr, (child) => {
       if (ts.isPropertyAssignment(child)) {
         const name = child.name.getText().replace(/['"]/g, '')
         const init = child.initializer
@@ -95,12 +326,23 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
       if (ts.isIdentifier(child) && (child.text === 'NO_STORE' || child.text === 'PRIVATE_NO_STORE')) facts.noStore = true
       if (ts.isCallExpression(child) && ts.isIdentifier(child.expression)) {
         const helper = helpers.get(child.expression.text)
-        if (helper && helper !== node) scan(helper)
+        if (helper) {
+          const inner = factsFor(helper, depth + 1)
+          facts.status405 = facts.status405 || inner.status405
+          facts.allow = facts.allow ?? inner.allow
+          facts.noStore = facts.noStore || inner.noStore
+        }
       }
     })
+    return facts
   }
-  scan(handler)
-  return facts
+  for (const expr of expressions) {
+    const facts = factsFor(expr, 0)
+    if (facts.status405 && facts.allow && facts.noStore) return facts
+  }
+  // No single return carries the triple: report the best partial
+  // so the assertion messages name what is missing.
+  return expressions.map((expr) => factsFor(expr, 0))[0] ?? { status405: false, allow: null, noStore: false }
 }
 
 /**
@@ -113,6 +355,17 @@ function isStub(handler: ts.Node): boolean {
   const returns: ts.ReturnStatement[] = []
   const visit = (node: ts.Node) => {
     if (node !== handler && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return
+    if (ts.isIfStatement(node) && node.expression.kind === ts.SyntaxKind.FalseKeyword) {
+      if (node.elseStatement) visit(node.elseStatement)
+      return
+    }
+    if (ts.isBlock(node)) {
+      for (const stmt of node.statements) {
+        visit(stmt)
+        if (ts.isReturnStatement(stmt)) break
+      }
+      return
+    }
     if (ts.isReturnStatement(node)) returns.push(node)
     node.forEachChild(visit)
   }
@@ -128,14 +381,36 @@ function isStub(handler: ts.Node): boolean {
   })
 }
 
-function sideEffects(handler: ts.Node): string[] {
+function sideEffects(sf: ts.SourceFile, handler: ts.Node): string[] {
+  const helpers = new Map<string, ts.Node>()
+  for (const stmt of sf.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name) helpers.set(stmt.name.text, stmt)
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer) helpers.set(decl.name.text, decl.initializer)
+      }
+    }
+  }
   const found: string[] = []
-  walk(handler, (node) => {
-    if (!ts.isCallExpression(node)) return
-    const expr = node.expression
-    if (ts.isPropertyAccessExpression(expr) && WRITE_CALLS.has(expr.name.text)) found.push(expr.name.text)
-    if (ts.isIdentifier(expr) && /^(record|bump|queue|send)/.test(expr.text)) found.push(expr.text)
-  })
+  const seen = new Set<ts.Node>()
+  const scan = (node: ts.Node) => {
+    if (seen.has(node)) return
+    seen.add(node)
+    walk(node, (child) => {
+      if (!ts.isCallExpression(child)) return
+      const expr = child.expression
+      if (ts.isPropertyAccessExpression(expr) && WRITE_CALLS.has(expr.name.text)) found.push(expr.name.text)
+      if (ts.isPropertyAccessExpression(expr) && /^(record|bump|queue|send)/.test(expr.name.text)) found.push(expr.name.text)
+      if (ts.isIdentifier(expr)) {
+        if (/^(record|bump|queue|send)/.test(expr.text)) found.push(expr.text)
+        // Transitive: a declared read delegating to a local
+        // helper inherits the helper's side effects.
+        const helper = helpers.get(expr.text)
+        if (helper && helper !== node) scan(helper)
+      }
+    })
+  }
+  scan(handler)
   return found
 }
 
@@ -150,7 +425,7 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
     }
   }
   walkDir(appRoot, '')
-  assert.equal(routes.length, 194, 'route count')
+  assert.deepEqual(new Set(routes), ROUTE_REGISTRY, 'every route file is registered/classified (new doors fail until classified)')
   let explicit = 0
   for (const rel of routes) {
     const src = readFileSync(join(appRoot, rel.slice('app/'.length)), 'utf8')
@@ -161,7 +436,7 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
     if (rationale) {
       assert.ok(rationale.length > 10, `${rel} declared rationale`)
       assert.deepEqual([...methods.keys()], ['GET'], `${rel} declared public read is GET-only`)
-      assert.deepEqual(sideEffects(methods.get('GET')!), [], `${rel} declared public read has no side effect`)
+      assert.deepEqual(sideEffects(sf, methods.get('GET')!), [], `${rel} declared public read has no side effect`)
       continue
     }
     const handler = methods.get('OPTIONS')

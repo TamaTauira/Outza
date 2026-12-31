@@ -16,6 +16,7 @@ import { addDaysKey, addressInOtherState, cityToday, eventPath, isLandingSuburb,
 import { resolveEventEnded, type EventOccurrenceLike } from '@/lib/event-ended'
 import { ACTIVITY_TOPICS, evaluateGuides, matchesCommunity, matchesGarage, matchesMarketTitle, matchesPopup, matchesTopic, matchesWarehouse, suburbDirectory, whenRange, type GuideDecision, type InvRow } from '@/lib/local-seo'
 import { addDaysStr, localDupKey, localPath, occurrences, recurrenceLabel, todayIn } from '@/lib/local-shared'
+import { localSchoolTreatment, stripLocalSchoolFields } from '@/lib/local-feed'
 import { COMMUNITY_REDACTION_SELECT, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, heldBackTitle, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 import { listingBucket, minutesNow, orderedWindow } from '@/lib/listing-window'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
@@ -688,10 +689,18 @@ export type LocalRow = Prisma.LocalListingGetPayload<{ select: typeof localSelec
  */
 export function presentLocalListings(rows: LocalRow[], cityName: string, from: string, to: string): LandingLocal[] {
   return rows
+    .filter((l) => !heldBackTitle(l.title))
     .filter((l) => !namesAnotherTown(cityName, { suburb: l.suburb, venueAddress: l.address }))
     .map((l) => ({ l, next: occurrences(l, from, to)[0] }))
     .filter((x) => x.next)
-    .map(({ l, next }) => ({ id: l.id, title: l.title, category: l.category, description: l.description, suburb: l.suburb, address: l.address, startTime: l.startTime, endTime: l.endTime, priceNote: l.priceNote, organiserName: l.organiserName, date: next!, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }))
+    .map(({ l, next }) => {
+      // SEO locals carry the same school treatment as the feed
+      // (RED #788 H2): suburb only, street stripped from copy,
+      // organiser withheld.
+      const school = localSchoolTreatment({ title: l.title, description: l.description, venueName: l.organiserName, address: l.address })
+      const stripped = school ? stripLocalSchoolFields(l) : l
+      return { id: l.id, title: l.title, category: l.category, description: stripped.description ?? '', suburb: l.suburb, address: school ? l.suburb : l.address, startTime: l.startTime, endTime: l.endTime, priceNote: l.priceNote, organiserName: stripped.organiserName ?? '', date: next!, schedule: recurrenceLabel(l), recurring: l.recurrence !== 'NONE' }
+    })
     .sort((a, b) => (a.date + a.startTime).localeCompare(b.date + b.startTime))
     .filter((x, i, all) => all.findIndex((y) => localDupKey({ ...y, city: cityName }) === localDupKey({ ...x, city: cityName }) && y.startTime === x.startTime) === i)
 }
