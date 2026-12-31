@@ -581,7 +581,7 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // topics keep the full present, exactly as before), and the
     // displayed slice below. The tonight window reads only
     // temporal/status fields, so it runs identically on core rows.
-    let clean = post && opts.topic ? shapeLandingEvents(rows, city) : shapeLandingRows(rows, city)
+    let clean = post && opts.topic ? shapeLandingEvents(rows, city) : shapeLandingRows(rows as never, city)
     if (post && opts.topic) clean = clean.filter((e) => matchesTopic(e, opts.topic!))
     if (tonight) {
       const tonightWindow = { window: 'tonight' as const, day: today, nowMinutes: minutesNow(city.name), dropEnded: true }
