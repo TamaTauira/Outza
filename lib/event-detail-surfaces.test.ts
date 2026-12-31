@@ -58,7 +58,7 @@ test('P1-010: Presented by links only when the organiser page gate passes', () =
   // promoterPublished LAST in the destructuring. Pin the relative
   // positions, not just the presence of the strings, so an insertion
   // in the wrong slot fails this suite.
-  const allStart = detail.indexOf('const [tiers, duplicateTarget, fieldSources, showingSiblings, promoterPublished] = await Promise.all([')
+  const allStart = detail.indexOf('const [tiers, duplicateTarget, fieldSources: schoolRow ? null : fieldSources, showingSiblings, promoterPublished] = await Promise.all([')
   assert.ok(allStart >= 0, 'the five-way destructuring is present in array order')
   const pos = (needle: string) => detail.indexOf(needle, allStart)
   assert.ok(pos('activeTierMap([event.id])') < pos('prisma.event.findUnique'), 'tiers binds first')
