@@ -109,12 +109,12 @@ export async function resetPassword(rawToken: string, nextPassword: string) {
       where: { userId: row.userId, purpose: APP_REFRESH_PURPOSE, usedAt: null },
     }),
     // A password reset is the account-reclaim path, so it also severs
-    // any connected Google identity in the same transaction: an
-    // account planted by someone else (with a Google identity attached
-    // to it) must not stay open to them via Google after the real
-    // owner reclaims it by email. The owner can reconnect Google from
-    // account settings afterwards.
-    prisma.account.deleteMany({ where: { userId: row.userId, provider: 'google' } }),
+    // any connected Google or Apple identity in the same transaction:
+    // an account planted by someone else (with a provider identity
+    // attached to it) must not stay open to them via that provider
+    // after the real owner reclaims it by email. The owner can
+    // reconnect Google from account settings afterwards.
+    prisma.account.deleteMany({ where: { userId: row.userId, provider: { in: ['google', 'apple'] } } }),
   ])
   const user = await prisma.user.findUnique({ where: { id: row.userId }, select: { email: true } })
   if (user?.email) await sendPasswordChanged(user.email).catch((err) => console.error('[account] password-changed mail', err instanceof Error ? err.message : err))
@@ -273,4 +273,86 @@ export async function runTrialReminders() {
     }
   }
   return { checked: rows.length, sent, skipped }
+}
+
+/**
+ * The forgot-password door, shared by the web route
+ * (POST /api/auth/forgot-password) and the app route
+ * (POST /api/app/v1/auth/forgot-password) so the two cannot drift:
+ * always the same generic message, whether or not the email has an
+ * account, and the same per-IP / per-email attempt caps on the same
+ * counters (issuance itself stays capped per account inside
+ * requestPasswordReset). A capped request gets the same generic
+ * response as any other — the cap must never become an
+ * account-existence oracle — but no link is issued, and the trip is
+ * logged.
+ */
+export async function forgotPasswordDoor(email: string, ip: string | null): Promise<{ message: string }> {
+  const { forgotEmailKey, forgotIpKey, takeAuthAttempt, FORGOT_EMAIL_LIMIT_PER_HOUR, FORGOT_IP_LIMIT_PER_HOUR } =
+    await import('@/lib/login-rate-limit')
+  let capped = false
+  if (ip) {
+    const attempt = await takeAuthAttempt(forgotIpKey(ip), FORGOT_IP_LIMIT_PER_HOUR)
+    if (!attempt.allowed) capped = true
+  }
+  const normalised = email.trim().toLowerCase()
+  if (!capped && normalised.includes('@')) {
+    const attempt = await takeAuthAttempt(forgotEmailKey(normalised), FORGOT_EMAIL_LIMIT_PER_HOUR)
+    if (!attempt.allowed) capped = true
+  }
+  if (capped) {
+    console.warn('[forgot-password-throttled]', JSON.stringify({ at: new Date().toISOString() }))
+    return { message: GENERIC_RESET_MESSAGE }
+  }
+  try {
+    return await requestPasswordReset(email)
+  } catch (err) {
+    console.error('[account] forgot-password', err instanceof Error ? err.message : err)
+    return { message: GENERIC_RESET_MESSAGE }
+  }
+}
+
+export type ChangePasswordResult =
+  | { ok: true }
+  | { ok: false; status: 400; error: string }
+
+/**
+ * Change the password on an email/password account, shared by the web
+ * route (POST /api/me/password) and the app route
+ * (POST /api/app/v1/me/password): same field rules in the same order
+ * (confirm match, password policy, Google-only refusal, current
+ * password compare), and the password update + sessionVersion bump +
+ * native-app refresh burn land in ONE transaction. The bump kills
+ * every existing session — web cookies on their next revalidation,
+ * app access tokens on their next call — including the caller's own,
+ * so both doors require signing in again with the new password.
+ */
+export async function changePassword(
+  user: { id: string; email: string },
+  input: { current: string; next: string; confirm: unknown },
+): Promise<ChangePasswordResult> {
+  if (typeof input.confirm === 'string' && input.confirm !== input.next) {
+    return { ok: false, status: 400, error: 'New passwords don’t match' }
+  }
+  const { passwordError } = await import('@/lib/passwords')
+  const weak = passwordError(input.next)
+  if (weak) return { ok: false, status: 400, error: weak }
+  const row = await prisma.user.findUnique({ where: { id: user.id }, select: { password: true } })
+  if (!row?.password) {
+    return { ok: false, status: 400, error: 'This account signs in with Google, so there is no password to change' }
+  }
+  const bcrypt = await import('bcryptjs')
+  const ok = await bcrypt.compare(input.current, row.password)
+  if (!ok) return { ok: false, status: 400, error: 'Current password doesn’t match' }
+  // Deleted, not marked used: usedAt means "consumed by a rotation"
+  // and nothing else, so a burned app refresh token presented later
+  // reads as unknown, never as reuse (lib/app-auth).
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: user.id }, data: { password: await bcrypt.hash(input.next, 10), sessionVersion: { increment: 1 } } }),
+    prisma.authToken.deleteMany({
+      where: { userId: user.id, purpose: APP_REFRESH_PURPOSE, usedAt: null },
+    }),
+  ])
+  await sendPasswordChanged(user.email).catch((err) => console.error('[account] password-changed mail', err instanceof Error ? err.message : err))
+  return { ok: true }
 }

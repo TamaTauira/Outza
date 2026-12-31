@@ -79,6 +79,25 @@ export const signupBody = z
   })
   .strict()
 
+/** POST /api/app/v1/auth/apple — { identityToken, nonce?, name? }.
+ *  The app register/forgot doors reuse signupBody/forgotPasswordBody
+ *  above: same field set as the web forms, by design. */
+export const appAppleBody = z
+  .object({
+    identityToken: os(8192),
+    nonce: os(512),
+    name: os(300),
+    fullName: os(300),
+  })
+  .strict()
+
+
+/** POST /api/app/v1/me/password — { current, next, confirm? },
+ *  the web password-change form's exact field names. */
+export const appPasswordChangeBody = z
+  .object({ current: os(1024), next: os(1024), confirm: os(1024) })
+  .strict()
+
 // ---------------------------------------------------------------------------
 // First-party public forms (strict)
 // ---------------------------------------------------------------------------

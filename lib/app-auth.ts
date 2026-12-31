@@ -12,6 +12,7 @@ import {
   ACCESS_TOKEN_TTL_SECONDS,
   APP_REFRESH_PURPOSE,
   asBody,
+  APPLE_ATTEMPT_LIMIT,
   GOOGLE_ATTEMPT_LIMIT,
   REFRESH_ATTEMPT_LIMIT,
   REFRESH_TOKEN_TTL_MS,
@@ -264,6 +265,11 @@ export async function revokeAppRefreshToken(userId: string, raw: string): Promis
 /** Attempt cap for the Google exchange door (bounds token probing). */
 export async function takeGoogleAttempt(ip: string | null): Promise<{ allowed: boolean; retryAfterSec: number }> {
   return takeAuthAttempt(ipAttemptKey('app-google', ip), GOOGLE_ATTEMPT_LIMIT)
+}
+
+/** Attempt cap for the Apple exchange door (bounds token probing). */
+export async function takeAppleAttempt(ip: string | null): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  return takeAuthAttempt(ipAttemptKey('app-apple', ip), APPLE_ATTEMPT_LIMIT)
 }
 
 export { loginRequestIp }
