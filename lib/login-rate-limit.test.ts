@@ -72,3 +72,12 @@ test('the password-change throttle trips on the account bound first, then the IP
   const ip = passwordChangeThrottleDecision(0, PASSWORD_CHANGE_IP_FAILURE_LIMIT, 999, 654)
   assert.deepEqual(ip, { throttled: true, scope: 'ip', retryAfterSec: 654 })
 })
+
+test('forgot email keys canonicalise plus/dot variants to one inbox allowance', () => {
+  assert.equal(forgotEmailKey('victim+1@example.com'), forgotEmailKey('victim@example.com'))
+  assert.equal(forgotEmailKey('v.i.c.t.i.m@gmail.com'), forgotEmailKey('victim@googlemail.com'))
+  assert.equal(forgotEmailKey('VICTIM+tag@Gmail.com.'), forgotEmailKey('victim@gmail.com'))
+  assert.notEqual(forgotEmailKey('victim@example.com'), forgotEmailKey('other@example.com'))
+  // Dots stay significant off Gmail.
+  assert.notEqual(forgotEmailKey('v.ictim@example.com'), forgotEmailKey('victim@example.com'))
+})

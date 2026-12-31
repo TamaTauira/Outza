@@ -99,10 +99,11 @@ export const appAppleBody = z
  *  { current, next, confirm? }, the web password-change form's exact
  *  field names, shared by both doors so neither accepts a shape the
  *  other refuses. current/next must be strings (a null or missing
- *  field is a 400, never a downstream throw); confirm stays nullish
- *  for clients that send it empty. */
+ *  field is a 400, never a downstream throw); confirm is optional
+ *  but, when sent, must be a string — an explicit null is a 400, not
+ *  a silent skip of the match check. */
 export const appPasswordChangeBody = z
-  .object({ current: s(1024), next: s(1024), confirm: os(1024) })
+  .object({ current: s(1024), next: s(1024), confirm: s(1024).optional() })
   .strict()
 
 export const passwordChangeBody = appPasswordChangeBody

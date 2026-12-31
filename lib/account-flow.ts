@@ -59,7 +59,13 @@ export async function issueAuthLink(userId: string, email: string, purpose: Auth
   }
   if (!result.ok) {
     console.error(`[account] ${purpose} mail not sent`, result.disabled ? 'email is off' : result.error ?? 'unknown')
-    await prisma.authToken.delete({ where: { id: row.id } }).catch(() => {})
+    // The token is burned (usedAt) so the link in a mail that may
+    // still surface can never be used, but the row is RETAINED: the
+    // hourly cap counts rows by createdAt, and deleting the row on
+    // mail failure handed the cap slot straight back — a failing
+    // SMTP path (or a recipient address that makes sends fail) could
+    // then be retried without bound. The attempt counts either way.
+    await prisma.authToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }).catch(() => {})
     return { sent: false as const, limited: false as const }
   }
   return { sent: true as const, limited: false as const }
@@ -305,38 +311,43 @@ export async function forgotPasswordDoor(
   email: string,
   ip: string | null,
   schedule?: (task: () => Promise<void>) => void,
+  // False when the route's body/schema checks refused the request:
+  // the caps below are still taken (same cost, same counters — a
+  // malformed body must not be a free, faster path around them) but
+  // nothing is issued.
+  issue = true,
 ): Promise<{ message: string }> {
   const { forgotEmailKey, forgotIpKey, takeAuthAttempt, FORGOT_EMAIL_LIMIT_PER_HOUR, FORGOT_IP_LIMIT_PER_HOUR } =
     await import('@/lib/login-rate-limit')
-  let capped = false
-  {
-    const attempt = await takeAuthAttempt(forgotIpKey(ip ?? 'unknown'), FORGOT_IP_LIMIT_PER_HOUR)
-    if (!attempt.allowed) capped = true
-  }
-  const normalised = email.trim().toLowerCase()
-  if (!capped && normalised.includes('@')) {
-    const attempt = await takeAuthAttempt(forgotEmailKey(normalised), FORGOT_EMAIL_LIMIT_PER_HOUR)
-    if (!attempt.allowed) capped = true
-  }
-  if (capped) {
-    console.warn('[forgot-password-throttled]', JSON.stringify({ at: new Date().toISOString() }))
+  // Both caps are taken on EVERY call, in the same order, whatever
+  // the email looks like and whether the first cap already tripped:
+  // short-circuiting the email take (capped IP, or a spelling with
+  // no '@') made the response cheaper on exactly the paths an
+  // enumerator compares, and left the per-email allowance unspent
+  // by requests that should count against it. The email key is the
+  // normalised inbox identity (plus/dot variants share it).
+  const ipAttempt = await takeAuthAttempt(forgotIpKey(ip ?? 'unknown'), FORGOT_IP_LIMIT_PER_HOUR)
+  const emailAttempt = await takeAuthAttempt(forgotEmailKey(email), FORGOT_EMAIL_LIMIT_PER_HOUR)
+  const capped = !ipAttempt.allowed || !emailAttempt.allowed
+  if (capped || !issue) {
+    if (capped) console.warn('[forgot-password-throttled]', JSON.stringify({ at: new Date().toISOString() }))
     return { message: GENERIC_RESET_MESSAGE }
   }
-  const issue = async () => {
+  const runIssue = async () => {
     try {
       await requestPasswordReset(email)
     } catch (err) {
       console.error('[account] forgot-password', err instanceof Error ? err.message : err)
     }
   }
-  if (schedule) schedule(issue)
-  else await issue()
+  if (schedule) schedule(runIssue)
+  else await runIssue()
   return { message: GENERIC_RESET_MESSAGE }
 }
 
 export type ChangePasswordResult =
   | { ok: true }
-  | { ok: false; status: 400 | 429; error: string; retryAfterSec?: number }
+  | { ok: false; status: 400 | 429 | 503; error: string; retryAfterSec?: number }
 
 /**
  * Change the password on an email/password account, shared by the web
@@ -369,7 +380,11 @@ export async function changePassword(
   input: { current: string; next: string; confirm: unknown },
   ip: string | null = null,
 ): Promise<ChangePasswordResult> {
-  if (typeof input.confirm === 'string' && input.confirm !== input.next) {
+  // confirm is optional, but when sent it must match exactly: an
+  // explicit null (or any non-string) is a mismatch, never a silent
+  // skip of the check. The route schemas refuse null too; this is
+  // the same rule at the shared core for direct callers.
+  if (input.confirm !== undefined && input.confirm !== input.next) {
     return { ok: false, status: 400, error: 'New passwords don’t match' }
   }
   const { passwordError } = await import('@/lib/passwords')
@@ -379,25 +394,49 @@ export async function changePassword(
   if (!row?.password) {
     return { ok: false, status: 400, error: 'This account signs in with Google, so there is no password to change' }
   }
-  const { checkPasswordChangeThrottle, clearPasswordChangeFailures, logPasswordChangeThrottled, recordPasswordChangeFailure } =
+  const { logPasswordChangeThrottled, reservePasswordChangeAttempt } =
     await import('@/lib/login-rate-limit')
-  const throttle = await checkPasswordChangeThrottle(user.id, ip)
-  if (throttle.throttled) {
-    logPasswordChangeThrottled(throttle)
+  // Reserve the guess on both counters BEFORE bcrypt runs: the old
+  // peek-then-record shape let parallel guesses all read "under the
+  // bound" and compare together, so the bound only ever applied to
+  // sequential guessing. A failed compare keeps the reservation; a
+  // successful one refunds it. A counter error refuses the change
+  // (503) rather than failing open into unlimited guessing.
+  const reservation = await reservePasswordChangeAttempt(user.id, ip)
+  if (!reservation.ok) {
+    if (reservation.throttled) {
+      logPasswordChangeThrottled(reservation)
+      return {
+        ok: false,
+        status: 429,
+        error: 'Too many failed attempts. Try again in a little while.',
+        retryAfterSec: reservation.retryAfterSec,
+      }
+    }
     return {
       ok: false,
-      status: 429,
-      error: 'Too many failed attempts. Try again in a little while.',
-      retryAfterSec: throttle.retryAfterSec,
+      status: 503,
+      error: 'Password change is not available right now. Try again in a little while.',
     }
   }
   const bcrypt = await import('bcryptjs')
-  const ok = await bcrypt.compare(input.current, row.password)
+  let ok: boolean
+  try {
+    ok = await bcrypt.compare(input.current, row.password)
+  } catch (err) {
+    // The reservation stays counted: a compare that could not run
+    // must not become a free guess.
+    console.error('[account] password-change compare failed', err instanceof Error ? err.message : err)
+    return {
+      ok: false,
+      status: 503,
+      error: 'Password change is not available right now. Try again in a little while.',
+    }
+  }
   if (!ok) {
-    await recordPasswordChangeFailure(user.id, ip)
     return { ok: false, status: 400, error: 'Current password doesn’t match' }
   }
-  await clearPasswordChangeFailures(user.id)
+  await reservation.refund()
   // Deleted, not marked used: usedAt means "consumed by a rotation"
   // and nothing else, so a burned app refresh token presented later
   // reads as unknown, never as reuse (lib/app-auth).

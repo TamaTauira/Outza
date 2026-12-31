@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { APP_USER_SELECT, appTokenSecret, asBody, issueAppTokens, loginRequestIp, takeGoogleAttempt } from '@/lib/app-auth'
 import { providerEmailVerifiesAccount } from '@/lib/account-trust'
+import { GOOGLE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,7 +52,16 @@ export async function POST(req: Request) {
       { status: 429, headers: { ...NO_STORE, 'retry-after': String(attempt.retryAfterSec) } },
     )
   }
-  const body = asBody(await req.json().catch(() => null))
+  // Attempt cap first (above), then the bounded read: an oversized
+  // body is refused before it is fully buffered or parsed.
+  const capped = await readJsonBodyCapped(req, GOOGLE_BODY_MAX_BYTES)
+  if (!capped.ok) {
+    return NextResponse.json(
+      { error: capped.tooLarge ? 'That request is too large.' : 'Invalid Google sign-in.' },
+      { status: capped.tooLarge ? 413 : 401, headers: NO_STORE },
+    )
+  }
+  const body = asBody(capped.value)
   const idToken = typeof body.idToken === 'string' ? body.idToken : ''
   if (!idToken || idToken.length > 8192) return NextResponse.json({ error: 'Invalid Google sign-in.' }, { status: 401, headers: NO_STORE })
   let claims: Record<string, unknown>
@@ -104,10 +114,16 @@ export async function POST(req: Request) {
   // explicit email_verified true reaches this point.
   if (!user.emailVerified && providerEmailVerifiesAccount(claims.email, user.email)) {
     const stamped = new Date()
-    await prisma.user
+    const written = await prisma.user
       .updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: stamped } })
-      .catch((err) => console.error('[app-auth] google verify', err instanceof Error ? err.message : err))
-    user = { ...user, emailVerified: stamped }
+      .catch((err) => {
+        console.error('[app-auth] google verify', err instanceof Error ? err.message : err)
+        return null
+      })
+    // The payload claims verified only when the write actually
+    // landed: a failed or zero-row stamp must not hand the app a
+    // verified state the database does not hold.
+    if (written && written.count === 1) user = { ...user, emailVerified: stamped }
   }
   const pair = await issueAppTokens(user, secret)
   return NextResponse.json(pair, { headers: NO_STORE })

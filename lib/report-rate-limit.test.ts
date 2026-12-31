@@ -117,6 +117,13 @@ test('the client IP prefers the platform-set Vercel header over any forwarded-fo
   // usable header at all yields null.
   assert.equal(clientIpFromHeaders(headers({ 'x-vercel-forwarded-for': '  ', 'x-forwarded-for': '  ', 'x-real-ip': '198.51.100.2' })), '198.51.100.2')
   assert.equal(clientIpFromHeaders(headers({})), null)
+  // Non-IP values never become a key: rotating garbage falls through
+  // to the next header, and with nothing valid the answer is null
+  // (the callers' shared unknown bucket), not a fresh key per forgery.
+  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': 'unknown' })), null)
+  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': 'garbage-1', 'x-real-ip': '198.51.100.2' })), '198.51.100.2')
+  assert.equal(clientIpFromHeaders(headers({ 'x-vercel-forwarded-for': '999.1.1.1', 'x-forwarded-for': '203.0.113.7' })), '203.0.113.7')
+  assert.equal(clientIpFromHeaders(headers({ 'x-forwarded-for': '2001:db8::1' })), '2001:db8::1')
 })
 
 test('the limit messages are truthful per window', () => {

@@ -4,11 +4,16 @@ import { APP_USER_SELECT } from '@/lib/app-auth'
 import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 import {
   APPLE_JWKS_URL,
+  appleJwksCacheable,
+  appleJwksFetchAllowed,
+  appleJwksStaleFallback,
+  appleJwksUsableKeys,
   appleResolution,
   sanitiseAppleName,
   verifyAppleIdentityToken,
   type AppleClaims,
   type AppleJwk,
+  type AppleJwksCacheState,
 } from '@/lib/apple-auth-core'
 
 /**
@@ -50,14 +55,13 @@ type AppUserDbRow = {
   sessionVersion: number
 }
 
-const JWKS_CACHE_MS = 60 * 60 * 1000
-/** Floor between JWKS refetches, so a flood of tokens naming unknown
- *  kids cannot turn this door into a fetch amplifier against Apple. */
-const JWKS_REFETCH_FLOOR_MS = 60 * 1000
-
-let jwksCache: { keys: AppleJwk[]; fetchedAt: number } | null = null
+// Cache policy (fresh window, stale ceiling, attempt floor, empty-set
+// refusal) lives as pure decisions in lib/apple-auth-core; this module
+// only holds the state and runs the fetch.
+const jwksState: AppleJwksCacheState = { keys: null, fetchedAt: 0, lastAttemptAt: 0 }
 
 async function fetchAppleKeys(): Promise<AppleJwk[] | null> {
+  jwksState.lastAttemptAt = Date.now()
   try {
     const res = await fetch(APPLE_JWKS_URL, { signal: AbortSignal.timeout(5000) })
     if (!res.ok) return null
@@ -66,7 +70,12 @@ async function fetchAppleKeys(): Promise<AppleJwk[] | null> {
     const keys = body.keys.filter(
       (k): k is AppleJwk => !!k && typeof k === 'object',
     )
-    jwksCache = { keys, fetchedAt: Date.now() }
+    // An empty set is not cached (it would verify nothing while the
+    // attempt floor refused the recovering retry); the previous set,
+    // if any, stays for the stale fallback.
+    if (!appleJwksCacheable(keys)) return null
+    jwksState.keys = keys
+    jwksState.fetchedAt = Date.now()
     return keys
   } catch {
     return null
@@ -96,15 +105,16 @@ export async function exchangeAppleIdentityToken(input: {
   audiences: readonly string[]
 }): Promise<AppleExchangeResult> {
   const now = Date.now()
-  let keys = jwksCache && now - jwksCache.fetchedAt < JWKS_CACHE_MS ? jwksCache.keys : null
+  let keys: readonly AppleJwk[] | null = appleJwksUsableKeys(jwksState, now)
   if (!keys) {
-    keys = await fetchAppleKeys()
+    keys = appleJwksFetchAllowed(jwksState, now) ? await fetchAppleKeys() : null
     // Stale-cache fallback: a JWKS fetch failure with a previous key
     // set on hand verifies against the stale set rather than refusing
-    // every sign-in — the cached keys are still Apple's published
-    // keys, and a token naming a rotated kid still gets the refresh
-    // attempt below. Only a cold cache plus a failed fetch is a 503.
-    if (!keys) keys = jwksCache?.keys ?? null
+    // every sign-in — but only inside the set's hard age ceiling
+    // (appleJwksStaleFallback): a set Apple rotated away from a day
+    // ago must not keep verifying. A cold cache, or a set past its
+    // ceiling, plus a failed fetch is an honest 503.
+    if (!keys) keys = appleJwksStaleFallback(jwksState, Date.now())
     if (!keys) {
       return { ok: false, status: 503, error: 'Apple sign-in is not available right now. Try again in a little while.' }
     }
@@ -112,9 +122,10 @@ export async function exchangeAppleIdentityToken(input: {
   let verified = verifyAppleIdentityToken(input.identityToken, input.audiences, keys, input.rawNonce)
   if (!verified.ok && verified.reason === 'unknown-key') {
     // Apple rotated keys since the cache filled: refresh once (subject
-    // to the refetch floor) and retry. A still-unknown kid after a
+    // to the attempt floor, which runs from the last attempt whether
+    // it succeeded or not) and retry. A still-unknown kid after a
     // fresh fetch is just an invalid token.
-    if (!jwksCache || Date.now() - jwksCache.fetchedAt >= JWKS_REFETCH_FLOOR_MS) {
+    if (appleJwksFetchAllowed(jwksState, Date.now())) {
       const fresh = await fetchAppleKeys()
       if (fresh) {
         verified = verifyAppleIdentityToken(input.identityToken, input.audiences, fresh, input.rawNonce)
@@ -147,10 +158,17 @@ async function resolveAppleClaims(claims: AppleClaims, rawName: unknown): Promis
     // when the mailbox Apple vouches for is the account's own address.
     if (!user.emailVerified && claims.emailVerified && providerEmailVerifiesAccount(claims.email, user.email)) {
       const stamped = new Date()
-      await prisma.user
+      const written = await prisma.user
         .updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: stamped } })
-        .catch((err) => console.error('[app-auth] apple verify', err instanceof Error ? err.message : err))
-      return { ok: true, user: { ...user, emailVerified: stamped }, isNewAccount: false, isPrivateEmail: claims.isPrivateEmail }
+        .catch((err) => {
+          console.error('[app-auth] apple verify', err instanceof Error ? err.message : err)
+          return null
+        })
+      // The payload claims verified only when the write actually
+      // landed — never a verified state the database does not hold.
+      if (written && written.count === 1) {
+        return { ok: true, user: { ...user, emailVerified: stamped }, isNewAccount: false, isPrivateEmail: claims.isPrivateEmail }
+      }
     }
     return { ok: true, user, isNewAccount: false, isPrivateEmail: claims.isPrivateEmail }
   }

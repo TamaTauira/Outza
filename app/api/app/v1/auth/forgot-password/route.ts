@@ -3,6 +3,7 @@ import { forgotPasswordDoor } from '@/lib/account-flow'
 import { GENERIC_RESET_MESSAGE } from '@/lib/account-trust'
 import { loginRequestIp } from '@/lib/app-auth'
 import { forgotPasswordBody, parseSchema } from '@/lib/api-schemas'
+import { FORGOT_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,11 +20,19 @@ const NO_STORE = { 'cache-control': 'no-store' }
  * single use are the same either way.
  */
 export async function POST(req: Request) {
-  const rawBody = await req.json().catch(() => ({}))
-  const parsedBody = parseSchema(forgotPasswordBody, rawBody)
-  if (!parsedBody.ok) return NextResponse.json({ message: GENERIC_RESET_MESSAGE }, { headers: NO_STORE })
+  // Bounded read before parse: an oversized body is refused without
+  // being fully buffered. Every refusal — oversized, malformed,
+  // schema — still goes through the door's cap takes with the same
+  // generic answer, so no path is cheaper or cap-free.
+  const body = await readJsonBodyCapped(req, FORGOT_BODY_MAX_BYTES)
+  const parsedBody = body.ok ? parseSchema(forgotPasswordBody, body.value) : { ok: false as const }
   // Issuance (lookup, token, SMTP) runs after the response so an
   // address with an account answers no slower than one without.
-  const result = await forgotPasswordDoor(parsedBody.data.email ?? '', loginRequestIp(req), (task) => after(task))
+  const result = await forgotPasswordDoor(
+    parsedBody.ok ? parsedBody.data.email ?? '' : '',
+    loginRequestIp(req),
+    (task) => after(task),
+    parsedBody.ok,
+  )
   return NextResponse.json(result, { headers: NO_STORE })
 }

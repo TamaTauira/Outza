@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 import { prisma } from '@/lib/db'
 import { takeRateLimit } from '@/lib/upload-rate-limit'
 import { emailIdentityCandidateDomains, normaliseEmailIdentity } from '@/lib/email-normalise'
@@ -108,7 +109,12 @@ export function reportIdentityKey(identity: ReportIdentity): string {
 export function clientIpFromHeaders(get: (name: string) => string | null): string | null {
   const usable = (value: string | null | undefined): string | null => {
     const first = value?.split(',')[0]?.trim()
-    return first && first.length <= 64 && !/\s/.test(first) ? first : null
+    // A real IP or nothing: any other string ('unknown', rotating
+    // garbage in a client-influenceable fallback header) must fall
+    // through to the next header and ultimately to null — the
+    // callers' shared 'unknown' bucket — never mint a fresh
+    // rate-limit key per forged value.
+    return first && isIP(first) ? first : null
   }
   return usable(get('x-vercel-forwarded-for')) ?? usable(get('x-forwarded-for')) ?? usable(get('x-real-ip'))
 }

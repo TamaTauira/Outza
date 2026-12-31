@@ -30,7 +30,7 @@ export const UPLOAD_WINDOW_HOUR_MS = 60 * 60 * 1000
 export const UPLOAD_WINDOW_DAY_MS = 24 * 60 * 60 * 1000
 
 export type RateWindowState = { windowStart: Date; count: number }
-export type RateLimitVerdict = { allowed: boolean; retryAfterSec: number; count: number }
+export type RateLimitVerdict = { allowed: boolean; retryAfterSec: number; count: number; windowStart: Date }
 
 /**
  * Verdict for a take whose post-increment window state is `state`.
@@ -42,12 +42,13 @@ export type RateLimitVerdict = { allowed: boolean; retryAfterSec: number; count:
  */
 export function rateLimitVerdict(state: RateWindowState, now: Date, limit: number, windowMs: number): RateLimitVerdict {
   const ageMs = now.getTime() - state.windowStart.getTime()
-  if (ageMs >= windowMs) return { allowed: true, retryAfterSec: 0, count: 1 }
+  if (ageMs >= windowMs) return { allowed: true, retryAfterSec: 0, count: 1, windowStart: state.windowStart }
   const allowed = state.count <= limit
   return {
     allowed,
     retryAfterSec: allowed ? 0 : Math.max(1, Math.ceil((windowMs - ageMs) / 1000)),
     count: state.count,
+    windowStart: state.windowStart,
   }
 }
 
@@ -132,6 +133,21 @@ export async function peekRateLimit(key: string, windowMs: number, now = new Dat
   return rateLimitPeekVerdict(row ? { windowStart: new Date(row.windowStart), count: row.count } : null, now, windowMs)
 }
 
+/** Give one counted attempt back, but only inside the exact window
+ *  it was taken from: a reservation refunded after its window rolled
+ *  over must not decrement the fresh window's count (that would hand
+ *  back an attempt somebody else just spent). The password-change
+ *  throttle reserves before the bcrypt compare and refunds on
+ *  success, so only failures stay counted. */
+export async function refundRateLimit(key: string, windowStart: Date): Promise<void> {
+  await ensureTable()
+  await prisma.$executeRaw`
+    UPDATE "UploadRateLimit"
+    SET "count" = GREATEST("count" - 1, 0), "updatedAt" = ${new Date()}
+    WHERE "key" = ${key} AND "windowStart" = ${windowStart}
+  `
+}
+
 /** Clear one key's counter outright — a successful sign-in wipes the failure count that preceded it. */
 export async function resetRateLimit(key: string): Promise<void> {
   await ensureTable()
@@ -159,6 +175,6 @@ export async function takeEventImageUpload(userId: string): Promise<EventImageUp
     return day
   } catch (err) {
     console.error('[upload-rate-limit] counter failed; allowing upload', err instanceof Error ? err.message : err)
-    return { allowed: true, retryAfterSec: 0, count: 0 }
+    return { allowed: true, retryAfterSec: 0, count: 0, windowStart: new Date() }
   }
 }

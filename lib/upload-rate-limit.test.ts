@@ -76,3 +76,8 @@ test('peek: one millisecond before expiry still reports the old window', () => {
   assert.equal(v.count, 7)
   assert.equal(v.retryAfterSec, 1)
 })
+
+test('the verdict carries the window it was taken from, for exact-window refunds', () => {
+  const start = new Date(NOW.getTime() - 10 * 60 * 1000)
+  assert.equal(rateLimitVerdict({ windowStart: start, count: 1 }, NOW, LIMIT, HOUR).windowStart, start)
+})

@@ -3,6 +3,7 @@ import { getSessionUser, unauthorized } from '@/lib/session'
 import { changePassword } from '@/lib/account-flow'
 import { loginRequestIp } from '@/lib/login-rate-limit'
 import { parseSchema, passwordChangeBody } from '@/lib/api-schemas'
+import { PASSWORD_CHANGE_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,15 +17,21 @@ export const dynamic = 'force-dynamic'
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  const rawBody = await req.json().catch(() => null)
-  const parsedBody = parseSchema(passwordChangeBody, rawBody)
+  const body = await readJsonBodyCapped(req, PASSWORD_CHANGE_BODY_MAX_BYTES)
+  if (!body.ok) {
+    return NextResponse.json(
+      { error: body.tooLarge ? 'That request is too large.' : 'Invalid request' },
+      { status: body.tooLarge ? 413 : 400 },
+    )
+  }
+  const parsedBody = parseSchema(passwordChangeBody, body.value)
   if (!parsedBody.ok) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
   const result = await changePassword(
     { id: me.id, email: me.email },
     {
       current: parsedBody.data.current,
       next: parsedBody.data.next,
-      confirm: parsedBody.data.confirm ?? undefined,
+      confirm: parsedBody.data.confirm,
     },
     loginRequestIp(req),
   )

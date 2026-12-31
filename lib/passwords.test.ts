@@ -18,3 +18,8 @@ test('new passwords are capped at 72 bytes, the bcrypt read limit', () => {
   assert.match(passwordError(`${'é'.repeat(36)}12`) ?? '', /too long/)
   assert.equal(passwordError(`a${'é'.repeat(34)}12`), null)
 })
+
+test('new passwords may not carry a NUL byte', () => {
+  assert.match(passwordError('river\0lamp-42') ?? '', /cannot be used/)
+  assert.match(passwordError('\0river-lamp-42') ?? '', /cannot be used/)
+})

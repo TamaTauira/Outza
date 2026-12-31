@@ -64,7 +64,7 @@ async function sessionPairs(userId: string, base = 'authjs.session-token') {
 test('the resolver honours an intent only for the session that owns it', async () => {
   const intent = googleLinkIntent('user-123', '/account', NOW)
   const cookies = [{ name: GOOGLE_LINK_COOKIE, value: intent }, ...(await sessionPairs('user-123'))]
-  assert.deepEqual(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), { userId: 'user-123', returnTo: '/account' })
+  assert.deepEqual(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), { userId: 'user-123', returnTo: '/account', sessionVersion: 0 })
 })
 
 test('the resolver ignores an intent when the session belongs to someone else', async () => {
@@ -92,7 +92,7 @@ test('the resolver reads a chunked session cookie', async () => {
     { name: `${pair.name}.1`, value: pair.value.slice(half) },
     { name: `${pair.name}.0`, value: pair.value.slice(0, half) },
   ]
-  assert.deepEqual(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), { userId: 'user-123', returnTo: '/promoter/settings' })
+  assert.deepEqual(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), { userId: 'user-123', returnTo: '/promoter/settings', sessionVersion: 0 })
 })
 
 test('a password reset severs the account’s Google link in the same transaction', () => {
@@ -101,4 +101,19 @@ test('a password reset severs the account’s Google link in the same transactio
   // Google and Apple alike: a planted provider identity must not
   // survive the account reclaim, whichever provider planted it.
   assert.ok(reset.includes("prisma.account.deleteMany({ where: { userId: row.userId, provider: { in: ['google', 'apple'] } } })"), 'resetPassword deletes the Google (and Apple) Account rows')
+})
+
+test('the resolver carries the sessionVersion the session was minted under', async () => {
+  // The connect arbitration revalidates this against the row: a
+  // session minted before a password change/reset (which bumps
+  // sessionVersion and severs provider links) must not re-link.
+  const intent = googleLinkIntent('user-123', '/account', NOW)
+  const token = await encode({ token: { id: 'user-123', sub: 'user-123', sv: 7 }, secret: RESOLVER_SECRET, salt: 'authjs.session-token' })
+  const cookies = [{ name: GOOGLE_LINK_COOKIE, value: intent }, { name: 'authjs.session-token', value: token }]
+  assert.deepEqual(await resolveGoogleLinkIntent(cookies, RESOLVER_SECRET, NOW), {
+    userId: 'user-123', returnTo: '/account', sessionVersion: 7,
+  })
+  const auth = read('../auth.ts')
+  assert.ok(auth.includes('owner.sessionVersion !== intent.sessionVersion'), 'connect revalidates sessionVersion')
+  assert.ok(auth.includes('row.sessionVersion !== session.sessionVersion'), 'stale session without intent is refused too')
 })

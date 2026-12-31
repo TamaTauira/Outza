@@ -337,7 +337,7 @@ test('admin wiring: every admin route parses through its schema; digest takes no
 test('password-change body: shared strict schema, null is a refusal not a throw', () => {
   assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2' }).ok, true)
   assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2', confirm: 'new-pass-2' }).ok, true)
-  assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2', confirm: null }).ok, true)
+  assert.equal(parseSchema(passwordChangeBody, { current: 'old-pass-1', next: 'new-pass-2', confirm: null }).ok, false)
   // The web door used to dereference a null body and throw; both
   // doors now answer the same 400 for every malformed shape.
   assert.equal(parseSchema(passwordChangeBody, null).ok, false)
