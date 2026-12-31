@@ -11,7 +11,8 @@ import ts from 'typescript'
  * header. Every account, sensitive, write or side-effect door
  * therefore exports an explicit OPTIONS whose constructed
  * response is 405, whose Allow names exactly the exported
- * methods (HEAD included wherever GET is exported — the
+ * real methods (405 stub exports excluded; HEAD included
+ * wherever GET is exported — the
  * framework serves HEAD from GET), and whose cache-control is
  * no-store. The only doors left to the framework default are the
  * declared public reads below: GET-only, no account state, no
@@ -50,6 +51,12 @@ function exportedMethods(sf: ts.SourceFile): Map<string, ts.Node> {
     if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (ts.isIdentifier(decl.name) && METHODS.includes(decl.name.text)) out.set(decl.name.text, decl)
+        // Destructured handler exports: export const { GET, POST } = handlers
+        if (ts.isObjectBindingPattern(decl.name)) {
+          for (const el of decl.name.elements) {
+            if (ts.isIdentifier(el.name) && METHODS.includes(el.name.text)) out.set(el.name.text, decl)
+          }
+        }
       }
     }
   }
@@ -96,6 +103,31 @@ function optionsFacts(sf: ts.SourceFile, handler: ts.Node) {
   return facts
 }
 
+/**
+ * A 405 stub export (every return constructs status 405) exists so
+ * the framework never answers that method itself; it is not a real
+ * method and Allow must not name it.
+ */
+function isStub(handler: ts.Node): boolean {
+  if (!ts.isFunctionDeclaration(handler) || !handler.body) return false
+  const returns: ts.ReturnStatement[] = []
+  const visit = (node: ts.Node) => {
+    if (node !== handler && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return
+    if (ts.isReturnStatement(node)) returns.push(node)
+    node.forEachChild(visit)
+  }
+  visit(handler)
+  if (returns.length === 0) return false
+  return returns.every((ret) => {
+    let has405 = false
+    if (ret.expression) walk(ret.expression, (node) => {
+      if (ts.isPropertyAssignment(node) && node.name.getText().replace(/['"]/g, '') === 'status'
+        && ts.isNumericLiteral(node.initializer) && node.initializer.text === '405') has405 = true
+    })
+    return has405
+  })
+}
+
 function sideEffects(handler: ts.Node): string[] {
   const found: string[] = []
   walk(handler, (node) => {
@@ -139,7 +171,7 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
     assert.ok(facts.status405, `${rel} OPTIONS constructs 405`)
     assert.ok(facts.noStore, `${rel} OPTIONS constructs no-store`)
     assert.ok(facts.allow, `${rel} OPTIONS constructs Allow`)
-    const expected = new Set([...methods.keys()].filter((m) => m !== 'OPTIONS'))
+    const expected = new Set([...methods.entries()].filter(([m, node]) => m !== 'OPTIONS' && !isStub(node)).map(([m]) => m))
     if (expected.has('GET')) expected.add('HEAD')
     assert.deepEqual(
       new Set(facts.allow!.split(',').map((m) => m.trim())),
