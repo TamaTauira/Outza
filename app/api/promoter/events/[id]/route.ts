@@ -11,7 +11,7 @@ import { cityToday } from '@/lib/seo'
 import { resolveListingPlace } from '@/lib/venue-place'
 import { unverifiedGate, ageDeclarationGate } from '@/lib/account-flow'
 import { listingWriteNeedsVerification } from '@/lib/account-trust'
-import { isCancelledStatus } from '@/lib/status-judgement'
+import { isCancelledStatus, escapeLikePattern } from '@/lib/status-judgement'
 
 export const dynamic = 'force-dynamic'
 
@@ -144,7 +144,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const { notifyEventMoved } = await import('@/lib/listing-change-mail')
     await notifyEventMoved(id, { date: ev.date, time: ev.time }).catch((err) => console.error('[email] listing moved', err instanceof Error ? err.message : err))
   }
-  await prisma.intelCache.deleteMany({ where: { key: { contains: id } } }).catch(() => {})
+  await prisma.intelCache.deleteMany({ where: { key: { contains: escapeLikePattern(id) } } }).catch(() => {})
   return NextResponse.json({ ok: true })
 }
 

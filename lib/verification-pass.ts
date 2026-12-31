@@ -6,6 +6,7 @@ import { remainingBudgetMs, yieldIfBudget } from '@/lib/source-budget'
 import { coordsNoticeKind, missingCoordsNotice, type CoordNoticeKind } from '@/lib/listing-venue'
 import { nearStartAction, nearStartHideAllowed, readSourceStatus, statusFetch, NEAR_START_HIDE_CAP_PER_SOURCE } from '@/lib/source-status'
 import { softHideEvent } from '@/lib/retirement'
+import { escapeLikePattern } from '@/lib/status-judgement'
 import { recoverMissingVenueCoordinates } from '@/lib/venue-coords'
 import { readJobMark, writeJobCursor } from '@/lib/job-watermark'
 import { SCHEDULE_SCAN_PAGE, scheduleScanCursorFromMark, scheduleScanNextCursor, scheduleScanWhere } from '@/lib/schedule-scan'
@@ -416,7 +417,7 @@ export async function runVerificationPass(now = new Date(), changedAfter?: Date 
       checks = outcomes.length
       for (const held of heldAudits) {
         const existing = await prisma.qualityAudit.findFirst({
-          where: { action: 'SOURCE_RETIREMENT_HELD', status: 'OPEN', detail: { startsWith: `${held.source}:` } },
+          where: { action: 'SOURCE_RETIREMENT_HELD', status: 'OPEN', detail: { startsWith: escapeLikePattern(`${held.source}:`) } },
           select: { id: true },
         })
         if (!existing) {

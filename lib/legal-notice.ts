@@ -4,6 +4,7 @@ import { sendTemplate } from '@/lib/customer-mail'
 import { LEGAL_DOCS, type LegalDocId } from '@/lib/legal-docs'
 import { siteUrl } from '@/lib/site-url'
 import { isQaOrFixtureEmail } from '@/lib/qa-account'
+import { escapeLikePattern } from '@/lib/status-judgement'
 
 const DOCS: LegalDocId[] = ['terms', 'privacy']
 
@@ -168,7 +169,7 @@ async function reconcileStrandedClaims(
   if (!since) return 0
   const sent = await sentUserIdsForVersion(templateId, since)
   const claimRows = await prisma.ownerAlert.findMany({
-    where: { kind: 'LEGAL_NOTICE', key: { startsWith: `legal-notice:${doc}:${version}:` } },
+    where: { kind: 'LEGAL_NOTICE', key: { startsWith: escapeLikePattern(`legal-notice:${doc}:${version}:`) } },
     select: { key: true },
   })
   const strandedKeys = claimRows
