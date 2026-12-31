@@ -8,7 +8,7 @@ import { buildProfile, digestPlacementAllowed, hasEmailAsk, rankDigest, type Tas
 import { SPONSORED_SLOT_LIMIT } from './sponsored'
 import { emailActivityAllowed } from '@/lib/email-activity'
 import { declaredPhotoIsLowQuality, storedPhotoIsLowQuality } from '@/lib/images/listing-photo'
-import { COMMUNITY_REDACTION_SELECT, isPublicEventRow, PUBLIC_DISCOVERY_AND, PUBLIC_JUDGEMENT_SELECT, filterPublicEventRows, hasStoredImage, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
+import { COMMUNITY_REDACTION_SELECT, SCHOOL_JUDGEMENT_SELECT, isPublicEventRow, PUBLIC_DISCOVERY_AND, PUBLIC_JUDGEMENT_SELECT, filterPublicEventRows, hasStoredImage, redactCommunityPublic, stripCommunityGateFields } from '@/lib/community-shared'
 
 export const WINDOW_DAYS: Record<string, number> = { daily: 2, weekly: 7, monthly: 30 }
 const BOOKABLE = ['SCHEDULED', 'RESCHEDULED']
@@ -150,7 +150,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
     prisma.attendance.findMany({
       where: { userId },
       take: 80,
-      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, isFree: true, priceMin: true, time: true, ...PUBLIC_JUDGEMENT_SELECT } } },
+      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, isFree: true, priceMin: true, time: true, ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } } },
     }),
     useEmailClicks
       ? prisma.newsletterClick.findMany({
@@ -165,7 +165,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
       where: { userId, kind: { in: ['VIEW', 'TICKET', 'SHARE', 'ITINERARY'] } },
       orderBy: { createdAt: 'desc' },
       take: 400,
-      select: { kind: true, event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, ...PUBLIC_JUDGEMENT_SELECT } } },
+      select: { kind: true, event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } } },
     }),
     prisma.venueFollow.findMany({ where: { userId }, select: { venueName: true }, take: 40 }),
     prisma.promoterFollow.findMany({
@@ -179,7 +179,7 @@ export async function pickEvents(userId: string, opts: { city?: string; edition?
         OR: [{ addedById: userId }, { plan: { creatorId: userId } }, { plan: { members: { some: { userId } } } }],
       },
       take: 80,
-      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, ...PUBLIC_JUDGEMENT_SELECT } } },
+      select: { event: { select: { id: true, title: true, category: true, suburb: true, venueName: true, subTags: true, ...PUBLIC_JUDGEMENT_SELECT, ...SCHOOL_JUDGEMENT_SELECT } } },
     }),
     prisma.promotion.findMany({
       where: {
