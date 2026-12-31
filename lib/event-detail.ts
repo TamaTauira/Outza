@@ -171,7 +171,7 @@ async function queryEventCore(id: string) {
     contributedFieldSources(event.id, event.source),
     prisma.event.findMany({
       where: { id: { not: event.id }, city: event.city, date: { gte: dayStart, lt: dayEnd }, duplicateOfId: null, status: { not: 'CANCELLED' }, AND: [...PUBLIC_EVENT_AND] },
-      select: { title: true, venueName: true, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, deletedAt: true, approvalState: true, isFree: true, price: true, priceMin: true, priceMax: true, ...SCHOOL_JUDGEMENT_SELECT },
+      select: { ...SCHOOL_JUDGEMENT_SELECT, city: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, allDay: true, hidden: true, moderationStatus: true, status: true, duplicateOfId: true, deletedAt: true, approvalState: true, isFree: true, price: true, priceMin: true, priceMax: true },
     }).catch(() => [] as { title: string; venueName: string; city: string; date: Date; endDate: Date | null; time: string | null; endTime: string | null; endsAt: Date | null; allDay: boolean | null; hidden: boolean; moderationStatus: string | null; status: string | null; isFree: boolean; price: string | null; priceMin: number | null; priceMax: number | null }[]),
     // P1-010 (LAST element, matching promoterPublished last above):
     // the same published-listing count the organiser page gate
@@ -181,7 +181,8 @@ async function queryEventCore(id: string) {
       ? prisma.event.count({ where: { promoterId: event.promoter.id, ...publicListingFilter() } }).catch(() => 0)
       : Promise.resolve(0),
   ])
-  const fieldSources = schoolRow ? null : fieldSourcesRaw
+  const schoolRowEarly = isSchoolTreatmentRow(event)
+  const fieldSources = schoolRowEarly ? null : fieldSourcesRaw
   const visibleSiblings = filterPublicEventRows(showingSiblings)
   const priceFields = resolveShowingPriceFields([event, ...publicShowingSiblings(event, visibleSiblings)])
   // Stamp the resolved price on the row this payload is built from:
