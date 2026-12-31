@@ -22,9 +22,12 @@ const jwk = publicKey.export({ format: 'jwk' }) as AppleJwk
 jwk.kid = 'test-key-1'
 const AUDIENCE = 'au.vibepeep.app'
 
+const RAW_NONCE = 'test-raw-nonce'
+const NONCE_CLAIM = createHash('sha256').update(RAW_NONCE).digest('hex')
+
 function appleToken(claims: Record<string, unknown> = {}, opts: { kid?: string; expiresIn?: number; audience?: string; issuer?: string } = {}): string {
   return jwt.sign(
-    { email: 'person@example.com', email_verified: true, ...claims },
+    { email: 'person@example.com', email_verified: true, nonce: NONCE_CLAIM, ...claims },
     privatePem,
     {
       algorithm: 'RS256',
@@ -44,7 +47,7 @@ test('appleAudiences parses the env list and fails closed when unset', () => {
 })
 
 test('a well-formed Apple identity token verifies and yields its claims', () => {
-  const result = verifyAppleIdentityToken(appleToken(), [AUDIENCE], [jwk], null)
+  const result = verifyAppleIdentityToken(appleToken(), [AUDIENCE], [jwk], RAW_NONCE)
   assert.equal(result.ok, true)
   if (result.ok) {
     assert.equal(result.claims.sub, 'apple-sub-123')
@@ -55,25 +58,25 @@ test('a well-formed Apple identity token verifies and yields its claims', () => 
   // Apple sometimes sends the boolean claims as strings.
   const relay = verifyAppleIdentityToken(
     appleToken({ email: 'abc123@privaterelay.appleid.com', email_verified: 'true', is_private_email: 'true' }),
-    [AUDIENCE], [jwk], null,
+    [AUDIENCE], [jwk], RAW_NONCE,
   )
   assert.equal(relay.ok, true)
   if (relay.ok) assert.equal(relay.claims.isPrivateEmail, true)
 })
 
 test('verification rejects wrong audience, issuer, expiry and tampering', () => {
-  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { audience: 'com.someone.else' }), [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
-  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { issuer: 'https://evil.example' }), [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
-  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { expiresIn: -10 }), [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { audience: 'com.someone.else' }), [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { issuer: 'https://evil.example' }), [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { expiresIn: -10 }), [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
   const [h, , s] = appleToken().split('.')
   const forged = Buffer.from(JSON.stringify({ sub: 'victim', iss: APPLE_ISSUER, aud: AUDIENCE, exp: Math.floor(Date.now() / 1000) + 600, email: 'victim@example.com', email_verified: true })).toString('base64url')
-  assert.deepEqual(verifyAppleIdentityToken(`${h}.${forged}.${s}`, [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(`${h}.${forged}.${s}`, [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
   // No configured audience: nothing verifies, however good the token.
-  assert.deepEqual(verifyAppleIdentityToken(appleToken(), [], [jwk], null), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(appleToken(), [], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
 })
 
 test('an unknown kid asks for a JWKS refresh; junk never reaches the keys', () => {
-  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { kid: 'rotated-key' }), [AUDIENCE], [jwk], null), { ok: false, reason: 'unknown-key' })
+  assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { kid: 'rotated-key' }), [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'unknown-key' })
   assert.equal(appleTokenKid('not-a-token'), null)
   assert.equal(appleTokenKid(''), null)
   assert.equal(appleTokenKid(appleToken()), 'test-key-1')
@@ -81,10 +84,10 @@ test('an unknown kid asks for a JWKS refresh; junk never reaches the keys', () =
   // header, before any key is consulted.
   const hs = jwt.sign({ sub: 'x' }, 'shared-secret', { algorithm: 'HS256', keyid: 'test-key-1' })
   assert.equal(appleTokenKid(hs), null)
-  assert.deepEqual(verifyAppleIdentityToken(hs, [AUDIENCE], [jwk], null), { ok: false, reason: 'invalid' })
+  assert.deepEqual(verifyAppleIdentityToken(hs, [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
 })
 
-test('nonce binding: the claim must be SHA-256 of the raw nonce presented', () => {
+test('nonce binding: required, and the claim must be SHA-256 of the raw nonce presented', () => {
   const raw = 'raw-nonce-value'
   const hashed = createHash('sha256').update(raw).digest('hex')
   const token = appleToken({ nonce: hashed })
@@ -94,22 +97,37 @@ test('nonce binding: the claim must be SHA-256 of the raw nonce presented', () =
   assert.equal(verifyAppleIdentityToken(token, [AUDIENCE], [jwk], 'other-nonce').ok, false)
   assert.equal(verifyAppleIdentityToken(token, [AUDIENCE], [jwk], null).ok, false)
   assert.equal(verifyAppleIdentityToken(token, [AUDIENCE], [jwk], hashed).ok, false)
-  // And a raw nonce presented for a token that carries none fails too:
-  // the binding cannot be skipped by omission in either direction.
-  assert.equal(verifyAppleIdentityToken(appleToken(), [AUDIENCE], [jwk], raw).ok, false)
+  // A token carrying no nonce claim fails even with a raw nonce
+  // presented, and with none presented: the app always sends a
+  // nonce, so omission in either direction is a refusal.
+  const noNonceClaim = appleToken({ nonce: undefined })
+  assert.equal(verifyAppleIdentityToken(noNonceClaim, [AUDIENCE], [jwk], RAW_NONCE).ok, false)
+  assert.equal(verifyAppleIdentityToken(noNonceClaim, [AUDIENCE], [jwk], null).ok, false)
+})
+
+test('an explicit future expiry is required, not just checked when present', () => {
+  const now = Math.floor(Date.now() / 1000)
+  const base = { sub: 's', email: 'a@example.com', email_verified: true, nonce: NONCE_CLAIM }
+  assert.equal(validateAppleClaims({ ...base }, RAW_NONCE, now), null)
+  assert.equal(validateAppleClaims({ ...base, exp: now - 1 }, RAW_NONCE, now), null)
+  assert.equal(validateAppleClaims({ ...base, exp: 'soon' }, RAW_NONCE, now), null)
+  assert.notEqual(validateAppleClaims({ ...base, exp: now + 600 }, RAW_NONCE, now), null)
 })
 
 test('validateAppleClaims refuses unverified email and missing subject', () => {
-  assert.equal(validateAppleClaims({ sub: 's', email: 'a@example.com', email_verified: false }, null), null)
-  assert.equal(validateAppleClaims({ sub: 's', email: 'a@example.com' }, null), null)
-  assert.equal(validateAppleClaims({ email: 'a@example.com', email_verified: true }, null), null)
-  assert.equal(validateAppleClaims({ sub: 's', email: 'not-an-email', email_verified: true }, null), null)
+  const exp = Math.floor(Date.now() / 1000) + 600
+  const base = { sub: 's', exp, nonce: NONCE_CLAIM }
+  assert.equal(validateAppleClaims({ ...base, email: 'a@example.com', email_verified: false }, RAW_NONCE), null)
+  assert.equal(validateAppleClaims({ ...base, email: 'a@example.com' }, RAW_NONCE), null)
+  assert.equal(validateAppleClaims({ exp, nonce: NONCE_CLAIM, email: 'a@example.com', email_verified: true }, RAW_NONCE), null)
+  assert.equal(validateAppleClaims({ ...base, email: 'not-an-email', email_verified: true }, RAW_NONCE), null)
+  assert.equal(validateAppleClaims({ ...base, email: 'a@b..com', email_verified: true }, RAW_NONCE), null)
   // No email at all is a valid token (Apple shares it only sometimes);
   // resolution decides what that may do.
-  const noEmail = validateAppleClaims({ sub: 's' }, null)
+  const noEmail = validateAppleClaims({ ...base }, RAW_NONCE)
   assert.equal(noEmail?.email, null)
   // Email is normalised the way account rows store it.
-  assert.equal(validateAppleClaims({ sub: 's', email: '  Person@Example.COM ', email_verified: 'true' }, null)?.email, 'person@example.com')
+  assert.equal(validateAppleClaims({ ...base, email: '  Person@Example.COM ', email_verified: 'true' }, RAW_NONCE)?.email, 'person@example.com')
 })
 
 test('appleResolution: link signs in, email conflict never links, relay creates', () => {

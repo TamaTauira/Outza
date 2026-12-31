@@ -2,6 +2,7 @@ import { NextResponse, after } from 'next/server'
 import { registerAccount } from '@/lib/account-signup'
 import { sendVerification } from '@/lib/account-flow'
 import { appTokenSecret, issueAppTokens, loginRequestIp } from '@/lib/app-auth'
+import { REGISTER_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,10 +30,18 @@ export async function POST(req: Request) {
     console.error('[app-auth] no auth secret configured; app registration unavailable')
     return NextResponse.json({ error: 'Sign-in is not available right now.' }, { status: 500, headers: NO_STORE })
   }
-  const rawBody = await req.json().catch(() => ({}))
+  // Bounded read: an oversized body is refused before it is fully
+  // buffered or parsed (lib/request-body).
+  const body = await readJsonBodyCapped(req, REGISTER_BODY_MAX_BYTES)
+  if (!body.ok) {
+    return NextResponse.json(
+      { error: body.tooLarge ? 'That request is too large.' : 'Invalid request' },
+      { status: body.tooLarge ? 413 : 400, headers: NO_STORE },
+    )
+  }
   let result
   try {
-    result = await registerAccount(rawBody, {
+    result = await registerAccount(body.value, {
       ip: loginRequestIp(req),
       country: req.headers.get('x-vercel-ip-country'),
     })

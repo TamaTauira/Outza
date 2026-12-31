@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { forgotPasswordDoor } from '@/lib/account-flow'
 import { GENERIC_RESET_MESSAGE } from '@/lib/account-trust'
 import { loginRequestIp } from '@/lib/app-auth'
@@ -22,6 +22,8 @@ export async function POST(req: Request) {
   const rawBody = await req.json().catch(() => ({}))
   const parsedBody = parseSchema(forgotPasswordBody, rawBody)
   if (!parsedBody.ok) return NextResponse.json({ message: GENERIC_RESET_MESSAGE }, { headers: NO_STORE })
-  const result = await forgotPasswordDoor(parsedBody.data.email ?? '', loginRequestIp(req))
+  // Issuance (lookup, token, SMTP) runs after the response so an
+  // address with an account answers no slower than one without.
+  const result = await forgotPasswordDoor(parsedBody.data.email ?? '', loginRequestIp(req), (task) => after(task))
   return NextResponse.json(result, { headers: NO_STORE })
 }

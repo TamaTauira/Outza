@@ -10,8 +10,19 @@ const COMMON = new Set([
 
 export const PASSWORD_RULES = 'At least 8 characters, with a letter and a number. Not a common password.'
 
+export const PASSWORD_MAX_BYTES = 72
+
 export function passwordError(password: string): string | null {
   if (password.length < 8) return 'Use at least 8 characters.'
+  // bcrypt only ever reads the first 72 BYTES of a password: anything
+  // beyond is silently ignored, so two different long passwords
+  // sharing a 72-byte prefix would be the same credential. New
+  // passwords (signup, reset, change — every caller of this rule) are
+  // capped at 72 bytes of UTF-8, multibyte characters counting for
+  // what they encode to. Existing hashes are untouched: sign-in still
+  // compares whatever was stored, truncation and all, until the
+  // person next sets a password under this rule.
+  if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) return 'That password is too long.'
   if (password.length > 200) return 'That password is too long.'
   if (COMMON.has(password.toLowerCase())) return 'That password is too common. Pick something less obvious.'
   if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return 'Use at least one letter and one number.'
