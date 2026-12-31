@@ -77,17 +77,179 @@ export async function readJsonBodyCapped(req: Request, maxBytes: number): Promis
 }
 
 /**
- * Bounded salvage of one string field from a body prefix that never
- * parsed whole (oversized logout): finds `"field": "value"` inside
- * the already-bounded prefix and returns the value only when it is
- * a plausible token shape. Callers must treat the result as
- * untrusted — logout hashes it and deletes only the caller's own
- * matching row, so a forged extraction can burn nothing but a token
- * the caller already holds.
+ * Bounded salvage of one top-level string field from a body prefix
+ * that never parsed whole (oversized logout). This is a structural
+ * scan of the top-level object only — never a regex over the raw
+ * text: a `"refreshToken"` spelled inside a nested object, an array,
+ * or another string's value is not the presented token, and a regex
+ * that matched it would report a successful logout while the real
+ * top-level token stayed live. Duplicate top-level spellings refuse
+ * too (JSON.parse would take the last; a prefix cannot prove which
+ * one the whole body meant). The value must be complete inside the
+ * prefix and token-shaped. Callers must still treat the result as
+ * untrusted and verify the revocation actually landed — logout
+ * answers ok only when a row was deleted.
  */
 export function salvageJsonStringField(prefix: string, field: string, maxLength: number): string | null {
-  const match = new RegExp(`"${field}"\\s*:\\s*"([A-Za-z0-9_\\-+/=]{8,${maxLength}})"`).exec(prefix)
-  return match ? match[1] : null
+  let i = 0
+  const n = prefix.length
+  const ws = () => { while (i < n && (prefix[i] === ' ' || prefix[i] === '\t' || prefix[i] === '\n' || prefix[i] === '\r')) i++ }
+  // Parse a JSON string at i; returns its decoded value, or null if
+  // malformed or cut off by the prefix bound.
+  const parseString = (): string | null => {
+    if (prefix[i] !== '"') return null
+    let j = i + 1
+    while (j < n) {
+      const c = prefix[j]
+      if (c === '\\') { j += 2; continue }
+      if (c === '"') {
+        try {
+          const value = JSON.parse(prefix.slice(i, j + 1)) as unknown
+          i = j + 1
+          return typeof value === 'string' ? value : null
+        } catch { return null }
+      }
+      if (c < ' ') return null
+      j++
+    }
+    return null
+  }
+  // Skip one JSON value at i structurally. False when malformed or
+  // truncated by the bound — the scan then proves nothing.
+  const skipValue = (depth: number): boolean => {
+    if (depth > 64) return false
+    ws()
+    const c = prefix[i]
+    if (c === '"') return parseString() !== null
+    if (c === '{' || c === '[') {
+      const close = c === '{' ? '}' : ']'
+      i++; ws()
+      if (prefix[i] === close) { i++; return true }
+      for (;;) {
+        if (c === '{') {
+          ws()
+          if (parseString() === null) return false
+          ws()
+          if (prefix[i] !== ':') return false
+          i++
+        }
+        if (!skipValue(depth + 1)) return false
+        ws()
+        if (prefix[i] === ',') { i++; continue }
+        if (prefix[i] === close) { i++; return true }
+        return false
+      }
+    }
+    const literal = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(prefix.slice(i))
+    if (!literal) return false
+    i += literal[0].length
+    return true
+  }
+  ws()
+  if (prefix[i] !== '{') return null
+  i++; ws()
+  if (prefix[i] === '}') return null
+  let found: string | null = null
+  for (;;) {
+    ws()
+    const key = parseString()
+    if (key === null) return null
+    ws()
+    if (prefix[i] !== ':') return null
+    i++; ws()
+    if (key === field) {
+      if (found !== null) return null // duplicate top-level spelling: ambiguous, refuse
+      const value = parseString()
+      if (value === null) return null
+      if (value.length < 8 || value.length > maxLength || !/^[A-Za-z0-9_\-+/=]+$/.test(value)) return null
+      found = value
+    } else if (!skipValue(0)) {
+      // A value the scan cannot step over cleanly (malformed or cut
+      // off) means a later top-level field cannot be proven either.
+      // But a token already found before the truncation is still the
+      // one top-level spelling seen; the caller's deleted-row check
+      // is what makes answering ok honest.
+      return found
+    }
+    ws()
+    if (prefix[i] === ',') { i++; continue }
+    // End of the object, or the prefix ran out after a complete
+    // field: either way `found` is the only top-level spelling the
+    // bound contains. Anything else is malformed — refuse.
+    if (prefix[i] === '}' || i >= n) return found
+    return null
+  }
+}
+
+/**
+ * Character-capped JSON reading for the two doors whose limit is a
+ * character count, not a byte count (collections, itinerary: the
+ * stored snapshot's size rule predates the streaming reader and is
+ * spelled in JS string length). The char semantics are preserved
+ * exactly, without ever buffering or parsing an oversized graph:
+ *
+ * - a declared content-length beyond 3x the char max is refused
+ *   sight-unseen — no JSON text carries more than 3 UTF-8 bytes per
+ *   UTF-16 code unit, so such a body is provably over the char max;
+ * - otherwise the body streams through a decoder that counts
+ *   characters as they arrive and aborts the moment the count
+ *   passes the max, before any parse; retained text never exceeds
+ *   the max, and the byte total is separately bounded at 3x as a
+ *   transport bound;
+ * - only a body known to fit the char max is parsed.
+ */
+export async function readJsonBodyCharCapped(req: Request, maxChars: number): Promise<CappedJsonBody> {
+  const tooLarge: CappedJsonBody = { ok: false, tooLarge: true, empty: false, prefix: '' }
+  const declared = Number(req.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxChars * 3) return tooLarge
+  if (!req.body) {
+    const text = await req.text().catch(() => '')
+    if (text.length > maxChars) return tooLarge
+    try {
+      return { ok: true, value: JSON.parse(text) }
+    } catch {
+      return { ok: false, tooLarge: false, empty: text.trim() === '', prefix: '' }
+    }
+  }
+  const reader = req.body.getReader()
+  const decoder = new TextDecoder()
+  const parts: string[] = []
+  let chars = 0
+  let bytes = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > maxChars * 3) {
+        await reader.cancel().catch(() => {})
+        return tooLarge
+      }
+      // Decode in bounded slices so one huge chunk cannot expand
+      // into an unbounded string before the char count judges it.
+      for (let offset = 0; offset < value.byteLength; offset += 64 * 1024) {
+        const piece = decoder.decode(value.subarray(offset, offset + 64 * 1024), { stream: true })
+        chars += piece.length
+        if (chars > maxChars) {
+          await reader.cancel().catch(() => {})
+          return tooLarge
+        }
+        parts.push(piece)
+      }
+    }
+  } catch {
+    return { ok: false, tooLarge: false, empty: false, prefix: '' }
+  }
+  const tail = decoder.decode()
+  chars += tail.length
+  if (chars > maxChars) return tooLarge
+  parts.push(tail)
+  const text = parts.join('')
+  try {
+    return { ok: true, value: JSON.parse(text) }
+  } catch {
+    return { ok: false, tooLarge: false, empty: text.trim() === '', prefix: '' }
+  }
 }
 
 /** Register bodies are a handful of short fields; 16 KB is generous. */

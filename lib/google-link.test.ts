@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { encode } from 'next-auth/jwt'
+import { NextResponse } from 'next/server'
 import { GOOGLE_LINK_COOKIE, cookieClearOptions, googleLinkIntent, hasSessionCookie, linkIntentOutcome, resolveGoogleLinkIntent, sessionCookieNames, verifyGoogleLinkIntent } from './google-link'
 
 // Google account linking (owner decision 2026-12-14): the dangerous
@@ -157,4 +158,25 @@ test('a refused __Secure session cookie clears with the attributes the browser d
   const auth = read('../auth.ts')
   assert.ok(auth.includes('cookieClearOptions(name, secureCookies)'), 'refused session clear carries attributes')
   assert.ok(!auth.includes("store.set(name, '', { path: '/', maxAge: 0 })"), 'no bare session clear')
+})
+
+test('the clear serialises as a real Set-Cookie header with the attributes in order', () => {
+  // The options object is pinned above; this pins what the browser
+  // actually receives — name, empty value, then Path, Max-Age,
+  // Secure, HttpOnly, SameSite — so a framework serialisation
+  // change that dropped or reordered an attribute fails here.
+  const res = NextResponse.json({ ok: true })
+  res.cookies.set('__Secure-authjs.session-token', '', cookieClearOptions('__Secure-authjs.session-token', false))
+  res.cookies.set('__Secure-authjs.session-token.0', '', cookieClearOptions('__Secure-authjs.session-token.0', false))
+  const headers = res.headers.getSetCookie()
+  assert.deepEqual(headers, [
+    '__Secure-authjs.session-token=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=lax',
+    '__Secure-authjs.session-token.0=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=lax',
+  ])
+  // A non-prefixed local clear carries no Secure it cannot honour.
+  const local = NextResponse.json({ ok: true })
+  local.cookies.set('authjs.session-token', '', cookieClearOptions('authjs.session-token', false))
+  assert.deepEqual(local.headers.getSetCookie(), [
+    'authjs.session-token=; Path=/; Max-Age=0; HttpOnly; SameSite=lax',
+  ])
 })

@@ -49,6 +49,12 @@ export async function POST(req: Request) {
       { status: capped.tooLarge ? 413 : 400 },
     )
   }
+  // A parsed scalar/array/null is a presented body that names no
+  // returnTo — refuse it like a malformed one instead of minting
+  // on the default. Only a genuinely empty body keeps the default.
+  if (capped.ok && (!capped.value || typeof capped.value !== 'object' || Array.isArray(capped.value))) {
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 })
+  }
   const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as { returnTo?: unknown }
   const returnTo: GoogleLinkReturn = GOOGLE_LINK_RETURNS.includes(b.returnTo as GoogleLinkReturn) ? (b.returnTo as GoogleLinkReturn) : '/account'
   const res = NextResponse.json({ ok: true })

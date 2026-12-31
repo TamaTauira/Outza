@@ -7,7 +7,10 @@ import {
   APPLE_JWKS_CACHE_MS,
   APPLE_JWKS_REFETCH_FLOOR_MS,
   APPLE_JWKS_STALE_MAX_MS,
+  APPLE_JWKS_MAX_BYTES,
+  APPLE_JWKS_MAX_CANDIDATES,
   appleJwksCacheable,
+  parseAppleJwksBody,
   appleJwksFetchAllowed,
   appleJwksStaleFallback,
   appleJwksUsableKeys,
@@ -251,4 +254,48 @@ test('duplicate kids are all tried, and a signature failure asks for a refetch',
     verifyAppleIdentityToken(appleToken(), [AUDIENCE], [other], RAW_NONCE),
     { ok: false, reason: 'unknown-key' },
   )
+})
+
+test('duplicate-kid candidates are deduplicated and capped, never tried in part', () => {
+  const others = Array.from({ length: APPLE_JWKS_MAX_CANDIDATES }, () => {
+    const k = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ format: 'jwk' }) as AppleJwk
+    k.kid = 'test-key-1'
+    return k
+  })
+  // The real key padded past the candidate cap by distinct fakes:
+  // the set is malformed and refuses whole, rather than verifying
+  // against a prefix the padding chose.
+  assert.deepEqual(
+    verifyAppleIdentityToken(appleToken(), [AUDIENCE], [...others, jwk], RAW_NONCE),
+    { ok: false, reason: 'invalid' },
+  )
+  // The same key spelled repeatedly is one candidate, not padding.
+  const repeated = Array.from({ length: 20 }, () => ({ ...jwk }))
+  assert.equal(verifyAppleIdentityToken(appleToken(), [AUDIENCE], repeated, RAW_NONCE).ok, true)
+})
+
+test('the signature verdict is cryptographic: expiry is invalid, a wrong key is unknown-key', () => {
+  // A token the real key authenticates but that is expired: the
+  // signature is fine and the token is wrong — invalid, no refetch.
+  assert.deepEqual(
+    verifyAppleIdentityToken(appleToken({}, { expiresIn: -60 }), [AUDIENCE], [jwk], RAW_NONCE),
+    { ok: false, reason: 'invalid' },
+  )
+  // A token signed by another key under the same kid never
+  // authenticates: unknown-key, for one floor-bounded refetch.
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ format: 'jwk' }) as AppleJwk
+  other.kid = 'test-key-1'
+  assert.deepEqual(
+    verifyAppleIdentityToken(appleToken(), [AUDIENCE], [other], RAW_NONCE),
+    { ok: false, reason: 'unknown-key' },
+  )
+})
+
+test('a fetched JWKS body is size- and count-bounded before it is trusted', () => {
+  assert.equal(parseAppleJwksBody(JSON.stringify({ keys: [jwk] }))?.length, 1)
+  assert.equal(parseAppleJwksBody('not json'), null)
+  assert.equal(parseAppleJwksBody(JSON.stringify({ keys: 'nope' })), null)
+  assert.equal(parseAppleJwksBody(JSON.stringify({ keys: Array.from({ length: 33 }, () => jwk) })), null, 'key count capped')
+  assert.equal(parseAppleJwksBody('x'.repeat(APPLE_JWKS_MAX_BYTES + 1)), null, 'body size capped')
+  assert.deepEqual(parseAppleJwksBody(JSON.stringify({ keys: [{ kid: 'k', kty: 'EC' }] })), [], 'unusable keys filtered')
 })

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { cleanItineraryItems, cleanTombstones, isTombstoned, mergeTombstones, MAX_ITINERARY_ITEMS } from '@/lib/itinerary-sync'
-import { readJsonBodyCapped } from '@/lib/request-body'
+import { readJsonBodyCharCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -59,9 +59,10 @@ export async function GET(req: Request) {
 export async function PUT(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  // Streaming cap, as collections: the byte bound is 3x the char
-  // limit so every body the old buffered check accepted still fits.
-  const capped = await readJsonBodyCapped(req, MAX_BODY_CHARS * 3)
+  // Streaming char cap, as collections: the character limit is
+  // preserved exactly, counted while streaming, parse only on a
+  // body known to fit — never a 3x byte loosening.
+  const capped = await readJsonBodyCharCapped(req, MAX_BODY_CHARS)
   if (!capped.ok && capped.tooLarge) return NextResponse.json({ error: 'That itinerary is too large.' }, { status: 413 })
   const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, unknown>
   if (b?.ownerId !== me.id) return NextResponse.json({ error: 'stale-owner' }, { status: 409 })

@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, timingSafeEqual } from 'node:crypto'
+import { constants, createHash, createPublicKey, timingSafeEqual, verify as cryptoVerify } from 'node:crypto'
 import jwt from 'jsonwebtoken'
 import { isValidEmailShape } from '@/lib/account-trust'
 
@@ -245,13 +245,58 @@ export function verifyAppleIdentityToken(
   // first: a set that spells a kid twice (rotation overlap, or a
   // poisoned first entry shadowing the real key) must not lock
   // out — or wave through — on whichever entry happens to lead.
-  const candidates = keys.filter((k) => k.kid === kid && isUsableAppleJwk(k))
+  // Distinct candidates only, and bounded: a set spelling one kid
+  // many times (rotation overlap, or a poisoned entry shadowing
+  // the real key) must neither lock out on whichever entry leads
+  // nor turn verification into an unbounded RSA-verify amplifier.
+  // Apple publishes a handful of keys; more distinct candidates
+  // than the cap is a malformed set, refused as invalid rather
+  // than tried in part (trying a prefix would let padding push
+  // the real key past the bound).
+  const seen = new Set<string>()
+  const candidates: AppleJwk[] = []
+  for (const k of keys) {
+    if (k.kid !== kid || !isUsableAppleJwk(k)) continue
+    const identity = `${String(k.n)}.${String(k.e)}`
+    if (seen.has(identity)) continue
+    seen.add(identity)
+    candidates.push(k)
+  }
   if (!candidates.length) return { ok: false, reason: 'unknown-key' }
+  if (candidates.length > APPLE_JWKS_MAX_CANDIDATES) return { ok: false, reason: 'invalid' }
+  const [headerSeg, payloadSeg, signatureSeg] = token.split('.')
+  const signature = decodeBase64UrlStrict(signatureSeg)
   let signatureFailed = false
   for (const jwk of candidates) {
     let payload: Record<string, unknown>
     try {
       const publicKey = createPublicKey({ key: jwk as never, format: 'jwk' })
+      // The signature verdict is cryptographic, never read off an
+      // error message: jsonwebtoken spells signature failure as a
+      // message string, and keying the unknown-key refetch on that
+      // spelling is one library rewording (or one crafted error)
+      // away from misclassifying every verdict. Verify RS256
+      // directly; only a token a candidate actually authenticates
+      // goes on to jwt.verify for issuer/audience/expiry, where
+      // any failure means the token itself is wrong — invalid,
+      // and no refetch can change it.
+      let signatureOk = false
+      try {
+        signatureOk =
+          signature !== null &&
+          cryptoVerify(
+            'RSA-SHA256',
+            Buffer.from(`${headerSeg}.${payloadSeg}`, 'ascii'),
+            { key: publicKey, padding: constants.RSA_PKCS1_PADDING },
+            signature,
+          )
+      } catch {
+        signatureOk = false // e.g. a signature length this key cannot take
+      }
+      if (!signatureOk) {
+        signatureFailed = true
+        continue
+      }
       const verified = jwt.verify(token, publicKey.export({ type: 'spki', format: 'pem' }) as string, {
         algorithms: ['RS256'],
         issuer: APPLE_ISSUER,
@@ -259,24 +304,16 @@ export function verifyAppleIdentityToken(
       })
       if (typeof verified === 'string') return { ok: false, reason: 'invalid' }
       payload = verified as Record<string, unknown>
-    } catch (err) {
-      // A signature failure against every candidate is reported
-      // as 'unknown-key' so the caller refetches once (floor-
-      // bounded): the cached set may hold a rotated-away key
-      // under this kid. Any other verdict (expiry, audience,
-      // issuer) means a candidate DID authenticate the token and
-      // the token itself is wrong — that is simply invalid, and
-      // no refetch can change it.
-      if (err instanceof Error && err.message === 'invalid signature') {
-        signatureFailed = true
-        continue
-      }
+    } catch {
       return { ok: false, reason: 'invalid' }
     }
     const claims = validateAppleClaims(payload, rawNonce)
     if (!claims) return { ok: false, reason: 'invalid' }
     return { ok: true, claims }
   }
+  // No candidate authenticated the token: the cached set may hold
+  // a rotated-away key under this kid, so report unknown-key for
+  // one floor-bounded refetch.
   return { ok: false, reason: signatureFailed ? 'unknown-key' : 'invalid' }
 }
 
@@ -308,6 +345,32 @@ export function sanitiseAppleName(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const name = raw.trim().replace(/\s+/g, ' ').slice(0, 300)
   return name || null
+}
+
+/** Most distinct keys one kid may spell before the set is refused
+ *  as malformed (see verifyAppleIdentityToken). */
+export const APPLE_JWKS_MAX_CANDIDATES = 4
+/** Fetch bounds for Apple's JWKS document: it is a handful of RSA
+ *  keys (a few KB); a body or key count far beyond that is not
+ *  Apple's document and is refused before it is parsed whole. */
+export const APPLE_JWKS_MAX_BYTES = 64 * 1024
+export const APPLE_JWKS_MAX_KEYS = 32
+
+/** Parse a fetched JWKS body (already byte-bounded by the caller)
+ *  into its usable keys, or null when the document is not a key
+ *  set this door caches: malformed JSON, no keys array, or more
+ *  keys than Apple could plausibly publish. */
+export function parseAppleJwksBody(text: string): AppleJwk[] | null {
+  if (text.length > APPLE_JWKS_MAX_BYTES) return null
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const keys = (body as { keys?: unknown } | null)?.keys
+  if (!Array.isArray(keys) || keys.length > APPLE_JWKS_MAX_KEYS) return null
+  return usableAppleJwksKeys(keys.filter((k): k is AppleJwk => !!k && typeof k === 'object'))
 }
 
 /** How long a fetched JWKS set is served without refetching. */

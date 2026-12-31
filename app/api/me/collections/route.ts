@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { readJsonBodyCapped } from '@/lib/request-body'
+import { readJsonBodyCharCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -122,11 +122,12 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  // Streaming cap: a whole-body text read buffered everything before the
-  // length check could refuse it. The byte bound is 3x the char
-  // limit (the most UTF-8 bytes one JSON character can take), so
-  // every body the old check accepted still fits.
-  const capped = await readJsonBodyCapped(req, MAX_BODY_CHARS * 3)
+  // Streaming char cap: the limit is a character count (the stored
+  // snapshot's size rule), preserved exactly — declared oversize
+  // refused sight-unseen, chars counted while streaming and aborted
+  // past the max, parse only on a body known to fit. A plain byte
+  // cap at 3x would have loosened this to a 12 MB ASCII body.
+  const capped = await readJsonBodyCharCapped(req, MAX_BODY_CHARS)
   if (!capped.ok && capped.tooLarge) return NextResponse.json({ error: 'That collection is too large.' }, { status: 413 })
   const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, unknown>
   if (b?.ownerId !== me.id) {
