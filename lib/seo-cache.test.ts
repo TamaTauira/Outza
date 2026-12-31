@@ -24,7 +24,7 @@ function decision(i: number, index: boolean): GuideDecision {
 
 test('guide inventory is cached as the model, under the 2MB data-cache limit', () => {
   const src = read('./seo-server.ts')
-  assert.match(src, /guide-model-v4/)
+  assert.match(src, /guide-model-v5/)
   const guideCache = src.slice(src.indexOf('const cachedGuideModel'), src.indexOf('export interface CityGuideModel'))
   assert.equal(guideCache.includes('PUBLIC_EVENT_TAG'), false)
   assert.match(guideCache, /isDbSaturation/)
