@@ -49,10 +49,12 @@ test('list and map payloads omit descriptions and raw ingest blobs', () => {
   // The strip: rows cross into EventCard/GuideEventList only through
   // clientEvent, which destructures description off the row; the raw
   // rows are never spread into those components.
-  assert.match(guideLanding, /const \{ description: _description, \.\.\.rest \} = e/)
+  assert.match(guideLanding, /const \{ description: _description, locationVisibility: _lv, childrenInImage: _ci, imageKidSafe: _ks, communityFlags: _cf, \.\.\.rest \} = e/)
   assert.equal(guideLanding.includes('...e, date:'), false)
   const guide = landing.slice(landing.indexOf('async function queryGuideRows'), landing.indexOf('localListing.findMany'))
-  assert.equal(guide.includes('description: true'), false)
+  // Guide inventory selects description for server-side community
+  // redaction only (RED #786); inventory rows never reach a client.
+  assert.equal(guide.includes('description: true'), true)
 })
 
 test('page size for the board and map stays capped', () => {
