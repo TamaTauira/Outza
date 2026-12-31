@@ -5,6 +5,7 @@ import { readJsonBodyCharCapped } from '@/lib/request-body'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { judgeCollectionSnapshots, makeSnapshotJudge, SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
 import { isDateStr, isTimeStr } from '@/lib/local-shared'
+import { canonicalJson } from '@/lib/canonical-json'
 
 export const dynamic = 'force-dynamic'
 
@@ -162,10 +163,16 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
     // and signals incomplete instead of silently dropping a row
     // from the client's cache overwrite.
     let totalAtBound = cursor?.t
+    let totalFailed = false
     if (totalAtBound === undefined && !cursor) {
-      totalAtBound = await deps.prisma.userCollection.count({
-        where: { userId, updatedAt: { lte: new Date(bound) } },
-      }).catch(() => undefined)
+      // Fail closed (RED 798 M4): a first-page total failure
+      // silently disabled mid-sync deletion detection. Like
+      // cursor pages, it is incomplete — never a clean set.
+      try {
+        totalAtBound = await deps.prisma.userCollection.count({
+          where: { userId, updatedAt: { lte: new Date(bound) } },
+        })
+      } catch { totalFailed = true }
     }
     const cursorWhere = cursor ? {
       OR: [
@@ -248,12 +255,15 @@ async function list(userId: string, deps: CollectionsDeps = defaultDeps, offset 
       name: row.name,
       events: events.map(judgeOne),
       updatedAt: row.updatedAt.getTime(),
-      ...(rowQuarantined ? { quarantined: true } : {}),
+      // Quarantine contract (RED 798 L3): the stored count
+      // rides so a fresh device knows its copy is truncated
+      // and signals that on upsert instead of dropping the tail.
+      ...(rowQuarantined ? { quarantined: true, storedEventCount: Array.isArray(row.events) ? row.events.length : events.length } : {}),
     }))
     const last = cleaned[cleaned.length - 1]?.row
     return NextResponse.json({
       available: true, collections, truncated: hasMore,
-      incomplete: listTruncated || shifted,
+      incomplete: listTruncated || shifted || totalFailed,
       quarantined,
       nextOffset: hasMore ? offset + cleaned.length : null,
       nextCursor: hasMore && last ? encodeCursor(last, bound, totalAtBound) : null,
@@ -318,8 +328,13 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
       // Unstamped delete (RED 796 H-C): a legacy delete with no
       // version cannot remove a stamped server row — the newer
       // edit wins and the op retires as stale.
-      const deleted = deleteAt && stampWithinSkew(deleteAt) ? await deps.prisma.userCollection.deleteMany({
-        where: { userId: me.id, id: b.deleteId, updatedAt: { lte: new Date(deleteAt) } },
+      // Skew-edge delete cap (RED 798 M4): a stamp at the +5min
+      // skew edge must not delete edits made minutes after the
+      // delete was queued; the effective stamp caps at
+      // server-now + epsilon, like the stored upsert token.
+      const effectiveDeleteAt = deleteAt ? Math.min(deleteAt, Date.now() + 1000) : null
+      const deleted = effectiveDeleteAt && stampWithinSkew(deleteAt as number) ? await deps.prisma.userCollection.deleteMany({
+        where: { userId: me.id, id: b.deleteId, updatedAt: { lte: new Date(effectiveDeleteAt) } },
       }) : { count: 0 }
       if (deleted.count === 0) {
         const still = await deps.prisma.userCollection.findUnique({
@@ -353,9 +368,11 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
         // server stored (RED 797 M-c): an unstamped retry of a
         // collection whose snapshots were judged/redacted on
         // write is identical, not a stale overwrite.
+        // Canonical comparison (RED 798 M3): stored events are
+        // jsonb key-reordered; stringify order is not identity.
         const identical = existing.name === clean.name
-          && (JSON.stringify(existing.events) === JSON.stringify(judged)
-            || JSON.stringify(existing.events) === JSON.stringify(clean.events))
+          && (canonicalJson(existing.events) === canonicalJson(judged)
+            || canonicalJson(existing.events) === canonicalJson(clean.events))
         if (identical) return NextResponse.json({ ok: true })
         if (!clientAt || !stampWithinSkew(clientAt) || existing.updatedAt.getTime() > clientAt) {
           return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
@@ -365,8 +382,8 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
           // silent win. Deterministic tie-break on the judged
           // content hash order — the greater form wins, the
           // lesser is refused stale, on every device alike.
-          const incoming = JSON.stringify({ name: clean.name, events: judged })
-          const stored = JSON.stringify({ name: existing.name, events: existing.events })
+          const incoming = canonicalJson({ name: clean.name, events: judged })
+          const stored = canonicalJson({ name: existing.name, events: existing.events })
           if (incoming <= stored) {
             return NextResponse.json({ error: 'A newer version exists.', code: 'stale_version' }, { status: 409 })
           }
@@ -377,10 +394,42 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
         // bounded client stamp (so a commit queued during
         // another tab's drain, stamped later, still wins),
         // advanced past the prior token on a tie-break win.
-        const token = new Date(Math.max(clientAt, existing.updatedAt.getTime() + 1))
+        // Quarantined-tail guard (RED 798 L3): a stored
+        // collection past the cap rides truncated to a fresh
+        // device; its first whole-collection upsert must not
+        // drop the tail. Contract: the client signals
+        // quarantinedTruncated and the server merge-preserves
+        // the stored tail (judged) behind the incoming events;
+        // without the signal the upsert is refused unless the
+        // client explicitly acknowledges the truncation.
+        const storedEvents = Array.isArray(existing.events) ? existing.events : []
+        let writeEvents = judged
+        if (storedEvents.length > MAX_EVENTS && judged.length <= MAX_EVENTS) {
+          if (b.acknowledgeQuarantinedTruncation === true) {
+            writeEvents = judged
+          } else if (b.quarantinedTruncated === true) {
+            const incomingIds = new Set(judged.map((e) => e.id))
+            const tail = storedEvents.slice(MAX_EVENTS)
+              .map(cleanEvent).filter((e): e is CleanEvent => !!e && !incomingIds.has(e.id))
+            writeEvents = [...judged, ...(await rejudge(tail, deps))]
+          } else {
+            return NextResponse.json({ error: 'That collection is quarantined; sync before saving.', code: 'quarantined_truncated' }, { status: 409 })
+          }
+        }
+        // Stored-token cap (RED 798 M4): a skew-edge client
+        // stamp (+5min) is accepted as a write but never stored
+        // as the token — correctly-clocked devices would 409
+        // for five minutes. The token caps at server-now +
+        // epsilon; semantics declared: version order is
+        // server-anchored at the cap, client stamps order
+        // writes only inside the skew window.
+        const token = new Date(Math.min(
+          Math.max(clientAt, existing.updatedAt.getTime() + 1),
+          Date.now() + 1000,
+        ))
         const written = await deps.prisma.userCollection.updateMany({
           where: { userId: me.id, id: clean.id, updatedAt: existing.updatedAt },
-          data: { name: clean.name, events: judged, updatedAt: token },
+          data: { name: clean.name, events: writeEvents, updatedAt: token },
         })
         if (written.count === 1) return NextResponse.json({ ok: true })
         continue // lost the CAS race: re-read and re-judge staleness
@@ -388,10 +437,22 @@ export async function handleCollectionsPost(req: Request, deps: CollectionsDeps 
       const count = await deps.prisma.userCollection.count({ where: { userId: me.id } })
       if (count >= MAX_COLLECTIONS) return NextResponse.json({ error: 'Collection limit reached.', code: 'collection_limit' }, { status: 400 })
       try {
+        // Create-stamp bounds (RED 798 M4): an arbitrarily past
+        // clientAt made a mid-sync creation invisible to shift
+        // and total-at-bound detection. The create token is
+        // server-anchored: client stamps inside a bounded past
+        // window (the skew allowance) keep their order, older
+        // or future stamps floor/cap to server-now, so a
+        // creation during a sync always lands past its bound.
+        const nowMs = Date.now()
+        const createAt = clientAt && stampWithinSkew(clientAt)
+          && clientAt >= nowMs - COLLECTIONS_CLOCK_SKEW_MS
+          ? Math.min(clientAt, nowMs + 1000)
+          : nowMs
         await deps.prisma.userCollection.create({
           data: {
             userId: me.id, id: clean.id, name: clean.name, events: judged,
-            updatedAt: new Date(clientAt && stampWithinSkew(clientAt) ? clientAt : Date.now()),
+            updatedAt: new Date(createAt),
           },
         })
         return NextResponse.json({ ok: true })

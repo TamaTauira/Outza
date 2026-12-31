@@ -41,6 +41,7 @@ export async function GET(request: NextRequest) {
       searchWordsTruncated: board.searchWordsTruncated,
       scanTruncated: board.scanTruncated,
       endedTotal: board.endedTotal,
+      endedTotalExact: board.endedTotalExact,
       page: args.page,
       totalPages: board.totalExact
         ? Math.max(1, Math.ceil(board.total / args.limit))

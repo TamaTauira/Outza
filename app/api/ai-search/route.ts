@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
           filters.keywords.length || filters.category || filters.subTag || filters.suburb || filters.lgbtiq
         )
         if (!hasTopic) {
-          return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], keywordMiss: null, needsLocation: true, uncoveredPlace, pastIntent, degraded: false, noSignal: false })
+          return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], keywordMiss: null, needsLocation: true, uncoveredPlace, pastIntent, degraded: false, noSignal: false, searchWordsTruncated: publicSearchWordsTruncated(q) || filters.keywords.some((w) => publicSearchWordsTruncated(w)) })
         }
         filters.nearMe = false
       } else {
@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
     if (q.length >= 2 && !hasSignal) {
       const { noteAsk } = await import('@/lib/ops/ask-stats')
       await noteAsk(false)
-      return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], keywordMiss: null, noSignal: true, uncoveredPlace, pastIntent, degraded: false })
+      return NextResponse.json({ filters, ai: !!parsed, relaxed: false, total: 0, results: [], keywordMiss: null, noSignal: true, uncoveredPlace, pastIntent, degraded: false, searchWordsTruncated: publicSearchWordsTruncated(q) || filters.keywords.some((w) => publicSearchWordsTruncated(w)) })
     }
 
     const now = sydneyNow()

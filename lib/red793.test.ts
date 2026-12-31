@@ -242,7 +242,10 @@ test('M8 SQL/JS parity corpus: separators and word boundaries', () => {
   }
   const arms = JSON.stringify(HELD_BACK_TITLE_NOT)
   assert.ok(arms.includes('private;event'))
-  assert.ok(arms.includes('private  event'))
+  // RED 798 M5: double-space/dash-run separators left the SQL
+  // arm list for search latency; titleHeldBack above proves JS
+  // shaping still holds those spellings on every surface.
+  assert.equal(arms.includes('private  event'), false)
   // LIKE underscore: no arm may carry a bare underscore wildcard
   // spelling of a held phrase (DB LIKE behaviour NOT TESTED).
   assert.equal(arms.includes('private_event'), true, 'underscore separator arm is literal text in the arm list')

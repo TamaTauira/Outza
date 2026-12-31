@@ -393,8 +393,27 @@ export async function gatherBoardRows<T extends ShowingRow>(
     const take = Math.min(plan.take, plan.maxRaw - scanned)
     const events = await fetchChunk(scanned, take)
     scanned += events.length
-    for (const row of shape(events as never[])) gatherShapedRow(gather, row)
-    if (events.length < take) { exhausted = true; break }
+    // Page-mode shaping slice (RED 798 M5): shaping is the JS
+    // half of common-word search latency (redaction + school
+    // judgement over every fetched description). Shape in
+    // slices and stop once the page plus lookahead is filled;
+    // the unshaped remainder is not counted — total stays the
+    // gathered lower bound with totalExact:false, exactly as
+    // declared. Exact mode shapes everything, as before.
+    const SHAPE_SLICE = 50
+    let shapedAll = true
+    for (let at = 0; at < events.length; at += SHAPE_SLICE) {
+      for (const row of shape(events.slice(at, at + SHAPE_SLICE) as never[])) gatherShapedRow(gather, row)
+      if (plan.mode === 'page' && gather.rows.length >= plan.needed) {
+        shapedAll = at + SHAPE_SLICE >= events.length
+        break
+      }
+    }
+    // Exhausted means the whole matching set was shaped: a
+    // slice-stopped chunk leaves unshaped rows behind, so the
+    // total is a lower bound however short the chunk was.
+    if (events.length < take && shapedAll) { exhausted = true; break }
+    if (!shapedAll) break
     if (plan.mode === 'page' && gather.rows.length >= plan.needed) break
   }
   return {
@@ -541,12 +560,17 @@ async function queryBoard(raw: string) {
     scanTruncated: outcome.scanTruncated,
     hasMore: outcome.hasMore,
     endedTotal,
+    // Honesty flag (RED 798 M5): endedTotal over a partial
+    // page-mode gather is a lower bound, exactly like total;
+    // mapCounts are withheld in that mode, and this flag is
+    // the ended count's equivalent signal. API field only.
+    endedTotalExact: outcome.totalExact,
     mapCounts,
     mapCountsWithEnded,
   }
 }
 
-const cachedBoard = unstable_cache(queryBoard, ['board-events-v27'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedBoard = unstable_cache(queryBoard, ['board-events-v28'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export type BoardFeed = Awaited<ReturnType<typeof queryBoard>>
 
