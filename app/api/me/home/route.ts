@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { BOARD_SELECT } from '@/lib/board-feed'
+import { sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_AND, redactCommunityPublic } from '@/lib/community-shared'
 import { presentListing } from '@/lib/categories'
 import { collapseShowings, hiddenFromPublic } from '@/lib/listing-visibility'
@@ -41,8 +42,7 @@ function shapePublic(rows: PoolRow[]) {
   const presented = rows
     .map((row) => {
       const opened = redactCommunityPublic(row)
-      if (!opened.imageUrl) opened.imageAsset = null
-      const listed = presentListing(opened)
+      const listed = sanitisePublicImage(presentListing(opened))
       const hidePin = (!!listed.communityKey && listed.locationVisibility !== 'PRECISE') || !!listed.isOnline
       return hidePin ? { ...listed, latitude: null, longitude: null } : listed
     })

@@ -1,5 +1,5 @@
 import { FOLLOW_HOUR_CAP } from '@/lib/app-follows'
-import { takeRateLimit } from '@/lib/upload-rate-limit'
+import { takeRateLimit, type RateLimitClient } from '@/lib/upload-rate-limit'
 
 /**
  * The new-follow hourly allowance as every follow door (app and web)
@@ -12,9 +12,13 @@ import { takeRateLimit } from '@/lib/upload-rate-limit'
  * broken counter must not take down following, and the per-person
  * advisory lock in lib/app-follows still serialises duplicates.
  */
-export async function takeFollowAllowance(userId: string): Promise<boolean> {
+export async function takeFollowAllowance(userId: string, tx?: unknown): Promise<boolean> {
   try {
-    const verdict = await takeRateLimit(`follow:new:${userId}`, FOLLOW_HOUR_CAP, 60 * 60 * 1000)
+    // On the follow transaction's own client when given one, so the
+    // counter never needs a second pool connection while the
+    // per-person lock transaction holds the first.
+    const client = tx && typeof tx === 'object' && '$queryRaw' in tx ? (tx as RateLimitClient) : undefined
+    const verdict = await takeRateLimit(`follow:new:${userId}`, FOLLOW_HOUR_CAP, 60 * 60 * 1000, new Date(), client)
     return verdict.allowed
   } catch (err) {
     console.error('[follow-allowance] counter failed; allowing follow', err instanceof Error ? err.message : err)

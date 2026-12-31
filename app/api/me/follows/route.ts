@@ -7,6 +7,8 @@ import { FOLLOWS_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 import {
   followAgeGate,
   followMetricAllowed,
+  resolveListedVenue,
+  setTagFollow,
   setVenueFollow,
 } from '@/lib/app-follows'
 import { takeFollowAllowance } from '@/lib/follow-allowance'
@@ -117,19 +119,15 @@ async function post(req: Request) {
   if (body.kind === 'tag') {
     const tag = typeof body.value === 'string' ? body.value.trim() : ''
     if (!names.has(tag)) return json({ error: 'Unknown interest' }, { status: 400 })
-    const user = await prisma.user.findUnique({ where: { id: me.id }, select: { preferredCategories: true } })
-    const current = new Set(user?.preferredCategories ?? [])
-    const changed = follow ? !current.has(tag) : current.has(tag)
-    if (follow) current.add(tag)
-    else current.delete(tag)
-    if (changed) {
-      await prisma.user.update({ where: { id: me.id }, data: { preferredCategories: [...current] } })
-    }
+    // Under the per-person follow lock (lib/app-follows setTagFollow):
+    // parallel toggles serialise, so no lost update and exactly one
+    // caller reports the change that earns the metric.
+    const { tags, changed } = await setTagFollow(prisma, { userId: me.id, tag, follow })
     if (follow && changed && metricAllowed) {
       const { METRIC, recordProductMetrics } = await import('@/lib/product-metrics')
       await recordProductMetrics([{ name: METRIC.followCategory, subjectId: '', subjectKind: 'catalog', dim: tag }])
     }
-    return json({ ok: true, tags: [...current] })
+    return json({ ok: true, tags })
   }
   if (body.kind === 'venue') {
     const venueName = typeof body.value === 'string' ? body.value.trim().slice(0, 160) : ''
@@ -139,7 +137,7 @@ async function post(req: Request) {
     if (!follow) {
       await setVenueFollow(prisma, {
         userId: me.id, key, keys: [key], venueName, city, follow: false,
-        takeAllowance: () => takeFollowAllowance(me.id),
+        takeAllowance: (tx) => takeFollowAllowance(me.id, tx),
       })
       return json({ ok: true })
     }
@@ -161,21 +159,33 @@ async function post(req: Request) {
       writeName = record.name
       writeCity = record.city
     } else {
-      const listed = await prisma.event.findFirst({
+      // Listed-venue arm: the listing's city must agree with a
+      // supplied city (a Sydney venue never validates a Perth
+      // follow), and the written name/city are the listing's own,
+      // never the caller's spelling. No city + several listing
+      // cities resolves by the declared deterministic rule in
+      // resolveListedVenue.
+      const listedRows = await prisma.event.groupBy({
+        by: ['venueName', 'city'],
         where: {
           AND: [
             ...PUBLIC_EVENT_AND,
             { duplicateOfId: null, status: { not: 'CANCELLED' } },
             { venueName: { equals: venueName, mode: 'insensitive' } },
+            ...(city ? [{ city: { equals: city, mode: 'insensitive' as const } }] : []),
           ],
         },
-        select: { id: true },
       })
+      const listed = resolveListedVenue(listedRows, city)
       if (!listed) return json({ error: 'Venue not found' }, { status: 404 })
+      writeName = listed.venueName
+      writeCity = listed.city
+      writeKey = venueKey(writeName, writeCity)
+      keys = [...new Set([writeKey, key])]
     }
     const result = await setVenueFollow(prisma, {
       userId: me.id, key: writeKey, keys, venueName: writeName, city: writeCity, follow: true,
-      takeAllowance: () => takeFollowAllowance(me.id),
+      takeAllowance: (tx) => takeFollowAllowance(me.id, tx),
     })
     if (result.status !== 200) return json({ error: result.error, code: result.code }, { status: result.status })
     if (result.changed && metricAllowed) {
@@ -186,3 +196,8 @@ async function post(req: Request) {
   }
   return json({ error: 'Say whether this is a tag or a venue' }, { status: 400 })
 }
+
+// Explicit 405s: the framework default carries a public cache header.
+export async function PUT() { return json({ error: 'Method not allowed' }, { status: 405 }) }
+export async function PATCH() { return json({ error: 'Method not allowed' }, { status: 405 }) }
+export async function DELETE() { return json({ error: 'Method not allowed' }, { status: 405 }) }

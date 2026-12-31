@@ -78,7 +78,9 @@ export function ageState(birthYear: number | null | undefined, now = new Date())
   // parseBirthYear already refuses to write such a year; this is the
   // read-side twin for rows written before that rule or by hand.
   const age = conservativeAge(birthYear, now)
-  if (birthYear <= 0 || age > MAX_AGE) return 'unascertained'
+  // Future years (age < 0, e.g. 3000) are corrupt, not children:
+  // a negative age must never read as a declared minor.
+  if (birthYear <= 0 || age < 0 || age > MAX_AGE) return 'unascertained'
   return age < ADULT_AGE ? 'child' : 'adult'
 }
 

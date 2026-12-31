@@ -7,7 +7,7 @@ import { minutesNow } from '@/lib/listing-window'
 import { featuredBoosts, recordImpressions } from '@/lib/sponsorship-store'
 import { TIER_KEYS, TIER_RANK, type Tier } from '@/lib/tiers'
 import { CITY_NAMES } from '@/lib/cities'
-import { imageAssetSelect } from '@/lib/images/spec'
+import { imageAssetSelect, publicImageAsset } from '@/lib/images/spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
 import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
@@ -113,6 +113,12 @@ function presentCard(row: Record<string, unknown>) {
   delete rest.subTags
   delete rest.venueAddress
   delete rest.isOnline
+  // Manifest internals never leave: the asset is rebuilt to its
+  // public shape (dimensions, variant base/sizes, lowQuality
+  // holding boolean). Kept even when imageUrl is null — on this
+  // rail the asset variants can be the card's only picture, and
+  // no redaction has nulled the image here.
+  rest.imageAsset = publicImageAsset(rest.imageAsset as Parameters<typeof publicImageAsset>[0])
   if (!rest.sponsored) delete rest.tier
   return rest
 }
@@ -261,7 +267,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v12'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v13'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(req: NextRequest) {
   try {

@@ -1,6 +1,7 @@
 /** Client-safe display-image contract. Derivatives are 480/960/1440, never upscaled. */
 
 import { storedPhotoIsLowQuality } from './listing-photo'
+import { publicImageAsset } from './spec'
 
 export const DISPLAY_WIDTHS = [480, 960, 1440] as const
 export const DISPLAY_VERSION = 1
@@ -138,5 +139,25 @@ export function publicDisplayManifest(value: unknown): DisplayManifest | null {
     base: manifest.base,
     widths,
     ...(manifest.lowQuality ? { lowQuality: true } : {}),
+  }
+}
+
+/**
+ * The one public shaping point for a row's image manifests, shared by
+ * board, detail + related rail, home rail and app cards: a redacted
+ * or absent image (imageUrl null) nulls both derivative manifests —
+ * their bases construct URLs of the same picture — and a kept image
+ * carries only the public manifest shapes (base/widths/sizes plus the
+ * lowQuality holding boolean), never pipeline status, pending,
+ * attempts or source hash. Nested content included: sanitising is
+ * by reconstruction (publicDisplayManifest / publicImageAsset pick
+ * fields), so unknown nested keys cannot ride along.
+ */
+export function sanitisePublicImage<T extends { imageUrl?: string | null; imageDisplay?: unknown; imageAsset?: unknown }>(row: T): T {
+  if (!row.imageUrl) return { ...row, imageDisplay: null, imageAsset: null }
+  return {
+    ...row,
+    imageDisplay: publicDisplayManifest(row.imageDisplay),
+    imageAsset: publicImageAsset(row.imageAsset as Parameters<typeof publicImageAsset>[0]),
   }
 }

@@ -1,4 +1,8 @@
 import { prisma } from '@/lib/prisma'
+import type { PrismaClient } from '@prisma/client'
+
+/** The query surface the counter needs; a transaction client satisfies it. */
+export type RateLimitClient = Pick<PrismaClient, '$queryRaw'>
 
 /**
  * Per-account rate limit for the promoter event image upload
@@ -61,11 +65,11 @@ let tableReady: Promise<void> | null = null
  * throws loudly here; callers that fail open (upload, login throttle)
  * keep doing so, with this message in the log.
  */
-function ensureTable(): Promise<void> {
+function ensureTable(client: RateLimitClient = prisma): Promise<void> {
   if (!tableReady) {
     tableReady = (async () => {
       try {
-        await prisma.$queryRaw`SELECT 1 FROM "UploadRateLimit" LIMIT 1`
+        await client.$queryRaw`SELECT 1 FROM "UploadRateLimit" LIMIT 1`
       } catch (err) {
         throw new Error(
           '[upload-rate-limit] required table "UploadRateLimit" is missing or unreadable. ' +
@@ -88,10 +92,10 @@ function ensureTable(): Promise<void> {
  * stored window has expired, mirroring rateLimitVerdict's expiry rule
  * (windowStart <= now - windowMs), so the two can never disagree.
  */
-export async function takeRateLimit(key: string, limit: number, windowMs: number, now = new Date()): Promise<RateLimitVerdict> {
-  await ensureTable()
+export async function takeRateLimit(key: string, limit: number, windowMs: number, now = new Date(), client: RateLimitClient = prisma): Promise<RateLimitVerdict> {
+  await ensureTable(client)
   const cutoff = new Date(now.getTime() - windowMs)
-  const rows = await prisma.$queryRaw<{ count: number; windowStart: Date }[]>`
+  const rows = await client.$queryRaw<{ count: number; windowStart: Date }[]>`
     INSERT INTO "UploadRateLimit" ("key", "windowStart", "count", "updatedAt")
     VALUES (${key}, ${now}, 1, ${now})
     ON CONFLICT ("key") DO UPDATE SET

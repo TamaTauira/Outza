@@ -321,3 +321,41 @@ test('board shaping nulls derivative manifests with a redacted image and strips 
   assert.equal(pending.imageDisplay, null, 'pending internals never leave')
   assert.equal(pending.imageAsset, null)
 })
+
+test('LOW_RES exposes only the lowQuality holding boolean, nested included', () => {
+  const low = sanitiseBoardImage({
+    imageUrl: 'https://img.example/tiny.jpg',
+    imageDisplay: { v: 1, base: 'https://cdn.example/tiny', widths: [480], lowQuality: true, attempts: 4, hash: 'h', pending: false },
+    imageAsset: {
+      status: 'LOW_RES', width: 200, height: 150,
+      variants: { base: 'https://cdn.example/tiny', sizes: { card: [400], bogus: [1] }, v: 1, hash: 'nested-hash', attempts: 9 },
+    },
+  } as any)
+  assert.deepEqual(low.imageDisplay, { v: 1, base: 'https://cdn.example/tiny', widths: [480], lowQuality: true })
+  assert.deepEqual(low.imageAsset, {
+    width: 200, height: 150, lowQuality: true,
+    variants: { base: 'https://cdn.example/tiny', sizes: { card: [400] }, v: 1, lowQuality: true },
+  })
+  const json = JSON.stringify(low)
+  for (const banned of ['LOW_RES', 'status', 'attempts', 'hash', 'pending', 'bogus']) {
+    assert.ok(!json.includes(banned), `${banned} never leaves`)
+  }
+  // No servable variants: the holding signal still survives.
+  const bare = sanitiseBoardImage({
+    imageUrl: 'https://img.example/tiny.jpg',
+    imageDisplay: { v: 1, pending: true, attempts: 1 },
+    imageAsset: { status: 'LOW_RES', width: 200, height: 150, variants: null },
+  } as any)
+  assert.deepEqual(bare.imageAsset, {
+    width: 200, height: 150, lowQuality: true,
+    variants: { base: '', sizes: {}, lowQuality: true },
+  })
+  // Redacted: signal and bases both null with the image.
+  const redacted = sanitiseBoardImage({
+    imageUrl: null,
+    imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], lowQuality: true },
+    imageAsset: { status: 'LOW_RES', width: 200, height: 150, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
+  } as any)
+  assert.equal(redacted.imageDisplay, null)
+  assert.equal(redacted.imageAsset, null)
+})

@@ -82,3 +82,8 @@ async function get(req: Request, params: Promise<{ id: string }>) {
     events: board.events.map((event) => boardCardPayload(event)),
   })
 }
+
+// Explicit 405s: the framework default carries a public cache header.
+export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
