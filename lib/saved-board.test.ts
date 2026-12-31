@@ -93,7 +93,7 @@ test('V4 N11: the one-row chip rail fade is widened so a clipped chip reads as s
 test('V5 H1: the saved API returns a tombstone for a listing that is no longer public', () => {
   const route = read('../app/api/me/saved/route.ts')
   assert.match(route, /tombstoneOf/, 'the route builds a tombstone for a hidden listing')
-  assert.match(route, /isHiddenFromPublic\(r\.event\)\) return \[tombstoneOf\(r\.event\)\]/, 'a hidden listing leaves a tombstone in its save\u2019s place')
+  assert.match(route, /savedRowTombstoned\(r\.event\)\) return \[tombstoneOf\(r\.event\)\]/, 'a non-public listing leaves a tombstone in its save\u2019s place')
   assert.match(route, /unlisted: true/, 'the tombstone is flagged unlisted for the client')
 })
 
