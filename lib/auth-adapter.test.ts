@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import type { Adapter, AdapterAccount } from 'next-auth/adapters'
-import { stripAccountTokens, withAccountTokensStripped } from './auth-adapter'
+import { armGoogleLinkGuard, runWithGoogleLinkGuardStore, stripAccountTokens, withAccountTokensStripped } from './auth-adapter'
 import { linkIntentOutcome } from './google-link'
 
 // F-07: the persisted Account OAuth tokens are never read back (see
@@ -164,6 +164,27 @@ test('the google-link flow keeps everything it arbitrates on', async () => {
 
 test('auth.ts wires the real adapter through the wrapper', () => {
   const authSrc = read('../auth.ts')
-  assert.ok(authSrc.includes('withAccountTokensStripped(PrismaAdapter(prisma))'), 'auth.ts wraps the PrismaAdapter')
+  assert.ok(authSrc.includes('withAccountTokensStripped(PrismaAdapter(prisma),'), 'auth.ts wraps the PrismaAdapter with the guarded linker')
   assert.equal(authSrc.includes('adapter: PrismaAdapter(prisma)'), false, 'no unwrapped adapter remains')
+})
+
+test('a guarded link refuses a mismatched account and lands through the guarded writer', async () => {
+  const { base, rows } = fakeAdapter()
+  const guarded: unknown[] = []
+  const adapter = withAccountTokensStripped(base, async (account, guard) => {
+    guarded.push([account, guard])
+    return account
+  })
+  await runWithGoogleLinkGuardStore(async () => {
+    assert.equal(armGoogleLinkGuard({ userId: 'someone-else', sessionVersion: 3 }), true)
+    await assert.rejects(() => adapter.linkAccount!({ ...GOOGLE_ACCOUNT }))
+    assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3 }), true)
+    await adapter.linkAccount!({ ...GOOGLE_ACCOUNT })
+  })
+  assert.equal(rows.length, 0, 'guarded link never reaches the base adapter')
+  assert.equal(guarded.length, 1)
+  const [account, guard] = guarded[0] as [Record<string, unknown>, unknown]
+  assert.equal(account.access_token, null, 'tokens still stripped on the guarded path')
+  assert.deepEqual(guard, { userId: 'user-1', sessionVersion: 3 })
+  assert.equal(armGoogleLinkGuard({ userId: 'user-1', sessionVersion: 3 }), false, 'no store, no arm')
 })
