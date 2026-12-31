@@ -108,10 +108,14 @@ export function followMetricAllowed(birthYear: number | null | undefined, now = 
 export function safeHttpUrl(value: string | null | undefined): string | null {
   if (!value) return null
   const trimmed = value.trim()
+  // A backslash anywhere is refused: browsers read /\host and
+  // https:\\host as protocol-relative / host-swapping spellings,
+  // so no legitimate stored link needs one.
+  if (/[\\\s\u0000-\u001f\u007f]/.test(trimmed)) return null
   if (/^https?:\/\//i.test(trimmed)) return trimmed
   // Site-relative paths are first-party links (holding art, internal
   // pages); a protocol-relative //host is not.
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/\s/.test(trimmed)) return trimmed
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed
   return null
 }
 
@@ -123,9 +127,12 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
 export function safeSocialUrl(value: string | null | undefined, host: string): string | null {
   if (!value) return null
   const trimmed = value.trim()
-  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (/^https?:\/\//i.test(trimmed)) return safeHttpUrl(trimmed)
   const handle = trimmed.replace(/^@/, '')
-  return /^[A-Za-z0-9._-]{1,64}$/.test(handle) ? `https://${host}/${handle}` : null
+  // Dot-only / dot-edged handles ('..', '.name', 'name..x') resolve
+  // as path traversal against the profile host, never as a profile.
+  if (!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/.test(handle) || handle.length > 64) return null
+  return `https://${host}/${handle}`
 }
 
 /** Bound a public text field; stored copy longer than this truncates. */
@@ -348,7 +355,7 @@ async function withFollowLock<T>(db: FollowStore, userId: string, fn: (tx: Follo
  * the cap counts write attempts in the window — unfollowing does
  * not refund it, and parallel attempts cannot both slip past.
  */
-export type TakeFollowAllowance = () => Promise<boolean>
+export type TakeFollowAllowance = (tx?: unknown) => Promise<boolean>
 
 /** Follow rows this person created in the last hour, both kinds. */
 export async function recentFollowWrites(db: FollowDb, userId: string, now = new Date()): Promise<number> {
@@ -376,7 +383,13 @@ async function allowanceSpent(
   takeAllowance: TakeFollowAllowance | undefined,
   now: Date | undefined,
 ): Promise<boolean> {
-  if (takeAllowance) return takeAllowance()
+  // The counter runs on the transaction client when the door wired
+  // it that way: taking it on the global pool while this transaction
+  // holds a connection (and the per-person lock) can starve a small
+  // pool into deadlock-by-exhaustion. Transactional spend also means
+  // a follow that rolls back refunds its attempt — bounded to the
+  // error path, and the cap still counts every committed attempt.
+  if (takeAllowance) return takeAllowance(db)
   // No counter wired (unit fakes): fall back to counting surviving
   // rows. Production doors always wire the counter — the wiring
   // test pins that — because this count is refundable by unfollow.
@@ -471,6 +484,90 @@ export async function setVenueFollow(
     // reaching the upsert means this call created the follow.
     return { status: 200, following: true, changed: true }
   })
+}
+
+/** A venue as named on public listings (grouped name/city rows). */
+export type ListedVenueRow = { venueName: string; city: string }
+
+/**
+ * Resolve a caller-named venue against the venues public listings
+ * actually name. A supplied city must agree with a listing's city —
+ * a real venue in another city never validates an invented
+ * name+city pair. The canonical name/city come from the listing
+ * row, never the caller's spelling. With no city supplied and
+ * listings in several cities, the declared rule is deterministic:
+ * first city, then name, alphabetical (case-insensitive) — the
+ * follow is canonical either way, never caller-invented.
+ */
+export function resolveListedVenue(
+  rows: ListedVenueRow[],
+  city: string | null | undefined,
+): ListedVenueRow | null {
+  const wanted = (city ?? '').trim().toLowerCase()
+  const pool = rows.filter(
+    (row) => row.venueName?.trim() && row.city?.trim() && (!wanted || row.city.trim().toLowerCase() === wanted),
+  )
+  if (!pool.length) return null
+  const sorted = [...pool].sort((a, b) =>
+    a.city.toLowerCase().localeCompare(b.city.toLowerCase()) ||
+    a.venueName.toLowerCase().localeCompare(b.venueName.toLowerCase()))
+  return { venueName: sorted[0].venueName, city: sorted[0].city }
+}
+
+/**
+ * Tag (preferred-category) toggle under the same per-person lock as
+ * venue/promoter follows: the read-modify-write of
+ * preferredCategories serialises, so parallel toggles cannot lose
+ * each other's update or both report `changed` (double metric).
+ */
+export type TagFollowDb = {
+  // Loosely typed like FollowStore.$transaction, so the full Prisma
+  // client (and its transaction client) assigns without a cast.
+  user: any
+}
+export async function setTagFollow(
+  db: FollowStore & TagFollowDb,
+  input: { userId: string; tag: string; follow: boolean },
+): Promise<{ tags: string[]; changed: boolean }> {
+  return withFollowLock(db, input.userId, async (tx) => {
+    const store = tx as unknown as TagFollowDb
+    const user = await store.user.findUnique({
+      where: { id: input.userId },
+      select: { preferredCategories: true },
+    })
+    const current = new Set(user?.preferredCategories ?? [])
+    const changed = input.follow ? !current.has(input.tag) : current.has(input.tag)
+    if (input.follow) current.add(input.tag)
+    else current.delete(input.tag)
+    if (changed) {
+      await store.user.update({
+        where: { id: input.userId },
+        data: { preferredCategories: [...current] },
+      })
+    }
+    return { tags: [...current], changed }
+  })
+}
+
+/**
+ * Next-event date eligibility for the following list: the board's
+ * span rule, plus the ongoing arm a null endsAt needs — a multi-day
+ * run that started before the floor and is still inside its
+ * endDate span qualifies even though no endsAt instant exists to
+ * compare. A null-endsAt row whose span has ended never qualifies
+ * through this arm (endDate must reach the floor).
+ */
+export function nextEventEligibility(floor: Date, now = new Date()) {
+  return {
+    OR: [
+      { date: { gte: floor }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+      {
+        endsAt: { gt: now },
+        OR: [{ endDate: { gte: floor } }, { endDate: null, date: { gte: floor } }],
+      },
+      { endsAt: null, endDate: { gte: floor } },
+    ],
+  }
 }
 
 /** A next-event row as the following list selects it, redaction fields included. */

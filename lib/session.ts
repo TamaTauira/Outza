@@ -10,8 +10,8 @@ export async function getSessionUser() {
   return { id: u.id, role: u.role ?? 'CONSUMER', email: u.email ?? '', name: u.name ?? '', verified: !!u.verified }
 }
 
-export const unauthorized = () => NextResponse.json({ error: 'Please sign in to do that.' }, { status: 401 })
-export const forbidden = () => NextResponse.json({ error: 'Not allowed' }, { status: 403 })
+export const unauthorized = () => NextResponse.json({ error: 'Please sign in to do that.' }, { status: 401, headers: { 'cache-control': 'no-store' } })
+export const forbidden = () => NextResponse.json({ error: 'Not allowed' }, { status: 403, headers: { 'cache-control': 'no-store' } })
 
 export const isPromoter = (role?: string) => role === 'PROMOTER' || role === 'ADMIN'
 

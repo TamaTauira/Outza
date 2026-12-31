@@ -74,7 +74,7 @@ async function post(req: Request, params: Promise<{ id: string }>) {
     await setVenueFollow(prisma, {
       userId: me.id, key: routeParam, keys: [routeParam],
       venueName: '', city: null, follow: false,
-      takeAllowance: () => takeFollowAllowance(me.id),
+      takeAllowance: (tx) => takeFollowAllowance(me.id, tx),
     })
     return json({ following: false, followers: null })
   }
@@ -102,7 +102,7 @@ async function post(req: Request, params: Promise<{ id: string }>) {
     venueName: venue.name,
     city: venue.city,
     follow: body.follow,
-    takeAllowance: () => takeFollowAllowance(me.id),
+    takeAllowance: (tx) => takeFollowAllowance(me.id, tx),
   })
   if (result.status !== 200) return json({ error: result.error, code: result.code }, { status: result.status })
 
@@ -114,3 +114,8 @@ async function post(req: Request, params: Promise<{ id: string }>) {
   }
   return json({ following: result.following, followers: null })
 }
+
+// Explicit 405s: the framework default carries a public cache header.
+export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }

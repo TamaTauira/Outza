@@ -17,6 +17,8 @@ export interface VariantManifest {
   base: string // public URL folder
   sizes: Partial<Record<VariantKind, number[]>>
   v?: number
+  /** Safe holding signal only: source below the card minimum (LOW_RES). */
+  lowQuality?: boolean
 }
 
 export interface ClientImage {
@@ -47,10 +49,20 @@ export function srcSet(m: VariantManifest, kind: VariantKind, fmt: string): stri
  */
 export function publicImageAsset(
   asset: { status?: string | null; width?: number | null; height?: number | null; variants?: unknown } | null | undefined,
-): { width: number | null; height: number | null; variants: VariantManifest } | null {
+): { width: number | null; height: number | null; variants: VariantManifest; lowQuality?: boolean } | null {
   if (!asset || !['OK', 'ENHANCED', 'LOW_RES', 'REVIEW'].includes(asset.status ?? '')) return null
+  // LOW_RES is pipeline status, but the holding decision it drives is
+  // public behaviour: expose it as a bare boolean (asset level, and
+  // inside variants where the app resolver already reads it) with no
+  // other internal state. Even with no servable variants the signal
+  // must survive, or a tiny source renders instead of holding art.
+  const lowQuality = asset.status === 'LOW_RES'
   const variants = asset.variants as VariantManifest | null
-  if (!variants || typeof variants !== 'object' || typeof variants.base !== 'string' || !variants.base) return null
+  if (!variants || typeof variants !== 'object' || typeof variants.base !== 'string' || !variants.base) {
+    return lowQuality
+      ? { width: asset.width ?? null, height: asset.height ?? null, variants: { base: '', sizes: {}, lowQuality: true }, lowQuality: true }
+      : null
+  }
   const sizes: VariantManifest['sizes'] = {}
   for (const kind of ['card', 'featured', 'hero', 'square'] as const) {
     const widths = variants.sizes?.[kind]
@@ -59,10 +71,15 @@ export function publicImageAsset(
       if (clean.length) sizes[kind] = clean
     }
   }
-  if (!Object.keys(sizes).length) return null
+  if (!Object.keys(sizes).length) {
+    return lowQuality
+      ? { width: asset.width ?? null, height: asset.height ?? null, variants: { base: '', sizes: {}, lowQuality: true }, lowQuality: true }
+      : null
+  }
   return {
     width: asset.width ?? null,
     height: asset.height ?? null,
-    variants: { base: variants.base, sizes, ...(typeof variants.v === 'number' ? { v: variants.v } : {}) },
+    variants: { base: variants.base, sizes, ...(typeof variants.v === 'number' ? { v: variants.v } : {}), ...(lowQuality ? { lowQuality: true } : {}) },
+    ...(lowQuality ? { lowQuality: true } : {}),
   }
 }

@@ -8,7 +8,7 @@ import { activeTierMap } from '@/lib/promotions'
 import { friendsGoing } from '@/lib/social'
 import { getSessionUser } from '@/lib/session'
 import { imageAssetSelect } from '@/lib/images/spec'
-import { eventPictureSelect } from '@/lib/images/display-spec'
+import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { idFromEventParam } from '@/lib/seo'
 import { resolveEventEnded } from '@/lib/event-ended'
 import { priceSummary, scheduleCue, statusInfo, sourceLabel, publicRecurrenceLabel } from '@/lib/quality'
@@ -81,7 +81,6 @@ async function queryEventCore(id: string) {
   if (event.approvalState && event.approvalState !== 'APPROVED') return null
   if (isHiddenFromPublic(event)) return null
   const redacted = redactCommunityPublic(event)
-  if (!redacted.imageUrl) redacted.imageAsset = null
 
   // Duplicate rows for this same showing (filed by another source, not
   // marked as duplicates) can state a different price. The board and the
@@ -171,7 +170,7 @@ async function queryEventCore(id: string) {
     event,
     relatedRows.filter((r) => !hiddenFromPublic(r) && !resolveEventEnded(r, r.occurrences)),
     6,
-  ).map((row) => presentListing(redactCommunityPublic(row)))
+  ).map((row) => sanitisePublicImage(presentListing(redactCommunityPublic(row))))
 
   const { _count, promoter, views: _v, ticketClicks: _c, confidenceScore: _score, contactEmail: _email, submitIpHash: _ip, manageTokenHash: _token, emailVerifiedAt: _verifiedAt, communityFlags: _flags, venue: _venueRecord, ...rest } = redacted as typeof redacted & { venue?: { address: string | null } | null }
   // H4 (Ruthless Audit v3): when the event's own address and the structured
@@ -182,7 +181,7 @@ async function queryEventCore(id: string) {
   const presentation = await ownershipPresentation(event.id, event.materialConflict).catch(() => ({ notice: null, caution: null, venueManaged: false, organiserClaimed: false }))
   const payload = {
     event: {
-      ...presentListing(rest),
+      ...sanitisePublicImage(presentListing(rest)),
       // P1-010: publicProfile mirrors the organiser page gate exactly
       // (role + isPublicPromoterProfile over the same published count);
       // the client links "Presented by" only when it is true. The
@@ -226,7 +225,7 @@ async function queryEventCore(id: string) {
   return JSON.parse(JSON.stringify(payload)) as typeof payload
 }
 
-const cachedCore = unstable_cache(queryEventCore, ['event-core-v18'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
+const cachedCore = unstable_cache(queryEventCore, ['event-core-v19'], { revalidate: 900, tags: [PUBLIC_EVENT_TAG] })
 
 export type PublicEvent = NonNullable<Awaited<ReturnType<typeof queryEventCore>>>
 

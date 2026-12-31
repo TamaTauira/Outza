@@ -12,8 +12,11 @@ import {
   parseFollowBody,
   publicPromoterPayload,
   publicVenuePayload,
+  nextEventEligibility,
+  resolveListedVenue,
   resolvePublicPromoter,
   setPromoterFollow,
+  setTagFollow,
   setVenueFollow,
   type FollowDb,
   type PublicPromoterDb,
@@ -340,7 +343,7 @@ test('the doors are wired to the shared core, auth and capped bodies', () => {
 
 
 test('corrupt birth years read unascertained at the gate and the metric', () => {
-  for (const bad of [0, -5, 1800]) {
+  for (const bad of [0, -5, 1800, 3000, 2027]) {
     assert.equal(followAgeGate(bad, NOW)?.code, 'age_declaration_required', String(bad))
     assert.equal(followMetricAllowed(bad, NOW), false, String(bad))
   }
@@ -483,7 +486,7 @@ test('the web doors run through the same core and gates as the app doors', () =>
   assert.ok(webPromoter.includes('parseFollowBody(capped.value)'), 'strict body, no default-true')
   assert.ok(webPromoter.includes('resolvePublicPromoter(prisma, id)'), 'public target only')
   assert.ok(webPromoter.includes('followAgeGate(account?.birthYear)'), 'age gate from the account row')
-  assert.ok(webPromoter.includes('takeFollowAllowance(me.id)'), 'hourly cap')
+  assert.ok(webPromoter.includes('takeFollowAllowance(me.id, tx)'), 'hourly cap')
   assert.ok(
     webPromoter.indexOf('if (!body.follow)') < webPromoter.indexOf('followAgeGate(account?.birthYear)'),
     'unfollow judged before the age gate',
@@ -494,15 +497,15 @@ test('the web doors run through the same core and gates as the app doors', () =>
   assert.ok(webFollows.includes("typeof body.follow !== 'boolean'"), 'strict boolean')
   assert.ok(webFollows.includes('followAgeGate(account?.birthYear)'))
   assert.ok(webFollows.includes('setVenueFollow(prisma,'), 'shared venue core')
-  assert.ok(webFollows.includes('takeFollowAllowance(me.id)'))
+  assert.ok(webFollows.includes('takeFollowAllowance(me.id, tx)'))
   assert.ok(webFollows.includes('result.changed && metricAllowed'), 'metric only on actual change, adults only')
   assert.ok(webFollows.includes('PUBLIC_EVENT_AND'), 'venue add needs a public target')
   assert.ok(!webFollows.includes('body.follow !== false'), 'no default-true')
 
   const appPromoter = read('../app/api/app/v1/promoters/[id]/follow/route.ts')
   const appVenue = read('../app/api/app/v1/venues/[id]/follow/route.ts')
-  assert.ok(appPromoter.includes('takeFollowAllowance(me.id)'))
-  assert.ok(appVenue.includes('takeFollowAllowance(me.id)'))
+  assert.ok(appPromoter.includes('takeFollowAllowance(me.id, tx)'))
+  assert.ok(appVenue.includes('takeFollowAllowance(me.id, tx)'))
   assert.ok(
     appVenue.indexOf('if (!venue && body.follow)') < appVenue.indexOf('followAgeGate(me.birthYear)'),
     'venue unfollow judged before resolve/age gate, so a deleted venue still unfollows',
@@ -513,4 +516,108 @@ test('the web doors run through the same core and gates as the app doors', () =>
   assert.ok(following.includes('communityKey: true'), 'redaction fields selected')
   assert.ok(following.includes('organiserNamesClaimed(promoterIds)'), 'claimed flags batched')
   assert.ok(following.includes('truncated'), 'truncation is declared, not silent')
+})
+
+test('safe urls refuse backslash host swaps and dot handles', () => {
+  assert.equal(safeHttpUrl('/\\evil.example/x'), null)
+  assert.equal(safeHttpUrl('\\/evil.example/x'), null)
+  assert.equal(safeHttpUrl('https:\\\\evil.example/x'), null)
+  assert.equal(safeHttpUrl('https://example.com/a\\b'), null)
+  assert.equal(safeHttpUrl('/events/e1'), '/events/e1')
+  assert.equal(safeSocialUrl('..', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('.', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('.enmore', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('enmore.', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('enmore..theatre', 'instagram.com'), null)
+  assert.equal(safeSocialUrl('enmore.theatre', 'instagram.com'), 'https://instagram.com/enmore.theatre')
+})
+
+test('listed venue: city must agree, canonical spelling wins, no-city is deterministic', () => {
+  const rows = [
+    { venueName: 'Enmore Theatre', city: 'Sydney' },
+    { venueName: 'Enmore Theatre', city: 'Sydney' },
+  ]
+  assert.equal(resolveListedVenue(rows, 'Perth'), null, 'invented name+city pair refused')
+  assert.deepEqual(resolveListedVenue(rows, 'sydney'), { venueName: 'Enmore Theatre', city: 'Sydney' })
+  const multi = [
+    { venueName: 'The Tivoli', city: 'Sydney' },
+    { venueName: 'The Tivoli', city: 'Brisbane' },
+  ]
+  assert.deepEqual(resolveListedVenue(multi, null), { venueName: 'The Tivoli', city: 'Brisbane' }, 'declared rule: first city alphabetical')
+  assert.deepEqual(resolveListedVenue(multi, 'Sydney'), { venueName: 'The Tivoli', city: 'Sydney' })
+  assert.equal(resolveListedVenue([], null), null)
+})
+
+test('tag toggles serialise: parallel adds change once, no lost update', async () => {
+  const { db } = fakeDb()
+  let tags: string[] = []
+  const store = {
+    ...(db as any),
+    user: {
+      async findUnique() { return { preferredCategories: [...tags] } },
+      async update({ data }: any) { tags = [...data.preferredCategories]; return {} },
+    },
+  }
+  // The fake $transaction spreads the follow delegates only; wrap so
+  // the tx also carries the user delegate, as Prisma's does.
+  const origTx = (db as any).$transaction.bind(db)
+  store.$transaction = (fn: any) => origTx((tx: any) => fn({ ...tx, user: store.user }))
+  const [a, b] = await Promise.all([
+    setTagFollow(store, { userId: 'u1', tag: 'Music', follow: true }),
+    setTagFollow(store, { userId: 'u1', tag: 'Music', follow: true }),
+  ])
+  assert.equal([a, b].filter((r) => r.changed).length, 1, 'exactly one change, one metric')
+  const [c, d] = await Promise.all([
+    setTagFollow(store, { userId: 'u1', tag: 'Arts', follow: true }),
+    setTagFollow(store, { userId: 'u1', tag: 'Food', follow: true }),
+  ])
+  assert.ok(c.changed && d.changed)
+  assert.deepEqual([...tags].sort(), ['Arts', 'Food', 'Music'], 'neither parallel update lost')
+})
+
+test('next-event eligibility carries the null-endsAt ongoing arm', () => {
+  const floor = new Date('2026-06-14T00:00:00Z')
+  const where = nextEventEligibility(floor, NOW)
+  assert.ok(
+    where.OR.some((arm: any) => arm.endsAt === null && arm.endDate?.gte === floor),
+    'ongoing multi-day run with no endsAt qualifies inside its span',
+  )
+})
+
+test('follow doors carry explicit no-store 405s and web 401s are no-store', () => {
+  for (const rel of [
+    '../app/api/app/v1/promoters/[id]/follow/route.ts',
+    '../app/api/app/v1/venues/[id]/follow/route.ts',
+    '../app/api/app/v1/promoters/[id]/route.ts',
+    '../app/api/app/v1/venues/[id]/route.ts',
+    '../app/api/app/v1/me/following/route.ts',
+    '../app/api/promoters/[id]/follow/route.ts',
+    '../app/api/me/follows/route.ts',
+  ]) {
+    const src = read(rel)
+    for (const method of ['PUT', 'PATCH', 'DELETE']) {
+      assert.ok(src.includes(`export async function ${method}()`), `${rel} ${method} explicit`)
+    }
+    assert.ok(src.includes("'cache-control': 'no-store'"), `${rel} no-store`)
+  }
+  const session = read('./session.ts')
+  assert.ok(session.includes("status: 401, headers: { 'cache-control': 'no-store' }"), 'web unauthorized() is no-store')
+  const webFollows = read('../app/api/me/follows/route.ts')
+  assert.ok(webFollows.includes('resolveListedVenue(listedRows, city)'), 'listed arm judges city agreement')
+  assert.ok(webFollows.includes('setTagFollow(prisma,'), 'tag arm under the follow lock')
+  const following = read('../app/api/app/v1/me/following/route.ts')
+  assert.ok(following.includes('nextEventEligibility(floor)'), 'ongoing arm wired')
+  assert.ok(following.includes('promoterCandidates') && following.includes('venueCandidates'), 'per-kind candidate windows')
+})
+
+test('detail, related, home and featured shaping sanitise manifests nested', () => {
+  const detail = read('./event-detail.ts')
+  assert.ok(detail.includes('sanitisePublicImage(presentListing(rest))'), 'detail event sanitised')
+  assert.ok(detail.includes('sanitisePublicImage(presentListing(redactCommunityPublic(row)))'), 'related rows sanitised')
+  assert.ok(detail.includes("'event-core-v19'"), 'detail cache key bumped past raw manifests')
+  const home = read('../app/api/me/home/route.ts')
+  assert.ok(home.includes('sanitisePublicImage(presentListing(opened))'), 'home rail sanitised')
+  const featured = read('../app/api/featured/route.ts')
+  assert.ok(featured.includes('rest.imageAsset = publicImageAsset('), 'featured asset rebuilt public')
+  assert.ok(featured.includes("'featured-v13'"), 'featured cache key bumped')
 })

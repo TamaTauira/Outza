@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { authenticateAppRequest } from '@/lib/app-auth'
-import { nextEventPayload, publicPromoterPayload, safeHttpUrl, type NextEventRow } from '@/lib/app-follows'
+import { nextEventEligibility, nextEventPayload, publicPromoterPayload, safeHttpUrl, type NextEventRow } from '@/lib/app-follows'
 import { isPublicPromoterProfile, publicFollowerFilter, publicListingFilter } from '@/lib/public-promoter'
 import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { sydneyToday } from '@/lib/event-store'
@@ -172,35 +172,41 @@ async function get(req: Request) {
   // today is not cut (shaping then judges each row exactly).
   const today = sydneyToday()
   const floor = new Date(today.getTime() - 86_400_000)
-  const upcoming =
-    promoterIds.length || venueIds.length
-      ? await prisma.event.findMany({
-          where: {
-            AND: [
-              ...PUBLIC_EVENT_AND,
-              { duplicateOfId: null, status: { not: 'CANCELLED' } },
-              {
-                OR: [
-                  { date: { gte: floor }, OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
-                  {
-                    endsAt: { gt: new Date() },
-                    OR: [{ endDate: { gte: floor } }, { endDate: null, date: { gte: floor } }],
-                  },
-                ],
-              },
-              {
-                OR: [
-                  ...(promoterIds.length ? [{ promoterId: { in: promoterIds } }] : []),
-                  ...(venueIds.length ? [{ venueId: { in: venueIds } }] : []),
-                ],
-              },
-            ],
-          },
-          orderBy: [{ date: 'asc' }, { time: { sort: 'asc', nulls: 'last' } }, { id: 'asc' }],
+  // Promoter and venue candidates are gathered separately, each
+  // with its own window, so one kind's busy calendar cannot starve
+  // the other's next events. Declared bound: within a kind, the
+  // soonest 1000 candidates are judged — a target whose first
+  // surviving event sits beyond 1000 sooner candidates of the same
+  // kind (held-back/hidden rows included) shows no next event
+  // rather than paying a per-target query fan-out on every load.
+  const candidateWhere = (target: object) => ({
+    AND: [
+      ...PUBLIC_EVENT_AND,
+      { duplicateOfId: null, status: { not: 'CANCELLED' } },
+      nextEventEligibility(floor),
+      target,
+    ],
+  })
+  const candidateOrder = [{ date: 'asc' as const }, { time: { sort: 'asc' as const, nulls: 'last' as const } }, { id: 'asc' as const }]
+  const [promoterCandidates, venueCandidates] = await Promise.all([
+    promoterIds.length
+      ? prisma.event.findMany({
+          where: candidateWhere({ promoterId: { in: promoterIds } }),
+          orderBy: candidateOrder,
           take: 1000,
           select: NEXT_EVENT_SELECT,
         })
-      : []
+      : Promise.resolve([]),
+    venueIds.length
+      ? prisma.event.findMany({
+          where: candidateWhere({ venueId: { in: venueIds } }),
+          orderBy: candidateOrder,
+          take: 1000,
+          select: NEXT_EVENT_SELECT,
+        })
+      : Promise.resolve([]),
+  ])
+  const upcoming = [...promoterCandidates, ...venueCandidates]
   // First candidate per target that survives public shaping; a
   // held-back or hidden row never blocks the real next event.
   const nextByPromoter = new Map<string, ReturnType<typeof nextEventPayload>>()
@@ -248,3 +254,8 @@ async function get(req: Request) {
     truncated: { promoters: promotersTruncated, venues: venuesTruncated },
   })
 }
+
+// Explicit 405s: the framework default carries a public cache header.
+export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
