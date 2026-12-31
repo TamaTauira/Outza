@@ -13,8 +13,13 @@ import { canonicalJson } from './canonical-json'
 import { handleCollectionsGet, handleCollectionsPost } from '../app/api/me/collections/route'
 import { boardScanPlan, gatherBoardRows, type BoardArgs } from './board-feed'
 
-/** Evaluate a Prisma status where-object the way Postgres
- * would for contains/in insensitive + OR/NOT/AND. */
+/** Evaluate a Prisma status where-object (RED 799 P2:
+ * case-explicit). Contains arms match EXACT case — the
+ * variant lists carry both cases, so no ILIKE non-ASCII
+ * folding is assumed. The IN arm folds ASCII only (Postgres
+ * ILIKE folds ASCII in every locale; fullwidth negations
+ * ride in both cases explicitly). The old evaluator's JS
+ * toLowerCase masked exactly the locale question. */
 function evalStatusWhere(where: unknown, status: string): boolean {
   if (!where || typeof where !== 'object') return true
   const w = where as Record<string, unknown>
@@ -23,8 +28,11 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   if (w.NOT) return !evalStatusWhere(w.NOT, status)
   if (w.status && typeof w.status === 'object') {
     const cond = w.status as Record<string, unknown>
-    if (typeof cond.contains === 'string') return status.toLowerCase().includes(cond.contains.toLowerCase())
-    if (Array.isArray(cond.in)) return cond.in.some((v) => String(v).toLowerCase() === status.toLowerCase())
+    if (typeof cond.contains === 'string') return status.includes(cond.contains)
+    if (Array.isArray(cond.in)) {
+      const asciiFold = (v: string) => v.replace(/[A-Z]/g, (c) => c.toLowerCase())
+      return cond.in.some((v) => asciiFold(String(v)) === asciiFold(status))
+    }
   }
   return true
 }
@@ -305,15 +313,19 @@ test('M5 page-mode gather shapes in slices, total stays flagged lower bound', as
   assert.ok(shaped <= 50, `shaped ${shaped} of 300 fetched rows for a 20-row page`)
   assert.equal(outcome.totalExact, false, 'chunk-shaped total flagged inexact')
   assert.equal(outcome.hasMore, true)
-  // A short chunk slice-stopped mid-shaping is NOT exhausted:
-  // unshaped rows remain, so exactness must not be claimed.
+  // RED 799 L5 supersedes the slice-stop exactness forfeit:
+  // a short chunk whose unshaped remainder is cheap shapes
+  // the remainder and keeps the total exact (raw 80, limit
+  // 20 here; the red799 test pins raw 80 / limit 48). A
+  // remainder past the cheap threshold still forfeits.
   const short = await gatherBoardRows(
     async () => raw.slice(0, 80),
     (rows: never[]) => rows as never[],
     plan,
   )
-  assert.equal(short.exhausted, false, 'slice-stopped short chunk not exhausted')
-  assert.equal(short.totalExact, false)
+  assert.equal(short.exhausted, true, 'cheap remainder shaped, set exhausted')
+  assert.equal(short.totalExact, true)
+  assert.ok(short.rows.length <= 80, 'all 80 raw rows shaped (collapse may join copies)')
   const src = readFileSync(new URL('./board-feed.ts', import.meta.url), 'utf8')
   assert.ok(src.includes('endedTotalExact: outcome.totalExact'), 'endedTotal honesty flag wired')
   const route = readFileSync(new URL('../app/api/events/route.ts', import.meta.url), 'utf8')
@@ -328,12 +340,21 @@ test('L4 organiser PO-box/corner-plural tails strip, ensembles keep', () => {
   assert.equal(publicOrganiserName('Smith Street Band'), 'Smith Street Band')
 })
 
-test('Ask early returns carry searchWordsTruncated', () => {
-  const src = readFileSync(new URL('../app/api/ai-search/route.ts', import.meta.url), 'utf8')
-  const returns = src.split('\n').filter((line) => line.includes('return NextResponse.json({ filters'))
-  assert.ok(returns.length >= 2, `ask early returns found: ${returns.length}`)
-  assert.ok(src.split('searchWordsTruncated:').length - 1 >= 3, 'all three ask payloads carry the flag')
-  for (const line of returns) {
-    assert.ok(line.includes('searchWordsTruncated'), `early return wired: ${line.slice(0, 80)}`)
-  }
+test('Ask early returns carry searchWordsTruncated (behavioural, RED 799 P2)', async () => {
+  // Behavioural where feasible: the needs-location early
+  // return answers without touching the database. The main
+  // payload path needs a live DB and is NOT TESTED here; the
+  // flag computation itself is pinned directly.
+  const { POST } = await import('../app/api/ai-search/route')
+  const { publicSearchWordsTruncated } = await import('./community-shared')
+  assert.equal(publicSearchWordsTruncated('one two three four five six seven eight nine ten eleven twelve thirteen'), true)
+  assert.equal(publicSearchWordsTruncated('comedy tonight'), false)
+  const res = await POST(new Request('http://localhost/api/ai-search', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ q: 'near me' }),
+  }) as never)
+  const body = await res.json()
+  assert.equal(body.needsLocation, true, 'needs-location early return reached')
+  assert.equal(typeof body.searchWordsTruncated, 'boolean', 'early return carries the flag')
+  assert.equal(body.searchWordsTruncated, false)
 })

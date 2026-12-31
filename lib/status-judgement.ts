@@ -32,37 +32,52 @@
  * a c-variant AND an a-variant AND an n-variant AND an
  * l-variant, where a variant is the plain letter, its
  * fullwidth forms, its precomposed accented forms, or its
- * circled forms. Every stem
- * (cancelled/canceled/cancellation) carries all four letters,
- * and no obfuscation in the corpus classes — zero-width
- * insertion (letters stay plain), accent replacement,
- * fullwidth replacement, mixed, applied simultaneously at up
- * to three (or any number of) positions — can remove a letter
- * from its variant set, so no such spelling passes SQL.
- * Ordinary statuses cannot match: SCHEDULED/RESCHEDULED carry
- * no a/n, POSTPONED no c/a/l, SOLD_OUT no c/a/n, ON_SALE no c.
- * The negated spellings rescue by exact IN (one arm, second,
- * so ordinary rows short-circuit on the letter arm), including
- * space-padded and trailing-punctuation forms of the common
- * separators (RED 798 L2).
+ * circled forms. The variant lists are GENERATED from Unicode
+ * decomposition (RED 799 M-B): every precomposed form in the
+ * Latin ranges that JS folds to the letter, both cases
+ * explicitly, so SQL case folding (ILIKE on non-ASCII is
+ * locale-dependent in Postgres) is never load-bearing. Every
+ * stem (cancelled/canceled/cancellation) carries all four
+ * letters, and no obfuscation in the corpus classes —
+ * zero-width insertion (letters stay plain), accent
+ * replacement with any precomposed Latin form, fullwidth
+ * replacement, mixed, at any number of positions — can remove
+ * a letter from its variant set, so no such spelling passes
+ * SQL. That is the proven claim; it does not extend to
+ * combining-mark sequences that never precompose, or to
+ * non-Latin folds (declared fail-open below). Ordinary
+ * statuses cannot match: SCHEDULED/RESCHEDULED carry no a/n,
+ * POSTPONED no c/a/l, SOLD_OUT no c/a/n, ON_SALE no c. The
+ * negated spellings rescue by exact IN (one arm, second),
+ * including space/tab/newline-padded, trailing-punctuation
+ * and fullwidth-uppercase forms of the common separators
+ * (RED 798 L2, RED 799 L6).
  *
- * Declared residuals, accurate as of RED 798:
+ * Declared residuals, accurate as of RED 799:
  *  - Fail-closed in SQL only (SQL hides, JS does not label
  *    cancelled): any non-stem status containing c+a+n+l in
- *    variant forms (e.g. 'CANCELLATION_PENDING' is JS-cancelled
- *    anyway; 'CLINICAL'/'CANAL_LOCK' style compounds hide);
- *    negated forms with separator runs outside the generated
- *    set (triple spaces, mixed separators), zero-width or
- *    accented negations, and padded negations of the exotic
- *    separators (only space/_/-/joined spellings carry padded
- *    variants).
+ *    variant forms ('CLINICAL'/'CANAL_LOCK' style compounds
+ *    hide; 'CANCELLATION_PENDING' is JS-cancelled anyway).
+ *    Known plausible live statuses of that shape rescue by
+ *    exact IN (NON_CANCELLED_STATUS_ALLOWLIST: FINAL_CALL,
+ *    LAST_CHANCE, LOCAL_ANNOUNCEMENT, CANCER_AWARENESS_WALK);
+ *    an unlisted compound of the same shape still hides in
+ *    SQL-only consumers until it is allowlisted. Negated
+ *    forms with separator runs outside the generated set
+ *    (triple spaces, mixed separators, carriage-return or
+ *    mixed padding), zero-width or accented negations, and
+ *    padded negations of the exotic separators (only
+ *    space/_/-/joined spellings carry padded variants) also
+ *    hide in SQL only.
  *  - Fail-open in SQL only: a JS-cancelled spelling whose c, a,
- *    n or l appears ONLY in an exotic NFKC fold outside the
- *    variant lists (mathematical 𝑎, superscript, squared
- *    forms) passes the SQL arm; every surface that shapes rows
- *    in JS still holds it, and the corpus test pins the
- *    boundary. No zero-width/accent/fullwidth/mixed spelling,
- *    at any obfuscation count, is in this class.
+ *    n or l appears ONLY in a fold outside the generated
+ *    Latin ranges (mathematical 𝑎, superscript, squared
+ *    forms), or as a base letter plus combining marks that
+ *    never precompose in the stored string (c + U+0327),
+ *    passes the SQL arm; every surface that shapes rows in JS
+ *    still holds it, and the corpus test pins the boundary.
+ *    No zero-width/precomposed-accent/fullwidth/mixed
+ *    spelling, at any obfuscation count, is in this class.
  */
 export const CANCELLED_STEMS = ['cancelled', 'canceled', 'cancellation'] as const
 export const CANCELLED_NEGATORS = ['not', 'never'] as const
@@ -82,11 +97,21 @@ export const NEGATED_CANCELLED_SPELLINGS: string[] = [
     CANCELLED_STEMS.flatMap((stem) =>
       CANCELLED_SEPARATORS.map((sep) => `${negator}${sep}${stem}`))),
   ...UNCANCELLED_FORMS,
-  // Fullwidth spellings of the common separators.
+  // Fullwidth spellings of the common separators, lowercase
+  // and uppercase (RED 799 L6): ＮＯＴ_ＣＡＮＣＥＬＬＥＤ is
+  // JS-not-cancelled, and SQL IN-insensitive cannot be trusted
+  // to fold fullwidth case in every locale, so both ride.
   ...CANCELLED_NEGATORS.flatMap((negator) =>
     CANCELLED_STEMS.flatMap((stem) =>
-      [' ', '-', '_', ''].map((sep) => toFullwidth(`${negator}${sep}${stem}`)))),
-  ...UNCANCELLED_FORMS.slice(0, 4).map(toFullwidth),
+      [' ', '-', '_', ''].flatMap((sep) => [
+        toFullwidth(`${negator}${sep}${stem}`),
+        toFullwidth(`${negator}${sep}${stem}`.toUpperCase()),
+        // Fullwidth words with the ASCII separator kept
+        // (ＮＯＴ_ＣＡＮＣＥＬＬＥＤ, RED 799 L6 named form).
+        `${toFullwidth(negator)}${sep}${toFullwidth(stem)}`,
+        `${toFullwidth(negator.toUpperCase())}${sep}${toFullwidth(stem.toUpperCase())}`,
+      ]))),
+  ...UNCANCELLED_FORMS.slice(0, 4).flatMap((form) => [toFullwidth(form), toFullwidth(form.toUpperCase())]),
   // Padded / trailing-punctuation spellings of the common
   // separators (RED 798 L2): ' NOT_CANCELLED ',
   // 'NOT_CANCELLED.' judge not-cancelled in JS (segments ignore
@@ -98,24 +123,78 @@ export const NEGATED_CANCELLED_SPELLINGS: string[] = [
         return [` ${base}`, `${base} `, ` ${base} `, `${base}.`, `${base}!`, ` ${base}.`]
       }))),
   ...UNCANCELLED_FORMS.flatMap((form) => [` ${form}`, `${form} `, ` ${form} `, `${form}.`]),
+  // Tab/newline-padded spellings (RED 799 L6): JS segments
+  // ignore the padding, so '\tNOT_CANCELLED\n' must rescue.
+  ...CANCELLED_NEGATORS.flatMap((negator) =>
+    CANCELLED_STEMS.flatMap((stem) =>
+      [' ', '-', '_', ''].flatMap((sep) => {
+        const base = `${negator}${sep}${stem}`
+        return ['\t', '\n'].flatMap((lead) => [`${lead}${base}`, `${base}${lead}`, ...['\t', '\n'].map((trail) => `${lead}${base}${trail}`)])
+      }))),
+  ...UNCANCELLED_FORMS.flatMap((form) => [`\t${form}`, `${form}\n`, `\t${form}\n`]),
 ]
 
 /**
- * Letter variants for the SQL conjunction (RED 798 M1): plain
- * first (ordinary rows short-circuit), then fullwidth,
- * precomposed accents that NFKD-decompose to the letter, and
- * circled folds. Generated per required letter
- * so the corpus test can prove every variant JS-folds back.
+ * Plausible live statuses that carry c+a+n+l and would
+ * otherwise fail closed in SQL (RED 799 M-B). Exact-IN rescue
+ * beside the negations; JS never labels these cancelled.
+ * Add a status here when a real feed adopts one — the corpus
+ * test pins these four visible on both sides.
  */
-export const CANCELLED_SQL_LETTER_VARIANTS: Record<string, string[]> = {
-  c: ['c', 'ｃ', 'Ｃ', 'ç', 'ć', 'ĉ', 'ċ', 'č', 'ⓒ', 'Ⓒ'],
-  a: ['a', 'ａ', 'Ａ', 'á', 'à', 'â', 'ä', 'ã', 'å', 'ā', 'ă', 'ą', 'ǎ', 'ⓐ', 'Ⓐ'],
-  n: ['n', 'ｎ', 'Ｎ', 'ñ', 'ń', 'ņ', 'ň', 'ⓝ', 'Ⓝ'],
-  l: ['l', 'ｌ', 'Ｌ', 'ĺ', 'ļ', 'ľ', 'ⓛ', 'Ⓛ'],
+export const NON_CANCELLED_STATUS_ALLOWLIST = [
+  'FINAL_CALL', 'LAST_CHANCE', 'LOCAL_ANNOUNCEMENT', 'CANCER_AWARENESS_WALK',
+] as const
+
+/**
+ * Letter variants for the SQL conjunction (RED 798 M1,
+ * generated RED 799 M-B): every character in the Latin ranges
+ * below that JS folds (NFKC, then NFKD + combining-mark strip,
+ * lowercased) to the required letter — plain, fullwidth,
+ * precomposed accents incl. Vietnamese double-diacritic forms,
+ * circled, ordinal/subscript forms (ª, ₐ) — BOTH cases
+ * explicitly, so Postgres ILIKE locale folding of non-ASCII
+ * is never load-bearing. Generated, never hand-listed: the
+ * corpus test re-derives the set by scanning the same ranges
+ * independently and asserts equality. Plain letter first so
+ * the common match is the first arm Postgres tries (no
+ * short-circuit is claimed — Postgres may reorder AND/OR
+ * evaluation by cost; RED 799 P2).
+ */
+const VARIANT_SCAN_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x00aa, 0x00aa], // ª feminine ordinal -> a
+  [0x00c0, 0x024f], // Latin-1 supplement + Latin Extended-A/B
+  [0x1e00, 0x1eff], // Latin Extended Additional (Vietnamese etc.)
+  [0x2090, 0x209c], // subscript letters (ₐ ₙ ₗ)
+  [0x2113, 0x2113], // ℓ script small l
+  [0x24b6, 0x24e9], // circled letters
+  [0xff21, 0xff5a], // fullwidth letters
+]
+const foldVariant = (ch: string): string => ch
+  .normalize('NFKC').normalize('NFKD')
+  .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+function letterVariants(letter: string): string[] {
+  const found = new Set<string>([letter, letter.toUpperCase()])
+  for (const [lo, hi] of VARIANT_SCAN_RANGES) {
+    for (let cp = lo; cp <= hi; cp++) {
+      const ch = String.fromCodePoint(cp)
+      if (foldVariant(ch) === letter) found.add(ch)
+    }
+  }
+  // Plain, plain-uppercase, fullwidth pair first (the forms a
+  // real feed could plausibly carry), then the generated rest
+  // in codepoint order.
+  const head = [letter, letter.toUpperCase(), toFullwidth(letter), toFullwidth(letter.toUpperCase())]
+  return [...head, ...[...found].filter((ch) => !head.includes(ch))]
 }
-/** The letters every cancelled stem carries. */
-// n first: most ordinary statuses carry no n, so the AND
-// short-circuits on the cheapest failing letter.
+export const CANCELLED_SQL_LETTER_VARIANTS: Record<string, string[]> = {
+  c: letterVariants('c'),
+  a: letterVariants('a'),
+  n: letterVariants('n'),
+  l: letterVariants('l'),
+}
+/** The letters every cancelled stem carries. Listed n-first
+ * (most ordinary statuses carry no n); Postgres may reorder
+ * evaluation, so this is a hint, not a short-circuit claim. */
 export const CANCELLED_SQL_REQUIRED_LETTERS = ['n', 'l', 'c', 'a'] as const
 
 export function normaliseStatusSegments(status: string | null | undefined): string[] {
@@ -167,10 +246,9 @@ export const NOT_CANCELLED_STATUS_WHERE = {
     },
     // One IN arm, not ~100 equals arms: this where rides every
     // board/Ask query and per-row OR evaluation timed out live
-    // search (RED 797 M-b measurement). Second, so ordinary
-    // rows short-circuit on the letter arm; the IN list is only
-    // evaluated for rows carrying c+a+n+l.
-    { status: { in: NEGATED_CANCELLED_SPELLINGS, mode: 'insensitive' as const } },
+    // search (RED 797 M-b measurement). The IN list carries the
+    // negated spellings plus the plausible-live allowlist.
+    { status: { in: [...NEGATED_CANCELLED_SPELLINGS, ...NON_CANCELLED_STATUS_ALLOWLIST], mode: 'insensitive' as const } },
   ],
 }
 

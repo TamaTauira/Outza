@@ -41,7 +41,7 @@ export type Collection = {
   events: CollectionEvent[]
   updatedAt: number
   quarantined?: boolean
-  storedEventCount?: number
+  storedEventCount?: number | null
 }
 
 const EVT = 'vibepeep-collections-change'
@@ -66,7 +66,14 @@ export function decodeCollectionLink(token: unknown): { name: string; events: Co
  */
 
 type PendingDelete = { id: string; at: number }
-type PendingOps = { upserts: Collection[]; deletes: PendingDelete[] }
+type PendingOps = {
+  upserts: Collection[]
+  deletes: PendingDelete[]
+  /** Quarantined-refusal attempts per collection id (RED 799
+   * L2): bounded retry, then an honest sync-issue surface —
+   * never a silent infinite 409 loop. */
+  quarantineAttempts?: Record<string, number>
+}
 
 /** Cross-tab lock (RED 795 H4): queue read-modify-write, drain
  * reconciliation and guest judge write-back run under one Web
@@ -146,7 +153,14 @@ function readPending(userId: string): PendingOps {
       }
       return []
     })
-    const ops = { upserts: saneCollections<Collection>(v?.upserts).map(stamp), deletes }
+    const rawAttempts = (v as { quarantineAttempts?: unknown })?.quarantineAttempts
+    const quarantineAttempts: Record<string, number> = {}
+    if (rawAttempts && typeof rawAttempts === 'object') {
+      for (const [id, n] of Object.entries(rawAttempts as Record<string, unknown>)) {
+        if (validOpId(id) && typeof n === 'number' && Number.isFinite(n) && n > 0) quarantineAttempts[id] = Math.floor(n)
+      }
+    }
+    const ops: PendingOps = { upserts: saneCollections<Collection>(v?.upserts).map(stamp), deletes, quarantineAttempts }
     if (rawDeletes.some((x) => typeof x === 'string')) writePending(userId, ops)
     return ops
   } catch {
@@ -162,6 +176,9 @@ function writePending(userId: string, ops: PendingOps) {
 
 function queueOps(userId: string, changed: Collection[], deletedIds: string[]) {
   const ops = readPending(userId)
+  // A fresh edit re-arms the bounded quarantine retry.
+  for (const c of changed) if (ops.quarantineAttempts) delete ops.quarantineAttempts[c.id]
+  for (const id of deletedIds) if (ops.quarantineAttempts) delete ops.quarantineAttempts[id]
   for (const c of changed) {
     ops.upserts = [...ops.upserts.filter((x) => x.id !== c.id), c]
     ops.deletes = ops.deletes.filter((d) => d.id !== c.id)
@@ -220,7 +237,7 @@ async function fetchServerCollections(userId: string): Promise<ServerState> {
   return { state: 'ok', collections: all, truncated, incomplete, quarantined }
 }
 
-type PushResult = 'ok' | 'retry' | 'stale' | 'invalid'
+type PushResult = 'ok' | 'retry' | 'stale' | 'invalid' | 'quarantined'
 
 async function postCollection(userId: string, body: Record<string, unknown>): Promise<PushResult> {
   try {
@@ -235,12 +252,12 @@ async function postCollection(userId: string, body: Record<string, unknown>): Pr
     // H3): retrying a long-id or malformed op forever wedges
     // the queue behind it.
     if (data?.code === 'invalid_collection' || data?.code === 'invalid_delete' || data?.code === 'stale_version') return 'invalid'
-    // Quarantined-truncated refusal (RED 798 L3): keep the op
-    // queued; the next sync carries the quarantine signal and
-    // the server merge-preserves the tail. Never retire it —
+    // Quarantined refusal (RED 798 L3, RED 799 L2): distinct
+    // result so the drain can repost once with the signal,
+    // then count bounded attempts. Never retire the op —
     // retiring would silently drop the edit, and pushing it
     // un-signalled would drop the stored tail.
-    if (data?.code === 'quarantined_truncated') return 'retry'
+    if (data?.code === 'quarantined_truncated') return 'quarantined'
     if (res.status === 409) return 'stale'
     // Every other failure keeps the op queued. A refusal at this layer
     // is indistinguishable from a transient failure (an expired session
@@ -299,6 +316,8 @@ async function drainPending(userId: string): Promise<boolean> {
 
   const failedUpserts: Collection[] = []
   const failedDeletes: PendingDelete[] = []
+  const quarantineRefusals: string[] = []
+  const attempts = { ...(ops.quarantineAttempts ?? {}) }
   const pushedUpserts = new Map<string, { at: number; json: string }>()
   const pushedDeletes = new Set<string>()
   let aborted = false
@@ -307,20 +326,43 @@ async function drainPending(userId: string): Promise<boolean> {
       failedUpserts.push(c)
       continue
     }
-    // Quarantine signal (RED 798 L3): a collection this device
-    // only holds truncated says so; the server merges the
-    // stored tail instead of dropping it.
-    const r = await postCollection(userId, {
+    // Bounded quarantine retry (RED 799 L2): an op at the
+    // attempt limit stays queued and surfaced, not reposted
+    // on every drain forever.
+    if ((attempts[c.id] ?? 0) >= COLLECTIONS_QUARANTINE_RETRY_LIMIT) {
+      noteSyncIssue(c.id)
+      failedUpserts.push(c)
+      continue
+    }
+    // Quarantine signal (RED 798 L3, derived RED 799 L2):
+    // from the op's own flag OR the guard read's quarantined
+    // list — an op queued before the quarantine was known
+    // signals too, instead of 409ing on every retry. The
+    // server merge-preserves the stored tail.
+    const signalled = !!c.quarantined || (server.quarantined?.includes(c.id) ?? false)
+    let r = await postCollection(userId, {
       collection: c,
-      ...(c.quarantined ? { quarantinedTruncated: true } : {}),
+      ...(signalled ? { quarantinedTruncated: true } : {}),
     })
+    if (r === 'quarantined' && !signalled) {
+      // Quarantine appeared between guard read and post:
+      // repost once with the signal (merge-preserve is safe).
+      r = await postCollection(userId, { collection: c, quarantinedTruncated: true })
+    }
     if (r === 'stale') {
       aborted = true
       failedUpserts.push(c)
       continue
     }
-    if (r === 'retry') failedUpserts.push(c)
-    else pushedUpserts.set(c.id, { at: c.updatedAt, json: canonicalJson(c) })
+    if (r === 'quarantined') {
+      quarantineRefusals.push(c.id)
+      failedUpserts.push(c)
+    } else if (r === 'retry') failedUpserts.push(c)
+    else {
+      delete attempts[c.id]
+      collectionsSyncIssues.delete(c.id)
+      pushedUpserts.set(c.id, { at: c.updatedAt, json: canonicalJson(c) })
+    }
   }
   for (const del of ops.deletes) {
     if (!validOpId(del.id)) continue // invalid op retires
@@ -339,6 +381,7 @@ async function drainPending(userId: string): Promise<boolean> {
   }
   return withCollectionsLock(async () => reconcileDrained(userId, {
     serverTs, stillStale, failedUpserts, failedDeletes, pushedUpserts, pushedDeletes,
+    quarantineRefusals, attempts,
   }))
 }
 
@@ -349,6 +392,8 @@ async function reconcileDrained(userId: string, drain: {
   failedDeletes: PendingDelete[]
   pushedUpserts: Map<string, { at: number; json: string }>
   pushedDeletes: Set<string>
+  quarantineRefusals: string[]
+  attempts: Record<string, number>
 }): Promise<boolean> {
   const { stillStale, failedUpserts, failedDeletes, pushedUpserts, pushedDeletes } = drain
   const now = readPending(userId)
@@ -379,7 +424,19 @@ async function reconcileDrained(userId: string, drain: {
     if (!pushedDeletes.has(del.id) && !deletes.some((d) => d.id === del.id)) deletes.push(del)
   }
   const deleteIds = new Set(deletes.map((d) => d.id))
-  writePending(userId, { upserts: upserts.filter((c) => validUpsert(c) && !deleteIds.has(c.id)), deletes })
+  const surviving = upserts.filter((c) => validUpsert(c) && !deleteIds.has(c.id))
+  // Persist bounded-retry attempts against the FRESH queue
+  // (RED 799 L2): refusals this drain increment, successes
+  // clear, a fresh edit queued during the drain re-arms.
+  const quarantineAttempts: Record<string, number> = { ...(now.quarantineAttempts ?? {}), ...drain.attempts }
+  for (const id of drain.quarantineRefusals) {
+    quarantineAttempts[id] = (quarantineAttempts[id] ?? 0) + 1
+    if (quarantineAttempts[id] >= COLLECTIONS_QUARANTINE_RETRY_LIMIT) noteSyncIssue(id)
+  }
+  for (const id of Object.keys(quarantineAttempts)) {
+    if (!surviving.some((c) => c.id === id)) delete quarantineAttempts[id]
+  }
+  writePending(userId, { upserts: surviving, deletes, quarantineAttempts })
   return true
 }
 
@@ -396,6 +453,19 @@ function enqueueAccountTask(userId: string, task: () => Promise<void>): Promise<
 }
 
 let collectionsSyncMissed = false
+/** Honest sync-issue surface (RED 799 L2): collection ids
+ * whose queued edit hit the bounded quarantine-retry limit.
+ * The op stays queued (never silently dropped); the hook
+ * exposes this so a surface can tell the person, and a fresh
+ * edit or acknowledgeQuarantine re-arms it. */
+const collectionsSyncIssues = new Set<string>()
+export const COLLECTIONS_QUARANTINE_RETRY_LIMIT = 3
+function noteSyncIssue(id: string) {
+  if (collectionsSyncIssues.has(id)) return
+  collectionsSyncIssues.add(id)
+  console.error(`[collections] queued edit for ${id} refused as quarantined ${COLLECTIONS_QUARANTINE_RETRY_LIMIT} times; kept queued, needs acknowledgement or a fresh edit`)
+  try { window.dispatchEvent(new Event(EVT)) } catch {}
+}
 const syncInFlight = new Map<string, Promise<void>>()
 
 /**
@@ -448,10 +518,37 @@ export function syncCollectionsWithAccount(userId: string): Promise<void> {
   return run
 }
 
+/**
+ * Acknowledge a quarantined collection's truncation (RED 799
+ * L2 client caller): posts the device copy with the explicit
+ * acknowledgement, so the server drops the stored tail /
+ * malformed rows instead of merge-preserving them. This is
+ * the deliberate, person-chosen counterpart to the default
+ * merge-preserve; on success the queued op and its retry
+ * attempts clear. Returns false when the post did not land
+ * (op stays queued and surfaced).
+ */
+export async function acknowledgeQuarantinedCollection(userId: string, collection: Collection): Promise<boolean> {
+  const r = await postCollection(userId, {
+    collection,
+    acknowledgeQuarantinedTruncation: true,
+  })
+  if (r !== 'ok') return false
+  collectionsSyncIssues.delete(collection.id)
+  await withCollectionsLock(async () => {
+    const ops = readPending(userId)
+    ops.upserts = ops.upserts.filter((c) => c.id !== collection.id)
+    if (ops.quarantineAttempts) delete ops.quarantineAttempts[collection.id]
+    writePending(userId, ops)
+  })
+  return true
+}
+
 export function useCollections() {
   const { data, status } = useSession()
   const userId = status === 'authenticated' ? (data?.user?.id ?? null) : null
   const [collections, setCollections] = useState<Collection[]>([])
+  const [syncIssues, setSyncIssues] = useState<string[]>([])
   // While the session is still resolving, show neither list: flashing
   // the device list at a signed-in person is the leak in miniature.
   const activeKey = status === 'loading' ? null : userId ? collectionsStorageKey(userId) : COLLECTIONS_GUEST_KEY
@@ -501,6 +598,7 @@ export function useCollections() {
       })
     }
     const sync = () => {
+      setSyncIssues([...collectionsSyncIssues])
       if (userId) setCollections(readList(activeKey))
       else syncGuest()
     }
@@ -642,5 +740,17 @@ export function useCollections() {
     [commit, userId],
   )
 
-  return { collections, create, rename, remove, addEvent, moveEvent, removeEvent, signedIn: !!userId }
+  const acknowledgeQuarantine = useCallback(
+    async (id: string) => {
+      if (!userId) return false
+      const mine = readList(collectionsStorageKey(userId)).find((c) => c.id === id)
+      if (!mine) return false
+      const ok = await acknowledgeQuarantinedCollection(userId, mine)
+      if (ok) setSyncIssues([...collectionsSyncIssues])
+      return ok
+    },
+    [userId],
+  )
+
+  return { collections, create, rename, remove, addEvent, moveEvent, removeEvent, signedIn: !!userId, syncIssues, acknowledgeQuarantine }
 }

@@ -644,7 +644,7 @@ test('detail, related, home and featured shaping sanitise manifests nested', () 
   assert.ok(seo.includes('stripCommunityGateFields(sanitisePublicImage(e))'), 'landing slice sanitised, never re-redacted')
   assert.ok(seo.includes("'landing-data-v11'"), 'landing cache key bumped')
   const board = read('./board-feed.ts')
-  assert.ok(board.includes("'board-events-v28'"), 'board cache key bumped past blur fields')
+  assert.ok(board.includes("'board-events-v29'"), 'board cache key bumped past blur fields')
 })
 
 test('board card clears blur/colour/dims with a redacted image, keeps them when present', () => {
