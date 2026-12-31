@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbFallbackDayKeys, suburbListRows, pickSuburbFallback, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, namesAnotherTown, slugify } from './seo'
@@ -1079,8 +1079,9 @@ test('the render wrappers serve their fail-safe on a refused fill, and a refusal
   assert.notEqual(suburbsRefusal, -1, 'citySuburbs catches the refusal')
   assert.ok(suburbsRefusal < suburbsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
   assert.match(suburbsRegion, /const memo = suburbMemoRows\(key, Date\.now\(\)\)/, 'a refused suburbs read serves the age-judged memo first')
-  assert.match(suburbsRegion, /cachedSuburbs\(city\.name, addDaysKey\(today, -1\), min\)/, 'then yesterday\'s warmed entry, so counts survive the 48-hour off day')
-  assert.match(suburbsRegion, /suburbMemo\.set\(key, \{ at: Date\.now\(\), rows \}\)/, 'the suburbs memo is stamped with its computation time, like the totals memo')
+  assert.match(suburbsRegion, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback entries (today-1, today-2), so counts survive the off day and the burst morning')
+  assert.match(suburbsRegion, /suburbMemo\.set\(key, \{ at: payload\.computedAt, rows: payload\.rows \}\)/, 'the suburbs memo is stamped with its computation time, like the totals memo — never render time')
+  assert.match(suburbsRegion, /return suburbListRows\(payload, Date\.now\(\)\)/, 'a served list is age-judged by computation time, so a stale fill drops instead of printing as current')
   assert.match(src, /function suburbMemoRows\(key: string, now: number\)/, 'the suburbs memo read is a single age-judged helper')
   assert.match(src, /now - memo\.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS/, 'the suburbs memo drops entries older than the shared cadence bound')
   const totalsStart = src.indexOf('export const citySuburbTotals')
@@ -1090,7 +1091,7 @@ test('the render wrappers serve their fail-safe on a refused fill, and a refusal
   assert.notEqual(totalsRefusal, -1, 'citySuburbTotals catches the refusal')
   assert.ok(totalsRefusal < totalsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
   assert.match(totalsRegion, /suburbTotalsFallback\(suburbTotalsMemo\.get\(key\), Date\.now\(\)\)/, 'a refused totals read serves the totals fail-safe')
-  assert.match(totalsRegion, /cachedSuburbTotals\(city\.name, addDaysKey\(today, -1\)\)/, 'then yesterday\'s warmed payload, so counts survive the 48-hour off day')
+  assert.match(totalsRegion, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback payloads (today-1, today-2), so counts survive the off day and the burst morning')
 })
 
 test('the warmed suburbs, totals and guide model entries stay fresh for the warm cadence', () => {
@@ -1106,8 +1107,10 @@ test('the warmed suburbs, totals and guide model entries stay fresh for the warm
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
   const suburbsCache = src.slice(src.indexOf('const cachedSuburbs'), src.indexOf('const suburbMemo'))
   assert.match(suburbsCache, /revalidate: SUBURB_READ_REVALIDATE_SECONDS/, 'the suburbs entry uses the 50-hour cadence window')
+  assert.match(suburbsCache, /tags: \[SUBURB_EVENT_TAG\]/, 'the suburbs entry rides its own tag: an off-day public invalidation cannot wipe it with no refill until the next burst')
   const totalsCache = src.slice(src.indexOf('const cachedSuburbTotals'), src.indexOf('const suburbTotalsMemo'))
   assert.match(totalsCache, /revalidate: SUBURB_READ_REVALIDATE_SECONDS/, 'the totals entry uses the 50-hour cadence window')
+  assert.match(totalsCache, /tags: \[SUBURB_EVENT_TAG\]/, 'the totals entry rides its own tag, invalidated only by the warm that refills it')
   const modelCache = src.slice(src.indexOf('const cachedGuideModel'), src.indexOf('export interface CityGuideModel'))
   assert.match(modelCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the guide model entry uses the warmed window')
 })
@@ -1142,4 +1145,40 @@ test('event JSON-LD redacts a school row at the structured-data boundary', () =>
   assert.ok(!json.includes('Park Road'), 'no street in JSON-LD')
   assert.ok(!json.includes('kids.jpg'), 'no withheld picture in JSON-LD')
   assert.equal(ld.location.geo, undefined)
+})
+
+test('suburb fallback: burst-morning today-2 entry serves inside 50 hours, then drops', () => {
+  // Regression (blue/red Medium, PR #807 fix round): bursts fill
+  // Sydney dates two apart. The Sat 2027-01-02 20:29 UTC warm
+  // fills Sun 2027-01-03 (Sydney). Mon 2027-01-04 serves
+  // today-1; Tue 2027-01-05 before the ~07:29 Sydney warm,
+  // today and today-1 were never filled and the last good
+  // entry is today-2. Asking only for today-1 returned empty
+  // lists and no counts for ~7 hours every second day in a
+  // cold process.
+  assert.deepEqual(suburbFallbackDayKeys('2027-01-05'), ['2027-01-04', '2027-01-03'])
+  assert.deepEqual(suburbFallbackDayKeys('2027-01-04'), ['2027-01-03', '2027-01-02'])
+  const computedAt = Date.parse('2027-01-02T20:29:00Z') // Sun 2027-01-03 07:29 AEDT
+  const rows = [{ name: 'Enmore', slug: 'enmore', count: 5 }]
+  const listPayload = { rows, computedAt }
+  const totalsPayload = { totals: rows, computedAt }
+  // Tue 00:30 Sydney: today-1 missing, today-2 age ~41h — serves.
+  const tueEarly = Date.parse('2027-01-05T00:30:00+11:00')
+  assert.equal(pickSuburbFallback([null, listPayload], tueEarly), listPayload, 'lists: today-2 serves on the burst morning')
+  assert.equal(pickSuburbFallback([null, totalsPayload], tueEarly), totalsPayload, 'totals: today-2 serves on the burst morning')
+  assert.deepEqual(suburbListRows(listPayload, tueEarly), rows)
+  // Tue 07:29 Sydney, warm due: age exactly 48h — still serves.
+  assert.deepEqual(suburbListRows(listPayload, Date.parse('2027-01-05T07:29:00+11:00')), rows)
+  // Past the 50-hour bound (missed burst): drops, never prints
+  // as current — for the fallback pick and the served list alike.
+  const missed = computedAt + SUBURB_TOTALS_MEMO_MAX_AGE_MS + 1
+  assert.equal(pickSuburbFallback([null, listPayload], missed), null, 'a computation past 50 hours is no answer')
+  assert.deepEqual(suburbListRows(listPayload, missed), [], 'a stale list drops instead of serving forever')
+  // A fresh-but-empty computation is authoritative: the older
+  // entry must not resurrect counts the warm said are gone.
+  const emptyFresh = { rows: [] as typeof rows, computedAt: tueEarly }
+  assert.equal(pickSuburbFallback([emptyFresh, listPayload], tueEarly), emptyFresh)
+  // Newest in-bound entry wins on the ordinary off day.
+  const monday = { rows, computedAt: Date.parse('2027-01-03T20:29:00Z') }
+  assert.equal(pickSuburbFallback([monday, listPayload], Date.parse('2027-01-04T12:00:00+11:00')), monday)
 })

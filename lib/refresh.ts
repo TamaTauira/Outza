@@ -64,8 +64,12 @@ export type RefreshResult = {
   eventsAdded: number
   errors: string[]
   sourcesRun: string[]
-  /** Set on the finalize chunk. True when every source chunk finished. */
+  /** Set on the finalize chunk. True when every source chunk finished and hard failures stayed a minority. */
   cycleOk?: boolean
+  /** Set on the local-import chunk: the cursor window still has work (lib/ingest-drain). */
+  more?: boolean
+  /** Set on the local-import chunk: this invocation moved the window, so chaining is not a hot loop. */
+  progress?: boolean
 }
 
 export type RefreshSourcesOptions = {
@@ -255,7 +259,7 @@ async function execute(opts: RefreshSourcesOptions): Promise<RefreshResult> {
     return !!failure && !isPartialRefresh(failure) && !failure.startsWith('Unknown source:')
   })
   const sourceFailed = selected.filter(([name]) => hard.some((e) => e.startsWith(`${name}:`))).length
-  const status = selected.length > 0 && sourceFailed === selected.length ? 'failed' : 'completed'
+  const status = selected.length > 0 && sourceFailed * 2 > selected.length ? 'failed' : 'completed'
   await prisma.refreshLog.update({
     where: { id: log.id },
     data: {
@@ -292,6 +296,15 @@ async function invalidatePublicListings() {
   }
 }
 
+async function invalidateSuburbListings() {
+  try {
+    const { invalidateSuburbEvents } = await import('@/lib/public-cache')
+    await invalidateSuburbEvents()
+  } catch (err) {
+    console.error('[refresh] suburb cache invalidation failed', (err as { message?: string })?.message)
+  }
+}
+
 /**
  * The suburb-totals warm as its own cron invocation (minute 29, after
  * finalize's latest possible end). It used to be finalize's last step,
@@ -305,6 +318,11 @@ async function invalidatePublicListings() {
  */
 export async function runTotalsWarm(): Promise<RefreshResult> {
   await invalidatePublicListings()
+  // The suburb families ride their own tag now (SUBURB_EVENT_TAG),
+  // invalidated only here, immediately before the refill: an
+  // off-day public invalidation must not wipe entries renders
+  // cannot refill until the next burst.
+  await invalidateSuburbListings()
   await warmSuburbTotals()
   return { eventsAdded: 0, errors: [], sourcesRun: [] }
 }
@@ -332,12 +350,18 @@ export async function runLocalImport(): Promise<RefreshResult> {
     await noteLocalImportOutcome(`Local import: ${run.error.message}`)
     return { eventsAdded: 0, errors: [`Local import: ${run.error.message}`], sourcesRun: [] }
   }
-  if (run.timedOut) {
+  if (run.timedOut && !run.value) {
     console.log('[refresh] local import hit its time budget; the rest resumes next run')
     await noteLocalImportOutcome('Local import: time budget reached')
     return { eventsAdded: 0, errors: ['Local import: time budget reached'], sourcesRun: [] }
   }
-  return { eventsAdded: 0, errors: [], sourcesRun: [] }
+  // A budget stop with the window incomplete is the drain's
+  // normal state, not a failure: report more/progress so the
+  // route chains the next batch now instead of in 48 hours
+  // (lib/ingest-drain). The heartbeat stamps on this result —
+  // the invocation did its bounded work; a hard error above
+  // withholds it (chunkHeartbeatDue).
+  return { eventsAdded: 0, errors: [], sourcesRun: [], more: run.value?.more ?? false, progress: run.value?.progress ?? false }
 }
 
 /**
@@ -696,7 +720,8 @@ async function reportFullRunFaults(_logId: string, selected: number, sourceFaile
  * One cycle log, then the quality pass.
  * Source chunks have already saved listings. Record that outcome before post-steps
  * so a slow quality pass cannot leave the row `running` until the function is killed.
- * Completed even if a source failed or stopped at its time budget, as long as every chunk finished.
+ * Completed even if a source failed or stopped at its time budget, as long as every
+ * chunk finished and hard failures stayed a minority (assessRefreshCycle).
  */
 async function finalizeCycle(): Promise<RefreshResult> {
   const since = new Date(Date.now() - REFRESH_CYCLE_WINDOW_MS)
@@ -730,7 +755,16 @@ async function finalizeCycle(): Promise<RefreshResult> {
   // invocation killed during one) must not read as a finalize that never
   // finished: the watchdog only sees this heartbeat. The route still writes
   // its own heartbeat when the whole invocation returns.
-  await writeHeartbeat('refresh-finalize').catch((err) => console.error('[refresh] finalize heartbeat failed', err instanceof Error ? err.message : err))
+  // Only an ok cycle stamps the success heartbeat: a
+  // mostly-failed burst must age toward the 54-hour watchdog
+  // and refresh-stale alerts, not read as healthy for two days
+  // (chunkHeartbeatDue applies the same rule in the route).
+  if (cycle.ok) {
+    await writeHeartbeat('refresh-finalize').catch((err) => console.error('[refresh] finalize heartbeat failed', err instanceof Error ? err.message : err))
+  } else if (cycle.failed.length * 2 > SOURCE_NAMES.length) {
+    const { reportFault } = await import('@/lib/owner-alerts')
+    await reportFault({ area: 'Event refresh', key: 'refresh-mostly-failed', route: '/api/cron/refresh', title: `Most listings sources failed this burst (${cycle.failed.length} of ${SOURCE_NAMES.length})`, detail: sourceErrors.join('\n') })
+  }
   const postErrors = await runPostSteps()
   // Retirement reads the finished chunks back from the log ledger, so it runs
   // after the post-steps it must not starve. Its own budget keeps it inside

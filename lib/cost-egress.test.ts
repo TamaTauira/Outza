@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +15,9 @@ import {
 import { cachedSitemapXml } from './sitemap-data'
 import { epochDay, ingestBurstDue, INGEST_BURST_HOUR_UTC, INGEST_STALE_AFTER_MS } from './refresh-cadence'
 import { CRON_EVERY_MS, CRON_LATE_AFTER_MS, lateHeartbeats } from './ops/watchdog'
+import { drainChainDue, drainDepth, LOCAL_IMPORT_DRAIN_MAX_CHAINS, PRICE_ENRICH_DRAIN_MAX_CHAINS } from './ingest-drain'
+import { planLocalImportBatch, LOCAL_IMPORT_BATCH_SIZE } from './local-import'
+import { assessRefreshCycle, chunkHeartbeatDue, sourceLogStatus, type CycleLog } from './refresh-plan'
 
 /**
  * Cost-decrease batch (1 Jan 2027): database egress trims that must
@@ -73,7 +76,7 @@ test('P1 census: hot-path writes select only what the caller reads, never the wh
       checked++
     }
   }
-  assert.ok(checked >= 30, `the census actually walked the hot paths (checked ${checked} writes)`)
+  assert.equal(checked, 35, `the census pins exactly the 35 hot-path writes; a new write joins the census deliberately, a deleted one is noticed (checked ${checked})`)
 })
 
 /**
@@ -224,11 +227,16 @@ test('P6 pins: digest pool memo is run-scoped and User reads never pull the pass
 
 test('ingest gate: burst days alternate exactly, across month and year boundaries', () => {
   const burstAt = (iso: string) => ingestBurstDue(Date.parse(iso))
-  // Find a burst day, then walk 400 days: due, skip, due, skip —
-  // no two consecutive dues and no gap over 48 hours, through
+  // Anchor pinned, not searched for: 2027-01-01 is an off day
+  // and the first burst is 2027-01-02 20:02 UTC. A flipped
+  // parity must fail here, not shift the first burst a day.
+  assert.equal(burstAt('2027-01-01T20:02:00Z'), false, '2027-01-01 skips')
+  assert.equal(burstAt('2027-01-02T20:02:00Z'), true, '2027-01-02 is the first burst')
+  assert.equal(burstAt('2027-01-03T20:02:00Z'), false, '2027-01-03 skips')
+  // Walk 400 days from the anchor: due, skip, due, skip — no
+  // two consecutive dues and no gap over 48 hours, through
   // 31-day months, February and the year turn.
-  let start = Date.parse('2027-01-01T20:02:00Z')
-  while (!ingestBurstDue(start)) start += 24 * 3600_000
+  const start = Date.parse('2027-01-02T20:02:00Z')
   for (let i = 0; i < 400; i++) {
     assert.equal(ingestBurstDue(start + i * 24 * 3600_000), i % 2 === 0, `day offset ${i}`)
   }
@@ -272,10 +280,12 @@ test('cron census: ingest crons daily at 20 UTC, product/ops crons unchanged', (
   assert.equal(byPath.get('/api/cron/synthetic'), '31 * * * *', 'synthetic unchanged')
   assert.equal(byPath.get('/api/cron/sponsorships'), '22 * * * *', 'sponsorships unchanged')
   // The gate runs before any database touch in both routes.
+  // Compare call sites, not import lines: the imports name both
+  // functions in either order and prove nothing about execution.
   const refresh = read('lib/cron-refresh.ts')
-  assert.ok(refresh.indexOf('ingestBurstDue') < refresh.indexOf('getSessionUser'), 'refresh gate precedes session/DB')
+  assert.ok(refresh.indexOf('!ingestBurstDue(Date.now())') !== -1 && refresh.indexOf('!ingestBurstDue(Date.now())') < refresh.indexOf('await getSessionUser()'), 'refresh gate precedes session/DB')
   const price = read('app/api/cron/price-enrich/route.ts')
-  assert.ok(price.indexOf('ingestBurstDue') < price.indexOf('getSessionUser'), 'price-enrich gate precedes session/DB')
+  assert.ok(price.indexOf('!ingestBurstDue(Date.now())') !== -1 && price.indexOf('!ingestBurstDue(Date.now())') < price.indexOf('await getSessionUser()'), 'price-enrich gate precedes session/DB')
 })
 
 test('ISR census: slow guide families lengthened, board and dynamic families untouched', () => {
@@ -295,4 +305,146 @@ test('image ladder Option A: round-up widths only, q75 only', () => {
   assert.match(config, /deviceSizes: \[480, 750, 960, 1200, 1600, 2560\]/)
   assert.match(config, /imageSizes: \[64, 128, 256, 384\]/)
   assert.match(config, /qualities: \[75\]/)
+})
+
+/**
+ * Manual optimizer clients (red H1): next/image srcsets remap
+ * to the trimmed ladder automatically, but hand-built
+ * /_next/image URLs do not — the optimizer 400s any width or
+ * quality outside next.config.js deviceSizes/imageSizes/
+ * qualities. The square melt (w=640) and the native app
+ * (640/828/1440) both broke this way. Census every manual
+ * construction in shipped web code: literal w=/q= values, and
+ * w=${var}/q=${var} whose variable is assigned numeric
+ * literals (ternaries included) in the same file. An
+ * unresolvable manual width fails the census — it must be
+ * made provable, not assumed.
+ */
+test('manual /_next/image widths and qualities are all in the configured ladder', () => {
+  const config = read('next.config.js')
+  const ladderOf = (name: string) => {
+    const match = config.match(new RegExp(`${name}: \\[([0-9, ]+)\\]`))
+    assert.ok(match, `next.config.js declares ${name}`)
+    return new Set(match[1].split(',').map((n) => Number(n.trim())))
+  }
+  const widths = new Set([...ladderOf('deviceSizes'), ...ladderOf('imageSizes')])
+  const qualities = ladderOf('qualities')
+  assert.ok(widths.has(750) && !widths.has(640), 'the ladder is the trimmed one this census guards')
+
+  const files: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(join(root, dir))) {
+      const rel = `${dir}/${entry}`
+      if (statSync(join(root, rel)).isDirectory()) walk(rel)
+      else if (/\.(ts|tsx|js|jsx)$/.test(entry) && !/\.test\./.test(entry)) files.push(rel)
+    }
+  }
+  for (const dir of ['app', 'components', 'lib']) walk(dir)
+  assert.ok(files.length > 500, `the census walked shipped code (${files.length} files)`)
+
+  let manual = 0
+  for (const path of files) {
+    const src = read(path)
+    // next/image quality props must also be configured qualities.
+    for (const match of src.matchAll(/quality=\{(\d+)\}/g)) {
+      assert.ok(qualities.has(Number(match[1])), `${path}: quality={${match[1]}} is not a configured quality`)
+    }
+    for (const match of src.matchAll(/\/_next\/image/g)) {
+      manual++
+      const line = src.slice(0, match.index).split('\n').length
+      const context = src.slice(match.index, match.index + 300)
+      const check = (kind: 'w' | 'q', allowed: Set<number>) => {
+        const literal = context.match(new RegExp(`[?&]${kind}=(\d+)`))
+        if (literal) {
+          assert.ok(allowed.has(Number(literal[1])), `${path}:${line} manual ${kind}=${literal[1]} is outside the configured ladder (optimizer 400)`)
+          return
+        }
+        const variable = context.match(new RegExp(`[?&]${kind}=\\$\\{(\w+)\\}`))
+        assert.ok(variable, `${path}:${line} manual /_next/image without a provable ${kind}= in ${JSON.stringify(context.slice(0, 120))}`)
+        const assign = src.match(new RegExp(`(?:const|let) ${variable[1]} = ([^\n]+)`))
+        assert.ok(assign, `${path}:${line} manual ${kind}=\${${variable[1]}} is not assigned numeric literals in-file; make it provable`)
+        const numbers = assign[1].match(/\d+/g)?.map(Number) ?? []
+        assert.ok(numbers.length > 0, `${path}:${line} ${variable[1]} assignment carries no width literal`)
+        for (const n of numbers) {
+          assert.ok(allowed.has(n), `${path}:${line} manual ${kind} step ${n} (${variable[1]}) is outside the configured ladder (optimizer 400)`)
+        }
+      }
+      check('w', widths)
+      check('q', qualities)
+    }
+  }
+  assert.ok(manual >= 1, 'the census found the manual melt construction it exists to guard')
+})
+
+/**
+ * Drain chaining (red H2): capped invocations chain until the
+ * window/queue completes, bounded by progress and the chain
+ * cap, with the local-import cursor semantics untouched.
+ */
+test('local-import drain: a 62-draft window completes in chained batches, then stops', () => {
+  const keys = Array.from({ length: 62 }, (_, i) => `import:${String(i).padStart(20, '0')}`)
+  let resumeKey: string | null = null
+  let depth = 0
+  let invocations = 0
+  for (;;) {
+    invocations++
+    const plan = planLocalImportBatch({ keys, resumeKey, attempts: 0 })
+    const processed = keys.slice(plan.start, plan.end)
+    assert.ok(processed.length <= LOCAL_IMPORT_BATCH_SIZE, 'each invocation keeps the 25-draft blast-radius cap')
+    resumeKey = processed[processed.length - 1] ?? resumeKey
+    const more = !plan.completesWindow
+    if (!drainChainDue({ more, progress: processed.length > 0, depth, maxChains: LOCAL_IMPORT_DRAIN_MAX_CHAINS })) {
+      assert.equal(more, false, 'the chain stops because the window completed, not the cap')
+      break
+    }
+    depth++
+    assert.ok(invocations < 10, 'the drain terminates')
+  }
+  assert.equal(invocations, 3, '62 drafts = 3 chained invocations in one burst, not 3 bursts over 6 days')
+  assert.equal(resumeKey, keys[keys.length - 1], 'the cursor resume key ends at the window\'s last draft')
+})
+
+test('drain chain due: progress and cap bound both jobs; depth parsing is fail-safe', () => {
+  const local = { more: true, progress: true, maxChains: LOCAL_IMPORT_DRAIN_MAX_CHAINS }
+  assert.equal(drainChainDue({ ...local, depth: 0 }), true)
+  assert.equal(drainChainDue({ ...local, depth: LOCAL_IMPORT_DRAIN_MAX_CHAINS - 1 }), true)
+  assert.equal(drainChainDue({ ...local, depth: LOCAL_IMPORT_DRAIN_MAX_CHAINS }), false, 'the cap terminates a pathological chain')
+  assert.equal(drainChainDue({ ...local, depth: 0, progress: false }), false, 'a no-progress run never hot-loops')
+  assert.equal(drainChainDue({ ...local, depth: 0, more: false }), false, 'a completed window does not chain')
+  assert.equal(drainChainDue({ more: true, progress: true, depth: PRICE_ENRICH_DRAIN_MAX_CHAINS, maxChains: PRICE_ENRICH_DRAIN_MAX_CHAINS }), false, 'price-enrich chain is capped too')
+  assert.equal(drainDepth(null), 0)
+  assert.equal(drainDepth('3'), 3)
+  assert.equal(drainDepth('junk'), 0)
+  assert.equal(drainDepth('-2'), 0)
+  assert.equal(drainDepth('1.5'), 0)
+})
+
+/**
+ * Failed-burst surfacing (red M3): a mostly-failed burst is a
+ * failed cycle (54-hour refresh-stale keys on the last
+ * completed cycle) and hard-failed chunks withhold their
+ * success heartbeat (54-hour watchdog).
+ */
+test('mostly-failed burst fails the cycle; minority failure still completes', () => {
+  const names = ['Ticketmaster', 'Frontier Touring', 'Humanitix', 'Moshtix', 'Oztix', 'Eventbrite', 'Brisbane City Council', 'City of Sydney', 'Popular regulars', 'Ticketek']
+  const row = (name: string, errors: string | null): CycleLog => ({
+    status: sourceLogStatus(name), endedAt: new Date(), errors, eventsAdded: errors ? 0 : 5, startedAt: new Date(),
+  })
+  const mostly = assessRefreshCycle(names.map((n, i) => row(n, i < 9 ? `${n}: API 500` : null)), names)
+  assert.equal(mostly.ok, false, '9 of 10 hard-failed is a failed cycle, not a completed one')
+  assert.equal(mostly.failed.length, 9)
+  const half = assessRefreshCycle(names.map((n, i) => row(n, i < 5 ? `${n}: API 500` : null)), names)
+  assert.equal(half.ok, true, 'half down is not a majority; volume/pause alerts own it')
+  const minority = assessRefreshCycle(names.map((n, i) => row(n, i < 2 ? `${n}: API 500` : null)), names)
+  assert.equal(minority.ok, true, 'one or two sources down still completes')
+})
+
+test('chunk heartbeat: hard failures withhold, partial/paused/ok stamp', () => {
+  assert.equal(chunkHeartbeatDue({ errors: [] }), true)
+  assert.equal(chunkHeartbeatDue({ errors: ['Ticketmaster: API 500'] }), false, 'a hard-failed chunk must not stamp success')
+  assert.equal(chunkHeartbeatDue({ errors: ['Local import: watermark read failed'] }), false)
+  assert.equal(chunkHeartbeatDue({ errors: ['Moshtix: time budget reached after saving 3 events'] }), true, 'a budget stop saved what it had')
+  assert.equal(chunkHeartbeatDue({ errors: ['Frontier Touring: paused; next try is in a few hours'] }), true, 'a deliberate pause is the recorded outcome')
+  assert.equal(chunkHeartbeatDue({ errors: ['Ticketmaster: API 500'], cycleOk: true }), true, 'finalize is judged by its cycle, not source errors it carries')
+  assert.equal(chunkHeartbeatDue({ errors: [], cycleOk: false }), false, 'a failed cycle withholds the finalize heartbeat')
 })

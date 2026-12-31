@@ -296,7 +296,15 @@ export type CycleLog = {
 }
 
 export type CycleAssessment = {
-  /** Every chunk finished, and at least one source did not hard-fail. */
+  /**
+   * Every chunk finished, and hard failures are not a majority
+   * of sources. A mostly-failed burst is a failed cycle: at the
+   * 48-hour cadence it must surface to the 54-hour refresh-stale
+   * alert (which keys on the last `completed` cycle) instead of
+   * stamping success and waiting two days for the next attempt.
+   * One or two sources down still completes — the volume/pause
+   * alerts own single-source failure.
+   */
   ok: boolean
   missing: string[]
   failed: string[]
@@ -305,9 +313,11 @@ export type CycleAssessment = {
 }
 
 /**
- * Overall success means every source chunk finished this cycle.
- * One hard failure, or a source that stopped early after saving events, still counts:
- * the run completed. A chunk that never reported does not.
+ * Overall success means every source chunk finished this cycle
+ * and hard failures stayed a minority. One hard failure, or a
+ * source that stopped early after saving events, still counts:
+ * the run completed. A chunk that never reported, or a burst
+ * where most sources hard-failed, does not.
  */
 export function assessRefreshCycle(logs: CycleLog[], sourceNames: string[]): CycleAssessment {
   const missing: string[] = []
@@ -328,6 +338,32 @@ export function assessRefreshCycle(logs: CycleLog[], sourceNames: string[]): Cyc
     if (isPartialRefresh(failure)) warned.push(name)
     else failed.push(name)
   }
-  const allHardFailed = sourceNames.length > 0 && failed.length === sourceNames.length
-  return { ok: missing.length === 0 && !allHardFailed, missing, failed, warned, eventsAdded }
+  const mostlyHardFailed = sourceNames.length > 0 && failed.length * 2 > sourceNames.length
+  return { ok: missing.length === 0 && !mostlyHardFailed, missing, failed, warned, eventsAdded }
+}
+
+/**
+ * Whether a finished chunk may stamp its success heartbeat.
+ * The heartbeat is the watchdog's "this job finished" signal
+ * (54-hour limit at the 48-hour cadence): a chunk whose work
+ * hard-failed must not stamp it, or a burst where most sources
+ * fail reads as healthy for two days. Budget stops and Moshtix
+ * pauses are partial runs that saved what they had — they
+ * stamp. A deliberately paused source stamps: the pause is the
+ * recorded outcome of a failure streak the volume/pause alerts
+ * already own, and withholding would double-report it as a
+ * job that never ran. Finalize stamps only on an ok cycle
+ * (cycleOk), so a mostly-failed burst ages both the finalize
+ * heartbeat and the last-completed-cycle clock the 54-hour
+ * alerts watch.
+ */
+export function chunkHeartbeatDue(result: { errors: string[]; cycleOk?: boolean }): boolean {
+  // Finalize is judged by its cycle alone: its error list
+  // carries the source chunks' failures, which withhold those
+  // chunks' heartbeats, not finalize's.
+  if (result.cycleOk !== undefined) return result.cycleOk
+  return result.errors.every((error) => {
+    const failure = refreshFailure(error)
+    return !failure || isPartialRefresh(failure) || /: paused;/.test(failure)
+  })
 }

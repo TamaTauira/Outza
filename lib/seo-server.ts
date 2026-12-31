@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { unstable_cache } from 'next/cache'
 import { cache } from 'react'
-import { PUBLIC_EVENT_TAG } from '@/lib/http-cache'
+import { PUBLIC_EVENT_TAG, SUBURB_EVENT_TAG } from '@/lib/http-cache'
 import type { Prisma } from '@prisma/client'
 import { isDbSaturation, withServerStatementTimeout } from '@/lib/db-guard'
 import { CITIES, boardCitiesFor, cityDef, suburbIsVenueName, type CityDef } from '@/lib/cities'
@@ -1060,14 +1060,28 @@ export const WARMED_READ_REVALIDATE_SECONDS = 3600
  */
 export const SUBURB_READ_REVALIDATE_SECONDS = 50 * 3600
 
+/**
+ * What the suburbs data cache holds: the list and the time it
+ * was computed — the totals payload's shape, for the same
+ * reason. Without computedAt a stale fill whose background
+ * revalidations keep failing is indistinguishable from a fresh
+ * read, and the memo stamped at render time could keep an
+ * unbounded-age list printing as current through a missed
+ * burst. The key carries v14 because the payload shape changed
+ * and the family moved to its own tag (SUBURB_EVENT_TAG): old
+ * array-shaped, public-tagged fills must never be read again.
+ */
+export interface SuburbListPayload { rows: SuburbCount[]; computedAt: number }
+
 const cachedSuburbs = unstable_cache(
-  async (cityName: string, today: string, min: number) => {
+  async (cityName: string, today: string, min: number): Promise<SuburbListPayload> => {
     const city = CITIES.find((c) => c.name === cityName)
-    if (!city) return [] as SuburbCount[]
-    return queryCitySuburbs(city, today, min)
+    if (!city) return { rows: [], computedAt: Date.now() }
+    const rows = await queryCitySuburbs(city, today, min)
+    return { rows, computedAt: Date.now() }
   },
-  ['city-suburbs-v13'],
-  { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  ['city-suburbs-v14'],
+  { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
 const totalsCache = new Map<string, { at: number; n: number }>()
@@ -1262,7 +1276,7 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
   const today = cityToday(city)
   // The memo is keyed by city, not city|today: under the 48-hour
   // cadence the off day's today-key is never filled, and the last
-  // good list is yesterday's computation, age-judged at 50 hours.
+  // good list is a fallback day's computation, age-judged at 50 hours.
   const key = `${city.name}|${min}`
   const cooldownKey = `suburbs|${city.name}|${today}|${min}`
   // Past the render deadline, or inside the post-saturation cooldown,
@@ -1280,21 +1294,34 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
     return suburbMemoRows(key, Date.now())
   }
   try {
-    const rows = await cachedSuburbs(city.name, today, min)
-    suburbMemo.set(key, { at: Date.now(), rows })
+    const payload = await cachedSuburbs(city.name, today, min)
+    // Memo stamped from computation time, never render time:
+    // stamping reads made the 50-hour bound measure render
+    // recency, so it could never fire while the site had
+    // traffic (the totals memo's rule, now the lists' too).
+    suburbMemo.set(key, { at: payload.computedAt, rows: payload.rows })
     clearFillCooldown(cooldownKey)
-    return rows
+    return suburbListRows(payload, Date.now())
   } catch (err) {
     if (err instanceof RenderFillRefusedError) {
       // Not the warm: the entry was stale or missing and the fill
       // refused to scan from a render. Serve the last good counts
-      // — this process's memo, else yesterday's warmed entry (the
-      // off day of the 48-hour cadence, whose today-key was never
-      // filled) — or none, the same degraded form the saturation
-      // catch below serves, so the page is unchanged.
+      // — this process's memo, else the warmed fallback entries
+      // (today-1, then today-2: bursts fill Sydney dates two
+      // apart, so on a burst morning before the warm the last
+      // good entry is today-2, still inside the 50-hour bound) —
+      // age-judged by computation time, or none, the same
+      // degraded form the saturation catch below serves.
       const memo = suburbMemoRows(key, Date.now())
       if (memo.length) return memo
-      return cachedSuburbs(city.name, addDaysKey(today, -1), min).catch(() => [])
+      const candidates: (SuburbListPayload | null)[] = []
+      for (const dayKey of suburbFallbackDayKeys(today)) {
+        candidates.push(await cachedSuburbs(city.name, dayKey, min).catch(() => null))
+      }
+      const picked = pickSuburbFallback(candidates, Date.now())
+      if (!picked) return []
+      suburbMemo.set(key, { at: picked.computedAt, rows: picked.rows })
+      return picked.rows
     }
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburbs skipped, scan truncated', city.name)
@@ -1511,9 +1538,10 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
  * fill is indistinguishable from a fresh read — on the evening of
  * 2026-11-28 the Sydney entry served a ~20:43 computation as current
  * for over an hour while every revalidation timed out. The cache key
- * carries v2 because the payload shape changed: the data cache
- * persists across deployments, so the old key's array-shaped fills
- * must never be read as payloads.
+ * is versioned because the payload shape changed and the family
+ * moved to its own tag (SUBURB_EVENT_TAG, v14): the data cache
+ * persists across deployments, so old fills must never be read
+ * as current payloads.
  */
 export interface SuburbTotalsPayload { totals: SuburbGuideTotal[]; computedAt: number }
 
@@ -1524,8 +1552,8 @@ const cachedSuburbTotals = unstable_cache(
     const totals = await queryCitySuburbTotals(city, today)
     return { totals, computedAt: Date.now() }
   },
-  ['city-suburb-totals-v13'],
-  { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  ['city-suburb-totals-v14'],
+  { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
 const suburbTotalsMemo = new Map<string, { at: number; totals: SuburbGuideTotal[] }>()
@@ -1572,6 +1600,44 @@ export function suburbTotalsResult(payload: SuburbTotalsPayload, now: number): C
 }
 
 /**
+ * The warmed day-keys a refused render falls back to, newest
+ * first. Bursts fill city dates two apart (the warm runs at
+ * 07:02 Sydney on burst mornings), so the last good entry is
+ * today-1 on the off day but today-2 in the hours before the
+ * warm on a burst day — asking only for today-1 returned empty
+ * lists and no counts for ~7 hours every second day in a cold
+ * process. Both are age-judged by computedAt at 50 hours, so
+ * the wider ask never serves past the bound.
+ */
+export function suburbFallbackDayKeys(today: string): string[] {
+  return [addDaysKey(today, -1), addDaysKey(today, -2)]
+}
+
+/**
+ * The first fallback candidate whose computation is inside the
+ * 50-hour cadence bound. A missing entry (the fill refused) and
+ * a stale computation are both skipped; a fresh-but-empty
+ * computation is returned as-is — it is authoritative, and an
+ * older entry must not resurrect counts the warm said are gone.
+ */
+export function pickSuburbFallback<T extends { computedAt: number }>(candidates: readonly (T | null)[], now: number): T | null {
+  for (const candidate of candidates) {
+    if (candidate && now - candidate.computedAt <= SUBURB_TOTALS_MEMO_MAX_AGE_MS) return candidate
+  }
+  return null
+}
+
+/**
+ * What a cached suburb-list payload means for this read, judged
+ * by computation age like the totals: inside 50 hours the rows
+ * are the read; past it they drop to the degraded empty list
+ * rather than print as current through a missed burst.
+ */
+export function suburbListRows(payload: SuburbListPayload, now: number): SuburbCount[] {
+  return now - payload.computedAt <= SUBURB_TOTALS_MEMO_MAX_AGE_MS ? payload.rows : []
+}
+
+/**
  * The count to print beside a suburb link, from a totals read: the
  * read's own number — fresh on `ok`, last good on a failed read that
  * still holds totals — or null, print no count at all. A suburb missing
@@ -1604,7 +1670,7 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
   const today = cityToday(city)
   // The memo is keyed by city, not city|today: under the 48-hour
   // cadence the off day's today-key is never filled, and the last
-  // good totals are yesterday's computation, age-judged at 50 hours.
+  // good totals are a fallback day's computation, age-judged at 50 hours.
   const key = city.name
   const cooldownKey = `totals|${city.name}|${today}`
   // A render inside the post-saturation cooldown (this read's own,
@@ -1634,16 +1700,20 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
       // Not the warm: the entry was stale or missing and the fill
       // refused to scan from a render. Serve the last good totals
       // inside their 50-hour bound — this process's memo, else
-      // yesterday's warmed payload (the off day of the 48-hour
-      // cadence, whose today-key was never filled), marked not ok
+      // the warmed fallback payloads (today-1, then today-2 for
+      // the burst-morning hours; suburbFallbackDayKeys), marked not ok
       // either way — or none, exactly what a saturated read
       // serves, so no surface changes.
       const kept = suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
       if (kept.totals.length) return kept
-      const yesterday = await cachedSuburbTotals(city.name, addDaysKey(today, -1)).catch(() => null)
-      if (yesterday) {
-        suburbTotalsMemo.set(key, { at: yesterday.computedAt, totals: yesterday.totals })
-        return suburbTotalsFallback({ at: yesterday.computedAt, totals: yesterday.totals }, Date.now())
+      const candidates: (SuburbTotalsPayload | null)[] = []
+      for (const dayKey of suburbFallbackDayKeys(today)) {
+        candidates.push(await cachedSuburbTotals(city.name, dayKey).catch(() => null))
+      }
+      const picked = pickSuburbFallback(candidates, Date.now())
+      if (picked) {
+        suburbTotalsMemo.set(key, { at: picked.computedAt, totals: picked.totals })
+        return suburbTotalsFallback({ at: picked.computedAt, totals: picked.totals }, Date.now())
       }
       return kept
     }
