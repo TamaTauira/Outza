@@ -106,6 +106,9 @@ test('every account-surface door is discovered and reads its body through the ca
     ['me/digest-preview/route.ts', 'preview send, reads no body'],
     ['me/watchlist-preview/route.ts', 'preview send, reads no body'],
     ['app/v1/me/verify-email/route.ts', 'resend, reads no body'],
+    ['app/v1/me/following/route.ts', 'GET door; POST is an explicit no-store 405, reads no body'],
+    ['app/v1/promoters/[id]/route.ts', 'public GET door; POST is an explicit no-store 405, reads no body'],
+    ['app/v1/venues/[id]/route.ts', 'public GET door; POST is an explicit no-store 405, reads no body'],
   ])
   for (const rel of discovered) {
     const route = readFileSync(join(apiRoot, rel), 'utf8')
