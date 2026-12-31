@@ -11,6 +11,7 @@ import { creationStampDue } from '@/lib/google-onboarding'
 import { withAccountTokensStripped } from '@/lib/auth-adapter'
 import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent } from '@/lib/google-link'
 import { comparePasswordOrDummy } from '@/lib/credential-timing'
+import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 
 /** How often a live session re-checks its user row (revocation, role, name). */
 const SESSION_REVALIDATE_MS = 60_000
@@ -152,7 +153,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       // RT-C16: only an explicit email_verified === true verifies the
       // address. A missing claim must not verify: providers that omit it
       // would otherwise mark every Google sign-in's email verified.
-      if (account?.provider === 'google' && user.id && (profile as { email_verified?: boolean } | undefined)?.email_verified === true) {
+      // And the mailbox Google vouches for must BE the account's own
+      // address (providerEmailVerifiesAccount, the Apple door's rule):
+      // a linked Google identity can carry a different mailbox from
+      // the account row, and stamping on that basis would clear the
+      // publish gate for an address nobody proved control of.
+      if (account?.provider === 'google' && user.id && (profile as { email_verified?: boolean } | undefined)?.email_verified === true && providerEmailVerifiesAccount(profile?.email, user.email)) {
         await prisma.user.updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: new Date() } }).catch((err) => {
           console.error('[auth] google verify', err instanceof Error ? err.message : err)
         })
@@ -208,7 +214,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         // RT-C16 still holds: only an explicit email_verified === true
         // stamps. Placed before the row read so the fresh token already
         // reflects the stamp.
-        if (creationStampDue({ provider: account?.provider, isNewUser, emailVerifiedClaim: (profile as { email_verified?: boolean } | undefined)?.email_verified })) {
+        if (creationStampDue({ provider: account?.provider, isNewUser, emailVerifiedClaim: (profile as { email_verified?: boolean } | undefined)?.email_verified }) && providerEmailVerifiesAccount(profile?.email, user.email)) {
           await prisma.user.updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: new Date() } }).catch((err) => {
             console.error('[auth] google verify', err instanceof Error ? err.message : err)
           })

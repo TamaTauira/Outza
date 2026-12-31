@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { APP_USER_SELECT, appTokenSecret, asBody, issueAppTokens, loginRequestIp, takeGoogleAttempt } from '@/lib/app-auth'
+import { providerEmailVerifiesAccount } from '@/lib/account-trust'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,10 +96,13 @@ export async function POST(req: Request) {
     )
   }
   // Web parity (the signIn callback's returning-user stamp): a linked
-  // Google identity whose mailbox Google vouches for verifies the
-  // account's address if it was never verified. Only an explicit
-  // email_verified true reaches this point.
-  if (!user.emailVerified) {
+  // Google identity verifies the account's address only when the
+  // mailbox Google vouches for IS that address
+  // (providerEmailVerifiesAccount, the Apple door's rule) — a linked
+  // identity under a different mailbox proves nothing about this
+  // account's address and must not clear its publish gate. Only an
+  // explicit email_verified true reaches this point.
+  if (!user.emailVerified && providerEmailVerifiesAccount(claims.email, user.email)) {
     const stamped = new Date()
     await prisma.user
       .updateMany({ where: { id: user.id, emailVerified: null }, data: { emailVerified: stamped } })

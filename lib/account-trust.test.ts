@@ -8,6 +8,8 @@ import {
   VERIFY_TTL_MS,
   accountIsVerified,
   expiresAt,
+  isValidEmailShape,
+  providerEmailVerifiesAccount,
   hashAuthToken,
   listingWriteNeedsVerification,
   tooManyTokens,
@@ -106,4 +108,45 @@ test('editing a draft skips the verification gate; publishing it or editing a li
   assert.equal(listingWriteNeedsVerification({ currentlyHidden: false, publish: false }), true)
   // A null hidden flag is not a live listing: PUBLIC_EVENT_AND only admits hidden === false.
   assert.equal(listingWriteNeedsVerification({ currentlyHidden: null }), false)
+})
+
+test('a provider stamp needs the vouched mailbox to BE the account address', () => {
+  assert.equal(providerEmailVerifiesAccount('person@example.com', 'person@example.com'), true)
+  assert.equal(providerEmailVerifiesAccount('  Person@Example.COM ', 'person@example.com'), true)
+  // The M1 hole: a linked provider identity under a different mailbox
+  // must never verify this account's address.
+  assert.equal(providerEmailVerifiesAccount('attacker@example.com', 'promoter@example.com'), false)
+  assert.equal(providerEmailVerifiesAccount('relay@privaterelay.appleid.com', 'person@example.com'), false)
+  assert.equal(providerEmailVerifiesAccount(null, 'person@example.com'), false)
+  assert.equal(providerEmailVerifiesAccount('', 'person@example.com'), false)
+  assert.equal(providerEmailVerifiesAccount('person@example.com', null), false)
+  assert.equal(providerEmailVerifiesAccount(undefined, undefined), false)
+})
+
+test('email shape: ordinary addresses pass, malformed ones do not', () => {
+  for (const ok of [
+    'person@example.com',
+    'first.last+tag@sub.domain.example.co',
+    'abc123@privaterelay.appleid.com',
+    "o'hara@example.com",
+    'a@b.co',
+  ]) assert.equal(isValidEmailShape(ok), true, ok)
+  for (const bad of [
+    '',
+    'not-an-email',
+    'a@b',
+    'a@b.c',
+    'a@b..com',
+    'a..b@example.com',
+    '.a@example.com',
+    'a.@example.com',
+    'a@-example.com',
+    'a@example-.com',
+    'a@example.com-',
+    'a b@example.com',
+    'a@@example.com',
+    'a@example.c0m',
+    `${'a'.repeat(65)}@example.com`,
+    `a@${'b'.repeat(64)}.com`,
+  ]) assert.equal(isValidEmailShape(bad), false, bad)
 })

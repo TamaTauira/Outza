@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   forgotEmailKey, forgotIpKey, loginEmailKey, loginIpKey, loginThrottleDecision, signupIpKey,
+  passwordChangeAccountKey, passwordChangeIpKey, passwordChangeThrottleDecision,
   LOGIN_EMAIL_FAILURE_LIMIT, LOGIN_IP_FAILURE_LIMIT,
+  PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT, PASSWORD_CHANGE_IP_FAILURE_LIMIT,
 } from './login-rate-limit'
 
 test('email keys normalise case and whitespace, so variants share one allowance', () => {
@@ -51,4 +53,22 @@ test('the email bound is judged first when both have tripped', () => {
   assert.equal(d.throttled, true)
   assert.equal(d.scope, 'email')
   assert.equal(d.retryAfterSec, 111)
+})
+
+test('password-change keys are their own namespace and a missing IP shares the unknown bucket', () => {
+  assert.notEqual(passwordChangeAccountKey('user-1'), loginEmailKey('user-1'))
+  assert.notEqual(passwordChangeAccountKey('user-1'), passwordChangeAccountKey('user-2'))
+  assert.equal(passwordChangeIpKey(null), passwordChangeIpKey('unknown'))
+  assert.notEqual(passwordChangeIpKey(null), passwordChangeIpKey('203.0.113.7'))
+  assert.ok(!passwordChangeIpKey('203.0.113.7').includes('203.0.113.7'))
+})
+
+test('the password-change throttle trips on the account bound first, then the IP bound', () => {
+  const under = passwordChangeThrottleDecision(
+    PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT - 1, PASSWORD_CHANGE_IP_FAILURE_LIMIT - 1, 60, 60)
+  assert.equal(under.throttled, false)
+  const account = passwordChangeThrottleDecision(PASSWORD_CHANGE_ACCOUNT_FAILURE_LIMIT, 0, 321, 999)
+  assert.deepEqual(account, { throttled: true, scope: 'account', retryAfterSec: 321 })
+  const ip = passwordChangeThrottleDecision(0, PASSWORD_CHANGE_IP_FAILURE_LIMIT, 999, 654)
+  assert.deepEqual(ip, { throttled: true, scope: 'ip', retryAfterSec: 654 })
 })

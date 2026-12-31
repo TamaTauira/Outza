@@ -22,26 +22,32 @@ import {
 
 const HOUR_MS = 60 * 60 * 1000
 
-async function recentCount(userId: string, purpose: AuthPurpose): Promise<number> {
-  return prisma.authToken.count({
-    where: { userId, purpose, createdAt: { gt: new Date(Date.now() - HOUR_MS) } },
-  })
-}
-
 /** Creates a single-use link. Returns null when the hourly cap is already used. */
 export async function issueAuthLink(userId: string, email: string, purpose: AuthPurpose, path: string, templateId: TemplateId) {
   if (isQaAccountEmail(email)) {
     console.error(`[account] not emailing a QA login for ${purpose}`)
     return { sent: false as const, limited: false as const }
   }
-  if (tooManyTokens(await recentCount(userId, purpose), purpose)) {
+  const raw = newAuthToken()
+  // The hourly cap is judged and the token row created inside one
+  // transaction under a per-account advisory lock, so concurrent
+  // requests cannot all read "under the cap" and issue past it
+  // together. The lock is transaction-scoped and released before the
+  // mail send below — SMTP never holds it.
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`auth-link:${purpose}:${userId}`}))`
+    const recent = await tx.authToken.count({
+      where: { userId, purpose, createdAt: { gt: new Date(Date.now() - HOUR_MS) } },
+    })
+    if (tooManyTokens(recent, purpose)) return null
+    return tx.authToken.create({
+      data: { userId, purpose, tokenHash: hashAuthToken(raw), expiresAt: expiresAt(purpose) },
+    })
+  })
+  if (!row) {
     console.error(`[account] ${purpose} rate limit for user ${userId}`)
     return { sent: false as const, limited: true as const }
   }
-  const raw = newAuthToken()
-  const row = await prisma.authToken.create({
-    data: { userId, purpose, tokenHash: hashAuthToken(raw), expiresAt: expiresAt(purpose) },
-  })
   let result: { ok: boolean; disabled?: boolean; error?: string }
   try {
     const href = `${siteUrl()}${path}${raw}`
@@ -286,13 +292,25 @@ export async function runTrialReminders() {
  * response as any other — the cap must never become an
  * account-existence oracle — but no link is issued, and the trip is
  * logged.
+ *
+ * Issuance runs AFTER the response (the caller passes its after()
+ * scheduler): the account lookup, token creation and SMTP send used
+ * to run synchronously, so an address with an account answered
+ * measurably slower than one without — an enumeration timing oracle
+ * behind the identical message. With issuance deferred, both answers
+ * cost the same cap checks and nothing else. A missing IP shares the
+ * single 'unknown' bucket rather than skipping the per-IP cap.
  */
-export async function forgotPasswordDoor(email: string, ip: string | null): Promise<{ message: string }> {
+export async function forgotPasswordDoor(
+  email: string,
+  ip: string | null,
+  schedule?: (task: () => Promise<void>) => void,
+): Promise<{ message: string }> {
   const { forgotEmailKey, forgotIpKey, takeAuthAttempt, FORGOT_EMAIL_LIMIT_PER_HOUR, FORGOT_IP_LIMIT_PER_HOUR } =
     await import('@/lib/login-rate-limit')
   let capped = false
-  if (ip) {
-    const attempt = await takeAuthAttempt(forgotIpKey(ip), FORGOT_IP_LIMIT_PER_HOUR)
+  {
+    const attempt = await takeAuthAttempt(forgotIpKey(ip ?? 'unknown'), FORGOT_IP_LIMIT_PER_HOUR)
     if (!attempt.allowed) capped = true
   }
   const normalised = email.trim().toLowerCase()
@@ -304,32 +322,52 @@ export async function forgotPasswordDoor(email: string, ip: string | null): Prom
     console.warn('[forgot-password-throttled]', JSON.stringify({ at: new Date().toISOString() }))
     return { message: GENERIC_RESET_MESSAGE }
   }
-  try {
-    return await requestPasswordReset(email)
-  } catch (err) {
-    console.error('[account] forgot-password', err instanceof Error ? err.message : err)
-    return { message: GENERIC_RESET_MESSAGE }
+  const issue = async () => {
+    try {
+      await requestPasswordReset(email)
+    } catch (err) {
+      console.error('[account] forgot-password', err instanceof Error ? err.message : err)
+    }
   }
+  if (schedule) schedule(issue)
+  else await issue()
+  return { message: GENERIC_RESET_MESSAGE }
 }
 
 export type ChangePasswordResult =
   | { ok: true }
-  | { ok: false; status: 400; error: string }
+  | { ok: false; status: 400 | 429; error: string; retryAfterSec?: number }
 
 /**
  * Change the password on an email/password account, shared by the web
  * route (POST /api/me/password) and the app route
  * (POST /api/app/v1/me/password): same field rules in the same order
- * (confirm match, password policy, Google-only refusal, current
- * password compare), and the password update + sessionVersion bump +
- * native-app refresh burn land in ONE transaction. The bump kills
- * every existing session — web cookies on their next revalidation,
- * app access tokens on their next call — including the caller's own,
- * so both doors require signing in again with the new password.
+ * (confirm match, password policy, Google-only refusal, throttled
+ * current-password compare), and the password update +
+ * sessionVersion bump + native-app refresh burn + provider-link
+ * sever land in ONE transaction. The bump kills every existing
+ * session — web cookies on their next revalidation, app access
+ * tokens on their next call — including the caller's own, so both
+ * doors require signing in again with the new password.
+ *
+ * The current-password compare is failure-throttled per account and
+ * per IP on counters shared by both doors (lib/login-rate-limit):
+ * a stolen session must not get unlimited guesses at the current
+ * password. A throttled attempt is an honest 429 — the caller is
+ * already signed in, so there is no enumeration oracle to protect.
+ *
+ * Provider links are severed, mirroring resetPassword's rationale:
+ * changing the password is how a person reclaims an account, and a
+ * Google/Apple identity attached by someone else must not survive
+ * it. The UX consequence is deliberate: provider sign-in stops
+ * working until the person reconnects the provider (Google from
+ * account settings) — the same consequence a password reset has
+ * always had.
  */
 export async function changePassword(
   user: { id: string; email: string },
   input: { current: string; next: string; confirm: unknown },
+  ip: string | null = null,
 ): Promise<ChangePasswordResult> {
   if (typeof input.confirm === 'string' && input.confirm !== input.next) {
     return { ok: false, status: 400, error: 'New passwords don’t match' }
@@ -341,9 +379,25 @@ export async function changePassword(
   if (!row?.password) {
     return { ok: false, status: 400, error: 'This account signs in with Google, so there is no password to change' }
   }
+  const { checkPasswordChangeThrottle, clearPasswordChangeFailures, logPasswordChangeThrottled, recordPasswordChangeFailure } =
+    await import('@/lib/login-rate-limit')
+  const throttle = await checkPasswordChangeThrottle(user.id, ip)
+  if (throttle.throttled) {
+    logPasswordChangeThrottled(throttle)
+    return {
+      ok: false,
+      status: 429,
+      error: 'Too many failed attempts. Try again in a little while.',
+      retryAfterSec: throttle.retryAfterSec,
+    }
+  }
   const bcrypt = await import('bcryptjs')
   const ok = await bcrypt.compare(input.current, row.password)
-  if (!ok) return { ok: false, status: 400, error: 'Current password doesn’t match' }
+  if (!ok) {
+    await recordPasswordChangeFailure(user.id, ip)
+    return { ok: false, status: 400, error: 'Current password doesn’t match' }
+  }
+  await clearPasswordChangeFailures(user.id)
   // Deleted, not marked used: usedAt means "consumed by a rotation"
   // and nothing else, so a burned app refresh token presented later
   // reads as unknown, never as reuse (lib/app-auth).
@@ -352,6 +406,11 @@ export async function changePassword(
     prisma.authToken.deleteMany({
       where: { userId: user.id, purpose: APP_REFRESH_PURPOSE, usedAt: null },
     }),
+    // Sever connected Google/Apple identities in the same
+    // transaction (see the module comment): provider sign-in must be
+    // reconnected deliberately after a password change, exactly as
+    // after a password reset.
+    prisma.account.deleteMany({ where: { userId: user.id, provider: { in: ['google', 'apple'] } } }),
   ])
   await sendPasswordChanged(user.email).catch((err) => console.error('[account] password-changed mail', err instanceof Error ? err.message : err))
   return { ok: true }
