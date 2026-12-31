@@ -16,27 +16,42 @@ export type JobName = keyof typeof jobs
 
 let ready: Promise<void> | null = null
 
+/**
+ * Probe-only since the F-13 stage-2 retirement (31 Dec 2026): the
+ * table and its cursor columns exist in production (provisioned by
+ * prisma/sql/20261104_job_watermark.sql plus the sweepId column, and
+ * until now by lazy DDL here), so this only verifies they are there.
+ * The runtime database role must not need DDL rights. A missing
+ * table or column is a loud throw naming what is missing and the SQL
+ * file that provisions it.
+ */
 function ensureTable(): Promise<void> {
   if (!ready) {
     ready = (async () => {
-      await prisma.$executeRaw`
-        CREATE TABLE IF NOT EXISTS "JobWatermark" (
-          "job" TEXT NOT NULL,
-          "cursorAt" TIMESTAMP(3) NOT NULL,
-          "cursorPage" INTEGER NOT NULL DEFAULT 0,
-          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          CONSTRAINT "JobWatermark_pkey" PRIMARY KEY ("job")
+      try {
+        await prisma.$queryRaw`SELECT 1 FROM "JobWatermark" LIMIT 1`
+      } catch (err) {
+        throw new Error(
+          '[job-watermark] required table "JobWatermark" is missing or unreadable. ' +
+          'Provision it as the database owner (prisma/sql/20261104_job_watermark.sql and ' +
+          'prisma/sql/20261231_ensure_aux_tables.sql, after a snapshot); the app no ' +
+          `longer creates tables at runtime. Probe error: ${err instanceof Error ? err.message : String(err)}`,
         )
-      `
-      await prisma.$executeRaw`
-        ALTER TABLE "JobWatermark" ADD COLUMN IF NOT EXISTS "cursorPage" INTEGER NOT NULL DEFAULT 0
-      `
-      await prisma.$executeRaw`
-        ALTER TABLE "JobWatermark" ADD COLUMN IF NOT EXISTS "cursorPageSize" INTEGER NOT NULL DEFAULT 0
-      `
-      await prisma.$executeRaw`
-        ALTER TABLE "JobWatermark" ADD COLUMN IF NOT EXISTS "sweepId" TEXT NOT NULL DEFAULT ''
-      `
+      }
+      for (const column of ['cursorPage', 'cursorPageSize', 'sweepId'] as const) {
+        const rows = await prisma.$queryRaw<{ column_name: string }[]>`
+          SELECT column_name FROM information_schema.columns
+          WHERE table_name = 'JobWatermark' AND column_name = ${column}
+          LIMIT 1
+        `
+        if (!rows.length) {
+          throw new Error(
+            `[job-watermark] required column "JobWatermark"."${column}" is missing. ` +
+            'Provision it as the database owner (prisma/sql/20261231_ensure_aux_tables.sql, ' +
+            'after a snapshot); the app no longer alters tables at runtime.',
+          )
+        }
+      }
     })().catch((err) => {
       ready = null
       throw err

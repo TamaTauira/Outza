@@ -81,13 +81,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       targetId: id,
       summary: localReportSummary(reason, outcome.title),
     })
-    // S4, same discipline as the event report route: created reports only
-    // (duplicates and rate-limited attempts return earlier), and the mail
-    // goes only to a signed-in reporter's account address — never the
-    // unverified address typed into the form, which is stored on the
-    // report for follow-up but never mailed (red M2). sendTemplate
-    // excludes QA/fixture addresses.
-    const reporterEmail = me?.email ?? null
+    // S4, same discipline as the event report route: created reports
+    // only (duplicates and rate-limited attempts return earlier). A
+    // signed-in reporter is thanked at their account address; a guest
+    // who supplied an email (stored on the report) is thanked at that
+    // address, bounded by the dedupe and rate limit above and sent via
+    // sendTemplate, which honours suppression and excludes QA/fixture
+    // addresses.
+    const reporterEmail = me?.email ?? (email || null)
     if (reporterEmail) {
       await sendReportThanks(reporterEmail).catch((err) => console.error('[email] report thanks', err instanceof Error ? err.message : err))
     }

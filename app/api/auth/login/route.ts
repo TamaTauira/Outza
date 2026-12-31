@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
-import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
+import { comparePasswordOrDummy } from '@/lib/credential-timing'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,7 +25,9 @@ export async function POST(req: Request) {
     }
   }
   const user = email ? await prisma.user.findUnique({ where: { email } }) : null
-  if (!user?.password || !(await bcrypt.compare(password, user.password))) {
+  // F-15: dummy-hash compare on the no-user / no-password paths, so
+  // refusal timing does not enumerate accounts.
+  if (!(await comparePasswordOrDummy(password, user?.password))) {
     if (email) await recordLoginFailure(email, ip)
     return NextResponse.json({ error: 'Invalid email or password' }, { status: 401 })
   }

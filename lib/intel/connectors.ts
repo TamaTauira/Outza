@@ -15,7 +15,7 @@ const SDMX_CSV = { Accept: 'application/vnd.sdmx.data+csv' }
 const UA = () => ({ 'User-Agent': `Mozilla/5.0 (compatible; VibePeep-Intelligence/1.0; +${siteUrl()})` })
 
 async function absCsv(flow: string, key: string, params: string, attempts = 3, timeoutMs = 90_000) {
-  const { text, attempts: used } = await fetchText(`${ABS}/ABS,${flow}/${key}?${params}`, { headers: SDMX_CSV }, attempts, timeoutMs)
+  const { text, attempts: used } = await fetchText(`${ABS}/ABS,${flow}/${key}?${params}`, { headers: { ...SDMX_CSV, ...UA() } }, attempts, timeoutMs)
   return { rows: parseCsv(text), attempts: used }
 }
 const num = (s?: string) => { if (s == null || s === '') return null; const n = Number(s); return isFinite(n) ? n : null }

@@ -56,16 +56,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       summary: `Listing report: ${reportReasonLabel(reason)} — ${ev.title.slice(0, 80)}`,
     })
     // S4 (board email audit P2-7): thank the reporter at submission. Only
-    // on a created report (duplicates return earlier and send nothing),
-    // and only to a signed-in reporter's account address — the address on
-    // file for the session, never the address typed into the form. A
-    // body-supplied address is unverified: anyone could name a third
-    // party and have the thanks mail sent to them, so it is stored on the
-    // report for follow-up but never mailed (red M2). Anonymous reporters
-    // still get the in-response acknowledgement; they just get no email.
-    // The rate limit above bounds how often anyone can trigger a send,
-    // and sendTemplate excludes QA/fixture addresses.
-    const reporterEmail = me?.email ?? null
+    // on a created report — duplicates and rate-limited attempts return
+    // earlier and send nothing. A signed-in reporter is thanked at
+    // their account address, exactly as before. A guest who supplied an
+    // email (stored on the report) is thanked at that address: the
+    // dedupe above (one open report per reason per event per email)
+    // and the report rate limit bound how often any address can be
+    // mailed this way, and sendReportThanks goes through sendTemplate,
+    // which honours suppression and excludes QA/fixture addresses.
+    const reporterEmail = me?.email ?? (email || null)
     if (reporterEmail) {
       await sendReportThanks(reporterEmail).catch((err) => console.error('[email] report thanks', err instanceof Error ? err.message : err))
     }

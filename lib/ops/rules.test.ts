@@ -73,6 +73,33 @@ test('time conflicts prefer the ticket host, then the newer source', () => {
   if (noTimes.outcome === 'act') assert.equal(noTimes.action, 'close-audit')
 })
 
+test('a repeatedly dismissed identical time conflict surfaces in the digest instead of closing unseen', () => {
+  const base = {
+    kind: 'sources' as const,
+    ticketUrl: 'https://www.ticketmaster.com.au/event/abc',
+    sources: [{ source: 'ticketmaster', refreshedAt: '2026-12-30T00:00:00.000Z' }],
+  }
+  // First, second and third sightings still auto-close as before.
+  for (const repeatCount of [0, 1, 2]) {
+    const ruling = ruleTimeConflict({ ...base, repeatCount })
+    assert.equal(ruling.outcome, 'act', `repeatCount ${repeatCount} should still act`)
+  }
+  // Three prior identical dismissals in 7 days: a person decides.
+  for (const repeatCount of [3, 16]) {
+    const ruling = ruleTimeConflict({ ...base, repeatCount })
+    assert.equal(ruling.outcome, 'digest', `repeatCount ${repeatCount} should reach the digest`)
+    if (ruling.outcome === 'digest') {
+      assert.equal(ruling.approveAction, 'close-audit')
+      assert.equal(ruling.declineAction, 'leave-open')
+      assert.match(ruling.summary, new RegExp(`${repeatCount} times`))
+    }
+  }
+  // The hours flavour is not exempt: a repeat dissenter surfaces too.
+  assert.equal(ruleTimeConflict({ kind: 'hours', sources: [], repeatCount: 3 }).outcome, 'digest')
+  // No repeatCount supplied keeps the original behaviour exactly.
+  assert.equal(ruleTimeConflict(base).outcome, 'act')
+})
+
 test('owner-protected duplicates stay separate unless both are promoted', () => {
   const kept = ruleDuplicateFlagged({ primaryPromoted: true, otherPromoted: false })
   assert.equal(kept.outcome, 'act')

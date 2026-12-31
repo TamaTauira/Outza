@@ -88,8 +88,26 @@ export function ruleTimeConflict(input: {
   organiserUrl?: string | null
   sources: SourceFreshness[]
   thresholds?: Thresholds
+  /**
+   * How many identical TIME_CONFLICT flags for this event (same detail)
+   * were already dismissed in the last 7 days. A source that keeps
+   * dissenting on the same start time is not a one-off disagreement to
+   * auto-close unseen: at three prior dismissals the flag goes to the
+   * ops digest for a person instead of being closed again.
+   */
+  repeatCount?: number
 }): Ruling {
   const thresholds = input.thresholds ?? DEFAULT_THRESHOLDS
+  const repeats = Math.max(0, input.repeatCount ?? 0)
+  if (repeats >= 3) {
+    return digest(
+      `The same start-time disagreement has already been dismissed ${repeats} times in the last 7 days and keeps coming back, so it was not closed unseen again. Approve closes the flag and keeps the current listing. Decline leaves it in the queue.`,
+      'Repeated identical time-conflict dissent needs a person, not another auto-dismissal.',
+      0.5,
+      'close-audit',
+      'leave-open',
+    )
+  }
   if (input.kind === 'hours') {
     // Approve and decline both closed the flag and changed nothing, so
     // there is no decision for a person to make. Hours data is advisory.

@@ -569,6 +569,23 @@ async function loadAudits(
       out.push({ ...base, kind: 'MISSING_COORDS', rule: 'missing_coords', summary: event.title, ruling: null, prepare: () => prepareCoords(row.id, event, budget) })
     } else if (row.action === 'TIME_CONFLICT' && enabled.time_conflict) {
       const hours = /outside .* hours/i.test(row.detail ?? '')
+      // A source dissenting on the same start time again and again was
+      // auto-dismissed unseen every time. Count the identical flags
+      // (same event, same detail) already dismissed in the last 7 days
+      // so the rule can surface a repeat dissenter in the ops digest
+      // instead of closing it a fourth time.
+      const repeatCount = row.eventId
+        ? await prisma.qualityAudit.count({
+          where: {
+            action: 'TIME_CONFLICT',
+            status: 'DISMISSED',
+            eventId: row.eventId,
+            detail: row.detail,
+            id: { not: row.id },
+            createdAt: { gte: new Date(today.getTime() - 7 * 86_400_000) },
+          },
+        })
+        : 0
       out.push({
         ...base,
         kind: 'TIME_CONFLICT',
@@ -580,6 +597,7 @@ async function loadAudits(
           organiserUrl: event?.organiserUrl,
           sources: await sourceFreshness(event?.id, event?.sources ?? []),
           thresholds,
+          repeatCount,
         }),
       })
     } else if (row.action === 'DUPLICATE_FLAGGED' && enabled.duplicate_flagged && event) {

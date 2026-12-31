@@ -76,27 +76,27 @@ test('a short CRON_SECRET is fatal: its floor is proven at its use site', () => 
   assert.deepEqual(result.warnings, [])
 })
 
-test('a short OPS_DIGEST_SECRET is a warning only: its length is unproven', () => {
+test('a short OPS_DIGEST_SECRET is fatal: its length was proven in production logs on 19 Dec 2026', () => {
   const env = completeEnv()
   env.OPS_DIGEST_SECRET = 'short'
   const result = validateCriticalEnv(env)
-  assert.deepEqual(result.fatal, [])
-  assert.deepEqual(result.warnings, ['OPS_DIGEST_SECRET'])
+  assert.deepEqual(result.fatal, ['OPS_DIGEST_SECRET'])
+  assert.deepEqual(result.warnings, [])
 })
 
-test('auth weakness is assessed on the strongest present alias', () => {
+test('auth weakness is fatal and assessed on the strongest present alias', () => {
   // One present alias, short: the group is weak.
   const single = completeEnv()
   single.AUTH_SECRET = 'short'
-  assert.deepEqual(validateCriticalEnv(single).fatal, [])
-  assert.deepEqual(validateCriticalEnv(single).warnings, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+  assert.deepEqual(validateCriticalEnv(single).fatal, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+  assert.deepEqual(validateCriticalEnv(single).warnings, [])
 
   // Both aliases short: the group is weak.
   const bothShort = completeEnv()
   bothShort.AUTH_SECRET = 'short-a'
   bothShort.NEXTAUTH_SECRET = 'short-b'
-  assert.deepEqual(validateCriticalEnv(bothShort).fatal, [])
-  assert.deepEqual(validateCriticalEnv(bothShort).warnings, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+  assert.deepEqual(validateCriticalEnv(bothShort).fatal, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+  assert.deepEqual(validateCriticalEnv(bothShort).warnings, [])
 
   // AUTH_SECRET short + NEXTAUTH_SECRET strong: the strongest alias is
   // at the floor, so there is no weak report at all.
@@ -160,25 +160,35 @@ test('production mode throws for each fatal condition, naming variables and neve
   }
 })
 
-test('production mode does NOT throw for a short OPS_DIGEST_SECRET — it warns by name, canary-free', () => {
+test('production mode throws for a short OPS_DIGEST_SECRET, naming it and never its value', () => {
   const env = { ...completeEnv(), VERCEL_ENV: 'production', OPS_DIGEST_SECRET: WARN_CANARY }
-  const { result, errors } = captureConsole(() => assertCriticalEnv(env))
-  assert.deepEqual(result.fatal, [])
-  assert.deepEqual(result.warnings, ['OPS_DIGEST_SECRET'])
-  assert.equal(errors.length, 1, 'the warning is logged loudly (console.error) in production')
-  assert.ok(errors[0].includes('OPS_DIGEST_SECRET'), 'the warning names the variable')
-  assert.ok(!errors[0].includes(WARN_CANARY), 'no env value may appear in the warning output')
+  assert.throws(
+    () => assertCriticalEnv(env),
+    (err: Error) => err.message.includes('OPS_DIGEST_SECRET') && !err.message.includes(WARN_CANARY),
+  )
 })
 
-test('production mode does NOT throw for a weak auth group — it warns by name, canary-free', () => {
+test('production mode throws for a weak auth group, naming it and never its values', () => {
   const env = { ...completeEnv(), VERCEL_ENV: 'production', AUTH_SECRET: WARN_CANARY, NEXTAUTH_SECRET: 'canary-warn-2' }
-  const { result, errors } = captureConsole(() => assertCriticalEnv(env))
+  assert.throws(
+    () => assertCriticalEnv(env),
+    (err: Error) =>
+      err.message.includes('AUTH_SECRET/NEXTAUTH_SECRET') &&
+      !err.message.includes(WARN_CANARY) &&
+      !err.message.includes('canary-warn-2'),
+  )
+})
+
+test('the alias pair agreeing is a warning at most, never fatal', () => {
+  const env = completeEnv()
+  env.NEXTAUTH_SECRET = env.AUTH_SECRET
+  const result = validateCriticalEnv(env)
   assert.deepEqual(result.fatal, [])
-  assert.deepEqual(result.warnings, ['AUTH_SECRET/NEXTAUTH_SECRET'])
+  assert.deepEqual(result.warnings, ['AUTH_SECRET+NEXTAUTH_SECRET'])
+  // And in production it warns loudly without throwing.
+  const { errors } = captureConsole(() => assertCriticalEnv({ ...env, VERCEL_ENV: 'production' }))
   assert.equal(errors.length, 1)
-  assert.ok(errors[0].includes('AUTH_SECRET'), 'the warning names the auth group')
-  assert.ok(!errors[0].includes(WARN_CANARY), 'no env value may appear in the warning output')
-  assert.ok(!errors[0].includes('canary-warn-2'), 'no env value may appear in the warning output')
+  assert.ok(errors[0].includes('AUTH_SECRET+NEXTAUTH_SECRET'))
 })
 
 test('production mode does NOT throw for a shared pair — it warns by name pair, canary-free', () => {

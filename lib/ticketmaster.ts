@@ -169,6 +169,117 @@ async function fetchWindow(city: CityDef, apiKey: string, start: Date, end: Date
   return saved
 }
 
+/** Normalise a Ticketmaster localTime ("19:30:00" or "19:30") to HH:MM:SS, or null. */
+function tmLocalTime(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim())
+  return m ? `${m[1]}:${m[2]}:${m[3] ?? '00'}` : null
+}
+
+export type TmTimeComparison = {
+  timezone: string | null
+  localDate: string | null
+  localTime: string | null
+  dateTime: string | null
+  /** dateTime rendered in the venue timezone, YYYY-MM-DD. */
+  dateTimeLocalDate: string | null
+  /** dateTime rendered in the venue timezone, HH:MM:SS. */
+  dateTimeLocalTime: string | null
+  timeAgrees: boolean | null
+  dateAgrees: boolean | null
+  /** Null when the comparison cannot be made (missing fields or an
+   *  unusable timezone); false only on a proven disagreement. */
+  agrees: boolean | null
+}
+
+/**
+ * Compare one Discovery event's localDate/localTime against its UTC
+ * dateTime rendered in the venue timezone. Ingest stores localTime;
+ * when the two disagree, one of them is wrong and the stored start
+ * time cannot be trusted blindly — saveTmEvents logs that, and the
+ * admin diagnostic endpoint returns this comparison for a single
+ * event id so a specimen can be inspected live.
+ */
+export function ticketmasterTimeComparison(ev: any): TmTimeComparison {
+  const start = ev?.dates?.start ?? {}
+  const venue = ev?._embedded?.venues?.[0]
+  const timezone =
+    (typeof ev?.dates?.timezone === 'string' && ev.dates.timezone) ||
+    (typeof venue?.timezone === 'string' && venue.timezone) ||
+    null
+  const localDate = typeof start.localDate === 'string' ? start.localDate : null
+  const localTime = tmLocalTime(start.localTime)
+  const dateTime = typeof start.dateTime === 'string' ? start.dateTime : null
+  const out: TmTimeComparison = {
+    timezone,
+    localDate,
+    localTime,
+    dateTime,
+    dateTimeLocalDate: null,
+    dateTimeLocalTime: null,
+    timeAgrees: null,
+    dateAgrees: null,
+    agrees: null,
+  }
+  if (!timezone || !dateTime) return out
+  const instant = new Date(dateTime)
+  if (Number.isNaN(instant.getTime())) return out
+  let parts: Record<string, string>
+  try {
+    parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: timezone,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(instant).map((p) => [p.type, p.value]),
+    )
+  } catch {
+    return out
+  }
+  out.dateTimeLocalDate = `${parts.year}-${parts.month}-${parts.day}`
+  out.dateTimeLocalTime = `${parts.hour}:${parts.minute}:${parts.second}`
+  out.timeAgrees = localTime ? out.dateTimeLocalTime === localTime : null
+  out.dateAgrees = localDate ? out.dateTimeLocalDate === localDate : null
+  const judged = [out.timeAgrees, out.dateAgrees].filter((v): v is boolean => v !== null)
+  out.agrees = judged.length ? judged.every(Boolean) : null
+  return out
+}
+
+/**
+ * The admin diagnostic shape for one Discovery event: the start/end
+ * fields ingest reads, the venue timezone, and the localTime vs
+ * dateTime comparison. Deliberately a field pick, never the raw
+ * payload, so nothing unexpected (and never the API key, which is
+ * not part of the payload) can ride along.
+ */
+export function ticketmasterEventDiagnostic(ev: any) {
+  const pickDates = (d: any) => d == null ? null : {
+    localDate: typeof d.localDate === 'string' ? d.localDate : null,
+    localTime: typeof d.localTime === 'string' ? d.localTime : null,
+    dateTime: typeof d.dateTime === 'string' ? d.dateTime : null,
+    timeTBA: !!d.timeTBA,
+    noSpecificTime: !!d.noSpecificTime,
+  }
+  const venue = ev?._embedded?.venues?.[0]
+  return {
+    id: ev?.id != null ? String(ev.id) : null,
+    name: typeof ev?.name === 'string' ? ev.name : null,
+    dates: {
+      start: pickDates(ev?.dates?.start),
+      end: pickDates(ev?.dates?.end),
+      timezone: typeof ev?.dates?.timezone === 'string' ? ev.dates.timezone : null,
+      status: typeof ev?.dates?.status?.code === 'string' ? ev.dates.status.code : null,
+    },
+    venue: venue ? {
+      name: typeof venue.name === 'string' ? venue.name : null,
+      city: typeof venue.city?.name === 'string' ? venue.city.name : null,
+      timezone: typeof venue.timezone === 'string' ? venue.timezone : null,
+    } : null,
+    comparison: ticketmasterTimeComparison(ev),
+  }
+}
+
 async function saveTmEvents(events: any[], city: CityDef): Promise<number> {
   let saved = 0
   for (const ev of events) {
@@ -224,6 +335,19 @@ async function saveTmEvents(events: any[], city: CityDef): Promise<number> {
       const promoterName: string | null = ev?.promoter?.name ?? ev?.promoters?.[0]?.name ?? null
       const page = usableUrl(ev?.url) ?? (ev?.id ? usableUrl(`https://www.ticketmaster.com.au/event/${encodeURIComponent(String(ev.id))}`) : null)
       const organiserPage = usableUrl(ev?._embedded?.attractions?.[0]?.externalLinks?.homepage?.[0]?.url)
+      // Stored start time comes from localTime, unchanged. When the UTC
+      // dateTime rendered in the venue zone disagrees with it, say so
+      // loudly: a silent disagreement is how a wrong start time sat
+      // unproven. The admin diagnostic endpoint inspects one id live.
+      const tmComparison = ticketmasterTimeComparison(ev)
+      if (tmComparison.agrees === false) {
+        console.warn(
+          `[ticketmaster] localTime/dateTime disagree for event ${ev?.id ?? 'unknown'}: ` +
+          `local ${tmComparison.localDate ?? '?'} ${tmComparison.localTime ?? '?'} vs ` +
+          `dateTime in ${tmComparison.timezone} ${tmComparison.dateTimeLocalDate ?? '?'} ${tmComparison.dateTimeLocalTime ?? '?'}; ` +
+          'storing localTime as before',
+        )
+      }
       const ok = await saveEvent({
         title: ev?.name ?? 'Untitled Event',
         description: preferDescription(ev?.info, ev?.pleaseNote) ?? '',

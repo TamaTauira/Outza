@@ -24,9 +24,10 @@ import { prisma } from '@/lib/prisma'
  * hours — long enough to finish a listing in one sitting, including the
  * emailed-code pause in the community flow — and spent by a single
  * atomic UPDATE ... WHERE usedAt IS NULL, so a replayed or raced token
- * cannot attach a second object. Storage follows the codebase's aux-table
- * pattern (lib/upload-rate-limit, lib/job-watermark): a small table this
- * module creates lazily itself, no Prisma model. Minting fails soft
+ * cannot attach a second object. Storage is a small aux table
+ * (lib/upload-rate-limit, lib/job-watermark pattern), provisioned by
+ * prisma/sql/20261231_ensure_aux_tables.sql and only probed here
+ * since the F-13 stage-2 retirement. Minting fails soft
  * (null, logged): a listing must never fail because its photo token
  * could not be minted — the photo is optional. Peeking and consuming
  * fail CLOSED: a token that cannot be verified is not honoured.
@@ -41,32 +42,26 @@ export function hashGuestUploadToken(token: string): string {
 
 let tableReady: Promise<void> | null = null
 
-/** See lib/upload-rate-limit for why the already-exists race is handled
- *  this way (probe after swallow, never memoise an unverified success). */
-function isAlreadyExistsError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false
-  const e = err as { code?: unknown; message?: unknown; meta?: { code?: unknown } }
-  if (e.code === '23505' || e.meta?.code === '23505') return true
-  return typeof e.message === 'string' && /pg_(class|type)/i.test(e.message) && /duplicate|already exists/i.test(e.message)
-}
-
+/**
+ * Probe-only (F-13 stage-2 retirement, 31 Dec 2026): the table
+ * exists in production, so this only verifies it is there; the
+ * runtime database role must not need DDL rights. A missing table
+ * throws loudly here, and the callers' existing fail-soft /
+ * fail-closed handling decides what that means per door.
+ */
 function ensureTable(): Promise<void> {
   if (!tableReady) {
     tableReady = (async () => {
-      await prisma.$executeRaw`
-        CREATE TABLE IF NOT EXISTS "GuestImageUploadToken" (
-          "tokenHash" TEXT NOT NULL,
-          "kind" TEXT NOT NULL,
-          "listingId" TEXT NOT NULL,
-          "expiresAt" TIMESTAMP(3) NOT NULL,
-          "usedAt" TIMESTAMP(3),
-          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          CONSTRAINT "GuestImageUploadToken_pkey" PRIMARY KEY ("tokenHash")
-        )
-      `.catch(async (err) => {
-        if (!isAlreadyExistsError(err)) throw err
+      try {
         await prisma.$queryRaw`SELECT 1 FROM "GuestImageUploadToken" LIMIT 1`
-      })
+      } catch (err) {
+        throw new Error(
+          '[guest-upload-token] required table "GuestImageUploadToken" is missing or unreadable. ' +
+          'Provision it as the database owner (prisma/sql/20261231_ensure_aux_tables.sql, ' +
+          'after a snapshot); the app no longer creates tables at runtime. ' +
+          `Probe error: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     })().catch((err) => {
       tableReady = null
       throw err

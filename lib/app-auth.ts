@@ -1,9 +1,9 @@
 import 'server-only'
 import { createHash } from 'node:crypto'
-import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { AUTH_ATTEMPT_WINDOW_MS, checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure, takeAuthAttempt } from '@/lib/login-rate-limit'
 import { peekRateLimit, takeRateLimit } from '@/lib/upload-rate-limit'
+import { comparePasswordOrDummy } from '@/lib/credential-timing'
 import { conservativeAge, MIN_AGE, parseBirthYear, under16GeoBlock } from '@/lib/profile-shared'
 import { claimFirstDeclaration, firstDeclarationEffects } from '@/lib/google-onboarding'
 import { deleteAccountWithData } from '@/lib/account-close'
@@ -99,9 +99,10 @@ export async function loginWithPassword(
     : null
   // One generic refusal for unknown address, password-less
   // (Google-created) account and wrong password alike — the web check
-  // door's shape, including its short-circuit (no compare runs when
-  // there is no password to compare against).
-  if (!found?.password || !(await bcrypt.compare(password, found.password))) {
+  // door's shape. F-15: the compare runs against a dummy hash when
+  // there is no stored password, so refusal timing matches the
+  // wrong-password path instead of enumerating accounts.
+  if (!(await comparePasswordOrDummy(password, found?.password))) {
     if (email) await recordLoginFailure(email, ip)
     return { ok: false, status: 401, error: INVALID_CREDENTIALS }
   }

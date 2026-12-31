@@ -4,13 +4,13 @@ import NextAuth from 'next-auth'
 import Credentials from 'next-auth/providers/credentials'
 import Google from 'next-auth/providers/google'
 import { PrismaAdapter } from '@auth/prisma-adapter'
-import bcrypt from 'bcryptjs'
 import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { checkLoginThrottle, clearLoginFailures, logLoginThrottled, loginRequestIp, recordLoginFailure } from '@/lib/login-rate-limit'
 import { creationStampDue } from '@/lib/google-onboarding'
 import { withAccountTokensStripped } from '@/lib/auth-adapter'
 import { GOOGLE_LINK_COOKIE, linkIntentOutcome, resolveGoogleLinkIntent } from '@/lib/google-link'
+import { comparePasswordOrDummy } from '@/lib/credential-timing'
 
 /** How often a live session re-checks its user row (revocation, role, name). */
 const SESSION_REVALIDATE_MS = 60_000
@@ -66,11 +66,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null
         }
         const user = await prisma.user.findUnique({ where: { email } })
-        if (!user?.password) {
-          await recordLoginFailure(email, ip)
-          return null
-        }
-        const ok = await bcrypt.compare(password, user.password)
+        // F-15: one compare per attempt, against a dummy hash when the
+        // address is unknown or password-less, so refusal timing does
+        // not enumerate accounts.
+        const ok = await comparePasswordOrDummy(password, user?.password)
         if (!ok) {
           await recordLoginFailure(email, ip)
           return null

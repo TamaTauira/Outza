@@ -9,7 +9,7 @@ import { formatInvoiceNumber, invoiceNumberFor, proDiscountLine } from '@/lib/in
 import { sponsorshipInvoice } from '@/lib/sponsorship-store'
 import { PromoterAppShell } from '@/components/promoter-shell'
 import { Logo } from '@/components/logo'
-import { businessAbn } from '@/lib/site'
+import { businessAbn, sellerName } from '@/lib/site'
 import { PrintButton } from './print-button'
 
 export const dynamic = 'force-dynamic'
@@ -85,6 +85,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
 
   const total = lines.reduce((s, l) => s + l.cents, 0)
   const gst = Math.round(total / 11)
+  const fromName = sellerName()
   const abn = (businessAbn() ?? '').replace(/\s+/g, '')
   const abnLabel = /^\d{11}$/.test(abn) ? `ABN ${abn.replace(/(\d{2})(\d{3})(\d{3})(\d{3})/, '$1 $2 $3 $4')}` : ''
   const seq = await invoiceNumberFor(id)
@@ -109,7 +110,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         </header>
         {test && <p className="mt-6 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">No card was charged for this purchase. This document is for your records only.</p>}
         <section className="mt-8 grid gap-6 text-sm sm:grid-cols-2">
-          <div className="min-w-0"><p className="text-xs uppercase tracking-wider text-neutral-500">From</p><p className="font-semibold mt-1">VibePeep</p><p className="text-neutral-600">Event promotion services</p>{abnLabel ? <p className="text-neutral-600">{abnLabel}</p> : null}</div>
+          <div className="min-w-0"><p className="text-xs uppercase tracking-wider text-neutral-500">From</p><p className="font-semibold mt-1">{fromName}</p><p className="text-neutral-600">Event promotion services</p>{abnLabel ? <p className="text-neutral-600">{abnLabel}</p> : null}</div>
           <div className="min-w-0"><p className="text-xs uppercase tracking-wider text-neutral-500">Billed to</p><p className="mt-1 font-semibold break-words">{buyer.name || buyer.email}</p>{buyer.name && buyer.email ? <p className="break-all text-neutral-600">{buyer.email}</p> : null}</div>
         </section>
         <table className="mt-8 w-full text-sm">
