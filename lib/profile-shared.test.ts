@@ -7,7 +7,7 @@ import { NextRequest } from 'next/server'
 import { POST } from '../app/api/signup/route'
 import { ProfileFields } from '../components/profile-fields'
 import {
-  aboutYouStatus, ageBandForYear, ageState, conservativeAge, includeInAudience, parseBirthYear, POSTCODE_ERROR, profileDigits, promoterAgeGateApplies,
+  aboutYouStatus, ageBandForYear, ageState, conservativeAge, includeInAudience, isUnder18, parseBirthYear, POSTCODE_ERROR, profileDigits, promoterAgeGateApplies,
   under16GeoBlock, UNDER16_BLOCK_MESSAGE, visibleAboutErrors,
 } from './profile-shared'
 
@@ -240,4 +240,12 @@ test('signup API blocks an EU under-16 before creating an account', async () => 
   assert.equal(res.status, 403)
   const body = await res.json()
   assert.equal(body.error, UNDER16_BLOCK_MESSAGE)
+})
+
+test('isUnder18 agrees with ageState on future/corrupt years', () => {
+  assert.equal(isUnder18(3000, OCT), false, 'future year is unascertained, not a minor')
+  assert.equal(ageState(3000, OCT), 'unascertained')
+  assert.equal(isUnder18(2010, OCT), true)
+  assert.equal(isUnder18(1990, OCT), false)
+  assert.equal(isUnder18(null, OCT), false)
 })

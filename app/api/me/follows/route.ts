@@ -8,6 +8,7 @@ import {
   followAgeGate,
   followMetricAllowed,
   resolveListedVenue,
+  resolveVenueRecord,
   setTagFollow,
   setVenueFollow,
 } from '@/lib/app-follows'
@@ -144,11 +145,16 @@ async function post(req: Request) {
     // Public target: a venue record under either key spelling (its
     // canonical name/city/key win, so spelling variants cannot
     // duplicate the follow), or a venue named on a public listing.
-    const record = await prisma.venue.findFirst({
+    const recordRows = await prisma.venue.findMany({
       where: { OR: [{ key }, { name: { equals: venueName, mode: 'insensitive' }, ...(city ? { city: { equals: city, mode: 'insensitive' } } : {}) }] },
-      orderBy: { id: 'asc' },
+      orderBy: [{ city: 'asc' }, { name: 'asc' }, { key: 'asc' }],
+      take: 50,
       select: { key: true, name: true, city: true },
     })
+    // Same declared ambiguity rule as the listed arm: exact key
+    // wins, else first city/name/key alphabetical — a same-named
+    // record in another city is never picked by row order.
+    const record = resolveVenueRecord(recordRows, { key, city })
     let writeKey = key
     let keys = [key]
     let writeName = venueName
@@ -201,3 +207,4 @@ async function post(req: Request) {
 export async function PUT() { return json({ error: 'Method not allowed' }, { status: 405 }) }
 export async function PATCH() { return json({ error: 'Method not allowed' }, { status: 405 }) }
 export async function DELETE() { return json({ error: 'Method not allowed' }, { status: 405 }) }
+export async function OPTIONS() { return json({ error: 'Method not allowed' }, { status: 405 }) }

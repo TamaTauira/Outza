@@ -7,7 +7,7 @@ import { HELD_BACK_TITLE_NOT } from '@/lib/community-shared'
 import { localDisplayTitle, seriesKeyNorm, titleIsVenueName, venueNameFromAddress } from '@/lib/local-display'
 import { listingPicture } from '@/lib/local-images'
 import { publicUrl } from '@/lib/s3'
-import { imageAssetSelect, type ClientImage } from '@/lib/images/spec'
+import { imageAssetSelect, publicImageAsset } from '@/lib/images/spec'
 import type { LocalDetail } from './[slug]/local-detail-client'
 
 /** Loads a live (approved, not expired) listing from "/local/<slug>-<id>" and its upcoming dates. */
@@ -74,7 +74,12 @@ export const loadLocalListing = cache(async (param: string): Promise<LocalDetail
     schedule = series.schedule
     recurring = series.recurring
   }
-  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl: listingPicture(imagePath, sourceImageUrl, publicUrl, imageLocked), imageAsset: (imageAsset as ClientImage | null) ?? null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring }
+  const imageUrl = listingPicture(imagePath, sourceImageUrl, publicUrl, imageLocked)
+  // The raw asset (pipeline status + variants) never enters the RSC
+  // payload: only the public reconstruction, and null when the
+  // picture itself is locked/absent — variants of a locked source
+  // picture are that picture.
+  return { ...rest, title: localDisplayTitle(l.title), venue, section, imageUrl, imageAsset: imageUrl ? publicImageAsset(imageAsset) : null, listedAt: createdAt.toISOString(), upcoming, schedule, recurring }
 })
 
 /** Old links to a repeat copy of a listing go to the one we keep. */

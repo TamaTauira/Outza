@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { authenticateAppRequest } from '@/lib/app-auth'
-import { nextEventEligibility, nextEventPayload, publicPromoterPayload, safeHttpUrl, type NextEventRow } from '@/lib/app-follows'
+import { compareNextEventCandidates, nextEventEligibility, nextEventPayload, publicPromoterPayload, safeHttpUrl, type NextEventRow } from '@/lib/app-follows'
 import { isPublicPromoterProfile, publicFollowerFilter, publicListingFilter } from '@/lib/public-promoter'
 import { PUBLIC_EVENT_AND } from '@/lib/community-shared'
 import { sydneyToday } from '@/lib/event-store'
@@ -206,7 +206,9 @@ async function get(req: Request) {
         })
       : Promise.resolve([]),
   ])
-  const upcoming = [...promoterCandidates, ...venueCandidates]
+  // Declared ordering: upcoming (date reaches today) before already
+  // ongoing from an earlier date; ongoing is the fallback.
+  const upcoming = [...promoterCandidates, ...venueCandidates].sort((a, b) => compareNextEventCandidates(a, b, today))
   // First candidate per target that survives public shaping; a
   // held-back or hidden row never blocks the real next event.
   const nextByPromoter = new Map<string, ReturnType<typeof nextEventPayload>>()
@@ -259,3 +261,4 @@ async function get(req: Request) {
 export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
 export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
 export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function OPTIONS() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }

@@ -124,10 +124,33 @@ export function safeHttpUrl(value: string | null | undefined): string | null {
  * (@name or name) normalises to the profile URL the web page builds,
  * anything else (a path fragment, a javascript: value) is null.
  */
+const SOCIAL_HOSTS: Record<string, string[]> = {
+  'instagram.com': ['instagram.com', 'www.instagram.com'],
+  'facebook.com': ['facebook.com', 'www.facebook.com', 'm.facebook.com', 'fb.com', 'www.fb.com'],
+  'threads.net': ['threads.net', 'www.threads.net'],
+  'tiktok.com': ['tiktok.com', 'www.tiktok.com'],
+  'x.com': ['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'],
+  'twitter.com': ['twitter.com', 'www.twitter.com', 'x.com', 'www.x.com'],
+  'youtube.com': ['youtube.com', 'www.youtube.com', 'm.youtube.com'],
+  'linkedin.com': ['linkedin.com', 'www.linkedin.com'],
+}
+
 export function safeSocialUrl(value: string | null | undefined, host: string): string | null {
   if (!value) return null
   const trimmed = value.trim()
-  if (/^https?:\/\//i.test(trimmed)) return safeHttpUrl(trimmed)
+  if (/^https?:\/\//i.test(trimmed)) {
+    // Host allowlist per network: a stored URL for another host —
+    // including userinfo tricks (https://instagram.com@evil.example)
+    // and lookalikes (instagram.com.evil.example) — is not this
+    // network's profile link and never leaves.
+    const clean = safeHttpUrl(trimmed)
+    if (!clean) return null
+    let url: URL
+    try { url = new URL(clean) } catch { return null }
+    if (url.username || url.password || url.port) return null
+    const allowed = SOCIAL_HOSTS[host.toLowerCase()] ?? [host.toLowerCase()]
+    return allowed.includes(url.hostname.toLowerCase()) ? clean : null
+  }
   const handle = trimmed.replace(/^@/, '')
   // Dot-only / dot-edged handles ('..', '.name', 'name..x') resolve
   // as path traversal against the profile host, never as a profile.
@@ -284,6 +307,7 @@ export type BoardCardRow = {
  * the card is picked field by field.
  */
 export function boardCardPayload(event: BoardCardRow) {
+  const imageUrl = safeHttpUrl(event.imageUrl)
   return {
     id: event.id,
     title: event.title,
@@ -308,16 +332,18 @@ export function boardCardPayload(event: BoardCardRow) {
     priceMax: event.priceMax,
     ticketUrl: safeHttpUrl(event.ticketUrl),
     sourceUrl: safeHttpUrl(event.sourceUrl),
-    imageUrl: safeHttpUrl(event.imageUrl),
-    imageWidth: event.imageWidth ?? null,
-    imageHeight: event.imageHeight ?? null,
-    imageColor: event.imageColor ?? null,
-    imageBlur: event.imageBlur ?? null,
+    imageUrl,
+    // Picture-derived fields clear with a redacted/absent picture:
+    // the blur is a miniature of it.
+    imageWidth: imageUrl ? event.imageWidth ?? null : null,
+    imageHeight: imageUrl ? event.imageHeight ?? null : null,
+    imageColor: imageUrl ? event.imageColor ?? null : null,
+    imageBlur: imageUrl ? event.imageBlur ?? null : null,
     // A redacted/absent image must not survive through a derivative
     // manifest, and pipeline internals never leave (board-feed
     // shaping already sanitises; this is the door-side twin).
-    imageDisplay: event.imageUrl ? publicDisplayManifest(event.imageDisplay) : null,
-    imageAsset: event.imageUrl ? publicImageAsset(event.imageAsset as Parameters<typeof publicImageAsset>[0]) : null,
+    imageDisplay: imageUrl ? publicDisplayManifest(event.imageDisplay) : null,
+    imageAsset: imageUrl ? publicImageAsset(event.imageAsset as Parameters<typeof publicImageAsset>[0]) : null,
     latitude: event.latitude,
     longitude: event.longitude,
   }
@@ -512,6 +538,50 @@ export function resolveListedVenue(
     a.city.toLowerCase().localeCompare(b.city.toLowerCase()) ||
     a.venueName.toLowerCase().localeCompare(b.venueName.toLowerCase()))
   return { venueName: sorted[0].venueName, city: sorted[0].city }
+}
+
+export type VenueRecordRow = { key: string; name: string; city: string }
+
+/**
+ * Resolve a caller-named venue against venue RECORDS, the twin of
+ * resolveListedVenue with the same declared ambiguity rule: an exact
+ * key match wins; otherwise a supplied city must agree, and with no
+ * city and same-named records in several cities the first city, then
+ * name, then key, alphabetical (case-insensitive) wins — never
+ * whichever row the database returned first.
+ */
+export function resolveVenueRecord(
+  rows: VenueRecordRow[],
+  input: { key: string; city: string | null | undefined },
+): VenueRecordRow | null {
+  const byKey = rows.find((row) => row.key === input.key)
+  if (byKey) return byKey
+  const wanted = (input.city ?? '').trim().toLowerCase()
+  const pool = rows.filter((row) => row.name?.trim() && row.city?.trim() && (!wanted || row.city.trim().toLowerCase() === wanted))
+  if (!pool.length) return null
+  return [...pool].sort((a, b) =>
+    a.city.toLowerCase().localeCompare(b.city.toLowerCase()) ||
+    a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
+    a.key.toLowerCase().localeCompare(b.key.toLowerCase()))[0]
+}
+
+/**
+ * Next-event ordering, declared: an event that has not started yet
+ * (its date reaches today) is the next event ahead of one already
+ * ongoing from an earlier date — "next" means upcoming, and the
+ * ongoing run is the fallback when nothing upcoming survives.
+ * Within each bucket: date, then time (untimed last), then id.
+ */
+export function compareNextEventCandidates(
+  a: { date: Date; time: string | null; id: string },
+  b: { date: Date; time: string | null; id: string },
+  today: Date,
+): number {
+  const bucket = (row: { date: Date }) => (row.date.getTime() >= today.getTime() ? 0 : 1)
+  return bucket(a) - bucket(b) ||
+    a.date.getTime() - b.date.getTime() ||
+    (a.time ?? '99:99').localeCompare(b.time ?? '99:99') ||
+    a.id.localeCompare(b.id)
 }
 
 /**

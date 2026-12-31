@@ -296,18 +296,29 @@ test('the map counts hold at the boundaries: empty set, none pinned, all pinned'
 test('board shaping nulls derivative manifests with a redacted image and strips internals', () => {
   const redacted = sanitiseBoardImage({
     imageUrl: null,
+    imageWidth: 1200, imageHeight: 900, imageColor: '#a33', imageBlur: 'data:image/webp;base64,KIDS',
     imageDisplay: { v: 1, base: 'https://cdn.example/kids', widths: [480], attempts: 1, hash: 'h' },
     imageAsset: { status: 'OK', width: 10, height: 10, variants: { base: 'https://cdn.example/kids', sizes: { card: [400] } } },
   })
   assert.equal(redacted.imageDisplay, null)
   assert.equal(redacted.imageAsset, null)
+  // Picture-derived fields clear too: blur is a miniature of the
+  // redacted picture, colour/dimensions describe it.
+  assert.equal(redacted.imageBlur, null)
+  assert.equal(redacted.imageColor, null)
+  assert.equal(redacted.imageWidth, null)
+  assert.equal(redacted.imageHeight, null)
+  assert.ok(!JSON.stringify(redacted).includes('KIDS'))
 
   const kept = sanitiseBoardImage({
     imageUrl: 'https://img.example/poster.jpg',
+    imageWidth: 800, imageHeight: 600, imageColor: '#123', imageBlur: 'data:image/webp;base64,OK',
     imageDisplay: { v: 1, base: 'https://cdn.example/poster', widths: [480, 960], attempts: 2, hash: 'h', failed: false },
     imageAsset: { status: 'ENHANCED', width: 800, height: 600, variants: { base: 'https://cdn.example/poster', sizes: { card: [400] } } },
   })
   assert.deepEqual(kept.imageDisplay, { v: 1, base: 'https://cdn.example/poster', widths: [480, 960] })
+  assert.equal(kept.imageBlur, 'data:image/webp;base64,OK', 'present image keeps its placeholder fields')
+  assert.equal(kept.imageColor, '#123')
   assert.deepEqual(kept.imageAsset, {
     width: 800, height: 600,
     variants: { base: 'https://cdn.example/poster', sizes: { card: [400] } },

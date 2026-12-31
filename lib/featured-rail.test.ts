@@ -140,10 +140,10 @@ test('a thin rail fills to the floor with upcoming events that have images', () 
   const sponsored = [paid({ id: 'paid-nov', date: '2026-11-07T00:00:00.000Z' })]
   const items = rail({ upcoming, imaged, sponsored, nowMinutes: 10 * 60 })
   const organic = items.filter((row) => !row.sponsored)
-  assert.deepEqual(ids(organic), ['only', 'pic-soon', 'pic-extra', 'pic-mid'])
+  assert.deepEqual(ids(organic), ['only', 'pic-soon', 'pic-extra', 'pic-fifth'], 'asset-only pic-mid is not imaged: its asset nulls with the absent image')
   assert.equal(organic.length, CROWD_FLOOR)
   assert.ok(items.some((row) => row.id === 'paid-nov' && row.sponsored && row.tier === 'GOLD'))
-  assert.equal(items.some((row) => ['blank', 'failed', 'pic-late', 'pic-fifth'].includes(row.id)), false)
+  assert.equal(items.some((row) => ['blank', 'failed', 'pic-late', 'pic-mid'].includes(row.id)), false)
 })
 
 test('paid placements on now lead, and later paid placements stay in package order', () => {

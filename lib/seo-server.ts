@@ -7,7 +7,7 @@ import { isDbSaturation, withServerStatementTimeout } from '@/lib/db-guard'
 import { CITIES, boardCitiesFor, cityDef, suburbIsVenueName, type CityDef } from '@/lib/cities'
 import { BOARD_SCAN_MAX_RAW, BOARD_SCAN_TAKE } from '@/lib/board-feed'
 import { imageAssetSelect, variantUrl, type VariantManifest } from '@/lib/images/spec'
-import { eventPictureSelect } from '@/lib/images/display-spec'
+import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { placeholderAbsolute } from '@/lib/placeholders'
 import { presentListing } from '@/lib/categories'
 import { stripTrackingParams } from '@/lib/listing-link'
@@ -632,7 +632,11 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
     // a gather under the threshold is a healthy read and stays silent.
     const gatherTotalMs = Date.now() - gatherStartedAt
     if (gatherTotalMs >= 250) console.info('[guide-gather]', JSON.stringify({ city: city.name, topic: opts.topic ?? null, suburb: opts.suburb ?? null, take, rows: rows.length, total, fetchMs: gatherFetchMs, shapeMs: gatherShapeMs, rereadMs: gatherRereadMs, titlesMs: Date.now() - titlesStartedAt, totalMs: gatherTotalMs }))
-    return { events, total, from, to, titles, degraded: truncated, rereadNulled }
+    // Public shaping at the slice boundary (guides + city/topic RSC
+    // payloads): manifests rebuilt public, and every picture-derived
+    // field nulled when the image is absent — the raw asset/display
+    // (status, attempts, hash, blur) never reaches a client payload.
+    return { events: events.map((e) => sanitisePublicImage(e)), total, from, to, titles, degraded: truncated, rereadNulled }
   } catch (err) {
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
@@ -1102,7 +1106,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v1'],
+  ['landing-data-v2'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1539,6 +1543,10 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
 
 /** The event's own photo (largest image-asset variant, else the stored image URL), or null when the event has no photo and share surfaces fall back to holding art. */
 export function eventPhotoUrl(ev: { imageUrl?: string | null; imageAsset?: { variants?: unknown; status?: string } | null }, origin: string): string | null {
+  // No picture, no derivative: an asset whose imageUrl was redacted
+  // or never existed must not surface through its variants (JSON-LD
+  // / share image included) — the board's rule, at this reader too.
+  if (!ev.imageUrl) return null
   const m = ev.imageAsset?.variants as VariantManifest | null | undefined
   const w = m?.sizes?.hero?.at(-1) ?? m?.sizes?.featured?.at(-1)
   if (m && w) {

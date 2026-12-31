@@ -317,9 +317,10 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
     }
   }
   // +21 function handlers: explicit no-store PUT/PATCH/DELETE 405s on the
-  // seven follow/public doors (RED #784 Low 4).
-  assert.deepEqual(handlerForms, { function: 278, const: 6, destructured: 2 }, 'handler forms')
-  assert.deepEqual(methods, { GET: 107, POST: 133, PUT: 9, PATCH: 21, DELETE: 15, HEAD: 1 }, 'handler methods')
+  // seven follow/public doors (RED #784 Low 4); +7 OPTIONS twins
+  // (RED #785 follow-forward) so the framework default never answers.
+  assert.deepEqual(handlerForms, { function: 285, const: 6, destructured: 2 }, 'handler forms')
+  assert.deepEqual(methods, { GET: 107, POST: 133, PUT: 9, PATCH: 21, DELETE: 15, HEAD: 1, OPTIONS: 7 }, 'handler methods')
   assert.deepEqual(
     readerForms,
     { 'req.json': 70, 'req.text': 3, 'req.formData': 5, readJsonBodyCapped: 30, readJsonBodyCharCapped: 2 },

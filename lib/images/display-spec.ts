@@ -153,8 +153,11 @@ export function publicDisplayManifest(value: unknown): DisplayManifest | null {
  * by reconstruction (publicDisplayManifest / publicImageAsset pick
  * fields), so unknown nested keys cannot ride along.
  */
-export function sanitisePublicImage<T extends { imageUrl?: string | null; imageDisplay?: unknown; imageAsset?: unknown }>(row: T): T {
-  if (!row.imageUrl) return { ...row, imageDisplay: null, imageAsset: null }
+export function sanitisePublicImage<T extends { imageUrl?: string | null; imageDisplay?: unknown; imageAsset?: unknown; imageWidth?: number | null; imageHeight?: number | null; imageColor?: string | null; imageBlur?: string | null }>(row: T): T {
+  // Picture-derived fields clear with the picture: the blur is a
+  // miniature of the redacted image and colour/dimensions describe
+  // it, so none may ride along when imageUrl is absent/redacted.
+  if (!row.imageUrl) return { ...row, imageDisplay: null, imageAsset: null, imageWidth: null, imageHeight: null, imageColor: null, imageBlur: null }
   return {
     ...row,
     imageDisplay: publicDisplayManifest(row.imageDisplay),
