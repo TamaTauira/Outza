@@ -77,7 +77,9 @@ test('verification rejects wrong audience, issuer, expiry and tampering', () => 
   assert.deepEqual(verifyAppleIdentityToken(appleToken({}, { expiresIn: -10 }), [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
   const [h, , s] = appleToken().split('.')
   const forged = Buffer.from(JSON.stringify({ sub: 'victim', iss: APPLE_ISSUER, aud: AUDIENCE, exp: Math.floor(Date.now() / 1000) + 600, email: 'victim@example.com', email_verified: true })).toString('base64url')
-  assert.deepEqual(verifyAppleIdentityToken(`${h}.${forged}.${s}`, [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
+  // A signature failure reports unknown-key so the caller refetches
+  // once (floor-bounded) in case the cached key rotated away.
+  assert.deepEqual(verifyAppleIdentityToken(`${h}.${forged}.${s}`, [AUDIENCE], [jwk], RAW_NONCE), { ok: false, reason: 'unknown-key' })
   // No configured audience: nothing verifies, however good the token.
   assert.deepEqual(verifyAppleIdentityToken(appleToken(), [], [jwk], RAW_NONCE), { ok: false, reason: 'invalid' })
 })
@@ -217,4 +219,36 @@ test('JWKS cacheability requires a usable RSA signing key', () => {
   const unusable = { keys: [{ kid: 'k', kty: 'EC' }], fetchedAt: t0, lastAttemptAt: t0 }
   assert.equal(appleJwksUsableKeys(unusable, t0), null)
   assert.equal(appleJwksStaleFallback(unusable, t0), null)
+})
+
+test('JWKS usability requires a parseable, strong RSA key with honest key_ops', () => {
+  const weak = generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey.export({ format: 'jwk' }) as AppleJwk
+  weak.kid = 'weak-key'
+  assert.equal(appleJwksCacheable([weak]), false, 'a 1024-bit modulus is not a signing key this door trusts')
+  assert.equal(appleJwksCacheable([{ ...jwk, n: 'not!base64url' }]), false, 'unparseable modulus')
+  assert.equal(appleJwksCacheable([{ ...jwk, n: `${jwk.n}=` }]), false, 'padded modulus is not canonical')
+  assert.equal(appleJwksCacheable([{ ...jwk, e: 'AQ' }]), false, 'e=1')
+  assert.equal(appleJwksCacheable([{ ...jwk, e: 'Ag' }]), false, 'even e')
+  assert.equal(appleJwksCacheable([{ ...jwk, e: Buffer.alloc(16, 0xff).toString('base64url') }]), false, 'absurd exponent size')
+  assert.equal(appleJwksCacheable([{ ...jwk, key_ops: 'verify' }]), false, 'key_ops must be an array')
+  assert.equal(appleJwksCacheable([{ ...jwk, key_ops: ['sign'] }]), false)
+  assert.equal(appleJwksCacheable([{ ...jwk, key_ops: ['verify', 'encrypt'] }]), false)
+  assert.equal(appleJwksCacheable([{ ...jwk, key_ops: [42] }]), false)
+  assert.equal(appleJwksCacheable([{ ...jwk, key_ops: ['verify'] }]), true)
+  assert.equal(appleJwksCacheable([jwk]), true)
+})
+
+test('duplicate kids are all tried, and a signature failure asks for a refetch', () => {
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ format: 'jwk' }) as AppleJwk
+  other.kid = 'test-key-1'
+  // The wrong key leads the set under the same kid; the real key
+  // behind it must still verify the token.
+  const result = verifyAppleIdentityToken(appleToken(), [AUDIENCE], [other, jwk], RAW_NONCE)
+  assert.equal(result.ok, true)
+  // Neither candidate verifies: unknown-key, so the caller
+  // refetches once instead of refusing on a possibly stale set.
+  assert.deepEqual(
+    verifyAppleIdentityToken(appleToken(), [AUDIENCE], [other], RAW_NONCE),
+    { ok: false, reason: 'unknown-key' },
+  )
 })

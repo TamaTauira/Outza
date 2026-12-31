@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { GOOGLE_LINK_COOKIE } from '@/lib/google-link'
+import { GOOGLE_LINK_COOKIE, cookieClearOptions } from '@/lib/google-link'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,6 +15,6 @@ export async function POST() {
   const me = await getSessionUser()
   if (!me) return unauthorized()
   const res = NextResponse.json({ ok: true })
-  res.cookies.set(GOOGLE_LINK_COOKIE, '', { path: '/', maxAge: 0 })
+  res.cookies.set(GOOGLE_LINK_COOKIE, '', cookieClearOptions(GOOGLE_LINK_COOKIE, process.env.NODE_ENV === 'production'))
   return res
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { encode } from 'next-auth/jwt'
-import { GOOGLE_LINK_COOKIE, googleLinkIntent, hasSessionCookie, linkIntentOutcome, resolveGoogleLinkIntent, sessionCookieNames, verifyGoogleLinkIntent } from './google-link'
+import { GOOGLE_LINK_COOKIE, cookieClearOptions, googleLinkIntent, hasSessionCookie, linkIntentOutcome, resolveGoogleLinkIntent, sessionCookieNames, verifyGoogleLinkIntent } from './google-link'
 
 // Google account linking (owner decision 2026-12-14): the dangerous
 // email-match linking is off, and joining Google to an account is a
@@ -132,4 +132,29 @@ test('hasSessionCookie sees whole and chunked session cookies, not cleared ones'
     ]),
     ['authjs.session-token.0', 'authjs.session-token.1'],
   )
+})
+
+test('a refused __Secure session cookie clears with the attributes the browser demands', () => {
+  // Without Secure the browser drops the clear of a __Secure-
+  // cookie, the refused cookie survives, and Google sign-in loops
+  // into the same fail-closed refusal forever.
+  for (const production of [true, false]) {
+    assert.deepEqual(cookieClearOptions('__Secure-authjs.session-token', production), {
+      path: '/',
+      maxAge: 0,
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: true,
+    })
+    assert.equal(cookieClearOptions('__Secure-authjs.session-token.0', production).secure, true, 'chunks too')
+    assert.equal(cookieClearOptions('__Host-authjs.session-token', production).secure, true)
+  }
+  assert.equal(cookieClearOptions('authjs.session-token', true).secure, true, 'production clears secure')
+  assert.equal(cookieClearOptions('authjs.session-token', false).secure, false, 'local http dev still clears')
+  assert.equal(cookieClearOptions(GOOGLE_LINK_COOKIE, true).secure, true)
+  // And auth.ts actually clears through the helper — no bare clear
+  // of a session cookie remains to be dropped by the browser.
+  const auth = read('../auth.ts')
+  assert.ok(auth.includes('cookieClearOptions(name, secureCookies)'), 'refused session clear carries attributes')
+  assert.ok(!auth.includes("store.set(name, '', { path: '/', maxAge: 0 })"), 'no bare session clear')
 })

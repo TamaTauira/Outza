@@ -138,13 +138,39 @@ export async function peekRateLimit(key: string, windowMs: number, now = new Dat
  *  over must not decrement the fresh window's count (that would hand
  *  back an attempt somebody else just spent). The password-change
  *  throttle reserves before the bcrypt compare and refunds on
- *  success, so only failures stay counted. */
-export async function refundRateLimit(key: string, windowStart: Date): Promise<void> {
+ *  success, so only failures stay counted.
+ *
+ *  Idempotent per `refundId`: the caller retries a refund whose
+ *  outcome is ambiguous (a store error may land after the decrement
+ *  committed), and a bare decrement would then refund twice,
+ *  erasing a real failure from the count. The decrement therefore
+ *  rides a one-shot marker row in the same table — inserted in the
+ *  same statement, ON CONFLICT DO NOTHING — and only the attempt
+ *  that actually inserts the marker decrements. Retries of the
+ *  same logical refund reuse its id and are no-ops; each distinct
+ *  refund mints its own. Markers are swept once their window is a
+ *  week old (the retry loop they guard finishes in seconds), in
+ *  the same statement, so the table does not grow without bound. */
+export async function refundRateLimit(key: string, windowStart: Date, refundId: string): Promise<void> {
   await ensureTable()
+  const now = new Date()
+  const markerCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
   await prisma.$executeRaw`
+    WITH marker AS (
+      INSERT INTO "UploadRateLimit" ("key", "windowStart", "count", "updatedAt")
+      VALUES (${`rate-refund:${refundId}`}, ${windowStart}, 0, ${now})
+      ON CONFLICT ("key") DO NOTHING
+      RETURNING "key"
+    ),
+    sweep AS (
+      DELETE FROM "UploadRateLimit"
+      WHERE "key" LIKE 'rate-refund:%' AND "windowStart" < ${markerCutoff}
+      RETURNING "key"
+    )
     UPDATE "UploadRateLimit"
-    SET "count" = GREATEST("count" - 1, 0), "updatedAt" = ${new Date()}
+    SET "count" = GREATEST("count" - 1, 0), "updatedAt" = ${now}
     WHERE "key" = ${key} AND "windowStart" = ${windowStart}
+      AND EXISTS (SELECT 1 FROM marker)
   `
 }
 

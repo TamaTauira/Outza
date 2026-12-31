@@ -1,6 +1,7 @@
 import { NextResponse, after } from 'next/server'
 import { asBody, authenticateAppRequest, declareBirthYear } from '@/lib/app-auth'
 import { sendWelcome } from '@/lib/customer-mail'
+import { BIRTH_YEAR_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,7 +18,11 @@ const NO_STORE = { 'cache-control': 'no-store' }
 export async function POST(req: Request) {
   const me = await authenticateAppRequest(req)
   if (!me) return NextResponse.json({ error: 'Please sign in to do that.' }, { status: 401, headers: NO_STORE })
-  const body = asBody(await req.json().catch(() => null))
+  const capped = await readJsonBodyCapped(req, BIRTH_YEAR_BODY_MAX_BYTES)
+  if (!capped.ok && capped.tooLarge) {
+    return NextResponse.json({ error: 'That request is too large.' }, { status: 413, headers: NO_STORE })
+  }
+  const body = asBody(capped.ok ? capped.value : null)
   const result = await declareBirthYear(me.id, body.birthYear, req.headers.get('x-vercel-ip-country'))
   if (!result.ok) {
     return NextResponse.json(

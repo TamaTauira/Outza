@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
 import { CATEGORIES } from '@/lib/categories'
 import { venueKey } from '@/lib/together'
+import { FOLLOWS_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,7 +36,11 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  const body = await req.json().catch(() => ({}))
+  const capped = await readJsonBodyCapped(req, FOLLOWS_BODY_MAX_BYTES)
+  if (!capped.ok && capped.tooLarge) {
+    return NextResponse.json({ error: 'That request is too large.' }, { status: 413 })
+  }
+  const body = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as Record<string, any>
   const follow = body.follow !== false
   if (body.kind === 'tag') {
     const tag = typeof body.value === 'string' ? body.value.trim() : ''

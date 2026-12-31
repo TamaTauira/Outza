@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { getSessionUser, unauthorized } from '@/lib/session'
-import { GOOGLE_LINK_COOKIE, GOOGLE_LINK_RETURNS, GOOGLE_LINK_TTL_MS, googleLinkIntent, type GoogleLinkReturn } from '@/lib/google-link'
+import { GOOGLE_LINK_COOKIE, GOOGLE_LINK_RETURNS, GOOGLE_LINK_TTL_MS, cookieClearOptions, googleLinkIntent, type GoogleLinkReturn } from '@/lib/google-link'
 import { GOOGLE_LINK_BODY_MAX_BYTES, readJsonBodyCapped } from '@/lib/request-body'
 
 export const dynamic = 'force-dynamic'
@@ -37,10 +37,18 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await getSessionUser()
   if (!me) return unauthorized()
-  // Bounded read: an oversized or malformed body falls through as
-  // an empty body, so the refusal below is exactly the one a
-  // malformed body always got — no new shape, no unbounded buffer.
+  // Bounded read, honest refusal: an oversized or malformed body
+  // must not mint an intent on a defaulted returnTo and report
+  // success — the caller asked for one settings surface and would
+  // land on another, or on no refusal at all. Only a genuinely
+  // empty body keeps the /account default.
   const capped = await readJsonBodyCapped(req, GOOGLE_LINK_BODY_MAX_BYTES)
+  if (!capped.ok && !capped.empty) {
+    return NextResponse.json(
+      { error: capped.tooLarge ? 'That request is too large.' : 'Invalid request.' },
+      { status: capped.tooLarge ? 413 : 400 },
+    )
+  }
   const b = (capped.ok && capped.value && typeof capped.value === 'object' ? capped.value : {}) as { returnTo?: unknown }
   const returnTo: GoogleLinkReturn = GOOGLE_LINK_RETURNS.includes(b.returnTo as GoogleLinkReturn) ? (b.returnTo as GoogleLinkReturn) : '/account'
   const res = NextResponse.json({ ok: true })
@@ -69,6 +77,6 @@ export async function DELETE() {
   // Burn any live connect intent too: a leftover intent must never
   // silently re-link the identity the person just disconnected.
   const res = NextResponse.json({ ok: true })
-  res.cookies.set(GOOGLE_LINK_COOKIE, '', { path: '/', maxAge: 0 })
+  res.cookies.set(GOOGLE_LINK_COOKIE, '', cookieClearOptions(GOOGLE_LINK_COOKIE, process.env.NODE_ENV === 'production'))
   return res
 }

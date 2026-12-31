@@ -126,6 +126,32 @@ export function hasSessionCookie(pairs: readonly CookiePair[]): boolean {
   )
 }
 
+/**
+ * The attributes a cookie CLEAR must carry to actually clear. A
+ * `__Secure-` (or `__Host-`) prefixed cookie is only honoured by
+ * the browser when the Set-Cookie carries `Secure` (and, for
+ * `__Host-`, `Path=/` with no Domain) — a bare
+ * `name=; Path=/; Max-Age=0` clear is silently dropped, the refused
+ * session cookie survives, and every Google retry trips the same
+ * fail-closed check forever. The clear therefore mirrors the
+ * attributes the cookie was set with: httpOnly, sameSite lax,
+ * path /, and secure whenever the name's prefix demands it or the
+ * deployment is production (where the session cookie is
+ * `__Secure-` prefixed in the first place).
+ */
+export function cookieClearOptions(
+  name: string,
+  production: boolean,
+): { path: '/'; maxAge: 0; httpOnly: true; sameSite: 'lax'; secure: boolean } {
+  return {
+    path: '/',
+    maxAge: 0,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: production || name.startsWith('__Secure-') || name.startsWith('__Host-'),
+  }
+}
+
 /** The session cookie names present, for clearing a refused one so
  *  the person's retry starts from a clean signed-out state instead
  *  of tripping the same fail-closed check forever. */
