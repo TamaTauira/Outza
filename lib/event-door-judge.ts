@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma'
-import { isPublicEventRow, isSchoolTreatmentRow, redactCommunityPublic, titleHeldBack } from '@/lib/community-shared'
+import { isCancelledStatus, isPublicEventRow, isSchoolTreatmentRow, redactCommunityPublic, titleHeldBack } from '@/lib/community-shared'
 import { eventPath } from '@/lib/seo'
 
 export const EVENT_DOOR_SELECT = {
@@ -27,6 +27,59 @@ function pathFor(row: DoorRow): string {
   return isSchoolTreatmentRow(row) ? `/events/listing-${row.id}` : eventPath(redactCommunityPublic(row))
 }
 
+
+/**
+ * Deep-chain cost (RED 793 M7): one recursive query resolves
+ * the whole duplicate chain (cycle-guarded in SQL, 32 hops),
+ * instead of up to 32 sequential round trips per redirect,
+ * share-link or detail request. Rows return in hop order;
+ * callers judge every intermediate whole. Null on any failure.
+ */
+export async function resolveDuplicateChain(startId: string, firstId: string): Promise<DoorRow[] | null> {
+  try {
+    const rows = await prisma.$queryRaw<DoorRow[]>`
+      WITH RECURSIVE chain AS (
+        SELECT id, title, description, "venueName", "venueAddress", "organiserName",
+          "communityKey", "communityFlags", "locationVisibility", "childrenInImage",
+          "imageKidSafe", suburb, "deletedAt", "approvalState", hidden,
+          "moderationStatus", status, "duplicateOfId", 0 AS depth, ARRAY[id] AS path
+        FROM "Event" WHERE id = ${firstId}
+        UNION ALL
+        SELECT e.id, e.title, e.description, e."venueName", e."venueAddress", e."organiserName",
+          e."communityKey", e."communityFlags", e."locationVisibility", e."childrenInImage",
+          e."imageKidSafe", e.suburb, e."deletedAt", e."approvalState", e.hidden,
+          e."moderationStatus", e.status, e."duplicateOfId", c.depth + 1, c.path || e.id
+        FROM "Event" e JOIN chain c ON e.id = c."duplicateOfId"
+        WHERE c.depth < 32 AND NOT (e.id = ANY(c.path)) AND e.id <> ${startId}
+      )
+      SELECT id, title, description, "venueName", "venueAddress", "organiserName",
+        "communityKey", "communityFlags", "locationVisibility", "childrenInImage",
+        "imageKidSafe", suburb, "deletedAt", "approvalState", hidden,
+        "moderationStatus", status, "duplicateOfId"
+      FROM chain ORDER BY depth ASC
+    `
+    if (!rows.length) return null
+    const last = rows[rows.length - 1]
+    // Chain must terminate: a live pointer past the hop cap, a
+    // cycle back to the start, or a missing next row all fail.
+    if (last.duplicateOfId) return null
+    return rows
+  } catch {
+    return null
+  }
+}
+
+/** Judge a resolved chain whole; returns the final row or null. */
+export function judgedChainFinal(rows: DoorRow[] | null): DoorRow | null {
+  if (!rows?.length) return null
+  for (const target of rows) {
+    if (!isPublicEventRow({ ...target, duplicateOfId: null })) return null
+    if (target.duplicateOfId && isSchoolTreatmentRow(target)) return null
+  }
+  const final = rows[rows.length - 1]
+  return isPublicEventRow(final) ? final : null
+}
+
 /**
  * Redirect/share exemption (RED #790 M6): only a cancelled-but-
  * otherwise-public row, or a duplicate whose canonical target is
@@ -36,27 +89,14 @@ function pathFor(row: DoorRow): string {
 export async function publicEventDoorPath(row: DoorRow | null | undefined): Promise<string | null> {
   if (!row || !otherwisePublic(row)) return null
   if (row.duplicateOfId) {
-    // Chains resolve to the final public target; self/cycle
-    // discloses nothing (RED 791 M6).
-    const seen = new Set<string>([row.id])
-    let cursor: string | null = row.duplicateOfId
-    let target: DoorRow | null = null
-    for (let hop = 0; hop < 32 && cursor; hop++) {
-      if (seen.has(cursor)) return null
-      seen.add(cursor)
-      target = await prisma.event.findUnique({
-        where: { id: cursor }, select: EVENT_DOOR_SELECT,
-      }).catch(() => null)
-      if (!target) return null
-      // Intermediate hops judged too (RED 792 M6), ignoring
-      // only the duplicate pointer itself.
-      if (!isPublicEventRow({ ...target, duplicateOfId: null })) return null
-      cursor = target.duplicateOfId ?? null
-    }
-    if (cursor || !target || !isPublicEventRow(target)) return null
+    // Cancelled duplicate main (RED 793 M7): a cancelled copy
+    // discloses no canonical slug.
+    if (isCancelledStatus(row.status)) return null
+    const target = judgedChainFinal(await resolveDuplicateChain(row.id, row.duplicateOfId))
+    if (!target) return null
     return pathFor(target)
   }
-  if (row.status === 'CANCELLED') return pathFor(row)
+  if (isCancelledStatus(row.status)) return pathFor(row)
   if (!isPublicEventRow(row)) return null
   return pathFor(row)
 }
