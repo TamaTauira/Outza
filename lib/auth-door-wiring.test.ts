@@ -34,6 +34,7 @@ test('changePassword reserves both counters before bcrypt and refunds only on su
 
 test('the reservation takes account then IP atomically and fails closed', () => {
   const limit = read('./login-rate-limit.ts')
+  const upload = read('./upload-rate-limit.ts')
   const reserve = limit.slice(limit.indexOf('export async function reservePasswordChangeAttempt'))
   const accountTake = reserve.indexOf('takeRateLimit(accountKey')
   const ipTake = reserve.indexOf('takeRateLimit(ipKey')
@@ -55,7 +56,6 @@ test('the reservation takes account then IP atomically and fails closed', () => 
   assert.ok(reserve.includes('unavailable: true'), 'counter error is unavailable, never allowed')
   assert.ok(!limit.includes('export async function checkPasswordChangeThrottle'), 'peek judge removed')
   assert.ok(!limit.includes('export async function recordPasswordChangeFailure'), 'record-after removed')
-  const upload = read('./upload-rate-limit.ts')
   assert.ok(upload.includes('export async function refundRateLimit'), 'exact-window refund exists')
   assert.ok(upload.includes('"windowStart" = ${windowStart}'), 'refund only inside its own window')
 })
@@ -157,7 +157,7 @@ test('every account-surface door is discovered and reads its body through the ca
   const logout = read('../app/api/app/v1/auth/logout/route.ts')
   assert.ok(logout.includes("salvageJsonStringField(capped.prefix, 'refreshToken'"), 'logout salvages within the bound')
   assert.ok(logout.includes('revokeAppRefreshToken(me.id, raw)'), 'logout revokes what it parsed')
-  assert.ok(logout.indexOf('if (!raw)') < logout.indexOf('revokeAppRefreshToken'), 'no token, no success claim')
+  assert.ok(logout.indexOf('if (!raw)') < logout.indexOf('await revokeAppRefreshToken'), 'no token, no success claim')
 })
 
 test('forgot doors take both caps on every path, including schema refusal', () => {
