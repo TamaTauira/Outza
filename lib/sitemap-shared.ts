@@ -6,12 +6,17 @@
  * The scan bound must cover the whole public catalogue with
  * headroom: at 25 batches (50,000 rows scanned) the events
  * sitemap silently truncated a ~70k catalogue to 49,868 URLs
- * (outputs audit, 1 Jan 2027). 60 batches scans 120,000 rows,
- * and the page cap matches: 60 pages x 2,000 URLs.
+ * (outputs audit, 1 Jan 2027). The bound stays 120,000 rows and
+ * the page cap matches: 60 pages x 2,000 URLs. Batches are
+ * 10,000 rows (12 batches): the scan is sequential cursor
+ * pagination, so batch size is the round-trip count — at 2,000
+ * a ~70k catalogue paid 36 sequential statements, each carrying
+ * the public title filter, and origin generation stretched past
+ * 240s under contention (saturation fault, 1 Jan 2027).
  */
 export const SITEMAP_PAGE_SIZE = 2000
-export const SITEMAP_SCAN_BATCH = 2000
-export const SITEMAP_SCAN_MAX_BATCHES = 60
+export const SITEMAP_SCAN_BATCH = 10_000
+export const SITEMAP_SCAN_MAX_BATCHES = 12
 export const SITEMAP_SCAN_MAX_ROWS = SITEMAP_SCAN_BATCH * SITEMAP_SCAN_MAX_BATCHES
 export const SITEMAP_MAX_PAGES = Math.ceil(SITEMAP_SCAN_MAX_ROWS / SITEMAP_PAGE_SIZE)
 
