@@ -21,6 +21,22 @@ export const ASK_PROBE_TIMEOUT_MS = 15_000
  * platform cap — still fails here and still raises the fault.
  */
 export const GUIDE_PROBE_TIMEOUT_MS = 35_000
+/**
+ * The sitemap index probe gets its own budget too. A cold index
+ * build is a full catalogue scan (up to 12 sequential 10k-row
+ * batches, each allowed a 25s statement timeout) behind a
+ * 15-minute in-memory SWR cache and a CDN copy (s-maxage 300 +
+ * stale-while-revalidate 3600): once both expire on a cold
+ * instance, generation legitimately takes longer than the
+ * generic 10s — 11.04s observed 2027-01-01, with hourly fault
+ * alerts at 19:31 / 02:31 / 08:31 NZDT over generations that
+ * went on to serve 200 with all 37 children healthy. Like the
+ * guide probe, the budget sits above the designed cold time:
+ * a generation that overruns even this — a scan batch hitting
+ * its statement timeouts under saturation — still fails here
+ * and still raises the fault.
+ */
+export const SITEMAP_PROBE_TIMEOUT_MS = 35_000
 
 async function probe(name: string, url: string, fetchImpl: typeof fetch, expect: (res: Response, body: string) => boolean, init: RequestInit = {}, timeoutMs: number = PROBE_TIMEOUT_MS): Promise<Probe> {
   try {
@@ -68,16 +84,18 @@ export async function runSyntheticChecks(opts: {
   probeTimeoutMs?: number
   askTimeoutMs?: number
   guideTimeoutMs?: number
+  sitemapTimeoutMs?: number
 }): Promise<Probe[]> {
   const fetchImpl = opts.fetchImpl ?? fetch
   const probeTimeoutMs = opts.probeTimeoutMs ?? PROBE_TIMEOUT_MS
   const askTimeoutMs = opts.askTimeoutMs ?? ASK_PROBE_TIMEOUT_MS
   const guideTimeoutMs = opts.guideTimeoutMs ?? GUIDE_PROBE_TIMEOUT_MS
+  const sitemapTimeoutMs = opts.sitemapTimeoutMs ?? SITEMAP_PROBE_TIMEOUT_MS
   const origin = opts.origin.replace(/\/$/, '')
   const checks = [
     probe('home', `${origin}/`, fetchImpl, (_res, body) => /vibepeep/i.test(body), {}, probeTimeoutMs),
     probe('sydney', `${origin}/sydney`, fetchImpl, (_res, body) => body.length > 200, {}, guideTimeoutMs),
-    probe('sitemap', `${origin}/sitemap.xml`, fetchImpl, (_res, body) => /<sitemapindex|<urlset/i.test(body), {}, probeTimeoutMs),
+    probe('sitemap', `${origin}/sitemap.xml`, fetchImpl, (_res, body) => /<sitemapindex|<urlset/i.test(body), {}, sitemapTimeoutMs),
     probe('og', `${origin}/og-image.png`, fetchImpl, (res) => /image\//i.test(res.headers.get('content-type') ?? ''), {}, probeTimeoutMs),
     probe('ask', `${origin}/api/ai-search`, fetchImpl, asyncExpect, {
       method: 'POST',

@@ -38,6 +38,7 @@ test('a target that never answers becomes a failed check, not a hung run', async
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
     guideTimeoutMs: 50,
+    sitemapTimeoutMs: 50,
   })
   const elapsed = Date.now() - started
   assert.equal(checks.length, 5)
@@ -54,6 +55,7 @@ test('a rejecting fetch is a failed check with the error as its detail', async (
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
     guideTimeoutMs: 50,
+    sitemapTimeoutMs: 50,
   })
   assert.ok(checks.every((check) => !check.ok && check.detail === 'connection reset'), JSON.stringify(checks))
 })
@@ -74,6 +76,7 @@ test('each probe fetch receives a timeout signal that actually aborts', async ()
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
     guideTimeoutMs: 50,
+    sitemapTimeoutMs: 50,
   })
   assert.ok(checks.every((check) => !check.ok), JSON.stringify(checks))
   // The abort rejection is normalised to the same detail the deadline race gives.
@@ -98,6 +101,7 @@ test('a response whose body never arrives still times out', async () => {
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
     guideTimeoutMs: 50,
+    sitemapTimeoutMs: 50,
   })
   assert.ok(checks.every((check) => !check.ok && check.detail === 'timed out after 50ms'), JSON.stringify(checks))
 })
@@ -111,6 +115,7 @@ test('the Ask probe runs on its own, longer timeout', async () => {
     probeTimeoutMs: 40,
     askTimeoutMs: 400,
     guideTimeoutMs: 40,
+    sitemapTimeoutMs: 40,
   })
   const elapsed = Date.now() - started
   const ask = checks.find((check) => check.name === 'ask')
@@ -128,6 +133,7 @@ test('the Sydney guide probe runs on its own, longer timeout', async () => {
     probeTimeoutMs: 40,
     askTimeoutMs: 40,
     guideTimeoutMs: 400,
+    sitemapTimeoutMs: 40,
   })
   const elapsed = Date.now() - started
   const sydney = checks.find((check) => check.name === 'sydney')
@@ -147,8 +153,27 @@ test('one stuck target does not block the other checks', async () => {
     probeTimeoutMs: 50,
     askTimeoutMs: 50,
     guideTimeoutMs: 50,
+    sitemapTimeoutMs: 50,
   })
   const sydney = checks.find((check) => check.name === 'sydney')
   assert.equal(sydney?.ok, false)
   assert.ok(checks.filter((check) => check.name !== 'sydney').every((check) => check.ok), JSON.stringify(checks))
+})
+
+test('the sitemap probe runs on its own, longer timeout', async () => {
+  const started = Date.now()
+  const checks = await runSyntheticChecks({
+    origin: 'https://example.test',
+    eventPath: null,
+    fetchImpl: (() => new Promise<Response>(() => {})) as typeof fetch,
+    probeTimeoutMs: 40,
+    askTimeoutMs: 40,
+    guideTimeoutMs: 40,
+    sitemapTimeoutMs: 400,
+  })
+  const elapsed = Date.now() - started
+  const sitemap = checks.find((check) => check.name === 'sitemap')
+  assert.equal(sitemap?.detail, 'timed out after 400ms')
+  assert.ok(checks.filter((check) => check.name !== 'sitemap').every((check) => check.detail === 'timed out after 40ms'), JSON.stringify(checks))
+  assert.ok(elapsed >= 350 && elapsed < 2_000, `run took ${elapsed}ms`)
 })
