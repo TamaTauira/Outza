@@ -13,15 +13,30 @@
  * What this module adds is the app door's own posture,
  * mirroring the follow/collections doors:
  *
- * - Age: ADDING a stop (an event or custom stop whose id is
- *   not already a visible stored stop) is a stated preference,
- *   so an undeclared-age account must declare first and a
- *   declared under-15 cannot add. Taking things away is never
- *   gated: a PUT whose stops are a subset of the visible
- *   stored stops (removal, clear, rename, reorder, note edit)
- *   passes without the gate — a preference can always be
- *   taken back. Reads are never gated.
- * - Rate: writes are capped per person per hour (below).
+ * - Age: ADDING a stop is a stated preference, so an
+ *   undeclared-age account must declare first and a declared
+ *   under-15 cannot add. Classification is by CONTENT, not id
+ *   alone (RED itinerary M3): an existing id whose kind, title,
+ *   date, place, pin, image, addedAt or any other snapshot
+ *   field is mutated away from both the stored stop and its
+ *   judged projection is an addition wearing an old id, and
+ *   is gated. Taking things away is never gated: removal,
+ *   clear, rename (label), reorder and note edits of visible
+ *   stored stops pass without the gate — a preference can
+ *   always be taken back. Reads are never gated.
+ * - Write-back preservation (RED itinerary M1): the app PUTs
+ *   the judged projection it was shown. Where an incoming
+ *   field still equals the judged form of the stored stop,
+ *   the stored snapshot field is preserved, so a rename or
+ *   reorder while a listing is cancelled/redacted cannot
+ *   destroy the title/note/place/pin/image/href/adId/
+ *   stopCategory that a later restore would paint again.
+ *   A field that differs from the judged form is a genuine
+ *   edit and applies. addedAt is clamped to now on every
+ *   write, so a future stamp cannot defeat a tombstone.
+ * - Rate: every authenticated PUT attempt counts against the
+ *   per-person hourly write cap (below), invalid and
+ *   stale-owner attempts included (RED itinerary L1).
  * - Read judgement: the web read returns the stored snapshots
  *   as the client wrote them. The app read additionally judges
  *   every event stop against its live row before it paints:
@@ -42,19 +57,25 @@
  */
 
 import {
-  isSchoolTreatmentRow,
   redactCommunityPublic,
-  redactSchoolNames,
   savedRowTombstoned,
-  stripStreetAddresses,
   titleHeldBack,
 } from '@/lib/community-shared'
-import { isDateStr, isTimeStr, localPath } from '@/lib/local-shared'
+import { isDateStr, isTimeStr, localPath, occurrences } from '@/lib/local-shared'
 import { listingPicture } from '@/lib/local-images'
+import {
+  chooseFeedPin,
+  localSchoolTreatment,
+  refineStoredSection,
+  sectionForLocal,
+  stripLocalSchoolFields,
+} from '@/lib/local-feed'
+import { placeFromText } from '@/lib/venue-place'
 import { ageState, conservativeAge, MIN_AGE, type AgeState } from '@/lib/profile-shared'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { publicUrl } from '@/lib/s3'
 import {
+  cleanItineraryItem,
   cleanItineraryItems,
   cleanTombstones,
   isTombstoned,
@@ -106,8 +127,8 @@ export type ItineraryWriteKind =
    *  rename / reorder / note edit of visible stored stops) —
    *  never age-gated. */
   | 'removal'
-  /** PUT carrying a stop that is not a visible stored stop —
-   *  age-gated. */
+  /** PUT carrying a new stop, or an existing id repurposed by
+   *  mutating its snapshot content — age-gated. */
   | 'addition'
   /** Not a recognisable write: the web handler answers its own
    *  400/409/413; the gate does not pre-empt its error shape. */
@@ -119,27 +140,87 @@ function record(value: unknown): Record<string, unknown> | null {
     : null
 }
 
+/** Snapshot fields whose mutation repurposes an existing id
+ *  (RED itinerary M3). Everything except the person's own
+ *  note/order is content: kind/title/date/place/pin/image/
+ *  addedAt named by the review, plus the rest of the snapshot
+ *  by the same rule — a field the review did not name is not
+ *  a free mutation channel. */
+const CONTENT_FIELDS = [
+  'kind', 'title', 'date', 'endDate', 'time', 'endTime',
+  'venueName', 'suburb', 'addedAt', 'href', 'place', 'city',
+  'lat', 'lng', 'geoFailed', 'okWith', 'adId', 'stopCategory',
+  'imageUrl',
+] as const
+
+type ContentField = (typeof CONTENT_FIELDS)[number]
+
+function fieldValue(item: ItineraryItemLike, field: ContentField): unknown {
+  if (field === 'geoFailed') return item.geoFailed === true
+  if (field === 'okWith') return item.okWith?.length ? item.okWith : null
+  return item[field] ?? null
+}
+
+function sameField(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b)
+      && a.length === b.length && a.every((value, i) => value === b[i])
+  }
+  return a === b
+}
+
+/** The stored side of a write, as the route read it: cleaned
+ *  stored stops, removal markers, and the judged projection
+ *  of those stops (what the app was last shown). */
+export type StoredItineraryForWrite = {
+  items: ItineraryItemLike[]
+  tombstones: Record<string, number>
+  judged: JudgedItineraryItem[]
+}
+
 /**
- * Classify an itinerary PUT for the age gate.
- * `visibleStoredIds` is the id set of the stops currently
- * visible on the account (stored items minus tombstoned), or
- * null when it has not been read. With null, only the shape
- * is judged: a recognisable PUT classifies 'addition' so the
- * caller knows a stored read is worth doing before refusing.
- * Fail-closed: a malformed stop entry classifies as addition,
- * never as removal.
+ * Classify an itinerary PUT for the age gate, by content
+ * (RED itinerary M3). `stored` is null when it has not been
+ * read: then only the shape is judged and a recognisable PUT
+ * classifies 'addition' so the caller knows a stored read is
+ * worth doing before refusing.
+ *
+ * Ungated ('removal') is exactly: stops removed or cleared,
+ * the label renamed, and visible stored stops carried with
+ * only their note and/or order changed. A carried stop's
+ * content fields must each match the stored stop or its
+ * judged projection field-for-field — the app legitimately
+ * PUTs the judged form (tombstone/redacted/live-rebuilt), and
+ * that projection is not a mutation; anything else wearing
+ * an existing id is a repurposing and classifies 'addition'.
+ * New ids, re-added tombstoned ids, malformed entries and
+ * duplicate ids are additions, fail-closed.
  */
 export function classifyItineraryWrite(
   body: unknown,
-  visibleStoredIds: ReadonlySet<string> | null,
+  stored: StoredItineraryForWrite | null,
 ): ItineraryWriteKind {
   const b = record(body)
   if (!b) return 'invalid'
   if (!Array.isArray(b.items) || b.items.length > MAX_ITINERARY_ITEMS) return 'invalid'
-  if (!visibleStoredIds) return 'addition'
+  if (!stored) return 'addition'
+  const visible = new Map<string, ItineraryItemLike>()
+  for (const item of stored.items) {
+    if (!isTombstoned(item, stored.tombstones)) visible.set(item.id, item)
+  }
+  const judgedById = new Map(stored.judged.map((item) => [item.id, item]))
+  const seen = new Set<string>()
   for (const raw of b.items) {
-    const item = record(raw)
-    if (!item || typeof item.id !== 'string' || !item.id || !visibleStoredIds.has(item.id)) {
+    const item = cleanItineraryItem(raw)
+    if (!item || seen.has(item.id)) return 'addition'
+    seen.add(item.id)
+    const before = visible.get(item.id)
+    if (!before) return 'addition'
+    const judged = judgedById.get(item.id)
+    for (const field of CONTENT_FIELDS) {
+      const incoming = fieldValue(item, field)
+      if (sameField(incoming, fieldValue(before, field))) continue
+      if (judged && sameField(incoming, fieldValue(judged, field))) continue
       return 'addition'
     }
   }
@@ -156,6 +237,89 @@ export function visibleStoredItineraryIds(items: unknown, tombstones: unknown): 
     if (!isTombstoned(item, markers)) ids.add(item.id)
   }
   return ids
+}
+
+/**
+ * Merge an app PUT with the stored stops so writing back the
+ * judged projection cannot destroy the snapshot underneath
+ * it (RED itinerary M1).
+ *
+ * For a stop already stored, each field the client carried
+ * unchanged from the judged form restores the stored value:
+ * a cancelled stop's tombstone title, stripped note/place/
+ * pin/image/href and nulled adId/stopCategory never overwrite
+ * the snapshot, so cancel → rename/reorder in the app →
+ * listing restored paints the original stop again, note
+ * included. A field that differs from the judged form is a
+ * genuine edit (a new note, a cleared visible note, a
+ * reorder, an adult's content change) and applies as sent.
+ * The one exception is a custom stop's href/image/pin: the
+ * judged form sanitises those, and write-back keeps the
+ * sanitised value rather than resurrecting what read
+ * judgement stripped. New stops ride as sent. Malformed
+ * entries drop and duplicate ids keep the first, exactly as
+ * the web handler's clean would. addedAt is clamped to `now`
+ * on every stop, stored or new, so a future stamp can never
+ * outrun a removal tombstone (RED itinerary M3).
+ */
+export function mergeJudgedItineraryWrite(
+  incomingItems: unknown[],
+  stored: StoredItineraryForWrite,
+  now = Date.now(),
+): ItineraryItemLike[] {
+  const storedById = new Map(stored.items.map((item) => [item.id, item]))
+  const judgedById = new Map(stored.judged.map((item) => [item.id, item]))
+  const out: ItineraryItemLike[] = []
+  const seen = new Set<string>()
+  for (const raw of incomingItems) {
+    const item = cleanItineraryItem(raw)
+    if (!item || seen.has(item.id)) continue
+    seen.add(item.id)
+    const before = storedById.get(item.id)
+    const judged = judgedById.get(item.id)
+    let merged: ItineraryItemLike = item
+    if (before && judged) {
+      merged = { ...item }
+      const restore = <K extends keyof ItineraryItemLike>(field: K) => {
+        if (sameField(item[field] ?? null, judged[field] ?? null)) {
+          merged[field] = before[field]
+        }
+      }
+      restore('kind')
+      restore('title')
+      restore('date')
+      restore('endDate')
+      restore('time')
+      restore('endTime')
+      restore('venueName')
+      restore('suburb')
+      restore('note')
+      restore('addedAt')
+      restore('place')
+      restore('city')
+      restore('adId')
+      restore('stopCategory')
+      restore('order')
+      if (before.kind !== 'custom') {
+        restore('href')
+        restore('lat')
+        restore('lng')
+        restore('imageUrl')
+      }
+      // Flags the tombstone form drops entirely: absence in
+      // the judged projection is not a user edit.
+      if (judged.geoFailed !== true && item.geoFailed !== true && before.geoFailed) {
+        merged.geoFailed = true
+      }
+      if (!judged.okWith?.length && !item.okWith?.length && before.okWith?.length) {
+        merged.okWith = before.okWith
+      }
+    }
+    merged = { ...merged, addedAt: Math.min(merged.addedAt, now) }
+    out.push(merged)
+    if (out.length >= MAX_ITINERARY_ITEMS) break
+  }
+  return out
 }
 
 /* ------------------------------------------------------------------ */
@@ -196,16 +360,21 @@ export type ItineraryLiveLocal = {
   id: string
   title: string
   description: string | null
+  category?: string
   address: string | null
   suburb: string
   city: string
   startDate: string
   endDate?: string | null
   startTime: string | null
+  recurrence?: string | null
+  recurUntil?: string | null
   organiserName: string | null
   imagePath?: string | null
   sourceImageUrl?: string | null
   imageLocked?: boolean | null
+  lat?: number | null
+  lng?: number | null
   status: string
   duplicateOfId: string | null
   expiresAt: Date
@@ -302,37 +471,88 @@ function judgedEvent(item: ItineraryItemLike, live: ItineraryLiveEvent): JudgedI
 }
 
 function judgedLocal(item: ItineraryItemLike, local: ItineraryLiveLocal): JudgedItineraryItem {
-  const school = isSchoolTreatmentRow({
+  // The Local feed's own judgement, whole (RED itinerary M2):
+  // section refined from live content, school treatment by
+  // content, and the feed pin rule deciding whether a precise
+  // pin may ride at all. The snapshot is never a side channel
+  // around any of it.
+  const section = refineStoredSection(
+    sectionForLocal({ category: local.category ?? '', title: local.title, description: local.description }),
+    local.title,
+    local.description,
+    local.organiserName,
+    local.address,
+  )
+  const school = localSchoolTreatment({
+    section,
     title: local.title,
     description: local.description,
     venueName: local.organiserName,
-    venueAddress: local.address,
-    organiserName: local.organiserName,
-  })
-  const title = school ? redactSchoolNames(stripStreetAddresses(local.title)) : local.title
+    address: local.address,
+  }) || section === 'school-fundraisers'
+  const stripped = school ? stripLocalSchoolFields(local) : local
+  const title = stripped.title ?? local.title
+  // Date is live-derived, as in the snapshot judge: the
+  // snapshot date survives only as a real occurrence of the
+  // live row; anything else falls back to the live start
+  // date, never a trusted string.
+  const shape = {
+    startDate: local.startDate,
+    endDate: local.endDate ?? null,
+    recurrence: local.recurrence ?? 'NONE',
+    recurUntil: local.recurUntil ?? null,
+  }
+  const date = isDateStr(item.date) && occurrences(shape, item.date, item.date).includes(item.date)
+    ? item.date
+    : local.startDate
+  // Pin: the feed rule over the live stored pin (the snapshot
+  // pin only when the live row carries none), with the suburb
+  // centroid as the school/kids-at-a-school answer. Snapshot
+  // place rides only when that rule permits a precise pin;
+  // a centroid answer generalises place to the suburb, so a
+  // school street address saved earlier cannot leak back.
+  const centroid = placeFromText({ city: local.city, suburb: local.suburb })
+  const storedPin = local.lat != null && local.lng != null
+    ? { lat: local.lat, lng: local.lng }
+    : { lat: item.lat, lng: item.lng }
+  const pin = chooseFeedPin(
+    school ? 'school-fundraisers' : section,
+    storedPin,
+    { lat: centroid.lat, lng: centroid.lng },
+    local.title,
+  )
+  const precise = !school
+    && section !== 'school-fundraisers'
+    && !(section === 'kids-family' && /\bschool\b/i.test(local.title))
   return {
     id: item.id,
     kind: 'event',
     title,
-    date: item.date,
-    endDate: item.endDate ?? null,
+    date,
+    endDate: item.endDate && item.endDate >= date ? item.endDate : null,
     time: item.time ?? (isTimeStr(local.startTime) ? local.startTime : null),
     endTime: item.endTime,
-    venueName: school ? local.suburb : (local.organiserName ?? item.venueName),
+    venueName: school ? local.suburb : local.organiserName,
     suburb: local.suburb,
     note: item.note,
     addedAt: item.addedAt,
-    href: safeHref(item.href) ?? localPath({ id: local.id, title }, item.date),
-    place: school ? local.suburb : (item.place ?? local.address),
+    // The redacted live path always wins over the snapshot
+    // href: a slug saved before redaction can carry the
+    // school name the title no longer shows.
+    href: localPath({ id: local.id, title }, date),
+    place: precise ? (item.place ?? local.address) : local.suburb,
     city: local.city,
-    ...(school ? { lat: null, lng: null } : safePin(item.lat, item.lng)),
+    lat: pin?.lat ?? null,
+    lng: pin?.lng ?? null,
     ...(item.okWith?.length ? { okWith: item.okWith } : {}),
     adId: null,
     stopCategory: null,
+    // No snapshot image fallback: a locked picture (or a
+    // school listing's withheld picture) stays withheld even
+    // when the snapshot saved it while it was public.
     imageUrl: school
       ? null
-      : safeHttpUrl(listingPicture(local.imagePath, local.sourceImageUrl, publicUrl, local.imageLocked))
-        ?? safeHttpUrl(item.imageUrl ?? null),
+      : safeHttpUrl(listingPicture(local.imagePath, local.sourceImageUrl, publicUrl, local.imageLocked)),
     order: item.order ?? null,
   }
 }

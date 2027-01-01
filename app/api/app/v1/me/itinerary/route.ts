@@ -6,9 +6,10 @@ import {
   ITINERARY_WRITE_HOUR_CAP,
   itineraryAgeGate,
   judgeItineraryItems,
-  visibleStoredItineraryIds,
+  mergeJudgedItineraryWrite,
+  type StoredItineraryForWrite,
 } from '@/lib/app-itinerary'
-import { cleanItineraryItems } from '@/lib/itinerary-sync'
+import { cleanItineraryItems, cleanTombstones } from '@/lib/itinerary-sync'
 import { readJsonBodyCharCapped } from '@/lib/request-body'
 import { SNAPSHOT_EVENT_SELECT, SNAPSHOT_LOCAL_SELECT } from '@/lib/snapshot-judge'
 import { takeRateLimit } from '@/lib/upload-rate-limit'
@@ -42,14 +43,28 @@ function json(body: unknown, init?: { status?: number; headers?: Record<string, 
  * App-door additions, mirroring the follow/collections doors:
  * adding a stop is age-gated (403 age_declaration_required /
  * below_minimum_age; removals, renames, reorders, note edits
- * and reads are never gated), writes are rate-capped per
- * person, every response is no-store, and refusals carry a
- * machine-readable code. Reads additionally judge every event
- * stop against its live row (lib/app-itinerary): held-back,
- * cancelled, hidden, duplicate and unknown listings collapse
- * to tombstones instead of painting their stored snapshot,
- * and a lookup failure answers unavailable rather than
+ * and reads are never gated), every response is no-store,
+ * and refusals carry a machine-readable code. Classification
+ * is by content against the stored stops and their judged
+ * projection, so repurposing an existing id is an addition
+ * (RED itinerary M3), and a write-back of the judged
+ * projection preserves the stored snapshot fields underneath
+ * it instead of destroying them (M1). Reads additionally
+ * judge every event stop against its live row
+ * (lib/app-itinerary): held-back, cancelled, hidden,
+ * duplicate and unknown listings collapse to tombstones
+ * instead of painting their stored snapshot, Local stops
+ * rebuild under the feed's own pin/redaction rule (M2), and
+ * a lookup failure answers unavailable rather than
  * tombstoning from an outage or leaking unjudged fields.
+ *
+ * Rate posture (RED itinerary L1): every authenticated PUT
+ * attempt counts against the per-person hourly write cap —
+ * valid, invalid, stale-owner and age-refused attempts alike
+ * — so the cap cannot be dodged by malformed writes. GET
+ * carries no read cap, consistent with the collections /
+ * following / saved app doors: it is an authenticated read
+ * of the person's own row, answered no-store.
  */
 
 type AppMe = NonNullable<Awaited<ReturnType<typeof authenticateAppRequest>>>
@@ -115,7 +130,7 @@ export async function GET(req: Request) {
       try {
         const [rows, locals] = await Promise.all([
           prisma.event.findMany({ where: { id: { in: eventIds } }, select: SNAPSHOT_EVENT_SELECT }),
-          prisma.localListing.findMany({ where: { id: { in: eventIds } }, select: SNAPSHOT_LOCAL_SELECT }),
+          prisma.localListing.findMany({ where: { id: { in: eventIds } }, select: { ...SNAPSHOT_LOCAL_SELECT, lat: true, lng: true } }),
         ])
         judged = judgeItineraryItems(items, rows as never, locals as never)
       } catch (err) {
@@ -143,62 +158,106 @@ export async function PUT(req: Request) {
     const me = await authenticateAppRequest(req)
     if (!me) return json({ error: 'Please sign in to do that.', code: 'unauthorized' }, { status: 401 })
 
-    // Peek at a clone for the gate/rate decisions; the original
-    // request rides into the web handler untouched, so its body
-    // cap, owner check and error shapes are exactly the web's.
-    // An oversized or unparseable body delegates straight away —
-    // the handler's 413/409/400 is the honest answer, and the
-    // gate never pre-empts it.
+    // Write cap first, on every authenticated attempt (RED
+    // itinerary L1): invalid, stale-owner and age-refused
+    // PUTs count exactly like valid ones, so malformed writes
+    // cannot dodge the cap. Fail-open on counter errors like
+    // the rest of the limiter family: a broken counter must
+    // not take the itinerary down with it.
+    const verdict = await takeRateLimit(
+      `itinerary:write:${me.id}`,
+      ITINERARY_WRITE_HOUR_CAP,
+      60 * 60 * 1000,
+    ).catch(() => null)
+    if (verdict && !verdict.allowed) {
+      return json(
+        {
+          error: 'Too many itinerary changes. Try again in a little while.',
+          code: 'itinerary_rate_limited',
+          retryAfterSec: verdict.retryAfterSec,
+        },
+        { status: 429, headers: { 'retry-after': String(verdict.retryAfterSec) } },
+      )
+    }
+
+    // Peek at a clone for the gate/merge decisions; an
+    // oversized, unparseable, stale-owner or unrecognisable
+    // body delegates the original request untouched, so the
+    // web handler's 413/409/400 shapes are exactly the web's
+    // and the gate never pre-empts them. (The attempt has
+    // already counted against the cap above.)
     const capped = await readJsonBodyCharCapped(req.clone(), MAX_BODY_CHARS)
     const body =
       capped.ok && capped.value && typeof capped.value === 'object' && !Array.isArray(capped.value)
         ? (capped.value as Record<string, unknown>)
         : null
-    if (body && body.ownerId === me.id) {
-      const kind = classifyItineraryWrite(body, null)
-      if (kind !== 'invalid') {
-        const gate = itineraryAgeGate(me.birthYear)
-        if (gate) {
-          // A removal/rename/reorder of visible stored stops is
-          // never gated; only now is the stored set worth reading.
-          const stored = await prisma.userItinerary
-            .findUnique({
-              where: { userId: me.id },
-              select: { items: true, tombstones: true },
-            })
-            .catch(() => null)
-          const judged = classifyItineraryWrite(
-            body,
-            stored ? visibleStoredItineraryIds(stored.items, stored.tombstones) : new Set<string>(),
-          )
-          if (judged === 'addition') {
-            return json(
-              { error: gate.error, code: gate.code, ageState: gate.ageState },
-              { status: gate.status },
-            )
-          }
-        }
-        // Write cap, fail-open on counter errors like the rest
-        // of the limiter family: a broken counter must not take
-        // the itinerary down with it.
-        const verdict = await takeRateLimit(
-          `itinerary:write:${me.id}`,
-          ITINERARY_WRITE_HOUR_CAP,
-          60 * 60 * 1000,
-        ).catch(() => null)
-        if (verdict && !verdict.allowed) {
-          return json(
-            {
-              error: 'Too many itinerary changes. Try again in a little while.',
-              code: 'itinerary_rate_limited',
-              retryAfterSec: verdict.retryAfterSec,
-            },
-            { status: 429, headers: { 'retry-after': String(verdict.retryAfterSec) } },
-          )
-        }
-      }
+    if (!body || body.ownerId !== me.id || classifyItineraryWrite(body, null) === 'invalid') {
+      return await appResponse(await handleItineraryPut(req, depsFor(me)))
     }
-    return await appResponse(await handleItineraryPut(req, depsFor(me)))
+
+    // A recognisable write from the owner: read the stored
+    // stops and judge the ones this write carries, so the
+    // age gate can classify by content and the merge can
+    // preserve snapshot fields under the judged projection.
+    // A lookup failure fails closed as unavailable — writing
+    // the judged form over the snapshot because the stored
+    // copy could not be read is the destruction M1 exists to
+    // prevent, and the web handler would answer its own 503
+    // for a store it cannot read either.
+    let stored: StoredItineraryForWrite
+    try {
+      const row = await prisma.userItinerary.findUnique({
+        where: { userId: me.id },
+        select: { items: true, tombstones: true },
+      })
+      const items = cleanItineraryItems(row?.items)
+      const incomingIds = new Set(
+        cleanItineraryItems(body.items).map((item) => item.id),
+      )
+      const carried = items.filter((item) => incomingIds.has(item.id))
+      const eventIds = [...new Set(carried.filter((item) => item.kind === 'event').map((item) => item.id))]
+      let judged = judgeItineraryItems(carried, [], [])
+      if (eventIds.length) {
+        const [rows, locals] = await Promise.all([
+          prisma.event.findMany({ where: { id: { in: eventIds } }, select: SNAPSHOT_EVENT_SELECT }),
+          prisma.localListing.findMany({
+            where: { id: { in: eventIds } },
+            select: { ...SNAPSHOT_LOCAL_SELECT, lat: true, lng: true },
+          }),
+        ])
+        judged = judgeItineraryItems(carried, rows as never, locals as never)
+      }
+      stored = { items, tombstones: cleanTombstones(row?.tombstones), judged }
+    } catch (err) {
+      console.error('[app itinerary] stored read failed', err instanceof Error ? err.message : err)
+      return json({ ok: false, unavailable: true, code: 'itinerary_unavailable' }, { status: 503 })
+    }
+
+    const gate = itineraryAgeGate(me.birthYear)
+    if (gate && classifyItineraryWrite(body, stored) === 'addition') {
+      return json(
+        { error: gate.error, code: gate.code, ageState: gate.ageState },
+        { status: gate.status },
+      )
+    }
+
+    // Delegate with the merged items: judged-projection fields
+    // restore the stored snapshot, genuine edits apply, and
+    // addedAt is clamped (lib/app-itinerary). Label,
+    // tombstones and lifted ride exactly as sent, so the web
+    // handler's whole-list, owner and tombstone semantics are
+    // unchanged.
+    const headers = new Headers(req.headers)
+    headers.delete('content-length')
+    const mergedReq = new Request(req.url, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        ...body,
+        items: mergeJudgedItineraryWrite(body.items as unknown[], stored),
+      }),
+    })
+    return await appResponse(await handleItineraryPut(mergedReq, depsFor(me)))
   } catch (err) {
     console.error('[app itinerary] write failed', err instanceof Error ? err.message : err)
     return json({ error: 'Something went wrong. Try again.', code: 'internal_error' }, { status: 500 })
