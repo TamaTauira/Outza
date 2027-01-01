@@ -1610,6 +1610,11 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
     'lib/seo-server.ts:landing-variant-v1',
     'lib/seo-server.ts:topic-total-tonight-v15',
     'lib/seo-server.ts:topic-total-v16',
+    // RED fix round: moderation-bust epoch entry, and the
+    // per-request page-deadline react caches (topic/season).
+    'lib/public-cache.ts:moderation-bust-v1',
+    'lib/season-page.tsx:<react-cache>',
+    'app/[city]/[topic]/page.tsx:<react-cache>',
   ].sort(), 'every unstable_cache key is pinned')
 })
 
