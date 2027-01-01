@@ -244,13 +244,13 @@ test('L2 joined double tails match spaced', () => {
 
 // ---- Cache keys bumped with the judgement change ----
 test('judgement cache keys bumped this slice (RED 804)', () => {
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v31'/, 'featured key')
-  assert.match(read('./board-feed.ts'), /'board-events-v35'/, 'board key')
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v18'/, 'stats key')
-  assert.match(read('./event-detail.ts'), /'event-core-v38'/, 'event core key')
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v32'/, 'featured key')
+  assert.match(read('./board-feed.ts'), /'board-events-v36'/, 'board key')
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v19'/, 'stats key')
+  assert.match(read('./event-detail.ts'), /'event-core-v39'/, 'event core key')
   const seo = read('./seo-server.ts')
-  for (const key of ['landing-data-v17', 'topic-total-v14', 'city-suburbs-v15',
-    'city-suburb-totals-v15', 'guide-model-v18']) {
+  for (const key of ['landing-data-v18', 'topic-total-v15', 'city-suburbs-v16',
+    'city-suburb-totals-v16', 'guide-model-v19']) {
     assert.ok(seo.includes(`'${key}'`), `seo key ${key}`)
   }
 })

@@ -14,7 +14,7 @@ import { formatPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { csvEscape } from '@/lib/organiser-reach'
 import { isCancelledStatus, CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
-import { bracketMarkerArms, bracketMarkerHeldBack, prefixTitleArms, qaFixtureArms, qaFixtureHeldBack } from '@/lib/title-judgement'
+import { bracketMarkerArms, bracketMarkerHeldBack, INVISIBLE_CHARS, prefixTitleArms, qaFixtureArms, qaFixtureHeldBack } from '@/lib/title-judgement'
 
 export const PARTNER_ROLE = 'PARTNER'
 export const PARTNER_PAGE_SIZE = 40
@@ -274,7 +274,7 @@ export function titleHeldBack(title: string | null | undefined): boolean {
   // public surfaces.
   if (qaFixtureHeldBack(title)) return true
   const text = (title ?? '').trim().toLowerCase()
-    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, ' ')
+    .replace(INVISIBLE_CHARS, ' ')
   if (!text) return false
   return text === 'test'
     || text.startsWith('test ')
