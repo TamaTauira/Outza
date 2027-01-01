@@ -6,7 +6,8 @@ export const PUBLIC_REVALIDATE_SECONDS = 600
 /** Invalidated after a listings ingest so the next origin read is fresh. */
 export const PUBLIC_EVENT_TAG = 'events-public'
 /**
- * The warm-only suburb list/total families ride their own tag,
+ * The warm-only families — suburb lists/totals and the topic
+ * totals the city counts read through — ride their own tag,
  * invalidated only by the totals warm that refills them. They
  * used to share PUBLIC_EVENT_TAG, so any off-day invalidation
  * (daily quality merge, promoter edit, moderation, ops apply)
@@ -14,7 +15,9 @@ export const PUBLIC_EVENT_TAG = 'events-public'
  * 48-hour burst — counts absent for up to ~48 hours in a cold
  * process. On their own tag they survive off-day invalidations
  * and stay bounded by their payload computedAt age judgement
- * (50 hours, lib/seo-server) instead.
+ * (50 hours, lib/seo-server) instead. The guide model is
+ * warm-only too but carries no tag: its entry is date-keyed
+ * on the cadence window, so there is nothing to invalidate.
  */
 export const SUBURB_EVENT_TAG = 'events-suburbs'
 

@@ -457,18 +457,20 @@ export function suburbWarmOrder(cities: readonly CityDef[], nowMs: number): City
 /**
  * Recompute the suburb totals the guide navigation prints, here in
  * the warm's own cron invocation rather than leaving the recompute
- * to guide renders — and the suburb lists with them: renders no
- * longer fill either cache (the fills refuse outside this context),
- * so this warm is the only place either is computed.
+ * to guide renders — and the suburb lists, topic totals and guide
+ * models with them: renders fill none of those caches (the fills
+ * refuse outside this context), so this warm is the only place
+ * any of them is computed.
  *
- * The warm runs in three phases inside one warm context and one
+ * The warm runs in four phases inside one warm context and one
  * 240s envelope. Phase one is the totals walk exactly as it ran
  * before the suburb lists joined the warm: every city, catalogue
  * order, the totals read alone in its city's budget. Phase two
  * walks the suburb lists on whatever wall the totals walk leaves,
  * in an order that rotates hourly (suburbWarmOrder), and phase
- * three fills the topic totals on whatever wall the lists leave
- * (see its comment at the phase). The split
+ * three fills the topic totals on whatever wall the lists leave,
+ * and phase four the guide models on whatever wall remains (see
+ * their comments at the phases). The split
  * exists because the first combined warm (2026-11-29 23:29) ran
  * each city's suburbs fill ahead of its totals read in the same
  * city budget: the fill is a full-window scan that under
@@ -596,12 +598,13 @@ async function warmSuburbTotals() {
       // largest arm of the cold generations behind the guide
       // latency fault (phase 4). The phase is last for the same
       // reason the lists walk is second: the counts degrade
-      // honestly without it (a render fills a missing entry, a
-      // stale one serves while it revalidates), so a warm that
-      // runs out of wall has lost nothing but freshness. A skipped
-      // phase is logged, like the lists': the counts staying an
-      // hour older is a designed outcome, a silent one would hide
-      // a warm that never leaves them any wall.
+      // honestly without it — the fill is warm-only, so renders
+      // serve the last-good forms (memo, fallback-day entries)
+      // age-judged at the cadence bound, or no count — so a warm
+      // that runs out of wall has lost freshness, not the page.
+      // A skipped phase is logged, like the lists': the counts
+      // staying a cadence older is a designed outcome, a silent
+      // one would hide a warm that never leaves them any wall.
       const topicLeftMs = TOTALS_WARM_BUDGET_MS - (Date.now() - startedAt)
       if (topicLeftMs < TOPIC_TOTALS_WARM_MIN_SLICE_MS) {
         console.error(`[refresh] topic totals warm skipped: the earlier phases left ${Math.max(0, topicLeftMs)}ms of the warm's wall clock`)
@@ -637,9 +640,11 @@ async function warmSuburbTotals() {
       // generations behind the guide latency fault, the one that
       // put the Sydney generation the hourly synthetic check
       // probes past its budget. The phase is last because the
-      // model degrades the most honestly of the four: a render
-      // that finds the entry stale refills it and serves, so a
-      // warm that runs out of wall has lost nothing but freshness.
+      // model degrades the most honestly of the four: the fill
+      // is warm-only, so a render that finds the entry missing
+      // or aged serves its last-good model or the no-model form,
+      // and a warm that runs out of wall has lost freshness, not
+      // the page.
       // A skipped phase is logged, like the others'.
       const modelLeftMs = TOTALS_WARM_BUDGET_MS - (Date.now() - startedAt)
       if (modelLeftMs < GUIDE_MODEL_WARM_MIN_SLICE_MS) {
@@ -664,13 +669,12 @@ async function warmSuburbTotals() {
         }
         return true
       }, { budgetMs: modelLeftMs, cityBudgetMs: GUIDE_MODEL_WARM_CITY_BUDGET_MS })
-      // The verb is "returned a model", not "refreshed": since
-      // the cadence window (CADENCE_READ_REVALIDATE_SECONDS,
-      // 50h, date-keyed, no tags) the day's entry usually
-      // already exists from an early render, so cityGuideModel's
-      // ok flag proves only that a model was returned — not
-      // that this warm stored a fresh one. Claiming "refreshed"
-      // here was false on every burst day (RED-810 M1).
+      // The verb is "returned a model", not "refreshed": the
+      // day's entry may already exist (a legacy render fill, or
+      // this warm's own earlier attempt) or the load may have
+      // served a fallback day's model, so cityGuideModel's ok
+      // flag proves only that a usable model was returned — not
+      // that this warm stored a fresh one (RED-810 M1).
       console.log(`[refresh] guide model warm: ${modelOutcome.warmed.length}/${CITIES.length} cities returned a model${modelOutcome.failed.length ? `; failed: ${modelOutcome.failed.join(', ')}` : ''}${modelOutcome.skipped.length ? `; skipped: ${modelOutcome.skipped.join(', ')}` : ''}`)
     })
   } catch (err) {

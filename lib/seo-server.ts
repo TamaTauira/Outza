@@ -367,6 +367,41 @@ export function clearFillCooldown(key: string): void {
 }
 
 /**
+ * How long a warm-only read that found no usable value at all —
+ * no memo, no warmed entry inside its age bound, or a degraded
+ * warm fill — suppresses further attempts in this process. The
+ * topic-total and guide-model fills refuse outside the totals
+ * warm, so a render attempt is already cheap (a cache lookup and
+ * a refusal, no statement); what the negative cache removes is
+ * the repetition: without it every guide render in a cold
+ * process re-walks the today entry plus both fallback-day
+ * entries for every city count and the model, and every render
+ * after a degraded warm fill re-asks a question the database
+ * just failed to answer. Five minutes sits inside the reads'
+ * own ten-minute memo freshness, so a warm fill landing in the
+ * shared cache mid-window is picked up no later than a memo
+ * hit would have allowed anyway. The warm itself is never
+ * gated by a negative entry: it is the designated filler, and
+ * a successful fill clears the entry for its own process.
+ */
+export const NEGATIVE_FILL_COOLDOWN_MS = 5 * 60_000
+
+/** Whether reads under `key` are inside their negative-cache window at `now`. */
+export function negativeFillCoolingDown(key: string, now: number): boolean {
+  return fillCoolingDown(`negative|${key}`, now)
+}
+
+/** Start (or restart) the negative-cache window for `key`: no usable value was found at `now`. */
+export function noteNegativeFill(key: string, now: number): void {
+  fillCooldownUntil.set(`negative|${key}`, now + NEGATIVE_FILL_COOLDOWN_MS)
+}
+
+/** A usable value was found under `key`: its negative-cache window is over. */
+export function clearNegativeFill(key: string): void {
+  fillCooldownUntil.delete(`negative|${key}`)
+}
+
+/**
  * The city-wide form of the cooldown above. Saturation is a database
  * condition, not a read condition: a totals fill that watches the
  * database saturate has observed the same fact a suburbs fill or a
@@ -514,13 +549,28 @@ export async function landingEvents(city: CityDef, opts: { topic?: TopicKey; sub
   // reads' keys name one exact fill each, so their successes do
   // clear; see citySuburbs.)
   const cooldownKey = `landing|${city.name}`
-  if (fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now())) return degradedLandingResult(from, to)
+  // The totals warm is exempt from the cooldown gate, as it is
+  // for the suburb reads: inside the warm this gather is the
+  // topic-total fill, the designated filler renders now refuse
+  // to run themselves, and the warm's own earlier phases are
+  // what set the city mark — gating the fill on it would let a
+  // saturated suburb scan suppress every topic total behind it.
+  // The warm's failures still set the marks below, so renders
+  // keep serving their fail-safes while the warm works.
+  const warm = inTotalsWarmContext()
+  if (!warm && (fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now()))) return degradedLandingResult(from, to)
   // The gather's overall deadline: its own budget, or the render
   // deadline an enclosing landingData set, whichever comes first. It
   // is the single statement's race budget below: a deadline already
   // spent issues nothing and degrades, exactly as the capped read
   // does — a partial set is never shaped into a printed total.
-  const deadlineAt = Math.min(Date.now() + LANDING_EVENTS_DEADLINE_MS, renderDeadlineAt() ?? Number.POSITIVE_INFINITY)
+  // Inside the warm the budget is the warm's statement budget
+  // (totalsScanStatementTimeoutMs: 25s there, 8s on renders, so
+  // the max only ever widens the warm) and no render deadline
+  // applies: the warm's per-city budget is the bound there.
+  const deadlineAt = warm
+    ? Date.now() + Math.max(LANDING_EVENTS_DEADLINE_MS, totalsScanStatementTimeoutMs())
+    : Math.min(Date.now() + LANDING_EVENTS_DEADLINE_MS, renderDeadlineAt() ?? Number.POSITIVE_INFINITY)
   try {
     // The total is the shaped count of the whole matching set — never a
     // raw count({ where }) and never the fetched slice. The page prints
@@ -717,7 +767,12 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   // rather than starting another raced read.
   const deadline = renderDeadlineAt()
   if (deadline !== null && Date.now() >= deadline) { markLocalArmCutShort(); return [] }
-  const rows = await withServerStatementTimeout(8_000, (tx) => tx.localListing.findMany({
+  // The statement budget is the context's: 8s on renders (the
+  // totalsScanStatementTimeoutMs default), the warm's 25s inside
+  // the totals warm, where this arm is part of the topic-total
+  // fill and a render-sized race would truncate totals the warm
+  // had the wall to compute whole.
+  const rows = await withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
     select: localSelect,
     take: 400,
@@ -979,25 +1034,33 @@ export class SuburbScanTruncatedError extends Error {
 }
 
 /**
- * A suburbs or totals fill was invoked outside the totals warm.
- * The warm is the only filler of the two caches: a render that
- * finds its entry stale or missing must serve the warmed value's
- * last-good form, never start the scan itself — through the
- * 2026-11-29 burst, render-triggered revalidations of these two
- * caches were the load that kept the shared database saturated
- * while the warm's own scan queued behind them, and the warm
- * failed eight cycles running as a bystander. Throwing out of the
- * cached function leaves the stored entry alone (the same
- * reliance the truncated scan places on throwing), and the render
- * wrappers catch this error specifically and serve their
- * fail-safe: the last good value this process holds, or the
- * degraded form when it holds none. The message carries no
+ * A warm-only fill was invoked outside the totals warm. The warm
+ * is the only filler of the suburb lists/totals, the topic
+ * totals (the city counts read through them) and the guide
+ * model: a render that finds an entry stale or missing must
+ * serve the warmed value's last-good form, never start the scan
+ * itself — through the 2026-11-29 burst, render-triggered
+ * revalidations of the suburb caches were the load that kept
+ * the shared database saturated while the warm's own scan
+ * queued behind them, and on 1 Jan 2027 one cold guide render
+ * firing every topic total, the nine city counts and the guide
+ * model beside its own list — each a full-city scan, degraded
+ * fills storing nothing so the next render paid full price
+ * again — was the self-sustaining saturation behind the guide
+ * timeouts. Throwing out of the cached function leaves the
+ * stored entry alone (the same reliance the truncated scan
+ * places on throwing), and the render wrappers catch this error
+ * specifically and serve their fail-safe: the last good value
+ * this process holds, a warmed fallback-day entry, or the
+ * degraded form when they hold none. The message carries no
  * saturation signal, so isDbSaturation never mistakes a refusal
- * for a database failure and no cooldown starts from one.
+ * for a database failure and no saturation cooldown starts
+ * from one (the wrappers' negative cache is a separate,
+ * deliberate backoff — see NEGATIVE_FILL_COOLDOWN_MS).
  */
 export class RenderFillRefusedError extends Error {
-  constructor(cityName: string) {
-    super(`suburb scan for ${cityName} refused: fills run only inside the totals warm`)
+  constructor(cityName: string, family = 'suburb scan') {
+    super(`${family} for ${cityName} refused: fills run only inside the totals warm`)
     this.name = 'RenderFillRefusedError'
   }
 }
@@ -1037,13 +1100,14 @@ async function queryCitySuburbs(city: CityDef, today: string, min: number): Prom
 }
 
 /**
- * How long a warmed entry stays fresh in the data cache. The
- * fills run only in the totals warm (48-hourly under the ingest
- * cadence, lib/refresh-cadence), which recomputes after the
- * finalize invalidation drops the tag. This shared one-hour
- * window covers the date-windowed warmed reads (landing data,
- * topic totals, guide model) that renders refill; the warm-only
- * suburb families carry their own longer window below.
+ * How long a warmed entry stays fresh in the data cache. This
+ * shared one-hour window covers the reads renders still refill:
+ * the landing data (the page's own list, tonight-sharp, one
+ * bounded gather) and the tonight topic total's entry, whose
+ * fill is warm-only like every topic total but whose window
+ * stays hourly so a stale tonight entry is marked for the
+ * warm's next refill rather than posing as fresh all cadence.
+ * The warm-only families carry their own longer windows below.
  */
 export const WARMED_READ_REVALIDATE_SECONDS = 3600
 
@@ -1052,11 +1116,8 @@ export const WARMED_READ_REVALIDATE_SECONDS = 3600
  * cadence (lib/refresh-cadence): these two families are warm-only
  * fills, so their entries must outlive the off day or the counts
  * vanish from guide pages. 50 hours is the cadence plus grace,
- * matching SUBURB_TOTALS_MEMO_MAX_AGE_MS. The other warmed reads
- * (landing data, topic totals, guide model) keep the shared
- * one-hour window: they are date-windowed within the day
- * (tonight most sharply) and renders refill them, so extending
- * the shared constant would freeze tonight/ended state.
+ * matching SUBURB_TOTALS_MEMO_MAX_AGE_MS — the same bound every
+ * warm-only family's payload age is judged by.
  */
 export const SUBURB_READ_REVALIDATE_SECONDS = 50 * 3600
 
@@ -1064,17 +1125,27 @@ export const SUBURB_READ_REVALIDATE_SECONDS = 50 * 3600
  * The topic-total and guide-model window under the 48-hour ingest
  * cadence. These two families were on the shared one-hour warmed
  * window while the totals warm refilled them hourly; the warm is
- * 48-hourly now, so an hourly expiry hands the refill to whichever
- * render arrives first — the nine-city counts walk and the
- * full-city model fill, in the request path, at any concurrency.
- * That refill stampede is the saturation fault of 1 Jan 2027
- * (2,614 guide-page 300s timeouts in ~10 hours). Both entries are
- * keyed by the city's today, so the window cannot serve
- * yesterday's entry; within the day a topic total can lag
- * ended-today state, and the public tag still busts topic totals
- * on ingest finalize and edits. Landing data keeps the one-hour
- * window: it is the page's own list, tonight-sharp, and a single
- * bounded gather. Revert with the cadence (lib/refresh-cadence).
+ * 48-hourly now, so an hourly expiry handed the refill to
+ * whichever render arrived first — the nine-city counts walk and
+ * the full-city model fill, in the request path, at any
+ * concurrency. That refill stampede is the saturation fault of
+ * 1 Jan 2027 (2,614 guide-page 300s timeouts in ~10 hours), and
+ * the 50-hour window alone did not end it: a missing entry (a
+ * new city day, a tag bust with no stored value) still filled
+ * in the render, and a degraded fill stored nothing, so every
+ * render retried at full price. Both fills now refuse outside
+ * the warm (RenderFillRefusedError) and their wrappers serve
+ * last-good forms age-judged at this same bound; the window's
+ * job is to keep the warmed entry the value renders read
+ * between bursts. Both entries are keyed by the city's today,
+ * so the window cannot serve yesterday's entry as today's —
+ * the wrappers ask for fallback days explicitly, and judge
+ * what they get by computation time. Within the day a topic
+ * total can lag ended-today state; the page's own total
+ * (landing data, public-tagged) does not. Landing data keeps
+ * the one-hour window: it is the page's own list,
+ * tonight-sharp, and a single bounded gather. Revert with the
+ * cadence (lib/refresh-cadence).
  */
 export const CADENCE_READ_REVALIDATE_SECONDS = 50 * 3600
 
@@ -1102,7 +1173,7 @@ const cachedSuburbs = unstable_cache(
   { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
-const totalsCache = new Map<string, { at: number; n: number }>()
+const totalsCache = new Map<string, { at: number; n: number; day: string }>()
 
 /** A degraded gather's total, carried out of the data-cache fill as
  * an error: the number is still served to the caller that computed
@@ -1182,19 +1253,92 @@ const cachedLandingData = unstable_cache(
 )
 
 /**
+ * What the topic-total data cache holds: the shaped events
+ * total, the page's local arm, and the time they were computed
+ * — the suburb payloads' shape, for the same reason. Without
+ * computedAt a stale fill whose background revalidations keep
+ * refusing (renders cannot refill this family any more) is
+ * indistinguishable from a fresh read, and an unbounded-age
+ * count could print as current through a missed burst.
+ * computedAt is optional only for entries stored before it
+ * existed: those sit under a city-day key a fill computed that
+ * day, so the day key itself bounds their age, and the warm's
+ * next fill replaces them with the stamped shape. The cache
+ * keys do not bump for the added field — bumping would cold-miss
+ * every city × topic at deploy with no render able to refill,
+ * vanishing the counts until the next burst for a field the
+ * old entries can be read safely without.
+ */
+export interface TopicTotalPayload { total: number; local: number; computedAt?: number }
+
+/**
+ * Whether a warm-only payload may still serve at `now`: inside
+ * the 50-hour cadence bound (SUBURB_TOTALS_MEMO_MAX_AGE_MS) by
+ * computation time. A legacy payload with no computedAt serves:
+ * it was computed under its city-day key on that day (see
+ * TopicTotalPayload), and the fallback reads that can reach an
+ * old day key ask only for today-1/today-2, so its age is
+ * bounded by the key rotation until the warm replaces it.
+ */
+export function cadencePayloadUsable(computedAt: number | undefined, now: number): boolean {
+  return computedAt === undefined || now - computedAt <= SUBURB_TOTALS_MEMO_MAX_AGE_MS
+}
+
+/**
+ * The first fallback-day candidate still usable at `now` — the
+ * topic-total/guide-model form of pickSuburbFallback, whose
+ * payloads always carry computedAt. A missing entry (the fill
+ * refused) and an aged computation are both skipped; a usable
+ * computation is returned as-is, so an older entry never
+ * resurrects a count a newer computation replaced.
+ */
+export function pickCadenceFallback<T extends { computedAt?: number }>(candidates: readonly (T | null)[], now: number): T | null {
+  for (const candidate of candidates) {
+    if (candidate && cadencePayloadUsable(candidate.computedAt, now)) return candidate
+  }
+  return null
+}
+
+/**
+ * The last good topic total this process served, age-judged at
+ * the cadence bound — or null, no answer, and the caller
+ * prints no count rather than a stale number. Tonight's memo
+ * serves only on the city day it was computed: yesterday's
+ * tonight count is a different night's number, never a
+ * fallback for tonight's.
+ */
+export function topicTotalMemoValue(
+  memo: { at: number; n: number; day: string } | undefined,
+  now: number,
+  tonight: boolean,
+  today: string,
+): number | null {
+  if (!memo) return null
+  if (tonight && memo.day !== today) return null
+  if (now - memo.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS) return null
+  return memo.n
+}
+
+/**
  * The topic total in the shared data cache: a cold instance
- * reads the number the last fill computed instead of walking
+ * reads the number the totals warm computed instead of walking
  * the city's whole set again — on a cold guide generation the
  * counts walk over the nine cities was the largest single arm
  * (guide-latency fault, phase 4: countsMs ~34s of a ~35s
- * generation). Non-tonight topics sit on the 50h cadence window
- * (CADENCE_READ_REVALIDATE_SECONDS, public tag busts on ingest
- * finalize and edits; the totals warm refills them on the
- * 48-hour burst, not hourly); a render that finds one missing
- * fills it the way topicTotal always has, and the in-process
- * totalsCache still fronts every read at ten minutes. A degraded
- * or partial gather throws out of the fill, so it is never the
- * value the cache stores.
+ * generation). The fill is warm-only (RenderFillRefusedError):
+ * non-tonight topics sit on the 50h cadence window
+ * (CADENCE_READ_REVALIDATE_SECONDS) and tonight on the 1h
+ * warmed window, both on the suburb tag the warm invalidates
+ * immediately before refilling — on the public tag, any
+ * off-day edit or finalize invalidation marked the entries
+ * stale with no render able to refill them, the exact failure
+ * the suburb families split tags to escape. A render that
+ * finds an entry missing or aged serves its last-good forms
+ * (the memo, then warmed fallback-day entries) or no count;
+ * it never starts the gather. A degraded or partial warm
+ * gather throws out of the fill, so it is never the value the
+ * cache stores, and the wrapper negative-caches the failure
+ * so renders do not re-ask at full price.
  *
  * Tonight is split onto its own entry and the 1h warmed window
  * (RED-810 M4): its total is date-windowed within the day
@@ -1203,92 +1347,181 @@ const cachedLandingData = unstable_cache(
  * evening, contradicting the page's own 1h list. The split does
  * NOT bump the shared key: non-tonight entries were filled
  * under the same cadence window they are read under, so
- * topic-total-v16 (main's rescue bump) stays: the flag +
- * post-trigger-arm filter is judgement-identical to main, so
- * no nine-city x all-topics cold refill stampedes the
- * database at deploy (BLUE M4 / RED M5);
- * tonight alone gets the new topic-total-tonight-v15 key.
- * Tonight's refill cadence is hourly OR every PUBLIC_EVENT_TAG
- * bust (finalize, edits, moderation, ops apply), whichever is
- * more often — one topic-day gather per city per refill, and a
- * degraded fill stores nothing, so under saturation tonight
- * renders retry the gather rather than serving a degraded
- * number as exact.
+ * topic-total-v16 (main's rescue bump) stays;
+ * tonight alone gets the topic-total-tonight-v15 key. Tonight
+ * has no fallback day — yesterday's tonight is a different
+ * night — so on the off day, before any warm has filled
+ * today's entry, tonight's topic total is no count at all; the
+ * tonight page's own total comes from its landing gather, not
+ * from here.
  */
-async function fillTopicTotal(cityName: string, topicKey: string): Promise<{ total: number; local: number }> {
+async function fillTopicTotal(cityName: string, topicKey: string): Promise<TopicTotalPayload> {
+  // The warm is the only filler (see RenderFillRefusedError): a
+  // render that reaches this fill — a stale or missing cache
+  // entry — is refused before any statement is issued.
+  if (!inTotalsWarmContext()) throw new RenderFillRefusedError(cityName, 'topic total fill')
   const city = CITIES.find((c) => c.name === cityName)
   const topic = TOPICS.find((t) => t.key === topicKey)
-  if (!city || !topic) return { total: 0, local: 0 }
+  if (!city || !topic) return { total: 0, local: 0, computedAt: Date.now() }
   const gathered = await gatherTopicTotal(city, topic)
   if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
-  return { total: gathered.total, local: gathered.local }
+  return { total: gathered.total, local: gathered.local, computedAt: Date.now() }
 }
 
 const cachedTopicTotal = unstable_cache(
-  async (cityName: string, topicKey: string, _today: string): Promise<{ total: number; local: number }> =>
+  async (cityName: string, topicKey: string, _today: string): Promise<TopicTotalPayload> =>
     fillTopicTotal(cityName, topicKey),
   ['topic-total-v16'],
-  { revalidate: CADENCE_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  { revalidate: CADENCE_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
 const cachedTonightTotal = unstable_cache(
-  async (cityName: string, _today: string): Promise<{ total: number; local: number }> =>
+  async (cityName: string, _today: string): Promise<TopicTotalPayload> =>
     fillTopicTotal(cityName, 'tonight'),
   ['topic-total-tonight-v15'],
-  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
-/** Shaped listing total for one city/topic page (cached 10 minutes): the same total the page itself prints, gathered by landingEvents plus the page's own local arm. */
+/**
+ * Shaped listing total for one city/topic page: the same total
+ * the page itself prints, gathered by landingEvents plus the
+ * page's own local arm — computed only inside the totals warm.
+ * A render serves, in order: this process's memo while it is
+ * fresh (ten minutes from computation), the warmed entry for
+ * the city's today while its computation is inside the
+ * cadence bound, the memo age-judged at that bound, then the
+ * warmed fallback-day entries (today-1, then today-2 for the
+ * burst-morning hours; suburbFallbackDayKeys) — or 0, no count,
+ * which every consumer already suppresses or gates on. Past
+ * the render deadline, or inside the negative-cache window a
+ * previous no-answer started, the memo-or-zero answer is
+ * served without even the cache lookups: the request path
+ * never waits on a totals fill, because no fill can start
+ * there. The city saturation mark is deliberately not a gate
+ * here: the fill refuses before any statement, so a cache
+ * lookup cannot add database load, and gating on the mark
+ * would drop counts a warmed entry could have served for the
+ * whole cooldown. The warm is exempt from every gate — it is
+ * the designated filler — and its degraded fills serve the
+ * same last-good forms to the warm's own caller, never the
+ * memo: a degraded number is not the guide's total, and
+ * caching it would print it as the exact count long past the
+ * saturation that produced it.
+ */
 export const topicTotal = cache(async function topicTotal(city: CityDef, topic: TopicDef): Promise<number> {
   const k = `${city.name}|${topic.key}`
+  const today = cityToday(city)
+  const tonight = topic.key === 'tonight'
   const hit = totalsCache.get(k)
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.n
-  let ev: { total: number; degraded: boolean }
-  let local = 0
+  if (hit && Date.now() - hit.at < 10 * 60_000 && (!tonight || hit.day === today)) return hit.n
+  const warm = inTotalsWarmContext()
+  const deadline = renderDeadlineAt()
+  if (!warm && ((deadline !== null && Date.now() >= deadline) || negativeFillCoolingDown(k, Date.now()))) {
+    return topicTotalMemoValue(hit, Date.now(), tonight, today) ?? 0
+  }
+  // Serve a payload that is still usable, memoising it stamped
+  // with its computation time (a legacy payload, computed
+  // under its day key, is stamped at read: the day field keeps
+  // tonight honest and the warm replaces the entry next burst).
+  const serve = (payload: TopicTotalPayload, day: string): number | null => {
+    if (!cadencePayloadUsable(payload.computedAt, Date.now())) return null
+    const n = payload.total + payload.local
+    totalsCache.set(k, { at: payload.computedAt ?? Date.now(), n, day })
+    clearNegativeFill(k)
+    return n
+  }
+  // The last-good forms, or null when this process and the
+  // warmed fallback entries hold nothing usable — which starts
+  // the negative-cache window, so the next renders serve
+  // memo-or-zero instead of re-walking the fallback lookups.
+  const fallback = async (): Promise<number | null> => {
+    const memo = topicTotalMemoValue(totalsCache.get(k), Date.now(), tonight, today)
+    if (memo !== null) return memo
+    if (!tonight) {
+      const dayKeys = suburbFallbackDayKeys(today)
+      const candidates: (TopicTotalPayload | null)[] = []
+      for (const dayKey of dayKeys) {
+        candidates.push(await cachedTopicTotal(city.name, topic.key, dayKey).catch(() => null))
+      }
+      const picked = pickCadenceFallback(candidates, Date.now())
+      if (picked) {
+        const served = serve(picked, dayKeys[candidates.indexOf(picked)])
+        if (served !== null) return served
+      }
+    }
+    noteNegativeFill(k, Date.now())
+    return null
+  }
   try {
     // The key carries the city's today, like the sibling warmed
     // reads: the totals are date-windowed (tonight's window most
     // sharply), so yesterday's entry must not be the one a render
-    // just past midnight is served from the shared cache.
+    // just past midnight is served from the shared cache as
+    // today's — fallback days are asked for explicitly, below.
     const filled = await runWithLocalArmTracking(() =>
-      topic.key === 'tonight'
-        ? cachedTonightTotal(city.name, cityToday(city))
-        : cachedTopicTotal(city.name, topic.key, cityToday(city)))
-    ev = { total: filled.total, degraded: false }
-    local = filled.local
+      tonight
+        ? cachedTonightTotal(city.name, today)
+        : cachedTopicTotal(city.name, topic.key, today))
+    const served = serve(filled, today)
+    if (served !== null) return served
+    // The stored computation is past the cadence bound (a missed
+    // burst): it is no answer, exactly as a missing entry is.
+    return (await fallback()) ?? 0
   } catch (err) {
+    if (err instanceof RenderFillRefusedError) {
+      // Not the warm: the entry was stale or missing and the
+      // fill refused to gather from a render. Serve the
+      // last-good forms, or no count.
+      return (await fallback()) ?? 0
+    }
     if (!(err instanceof DegradedTopicTotal)) throw err
-    ev = { total: err.total, degraded: true }
-    local = err.local
+    // A degraded warm gather: serve the last-good forms where
+    // they exist; only with none does the computing caller get
+    // the degraded number itself, unmemoised, as it always has.
+    // The fallback's negative entry keeps renders from
+    // re-asking while the database drains.
+    const kept = await fallback()
+    if (kept !== null) return kept
+    return err.total + err.local
   }
-  const n = ev.total + local
-  // A degraded gather's number is not the guide's total: it is the
-  // fail-safe answer for this one request (a saturated gather, a
-  // capped one, or one suppressed by the saturation cooldown), and
-  // caching it would print it as the exact count for the cache's
-  // whole 10 minutes — far past the 30s the saturation itself lasts.
-  // Only a real gather earns the cache; a degraded one is recomputed
-  // by the next caller once the database has drained.
-  if (!ev.degraded) totalsCache.set(k, { at: Date.now(), n })
-  return n
 })
 
-/** Listing counts for every topic in a city, in parallel. */
+/**
+ * Listing counts for every topic in a city, two topics at a
+ * time. The only callers are the totals warm (where each count
+ * is a full-city gather fill) and the admin SEO report; firing
+ * every topic at once put a dozen full scans per city on the
+ * shared pool beside the other warm city — the concurrency
+ * the warm's city walk exists to avoid. Two at a time, the
+ * cityEventCounts walk's shape, bounds the warm to four
+ * gathers across its two cities.
+ */
 export async function topicTotals(city: CityDef): Promise<Record<TopicKey, number>> {
-  const pairs = await Promise.all(TOPICS.map(async (t) => [t.key, await topicTotal(city, t)] as const))
-  return Object.fromEntries(pairs) as Record<TopicKey, number>
+  const out = {} as Record<TopicKey, number>
+  const pending = [...TOPICS]
+  const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
+    for (;;) {
+      const t = pending.shift()
+      if (!t) return
+      out[t.key] = await topicTotal(city, t)
+    }
+  })
+  await Promise.all(workers)
+  return out
 }
 
 /**
  * Upcoming shaped listing counts per city, for the "other cities" links.
- * Each city's number is its own events guide's total, via topicTotal
- * (which carries the 10-minute totals cache): landingEvents with the
- * events topic already reads the region board's member cities —
- * Newcastle counts towards Sydney — and shapes the set the way the
- * guide list does, so the gate that shows a link can never be passed on
- * rows the destination page would drop or collapse. Two cities at a
- * time, the way loadCityGuideModels walks the catalogue: each count is
- * a full chunked gather, and nine at once would crowd the shared pool.
+ * Each city's number is its own events guide's total, via topicTotal:
+ * landingEvents with the events topic already reads the region board's
+ * member cities — Newcastle counts towards Sydney — and shapes the set
+ * the way the guide list does, so the gate that shows a link can never
+ * be passed on rows the destination page would drop or collapse. The
+ * fill behind topicTotal is warm-only now, so this walk is nine
+ * memo/cache reads with last-good fallbacks, never nine gathers in
+ * the request path; two cities at a time remains the walk's shape so
+ * a cold process's fallback lookups stay bounded beside the page's
+ * own gather.
  */
 export const cityEventCounts = cache(async function cityEventCounts(): Promise<Record<string, number>> {
   const eventsTopic = TOPICS.find((t) => t.key === 'events')!
@@ -1902,13 +2135,15 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
   const until = addDaysKey(today, 120)
   const localUntil = addDaysKey(today, 60)
   // Two parallel reads, each in its own single-statement transaction with
-  // its own SET LOCAL and its own outer race at the same 8s budget. They
+  // its own SET LOCAL and its own outer race at the context's budget
+  // (the warm's 25s — this fill is warm-only; the 8s render default
+  // behind totalsScanStatementTimeoutMs is unreachable). They
   // must not share one transaction: inside a transaction both queries run
   // serially on one connection, so the pair would take
   // t_events + t_locals under the same 8s race instead of
   // max(t_events, t_locals) as parallel reads.
   const [events, locals] = await Promise.all([
-    withServerStatementTimeout(8_000, (tx) => tx.event.findMany({
+    withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.event.findMany({
       where: { city: { in: boardCitiesFor(city.name) }, duplicateOfId: null, date: { gte: day(today), lte: day(until) }, AND: [...PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE] },
       select: {
         id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, venueName: true, venueAddress: true, suburb: true,
@@ -1918,7 +2153,7 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
         occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } },
       },
     })),
-    withServerStatementTimeout(8_000, (tx) => tx.localListing.findMany({
+    withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.localListing.findMany({
       where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT },
       select: { id: true, title: true, description: true, category: true, suburb: true, address: true, startDate: true, endDate: true, startTime: true, endTime: true, recurrence: true, recurUntil: true, sourceName: true },
     })),
@@ -1972,15 +2207,29 @@ async function queryGuideRows(city: CityDef, today: string): Promise<InvRow[]> {
 /** Next.js refuses to store an unstable_cache value over 2MB. Sydney's raw inventory was 2.3MB, so every guide URL missed. */
 export const GUIDE_CACHE_BYTES = 1_500_000
 
-type CachedGuide = { decisions: GuideDecision[]; suburbs: { name: string; slug: string; count: number }[]; seasons: SeasonDecision[] }
+/**
+ * What the guide-model data cache holds, with the time it was
+ * computed — the topic-total payload's shape, for the same
+ * reason: without computedAt a stale fill whose background
+ * revalidations keep refusing (renders cannot refill this
+ * family any more) is indistinguishable from a fresh read.
+ * computedAt is optional only for entries stored before it
+ * existed, bounded by their city-day key exactly as the
+ * topic-total legacy entries are; the key does not bump, so
+ * no city model cold-misses at deploy with no render able to
+ * refill it.
+ */
+type CachedGuide = { decisions: GuideDecision[]; suburbs: { name: string; slug: string; count: number }[]; seasons: SeasonDecision[]; computedAt?: number }
 
 /**
  * The data cache stores this value. Raw inventory rows do not fit. Decisions do.
  * A city with a very wide suburb × activity matrix drops the non-indexed combos
  * so the store still succeeds and the next request does not scan the table again.
+ * The computation time rides through every packing: dropping it
+ * would make a trimmed model indistinguishable from a fresh one.
  */
 export function guideModelForCache(model: CachedGuide): CachedGuide {
-  const packed = (decisions: GuideDecision[]): CachedGuide => ({ decisions, suburbs: model.suburbs, seasons: model.seasons })
+  const packed = (decisions: GuideDecision[]): CachedGuide => ({ decisions, suburbs: model.suburbs, seasons: model.seasons, computedAt: model.computedAt })
   const full = packed(model.decisions)
   if (JSON.stringify(full).length <= GUIDE_CACHE_BYTES) return full
   const indexed = model.decisions.filter((d) => d.index || d.reason === 'near-duplicate' || d.kind === 'city-topic' || d.kind === 'suburb')
@@ -1994,29 +2243,29 @@ export function guideModelForCache(model: CachedGuide): CachedGuide {
   return packed(primary)
 }
 
-const guideMemory = new Map<string, CachedGuide>()
-
 const cachedGuideModel = unstable_cache(
   async (cityName: string, today: string): Promise<CachedGuide> => {
+    // The warm is the only filler (see RenderFillRefusedError):
+    // a render that reaches this fill — a stale or missing
+    // cache entry — is refused before any statement is issued,
+    // and serves the last-good forms loadCityGuideModel holds.
+    if (!inTotalsWarmContext()) throw new RenderFillRefusedError(cityName, 'guide model fill')
     const city = CITIES.find((c) => c.name === cityName)
-    if (!city) return { decisions: [], suburbs: [], seasons: [] }
-    const memoryKey = `${cityName}|${today}`
+    if (!city) return { decisions: [], suburbs: [], seasons: [], computedAt: Date.now() }
     try {
       const rows = await queryGuideRows(city, today)
-      const model = guideModelForCache({
+      return guideModelForCache({
         decisions: evaluateGuides(city, rows),
         suburbs: suburbDirectory(city, rows),
         seasons: evaluateSeasons(city, rows),
+        computedAt: Date.now(),
       })
-      guideMemory.set(memoryKey, model)
-      return model
     } catch (err) {
       if (!isDbSaturation(err)) throw err
-      const kept = guideMemory.get(memoryKey)
-      console.warn('[seo] guide model revalidation skipped, database saturated', cityName, err instanceof Error ? err.message : err)
-      if (kept) return kept
-      // Nothing in this process. Throwing leaves the stored model alone, so the
-      // page keeps that copy instead of caching an empty guide.
+      console.warn('[seo] guide model fill skipped, database saturated', cityName, err instanceof Error ? err.message : err)
+      // Throwing leaves the stored model alone, so renders keep
+      // that copy (age-judged by its computedAt) instead of the
+      // cache storing an empty or recycled guide as fresh.
       throw err
     }
   },
@@ -2024,13 +2273,11 @@ const cachedGuideModel = unstable_cache(
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the cadence one (50h, date-keyed, no tags): the
-  // first fill of the city-local day wins and the totals warm's
-  // fourth phase reads that entry back — it does not refill it.
-  // At the
-  // old ten-minute window the entry went stale mid-hour and the next
-  // render paid the full-city refill itself — the Sydney model's 10.7s
-  // refill under the refresh burst was the second arm of the cold
-  // generations the hourly synthetic check kept timing out on.
+  // totals warm's fourth phase is the only filler, and a render
+  // that finds the entry missing or aged serves its last-good
+  // forms instead of paying the full-city refill itself — the
+  // Sydney model's refill under saturation was one arm of the
+  // cold generations that timed out on 1 Jan 2027.
   { revalidate: CADENCE_READ_REVALIDATE_SECONDS },
 )
 
@@ -2044,38 +2291,108 @@ export interface CityGuideModel {
 const modelCache = new Map<string, { at: number; model: CityGuideModel }>()
 const modelInflight = new Map<string, Promise<CityGuideModel>>()
 
+/**
+ * The last good model this process served, age-judged at the
+ * cadence bound — or null, no model, and the caller renders
+ * its no-model form rather than decisions a missed burst left
+ * behind. The memo is keyed by city, not city|today: under the
+ * 48-hour cadence the off day's today-key is never filled, and
+ * the last good model is a fallback day's computation.
+ */
+export function guideModelMemoValue(
+  memo: { at: number; model: CityGuideModel } | undefined,
+  now: number,
+): CityGuideModel | null {
+  if (!memo || now - memo.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS) return null
+  return memo.model
+}
+
 async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
   const today = cityToday(city)
-  const key = `${city.name}|${today}`
+  const key = city.name
   const hit = modelCache.get(key)
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.model
+  const warm = inTotalsWarmContext()
+  const deadline = renderDeadlineAt()
+  // Past the render deadline, or inside the negative-cache
+  // window a previous no-model answer started, serve the
+  // age-judged memo or the no-model form without even the
+  // cache lookups: the request path never waits on a model
+  // fill, because no fill can start there. The city saturation
+  // mark is not a gate, for topicTotal's reason: the fill
+  // refuses before any statement, so a lookup adds no database
+  // load. The warm is exempt from every gate.
+  if (!warm && ((deadline !== null && Date.now() >= deadline) || negativeFillCoolingDown(`model|${key}`, Date.now()))) {
+    return guideModelMemoValue(hit, Date.now()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
+  }
   const pending = modelInflight.get(key)
   if (pending) return pending
   const job = (async (): Promise<CityGuideModel> => {
+    // Serve a payload still usable at the cadence bound,
+    // memoising it stamped with its computation time (a legacy
+    // payload, computed under its day key, is stamped at read;
+    // the warm replaces the entry next burst).
+    const serve = (cached: CachedGuide): CityGuideModel | null => {
+      if (!cadencePayloadUsable(cached.computedAt, Date.now())) return null
+      const model: CityGuideModel = { ok: true, decisions: cached.decisions, suburbs: cached.suburbs, seasons: cached.seasons }
+      modelCache.set(key, { at: cached.computedAt ?? Date.now(), model })
+      clearNegativeFill(`model|${key}`)
+      return model
+    }
+    // The last-good forms, or null when this process and the
+    // warmed fallback entries hold nothing usable — which
+    // starts the negative-cache window, so the next renders
+    // serve memo-or-nothing instead of re-walking the fallback
+    // lookups. A fallback model serves as ok: its decisions
+    // are the last computation's, age-judged, exactly as the
+    // suburb counts serve their last good totals.
+    const fallback = async (): Promise<CityGuideModel | null> => {
+      const memo = guideModelMemoValue(modelCache.get(key), Date.now())
+      if (memo) return memo
+      const candidates: (CachedGuide | null)[] = []
+      for (const dayKey of suburbFallbackDayKeys(today)) {
+        candidates.push(await cachedGuideModel(city.name, dayKey).catch(() => null))
+      }
+      const picked = pickCadenceFallback(candidates, Date.now())
+      if (picked) {
+        const served = serve(picked)
+        if (served) return served
+      }
+      noteNegativeFill(`model|${key}`, Date.now())
+      return null
+    }
     try {
       // Generation timing (phase 4): a module-cache miss reaches here;
-      // the await covers the data-cache read and, when that is cold
-      // too, the full-city inventory read and guide evaluation. A slow
+      // the await covers the data-cache read and, in the warm, the
+      // full-city inventory read and guide evaluation. A slow
       // load is logged so a generation's model cost stays attributable.
       const modelStartedAt = Date.now()
       const cached = await cachedGuideModel(city.name, today)
       const modelLoadMs = Date.now() - modelStartedAt
       if (modelLoadMs >= 250) console.info('[guide-model]', JSON.stringify({ city: city.name, loadMs: modelLoadMs, decisions: cached.decisions.length }))
-      const model: CityGuideModel = { ok: true, decisions: cached.decisions, suburbs: cached.suburbs, seasons: cached.seasons }
-      guideMemory.set(key, cached)
-      modelCache.set(key, { at: Date.now(), model })
-      return model
+      const served = serve(cached)
+      if (served) return served
+      // The stored computation is past the cadence bound (a
+      // missed burst): no answer, exactly as a missing entry.
+      return (await fallback()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
     } catch (err) {
-      const stale = modelCache.get(key)?.model
+      if (err instanceof RenderFillRefusedError) {
+        // Not the warm: the entry was stale or missing and the
+        // fill refused to scan from a render. Serve the
+        // last-good forms, or the no-model form.
+        return (await fallback()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
+      }
       if (isDbSaturation(err)) {
+        // Saturation is a database condition: mark the city so
+        // renders serve their fail-safes instead of starting
+        // second scans beside the warm's work. The mark never
+        // gates the warm itself.
+        noteCitySaturation(city.name, Date.now())
         console.warn('guide inventory kept the previous model, database saturated', city.name, err instanceof Error ? err.message : err)
-        if (stale?.ok) return stale
-        const remembered = guideMemory.get(key)
-        if (remembered) return { ok: true, decisions: remembered.decisions, suburbs: remembered.suburbs, seasons: remembered.seasons }
-        return { ok: false, decisions: [], suburbs: [], seasons: [] }
+        return (await fallback()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
       }
       console.error('guide inventory failed', city.name, err)
-      return { ok: false, decisions: [], suburbs: [], seasons: [] }
+      return guideModelMemoValue(modelCache.get(key), Date.now()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
     }
   })()
   modelInflight.set(key, job)
@@ -2086,13 +2403,14 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
   }
 }
 
-/** Cached inventory gates for one city. `ok: false` means the count could not be loaded. */
+/** Cached inventory gates for one city. `ok: false` means no usable model could be loaded. */
 export const cityGuideModel = cache(loadCityGuideModel)
 
 /**
  * Every city's guide model, two at a time. A season or editorial page used to
- * start all ten at once. Each cold model is a full-city read, and ten of those
- * filled the connection pool on their own.
+ * start all ten at once. Each cold model fill is a full-city read — warm-only
+ * now, so a render walk is memo/cache reads with last-good fallbacks — and
+ * the two-at-a-time shape keeps a cold process's fallback lookups bounded.
  */
 export async function loadCityGuideModels(): Promise<{ city: CityDef; model: CityGuideModel }[]> {
   const pending = [...CITIES]

@@ -166,3 +166,45 @@ test('a landing payload over the cache size guard is served uncached, never stor
   const oversize = fill.slice(fill.indexOf('if (bytes > LANDING_CACHE_BYTES)'))
   assert.match(oversize, /throw new DegradedLandingData\(gathered\.data\)/, 'the oversize branch throws the complete data out of the fill, so it is served to its caller but never stored')
 })
+
+test('topic totals ride the warm-only tag and stamp their computation time', () => {
+  // The topic-total fill refuses outside the totals warm, so
+  // its entries ride the suburb tag the warm invalidates
+  // immediately before refilling: on the public tag any
+  // off-day invalidation marked them stale with no render able
+  // to refill. The keys do not bump for the computedAt field —
+  // a bump would cold-miss every city × topic at deploy with
+  // no render able to refill, vanishing the counts until the
+  // next burst for a field legacy entries read safely without.
+  const src = read('./seo-server.ts')
+  const fill = src.slice(src.indexOf('async function fillTopicTotal'), src.indexOf('export const topicTotal'))
+  assert.match(fill, /\['topic-total-v16'\]/, 'the shared topic-total key does not bump')
+  assert.match(fill, /\['topic-total-tonight-v15'\]/, 'the tonight key does not bump')
+  assert.equal((fill.match(/tags: \[SUBURB_EVENT_TAG\]/g) ?? []).length, 2, 'both topic-total entries ride the warm-only tag')
+  assert.equal(fill.includes('PUBLIC_EVENT_TAG'), false, 'no topic-total entry rides the public tag renders cannot refill')
+  assert.match(fill, /computedAt: Date\.now\(\)/, 'the fill stamps its computation time')
+  const httpCache = read('./http-cache.ts')
+  assert.match(httpCache, /topic\s*\n \* totals/, 'the tag comment names the topic totals among the warm-only families')
+})
+
+test('guide model packing preserves the computation time', () => {
+  // The age judgement reads computedAt off the stored payload;
+  // a packing that dropped it would make every trimmed model
+  // indistinguishable from a fresh one and serve past the
+  // cadence bound through a missed burst.
+  const computedAt = 1_700_000_000_000
+  const small = guideModelForCache({
+    decisions: [decision(1, true)],
+    suburbs: [],
+    seasons: [] as SeasonDecision[],
+    computedAt,
+  })
+  assert.equal(small.computedAt, computedAt)
+  const bulky = guideModelForCache({
+    decisions: Array.from({ length: 8000 }, (_, i) => decision(i, i % 40 === 0)),
+    suburbs: [],
+    seasons: [] as SeasonDecision[],
+    computedAt,
+  })
+  assert.equal(bulky.computedAt, computedAt, 'the trimmed packing keeps the computation time')
+})
