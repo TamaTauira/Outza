@@ -32,8 +32,12 @@
  *   from the stored row by id BEFORE clean/classify/merge:
  *   note/order on the wire are genuine edits (a note field
  *   present, null included, edits/clears; absent restores
- *   the stored note — the tombstone form sends none), every
- *   other field is the stored one, whatever the wire claims.
+ *   the stored note — legacy wires only: the real app wire
+ *   always carries the note key, and the judged tombstone
+ *   now carries the person's own note, so wire note:null
+ *   means genuinely cleared, never stripped-by-judgement).
+ *   Every other field is the stored one, whatever the wire
+ *   claims.
  *   A minimal stop naming no stored stop is malformed and
  *   fail-closed: an addition for the gate, dropped by the
  *   merge, never invented. Full-form write-backs of the
@@ -50,7 +54,15 @@
  *   mutation and never destroys the stored form: a stored
  *   http picture the wire nulls through shaping is preserved
  *   (a picture/link/pin the server itself judges unsafe is
- *   still never resurrected).
+ *   still never resurrected). A custom stop's own external
+ *   link rides judgement and merge when it is https on a
+ *   public host with no userinfo (the safe-url family, its
+ *   port allowlist included) — the web clean preserves such
+ *   an href, so the app door must not destroy it. Declared:
+ *   http, javascript:, data:, bare-domain, userinfo and
+ *   private-host hrefs are NOT preserved; they judge to
+ *   null and a write-back never resurrects them. A pin
+ *   restores as a pair only, never half.
  * - Rate: every authenticated PUT attempt counts against the
  *   per-person hourly write cap (below), invalid and
  *   stale-owner attempts included (RED itinerary L1).
@@ -61,7 +73,10 @@
  *   unapproved and unknown listings collapse to a tombstone
  *   ("Listing no longer available", snapshot fields stripped),
  *   exactly the saved/collections hardening
- *   (savedRowTombstoned). A live public stop keeps its
+ *   (savedRowTombstoned) — except the person's own note,
+ *   which is their data, not snapshot leak, and rides the
+ *   tombstone so they can see, edit or clear it. A live
+ *   public stop keeps its
  *   snapshot's date/time/note/order, and may retain the
  *   place/pin/image that were public at save time (declared);
  *   title/venue/suburb/city are rebuilt from the live row
@@ -216,9 +231,10 @@ export function minimalItineraryStopId(raw: unknown): string | null {
  * drop out of the whole-list PUT and delete the judged stop
  * server-side. Note/order on the wire apply as genuine
  * edits — note present (null included) edits or clears,
- * note absent restores the stored note (RED final Low2:
- * the tombstone wire sends no note, so it cannot erase one;
- * an explicit note on a tombstone minimal wire is honoured).
+ * note absent restores the stored note (legacy wires; the
+ * real app wire always presents the note key, and the
+ * judged tombstone carries the person's own note, so a
+ * presented null is a genuine clear after seeing it).
  * Every other field is the stored one, whatever kind/date/
  * addedAt the wire claims, so a minimal stop cannot
  * repurpose its id. An unknown id rehydrates to null:
@@ -312,10 +328,29 @@ function canonicalImage(value: string | null | undefined): string | null {
   }
 }
 
+/** A custom stop's own link, judged: a site /events|/local
+ *  path, or an external https link on a public host with no
+ *  userinfo (safeHttpUrl: private hosts refused, port
+ *  allowlist). Declared: http, javascript:, data:,
+ *  bare-domain, protocol-relative and userinfo/private
+ *  hrefs judge to null and are never preserved. */
+function safeCustomHref(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
+  if (!raw || raw.length > 500 || raw.includes('\\')
+    || /[\s\u0000-\u001f\u007f]/.test(raw)) return null
+  if (/^\/(events|local)\//.test(raw)) return raw
+  if (!/^https:\/\//i.test(raw)) return null
+  return safeHttpUrl(raw)
+}
+
+function isExternalCustomHref(value: string | null | undefined): boolean {
+  const href = safeCustomHref(value)
+  return !!href && /^https:\/\//i.test(href)
+}
+
 function canonicalHref(value: string | null | undefined): string | null {
-  const raw = canonicalTrimmed(value, 500)
-  if (!raw || raw.includes('\\') || /[\s\u0000-\u001f\u007f]/.test(raw)) return null
-  return /^\/(events|local)\//.test(raw) ? raw : null
+  return safeCustomHref(value)
 }
 
 function isRealYmd(value: string | null): value is string {
@@ -415,6 +450,13 @@ export function classifyItineraryWrite(
       const incoming = fieldValue(item, field)
       if (sameField(incoming, fieldValue(before, field))) continue
       if (judged && sameField(incoming, fieldValue(judged, field))) continue
+      // A custom external https link shapes to null for
+      // display; a null wire href against a stored external
+      // link is that shaping (or a client without preserved
+      // originals), never a clear — the app has no href
+      // clear, and the link must not read as a mutation.
+      if (field === 'href' && before.kind === 'custom' && incoming === null
+        && isExternalCustomHref(before.href)) continue
       // Custom shaping is not a mutation (M-a): '8:00pm'
       // shaped to '20:00', a trimmed title, an http picture
       // shaped to null — canonical forms compare alike.
@@ -448,11 +490,13 @@ export function visibleStoredItineraryIds(items: unknown, tombstones: unknown): 
  *
  * For a stop already stored, each field the client carried
  * unchanged from the judged form restores the stored value:
- * a cancelled stop's tombstone title, stripped note/place/
+ * a cancelled stop's tombstone title and stripped place/
  * pin/image/href and nulled adId/stopCategory never overwrite
  * the snapshot, so cancel → rename/reorder in the app →
- * listing restored paints the original stop again, note
- * included. A field that differs from the judged form is a
+ * listing restored paints the original stop again. The
+ * tombstone carries the person's own note, so a carried
+ * note survives and a presented null is a genuine clear.
+ * A field that differs from the judged form is a
  * genuine edit (a new note, a cleared visible note, a
  * reorder, an adult's content change) and applies as sent.
  * Minimal judged stops rehydrate from stored first (C1):
@@ -462,9 +506,12 @@ export function visibleStoredItineraryIds(items: unknown, tombstones: unknown): 
  * time, a trim, an http picture nulled by https-only
  * shaping — preserves the stored form instead of destroying
  * it; the one exception is a custom href/image/pin the
- * server itself judges unsafe (a javascript: picture, an
- * off-site href, an out-of-range pin): write-back keeps
- * the sanitised value rather than resurrecting it. New
+ * server itself judges unsafe (a javascript: picture, a
+ * non-https/userinfo/private-host href, an out-of-range or
+ * half pin): write-back keeps the sanitised value rather
+ * than resurrecting it, and a pin restores as a pair only,
+ * never half. A custom external https link is the person's
+ * own and is preserved through judgement and merge. New
  * stops ride as sent. Malformed entries drop and duplicate
  * ids keep the first, exactly as the web handler's clean
  * would. addedAt is clamped to `now`
@@ -488,15 +535,20 @@ export function mergeJudgedItineraryWrite(
     const judged = judgedById.get(item.id)
     let merged: ItineraryItemLike = item
     // A minimal stop already IS the stored stop plus its
-    // note/order edits (C1/Low2): the judged-restore below
-    // must not second-guess it — an explicit note:null clear
-    // equals the tombstone's stripped note, and restoring
-    // over it would undo the person's clear.
+    // note/order edits (C1): the judged-restore below must
+    // not second-guess it — the tombstone carries the
+    // person's own note, so a presented note:null is a
+    // genuine clear after seeing it, and restoring over it
+    // would undo the person's clear.
     if (before && !minimalItineraryStopId(raw) && (judged || before.kind === 'custom')) {
       merged = { ...item }
       const custom = before.kind === 'custom'
       const unchanged = (field: ContentField): boolean => {
         if (judged && sameField(fieldValue(item, field), fieldValue(judged, field))) return true
+        // Shaped-null external link (see classify): preserve
+        // the stored https href, it was never cleared.
+        if (field === 'href' && custom && (item.href ?? null) === null
+          && isExternalCustomHref(before.href)) return true
         // Custom shaping canonicalisation (M-a) is unchanged
         // content, against the stored form and the judged
         // form alike.
@@ -508,20 +560,16 @@ export function mergeJudgedItineraryWrite(
       const restore = (field: ContentField) => {
         if (!unchanged(field)) return
         if (custom && field === 'href') {
-          // Preserve a stored link shaping nulled only when
-          // the server itself judges it a safe site link;
-          // an off-site href stays sanitised away.
-          merged.href = safeHref(before.href) ? before.href : null
+          // Preserve the person's own link — site path or
+          // external https on a public host, no userinfo —
+          // exactly as judged; http/javascript:/data:/
+          // userinfo/private hrefs stay sanitised away.
+          merged.href = safeCustomHref(before.href)
         } else if (custom && field === 'imageUrl') {
           // Preserve the stored http picture shaping nulled
           // (M-a); a picture the server judges unsafe
           // (javascript:, userinfo, private host) stays gone.
           merged.imageUrl = safeHttpUrl(before.imageUrl ?? null) ? before.imageUrl : null
-        } else if (custom && (field === 'lat' || field === 'lng')) {
-          const value = before[field]
-          const limit = field === 'lat' ? 90 : 180
-          merged[field] = typeof value === 'number' && Number.isFinite(value)
-            && value >= -limit && value <= limit ? value : null
         } else {
           Object.assign(merged, { [field]: before[field] })
         }
@@ -548,8 +596,28 @@ export function mergeJudgedItineraryWrite(
         merged.order = before.order
       }
       restore('href')
-      restore('lat')
-      restore('lng')
+      // Pin restores as a PAIR only, never half: the pair is
+      // unchanged when it still equals the judged pair (or,
+      // custom, canonicalises alike — shaping keeps a pin
+      // only as a valid pair, so a shaped null/null against
+      // a stored half/invalid pin is unchanged). Unchanged
+      // restores the
+      // stored pair whole — a stored half pin restores to
+      // null/null, never its one coordinate. A differing
+      // pair is a genuine pin edit and applies as a pair;
+      // a half incoming pin applies as null/null.
+      const pinUnchanged = (!!judged
+          && sameField(item.lat ?? null, judged.lat ?? null)
+          && sameField(item.lng ?? null, judged.lng ?? null))
+        || (custom
+          && ((sameField(canonicalCustomField(item, 'lat'), canonicalCustomField(before, 'lat'))
+              && sameField(canonicalCustomField(item, 'lng'), canonicalCustomField(before, 'lng')))
+            || (!!judged
+              && sameField(canonicalCustomField(item, 'lat'), canonicalCustomField(judged, 'lat'))
+              && sameField(canonicalCustomField(item, 'lng'), canonicalCustomField(judged, 'lng')))))
+      const pin = pinUnchanged ? safePin(before.lat, before.lng) : safePin(item.lat, item.lng)
+      merged.lat = pin.lat
+      merged.lng = pin.lng
       restore('imageUrl')
       // Flags the tombstone form drops entirely: absence in
       // the judged projection is not a user edit.
@@ -560,7 +628,19 @@ export function mergeJudgedItineraryWrite(
         merged.okWith = before.okWith
       }
     }
-    merged = { ...merged, addedAt: Math.min(merged.addedAt, now) }
+    // Output invariants: a pin is a pair or nothing (never
+    // half, minimal rehydration included), and a custom
+    // stop's href is a judged link or null — a dangerous
+    // scheme a client writes directly is sanitised here,
+    // never stored to leak back through another surface.
+    merged = {
+      ...merged,
+      ...safePin(merged.lat, merged.lng),
+      ...(merged.kind === 'custom' || before?.kind === 'custom'
+        ? { href: safeCustomHref(merged.href) }
+        : {}),
+      addedAt: Math.min(merged.addedAt, now),
+    }
     out.push(merged)
     if (out.length >= MAX_ITINERARY_ITEMS) break
   }
@@ -647,7 +727,11 @@ function tombstone(item: ItineraryItemLike): JudgedItineraryItem {
     endTime: null,
     venueName: null,
     suburb: null,
-    note: null,
+    // The person's own note is their data, not snapshot
+    // leak: it rides the tombstone so the app can show,
+    // edit or clear it, and wire note:null then means
+    // genuinely cleared — never stripped by judgement.
+    note: item.note,
     addedAt: item.addedAt,
     href: null,
     place: null,
@@ -664,11 +748,15 @@ function tombstone(item: ItineraryItemLike): JudgedItineraryItem {
 
 /** The person's own stop: rides as stored, with the link and
  *  picture sanitised so a stored snapshot cannot smuggle a
- *  non-http image or an off-site href into the app. */
+ *  non-http image or a dangerous href into the app. Their
+ *  own external https link (public host, no userinfo) rides
+ *  whole — the web clean preserves it, so judgement must
+ *  not strip what merge would then destroy. Declared: http
+ *  and every non-https scheme judge to null. */
 function judgedCustom(item: ItineraryItemLike): JudgedItineraryItem {
   return {
     ...item,
-    href: safeHref(item.href),
+    href: safeCustomHref(item.href),
     imageUrl: safeHttpUrl(item.imageUrl ?? null),
     ...safePin(item.lat, item.lng),
   }
