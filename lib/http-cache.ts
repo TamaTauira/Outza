@@ -6,8 +6,9 @@ export const PUBLIC_REVALIDATE_SECONDS = 600
 /** Invalidated after a listings ingest so the next origin read is fresh. */
 export const PUBLIC_EVENT_TAG = 'events-public'
 /**
- * The warm-only families — suburb lists/totals and the topic
- * totals the city counts read through — ride their own tag,
+ * The warm-only families — suburb lists/totals, the topic
+ * totals the city counts read through, and the city/topic
+ * landing data — ride their own tag,
  * invalidated only by the totals warm that refills them. They
  * used to share PUBLIC_EVENT_TAG, so any off-day invalidation
  * (daily quality merge, promoter edit, moderation, ops apply)

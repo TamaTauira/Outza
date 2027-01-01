@@ -5,7 +5,7 @@ import { CITIES } from '@/lib/cities'
 import { INDEX_MIN_LISTINGS } from '@/lib/indexability'
 import { seasonFacts, seasonCopy, seasonDef, seasonPath, seasonWindow, type SeasonDecision, type SeasonDef } from '@/lib/seasons'
 import { cityFromSlug, cityPath } from '@/lib/seo'
-import { cityGuideModel, landingData, lastRefreshAt, loadCityGuideModels } from '@/lib/seo-server'
+import { cityGuideModel, landingData, lastRefreshAt, loadCityGuideModels, LANDING_RENDER_DEADLINE_MS, PAGE_RESOLVE_DEADLINE_MS, withReadDeadline } from '@/lib/seo-server'
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
@@ -25,7 +25,7 @@ async function loadSeason(citySlug: string, seasonSlug: string): Promise<Loaded 
   const season = seasonDef(seasonSlug)
   const city = cityFromSlug(citySlug)
   if (!season || !city) return null
-  const model = await cityGuideModel(city)
+  const model = await withReadDeadline(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))
   const decision = model.seasons.find((s) => s.key === season.key) ?? null
   if (model.ok && (!decision || decision.total <= 0)) return null
   const window = decision ? { from: decision.from, to: decision.to } : seasonWindow(season.key, city)
@@ -56,7 +56,10 @@ export async function SeasonPage({ citySlug, seasonSlug }: { citySlug: string; s
   const loaded = await loadSeason(citySlug, seasonSlug)
   if (!loaded) notFound()
   const { city, season, path, window, data, copy } = loaded
-  const [refreshed, models] = await Promise.all([lastRefreshAt(), loadCityGuideModels()])
+  const [refreshed, models] = await Promise.all([
+    withReadDeadline(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null),
+    withReadDeadline(loadCityGuideModels(), LANDING_RENDER_DEADLINE_MS, () => []),
+  ])
   const origin = siteUrl()
   const facts = seasonFacts({ city: city.name, season, from: window.from, to: window.to, total: data.total, degraded: data.degraded })
   const otherCities = models

@@ -25,6 +25,8 @@ import {
   TOTALS_WARM_CITY_BUDGET_MS,
   SUBURB_LIST_WARM_CITY_BUDGET_MS,
   SUBURB_LIST_WARM_MIN_SLICE_MS,
+  LANDING_WARM_CITY_BUDGET_MS,
+  LANDING_WARM_MIN_SLICE_MS,
   TOPIC_TOTALS_WARM_CITY_BUDGET_MS,
   TOPIC_TOTALS_WARM_MIN_SLICE_MS,
   GUIDE_MODEL_WARM_CITY_BUDGET_MS,
@@ -457,20 +459,21 @@ export function suburbWarmOrder(cities: readonly CityDef[], nowMs: number): City
 /**
  * Recompute the suburb totals the guide navigation prints, here in
  * the warm's own cron invocation rather than leaving the recompute
- * to guide renders — and the suburb lists, topic totals and guide
- * models with them: renders fill none of those caches (the fills
- * refuse outside this context), so this warm is the only place
- * any of them is computed.
+ * to guide renders — and the suburb lists, landing data, topic
+ * totals and guide models with them: renders fill none of those
+ * caches (the fills refuse outside this context), so this warm
+ * is the only place any of them is computed.
  *
- * The warm runs in four phases inside one warm context and one
+ * The warm runs in five phases inside one warm context and one
  * 240s envelope. Phase one is the totals walk exactly as it ran
  * before the suburb lists joined the warm: every city, catalogue
  * order, the totals read alone in its city's budget. Phase two
  * walks the suburb lists on whatever wall the totals walk leaves,
- * in an order that rotates hourly (suburbWarmOrder), and phase
- * three fills the topic totals on whatever wall the lists leave,
- * and phase four the guide models on whatever wall remains (see
- * their comments at the phases). The split
+ * in an order that rotates hourly (suburbWarmOrder), phase three
+ * fills the city/topic landing data on whatever wall the lists
+ * leave, phase four the topic totals, and phase five the guide
+ * models on whatever wall remains (see their comments at the
+ * phases). The split
  * exists because the first combined warm (2026-11-29 23:29) ran
  * each city's suburbs fill ahead of its totals read in the same
  * city budget: the fill is a full-window scan that under
@@ -500,7 +503,7 @@ export function suburbWarmOrder(cities: readonly CityDef[], nowMs: number): City
 async function warmSuburbTotals() {
   try {
     console.log('[refresh] totals warm pre-import (seo-server)')
-    const { cityGuideModel, citySuburbs, citySuburbTotals, topicTotals, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
+    const { cityGuideModel, citySuburbs, citySuburbTotals, topicTotals, warmLandingData, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
     console.log('[refresh] totals warm post-import (seo-server); phase 1 suburb totals start')
     // One warm context around every phase: the fills' marker and
     // their 25s statement budget live in this single wrapper, so
@@ -540,9 +543,11 @@ async function warmSuburbTotals() {
       // leaves them any wall.
       const leftMs = TOTALS_WARM_BUDGET_MS - (Date.now() - startedAt)
       if (leftMs < SUBURB_LIST_WARM_MIN_SLICE_MS) {
+        // Logged, not returned on: the landing phase behind this
+        // one has its own slice judgement, and a lists skip must
+        // not silently skip the pages' own lists with it.
         console.error(`[refresh] suburb list warm skipped: the totals walk left ${Math.max(0, leftMs)}ms of the warm's wall clock`)
-        return
-      }
+      } else {
       const listOutcome = await warmTotalsCities(suburbWarmOrder(CITIES, Date.now()), async (city, budgetMs) => {
         const run = await runWithSourceBudget(`Suburb list warm ${city.name}`, budgetMs, async () => {
           // A rejection is logged where it is caught, with its true
@@ -589,14 +594,57 @@ async function warmSuburbTotals() {
       listOutcome.failed.sort(byCatalogue)
       listOutcome.skipped.sort(byCatalogue)
       console.log(`[refresh] suburb list warm: ${listOutcome.warmed.length}/${CITIES.length} cities returned suburbs${listOutcome.failed.length ? `; failed: ${listOutcome.failed.join(', ')}` : ''}${listOutcome.skipped.length ? `; skipped: ${listOutcome.skipped.join(', ')}` : ''}`)
-      console.log('[refresh] totals warm phase 3 topic totals start')
-      // Phase three: the topic totals the guide pages print as
-      // counts, on whatever wall the two walks leave. Filling them
+      }
+      console.log('[refresh] totals warm phase 3 landing data start')
+      // Phase three: the city/topic landing data — the guide
+      // pages' own lists — on whatever wall the two walks
+      // leave. The fill is warm-only, so filling it here,
+      // through landingData's shared data cache, is what lets a
+      // cold guide render read its shaped list instead of
+      // paying the full-city gather itself; that gather was the
+      // last request-path arm behind the 1 Jan 2027 guide
+      // timeouts once the totals, counts and model were
+      // warm-only. The phase runs ahead of the topic totals
+      // and the model because its absence degrades the page's
+      // primary content (last-good list, or the degraded form)
+      // where theirs degrades counts and navigation only. A
+      // skipped phase is logged and the later phases still get
+      // their own slice judgement: the topic totals' smaller
+      // slice can still land on wall this phase cannot use.
+      const landingLeftMs = TOTALS_WARM_BUDGET_MS - (Date.now() - startedAt)
+      if (landingLeftMs < LANDING_WARM_MIN_SLICE_MS) {
+        console.error(`[refresh] landing warm skipped: the earlier phases left ${Math.max(0, landingLeftMs)}ms of the warm's wall clock`)
+      } else {
+        const landingOutcome = await warmTotalsCities(CITIES, async (city, budgetMs) => {
+          const run = await runWithSourceBudget(`Landing warm ${city.name}`, budgetMs, async () => {
+            return warmLandingData(city)
+          })
+          if (run.error) {
+            console.error(`[refresh] landing warm failed for ${city.name}: ${run.error.message}`)
+            return false
+          }
+          if (run.timedOut) {
+            console.error(`[refresh] landing warm for ${city.name} hit its time budget`)
+            return false
+          }
+          console.log(`[refresh] landing warm ${city.name}: ${run.value ?? 0} topics returned landing data`)
+          return (run.value ?? 0) > 0
+        }, { budgetMs: landingLeftMs, cityBudgetMs: LANDING_WARM_CITY_BUDGET_MS })
+        // The verb is "returned landing data" rather than
+        // "refreshed", as with the lists line: a topic whose
+        // entry already existed returns its list without this
+        // warm storing a fresh one, so a returned list is the
+        // strongest claim the evidence supports.
+        console.log(`[refresh] landing warm: ${landingOutcome.warmed.length}/${CITIES.length} cities returned landing data${landingOutcome.failed.length ? `; failed: ${landingOutcome.failed.join(', ')}` : ''}${landingOutcome.skipped.length ? `; skipped: ${landingOutcome.skipped.join(', ')}` : ''}`)
+      }
+      console.log('[refresh] totals warm phase 4 topic totals start')
+      // Phase four: the topic totals the guide pages print as
+      // counts, on whatever wall the earlier phases leave. Filling them
       // here, through topicTotal's shared data cache, is what lets
       // a cold guide render read its nine-city counts instead of
       // walking every city's set itself — the counts walk was the
       // largest arm of the cold generations behind the guide
-      // latency fault (phase 4). The phase is last for the same
+      // latency fault (phase 4). The phase is late for the same
       // reason the lists walk is second: the counts degrade
       // honestly without it — the fill is warm-only, so renders
       // serve the last-good forms (memo, fallback-day entries)
@@ -630,9 +678,9 @@ async function warmSuburbTotals() {
       // nothing), so a returned record is the strongest claim the
       // evidence supports.
       console.log(`[refresh] topic totals warm: ${topicOutcome.warmed.length}/${CITIES.length} cities returned totals${topicOutcome.failed.length ? `; failed: ${topicOutcome.failed.join(', ')}` : ''}${topicOutcome.skipped.length ? `; skipped: ${topicOutcome.skipped.join(', ')}` : ''}`)
-      console.log('[refresh] totals warm phase 4 guide models start')
-      // Phase four: the city guide models, on whatever wall the
-      // three walks leave. Filling them here, through
+      console.log('[refresh] totals warm phase 5 guide models start')
+      // Phase five: the city guide models, on whatever wall the
+      // earlier phases leave. Filling them here, through
       // cityGuideModel's shared data cache (on the 50h cadence
       // window, date-keyed, no tags), is what lets a cold guide
       // render read its model instead of paying the full-city
@@ -640,7 +688,7 @@ async function warmSuburbTotals() {
       // generations behind the guide latency fault, the one that
       // put the Sydney generation the hourly synthetic check
       // probes past its budget. The phase is last because the
-      // model degrades the most honestly of the four: the fill
+      // model degrades the most honestly of the five: the fill
       // is warm-only, so a render that finds the entry missing
       // or aged serves its last-good model or the no-model form,
       // and a warm that runs out of wall has lost freshness, not

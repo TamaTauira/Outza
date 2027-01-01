@@ -110,7 +110,24 @@ export const SUBURB_LIST_WARM_CITY_BUDGET_MS = 30_000
  */
 export const SUBURB_LIST_WARM_MIN_SLICE_MS = 30_000
 /**
- * Phase three of the totals warm: the topic totals the guide pages
+ * Phase three of the totals warm: the city/topic landing data,
+ * the guide pages' own lists, filled through landingData's data
+ * cache on the wall the totals and list walks leave. The fill is
+ * warm-only, so a warm that never reaches this phase leaves
+ * renders serving last-good lists (fallback-day entries) or the
+ * degraded form — the page's primary content, which is why this
+ * phase runs ahead of the counts and the model, whose absence
+ * degrades navigation only. A city's share covers its topics
+ * two at a time, each gather raced at the warm's 25s: the cap
+ * binds only a city whose gathers all succeed slowly or lose
+ * their races in sequence. The minimum slice is one full city
+ * budget, for the same reason as the lists': less cannot land
+ * even the lead city.
+ */
+export const LANDING_WARM_CITY_BUDGET_MS = 60_000
+export const LANDING_WARM_MIN_SLICE_MS = 60_000
+/**
+ * Phase four of the totals warm: the topic totals the guide pages
  * print as counts, filled through topicTotal's data cache on the
  * wall the totals and list walks leave. The counts are deferrable
  * in the same way the lists are — renders fill a missing entry
@@ -124,7 +141,7 @@ export const SUBURB_LIST_WARM_MIN_SLICE_MS = 30_000
 export const TOPIC_TOTALS_WARM_CITY_BUDGET_MS = 30_000
 export const TOPIC_TOTALS_WARM_MIN_SLICE_MS = 30_000
 /**
- * Phase four of the totals warm: the city guide models, filled through
+ * Phase five of the totals warm: the city guide models, filled through
  * cityGuideModel's data cache on the wall the earlier phases leave. A
  * model refill is one full-city inventory read plus the guide
  * evaluation — the largest single read a guide render can be made to

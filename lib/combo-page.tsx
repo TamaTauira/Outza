@@ -8,7 +8,7 @@ import {
 } from '@/lib/local-seo'
 import { seasonDef } from '@/lib/seasons'
 import { MIN_INDEX, TOPICS, cityFromSlug, cityPath, slugify, suburbPath, type TopicDef, type WhenKey } from '@/lib/seo'
-import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, suburbLinkCount, type LandingEvent } from '@/lib/seo-server'
+import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, LANDING_RENDER_DEADLINE_MS, PAGE_RESOLVE_DEADLINE_MS, suburbLinkCount, withReadDeadline, type LandingEvent } from '@/lib/seo-server'
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
@@ -30,8 +30,11 @@ const loadCombo = cache(async function loadCombo(citySlug: string, a: string, b:
   if (citySlug.includes('.') || segments.some((s) => s.includes('.'))) return null
   const city = cityFromSlug(citySlug)
   if (!city) return null
-  const model = await cityGuideModel(city)
-  const known = model.ok ? model.suburbs : await citySuburbs(city, 1)
+  // Resolve reads race their own budget, as on the topic
+  // pages: past it the combo renders from the no-model /
+  // no-suburbs forms instead of waiting on a saturated lookup.
+  const model = await withReadDeadline(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))
+  const known = model.ok ? model.suburbs : await withReadDeadline(citySuburbs(city, 1), PAGE_RESOLVE_DEADLINE_MS, () => [])
   const parsed = parseCombo(city, segments, known)
   if (!parsed) return null
   const spec = specFromParsed(parsed)
@@ -75,7 +78,11 @@ export async function ComboPage({ citySlug, segments }: { citySlug: string; segm
   const loaded = await loadCombo(citySlug, segments[0] ?? '', segments[1] ?? '', segments[2])
   if (!loaded) notFound()
   const { city, model, path, activity, when, suburb, data, copy } = loaded
-  const [refreshed, counts, suburbTotals] = await Promise.all([lastRefreshAt(), cityEventCounts(), citySuburbTotals(city)])
+  const [refreshed, counts, suburbTotals] = await Promise.all([
+    withReadDeadline(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null),
+    withReadDeadline(cityEventCounts(), LANDING_RENDER_DEADLINE_MS, () => ({})),
+    withReadDeadline(citySuburbTotals(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, totals: [] })),
+  ])
   // Suburb link counts are the totals the suburb pages themselves
   // print (citySuburbTotals), not the guide model's inventory totals —
   // the same fix as the topic pages. Link membership is unchanged.

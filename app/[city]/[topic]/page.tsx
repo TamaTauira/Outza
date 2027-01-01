@@ -7,7 +7,7 @@ import { cityEditorial } from '@/lib/editorial'
 import { seasonDef } from '@/lib/seasons'
 import { SeasonPage, seasonMetadata } from '@/lib/season-page'
 import { TOPICS, MIN_INDEX, guideFacts, topicDef, cityFromSlug, cityPath, suburbPath, type TopicDef } from '@/lib/seo'
-import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, LANDING_RENDER_DEADLINE_MS, runWithRenderDeadline, suburbLinkCount } from '@/lib/seo-server'
+import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, LANDING_RENDER_DEADLINE_MS, PAGE_RESOLVE_DEADLINE_MS, runWithRenderDeadline, suburbLinkCount, withReadDeadline } from '@/lib/seo-server'
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
@@ -25,7 +25,17 @@ async function resolve(citySlug: string, topicSlug: string): Promise<Resolved | 
   const city = cityFromSlug(citySlug)
   if (!city) return null
   const topic = topicDef(topicSlug) ?? null
-  const [eventSuburbs, model] = await Promise.all([citySuburbs(city, 1), cityGuideModel(city)])
+  // Resolve sits ahead of the page deadline, so its reads race
+  // their own: past the resolve budget the page renders with
+  // the degraded forms those reads already serve (no suburbs,
+  // no model) instead of waiting on a saturated cache lookup
+  // before any deadline was set. A topic page resolves either
+  // way; a suburb slug still resolves from whichever read
+  // answered.
+  const [eventSuburbs, model] = await Promise.all([
+    withReadDeadline(citySuburbs(city, 1), PAGE_RESOLVE_DEADLINE_MS, () => []),
+    withReadDeadline(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] })),
+  ])
   // The guide model supplies membership only: its totals count stored
   // rows without the pages' showing collapse, so they are never a
   // suburb's printed count (LandingPage takes every printed count
@@ -74,7 +84,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // and a different take would run the render's heaviest read twice.
   const metaSeg: Record<string, number> = {}
   const metaStartedAt = Date.now()
-  const [data, model] = await Promise.all([timed(metaSeg, 'landingDataMs', landingData(r.city, r.topic, r.suburb ?? undefined)), timed(metaSeg, 'modelMs', cityGuideModel(r.city))])
+  // Metadata races the same hard deadline as the page: the
+  // landing read bounds itself, and the model read falls back
+  // to its no-model form past the render budget, so metadata
+  // can never hold the response the page has already answered.
+  const [data, model] = await Promise.all([
+    timed(metaSeg, 'landingDataMs', landingData(r.city, r.topic, r.suburb ?? undefined)),
+    timed(metaSeg, 'modelMs', withReadDeadline(cityGuideModel(r.city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
+  ])
   console.info('[guide-meta]', JSON.stringify({ city: r.city.name, topic: r.topic?.key ?? null, suburb: r.suburb, totalMs: Date.now() - metaStartedAt, ...metaSeg }))
   const range = r.topic?.key === 'this-weekend' && data.to ? ` (${formatGuideSpan(data.from, data.to)})` : ''
   const path = r.topic ? cityPath(r.city, r.topic.key) : suburbPath(r.city, r.suburb!)
@@ -100,20 +117,22 @@ export default async function LandingPage({ params }: Props) {
   if (!r) notFound()
   const resolveMs = Date.now() - pageStartedAt
   const { city, topic, suburb, suburbs } = r
-  // One render deadline over all five reads: cityEventCounts walks
-  // every city's gather, and without an enclosing deadline each of
-  // those gathers carried its own full budget, so a cold render
-  // stacked them past a minute. Under the shared deadline the
-  // gathers consult it (renderDeadlineAt) and degrade instead — a
-  // city whose count misses the deadline drops out of the links
-  // below, and the page still serves.
+  // One hard deadline over all five reads, enforced end to
+  // end: the shared render deadline gates starting work inside
+  // the reads, and each read also races it, so a single awaited
+  // lookup issued inside the deadline cannot hold the page
+  // past it. Past the deadline each read serves the degraded
+  // form it already has — no-model, no refreshed line, no
+  // counts, no suburb totals, last-good or degraded landing
+  // data — and the page still serves, inside the budget
+  // instead of at the platform's kill.
   const pageSeg: Record<string, number> = {}
   const [data, model, refreshed, counts, suburbTotals] = await runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => Promise.all([
     timed(pageSeg, 'landingDataMs', landingData(city, topic, suburb ?? undefined)),
-    timed(pageSeg, 'modelMs', cityGuideModel(city)),
-    timed(pageSeg, 'refreshedMs', lastRefreshAt()),
-    timed(pageSeg, 'countsMs', cityEventCounts()),
-    timed(pageSeg, 'suburbTotalsMs', citySuburbTotals(city)),
+    timed(pageSeg, 'modelMs', withReadDeadline(cityGuideModel(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
+    timed(pageSeg, 'refreshedMs', withReadDeadline(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null)),
+    timed(pageSeg, 'countsMs', withReadDeadline(cityEventCounts(), LANDING_RENDER_DEADLINE_MS, () => ({}))),
+    timed(pageSeg, 'suburbTotalsMs', withReadDeadline(citySuburbTotals(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, totals: [] }))),
   ]))
   console.info('[guide-page]', JSON.stringify({ city: city.name, topic: topic?.key ?? null, suburb, resolveMs, dataMs: Date.now() - pageStartedAt - resolveMs, ...pageSeg }))
   const { events, local, total, from, to, degraded } = data

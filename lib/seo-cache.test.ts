@@ -92,20 +92,27 @@ test('landing data survives the data-cache round trip with real Dates', () => {
 
 test('landingData reads through the shared data cache on the totals pattern', () => {
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('export const topicTotal'))
+  // The city/topic entry keeps the key renders already hold
+  // entries under (no bump: a bump would cold-miss every
+  // city/topic list at deploy with no render able to refill
+  // it) and rides the cadence window and warm-only tag; the
+  // variant entry keeps the hourly window and public tag.
   assert.match(fill, /\['landing-data-v19'\]/)
-  assert.match(fill, /revalidate: WARMED_READ_REVALIDATE_SECONDS/)
-  assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/)
+  assert.match(fill, /revalidate: CADENCE_READ_REVALIDATE_SECONDS, tags: \[SUBURB_EVENT_TAG\]/, 'the warm-only city/topic entry rides the cadence window and the tag only the warm invalidates')
+  assert.match(fill, /\['landing-variant-v1'\]/)
+  assert.match(fill, /revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: \[PUBLIC_EVENT_TAG\]/, 'the render-filled variant entry keeps the hourly window and public tag')
+  assert.match(fill, /if \(covered && !inTotalsWarmContext\(\)\) throw new RenderFillRefusedError\(cityName, 'landing data fill'\)/, 'the city/topic fill refuses outside the warm, before any statement')
   assert.match(fill, /if \(gathered\.data\.degraded \|\| gathered\.partial\) throw new DegradedLandingData\(gathered\.data\)/, 'a degraded or partial gather throws out of the fill, so it is never the value the cache stores')
-  assert.match(fill, /const serialized = serializeLandingData\(gathered\.data\)/)
+  assert.match(fill, /const serialized = serializeLandingData\(gathered\.data, Date\.now\(\)\)/, 'the fill stamps its computation time for the age judgement')
   assert.match(fill, /return serialized/)
   const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
-  assert.match(wrapper, /cachedLandingData\(city\.name/)
+  assert.match(wrapper, /covered \? cachedLandingData : cachedLandingVariant/, 'the wrapper routes city/topic reads to the warm-only entry and variants to the render-filled one')
   assert.match(wrapper, /reviveLandingData\(filled\)/)
   assert.match(wrapper, /return err\.data/)
 })
 
-test('the landing gather shares the public tag and its one invalidation chain; suburb families ride their own', () => {
+test('the landing variant shares the public tag and its one invalidation chain; warm-only families ride their own', () => {
   const httpCache = read('./http-cache.ts')
   assert.match(httpCache, /PUBLIC_EVENT_TAG = 'events-public'/)
   // The warm-only suburb list/total families split onto their
@@ -122,8 +129,10 @@ test('the landing gather shares the public tag and its one invalidation chain; s
   assert.match(refresh, /async function invalidatePublicListings\(\)/)
   assert.ok((refresh.match(/await invalidatePublicListings\(\)/g) ?? []).length >= 3, 'finalize, the totals warm and the full cycle all invalidate through the one helper')
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
-  assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/, 'the gather tags with the same constant the invalidation chain drops')
+  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('export const topicTotal'))
+  assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/, 'the variant gather tags with the same constant the invalidation chain drops')
+  assert.match(fill, /tags: \[SUBURB_EVENT_TAG\]/, 'the warm-only city/topic gather rides the tag only the warm invalidates, so an off-day public invalidation cannot mark it stale with no render able to refill')
+  assert.match(httpCache, /landing\s*\n \* data/, 'the tag comment names the landing data among the warm-only families')
 })
 
 test('a deadline- or saturation-truncated gather is marked partial, never stored as complete', () => {
@@ -160,7 +169,7 @@ test('a local-truncated topic total is marked partial, never stored as complete'
 test('a landing payload over the cache size guard is served uncached, never stored', () => {
   assert.equal(LANDING_CACHE_BYTES, 1_500_000)
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('const cachedLandingData'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('export const topicTotal'))
   assert.match(fill, /JSON\.stringify\(serialized\)\.length/, 'the fill measures the serialized payload it would store')
   assert.match(fill, /> LANDING_CACHE_BYTES/)
   const oversize = fill.slice(fill.indexOf('if (bytes > LANDING_CACHE_BYTES)'))

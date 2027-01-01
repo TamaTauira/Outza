@@ -12,11 +12,12 @@ export async function invalidatePublicEvents(): Promise<void> {
 
 /**
  * Drop the warm-only entries (suburb lists/totals, topic
- * totals). Only the totals warm calls this, immediately before
- * refilling them: renders cannot refill those families, so
- * invalidating them anywhere else leaves the counts serving
- * last-good forms until the next warm (up to 48 hours under
- * the ingest cadence). See SUBURB_EVENT_TAG.
+ * totals, city/topic landing data). Only the totals warm
+ * calls this, immediately before refilling them: renders
+ * cannot refill those families, so invalidating them anywhere
+ * else leaves the counts and lists serving last-good forms
+ * until the next warm (up to 48 hours under the ingest
+ * cadence). See SUBURB_EVENT_TAG.
  */
 export async function invalidateSuburbEvents(): Promise<void> {
   const { revalidateTag } = await import('next/cache')
