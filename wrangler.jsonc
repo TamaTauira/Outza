@@ -1,0 +1,81 @@
+{
+  // Cloudflare Phase 1 — STAGING app Worker (vibepeep-staging).
+  // Branch-only wiring (cloudflare/phase1-staging); production stays on
+  // Vercel. Deploy sequence + prerequisites: docs/cloudflare-phase1-runbook.md
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vibepeep-staging",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+
+  // Static assets emitted by OpenNext (.open-next/assets).
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+
+  // ISR incremental cache. Create first:
+  //   wrangler r2 bucket create vibepeep-staging-cache
+  "r2_buckets": [
+    { "binding": "NEXT_INC_CACHE_R2_BUCKET", "bucket_name": "vibepeep-staging-cache" }
+  ],
+
+  // DOQueueHandler = OpenNext revalidation queue.
+  // DOShardedTagCache = OpenNext tag cache (revalidateTag/revalidatePath).
+  "durable_objects": {
+    "bindings": [
+      { "name": "NEXT_CACHE_DO_QUEUE", "class_name": "DOQueueHandler" },
+      { "name": "NEXT_TAG_CACHE_DO_SHARDED", "class_name": "DOShardedTagCache" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["DOQueueHandler", "DOShardedTagCache"] }
+  ],
+
+  // OpenNext requires a self-reference service binding for cache
+  // revalidation fetches.
+  "services": [
+    { "binding": "WORKER_SELF_REFERENCE", "service": "vibepeep-staging" }
+  ],
+
+  // TODO(owner, Phase 1): Hyperdrive -> Neon staging branch.
+  // 1. Create a Neon branch (e.g. cloudflare-staging) off production.
+  // 2. In the Cloudflare dashboard create a Hyperdrive config pointing
+  //    at that branch's DIRECT connection string, with query caching
+  //    DISABLED (the default 60s read cache is not invalidated on
+  //    writes — auth/read-after-write hazard; see investigation report).
+  // 3. Uncomment the block below and paste the config ID it gives you.
+  //    There is deliberately NO placeholder ID: a fake ID that deploys
+  //    would silently bind the wrong (or no) database.
+  // 4. Then wire lib/db.ts per cloudflare/prisma-hyperdrive.ts.
+  // Until then the app reads DATABASE_URL from Worker secrets
+  // (wrangler secret put DATABASE_URL) — staging branch URL only,
+  // never the production URL.
+  //
+  // "hyperdrive": [
+  //   { "binding": "HYPERDRIVE", "id": "<paste-cache-disabled-config-id-here>" }
+  // ],
+
+  // Images: R2-direct derivatives are the chosen path (no Images
+  // binding). Rationale + gaps: docs/cloudflare-images.md. If a gap
+  // ever needs Cloudflare Images transforms, the binding is:
+  // "images": { "binding": "IMAGES" },
+
+  // Non-secret markers only. Every real value goes through
+  // `wrangler secret put <NAME>` — inventory: docs/cloudflare-env-inventory.md
+  "vars": {
+    "VIBEPEEP_ENV": "staging"
+  },
+
+  // Workers Paid required: bundle > Free 3 MiB gzip, SSR CPU >> Free
+  // 10 ms, and 26 cron triggers on the companion cron Worker.
+  // cpu_ms ceiling matches the 300s maxDuration the cron routes
+  // declare on Vercel.
+  "limits": { "cpu_ms": 300000 },
+
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  }
+}

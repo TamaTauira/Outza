@@ -1,0 +1,89 @@
+{
+  // Cloudflare Phase 1 — STAGING cron Worker (vibepeep-staging-cron).
+  // Companion to wrangler.jsonc (the app Worker). All 26 triggers are
+  // registered but every job is a logged no-op until its path is
+  // added to CRON_ENABLED_PATHS — see cloudflare/cron-worker.ts and
+  // docs/cloudflare-cron-mapping.md.
+  //
+  // Prerequisites (runbook): app Worker deployed first (service
+  // binding target), queue created:
+  //   wrangler queues create vibepeep-staging-cron
+  //   wrangler queues create vibepeep-staging-cron-dlq
+  //   wrangler secret put CRON_SECRET --config wrangler.cron.jsonc
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vibepeep-staging-cron",
+  "main": "cloudflare/cron-worker.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+
+  // The 26 vercel.json schedules, verbatim (UTC). Refresh chunks stay
+  // DAILY here: the app epoch-gates them to 48-hourly
+  // (lib/refresh-cadence.ts). Do not add ?force=1 anywhere.
+  "triggers": {
+    "crons": [
+      "22 16 * * *",
+      "22 17 * * *",
+      "30 * * * *",
+      "22 22 * * *",
+      "22 23 * * *",
+      "2 20 * * *",
+      "4 20 * * *",
+      "6 20 * * *",
+      "8 20 * * *",
+      "10 20 * * *",
+      "12 20 * * *",
+      "14 20 * * *",
+      "16 20 * * *",
+      "18 20 * * *",
+      "20 20 * * *",
+      "23 20 * * *",
+      "25 20 * * *",
+      "29 20 * * *",
+      "31 20 * * *",
+      "22 21 * * *",
+      "22 21 * * 0",
+      "31 17 1 * *",
+      "24 * * * *",
+      "0 22 * * 0",
+      "31 * * * *",
+      "22 * * * *"
+    ]
+  },
+
+  // Queue between scheduled() and the app call: retries + DLQ that
+  // cron triggers alone do not provide. batch_size 1 keeps chunk
+  // spacing semantics; no parallel fan-out.
+  "queues": {
+    "producers": [
+      { "binding": "CRON_QUEUE", "queue": "vibepeep-staging-cron" }
+    ],
+    "consumers": [
+      {
+        "queue": "vibepeep-staging-cron",
+        "max_batch_size": 1,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "dead_letter_queue": "vibepeep-staging-cron-dlq"
+      }
+    ]
+  },
+
+  // Calls go to the staging app Worker over a service binding —
+  // never to the public hostname, never to production.
+  "services": [
+    { "binding": "APP", "service": "vibepeep-staging" }
+  ],
+
+  "vars": {
+    // Empty = all 26 jobs disabled (staging default). Enable one path
+    // at a time, one path at a time only after the runbook
+    // preconditions for that job class are met.
+    "CRON_ENABLED_PATHS": ""
+  },
+
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  }
+}

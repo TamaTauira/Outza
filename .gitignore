@@ -39,3 +39,10 @@ yarn-error.log*
 *.pem
 .idea/
 .vscode/
+
+# Cloudflare / OpenNext (Phase 1 staging)
+.open-next/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example

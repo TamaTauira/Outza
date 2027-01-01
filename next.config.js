@@ -8,12 +8,30 @@ const nextConfig = {
   output: /** @type {'standalone' | 'export' | undefined} */ (process.env.NEXT_OUTPUT_MODE),
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
-  outputFileTracingRoot: process.env.NEXT_OUTPUT_MODE ? path.join(__dirname, '../') : '/',
+  // Cloudflare Phase 1: OpenNext needs the standalone output rooted
+  // at the app directory. Gated on CF_BUILD so the Vercel build keeps
+  // the exact tracing root it has today.
+  outputFileTracingRoot: process.env.CF_BUILD === '1'
+    ? __dirname
+    : process.env.NEXT_OUTPUT_MODE ? path.join(__dirname, '../') : '/',
+  // Cloudflare Phase 1: sharp is a native binary and cannot bundle
+  // for Workers (it reaches the middleware bundle via the proxy ->
+  // event-redirect-server chain). CF builds alias it to a throwing
+  // stub; callers degrade to source images. Removal plan:
+  // docs/cloudflare-images.md. Vercel never sets CF_BUILD.
+  ...(process.env.CF_BUILD === '1'
+    ? { turbopack: { resolveAlias: { sharp: './lib/sharp-stub.cjs' } } }
+    : {}),
   typescript: {
     ignoreBuildErrors: true,
   },
   serverExternalPackages: ['nodemailer'],
   images: {
+    // Cloudflare Phase 1: no /_next/image optimizer on Workers.
+    // Stored R2 derivatives (480/960/1440) are served direct; other
+    // next/image surfaces serve the original, explicitly. See
+    // docs/cloudflare-images.md. False (the default) on Vercel.
+    unoptimized: process.env.CF_BUILD === '1',
     minimumCacheTTL: 2678400,
     formats: ['image/avif', 'image/webp'],
     // Option A ladder trim (1 Jan 2027 image audit): picks round
