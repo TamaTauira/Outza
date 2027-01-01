@@ -49,30 +49,24 @@
     { "binding": "WORKER_SELF_REFERENCE", "service": "vibepeep-staging" }
   ],
 
-  // Hyperdrive -> Neon staging branch: LAST step of the runbook
-  // sequence, never first. The branch is a clone of production
-  // data (password hashes included), so binding it before the
-  // access gate is verified would publish that clone. Order:
-  //   1. Gate + noindex verified on the DB-less deploy.
-  //   2. Neon branch created; Hyperdrive config created against
-  //      its DIRECT connection string with query caching DISABLED
-  //      (default 60s read cache is not invalidated on writes —
-  //      auth/read-after-write hazard) and caching-disabled
-  //      VERIFIED by API readback, not assumed from the form.
-  //   3. Prisma adapter leg lands (own PR; see
-  //      cloudflare/prisma-hyperdrive.ts).
-  //   4. Only then: uncomment the block below with the verified
-  //      config ID and bind. There is deliberately NO placeholder
-  //      ID: a fake ID that deploys would silently bind the wrong
-  //      (or no) database.
-  // DATABASE_URL is WITHHELD from this Worker until step 3/4 —
+  // Hyperdrive -> Neon `cloudflare-staging` branch (a clone of
+  // production data, password hashes included — the access gate
+  // above is what makes binding it safe; runbook sequence:
+  // gate verified DB-less first, clone bound last). Config
+  // 0949374f65fa4007a89cd4848a8f8565 was created against the
+  // branch's DIRECT connection string with query caching DISABLED
+  // (default 60s read cache is not invalidated on writes — auth
+  // read-after-write hazard) and probe-verified 1 Jan 2027
+  // (Prisma 6.19.3 no-Rust + @prisma/adapter-pg: event.count,
+  // transaction, advisory xact lock). The app reads this binding
+  // in lib/db-hyperdrive.ts; when present it wins unconditionally.
+  // DATABASE_URL stays WITHHELD from this Worker permanently:
   // there is no secret-URL fallback path on staging, and never a
-  // production URL. DB-less boot is the expected Phase 1 state
-  // (/api/health answers 503 unhealthy until the bind).
-  //
-  // "hyperdrive": [
-  //   { "binding": "HYPERDRIVE", "id": "<paste-cache-disabled-config-id-here>" }
-  // ],
+  // production URL. Without the binding the app boots DB-less
+  // (/api/health 503) rather than guessing a database.
+  "hyperdrive": [
+    { "binding": "HYPERDRIVE", "id": "0949374f65fa4007a89cd4848a8f8565" }
+  ],
 
   // Images: R2-direct derivatives are the chosen path (no Images
   // binding). Rationale + gaps: docs/cloudflare-images.md. If a gap
