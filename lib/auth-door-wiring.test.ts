@@ -277,7 +277,7 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
     }
   }
   walk(apiRoot, '')
-  assert.equal(routes.length, 189, 'route count')
+  assert.equal(routes.length, 190, 'route count')
   const handlerForms: Record<string, number> = {}
   const methods: Record<string, number> = {}
   const readerForms: Record<string, number> = {}
@@ -327,11 +327,15 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
   // App collections (+1 route, +6 function handlers) peeks at
   // req.clone() through the char-capped reader, then delegates
   // the untouched original to the web collections handler.
-  assert.deepEqual(handlerForms, { function: 468, const: 6, destructured: 2 }, 'handler forms')
-  assert.deepEqual(methods, { GET: 108, POST: 135, PUT: 10, PATCH: 22, DELETE: 16, HEAD: 1, OPTIONS: 184 }, 'handler methods')
+  // App itinerary (+1 route, +6 function handlers) does the
+  // same clone-peek through the char-capped reader, then
+  // delegates the untouched original to the web itinerary
+  // handler.
+  assert.deepEqual(handlerForms, { function: 474, const: 6, destructured: 2 }, 'handler forms')
+  assert.deepEqual(methods, { GET: 109, POST: 136, PUT: 11, PATCH: 23, DELETE: 17, HEAD: 1, OPTIONS: 185 }, 'handler methods')
   assert.deepEqual(
     readerForms,
-    { 'req.json': 70, 'req.text': 3, 'req.formData': 5, 'req.clone': 1, readJsonBodyCapped: 31, readJsonBodyCharCapped: 3 },
+    { 'req.json': 70, 'req.text': 3, 'req.formData': 5, 'req.clone': 2, readJsonBodyCapped: 31, readJsonBodyCharCapped: 4 },
     'reader forms',
   )
   assert.deepEqual(capArgs, {
@@ -353,7 +357,7 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
     LEGAL_ACCEPT_BODY_MAX_BYTES: 1,
     FOLLOWS_BODY_MAX_BYTES: 4,
     GOOGLE_LINK_BODY_MAX_BYTES: 1,
-    MAX_BODY_CHARS: 3,
+    MAX_BODY_CHARS: 4,
     MAX_BODY_BYTES: 1,
   }, 'cap arguments at every capped door')
   // The cap constants themselves, exact values: a loosened cap is

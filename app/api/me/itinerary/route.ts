@@ -30,9 +30,23 @@ export const dynamic = 'force-dynamic'
 
 const MAX_BODY_CHARS = 1_000_000
 
-async function read(userId: string) {
+/**
+ * Injectable for the app door (app/api/app/v1/me/itinerary),
+ * the collections pattern: the bearer user stands in for the
+ * cookie session and the same handlers answer, so whole-list
+ * PUT, owner guard and tombstone semantics cannot drift
+ * between surfaces. The web exports below keep the cookie
+ * session and the shared prisma client.
+ */
+type ItineraryDeps = {
+  getSessionUser: typeof getSessionUser
+  prisma: typeof prisma
+}
+const defaultDeps: ItineraryDeps = { getSessionUser, prisma }
+
+async function read(userId: string, deps: ItineraryDeps) {
   try {
-    const row = await prisma.userItinerary.findUnique({ where: { userId } })
+    const row = await deps.prisma.userItinerary.findUnique({ where: { userId } })
     const tombstones = cleanTombstones(row?.tombstones)
     const items = cleanItineraryItems(row?.items).filter((item) => !isTombstoned(item, tombstones))
     return NextResponse.json({
@@ -48,16 +62,20 @@ async function read(userId: string) {
   }
 }
 
-export async function GET(req: Request) {
-  const me = await getSessionUser()
+export async function handleItineraryGet(req: Request, deps: ItineraryDeps = defaultDeps) {
+  const me = await deps.getSessionUser()
   if (!me) return unauthorized()
   const owner = new URL(req.url).searchParams.get('owner')
   if (owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, items: [] }, { status: 409 })
-  return read(me.id)
+  return read(me.id, deps)
 }
 
-export async function PUT(req: Request) {
-  const me = await getSessionUser()
+export async function GET(req: Request) {
+  return handleItineraryGet(req)
+}
+
+export async function handleItineraryPut(req: Request, deps: ItineraryDeps = defaultDeps) {
+  const me = await deps.getSessionUser()
   if (!me) return unauthorized()
   // Streaming char cap, as collections: the character limit is
   // preserved exactly, counted while streaming, parse only on a
@@ -80,13 +98,13 @@ export async function PUT(req: Request) {
     ? b.lifted.filter((id): id is string => typeof id === 'string').slice(0, 200)
     : []
   try {
-    const existing = await prisma.userItinerary.findUnique({ where: { userId: me.id }, select: { tombstones: true } })
+    const existing = await deps.prisma.userItinerary.findUnique({ where: { userId: me.id }, select: { tombstones: true } })
     const tombstones = mergeTombstones(cleanTombstones(existing?.tombstones), incomingTombstones)
     if (lifted.length) {
       const present = new Set(items.map((item) => item.id))
       for (const id of lifted) if (present.has(id)) delete tombstones[id]
     }
-    const row = await prisma.userItinerary.upsert({
+    const row = await deps.prisma.userItinerary.upsert({
       where: { userId: me.id },
       create: { userId: me.id, items, label, tombstones },
       update: { items, label, tombstones },
@@ -96,6 +114,10 @@ export async function PUT(req: Request) {
     console.error('Itinerary write failed:', err)
     return NextResponse.json({ ok: false, unavailable: true }, { status: 503 })
   }
+}
+
+export async function PUT(req: Request) {
+  return handleItineraryPut(req)
 }
 
 // Explicit OPTIONS 405: the framework default carries a public
