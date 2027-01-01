@@ -111,7 +111,10 @@ test('M2 QA-fixture shape held both layers, genuine Q&A live both layers', () =>
     'QA Rerun C2L Lifecycle EDITED', 'QA Rerun Gig', 'QA Lifecycle Gig',
     'QA Fixture Gig', 'QA Regression Night', 'QA E2E Gig',
     'QA Seeded Listing', 'QA Edited Gig', 'QA C2L Gig',
-    'QA  Rerun Gig', 'QA\tRerun Gig', 'QA-Rerun Gig', ' QA Rerun Gig',
+    // Non-space QA separators are JS-held/SQL-live since
+    // RED 809 (arm economy, declared in lib/title-judgement
+    // and pinned in lib/red809.test.ts).
+    ' QA Rerun Gig',
     'qa rerun c2l lifecycle edited',
   ]
   for (const word of QA_FIXTURE_WORDS) held.push(`QA ${word} Gig`)
@@ -225,19 +228,57 @@ test('P1/P2 census boundary declarations present, builder arms escaped multiline
   assert.match(surfaces, /join\/atob\/Buffer\/decodeURIComponent/)
   const red805 = read('./red805.test.ts')
   assert.match(red805, /Boundary \(RED 808 P2\)/)
-  // Multiline scan of the three judgement builder files:
-  // every contains/startsWith/endsWith value token is an
-  // escapeLikePattern call or a wildcard-free literal.
-  for (const file of ['./title-judgement.ts', './community-shared.ts', './partner-scope.ts']) {
-    const src = read(file)
-    for (const m of src.matchAll(/\b(?:contains|startsWith|endsWith):\s*([^\n,]+)/g)) {
-      const value = m[1].trim()
-      if (value.startsWith('escapeLikePattern(') || value.startsWith('likeSafe(')) continue
-      if (value.startsWith('string')) continue // type position, not an arm
+  // Multiline scan of the three judgement builder files
+  // (extended RED 809 P1): every contains/startsWith/
+  // endsWith value token — literal key, computed key
+  // (['contains']: / [`contains`]:), value on the next
+  // line, or shorthand ({ contains }) — is an
+  // escapeLikePattern/likeSafe call or a wildcard-free
+  // literal. Shorthand passes only when the same file
+  // defines that name from an escaping call. Declared
+  // boundary, precisely: runtime-constructed keys (a
+  // variable key, Object.assign, spread of a computed
+  // object) and values built in another file are NOT
+  // covered by this scan; the public-surfaces census and
+  // the executed arm collection in red804/red805 cover
+  // the generated arms themselves.
+  const unescapedLikeValues = (src: string): string[] => {
+    const bad: string[] = []
+    const check = (raw: string) => {
+      const value = raw.trim()
+      if (value.startsWith('escapeLikePattern(') || value.startsWith('likeSafe(')) return
+      if (value.startsWith('string')) return // type position, not an arm
       const literal = value.match(/^(['"])((?:(?!\1).)*)\1/)
-      assert.ok(literal && !/[%_\\]/.test(literal[2]),
-        `${file} unescaped LIKE value ${value}`)
+      if (!(literal && !/[%_\\]/.test(literal[2]))) bad.push(value)
     }
+    for (const m of src.matchAll(/(?:\b(?:contains|startsWith|endsWith)|\[\s*['"`](?:contains|startsWith|endsWith)['"`]\s*\])\s*:\s*\n?\s*([^\n,]+)/g)) {
+      check(m[1])
+    }
+    for (const m of src.matchAll(/[{,]\s*(contains|startsWith|endsWith)\s*(?=[,}])/g)) {
+      const name = m[1]
+      if (!new RegExp(`(?:const|let|var)\\s+${name}\\s*=\\s*(?:escapeLikePattern|likeSafe)\\(`).test(src)) {
+        bad.push(`shorthand ${name}`)
+      }
+    }
+    return bad
+  }
+  // Self-check fixtures: the extended shapes really scan.
+  assert.equal(unescapedLikeValues("{ title: { ['contains']: rawValue } }").length, 1,
+    'computed key unescaped caught')
+  assert.equal(unescapedLikeValues('{ title: { [`startsWith`]: rawValue } }').length, 1,
+    'template computed key unescaped caught')
+  assert.equal(unescapedLikeValues('{ title: { contains } }').length, 1,
+    'shorthand unescaped caught')
+  assert.equal(unescapedLikeValues(
+    'const contains = escapeLikePattern(raw)\nconst x = { title: { contains } }').length, 0,
+    'shorthand from escaping call passes')
+  assert.equal(unescapedLikeValues('{ title: { contains:\n  rawValue } }').length, 1,
+    'multiline value unescaped caught')
+  assert.equal(unescapedLikeValues(
+    "{ title: { ['contains']: escapeLikePattern(raw) } }").length, 0,
+    'computed key escaped passes')
+  for (const file of ['./title-judgement.ts', './community-shared.ts', './partner-scope.ts']) {
+    assert.deepEqual(unescapedLikeValues(read(file)), [], `${file} LIKE values escaped`)
   }
   // Arm-count guard: the generated lists stay bounded.
   assert.ok(communityArms.length < 700, `community arms ${communityArms.length}`)
@@ -245,14 +286,14 @@ test('P1/P2 census boundary declarations present, builder arms escaped multiline
 })
 
 // ---- Cache keys bumped with the judgement change ----
-test('judgement cache keys bumped this slice (RED 808)', () => {
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v31'/)
-  assert.match(read('./board-feed.ts'), /'board-events-v35'/)
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v18'/)
-  assert.match(read('./event-detail.ts'), /'event-core-v38'/)
+test('judgement cache keys bumped this slice (RED 809)', () => {
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v32'/)
+  assert.match(read('./board-feed.ts'), /'board-events-v36'/)
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v19'/)
+  assert.match(read('./event-detail.ts'), /'event-core-v39'/)
   const seo = read('./seo-server.ts')
-  for (const key of ['landing-data-v17', 'topic-total-v14', 'city-suburbs-v15',
-    'city-suburb-totals-v15', 'guide-model-v18']) {
+  for (const key of ['landing-data-v18', 'topic-total-v15', 'city-suburbs-v16',
+    'city-suburb-totals-v16', 'guide-model-v19']) {
     assert.ok(seo.includes(`'${key}'`), `seo key ${key}`)
   }
 })

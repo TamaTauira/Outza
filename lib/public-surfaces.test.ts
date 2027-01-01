@@ -1485,15 +1485,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
 // this list deliberately, with the reason in its report.
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v31'],
-    ['app/api/events/stats/route.ts', 'event-stats-v18'],
-    ['lib/event-detail.ts', 'event-core-v38'],
-    ['lib/board-feed.ts', 'board-events-v35'],
-    ['lib/seo-server.ts', 'landing-data-v17'],
-    ['lib/seo-server.ts', 'city-suburbs-v15'],
-    ['lib/seo-server.ts', 'topic-total-v14'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v15'],
-    ['lib/seo-server.ts', 'guide-model-v18'],
+    ['app/api/featured/route.ts', 'featured-v32'],
+    ['app/api/events/stats/route.ts', 'event-stats-v19'],
+    ['lib/event-detail.ts', 'event-core-v39'],
+    ['lib/board-feed.ts', 'board-events-v36'],
+    ['lib/seo-server.ts', 'landing-data-v18'],
+    ['lib/seo-server.ts', 'city-suburbs-v16'],
+    ['lib/seo-server.ts', 'topic-total-v15'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v16'],
+    ['lib/seo-server.ts', 'guide-model-v19'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -1532,21 +1532,21 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v18',
-    'app/api/featured/route.ts:featured-v31',
+    'app/api/events/stats/route.ts:event-stats-v19',
+    'app/api/featured/route.ts:featured-v32',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v35',
-    'lib/event-detail.ts:event-core-v38',
+    'lib/board-feed.ts:board-events-v36',
+    'lib/event-detail.ts:event-core-v39',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v15',
-    'lib/seo-server.ts:city-suburbs-v15',
-    'lib/seo-server.ts:guide-model-v18',
-    'lib/seo-server.ts:landing-data-v17',
-    'lib/seo-server.ts:topic-total-v14',
+    'lib/seo-server.ts:city-suburb-totals-v16',
+    'lib/seo-server.ts:city-suburbs-v16',
+    'lib/seo-server.ts:guide-model-v19',
+    'lib/seo-server.ts:landing-data-v18',
+    'lib/seo-server.ts:topic-total-v15',
   ].sort(), 'every unstable_cache key is pinned')
 })
 

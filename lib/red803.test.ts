@@ -312,7 +312,7 @@ test('LIKE escaping: prefilter/rescue arms literal under Postgres LIKE', () => {
 
 // ---- Cache keys bumped with the judgement change ----
 test('judgement cache keys bumped this slice (RED 803)', () => {
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v31'/, 'featured key')
-  assert.match(read('./board-feed.ts'), /'board-events-v35'/, 'board key')
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v18'/, 'stats key')
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v32'/, 'featured key')
+  assert.match(read('./board-feed.ts'), /'board-events-v36'/, 'board key')
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v19'/, 'stats key')
 })
