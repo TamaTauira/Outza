@@ -122,7 +122,7 @@ test('every account-surface door is discovered and reads its body through the ca
       assert.ok(!/readJsonBody(?:Char)?Capped/.test(route), `${rel} stays body-free (${noBodyDoors.get(rel)})`)
       continue
     }
-    assert.ok(/readJsonBody(?:Char)?Capped\(req,/.test(route), `${rel} reads through a capped reader`)
+    assert.ok(/readJsonBody(?:Char)?Capped\(req(?:\.clone\(\))?,/.test(route), `${rel} reads through a capped reader`)
     assert.ok(route.includes("from '@/lib/request-body'"), `${rel} caps come from lib/request-body`)
   }
   // Apple/Google: the attempt cap is taken before the body is read,
@@ -277,7 +277,7 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
     }
   }
   walk(apiRoot, '')
-  assert.equal(routes.length, 188, 'route count')
+  assert.equal(routes.length, 189, 'route count')
   const handlerForms: Record<string, number> = {}
   const methods: Record<string, number> = {}
   const readerForms: Record<string, number> = {}
@@ -312,7 +312,7 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
     for (const m of src.matchAll(/readJsonBodyCapped\(\s*req\s*,\s*([^)]+)\)/g)) {
       bump(readerForms, 'readJsonBodyCapped'); bump(capArgs, m[1].trim())
     }
-    for (const m of src.matchAll(/readJsonBodyCharCapped\(\s*req\s*,\s*([^)]+)\)/g)) {
+    for (const m of src.matchAll(/readJsonBodyCharCapped\(\s*req(?:\.clone\(\))?\s*,\s*([^)]+)\)/g)) {
       bump(readerForms, 'readJsonBodyCharCapped'); bump(capArgs, m[1].trim())
     }
   }
@@ -324,11 +324,14 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
   // the nine public read doors are declared in
   // lib/options-census.test.ts. +2 OPTIONS (RED #787 M5): featured
   // and local-ads go are side-effect GETs, not public reads.
-  assert.deepEqual(handlerForms, { function: 462, const: 6, destructured: 2 }, 'handler forms')
-  assert.deepEqual(methods, { GET: 107, POST: 134, PUT: 9, PATCH: 21, DELETE: 15, HEAD: 1, OPTIONS: 183 }, 'handler methods')
+  // App collections (+1 route, +6 function handlers) peeks at
+  // req.clone() through the char-capped reader, then delegates
+  // the untouched original to the web collections handler.
+  assert.deepEqual(handlerForms, { function: 468, const: 6, destructured: 2 }, 'handler forms')
+  assert.deepEqual(methods, { GET: 108, POST: 135, PUT: 10, PATCH: 22, DELETE: 16, HEAD: 1, OPTIONS: 184 }, 'handler methods')
   assert.deepEqual(
     readerForms,
-    { 'req.json': 70, 'req.text': 3, 'req.formData': 5, readJsonBodyCapped: 31, readJsonBodyCharCapped: 2 },
+    { 'req.json': 70, 'req.text': 3, 'req.formData': 5, 'req.clone': 1, readJsonBodyCapped: 31, readJsonBodyCharCapped: 3 },
     'reader forms',
   )
   assert.deepEqual(capArgs, {
@@ -350,7 +353,7 @@ test('every app/api route is enumerated: handler forms, reader forms and cap val
     LEGAL_ACCEPT_BODY_MAX_BYTES: 1,
     FOLLOWS_BODY_MAX_BYTES: 4,
     GOOGLE_LINK_BODY_MAX_BYTES: 1,
-    MAX_BODY_CHARS: 2,
+    MAX_BODY_CHARS: 3,
     MAX_BODY_BYTES: 1,
   }, 'cap arguments at every capped door')
   // The cap constants themselves, exact values: a loosened cap is
