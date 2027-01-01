@@ -1250,7 +1250,7 @@ export function publicOrganiserName(name: string | null | undefined): string | n
       .replace(/['‘’]+(?=\s|$)/g, ' ')
       .replace(/\s+/g, ' ').trim()
     const extractFrom = (value: string) => value.match(new RegExp(
-      String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?(${TEAM_ALT.slice(3, -1)})((?:${SEP}[\w'’-]+)*)$`, 'i'))
+      String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?(${TEAM_ALT.slice(3, -1)})((?:${SEP}[\w'’-]+)*[)\]]?)$`, 'i'))
     const extracted = extractFrom(split) ?? extractFrom(cleanSplit)
     if (extracted) return `the school ${capitaliseWord(extracted[1])}${extracted[2] ?? ''}`
     const generaliseFrom = (value: string) => value.replace(
