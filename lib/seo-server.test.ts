@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbFallbackDayKeys, suburbListRows, pickSuburbFallback, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbFallbackDayKeys, suburbListRows, pickSuburbFallback, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, CADENCE_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, namesAnotherTown, slugify } from './seo'
@@ -1103,6 +1103,7 @@ test('the warmed suburbs, totals and guide model entries stay fresh for the warm
   // window stays one hour for the date-windowed reads renders
   // refill (landing data, topic totals, guide model).
   assert.equal(WARMED_READ_REVALIDATE_SECONDS, 3600, 'the shared warmed window stays one hour')
+  assert.equal(CADENCE_READ_REVALIDATE_SECONDS, 50 * 3600, 'topic totals and the guide model carry the 50-hour cadence window: the warm that refilled them hourly is 48-hourly now, and an hourly expiry stampedes renders (saturation fault, 1 Jan 2027)')
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
   const suburbsCache = src.slice(src.indexOf('const cachedSuburbs'), src.indexOf('const suburbMemo'))
@@ -1112,7 +1113,9 @@ test('the warmed suburbs, totals and guide model entries stay fresh for the warm
   assert.match(totalsCache, /revalidate: SUBURB_READ_REVALIDATE_SECONDS/, 'the totals entry uses the 50-hour cadence window')
   assert.match(totalsCache, /tags: \[SUBURB_EVENT_TAG\]/, 'the totals entry rides its own tag, invalidated only by the warm that refills it')
   const modelCache = src.slice(src.indexOf('const cachedGuideModel'), src.indexOf('export interface CityGuideModel'))
-  assert.match(modelCache, /revalidate: WARMED_READ_REVALIDATE_SECONDS/, 'the guide model entry uses the warmed window')
+  assert.match(modelCache, /revalidate: CADENCE_READ_REVALIDATE_SECONDS/, 'the guide model entry uses the cadence window')
+  const topicTotalCache = src.slice(src.indexOf('const cachedTopicTotal'), src.indexOf('export const topicTotal'))
+  assert.match(topicTotalCache, /revalidate: CADENCE_READ_REVALIDATE_SECONDS/, 'the topic total entry uses the cadence window')
 })
 
 test('landing shaping redacts community rows and strips gate fields', () => {

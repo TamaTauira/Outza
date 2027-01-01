@@ -1,4 +1,5 @@
-import { prisma } from '@/lib/prisma'
+import { prisma, runWithJobPrisma } from '@/lib/prisma'
+import { withServerStatementTimeout } from '@/lib/db-guard'
 import { CITIES, cityDef } from '@/lib/cities'
 import { assessEditorial, EDITORIAL_GUIDES, editorialPath } from '@/lib/editorial'
 import { addDaysKey, cityPath, cityToday, eventPath } from '@/lib/seo'
@@ -18,17 +19,21 @@ const PAGE = SITEMAP_PAGE_SIZE
 // in-memory cache serves stale (capped, see sitemap-shared)
 // while one background refresh runs, and the CDN does the same
 // (s-maxage 300 + stale-while-revalidate 3600). Recall bound
-// for a pulled listing: rows memo 3m fresh + up to 3m stale at
-// origin, CDN copy up to 5m — worst case ~11 minutes normally
+// for a pulled listing: rows memo 15m fresh + up to 15m stale at
+// origin, CDN copy up to 5m — worst case ~35 minutes normally
 // (stale rows re-cached fresh by the CDN). If generation keeps
 // failing, origin stops serving stale after the cap and the
-// CDN's last good copy serves for up to ~71 minutes instead
+// CDN's last good copy serves for up to ~95 minutes instead
 // of crawlers receiving a 504 (outputs
 // audit, 1 Jan 2027: guides.xml timed out twice under load).
 // That bounded availability trade replaces RED #788's ~11m
 // hard bound, which the timeout fault showed was bought with
 // blocking regeneration.
-const TTL = 3 * 60 * 1000
+// 15 minutes fresh + 15 stale: at 3 minutes every warm instance
+// rescanned the whole catalogue up to 20x/hour, and the scan is
+// the heaviest statement family on the database (saturation
+// fault, 1 Jan 2027). The recall bound above grows accordingly.
+const TTL = 15 * 60 * 1000
 const sitemapCache = createSwrMemoryCache(TTL)
 const cached = <T>(key: string, build: () => Promise<T>): Promise<T> => sitemapCache.get(key, build)
 
@@ -97,17 +102,23 @@ type SitemapRow = { id: string; title: string; updatedAt: Date; lastVerifiedAt: 
  * loudly rather than truncating in silence again.
  */
 async function scanVisibleSitemapRows(): Promise<SitemapRow[]> {
+  // Background catalogue work: job pool, so a scan never holds
+  // the connections page reads need.
+  return runWithJobPrisma(() => scanVisibleSitemapRowsInner())
+}
+
+async function scanVisibleSitemapRowsInner(): Promise<SitemapRow[]> {
   const visible: SitemapRow[] = []
   let cursor: string | undefined
   let scanned = 0
   for (let batch = 0; batch < SITEMAP_SCAN_MAX_BATCHES; batch++) {
-    const rows = await prisma.event.findMany({
+    const rows = await withServerStatementTimeout(25_000, (tx) => tx.event.findMany({
       where: eventWhere(),
       select: { id: true, title: true, date: true, endDate: true, time: true, endTime: true, endsAt: true, startsAt: true, city: true, updatedAt: true, lastVerifiedAt: true, status: true, duplicateOfId: true, occurrences: { select: { startsAt: true, endsAt: true, timezone: true, allDay: true, status: true }, orderBy: { startsAt: 'asc' } } },
       orderBy: { id: 'asc' },
       take: SITEMAP_SCAN_BATCH,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    }).catch((err) => {
+    })).catch((err) => {
       // A partial scan must never be cached as the catalogue:
       // rethrow so the SWR cache keeps serving the last good
       // rows (or the cold request fails honestly) instead of
@@ -151,7 +162,7 @@ export async function sitemapIndexXml() {
 }
 
 export function guidesSitemapXml() {
-  return cached('guides', async () => {
+  return cached('guides', () => runWithJobPrisma(async () => {
     const origin = siteUrl()
     const now = new Date()
     // lastmod is stamped only where a real content-modified date exists
@@ -214,7 +225,7 @@ export function guidesSitemapXml() {
     }
     const seen = new Set<string>()
     return urlset(urls.filter((u) => (seen.has(u.loc) ? false : (seen.add(u.loc), true))))
-  })
+  }))
 }
 
 export async function eventsSitemapXml(page: number) {

@@ -1061,6 +1061,24 @@ export const WARMED_READ_REVALIDATE_SECONDS = 3600
 export const SUBURB_READ_REVALIDATE_SECONDS = 50 * 3600
 
 /**
+ * The topic-total and guide-model window under the 48-hour ingest
+ * cadence. These two families were on the shared one-hour warmed
+ * window while the totals warm refilled them hourly; the warm is
+ * 48-hourly now, so an hourly expiry hands the refill to whichever
+ * render arrives first — the nine-city counts walk and the
+ * full-city model fill, in the request path, at any concurrency.
+ * That refill stampede is the saturation fault of 1 Jan 2027
+ * (2,614 guide-page 300s timeouts in ~10 hours). Both entries are
+ * keyed by the city's today, so the window cannot serve
+ * yesterday's entry; within the day a topic total can lag
+ * ended-today state, and the public tag still busts topic totals
+ * on ingest finalize and edits. Landing data keeps the one-hour
+ * window: it is the page's own list, tonight-sharp, and a single
+ * bounded gather. Revert with the cadence (lib/refresh-cadence).
+ */
+export const CADENCE_READ_REVALIDATE_SECONDS = 50 * 3600
+
+/**
  * What the suburbs data cache holds: the list and the time it
  * was computed — the totals payload's shape, for the same
  * reason. Without computedAt a stale fill whose background
@@ -1080,7 +1098,7 @@ const cachedSuburbs = unstable_cache(
     const rows = await queryCitySuburbs(city, today, min)
     return { rows, computedAt: Date.now() }
   },
-  ['city-suburbs-v15'],
+  ['city-suburbs-v14'],
   { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
@@ -1159,7 +1177,7 @@ const cachedLandingData = unstable_cache(
     }
     return serialized
   },
-  ['landing-data-v17'],
+  ['landing-data-v16'],
   { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
@@ -1186,8 +1204,8 @@ const cachedTopicTotal = unstable_cache(
     if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
     return { total: gathered.total, local: gathered.local }
   },
-  ['topic-total-v14'],
-  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+  ['topic-total-v13'],
+  { revalidate: CADENCE_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
 /** Shaped listing total for one city/topic page (cached 10 minutes): the same total the page itself prints, gathered by landingEvents plus the page's own local arm. */
@@ -1552,7 +1570,7 @@ const cachedSuburbTotals = unstable_cache(
     const totals = await queryCitySuburbTotals(city, today)
     return { totals, computedAt: Date.now() }
   },
-  ['city-suburb-totals-v15'],
+  ['city-suburb-totals-v14'],
   { revalidate: SUBURB_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
@@ -1969,7 +1987,7 @@ const cachedGuideModel = unstable_cache(
       throw err
     }
   },
-  ['guide-model-v18'],
+  ['guide-model-v17'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
   // The window is the warmed one, like the suburbs and totals reads: the
@@ -1979,7 +1997,7 @@ const cachedGuideModel = unstable_cache(
   // render paid the full-city refill itself — the Sydney model's 10.7s
   // refill under the refresh burst was the second arm of the cold
   // generations the hourly synthetic check kept timing out on.
-  { revalidate: WARMED_READ_REVALIDATE_SECONDS },
+  { revalidate: CADENCE_READ_REVALIDATE_SECONDS },
 )
 
 export interface CityGuideModel {
