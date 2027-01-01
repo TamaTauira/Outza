@@ -898,7 +898,7 @@ const SCHOOL_TEAM_ORGANISER = new RegExp(
 //    naming in an institution+team organiser is the school
 //    signal this grammar exists for, and an adult ensemble
 //    billed that way is the cost, as with "QA Test — …".
-const AGE_GRADE_TAIL = /\b(?:(?:u|under)[-\s]?(?:0?[5-9]|1[0-8])(?:s|[a-z]{1,2}|\s[a-z])?|(?:[5-9]|1[0-8])[a-z]{1,2}|(?:[5-9]|1[1-8])s|(?:[5-9]|1[0-8])\s[a-z]|div(?:ision)?[-\s]?\d{1,2}(?:[a-z]|\s[a-z])?|division\s+[a-z])\b/i
+const AGE_GRADE_TAIL = /\b(?:(?:u|under)[-\s]?(?:0?[5-9]|1[0-8])(?:s|[a-z]{1,2}|\s[a-z])?|(?:[5-9]|1[0-8])(?:[a-rt-z]|[a-z]{2})|(?:[5-9]|1[1-8])s|(?:[5-9]|1[0-8])\s[a-z]|div(?:ision)?[-\s]?\d{1,2}(?:[a-z]|\s[a-z])?|division\s+[a-z])\b/i
 const ENSEMBLE_SHAPED_TAIL = /^\s+(?:band|theatre company|theater company|theatre|theater|company|collective|choir|orchestra|ensemble|society|records|label|tribute band|tribute show)\b/i
 const PRO_TEAM_HEAD = /^st george (?:illawarra )?dragons((?:\s+[\w'’-]+)*)$/
 const PRO_TEAM_TAIL = /^(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra|wollongong|foundation|community|supporters|supporter|charity|junior|group|trust))*$/
@@ -1240,18 +1240,29 @@ export function publicOrganiserName(name: string | null | undefined): string | n
     // form, so extraction runs on the bracket/quote-stripped
     // form judgement saw — the raw bracketed head must not
     // ride out because the anchored head pattern missed it.
-    const cleanSplit = split.replace(/[\[\](){}"'‘’“”«»]/g, ' ')
+    // Possessive apostrophes survive the strip ("St
+    // Joseph's Hawks" must not become "Joseph s Hawks");
+    // only edge quotes and brackets go. Extraction tries
+    // the raw split first, so a bracketed tail ("Band
+    // (U12)") keeps its shape exactly as before.
+    const cleanSplit = split.replace(/[\[\](){}"“”«»]/g, ' ')
+      .replace(/(^|\s)['‘’]+/g, '$1 ')
+      .replace(/['‘’]+(?=\s|$)/g, ' ')
       .replace(/\s+/g, ' ').trim()
-    const extracted = cleanSplit.match(new RegExp(
+    const extractFrom = (value: string) => value.match(new RegExp(
       String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?(${TEAM_ALT.slice(3, -1)})((?:${SEP}[\w'’-]+)*)$`, 'i'))
+    const extracted = extractFrom(split) ?? extractFrom(cleanSplit)
     if (extracted) return `the school ${capitaliseWord(extracted[1])}${extracted[2] ?? ''}`
-    const generalised = cleanSplit.replace(
+    const generaliseFrom = (value: string) => value.replace(
       new RegExp(String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?`, 'i'),
       'the school ')
+    const generalised = generaliseFrom(split)
+    if (generalised !== split) return generalised
+    const generalisedClean = generaliseFrom(cleanSplit)
     // Fail closed (RED 808 L2): judged a school team but
     // the institution could not be extracted — withhold the
     // name behind the generic form, never return it raw.
-    return generalised === cleanSplit ? 'the school' : generalised
+    return generalisedClean === cleanSplit ? 'the school' : generalisedClean
   }
   if (schoolContentTreatment({ organiserName: joined })) {
     const redacted = redactSchoolNames(joined)
