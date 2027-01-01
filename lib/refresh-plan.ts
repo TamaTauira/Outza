@@ -161,6 +161,30 @@ export const GUIDE_MODEL_WARM_CITY_BUDGET_MS = 60_000
 export const GUIDE_MODEL_WARM_MIN_SLICE_MS = 60_000
 
 /**
+ * Per-phase reserves inside the warm's 240s envelope: each
+ * phase's slice is capped so the minimum slices of the phases
+ * behind it survive, instead of phase one (or the suburb
+ * lists) eating the whole envelope and landing/topic/model
+ * never starting. The reserved minimums are the phases' own
+ * min slices (one full city budget each): landing 60s + topic
+ * totals 30s + guide models 60s = 150s reserved behind phase
+ * one, so phase one is capped at 90s of the 240s. The suburb
+ * lists are deferrable and reserve nothing; they take only
+ * what phase one leaves above the same reserve. A phase that
+ * finishes early hands its unused wall to the phases behind
+ * it — the cap is a ceiling, not an allocation.
+ */
+export const WARM_LANDING_RESERVE_MS = LANDING_WARM_MIN_SLICE_MS
+export const WARM_TOPIC_RESERVE_MS = TOPIC_TOTALS_WARM_MIN_SLICE_MS
+export const WARM_MODEL_RESERVE_MS = GUIDE_MODEL_WARM_MIN_SLICE_MS
+export const WARM_PHASE_ONE_CAP_MS = TOTALS_WARM_BUDGET_MS - WARM_LANDING_RESERVE_MS - WARM_TOPIC_RESERVE_MS - WARM_MODEL_RESERVE_MS
+
+/** A phase's slice: what is left of the envelope, minus the reserves behind it, never negative. */
+export function warmPhaseSliceMs(leftMs: number, reserveBehindMs: number): number {
+  return Math.max(0, leftMs - reserveBehindMs)
+}
+
+/**
  * Budget for finalize's quality pass, or null when starting it would run
  * past the finalize ceiling.
  */

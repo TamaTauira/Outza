@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { unstable_noStore as noStore } from 'next/cache'
 import { notFound } from 'next/navigation'
 import { boardDisplayName, CITIES, CITY_LABELS, type CityDef } from '@/lib/cities'
 import { GuideLanding } from '@/components/guide-landing'
@@ -7,7 +8,8 @@ import { cityEditorial } from '@/lib/editorial'
 import { seasonDef } from '@/lib/seasons'
 import { SeasonPage, seasonMetadata } from '@/lib/season-page'
 import { TOPICS, MIN_INDEX, guideFacts, topicDef, cityFromSlug, cityPath, suburbPath, type TopicDef } from '@/lib/seo'
-import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, LANDING_RENDER_DEADLINE_MS, PAGE_RESOLVE_DEADLINE_MS, runWithRenderDeadline, suburbLinkCount, withReadDeadline } from '@/lib/seo-server'
+import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, guideIndexable, landingData, lastRefreshAt, GUIDE_PAGE_DEADLINE_MS, PAGE_RESOLVE_DEADLINE_MS, renderDeadlineRemainingMs, runWithRenderDeadlineAt, suburbLinkCount, withReadDeadline } from '@/lib/seo-server'
+import { cache } from 'react'
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
@@ -19,6 +21,15 @@ export const revalidate = 3600
 type Props = { params: Promise<{ city: string; topic: string }> }
 
 type Resolved = { city: CityDef; topic: TopicDef | null; suburb: string | null; suburbs: Awaited<ReturnType<typeof citySuburbs>> }
+
+/**
+ * The one page deadline, minted once per request on the route
+ * params and threaded through resolve, metadata and the page
+ * reads: the phases share GUIDE_PAGE_DEADLINE_MS instead of
+ * each spending its own budget in sequence.
+ */
+const pageDeadlineAt = cache((_citySlug: string, _topicSlug: string) => Date.now() + GUIDE_PAGE_DEADLINE_MS)
+const remainingMs = () => Math.max(0, renderDeadlineRemainingMs() ?? GUIDE_PAGE_DEADLINE_MS)
 
 async function resolve(citySlug: string, topicSlug: string): Promise<Resolved | null> {
   if (citySlug.includes('.') || topicSlug.includes('.')) return null
@@ -32,9 +43,10 @@ async function resolve(citySlug: string, topicSlug: string): Promise<Resolved | 
   // before any deadline was set. A topic page resolves either
   // way; a suburb slug still resolves from whichever read
   // answered.
+  const resolveBudget = Math.min(PAGE_RESOLVE_DEADLINE_MS, remainingMs())
   const [eventSuburbs, model] = await Promise.all([
-    withReadDeadline<Awaited<ReturnType<typeof citySuburbs>>>(citySuburbs(city, 1), PAGE_RESOLVE_DEADLINE_MS, () => []),
-    withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] })),
+    withReadDeadline<Awaited<ReturnType<typeof citySuburbs>>>(citySuburbs(city, 1), resolveBudget, () => []),
+    withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), resolveBudget, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] })),
   ])
   // The guide model supplies membership only: its totals count stored
   // rows without the pages' showing collapse, so they are never a
@@ -76,6 +88,10 @@ function timed<T>(seg: Record<string, number>, name: string, p: Promise<T>): Pro
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { city, topic } = await params
   if (seasonDef(topic)) return seasonMetadata(city, topic)
+  return runWithRenderDeadlineAt(pageDeadlineAt(city, topic), () => guideMetadata(city, topic))
+}
+
+async function guideMetadata(city: string, topic: string): Promise<Metadata> {
   const r = await resolve(city, topic)
   if (!r) return { title: 'Page not found', robots: { index: false }, openGraph: { title: 'Page not found · VibePeep' } }
   // Metadata reads only the total, the range and the degraded flag,
@@ -90,13 +106,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // can never hold the response the page has already answered.
   const [data, model] = await Promise.all([
     timed(metaSeg, 'landingDataMs', landingData(r.city, r.topic, r.suburb ?? undefined)),
-    timed(metaSeg, 'modelMs', withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(r.city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
+    timed(metaSeg, 'modelMs', withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(r.city), remainingMs(), () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
   ])
   console.info('[guide-meta]', JSON.stringify({ city: r.city.name, topic: r.topic?.key ?? null, suburb: r.suburb, totalMs: Date.now() - metaStartedAt, ...metaSeg }))
   const range = r.topic?.key === 'this-weekend' && data.to ? ` (${formatGuideSpan(data.from, data.to)})` : ''
   const path = r.topic ? cityPath(r.city, r.topic.key) : suburbPath(r.city, r.suburb!)
   const self = model.decisions.find((d) => d.path === path)
-  const index = !data.degraded && (model.ok ? !!self?.index : data.total >= MIN_INDEX)
+  const index = guideIndexable({ degraded: data.degraded, modelOk: model.ok, selfIndex: self?.index, total: data.total, minIndex: MIN_INDEX })
   const title = `${r.topic?.title?.(r.city.name) ?? headingFor(r)}${range}`
   const description = `${blurbFor(r)} ${data.total ? `${data.total} upcoming listing${data.total === 1 ? '' : 's'}.` : ''}`.trim()
   return {
@@ -113,7 +129,7 @@ export default async function LandingPage({ params }: Props) {
   const { city: citySlug, topic: topicSlug } = await params
   if (seasonDef(topicSlug)) return SeasonPage({ citySlug, seasonSlug: topicSlug })
   const pageStartedAt = Date.now()
-  const r = await resolve(citySlug, topicSlug)
+  const r = await runWithRenderDeadlineAt(pageDeadlineAt(citySlug, topicSlug), () => resolve(citySlug, topicSlug))
   if (!r) notFound()
   const resolveMs = Date.now() - pageStartedAt
   const { city, topic, suburb, suburbs } = r
@@ -127,13 +143,18 @@ export default async function LandingPage({ params }: Props) {
   // data — and the page still serves, inside the budget
   // instead of at the platform's kill.
   const pageSeg: Record<string, number> = {}
-  const [data, model, refreshed, counts, suburbTotals] = await runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => Promise.all([
+  const [data, model, refreshed, counts, suburbTotals] = await runWithRenderDeadlineAt(pageDeadlineAt(citySlug, topicSlug), () => Promise.all([
     timed(pageSeg, 'landingDataMs', landingData(city, topic, suburb ?? undefined)),
-    timed(pageSeg, 'modelMs', withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
-    timed(pageSeg, 'refreshedMs', withReadDeadline<Awaited<ReturnType<typeof lastRefreshAt>>>(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null)),
-    timed(pageSeg, 'countsMs', withReadDeadline<Awaited<ReturnType<typeof cityEventCounts>>>(cityEventCounts(), LANDING_RENDER_DEADLINE_MS, () => ({}))),
-    timed(pageSeg, 'suburbTotalsMs', withReadDeadline<Awaited<ReturnType<typeof citySuburbTotals>>>(citySuburbTotals(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, totals: [] }))),
+    timed(pageSeg, 'modelMs', withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), remainingMs(), () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
+    timed(pageSeg, 'refreshedMs', withReadDeadline<Awaited<ReturnType<typeof lastRefreshAt>>>(lastRefreshAt(), remainingMs(), () => null)),
+    timed(pageSeg, 'countsMs', withReadDeadline<Awaited<ReturnType<typeof cityEventCounts>>>(cityEventCounts(), remainingMs(), () => ({}))),
+    timed(pageSeg, 'suburbTotalsMs', withReadDeadline<Awaited<ReturnType<typeof citySuburbTotals>>>(citySuburbTotals(city), remainingMs(), () => ({ ok: false, totals: [] }))),
   ]))
+  // A degraded render must not sit in ISR for the route's
+  // hour masking recovery: it is not stored, so the next
+  // request re-renders and picks up the warm's fill (or the
+  // variant refill) as soon as it lands.
+  if (data.degraded) noStore()
   console.info('[guide-page]', JSON.stringify({ city: city.name, topic: topic?.key ?? null, suburb, resolveMs, dataMs: Date.now() - pageStartedAt - resolveMs, ...pageSeg }))
   const { events, local, total, from, to, degraded } = data
   const path = topic ? cityPath(city, topic.key) : suburbPath(city, suburb!)

@@ -2,6 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { unstable_cache } from 'next/cache'
 import { cache } from 'react'
 import { PUBLIC_EVENT_TAG, SUBURB_EVENT_TAG } from '@/lib/http-cache'
+import { moderationBustAt, payloadUsableAfterBust } from '@/lib/public-cache'
+import { sourceOverBudget } from '@/lib/source-budget'
+import { zonedWallTime } from '@/lib/zoned-time'
 import type { Prisma } from '@prisma/client'
 import { isDbSaturation, withServerStatementTimeout } from '@/lib/db-guard'
 import { CITIES, boardCitiesFor, cityDef, suburbIsVenueName, type CityDef } from '@/lib/cities'
@@ -478,6 +481,19 @@ export const LANDING_RENDER_DEADLINE_MS = 3_500
  */
 export const PAGE_RESOLVE_DEADLINE_MS = 1_500
 
+/**
+ * The one deadline a guide page threads through resolve,
+ * metadata and its reads: the resolve budget plus the landing
+ * render budget, minted once per request (React-cached on the
+ * route params) so the phases cannot each spend a full budget
+ * in sequence. The real bound on a guide render's reads is
+ * this 5s from the first phase that mints it; statements
+ * already in flight keep their own capped races, and the
+ * landing read additionally caps itself at
+ * LANDING_RENDER_DEADLINE_MS inside it.
+ */
+export const GUIDE_PAGE_DEADLINE_MS = PAGE_RESOLVE_DEADLINE_MS + LANDING_RENDER_DEADLINE_MS
+
 const renderDeadline = new AsyncLocalStorage<number>()
 
 /** The render deadline in force in this context, as an epoch-ms instant, or null when no caller set one. */
@@ -498,6 +514,44 @@ export function runWithRenderDeadline<T>(budgetMs: number, fn: () => Promise<T>)
   const outer = renderDeadline.getStore()
   const at = Date.now() + budgetMs
   return renderDeadline.run(outer === undefined ? at : Math.min(outer, at), fn)
+}
+
+/**
+ * Run `fn` under an absolute render deadline (epoch ms) shared
+ * by a whole page — resolve, metadata and the page reads thread
+ * ONE deadline (lib/combo-page, app/[city]/[topic]/page.tsx)
+ * instead of each phase minting its own budget in sequence, so
+ * the page's real bound is the one instant, stated where it is
+ * minted. An earlier deadline already in force stays in force.
+ */
+export function runWithRenderDeadlineAt<T>(deadlineAt: number, fn: () => Promise<T>): Promise<T> {
+  const outer = renderDeadline.getStore()
+  return renderDeadline.run(outer === undefined ? deadlineAt : Math.min(outer, deadlineAt), fn)
+}
+
+/** Milliseconds left of the render deadline in force, or null when none is set. */
+export function renderDeadlineRemainingMs(): number | null {
+  const at = renderDeadlineAt()
+  return at === null ? null : at - Date.now()
+}
+
+/**
+ * The moderation-bust epoch, read inside the render deadline:
+ * past it (or if the epoch lookup itself cannot answer in
+ * time) the answer is Infinity — fail closed, every pre-bust
+ * payload refused and the guide degrades — rather than serving
+ * a held listing because its bust could not be read. The epoch
+ * fill is a trivial cache entry (lib/public-cache), so the
+ * bound binds only under the saturation the deadline exists
+ * for. The warm is exempt: it computes post-bust values, and
+ * its own serves are age/bust-judged where they are counted.
+ */
+export async function moderationBustAtWithinDeadline(): Promise<number> {
+  if (inTotalsWarmContext()) return moderationBustAt().catch(() => 0)
+  const remaining = renderDeadlineRemainingMs()
+  const budget = remaining === null ? 500 : Math.min(500, remaining)
+  if (budget <= 0) return Number.POSITIVE_INFINITY
+  return withReadDeadline(moderationBustAt().catch(() => Number.POSITIVE_INFINITY), budget, () => Number.POSITIVE_INFINITY)
 }
 
 const localArmCutShort = new AsyncLocalStorage<{ cut: boolean }>()
@@ -803,7 +857,11 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
   const rows = await withServerStatementTimeout(statementBudgetMs, (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, ...(opts.ownOnly ? { sourceName: null } : {}), ...(topic?.local ? { category: topic.local } : {}), ...(opts.suburb ? { suburb: { equals: opts.suburb, mode: 'insensitive' } } : {}) },
     select: localSelect,
-    take: 400,
+    // One past the page's 400: a return over the cap proves the
+    // arm was truncated, so the gather is partial and must not
+    // be stored as complete (markLocalArmCutShort below) — at
+    // exactly 400 the arm is whole and stores as before.
+    take: 401,
   })).catch((err) => {
     if (!isDbSaturation(err)) throw err
     console.error('landing local skipped, database saturated', city.name, err instanceof Error ? err.message : err)
@@ -813,6 +871,11 @@ export async function landingLocal(city: CityDef, topic: TopicDef | null, opts: 
     markLocalArmCutShort()
     return []
   })
+  if (rows.length > 400) {
+    console.error('[seo] landing local arm truncated at 400 rows', city.name)
+    markLocalArmCutShort()
+    rows.length = 400
+  }
   const filter = topic && topic.key !== 'markets' ? TOPIC_FILTER[topic.key] : undefined
   const needsFilter = topic?.key === 'pop-up-sales'
   const kept = rows.filter((l) => !needsFilter || !filter || filter({ title: `${l.title} ${l.description}`, subTags: [] }))
@@ -924,6 +987,102 @@ export function degradedLandingData(city: CityDef, topic: TopicDef | null, when?
   return { events: [], local: [], total: 0, from, to, degraded: true }
 }
 
+/**
+ * A landing serve judged at serve time, not compute time: rows
+ * already past — a fallback day's yesterday listings, and today
+ * rows whose end time has passed (resolveEventEnded, the same
+ * determination the gather's shaping core drops by) — never
+ * list, however fresh the computation was when stored. This is
+ * what keeps an age-valid (≤50h) fallback-day serve indexable:
+ * it is a successful computation serving its still-upcoming
+ * rows, so `degraded` stays exactly as computed (only a
+ * genuinely failed read sets it) and metadata may index it.
+ * The printed total is suppressed (0, the dropped form every
+ * surface already suppresses) whenever filtering dropped a
+ * row: the stored total counted the dropped rows and any
+ * past rows beyond the displayed slice, so it no longer
+ * agrees with the list and must not print as exact. With no
+ * drops the data returns untouched, total included.
+ */
+export function presentLandingData(data: LandingData, city: CityDef, nowMs: number = Date.now()): LandingData {
+  const now = new Date(nowMs)
+  const today = cityToday(city, now)
+  const nowMin = minutesNow(city.name, now)
+  const events = data.events.filter((e) => !resolveEventEnded(e, undefined, now))
+  const local = data.local.filter((l) => {
+    if (l.date < today) return false
+    if (l.date > today) return true
+    const end = /^\d{2}:\d{2}/.test(l.endTime ?? '') ? Number(l.endTime.slice(0, 2)) * 60 + Number(l.endTime.slice(3, 5)) : null
+    const start = /^\d{2}:\d{2}/.test(l.startTime ?? '') ? Number(l.startTime.slice(0, 2)) * 60 + Number(l.startTime.slice(3, 5)) : null
+    // An overnight finish (end at or before start) is tomorrow's
+    // clock, not today's: only a same-day finish drops the row.
+    return end === null || (start !== null && end <= start) || nowMin < end
+  })
+  if (events.length === data.events.length && local.length === data.local.length) return data
+  return {
+    ...data,
+    events,
+    local,
+    total: 0,
+    from: data.from < today ? today : data.from,
+  }
+}
+
+/**
+ * Whether a guide page may index, decided in one place so
+ * metadata and tests share it: a degraded read never indexes;
+ * a usable model decides by its own decision; without a model
+ * the printed total must clear the index floor. An age-valid
+ * fallback-day serve is not degraded (presentLandingData), so
+ * it indexes on the same terms as a fresh computation.
+ */
+export function guideIndexable(input: { degraded?: boolean; modelOk: boolean; selfIndex?: boolean; total: number; minIndex: number }): boolean {
+  if (input.degraded) return false
+  return input.modelOk ? !!input.selfIndex : input.total >= input.minIndex
+}
+
+/**
+ * Two-at-a-time worker walk shared by the warm fills and the
+ * render count/model walks: before starting each next item the
+ * walk checks `shouldStop` — the warm's source budget
+ * (sourceOverBudget: an abandoned warm worker must not keep
+ * starting gathers after its budget race was lost) or the
+ * render deadline — and leaves the rest unstarted. Returns
+ * how many items were started.
+ */
+export async function runBoundedWorkers<T>(
+  items: readonly T[],
+  shouldStop: () => boolean,
+  work: (item: T) => Promise<void>,
+  concurrency = 2,
+): Promise<number> {
+  const pending = [...items]
+  let started = 0
+  const workers = Array.from({ length: Math.min(concurrency, pending.length) }, async () => {
+    for (;;) {
+      if (shouldStop()) return
+      const item = pending.shift()
+      if (item === undefined) return
+      started++
+      await work(item)
+    }
+  })
+  await Promise.all(workers)
+  return started
+}
+
+/** The warm worker stop check: the source budget that abandoned this worker. */
+export function warmWorkerShouldStop(): boolean {
+  return sourceOverBudget()
+}
+
+/** The render walk stop check: the page deadline, or a warm budget when nested in one. */
+export function renderWalkShouldStop(): boolean {
+  if (sourceOverBudget()) return true
+  const remaining = renderDeadlineRemainingMs()
+  return remaining !== null && remaining <= 0
+}
+
 const landingMemo = new Map<string, { at: number; day: string; data: LandingData }>()
 
 /**
@@ -944,6 +1103,34 @@ function memoiseLanding(key: string, entry: { at: number; day: string; data: Lan
 }
 
 /**
+ * Per-city cap on concurrent variant fills in this process
+ * (suburb/combo/season and the dated tonight/this-weekend
+ * topics, whose fills still run in a render): each fill is a
+ * bounded gather, but unbounded distinct variants of one city
+ * arriving together would stack gathers on the shared pool
+ * exactly as the warm-only families did. Past the cap a render
+ * serves its last-good/degraded form without gathering; the
+ * negative cache is deliberately not started, so the next
+ * render after a slot frees can fill. The warm is exempt (its
+ * own two-at-a-time walk is the bound there).
+ */
+export const VARIANT_FILL_PER_CITY_CAP = 2
+const variantFillsInFlight = new Map<string, number>()
+
+export function acquireVariantFill(cityName: string): boolean {
+  const active = variantFillsInFlight.get(cityName) ?? 0
+  if (active >= VARIANT_FILL_PER_CITY_CAP) return false
+  variantFillsInFlight.set(cityName, active + 1)
+  return true
+}
+
+export function releaseVariantFill(cityName: string): void {
+  const active = (variantFillsInFlight.get(cityName) ?? 1) - 1
+  if (active <= 0) variantFillsInFlight.delete(cityName)
+  else variantFillsInFlight.set(cityName, active)
+}
+
+/**
  * Everything a city/topic page shows: board events plus matching
  * VibePeep Local listings, as the shaped result the warm (or,
  * for the variants below, a bounded render fill) computed —
@@ -959,7 +1146,8 @@ function memoiseLanding(key: string, entry: { at: number; day: string; data: Lan
  * warmed fallback-day entries for the undated topics — or the
  * degraded form, and a no-answer starts the negative-cache
  * window so renders stop re-walking the fallback lookups. The
- * remaining variants (suburb, combo when, season range) are
+ * remaining variants (suburb, combo when, season range, and
+ * the dated tonight/this-weekend topics) are
  * too many for the warm to fill, so their fill still runs in a
  * render — but bounded: the whole read races
  * LANDING_RENDER_DEADLINE_MS, its statements are capped at
@@ -969,9 +1157,31 @@ function memoiseLanding(key: string, entry: { at: number; day: string; data: Lan
  * way a cold guide render completes inside the deadline,
  * degraded if necessary, instead of waiting on the gather.
  */
-export const landingData = cache(async function landingData(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }): Promise<LandingData> {
+export interface LandingRead {
+  data: LandingData
+  /** When the served computation ran (legacy: its day-key start in the city zone), or null for a degraded/no-answer serve. */
+  computedAt: number | null
+  /** Computed at or after the caller's `since` — a fresh computation, not an existing entry or last-good serve. */
+  fresh: boolean
+  /** A stored, age-valid, post-moderation-bust computation backs this serve. */
+  covered: boolean
+}
+
+async function landingDataRead(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }, since: number = Date.now()): Promise<LandingRead> {
   const today = cityToday(city)
-  const covered = !!topic && !suburb && !when && !range && take === 60
+  // Warm-only coverage is the undated city/topic reads. The
+  // dated topics (tonight, this-weekend) are deliberately NOT
+  // covered: their window rolls within the day/weekend, the
+  // 48-hour warm cannot refill them hourly, and a warm-only
+  // tonight list computed on the burst morning would list
+  // ended events all evening with no fallback day to serve.
+  // Excluding them is the smaller, safer fix than an hourly
+  // warm filler the cadence does not run: they take the
+  // variants' bounded render fill on the hourly public-tagged
+  // entry (deadline-raced, statement-capped, negative-cached,
+  // per-city concurrency-capped), and presentLandingData
+  // drops ended rows at serve time between hourly refills.
+  const covered = !!topic && topic.key !== 'tonight' && topic.key !== 'this-weekend' && !suburb && !when && !range && take === 60
   const cached = covered ? cachedLandingData : cachedLandingVariant
   const args = [city.name, topic?.key ?? null, suburb ?? null, take, when ?? null, range?.from ?? null, range?.to ?? null] as const
   const key = `landing|${args.join('|')}`
@@ -982,74 +1192,87 @@ export const landingData = cache(async function landingData(city: CityDef, topic
     // warm's own caller (never the memo — the warm's coverage
     // count must not read a last-good serve as a fresh fill),
     // and starts the negative window for renders sharing the
-    // process. An oversize-but-complete gather is served and
-    // memoised exactly as a stored one is.
-    return runWithLocalArmTracking(async () => {
+    // process. A stored entry the warm merely re-reads is
+    // age- and moderation-bust-judged before it counts as
+    // covered, and only a computation at/after `since` counts
+    // as fresh: coverage reporting distinguishes the two.
+    return runWithLocalArmTracking(async (): Promise<LandingRead> => {
+      const bustAt = await moderationBustAt().catch(() => 0)
       try {
         const filled = await cached(...args, today)
+        const computedAt = payloadComputedAt(filled.computedAt, today, city.tz)
+        const usable = !filled.degraded
+          && cadencePayloadUsable(filled.computedAt, Date.now(), today, city.tz)
+          && payloadUsableAfterBust(computedAt, bustAt)
+        if (!usable) {
+          return { data: degradedLandingData(city, topic, when, range), computedAt, fresh: false, covered: false }
+        }
         const data = reviveLandingData(filled)
-        memoiseLanding(key, { at: filled.computedAt ?? Date.now(), day: today, data })
+        memoiseLanding(key, { at: computedAt, day: today, data })
         clearNegativeFill(key)
-        return data
+        return { data, computedAt, fresh: computedAt >= since, covered: true }
       } catch (err) {
         if (!(err instanceof DegradedLandingData)) throw err
         if (err.data.degraded) {
           noteNegativeFill(key, Date.now())
-          return err.data
+          return { data: err.data, computedAt: null, fresh: false, covered: false }
         }
+        // Complete but unstored (oversize past trimming): a
+        // fresh computation the cache does not hold, so it is
+        // served and memoised but never counted as covered.
         memoiseLanding(key, { at: Date.now(), day: today, data: err.data })
         clearNegativeFill(key)
-        return err.data
+        return { data: err.data, computedAt: Date.now(), fresh: true, covered: false }
       }
     })
   }
-  const hit = landingMemo.get(key)
-  if (hit && Date.now() - hit.at < 10 * 60_000 && (!dated || hit.day === today)) return hit.data
-  return runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => runWithLocalArmTracking(async () => {
+  return runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => runWithLocalArmTracking(async (): Promise<LandingRead> => {
     const deadline = renderDeadlineAt() ?? Date.now() + LANDING_RENDER_DEADLINE_MS
     const remaining = () => deadline - Date.now()
+    const bustAt = await moderationBustAtWithinDeadline()
+    const memoServe = (): LandingData | null => {
+      const hit = landingMemo.get(key)
+      if (!hit || !payloadUsableAfterBust(hit.at, bustAt)) return null
+      const memo = landingMemoValue(hit, Date.now(), dated, today)
+      return memo ? presentLandingData(memo, city) : null
+    }
+    const hit = landingMemo.get(key)
+    if (hit && Date.now() - hit.at < 10 * 60_000 && (!dated || hit.day === today) && payloadUsableAfterBust(hit.at, bustAt)) {
+      return { data: presentLandingData(hit.data, city), computedAt: hit.at, fresh: false, covered: true }
+    }
     // Past the deadline, or inside the negative-cache window a
     // previous no-answer started, serve the memo-or-degraded
     // form without even the cache lookups.
     if (remaining() <= 0 || negativeFillCoolingDown(key, Date.now())) {
-      return landingMemoValue(hit, Date.now(), dated, today) ?? degradedLandingData(city, topic, when, range)
+      const memo = memoServe()
+      return { data: memo ?? degradedLandingData(city, topic, when, range), computedAt: memo ? hit?.at ?? null : null, fresh: false, covered: !!memo }
     }
-    // Serve a payload still usable at the cadence bound,
-    // memoising it stamped with its computation time. A legacy
-    // payload (no computedAt, stored before the field existed)
-    // is stamped at its day key's start, so the day rotation —
-    // not render recency — bounds how long it can serve. A
-    // fallback day's payload serves marked degraded: the list
-    // is last-good, and metadata must not index it as fresh.
-    const serve = (payload: SerializedLandingData, dayKey: string, lastGood = false): LandingData | null => {
-      if (!cadencePayloadUsable(payload.computedAt, Date.now())) return null
-      const revived = reviveLandingData(payload)
-      // A fallback day's slice leads with that day's listings:
-      // drop the ones already past, so last-good serving never
-      // opens with ended events. The printed total stays the
-      // computation's own (marked degraded, so metadata does
-      // not index it as fresh) — the same stale-count trade
-      // the topic totals' fallback already makes.
-      const data = lastGood
-        ? {
-            ...revived,
-            events: revived.events.filter((e) => (e.endDate ?? e.date).toISOString().slice(0, 10) >= today),
-            local: revived.local.filter((l) => l.date >= today),
-            degraded: true,
-          }
-        : { ...revived, degraded: payload.degraded }
-      memoiseLanding(key, { at: payload.computedAt ?? Date.parse(`${dayKey}T00:00:00.000Z`), day: dayKey, data })
+    // Serve a payload still usable at the cadence bound and
+    // after any moderation bust, memoising it stamped with its
+    // computation time (a legacy payload at its day key's start
+    // in the city zone — never at read time, which would
+    // restamp its age on every render). Fallback-day and
+    // today serves alike pass presentLandingData: past and
+    // ended rows drop, the total suppresses if they disagree,
+    // and `degraded` stays as computed, so an age-valid
+    // last-good serve indexes.
+    const serve = (payload: SerializedLandingData, dayKey: string): LandingData | null => {
+      const computedAt = payloadComputedAt(payload.computedAt, dayKey, city.tz)
+      if (!cadencePayloadUsable(payload.computedAt, Date.now(), dayKey, city.tz)) return null
+      if (!payloadUsableAfterBust(computedAt, bustAt)) return null
+      const data = presentLandingData({ ...reviveLandingData(payload), degraded: payload.degraded }, city)
+      memoiseLanding(key, { at: computedAt, day: dayKey, data })
       return data
     }
     // The last-good forms, or null when this process and the
-    // warmed fallback entries hold nothing usable. Either way
-    // the negative window starts: the next renders serve the
-    // memo-or-degraded form instead of re-walking the lookups
-    // or retrying the fill while the database drains.
-    const fallback = async (): Promise<LandingData | null> => {
-      const memo = landingMemoValue(landingMemo.get(key), Date.now(), dated, today)
+    // warmed fallback entries hold nothing usable. A no-answer
+    // starts the negative window (unless the caller is the
+    // variant-cap refusal, which must not back off a fill that
+    // never ran).
+    const fallback = async (noteNegative = true): Promise<LandingData | null> => {
+      const memo = memoServe()
       if (memo) {
-        noteNegativeFill(key, Date.now())
+        if (noteNegative) noteNegativeFill(key, Date.now())
         return memo
       }
       if (!dated) {
@@ -1061,16 +1284,25 @@ export const landingData = cache(async function landingData(city: CityDef, topic
             () => null,
           )
           if (payload) {
-            const served = serve(payload, dayKey, true)
+            const served = serve(payload, dayKey)
             if (served) {
-              noteNegativeFill(key, Date.now())
+              if (noteNegative) noteNegativeFill(key, Date.now())
               return served
             }
           }
         }
       }
-      noteNegativeFill(key, Date.now())
+      if (noteNegative) noteNegativeFill(key, Date.now())
       return null
+    }
+    // Variant fills still gather in a render: cap them per
+    // city in this process, serving last-good past the cap.
+    const capped = !covered && !acquireVariantFill(city.name)
+    if (capped) {
+      // Memo only: fallback-day variant lookups can themselves
+      // fill, which is exactly what the cap is refusing.
+      const memo = memoServe()
+      return { data: memo ?? degradedLandingData(city, topic, when, range), computedAt: null, fresh: false, covered: !!memo }
     }
     try {
       const filled = await withReadDeadline<SerializedLandingData | null>(
@@ -1081,63 +1313,92 @@ export const landingData = cache(async function landingData(city: CityDef, topic
       // The read outran the hard deadline: serve last-good or
       // degraded now. The fill behind it is not cancelled and
       // may still land in the cache for a later render.
-      if (!filled) return (await fallback()) ?? degradedLandingData(city, topic, when, range)
+      if (!filled) {
+        const memo = await fallback()
+        return { data: memo ?? degradedLandingData(city, topic, when, range), computedAt: null, fresh: false, covered: !!memo }
+      }
       const served = serve(filled, today)
       if (served) {
         clearNegativeFill(key)
-        return served
+        const computedAt = payloadComputedAt(filled.computedAt, today, city.tz)
+        return { data: served, computedAt, fresh: computedAt >= since, covered: true }
       }
       // The stored computation is past the cadence bound (a
-      // missed burst): no answer, exactly as a missing entry.
-      return (await fallback()) ?? degradedLandingData(city, topic, when, range)
+      // missed burst) or predates a moderation bust: no
+      // answer, exactly as a missing entry.
+      const memo = await fallback()
+      return { data: memo ?? degradedLandingData(city, topic, when, range), computedAt: null, fresh: false, covered: !!memo }
     } catch (err) {
       if (err instanceof RenderFillRefusedError) {
         // Not the warm: today's entry was missing or stale and
         // the fill refused to gather from a render. Serve the
         // last-good forms, or the degraded form.
-        return (await fallback()) ?? degradedLandingData(city, topic, when, range)
+        const memo = await fallback()
+        return { data: memo ?? degradedLandingData(city, topic, when, range), computedAt: null, fresh: false, covered: !!memo }
       }
       if (!(err instanceof DegradedLandingData)) throw err
       if (!err.data.degraded) {
         // Oversize but complete: served to this caller and
         // memoised, never stored — the next render in this
         // process reads the memo instead of re-gathering.
-        memoiseLanding(key, { at: Date.now(), day: today, data: err.data })
+        const data = presentLandingData(err.data, city)
+        memoiseLanding(key, { at: Date.now(), day: today, data })
         clearNegativeFill(key)
-        return err.data
+        return { data, computedAt: Date.now(), fresh: true, covered: false }
       }
       // A degraded variant fill: last-good where it exists,
       // else the degraded form itself. Never memoised or
       // stored as good; the fallback's negative entry keeps
       // renders from retrying at full price.
-      return (await fallback()) ?? err.data
+      const memo = await fallback()
+      return { data: memo ?? err.data, computedAt: null, fresh: false, covered: !!memo }
+    } finally {
+      if (!covered) releaseVariantFill(city.name)
     }
   }))
+}
+
+export const landingData = cache(async function landingData(city: CityDef, topic: TopicDef | null, suburb?: string, take = 60, when?: WhenKey, range?: { from: string; to: string }): Promise<LandingData> {
+  return (await landingDataRead(city, topic, suburb, take, when, range)).data
 })
+
+export interface WarmLandingCoverage {
+  /** Topics whose stored computation ran at/after the warm phase started. */
+  fresh: number
+  /** Topics backed by a stored, age-valid, post-bust computation (fresh or already stored). */
+  covered: number
+  total: number
+  /** Topic keys with no covered computation after this warm. */
+  failed: string[]
+}
 
 /**
  * Fill one city's landing data for every topic, two topics at
  * a time — topicTotals' shape, for the same reason: each fill
  * is a full-city gather, and firing every topic at once puts
  * a dozen scans per city on the shared pool beside the other
- * warm city. Returns how many topics landed a non-degraded
- * fill, the warm's coverage signal. Only the totals warm
- * calls this, inside its context; in a render every fill
- * would refuse and the count would read zero.
+ * warm city. Each worker checks the source budget before
+ * starting its next topic, so a worker abandoned at its
+ * budget does not keep starting gathers. Coverage is reported
+ * per topic (fresh / covered / failed keys), never as a bare
+ * >0. Only the totals warm calls this, inside its context.
  */
-export async function warmLandingData(city: CityDef): Promise<number> {
-  let warmed = 0
-  const pending = [...TOPICS]
-  const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
-    for (;;) {
-      const t = pending.shift()
-      if (!t) return
-      const data = await landingData(city, t)
-      if (!data.degraded) warmed++
-    }
+export async function warmLandingData(city: CityDef, since: number = Date.now()): Promise<WarmLandingCoverage> {
+  const coverage: WarmLandingCoverage = { fresh: 0, covered: 0, total: TOPICS.length, failed: [] }
+  const started = new Set<string>()
+  await runBoundedWorkers(TOPICS, warmWorkerShouldStop, async (t) => {
+    started.add(t.key)
+    const read = await landingDataRead(city, t, undefined, 60, undefined, undefined, since)
+    if (read.fresh && read.covered) coverage.fresh++
+    if (read.covered) coverage.covered++
+    else coverage.failed.push(t.key)
   })
-  await Promise.all(workers)
-  return warmed
+  if (coverage.covered + coverage.failed.length < coverage.total) {
+    // The budget stopped the walk: unstarted topics are
+    // uncovered by this warm and report as failed coverage.
+    for (const t of TOPICS) if (!started.has(t.key)) coverage.failed.push(t.key)
+  }
+  return coverage
 }
 
 /**
@@ -1205,6 +1466,30 @@ export function serializeLandingData(data: LandingData, computedAt: number = Dat
     degraded: data.degraded ?? false,
     computedAt,
   }
+}
+
+/**
+ * The serialized payload trimmed to fit the cache guard: an
+ * oversize slice halves (events and local alike, soonest
+ * first kept) until it stores, instead of the page becoming a
+ * permanent cache miss no render may refill. The total is the
+ * gather's exact total and stays; only the displayed slice
+ * shortens, which every surface already renders as "showing
+ * the next N of TOTAL". Returns null only when even an empty
+ * slice cannot fit, which the caller treats as the old
+ * oversize carry-out.
+ */
+export function trimLandingPayloadForCache(payload: SerializedLandingData, maxBytes: number = LANDING_CACHE_BYTES): SerializedLandingData | null {
+  let trimmed = payload
+  while (JSON.stringify(trimmed).length > maxBytes) {
+    if (!trimmed.events.length && !trimmed.local.length) return null
+    trimmed = {
+      ...trimmed,
+      events: trimmed.events.slice(0, Math.floor(trimmed.events.length / 2)),
+      local: trimmed.local.slice(0, Math.floor(trimmed.local.length / 2)),
+    }
+  }
+  return trimmed
 }
 
 export function reviveLandingData(payload: SerializedLandingData): LandingData {
@@ -1578,9 +1863,15 @@ async function fillLandingData(covered: boolean, cityName: string, topicKey: str
   const serialized = serializeLandingData(gathered.data, Date.now())
   const bytes = JSON.stringify(serialized).length
   if (bytes > LANDING_CACHE_BYTES) {
-    // The data is complete — it rides the carry-out error because
-    // the semantics are identical (serve the computing caller the
-    // exact result, store nothing).
+    const trimmed = trimLandingPayloadForCache(serialized)
+    if (trimmed) {
+      console.warn('[seo] landing payload trimmed to the cache size guard', { city: cityName, topic: topicKey, take, bytes, eventsKept: trimmed.events.length, localKept: trimmed.local.length })
+      return trimmed
+    }
+    // The data is complete but cannot store even trimmed — it
+    // rides the carry-out error (serve the computing caller,
+    // store nothing), and the warm's coverage counts it
+    // uncovered rather than warmed.
     console.warn('[seo] landing payload over the cache size guard; served uncached', { city: cityName, topic: topicKey, take, bytes })
     throw new DegradedLandingData(gathered.data)
   }
@@ -1621,29 +1912,50 @@ const cachedLandingVariant = unstable_cache(
 export interface TopicTotalPayload { total: number; local: number; computedAt?: number }
 
 /**
+ * A legacy payload's computation instant, bounded by its
+ * day-key start in the city timezone: the entry was computed
+ * under that city-day key sometime that day, so the day's
+ * start is the oldest it can be — the conservative stamp for
+ * age judgement and memoising. Stamping a legacy read at read
+ * time (the old topic-total/model serve) restamped its age on
+ * every render, so the 50-hour bound could never fire while
+ * the site had traffic.
+ */
+export function payloadComputedAt(computedAt: number | undefined, dayKey: string, tz: string): number {
+  return computedAt ?? zonedWallTime(dayKey, '00:00', tz).getTime()
+}
+
+/**
  * Whether a warm-only payload may still serve at `now`: inside
  * the 50-hour cadence bound (SUBURB_TOTALS_MEMO_MAX_AGE_MS) by
- * computation time. A legacy payload with no computedAt serves:
- * it was computed under its city-day key on that day (see
- * TopicTotalPayload), and the fallback reads that can reach an
- * old day key ask only for today-1/today-2, so its age is
- * bounded by the key rotation until the warm replaces it.
+ * computation time — a legacy payload by its day-key start in
+ * the city timezone (payloadComputedAt), so a legacy entry
+ * under an old day key drops at the bound instead of serving
+ * unbounded until the warm happens to replace it.
  */
-export function cadencePayloadUsable(computedAt: number | undefined, now: number): boolean {
-  return computedAt === undefined || now - computedAt <= SUBURB_TOTALS_MEMO_MAX_AGE_MS
+export function cadencePayloadUsable(computedAt: number | undefined, now: number, dayKey: string, tz: string): boolean {
+  return now - payloadComputedAt(computedAt, dayKey, tz) <= SUBURB_TOTALS_MEMO_MAX_AGE_MS
 }
 
 /**
  * The first fallback-day candidate still usable at `now` — the
  * topic-total/guide-model form of pickSuburbFallback, whose
- * payloads always carry computedAt. A missing entry (the fill
+ * payloads always carry computedAt. Candidates carry their
+ * day key so a legacy payload is age-judged by that day's
+ * start in the city timezone. A missing entry (the fill
  * refused) and an aged computation are both skipped; a usable
  * computation is returned as-is, so an older entry never
  * resurrects a count a newer computation replaced.
  */
-export function pickCadenceFallback<T extends { computedAt?: number }>(candidates: readonly (T | null)[], now: number): T | null {
+export function pickCadenceFallback<T extends { computedAt?: number }>(
+  candidates: readonly { payload: T | null; dayKey: string }[],
+  now: number,
+  tz: string,
+): { payload: T; dayKey: string } | null {
   for (const candidate of candidates) {
-    if (candidate && cadencePayloadUsable(candidate.computedAt, now)) return candidate
+    if (candidate.payload && cadencePayloadUsable(candidate.payload.computedAt, now, candidate.dayKey, tz)) {
+      return { payload: candidate.payload, dayKey: candidate.dayKey }
+    }
   }
   return null
 }
@@ -1757,45 +2069,67 @@ const cachedTonightTotal = unstable_cache(
  * caching it would print it as the exact count long past the
  * saturation that produced it.
  */
-export const topicTotal = cache(async function topicTotal(city: CityDef, topic: TopicDef): Promise<number> {
+export interface TopicTotalRead {
+  n: number
+  computedAt: number | null
+  fresh: boolean
+  covered: boolean
+}
+
+async function topicTotalRead(city: CityDef, topic: TopicDef, since: number = Date.now()): Promise<TopicTotalRead> {
   const k = `${city.name}|${topic.key}`
   const today = cityToday(city)
   const tonight = topic.key === 'tonight'
-  const hit = totalsCache.get(k)
-  if (hit && Date.now() - hit.at < 10 * 60_000 && (!tonight || hit.day === today)) return hit.n
   const warm = inTotalsWarmContext()
+  const bustAt = warm
+    ? await moderationBustAt().catch(() => 0)
+    : await moderationBustAtWithinDeadline()
+  const hit = totalsCache.get(k)
+  const memoValue = (): number | null => {
+    const memo = totalsCache.get(k)
+    if (!memo || !payloadUsableAfterBust(memo.at, bustAt)) return null
+    return topicTotalMemoValue(memo, Date.now(), tonight, today)
+  }
+  if (hit && Date.now() - hit.at < 10 * 60_000 && (!tonight || hit.day === today) && payloadUsableAfterBust(hit.at, bustAt)) {
+    return { n: hit.n, computedAt: hit.at, fresh: hit.at >= since, covered: true }
+  }
   const deadline = renderDeadlineAt()
   if (!warm && ((deadline !== null && Date.now() >= deadline) || negativeFillCoolingDown(k, Date.now()))) {
-    return topicTotalMemoValue(hit, Date.now(), tonight, today) ?? 0
+    const memo = memoValue()
+    return { n: memo ?? 0, computedAt: memo !== null ? hit?.at ?? null : null, fresh: false, covered: memo !== null }
   }
   // Serve a payload that is still usable, memoising it stamped
-  // with its computation time (a legacy payload, computed
-  // under its day key, is stamped at read: the day field keeps
-  // tonight honest and the warm replaces the entry next burst).
-  const serve = (payload: TopicTotalPayload, day: string): number | null => {
-    if (!cadencePayloadUsable(payload.computedAt, Date.now())) return null
+  // with its computation time — a legacy payload at its day
+  // key's start in the city zone, never at read time, which
+  // would restamp its age on every render (payloadComputedAt).
+  const serve = (payload: TopicTotalPayload, day: string): TopicTotalRead | null => {
+    const computedAt = payloadComputedAt(payload.computedAt, day, city.tz)
+    if (!cadencePayloadUsable(payload.computedAt, Date.now(), day, city.tz)) return null
+    if (!payloadUsableAfterBust(computedAt, bustAt)) return null
     const n = payload.total + payload.local
-    totalsCache.set(k, { at: payload.computedAt ?? Date.now(), n, day })
+    totalsCache.set(k, { at: computedAt, n, day })
     clearNegativeFill(k)
-    return n
+    return { n, computedAt, fresh: computedAt >= since, covered: true }
   }
   // The last-good forms, or null when this process and the
   // warmed fallback entries hold nothing usable — which starts
   // the negative-cache window, so the next renders serve
   // memo-or-zero instead of re-walking the fallback lookups.
-  const fallback = async (): Promise<number | null> => {
-    const memo = topicTotalMemoValue(totalsCache.get(k), Date.now(), tonight, today)
-    if (memo !== null) return memo
+  // Each fallback lookup checks the render deadline before it
+  // starts, so the loop cannot walk past the page bound.
+  const fallback = async (): Promise<TopicTotalRead | null> => {
+    const memo = memoValue()
+    if (memo !== null) return { n: memo, computedAt: totalsCache.get(k)?.at ?? null, fresh: false, covered: true }
     if (!tonight) {
-      const dayKeys = suburbFallbackDayKeys(today)
-      const candidates: (TopicTotalPayload | null)[] = []
-      for (const dayKey of dayKeys) {
-        candidates.push(await cachedTopicTotal(city.name, topic.key, dayKey).catch(() => null))
+      const candidates: { payload: TopicTotalPayload | null; dayKey: string }[] = []
+      for (const dayKey of suburbFallbackDayKeys(today)) {
+        if (!warm && renderWalkShouldStop()) break
+        candidates.push({ payload: await cachedTopicTotal(city.name, topic.key, dayKey).catch(() => null), dayKey })
       }
-      const picked = pickCadenceFallback(candidates, Date.now())
+      const picked = pickCadenceFallback(candidates, Date.now(), city.tz)
       if (picked) {
-        const served = serve(picked, dayKeys[candidates.indexOf(picked)])
-        if (served !== null) return served
+        const served = serve(picked.payload, picked.dayKey)
+        if (served) return { ...served, fresh: false }
       }
     }
     noteNegativeFill(k, Date.now())
@@ -1812,16 +2146,17 @@ export const topicTotal = cache(async function topicTotal(city: CityDef, topic: 
         ? cachedTonightTotal(city.name, today)
         : cachedTopicTotal(city.name, topic.key, today))
     const served = serve(filled, today)
-    if (served !== null) return served
+    if (served) return served
     // The stored computation is past the cadence bound (a missed
-    // burst): it is no answer, exactly as a missing entry is.
-    return (await fallback()) ?? 0
+    // burst) or predates a moderation bust: it is no answer,
+    // exactly as a missing entry is.
+    return (await fallback()) ?? { n: 0, computedAt: null, fresh: false, covered: false }
   } catch (err) {
     if (err instanceof RenderFillRefusedError) {
       // Not the warm: the entry was stale or missing and the
       // fill refused to gather from a render. Serve the
       // last-good forms, or no count.
-      return (await fallback()) ?? 0
+      return (await fallback()) ?? { n: 0, computedAt: null, fresh: false, covered: false }
     }
     if (!(err instanceof DegradedTopicTotal)) throw err
     // A degraded warm gather: serve the last-good forms where
@@ -1830,10 +2165,42 @@ export const topicTotal = cache(async function topicTotal(city: CityDef, topic: 
     // The fallback's negative entry keeps renders from
     // re-asking while the database drains.
     const kept = await fallback()
-    if (kept !== null) return kept
-    return err.total + err.local
+    if (kept) return kept
+    return { n: err.total + err.local, computedAt: null, fresh: false, covered: false }
   }
+}
+
+export const topicTotal = cache(async function topicTotal(city: CityDef, topic: TopicDef): Promise<number> {
+  return (await topicTotalRead(city, topic)).n
 })
+
+export interface WarmTopicCoverage {
+  fresh: number
+  covered: number
+  total: number
+  failed: string[]
+}
+
+/**
+ * Fill one city's topic totals, two topics at a time, each
+ * worker checking the source budget before its next topic so
+ * an abandoned warm worker stops starting gathers. Coverage
+ * is per topic (fresh / covered / failed keys), not a bare
+ * record of numbers a degraded gather could also produce.
+ */
+export async function warmTopicTotals(city: CityDef, since: number = Date.now()): Promise<WarmTopicCoverage> {
+  const coverage: WarmTopicCoverage = { fresh: 0, covered: 0, total: TOPICS.length, failed: [] }
+  const started = new Set<string>()
+  await runBoundedWorkers(TOPICS, warmWorkerShouldStop, async (t) => {
+    started.add(t.key)
+    const read = await topicTotalRead(city, t, since)
+    if (read.fresh && read.covered) coverage.fresh++
+    if (read.covered) coverage.covered++
+    else coverage.failed.push(t.key)
+  })
+  for (const t of TOPICS) if (!started.has(t.key)) coverage.failed.push(t.key)
+  return coverage
+}
 
 /**
  * Listing counts for every topic in a city, two topics at a
@@ -1843,19 +2210,14 @@ export const topicTotal = cache(async function topicTotal(city: CityDef, topic: 
  * shared pool beside the other warm city — the concurrency
  * the warm's city walk exists to avoid. Two at a time, the
  * cityEventCounts walk's shape, bounds the warm to four
- * gathers across its two cities.
+ * gathers across its two cities. Workers check the warm
+ * budget / render deadline before each next topic.
  */
 export async function topicTotals(city: CityDef): Promise<Record<TopicKey, number>> {
   const out = {} as Record<TopicKey, number>
-  const pending = [...TOPICS]
-  const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
-    for (;;) {
-      const t = pending.shift()
-      if (!t) return
-      out[t.key] = await topicTotal(city, t)
-    }
+  await runBoundedWorkers(TOPICS, renderWalkShouldStop, async (t) => {
+    out[t.key] = await topicTotal(city, t)
   })
-  await Promise.all(workers)
   return out
 }
 
@@ -1870,20 +2232,15 @@ export async function topicTotals(city: CityDef): Promise<Record<TopicKey, numbe
  * memo/cache reads with last-good fallbacks, never nine gathers in
  * the request path; two cities at a time remains the walk's shape so
  * a cold process's fallback lookups stay bounded beside the page's
- * own gather.
+ * own gather. Workers check the render deadline before each
+ * next city.
  */
 export const cityEventCounts = cache(async function cityEventCounts(): Promise<Record<string, number>> {
   const eventsTopic = TOPICS.find((t) => t.key === 'events')!
   const out: Record<string, number> = {}
-  const pending = [...CITIES]
-  const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
-    for (;;) {
-      const city = pending.shift()
-      if (!city) return
-      out[city.name] = await topicTotal(city, eventsTopic)
-    }
+  await runBoundedWorkers(CITIES, renderWalkShouldStop, async (city) => {
+    out[city.name] = await topicTotal(city, eventsTopic)
   })
-  await Promise.all(workers)
   return out
 })
 
@@ -1898,9 +2255,10 @@ const suburbMemo = new Map<string, { at: number; rows: SuburbCount[] }>()
  * computation printing as current — the degraded empty list is
  * served instead, exactly as the totals read drops its counts.
  */
-function suburbMemoRows(key: string, now: number): SuburbCount[] {
+function suburbMemoRows(key: string, now: number, bustAt = 0): SuburbCount[] {
   const memo = suburbMemo.get(key)
   if (!memo || now - memo.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS) return []
+  if (!payloadUsableAfterBust(memo.at, bustAt)) return []
   return memo.rows
 }
 
@@ -1922,12 +2280,14 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
   // passes every gate still cannot fill, because the fill itself
   // refuses outside the warm (RenderFillRefusedError, caught below).
   const warm = inTotalsWarmContext()
+  const bustAt = warm ? await moderationBustAt().catch(() => 0) : await moderationBustAtWithinDeadline()
   const deadline = renderDeadlineAt()
   if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now()))) {
-    return suburbMemoRows(key, Date.now())
+    return suburbMemoRows(key, Date.now(), bustAt)
   }
   try {
     const payload = await cachedSuburbs(city.name, today, min)
+    if (!payloadUsableAfterBust(payload.computedAt, bustAt)) return suburbMemoRows(key, Date.now(), bustAt)
     // Memo stamped from computation time, never render time:
     // stamping reads made the 50-hour bound measure render
     // recency, so it could never fire while the site had
@@ -1945,26 +2305,27 @@ export const citySuburbs = cache(async function citySuburbs(city: CityDef, min =
       // good entry is today-2, still inside the 50-hour bound) —
       // age-judged by computation time, or none, the same
       // degraded form the saturation catch below serves.
-      const memo = suburbMemoRows(key, Date.now())
+      const memo = suburbMemoRows(key, Date.now(), bustAt)
       if (memo.length) return memo
       const candidates: (SuburbListPayload | null)[] = []
       for (const dayKey of suburbFallbackDayKeys(today)) {
+        if (!warm && renderWalkShouldStop()) break
         candidates.push(await cachedSuburbs(city.name, dayKey, min).catch(() => null))
       }
       const picked = pickSuburbFallback(candidates, Date.now())
-      if (!picked) return []
+      if (!picked || !payloadUsableAfterBust(picked.computedAt, bustAt)) return []
       suburbMemo.set(key, { at: picked.computedAt, rows: picked.rows })
       return picked.rows
     }
     if (err instanceof SuburbScanTruncatedError) {
       console.error('city suburbs skipped, scan truncated', city.name)
-      return suburbMemoRows(key, Date.now())
+      return suburbMemoRows(key, Date.now(), bustAt)
     }
     if (!isDbSaturation(err)) throw err
     noteFillSaturation(cooldownKey, Date.now())
     noteCitySaturation(city.name, Date.now())
     console.error('city suburbs skipped, database saturated', city.name, err instanceof Error ? err.message : err)
-    return suburbMemoRows(key, Date.now())
+    return suburbMemoRows(key, Date.now(), bustAt)
   }
 })
 
@@ -2154,11 +2515,17 @@ async function queryCitySuburbTotals(city: CityDef, today: string): Promise<Subu
   const localRows = await withServerStatementTimeout(totalsScanStatementTimeoutMs(), (tx) => tx.localListing.findMany({
     where: { city: { in: boardCitiesFor(city.name) }, status: 'APPROVED', duplicateOfId: null, expiresAt: { gte: new Date() }, ...HELD_BACK_TITLE_NOT, sourceName: null },
     select: localSelect,
-    take: 4000,
+    take: 4001,
   })).catch((err) => {
     console.error('city suburb totals local read failed', city.name, err instanceof Error ? err.message : err)
     throw new SuburbScanTruncatedError(city.name)
   })
+  if (localRows.length > 4000) {
+    // Truncated local arm: partial totals must not store, the
+    // same fail-safe a truncated event scan takes.
+    console.error('[seo] suburb totals local arm truncated at 4000 rows', city.name)
+    throw new SuburbScanTruncatedError(city.name)
+  }
   const local = presentLocalListings(localRows, city.name, today, addDaysKey(today, 60))
   return suburbGuideTotalsFromRows(rows, local, city, 1)
 }
@@ -2319,12 +2686,18 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
   // missing entry serves the fail-safe rather than starting the
   // scan — the gates above now only save the cache lookup.
   const warm = inTotalsWarmContext()
+  const bustAt = warm ? await moderationBustAt().catch(() => 0) : await moderationBustAtWithinDeadline()
+  const keptFallback = () => {
+    const memo = suburbTotalsMemo.get(key)
+    return suburbTotalsFallback(memo && payloadUsableAfterBust(memo.at, bustAt) ? memo : undefined, Date.now())
+  }
   const deadline = renderDeadlineAt()
   if (!warm && ((deadline !== null && Date.now() >= deadline) || fillCoolingDown(cooldownKey, Date.now()) || cityCoolingDown(city.name, Date.now()))) {
-    return suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
+    return keptFallback()
   }
   try {
     const payload = await cachedSuburbTotals(city.name, today)
+    if (!payloadUsableAfterBust(payload.computedAt, bustAt)) return keptFallback()
     suburbTotalsMemo.set(key, { at: payload.computedAt, totals: payload.totals })
     clearFillCooldown(cooldownKey)
     return suburbTotalsResult(payload, Date.now())
@@ -2337,14 +2710,15 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
       // the burst-morning hours; suburbFallbackDayKeys), marked not ok
       // either way — or none, exactly what a saturated read
       // serves, so no surface changes.
-      const kept = suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
+      const kept = keptFallback()
       if (kept.totals.length) return kept
       const candidates: (SuburbTotalsPayload | null)[] = []
       for (const dayKey of suburbFallbackDayKeys(today)) {
+        if (!warm && renderWalkShouldStop()) break
         candidates.push(await cachedSuburbTotals(city.name, dayKey).catch(() => null))
       }
       const picked = pickSuburbFallback(candidates, Date.now())
-      if (picked) {
+      if (picked && payloadUsableAfterBust(picked.computedAt, bustAt)) {
         suburbTotalsMemo.set(key, { at: picked.computedAt, totals: picked.totals })
         return suburbTotalsFallback({ at: picked.computedAt, totals: picked.totals }, Date.now())
       }
@@ -2364,7 +2738,7 @@ export const citySuburbTotals = cache(async function citySuburbTotals(city: City
     } else {
       throw err
     }
-    return suburbTotalsFallback(suburbTotalsMemo.get(key), Date.now())
+    return keptFallback()
   }
 })
 
@@ -2621,13 +2995,18 @@ const cachedGuideModel = unstable_cache(
   ['guide-model-v20'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
-  // The window is the cadence one (50h, date-keyed, no tags): the
+  // It rides the warm-only suburb tag instead: only the totals
+  // warm (immediately before refilling) and a moderation bust
+  // expire it, so a held listing's model can actually refill
+  // post-bust instead of the epoch rejecting the stored entry
+  // until the day key rotates. The window is the cadence one
+  // (50h, date-keyed): the
   // totals warm's fourth phase is the only filler, and a render
   // that finds the entry missing or aged serves its last-good
   // forms instead of paying the full-city refill itself — the
   // Sydney model's refill under saturation was one arm of the
   // cold generations that timed out on 1 Jan 2027.
-  { revalidate: CADENCE_READ_REVALIDATE_SECONDS },
+  { revalidate: CADENCE_READ_REVALIDATE_SECONDS, tags: [SUBURB_EVENT_TAG] },
 )
 
 export interface CityGuideModel {
@@ -2638,7 +3017,7 @@ export interface CityGuideModel {
 }
 
 const modelCache = new Map<string, { at: number; model: CityGuideModel }>()
-const modelInflight = new Map<string, Promise<CityGuideModel>>()
+const modelInflight = new Map<string, Promise<GuideModelRead>>()
 
 /**
  * The last good model this process served, age-judged at the
@@ -2656,12 +3035,30 @@ export function guideModelMemoValue(
   return memo.model
 }
 
-async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
+export interface GuideModelRead {
+  model: CityGuideModel
+  computedAt: number | null
+  fresh: boolean
+  covered: boolean
+}
+
+const NO_MODEL: CityGuideModel = { ok: false, decisions: [], suburbs: [], seasons: [] }
+
+async function loadCityGuideModelRead(city: CityDef, since: number = Date.now()): Promise<GuideModelRead> {
   const today = cityToday(city)
   const key = city.name
-  const hit = modelCache.get(key)
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.model
   const warm = inTotalsWarmContext()
+  const bustAt = warm ? await moderationBustAt().catch(() => 0) : await moderationBustAtWithinDeadline()
+  const memoRead = (): GuideModelRead | null => {
+    const memo = modelCache.get(key)
+    if (!memo || !payloadUsableAfterBust(memo.at, bustAt)) return null
+    const model = guideModelMemoValue(memo, Date.now())
+    return model ? { model, computedAt: memo.at, fresh: memo.at >= since, covered: true } : null
+  }
+  const hit = modelCache.get(key)
+  if (hit && Date.now() - hit.at < 10 * 60_000 && payloadUsableAfterBust(hit.at, bustAt)) {
+    return { model: hit.model, computedAt: hit.at, fresh: hit.at >= since, covered: true }
+  }
   const deadline = renderDeadlineAt()
   // Past the render deadline, or inside the negative-cache
   // window a previous no-model answer started, serve the
@@ -2672,21 +3069,29 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
   // refuses before any statement, so a lookup adds no database
   // load. The warm is exempt from every gate.
   if (!warm && ((deadline !== null && Date.now() >= deadline) || negativeFillCoolingDown(`model|${key}`, Date.now()))) {
-    return guideModelMemoValue(hit, Date.now()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
+    return memoRead() ?? { model: NO_MODEL, computedAt: null, fresh: false, covered: false }
   }
-  const pending = modelInflight.get(key)
+  // Inflight jobs are keyed by context: a warm load must never
+  // join a render job (whose fill refuses and which serves
+  // last-good forms — the warm would count that as its fill
+  // and store nothing), and a render must never join a warm
+  // job and wait on its scan.
+  const inflightKey = `${warm ? 'warm' : 'render'}|${key}`
+  const pending = modelInflight.get(inflightKey)
   if (pending) return pending
-  const job = (async (): Promise<CityGuideModel> => {
-    // Serve a payload still usable at the cadence bound,
-    // memoising it stamped with its computation time (a legacy
-    // payload, computed under its day key, is stamped at read;
-    // the warm replaces the entry next burst).
-    const serve = (cached: CachedGuide): CityGuideModel | null => {
-      if (!cadencePayloadUsable(cached.computedAt, Date.now())) return null
+  const job = (async (): Promise<GuideModelRead> => {
+    // Serve a payload still usable at the cadence bound and
+    // after any moderation bust, memoising it stamped with its
+    // computation time — a legacy payload at its day key's
+    // start in the city zone, never at read time.
+    const serve = (cached: CachedGuide, dayKey: string): GuideModelRead | null => {
+      const computedAt = payloadComputedAt(cached.computedAt, dayKey, city.tz)
+      if (!cadencePayloadUsable(cached.computedAt, Date.now(), dayKey, city.tz)) return null
+      if (!payloadUsableAfterBust(computedAt, bustAt)) return null
       const model: CityGuideModel = { ok: true, decisions: cached.decisions, suburbs: cached.suburbs, seasons: cached.seasons }
-      modelCache.set(key, { at: cached.computedAt ?? Date.now(), model })
+      modelCache.set(key, { at: computedAt, model })
       clearNegativeFill(`model|${key}`)
-      return model
+      return { model, computedAt, fresh: computedAt >= since, covered: true }
     }
     // The last-good forms, or null when this process and the
     // warmed fallback entries hold nothing usable — which
@@ -2694,18 +3099,20 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
     // serve memo-or-nothing instead of re-walking the fallback
     // lookups. A fallback model serves as ok: its decisions
     // are the last computation's, age-judged, exactly as the
-    // suburb counts serve their last good totals.
-    const fallback = async (): Promise<CityGuideModel | null> => {
-      const memo = guideModelMemoValue(modelCache.get(key), Date.now())
-      if (memo) return memo
-      const candidates: (CachedGuide | null)[] = []
+    // suburb counts serve their last good totals. Each lookup
+    // checks the render deadline before it starts.
+    const fallback = async (): Promise<GuideModelRead | null> => {
+      const memo = memoRead()
+      if (memo) return { ...memo, fresh: false }
+      const candidates: { payload: CachedGuide | null; dayKey: string }[] = []
       for (const dayKey of suburbFallbackDayKeys(today)) {
-        candidates.push(await cachedGuideModel(city.name, dayKey).catch(() => null))
+        if (!warm && renderWalkShouldStop()) break
+        candidates.push({ payload: await cachedGuideModel(city.name, dayKey).catch(() => null), dayKey })
       }
-      const picked = pickCadenceFallback(candidates, Date.now())
+      const picked = pickCadenceFallback(candidates, Date.now(), city.tz)
       if (picked) {
-        const served = serve(picked)
-        if (served) return served
+        const served = serve(picked.payload, picked.dayKey)
+        if (served) return { ...served, fresh: false }
       }
       noteNegativeFill(`model|${key}`, Date.now())
       return null
@@ -2719,17 +3126,18 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
       const cached = await cachedGuideModel(city.name, today)
       const modelLoadMs = Date.now() - modelStartedAt
       if (modelLoadMs >= 250) console.info('[guide-model]', JSON.stringify({ city: city.name, loadMs: modelLoadMs, decisions: cached.decisions.length }))
-      const served = serve(cached)
+      const served = serve(cached, today)
       if (served) return served
       // The stored computation is past the cadence bound (a
-      // missed burst): no answer, exactly as a missing entry.
-      return (await fallback()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
+      // missed burst) or predates a moderation bust: no
+      // answer, exactly as a missing entry.
+      return (await fallback()) ?? { model: NO_MODEL, computedAt: null, fresh: false, covered: false }
     } catch (err) {
       if (err instanceof RenderFillRefusedError) {
         // Not the warm: the entry was stale or missing and the
         // fill refused to scan from a render. Serve the
         // last-good forms, or the no-model form.
-        return (await fallback()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
+        return (await fallback()) ?? { model: NO_MODEL, computedAt: null, fresh: false, covered: false }
       }
       if (isDbSaturation(err)) {
         // Saturation is a database condition: mark the city so
@@ -2738,40 +3146,50 @@ async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
         // gates the warm itself.
         noteCitySaturation(city.name, Date.now())
         console.warn('guide inventory kept the previous model, database saturated', city.name, err instanceof Error ? err.message : err)
-        return (await fallback()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
+        return (await fallback()) ?? { model: NO_MODEL, computedAt: null, fresh: false, covered: false }
       }
       console.error('guide inventory failed', city.name, err)
-      return guideModelMemoValue(modelCache.get(key), Date.now()) ?? { ok: false, decisions: [], suburbs: [], seasons: [] }
+      return memoRead() ?? { model: NO_MODEL, computedAt: null, fresh: false, covered: false }
     }
   })()
-  modelInflight.set(key, job)
+  modelInflight.set(inflightKey, job)
   try {
     return await job
   } finally {
-    modelInflight.delete(key)
+    if (modelInflight.get(inflightKey) === job) modelInflight.delete(inflightKey)
   }
+}
+
+async function loadCityGuideModel(city: CityDef): Promise<CityGuideModel> {
+  return (await loadCityGuideModelRead(city)).model
 }
 
 /** Cached inventory gates for one city. `ok: false` means no usable model could be loaded. */
 export const cityGuideModel = cache(loadCityGuideModel)
 
 /**
+ * The warm's model fill with its coverage signal: fresh only
+ * when the stored computation ran at/after `since`, covered
+ * when an age-valid post-bust model backs the serve. The
+ * warm must not count a last-good fallback as a fresh fill.
+ */
+export async function warmCityGuideModel(city: CityDef, since: number = Date.now()): Promise<GuideModelRead> {
+  return loadCityGuideModelRead(city, since)
+}
+
+/**
  * Every city's guide model, two at a time. A season or editorial page used to
  * start all ten at once. Each cold model fill is a full-city read — warm-only
  * now, so a render walk is memo/cache reads with last-good fallbacks — and
  * the two-at-a-time shape keeps a cold process's fallback lookups bounded.
+ * Workers check the render deadline / warm budget before each
+ * next city.
  */
 export async function loadCityGuideModels(): Promise<{ city: CityDef; model: CityGuideModel }[]> {
-  const pending = [...CITIES]
   const found = new Map<string, CityGuideModel>()
-  const workers = Array.from({ length: Math.min(2, pending.length) }, async () => {
-    for (;;) {
-      const city = pending.shift()
-      if (!city) return
-      found.set(city.name, await cityGuideModel(city))
-    }
+  await runBoundedWorkers(CITIES, renderWalkShouldStop, async (city) => {
+    found.set(city.name, await cityGuideModel(city))
   })
-  await Promise.all(workers)
   return CITIES.map((city) => ({ city, model: found.get(city.name) ?? { ok: false, decisions: [], suburbs: [], seasons: [] } }))
 }
 

@@ -92,7 +92,7 @@ test('landing data survives the data-cache round trip with real Dates', () => {
 
 test('landingData reads through the shared data cache on the totals pattern', () => {
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('async function topicTotalRead'))
   // The city/topic entry keeps the key renders already hold
   // entries under (no bump: a bump would cold-miss every
   // city/topic list at deploy with no render able to refill
@@ -106,10 +106,10 @@ test('landingData reads through the shared data cache on the totals pattern', ()
   assert.match(fill, /if \(gathered\.data\.degraded \|\| gathered\.partial\) throw new DegradedLandingData\(gathered\.data\)/, 'a degraded or partial gather throws out of the fill, so it is never the value the cache stores')
   assert.match(fill, /const serialized = serializeLandingData\(gathered\.data, Date\.now\(\)\)/, 'the fill stamps its computation time for the age judgement')
   assert.match(fill, /return serialized/)
-  const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
+  const wrapper = src.slice(src.indexOf('async function landingDataRead'), src.indexOf('export type SerializedLandingEvent'))
   assert.match(wrapper, /covered \? cachedLandingData : cachedLandingVariant/, 'the wrapper routes city/topic reads to the warm-only entry and variants to the render-filled one')
   assert.match(wrapper, /reviveLandingData\(filled\)/)
-  assert.match(wrapper, /return err\.data/)
+  assert.match(wrapper, /data: err\.data/)
 })
 
 test('the landing variant shares the public tag and its one invalidation chain; warm-only families ride their own', () => {
@@ -122,14 +122,14 @@ test('the landing variant shares the public tag and its one invalidation chain; 
   // warm invalidates the suburb tag, before refilling.
   assert.match(httpCache, /SUBURB_EVENT_TAG = 'events-suburbs'/)
   const pub = read('./public-cache.ts')
-  assert.match(pub, /import \{ PUBLIC_EVENT_TAG, SUBURB_EVENT_TAG \} from '@\/lib\/http-cache'/)
+  assert.match(pub, /import \{ MODERATION_EVENT_TAG, PUBLIC_EVENT_TAG, SUBURB_EVENT_TAG \} from '@\/lib\/http-cache'/)
   assert.match(pub, /revalidateTag\(PUBLIC_EVENT_TAG, 'max'\)/)
   assert.match(pub, /revalidateTag\(SUBURB_EVENT_TAG, 'max'\)/)
   const refresh = read('./refresh.ts')
   assert.match(refresh, /async function invalidatePublicListings\(\)/)
   assert.ok((refresh.match(/await invalidatePublicListings\(\)/g) ?? []).length >= 3, 'finalize, the totals warm and the full cycle all invalidate through the one helper')
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('async function topicTotalRead'))
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/, 'the variant gather tags with the same constant the invalidation chain drops')
   assert.match(fill, /tags: \[SUBURB_EVENT_TAG\]/, 'the warm-only city/topic gather rides the tag only the warm invalidates, so an off-day public invalidation cannot mark it stale with no render able to refill')
   assert.match(httpCache, /city\/topic\n \* landing data/, 'the tag comment names the landing data among the warm-only families')
@@ -148,9 +148,9 @@ test('a deadline- or saturation-truncated gather is marked partial, never stored
   const gather = src.slice(src.indexOf('async function gatherLandingData'), src.indexOf('export const lastRefreshAt'))
   assert.match(gather, /partial: ev\.rereadNulled \|\| localArmPartial/)
   assert.match(gather, /localArmPartial = localArmRan && localArmWasCutShort\(\)/, 'the local leg is the arm reporting its own truncation, gated on the arm having run: a late-but-complete arm cannot set it, and neither can saturation in other reads')
-  const localRegion = src.slice(src.indexOf('export async function landingLocal'), src.indexOf('export const landingData'))
+  const localRegion = src.slice(src.indexOf('export async function landingLocal'), src.indexOf('async function landingDataRead'))
   assert.match(localRegion, /markLocalArmCutShort\(\)/, 'the local arm marks its own silent truncations (the deadline skip and the saturation catch) in the tracking context of the read')
-  const wrapper = src.slice(src.indexOf('export const landingData'), src.indexOf('export type SerializedLandingEvent'))
+  const wrapper = src.slice(src.indexOf('async function landingDataRead'), src.indexOf('export type SerializedLandingEvent'))
   assert.match(wrapper, /runWithLocalArmTracking/, 'landingData runs its cached read inside the tracking context the arm reports into')
 })
 
@@ -159,21 +159,22 @@ test('a local-truncated topic total is marked partial, never stored as complete'
   const gather = src.slice(src.indexOf('async function gatherTopicTotal'), src.indexOf('class DegradedLandingData'))
   assert.match(gather, /localArmWasCutShort\(\)/, 'the totals gather reads the local arm\'s own truncation report after the arm completes')
   assert.match(gather, /return \{ total: ev\.total, local, degraded: ev\.degraded, partial \}/, 'the gather returns the partial flag beside the total')
-  const fill = src.slice(src.indexOf('async function fillTopicTotal'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillTopicTotal'), src.indexOf('async function topicTotalRead'))
   assert.match(fill, /gathered\.degraded \|\| gathered\.partial/, 'a degraded or partial gather throws out of the totals fill, so it is never the value the cache stores')
   assert.match(fill, /throw new DegradedTopicTotal\(gathered\.total, gathered\.local\)/)
-  const wrapper = src.slice(src.indexOf('export const topicTotal'), src.indexOf('export async function topicTotals'))
+  const wrapper = src.slice(src.indexOf('async function topicTotalRead'), src.indexOf('export async function topicTotals'))
   assert.match(wrapper, /runWithLocalArmTracking/, 'topicTotal runs its cached read inside the tracking context the arm reports into')
 })
 
-test('a landing payload over the cache size guard is served uncached, never stored', () => {
+test('a landing payload over the cache size guard is trimmed to store, never a permanent miss', () => {
   assert.equal(LANDING_CACHE_BYTES, 1_500_000)
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('async function topicTotalRead'))
   assert.match(fill, /JSON\.stringify\(serialized\)\.length/, 'the fill measures the serialized payload it would store')
   assert.match(fill, /> LANDING_CACHE_BYTES/)
   const oversize = fill.slice(fill.indexOf('if (bytes > LANDING_CACHE_BYTES)'))
-  assert.match(oversize, /throw new DegradedLandingData\(gathered\.data\)/, 'the oversize branch throws the complete data out of the fill, so it is served to its caller but never stored')
+  assert.match(oversize, /trimLandingPayloadForCache\(serialized\)/, 'the oversize branch trims the slice to fit and stores it')
+  assert.match(oversize, /throw new DegradedLandingData\(gathered\.data\)/, 'only an untrimmable payload throws out of the fill, served but never stored')
 })
 
 test('topic totals ride the warm-only tag and stamp their computation time', () => {
@@ -186,7 +187,7 @@ test('topic totals ride the warm-only tag and stamp their computation time', () 
   // no render able to refill, vanishing the counts until the
   // next burst for a field legacy entries read safely without.
   const src = read('./seo-server.ts')
-  const fill = src.slice(src.indexOf('async function fillTopicTotal'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillTopicTotal'), src.indexOf('async function topicTotalRead'))
   assert.match(fill, /\['topic-total-v16'\]/, 'the shared topic-total key does not bump')
   assert.match(fill, /\['topic-total-tonight-v15'\]/, 'the tonight key does not bump')
   assert.equal((fill.match(/tags: \[SUBURB_EVENT_TAG\]/g) ?? []).length, 2, 'both topic-total entries ride the warm-only tag')
@@ -216,4 +217,37 @@ test('guide model packing preserves the computation time', () => {
     computedAt,
   })
   assert.equal(bulky.computedAt, computedAt, 'the trimmed packing keeps the computation time')
+})
+
+test('a moderation bust reaches the guide families and refuses pre-bust serves', async () => {
+  // Behavioural core: payloads/memos computed at or before the
+  // bust may not serve (the held listing rides in them); a
+  // post-bust computation serves; with no bust everything
+  // serves as before. Legacy payloads cannot prove they
+  // postdate a bust, so they refuse once one exists.
+  const { payloadUsableAfterBust } = await import('./public-cache')
+  const bustAt = 1_700_000_000_000
+  assert.equal(payloadUsableAfterBust(bustAt - 1, bustAt), false, 'a pre-bust computation may not serve')
+  assert.equal(payloadUsableAfterBust(bustAt, bustAt), false, 'a computation at the bust instant may not serve')
+  assert.equal(payloadUsableAfterBust(bustAt + 1, bustAt), true, 'a post-bust computation serves')
+  assert.equal(payloadUsableAfterBust(undefined, bustAt), false, 'a legacy payload cannot prove it postdates the bust')
+  assert.equal(payloadUsableAfterBust(bustAt - 1, 0), true, 'with no bust recorded, serves are unchanged')
+  // Wiring: the moderation bust expires the warm-only tag
+  // immediately and records the epoch; the moderation paths
+  // call it, while the ingest bust stays public-only so it
+  // cannot wipe families renders cannot refill.
+  const pub = read('./public-cache.ts')
+  const moderation = pub.slice(pub.indexOf('export async function invalidateModerationEvents'))
+  assert.match(moderation, /revalidateTag\(SUBURB_EVENT_TAG, \{ expire: 0 \}\)/, 'the warm-only tag expires immediately, not stale-while-revalidate')
+  assert.match(moderation, /revalidateTag\(MODERATION_EVENT_TAG, \{ expire: 0 \}\)/, 'the bust epoch expires for refill with the bust instant')
+  assert.match(moderation, /revalidateTag\(PUBLIC_EVENT_TAG, 'max'\)/, 'the public tag busts as before')
+  const ingest = pub.slice(pub.indexOf('export async function invalidatePublicEvents'), pub.indexOf('export async function invalidateSuburbEvents'))
+  assert.equal(ingest.includes('revalidateTag(SUBURB_EVENT_TAG'), false, 'the ingest/public bust does not wipe the warm-only families')
+  const community = read('./community.ts')
+  assert.ok((community.match(/invalidateModerationEvents/g) ?? []).length >= 4, 'poster removal, edit-hold, report-hold and reject/remove all take the moderation bust')
+  const trust = read('./trust-review.ts')
+  assert.match(trust, /invalidateModerationEvents/, 'trust-queue cancellations/merges take the moderation bust')
+  const seo = read('./seo-server.ts')
+  assert.match(seo, /payloadUsableAfterBust\(computedAt, bustAt\)/, 'guide serves judge computations against the bust epoch')
+  assert.match(seo, /payloadUsableAfterBust\(hit\.at, bustAt\)/, 'in-process memos judge against the bust epoch too')
 })

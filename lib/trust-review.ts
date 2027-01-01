@@ -58,7 +58,10 @@ async function applyOne(kind: QueueKind, id: string, action: QueueAction) {
 }
 
 export async function applyTrustItems(items: { kind: QueueKind; id: string }[], action: QueueAction) {
-  const invalidate = () => import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+  // Trust-queue actions can cancel or duplicate-merge a live
+  // listing: moderation-class for the guide pages, which must
+  // drop it promptly rather than at the next warm.
+  const invalidate = () => import('@/lib/public-cache').then((m) => m.invalidateModerationEvents()).catch(() => {})
   let done = 0
   const skipped: string[] = []
   for (const item of items) {
