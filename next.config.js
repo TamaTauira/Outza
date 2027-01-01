@@ -58,14 +58,21 @@ const nextConfig = {
             '@prisma/client$': path.join(__dirname, 'lib/generated/prisma/client.ts'),
           };
           // The generated client loads its WASM query compiler via
-          // `import("./query_compiler_bg.wasm?module")`; webpack
-          // needs async WebAssembly enabled to parse it (Turbopack
-          // and workerd handle it natively).
-          config.experiments = { ...config.experiments, asyncWebAssembly: true };
-          config.module.rules.push({
-            test: /\.wasm$/,
-            type: 'webassembly/async',
-          });
+          // `import("./query_compiler_bg.wasm?module")` and expects
+          // a compiled WebAssembly.Module. Webpack's
+          // asyncWebAssembly path cannot deliver that through the
+          // OpenNext bundle (the .wasm asset never reaches the
+          // Worker; proven on staging 2 Jan 2027), so every such
+          // request is replaced with lib/prisma-wasm-shim.cjs,
+          // which returns the module the Worker entrypoint parked
+          // on globalThis via cloudflare/prisma-wasm-setup.ts
+          // (wrangler CompiledWasm import). See the shim's header.
+          config.plugins.push(
+            new (require('webpack').NormalModuleReplacementPlugin)(
+              /query_compiler_bg\.wasm(\?module)?$/,
+              path.join(__dirname, 'lib/prisma-wasm-shim.cjs'),
+            ),
+          );
           return config;
         },
       }

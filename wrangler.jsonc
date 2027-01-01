@@ -19,6 +19,16 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": true,
 
+  // Prisma WASM query compiler: cloudflare/prisma-wasm-setup.ts
+  // imports lib/generated/prisma/internal/query_compiler_bg.wasm;
+  // CompiledWasm turns that import into a WebAssembly.Module for
+  // lib/prisma-wasm-shim.cjs. Explicit (with fallthrough so the
+  // default rules still apply) rather than relying on wrangler's
+  // built-in default, so a wrangler upgrade cannot silently drop it.
+  "rules": [
+    { "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }
+  ],
+
   // Static assets emitted by OpenNext (.open-next/assets).
   "assets": {
     "directory": ".open-next/assets",
