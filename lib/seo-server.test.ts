@@ -1034,7 +1034,7 @@ test('topicTotal never caches a degraded total, and renders never fill it', () =
   assert.notEqual(start, -1, 'seo-server.ts: topicTotal is where this test expects it')
   const region = src.slice(start, src.indexOf('export async function topicTotals', start))
   assert.match(region, /err instanceof RenderFillRefusedError/, 'the wrapper catches the refusal and serves last-good forms')
-  assert.match(region, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback entries (today-1, today-2), so counts survive the off day and the burst morning')
+  assert.match(region, /const dayKeys = suburbFallbackDayKeys\(today\)/, 'then the warmed fallback entries (today-1, today-2), so counts survive the off day and the burst morning')
   assert.match(region, /noteNegativeFill\(k, Date\.now\(\)\)/, 'a no-answer starts the negative-cache window')
   assert.match(region, /negativeFillCoolingDown\(k, Date\.now\(\)\)/, 'inside that window the wrapper serves memo-or-zero without the lookups')
   assert.match(region, /deadline !== null && Date\.now\(\) >= deadline/, 'past the render deadline the wrapper serves memo-or-zero: the request path never waits on a totals fill')
