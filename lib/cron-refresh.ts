@@ -14,6 +14,11 @@ import { withStatementTimeout } from '@/lib/db-guard'
  * the rest of the cycle continues as separate invocations.
  */
 export async function handleRefreshRequest(req: Request, chunkId: string | null) {
+  // Entry boundary log (RED M7): totals-warm hung 300s hourly on
+  // 31 Dec with zero lines; staged logs (entry -> post-session
+  // -> post-revalidate -> phase starts in lib/refresh) attribute
+  // the next hang to a step instead of a four-way guess.
+  console.log(`[refresh] entry chunk=${chunkId ?? '(default)'}`)
   const url = new URL(req.url)
   const forced = url.searchParams.get('force') === '1'
   // 48-hour ingest cadence (lib/refresh-cadence): a cron-secret
@@ -25,12 +30,20 @@ export async function handleRefreshRequest(req: Request, chunkId: string | null)
   if (!forced && cronSecretAuthorized(req) && !ingestBurstDue(Date.now())) {
     return NextResponse.json({ skipped: true, reason: 'off-day: ingest runs every 48 hours', chunk: chunkId })
   }
-  const me = await getSessionUser().catch(() => null)
+  // Cron-secret first (RED M7): cronAuthorized is secret OR
+  // admin session, and with a valid secret nothing below reads
+  // the session (manual derives from forced/secret only), so
+  // skip the lookup entirely — auth() can hit the database for
+  // a token re-check and must not hang a cron invocation under
+  // saturation. No secret: the admin-session path is unchanged.
+  const secretOk = cronSecretAuthorized(req)
+  const me = secretOk ? null : await getSessionUser().catch(() => null)
+  console.log(`[refresh] post-session chunk=${chunkId ?? '(default)'} secret=${secretOk} admin=${me?.role === 'ADMIN'}`)
   if (!cronAuthorized(req, me?.role)) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   // A manual (admin-session) chain dispatches with the cron
   // secret, so it must carry force or the gate would skip every
   // chunk after the first on an off day.
-  const manual = forced || !cronSecretAuthorized(req)
+  const manual = forced || !secretOk
 
   const chain = url.searchParams.get('chain') === '1' || !chunkId
   const id = chunkId ?? REFRESH_CHUNKS[0].id

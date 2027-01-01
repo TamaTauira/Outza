@@ -35,8 +35,8 @@ const SURFACES: Array<[string, string[]]> = [
   ['app/local/poster/[id]/page.tsx', ['redactCommunityPublic', 'titleHeldBack', 'isHiddenFromPublic', 'isSchoolTreatmentRow']],
   ['lib/board-feed.ts', ['PUBLIC_EVENT_AND', 'titleHeldBack', 'redactCommunityPublic', 'stripCommunityGateFields', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/event-detail.ts', ['PUBLIC_DISCOVERY_AND', 'redactCommunityPublic', 'stripCommunityGateFields', 'filterPublicEventRows', 'isPublicEventRow', 'titleHeldBack', 'resolveDuplicateChain', 'judgedChainFinal']],
-  ['app/api/featured/route.ts', ['FEATURED_PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'featuredRowLive', 'titleHeldBack', 'redactCommunityPublic']],
-  ['lib/sponsorship-store.ts', ['FEATURED_PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'filterPublicEventRows', 'isStatusSqlHidden']],
+  ['app/api/featured/route.ts', ['FEATURED_PUBLIC_EVENT_AND', 'NOT_CANCELLED_STATUS_WHERE', 'featuredRowLive', 'titleHeldBack', 'redactCommunityPublic']],
+  ['lib/sponsorship-store.ts', ['FEATURED_PUBLIC_EVENT_AND', 'NOT_CANCELLED_STATUS_WHERE', 'filterPublicEventRows', 'isStatusSqlHidden']],
   ['app/api/ai-search/route.ts', ['redactCommunityPublic', 'titleHeldBack', 'hasStoredImage', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/ai-search-query.ts', ['publicAddressMatch', 'publicDescriptionMatch', 'publicVenueMatch']],
   ['app/api/itinerary/locate/route.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic', 'chooseFeedPin', 'localSchoolTreatment', 'titleHeldBack']],
@@ -1607,6 +1607,7 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
     'lib/seo-server.ts:city-suburbs-v17',
     'lib/seo-server.ts:guide-model-v20',
     'lib/seo-server.ts:landing-data-v19',
+    'lib/seo-server.ts:topic-total-tonight-v15',
     'lib/seo-server.ts:topic-total-v16',
   ].sort(), 'every unstable_cache key is pinned')
 })

@@ -6,7 +6,7 @@ import {
   isSchoolTeamOrganiser, publicOrganiserName, schoolContentTreatment,
 } from './community-shared'
 import {
-  NOT_CANCELLED_STATUS_WHERE, isCancelledStatus,
+  NOT_CANCELLED_STATUS_WHERE_ARMS, isCancelledStatus,
 } from './status-judgement'
 import { handleCollectionsPost } from '../app/api/me/collections/route'
 import {
@@ -30,7 +30,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   }
   return true
 }
-const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE, status)
+const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE_ARMS, status)
 const titleCase = (v: string) => v.split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
 
 // ---- M1 school-team organiser: suffix-tolerant, join-split parity ----

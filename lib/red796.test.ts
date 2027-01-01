@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  NOT_CANCELLED_STATUS_WHERE, PUBLIC_DISCOVERY_AND, isCancelledStatus,
+  NOT_CANCELLED_STATUS_WHERE_ARMS, PUBLIC_DISCOVERY_AND, isCancelledStatus,
   listingCta, publicDescriptionMatch, publicOrganiserName, publicSearchWords,
   publicSearchWordsTruncated, redactSchoolNames, schoolContentTreatment,
   stripCommunityGateFields, titleHeldBack,
@@ -39,17 +39,17 @@ test('H-A bare saints judge and redact; saint places stay public', () => {
 
 // ---- H-B compound cancelled everywhere ----
 test('H-B compound-cancelled SQL arm + board + detail label', () => {
-  const arm = JSON.stringify(NOT_CANCELLED_STATUS_WHERE)
+  const arm = JSON.stringify(NOT_CANCELLED_STATUS_WHERE_ARMS)
   for (const term of ['cancelled', 'canceled', 'cancellation', 'uncancelled'])
     assert.ok(arm.includes(term), term)
-  assert.ok(JSON.stringify(PUBLIC_DISCOVERY_AND).includes('cancellation'))
+  assert.ok(JSON.stringify(PUBLIC_DISCOVERY_AND).includes('"statusSqlHidden":false'), 'discovery rides the materialised flag, not the arms')
   const args: BoardArgs = {
     page: 1, limit: 20, search: '', categories: [], subTags: [], suburb: '',
     isFree: false, maxPrice: null, isLGBTI: false, dateFrom: '', dateTo: '',
     sortBy: 'date', city: 'Sydney', promoterId: '',
   }
   const where = JSON.stringify(boardWhere(args))
-  assert.ok(where.includes('cancellation'), 'board excludes compound-cancelled in SQL')
+  assert.ok(where.includes('"statusSqlHidden":false'), 'board excludes compound-cancelled via the flag')
   assert.ok(!where.includes('"status":{"not":"CANCELLED"}'), 'no exact-only exclusion')
   assert.equal(statusInfo('CANCELLED_BY_ORGANISER', 'humanitix')?.label, 'Cancelled')
   assert.equal(statusInfo('cancelled-weather')?.label, 'Cancelled')

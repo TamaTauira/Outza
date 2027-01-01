@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { NextRequest } from 'next/server'
 import {
-  HELD_BACK_TITLE_NOT, listingCta, publicSearchWordsMatch, redactSchoolNames,
+  HELD_BACK_TITLE_ARMS, listingCta, publicSearchWordsMatch, redactSchoolNames,
   schoolContentTreatment, titleHeldBack,
 } from './community-shared'
 import { isPrivateHost, safeHttpUrl } from './safe-url'
@@ -129,7 +129,7 @@ test('M7 title separators: JS and SQL arms agree on colon/semicolon/parens', () 
   for (const title of ['Private: Event', 'Private; Party', '(Private Event)', 'Invite: Only', 'School: Formal']) {
     assert.equal(titleHeldBack(title), true, title)
   }
-  const arms = JSON.stringify(HELD_BACK_TITLE_NOT)
+  const arms = JSON.stringify(HELD_BACK_TITLE_ARMS)
   assert.ok(arms.includes('private:event'), 'SQL colon arm')
   assert.ok(arms.includes('private;event'), 'SQL semicolon arm')
   assert.ok(arms.includes('private\\tevent') || arms.includes('private\tevent'), 'SQL tab arm')

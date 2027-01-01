@@ -24,13 +24,13 @@ test('the featured route loads rail price participants at board parity', () => {
   // Both rail-feeding status filters — the organic pools and
   // the promotions event filter for package cards — exclude
   // CANCELLED copies only.
-  // Compound-cancelled parity (RED 796 H-B, loader shape RED
-  // 801 M2): the cheap status prefilter excludes stem-leading
-  // cancelled copies in SQL and featuredRowLive judges the
-  // compound/obfuscated remainder in JS on the fetched rows,
-  // with refill — the same exclusion the full arm produced,
-  // without its 131 ILIKE arms + IN list on the cold fill.
-  assert.ok(src.includes('CHEAP_NOT_CANCELLED_PREFILTER'), 'loader carries the cheap cancelled prefilter')
+  // Compound-cancelled parity (RED 796 H-B; saturation
+  // fix-forward): the full judgement rides as the
+  // statusSqlHidden boolean — cheaper than the RED 801 cheap
+  // prefilter it replaced — and featuredRowLive still judges
+  // rows in JS on the fetched set, with refill.
+  assert.ok(src.includes('NOT_CANCELLED_STATUS_WHERE'), 'loader carries the materialised cancelled judgement')
+  assert.ok(!src.includes('CHEAP_NOT_CANCELLED_PREFILTER'), 'loader no longer pays prefilter arms')
   // Judgement + refill live in lib/featured-pool (RED 802
   // L1/P2, behavioural-tested in lib/red802.test.ts).
   const pool = read('./featured-pool.ts')

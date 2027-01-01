@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, SCHOOL_TEAM_NAMES,
+  HELD_BACK_TITLE_ARMS, PUBLIC_EVENT_AND, SCHOOL_TEAM_NAMES,
   isSchoolEnsembleOrganiser, isSchoolTeamOrganiser, publicAddressMatch,
   publicDescriptionMatch, publicOrganiserName, publicSearchWords,
   publicVenueMatch, redactSchoolNames, schoolContentTreatment, titleHeldBack,
 } from './community-shared'
 import {
-  CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE,
+  CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE_ARMS,
 } from './status-judgement'
 import {
   partnerListWhere, partnerScopeWhere, parsePartnerFilters, titleHeldBackWhere,
@@ -56,7 +56,7 @@ function evalTitleWhere(where: unknown, title: string): boolean {
   return true
 }
 
-const sqlHeldBack = (title: string) => !evalTitleWhere(HELD_BACK_TITLE_NOT, title)
+const sqlHeldBack = (title: string) => !evalTitleWhere({ NOT: { OR: HELD_BACK_TITLE_ARMS } }, title)
 
 test('M1 JS-live titles are not SQL-held under Postgres LIKE', () => {
   const live = [
@@ -101,9 +101,9 @@ test('M1 census: no generated LIKE value carries an unescaped wildcard', () => {
   // needles and partner search words (wildcard input),
   // venue search (wildcard input), and the likeSafe public
   // matchers (wildcard input stripped, never a pattern).
-  collect(HELD_BACK_TITLE_NOT)
+  collect({ NOT: { OR: HELD_BACK_TITLE_ARMS } })
   collect(PUBLIC_EVENT_AND)
-  collect(NOT_CANCELLED_STATUS_WHERE)
+  collect(NOT_CANCELLED_STATUS_WHERE_ARMS)
   collect(CHEAP_NOT_CANCELLED_PREFILTER)
   collect(titleHeldBackWhere())
   collect(partnerScopeWhere([{ sourceKey: 'x', hostPatterns: ['a_b.example.com'] }]))

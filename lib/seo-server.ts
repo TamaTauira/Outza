@@ -1182,30 +1182,60 @@ const cachedLandingData = unstable_cache(
 )
 
 /**
- * The topic total in the shared data cache, on the warmed-read
- * pattern the suburb reads use (WARMED_READ_REVALIDATE_SECONDS,
- * PUBLIC_EVENT_TAG): a cold instance reads the number the last
- * fill computed instead of walking the city's whole set again —
- * on a cold guide generation the counts walk over the nine
- * cities was the largest single arm (guide-latency fault,
- * phase 4: countsMs ~34s of a ~35s generation). The totals warm
- * fills these entries hourly; a render that finds one missing
+ * The topic total in the shared data cache: a cold instance
+ * reads the number the last fill computed instead of walking
+ * the city's whole set again — on a cold guide generation the
+ * counts walk over the nine cities was the largest single arm
+ * (guide-latency fault, phase 4: countsMs ~34s of a ~35s
+ * generation). Non-tonight topics sit on the 50h cadence window
+ * (CADENCE_READ_REVALIDATE_SECONDS, public tag busts on ingest
+ * finalize and edits; the totals warm refills them on the
+ * 48-hour burst, not hourly); a render that finds one missing
  * fills it the way topicTotal always has, and the in-process
  * totalsCache still fronts every read at ten minutes. A degraded
  * or partial gather throws out of the fill, so it is never the
  * value the cache stores.
+ *
+ * Tonight is split onto its own entry and the 1h warmed window
+ * (RED-810 M4): its total is date-windowed within the day
+ * (minutesNow/dropEnded at fill time), so on the cadence window
+ * a morning fill counted tonight events that end before
+ * evening, contradicting the page's own 1h list. The split does
+ * NOT bump the shared key: non-tonight entries were filled
+ * under the same cadence window they are read under, so
+ * topic-total-v16 (main's rescue bump) stays: the flag +
+ * post-trigger-arm filter is judgement-identical to main, so
+ * no nine-city x all-topics cold refill stampedes the
+ * database at deploy (BLUE M4 / RED M5);
+ * tonight alone gets the new topic-total-tonight-v15 key.
+ * Tonight's refill cadence is hourly OR every PUBLIC_EVENT_TAG
+ * bust (finalize, edits, moderation, ops apply), whichever is
+ * more often — one topic-day gather per city per refill, and a
+ * degraded fill stores nothing, so under saturation tonight
+ * renders retry the gather rather than serving a degraded
+ * number as exact.
  */
+async function fillTopicTotal(cityName: string, topicKey: string): Promise<{ total: number; local: number }> {
+  const city = CITIES.find((c) => c.name === cityName)
+  const topic = TOPICS.find((t) => t.key === topicKey)
+  if (!city || !topic) return { total: 0, local: 0 }
+  const gathered = await gatherTopicTotal(city, topic)
+  if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
+  return { total: gathered.total, local: gathered.local }
+}
+
 const cachedTopicTotal = unstable_cache(
-  async (cityName: string, topicKey: string, today: string): Promise<{ total: number; local: number }> => {
-    const city = CITIES.find((c) => c.name === cityName)
-    const topic = TOPICS.find((t) => t.key === topicKey)
-    if (!city || !topic) return { total: 0, local: 0 }
-    const gathered = await gatherTopicTotal(city, topic)
-    if (gathered.degraded || gathered.partial) throw new DegradedTopicTotal(gathered.total, gathered.local)
-    return { total: gathered.total, local: gathered.local }
-  },
+  async (cityName: string, topicKey: string, _today: string): Promise<{ total: number; local: number }> =>
+    fillTopicTotal(cityName, topicKey),
   ['topic-total-v16'],
   { revalidate: CADENCE_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
+)
+
+const cachedTonightTotal = unstable_cache(
+  async (cityName: string, _today: string): Promise<{ total: number; local: number }> =>
+    fillTopicTotal(cityName, 'tonight'),
+  ['topic-total-tonight-v15'],
+  { revalidate: WARMED_READ_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] },
 )
 
 /** Shaped listing total for one city/topic page (cached 10 minutes): the same total the page itself prints, gathered by landingEvents plus the page's own local arm. */
@@ -1220,7 +1250,10 @@ export const topicTotal = cache(async function topicTotal(city: CityDef, topic: 
     // reads: the totals are date-windowed (tonight's window most
     // sharply), so yesterday's entry must not be the one a render
     // just past midnight is served from the shared cache.
-    const filled = await runWithLocalArmTracking(() => cachedTopicTotal(city.name, topic.key, cityToday(city)))
+    const filled = await runWithLocalArmTracking(() =>
+      topic.key === 'tonight'
+        ? cachedTonightTotal(city.name, cityToday(city))
+        : cachedTopicTotal(city.name, topic.key, cityToday(city)))
     ev = { total: filled.total, degraded: false }
     local = filled.local
   } catch (err) {
@@ -1990,9 +2023,10 @@ const cachedGuideModel = unstable_cache(
   ['guide-model-v20'],
   // Not on the public event tag. Refresh busts that tag while it is still
   // writing, and rebuilding every city model in that window is what timed out.
-  // The window is the warmed one, like the suburbs and totals reads: the
-  // totals warm's fourth phase refills every city's model hourly, so a
-  // warmed entry serves renders for the whole hour between warms. At the
+  // The window is the cadence one (50h, date-keyed, no tags): the
+  // first fill of the city-local day wins and the totals warm's
+  // fourth phase reads that entry back — it does not refill it.
+  // At the
   // old ten-minute window the entry went stale mid-hour and the next
   // render paid the full-city refill itself — the Sydney model's 10.7s
   // refill under the refresh burst was the second arm of the cold

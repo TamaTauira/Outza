@@ -6,7 +6,7 @@ import {
   publicOrganiserName, redactSchoolNames, schoolContentTreatment,
 } from './community-shared'
 import {
-  CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE,
+  CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE_ARMS,
   escapeLikePattern, isCancelledStatus, isStatusSqlHidden,
 } from './status-judgement'
 import { featuredPool, featuredRowLive } from './featured-pool'
@@ -280,7 +280,7 @@ test('LIKE escaping: prefilter/rescue arms literal under Postgres LIKE', () => {
     }
   }
   collect(CHEAP_NOT_CANCELLED_PREFILTER)
-  collect(NOT_CANCELLED_STATUS_WHERE)
+  collect(NOT_CANCELLED_STATUS_WHERE_ARMS)
   assert.ok(likeValues.length > 100, `LIKE arms collected ${likeValues.length}`)
   for (const value of likeValues) {
     assert.ok(!/(?<!\\)[%_]/.test(value), `unescaped wildcard in ${JSON.stringify(value)}`)
@@ -299,7 +299,7 @@ test('LIKE escaping: prefilter/rescue arms literal under Postgres LIKE', () => {
   }
   // Rescue arm under LIKE semantics: negations/allowlist
   // visible, SQL-hidden set held, no wildcard rescue.
-  const sqlVisible = (status: string) => evalWhere(NOT_CANCELLED_STATUS_WHERE, status)
+  const sqlVisible = (status: string) => evalWhere(NOT_CANCELLED_STATUS_WHERE_ARMS, status)
   for (const status of ['NOT_CANCELLED', 'not\\cancelled', 'FINAL_CALL', 'SCHEDULED']) {
     assert.equal(sqlVisible(status), true, `SQL shows ${status}`)
     assert.equal(isStatusSqlHidden(status), false, `not SQL-hidden ${status}`)

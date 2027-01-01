@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COMMUNITY_SECTIONS, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, hasStoredImage, heldBackTitle, isPublicEventRow, publicImageAllowed, redactCommunityPublic, stripCommunityGateFields } from './community-shared'
+import { COMMUNITY_SECTIONS, HELD_BACK_TITLE_ARMS, HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, hasStoredImage, heldBackTitle, isPublicEventRow, publicImageAllowed, redactCommunityPublic, stripCommunityGateFields } from './community-shared'
 
 /**
  * The public /api/local feed passes community venue fields through to the
@@ -116,7 +116,7 @@ test('heldBackTitle leaves public inventory alone (R-45)', () => {
 })
 
 test('the public event queries still hold back test/QA and private-event titles', () => {
-  const arms = (HELD_BACK_TITLE_NOT as { NOT: { OR: { title?: Record<string, string> }[] } }).NOT.OR
+  const arms = ({ NOT: { OR: HELD_BACK_TITLE_ARMS } } as { NOT: { OR: { title?: Record<string, string> }[] } }).NOT.OR
   const contains = arms.map((a) => a.title?.contains).filter(Boolean)
   assert.ok(contains.includes('private event'))
   assert.ok(PUBLIC_EVENT_AND.includes(HELD_BACK_TITLE_NOT))
@@ -159,7 +159,7 @@ test('stripCommunityGateFields removes gate fields, keeps the public section key
 
 test('shared discovery judgement: cancelled/duplicate/held-back shape out, saver tombstone differs', async () => {
   const { PUBLIC_DISCOVERY_AND, filterPublicEventRows, savedRowTombstoned } = await import('./community-shared')
-  assert.ok(JSON.stringify(PUBLIC_DISCOVERY_AND).includes('cancellation'), 'compound-cancelled arm rides discovery (RED 796 H-B)')
+  assert.ok(JSON.stringify(PUBLIC_DISCOVERY_AND).includes('"statusSqlHidden":false'), 'compound-cancelled judgement rides discovery as the materialised flag (RED 796 H-B, saturation fix-forward)')
   assert.ok(PUBLIC_DISCOVERY_AND.some((arm: any) => arm.duplicateOfId === null))
   const rows = [
     { title: 'Gig', status: 'SCHEDULED', duplicateOfId: null },

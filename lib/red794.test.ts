@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  HELD_BACK_TITLE_NOT, isCancelledStatus, publicAddressMatch, publicDescriptionMatch,
+  HELD_BACK_TITLE_ARMS, isCancelledStatus, publicAddressMatch, publicDescriptionMatch,
   publicOrganiserName, publicSearchWords, redactSchoolNames, schoolContentTreatment,
   stripCommunityGateFields,
 } from './community-shared'
@@ -351,7 +351,7 @@ test('M7 door judge: cancelled slug generic, chain judgement, public path', asyn
 
 // ---- M8 SQL parity: fullwidth + LIKE wildcards ----
 test('M8 held-back SQL arms carry fullwidth phrases; ask words carry no wildcards', () => {
-  const arms = JSON.stringify(HELD_BACK_TITLE_NOT)
+  const arms = JSON.stringify(HELD_BACK_TITLE_ARMS)
   assert.ok(arms.includes('ｐｒｉｖａｔｅ'), 'fullwidth private arm')
   const where = JSON.stringify(askTextWhere(['100%', 'jazz_night'], false))
   assert.ok(!where.includes('%'), where)

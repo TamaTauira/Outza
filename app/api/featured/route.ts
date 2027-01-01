@@ -10,7 +10,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { FEATURED_PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
+import { FEATURED_PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
 import { dedupeById, featuredPool, featuredRowLive, LastGoodStore, loadSponsoredPools, serveFeatured, type FeaturedBody } from '@/lib/featured-pool'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
@@ -82,7 +82,10 @@ const crowdOrder = [
 // titles are held again by titleHeldBack in presentCard,
 // and school rows redact in presentCard as before - no
 // held-back/fixture/school leak through the prefilter.
-const FEATURED_AND = [...FEATURED_PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }]
+// Status judgement is the statusSqlHidden boolean (saturation
+// leg A): cheaper than the cheap prefilter's 60 arms, same
+// final visible set (JS judgement already held SQL-hidden rows).
+const FEATURED_AND = [...FEATURED_PUBLIC_EVENT_AND, NOT_CANCELLED_STATUS_WHERE, { duplicateOfId: null }]
 
 function listable(validCity: string, exclude: string[]) {
   return {

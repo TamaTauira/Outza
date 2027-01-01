@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  CHEAP_HELD_BACK_TITLE_NOT, FEATURED_PUBLIC_EVENT_AND, HELD_BACK_TITLE_NOT,
+  CHEAP_HELD_BACK_TITLE_NOT, FEATURED_PUBLIC_EVENT_AND, HELD_BACK_TITLE_ARMS,
+  HELD_BACK_TITLE_NOT, POST_TRIGGER_HELD_ARMS,
   PUBLIC_EVENT_AND, isPublicEventRow, isSchoolEnsembleOrganiser,
   isSchoolTeamOrganiser, publicImageAllowed, publicOrganiserName,
   redactCommunityPublic, savedRowTombstoned, schoolContentTreatment,
@@ -57,7 +58,14 @@ function evalTitleWhere(where: unknown, title: string): boolean {
     return true // non-title keys assumed satisfied
   })
 }
-const sqlHeldBack = (title: string) => !evalTitleWhere(HELD_BACK_TITLE_NOT, title)
+// Saturation leg A: the SQL layer is the heldBackByTitle flag
+// (trigger over HELD_BACK_TITLE_ARMS) with the rescue negation
+// in the filter shape. Simulate the flag from the arm list —
+// the boolean itself carries no title to evaluate.
+const sqlHeldBack = (title: string) =>
+  (evalTitleWhere({ OR: HELD_BACK_TITLE_ARMS }, title)
+    || evalTitleWhere({ OR: POST_TRIGGER_HELD_ARMS }, title))
+  && !evalTitleWhere({ OR: HELD_BACK_TITLE_NOT.NOT.NOT.OR }, title)
 const partnerSqlHeldBack = (title: string) => evalTitleWhere(titleHeldBackWhere(), title)
 const cheapHeldBack = (title: string) => !evalTitleWhere(CHEAP_HELD_BACK_TITLE_NOT, title)
 
@@ -95,17 +103,21 @@ function assertLiveBothLayers(title: string) {
 // ---- M1 featured cheap-title prefilter ----
 test('M1 cheap prefilter hides only JS-held rows, where is bounded', () => {
   // Arm economy: featured carries 28 cheap arms (~1.7KB
-  // where JSON) in place of the 554-arm held-back list
-  // (~32KB) on each of its five cold queries.
+  // where JSON) in place of the 499-arm held-back list
+  // (~32KB) on each of its five cold queries. Saturation
+  // leg A materialised that list into heldBackByTitle, so
+  // the full filter is now the boolean + 26 rescue arms.
   assert.equal(countTitleArms(CHEAP_HELD_BACK_TITLE_NOT), 28, 'cheap arm count')
   assert.ok(JSON.stringify(FEATURED_PUBLIC_EVENT_AND).length < 2500,
     `featured where ${JSON.stringify(FEATURED_PUBLIC_EVENT_AND).length} bytes`)
-  assert.ok(JSON.stringify(PUBLIC_EVENT_AND).length > 30000,
-    'full list is the expensive one featured no longer carries')
-  assert.equal(countTitleArms(HELD_BACK_TITLE_NOT), 554, 'full arms incl. 26 rescue arms')
-  // No duplicate or subsumed arms survive (RED 811 M1
-  // economy): the duplicate 'qa test ' and the spellings
-  // a shorter prefix already matches are gone.
+  assert.ok(JSON.stringify(PUBLIC_EVENT_AND).length < 6000,
+    'full filter is flag + 38 delta + 26 rescue arms, no 499-arm list')
+  assert.equal(HELD_BACK_TITLE_ARMS.length, 499, 'trigger arm list')
+  assert.equal(POST_TRIGGER_HELD_ARMS.length, 38, 'post-trigger delta arms')
+  assert.equal(countTitleArms(HELD_BACK_TITLE_NOT), 64, '38 delta + 26 rescue arms ride the filter')
+  // No duplicate rescue arms. (The 499-arm trigger list
+  // keeps RED 811's 9 subsumed arms: zero-behaviour economy
+  // not carried, trigger/SQL pinned to the 499 list.)
   const seen = new Set<string>()
   const dupes: string[] = []
   const walk = (node: unknown) => {

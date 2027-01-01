@@ -150,7 +150,7 @@ test('a local-truncated topic total is marked partial, never stored as complete'
   const gather = src.slice(src.indexOf('async function gatherTopicTotal'), src.indexOf('class DegradedLandingData'))
   assert.match(gather, /localArmWasCutShort\(\)/, 'the totals gather reads the local arm\'s own truncation report after the arm completes')
   assert.match(gather, /return \{ total: ev\.total, local, degraded: ev\.degraded, partial \}/, 'the gather returns the partial flag beside the total')
-  const fill = src.slice(src.indexOf('const cachedTopicTotal'), src.indexOf('export const topicTotal'))
+  const fill = src.slice(src.indexOf('async function fillTopicTotal'), src.indexOf('export const topicTotal'))
   assert.match(fill, /gathered\.degraded \|\| gathered\.partial/, 'a degraded or partial gather throws out of the totals fill, so it is never the value the cache stores')
   assert.match(fill, /throw new DegradedTopicTotal\(gathered\.total, gathered\.local\)/)
   const wrapper = src.slice(src.indexOf('export const topicTotal'), src.indexOf('export async function topicTotals'))

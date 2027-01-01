@@ -5,7 +5,7 @@ import {
 } from './community-shared'
 import {
   CANCELLED_SQL_LETTER_VARIANTS, NON_CANCELLED_STATUS_ALLOWLIST,
-  NOT_CANCELLED_STATUS_WHERE, isCancelledStatus,
+  NOT_CANCELLED_STATUS_WHERE_ARMS, isCancelledStatus,
 } from './status-judgement'
 import { handleCollectionsGet, handleCollectionsPost } from '../app/api/me/collections/route'
 import {
@@ -32,7 +32,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   }
   return true
 }
-const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE, status)
+const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE_ARMS, status)
 
 // ---- M-B cancelled variants: generated, both cases ----
 test('M-B variant lists equal the independently scanned Latin fold set', () => {

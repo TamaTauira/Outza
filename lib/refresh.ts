@@ -317,13 +317,25 @@ async function invalidateSuburbListings() {
  * this runner always returns a result for the cron route to record.
  */
 export async function runTotalsWarm(): Promise<RefreshResult> {
+  // Staged boundary logs (RED M7): the 31 Dec totals-warm hangs
+  // produced zero phase lines, and with no entry line the hang
+  // could not be attributed between auth, invalidation, the
+  // seo-server dynamic import and phase 1. Each boundary below
+  // logs before the next await, so the last line present names
+  // the step that hung. (Console flushing before a platform
+  // kill is not guaranteed — absence of a line is evidence, not
+  // proof of non-invocation.)
+  console.log('[refresh] totals warm entry')
   await invalidatePublicListings()
+  console.log('[refresh] totals warm post-revalidate (public tag)')
   // The suburb families ride their own tag now (SUBURB_EVENT_TAG),
   // invalidated only here, immediately before the refill: an
   // off-day public invalidation must not wipe entries renders
   // cannot refill until the next burst.
   await invalidateSuburbListings()
+  console.log('[refresh] totals warm post-revalidate (suburb tag)')
   await warmSuburbTotals()
+  console.log('[refresh] totals warm complete')
   return { eventsAdded: 0, errors: [], sourcesRun: [] }
 }
 
@@ -485,7 +497,9 @@ export function suburbWarmOrder(cities: readonly CityDef[], nowMs: number): City
  */
 async function warmSuburbTotals() {
   try {
+    console.log('[refresh] totals warm pre-import (seo-server)')
     const { cityGuideModel, citySuburbs, citySuburbTotals, topicTotals, runWithTotalsScanBudget, TOTALS_WARM_STATEMENT_TIMEOUT_MS } = await import('@/lib/seo-server')
+    console.log('[refresh] totals warm post-import (seo-server); phase 1 suburb totals start')
     // One warm context around every phase: the fills' marker and
     // their 25s statement budget live in this single wrapper, so
     // the context has exactly one call site in this file and no
@@ -511,6 +525,7 @@ async function warmSuburbTotals() {
         return true
       }, { budgetMs: TOTALS_WARM_BUDGET_MS, cityBudgetMs: TOTALS_WARM_CITY_BUDGET_MS })
       console.log(`[refresh] suburb totals warm: ${outcome.warmed.length}/${CITIES.length} cities refreshed${outcome.failed.length ? `; failed: ${outcome.failed.join(', ')}` : ''}${outcome.skipped.length ? `; skipped: ${outcome.skipped.join(', ')}` : ''}`)
+      console.log('[refresh] totals warm phase 2 suburb lists start')
       // Phase two: the suburb lists, on the wall the totals walk
       // left in the same envelope. The read fails safe instead of
       // rejecting (a refused, saturated or truncated fill returns
@@ -572,6 +587,7 @@ async function warmSuburbTotals() {
       listOutcome.failed.sort(byCatalogue)
       listOutcome.skipped.sort(byCatalogue)
       console.log(`[refresh] suburb list warm: ${listOutcome.warmed.length}/${CITIES.length} cities returned suburbs${listOutcome.failed.length ? `; failed: ${listOutcome.failed.join(', ')}` : ''}${listOutcome.skipped.length ? `; skipped: ${listOutcome.skipped.join(', ')}` : ''}`)
+      console.log('[refresh] totals warm phase 3 topic totals start')
       // Phase three: the topic totals the guide pages print as
       // counts, on whatever wall the two walks leave. Filling them
       // here, through topicTotal's shared data cache, is what lets
@@ -611,10 +627,11 @@ async function warmSuburbTotals() {
       // nothing), so a returned record is the strongest claim the
       // evidence supports.
       console.log(`[refresh] topic totals warm: ${topicOutcome.warmed.length}/${CITIES.length} cities returned totals${topicOutcome.failed.length ? `; failed: ${topicOutcome.failed.join(', ')}` : ''}${topicOutcome.skipped.length ? `; skipped: ${topicOutcome.skipped.join(', ')}` : ''}`)
+      console.log('[refresh] totals warm phase 4 guide models start')
       // Phase four: the city guide models, on whatever wall the
       // three walks leave. Filling them here, through
-      // cityGuideModel's shared data cache (on the warmed window,
-      // like the totals and suburbs), is what lets a cold guide
+      // cityGuideModel's shared data cache (on the 50h cadence
+      // window, date-keyed, no tags), is what lets a cold guide
       // render read its model instead of paying the full-city
       // refill itself — the refill was the second arm of the cold
       // generations behind the guide latency fault, the one that
@@ -647,10 +664,14 @@ async function warmSuburbTotals() {
         }
         return true
       }, { budgetMs: modelLeftMs, cityBudgetMs: GUIDE_MODEL_WARM_CITY_BUDGET_MS })
-      // The verb is "refreshed": cityGuideModel's ok flag is a
-      // real discriminator — a city counted here stored a fresh
-      // model in the shared cache during this warm.
-      console.log(`[refresh] guide model warm: ${modelOutcome.warmed.length}/${CITIES.length} cities refreshed${modelOutcome.failed.length ? `; failed: ${modelOutcome.failed.join(', ')}` : ''}${modelOutcome.skipped.length ? `; skipped: ${modelOutcome.skipped.join(', ')}` : ''}`)
+      // The verb is "returned a model", not "refreshed": since
+      // the cadence window (CADENCE_READ_REVALIDATE_SECONDS,
+      // 50h, date-keyed, no tags) the day's entry usually
+      // already exists from an early render, so cityGuideModel's
+      // ok flag proves only that a model was returned — not
+      // that this warm stored a fresh one. Claiming "refreshed"
+      // here was false on every burst day (RED-810 M1).
+      console.log(`[refresh] guide model warm: ${modelOutcome.warmed.length}/${CITIES.length} cities returned a model${modelOutcome.failed.length ? `; failed: ${modelOutcome.failed.join(', ')}` : ''}${modelOutcome.skipped.length ? `; skipped: ${modelOutcome.skipped.join(', ')}` : ''}`)
     })
   } catch (err) {
     console.error('[refresh] suburb totals warm failed', err instanceof Error ? err.message : err)
