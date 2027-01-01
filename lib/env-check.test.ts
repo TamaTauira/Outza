@@ -245,3 +245,17 @@ test('wiring pin: instrumentation register() invokes the boot check', () => {
   const gateAt = source.indexOf('inProcessSchedulerEnabled(process.env)')
   assert.ok(gateAt === -1 || callAt < gateAt, 'assertCriticalEnv() must run before the scheduler gate return')
 })
+
+test('Cloudflare staging: DATABASE_URL absence is designed (Hyperdrive), not a finding', () => {
+  const env = completeEnv()
+  delete env.DATABASE_URL
+  env.VIBEPEEP_ENV = 'staging'
+  assert.deepEqual(validateCriticalEnv(env), { fatal: [], warnings: [] })
+  // The exemption is staging-only: any other marker keeps the fatal.
+  env.VIBEPEEP_ENV = 'production'
+  assert.ok(validateCriticalEnv(env).fatal.includes('DATABASE_URL'))
+  // And staging does not exempt the secret tier.
+  env.VIBEPEEP_ENV = 'staging'
+  delete env.CRON_SECRET
+  assert.ok(validateCriticalEnv(env).fatal.includes('CRON_SECRET'))
+})

@@ -147,7 +147,17 @@ export function validateCriticalEnv(env: EnvMap): EnvCheckResult {
   const fatal: string[] = []
   const warnings: string[] = []
 
+  // Cloudflare staging (VIBEPEEP_ENV=staging, set only as a Worker
+  // var in wrangler.jsonc) deliberately withholds DATABASE_URL: the
+  // data plane there is the HYPERDRIVE binding, and honouring a
+  // stray DATABASE_URL would be the hazard. Its absence is the
+  // designed state, not a finding — flagging it every boot trained
+  // readers to ignore this check. Production (Vercel) never sets
+  // VIBEPEEP_ENV, so the proven fatal tier there is unchanged.
+  const hyperdriveStaging = env.VIBEPEEP_ENV === 'staging'
+
   for (const name of REQUIRED_PRESENT) {
+    if (name === 'DATABASE_URL' && hyperdriveStaging) continue
     if (!present(env, name)) fatal.push(name)
   }
 
