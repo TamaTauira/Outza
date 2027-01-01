@@ -232,7 +232,10 @@ test('write-back preservation: cancel, rename in the app, restore (M1)', () => {
   const stored = stop({ adId: 'ad-1', stopCategory: 'sponsored' })
   const [tombstone] = judgeItineraryItems([stored], [live({ status: 'CANCELLED' })], [], NOW)
   assert.equal(tombstone.title, 'Listing no longer available')
-  assert.equal(tombstone.note, null, 'judged form strips the note')
+  assert.equal(tombstone.note, 'meet at the door',
+    'judged tombstone carries the person’s own note (their data, not snapshot leak)')
+  assert.equal(tombstone.place, null, 'snapshot place still stripped')
+  assert.equal(tombstone.href, null, 'snapshot href still stripped')
 
   // The app renames the plan and reorders, PUTting the judged
   // projection it was shown. The stored snapshot must survive.
@@ -243,7 +246,7 @@ test('write-back preservation: cancel, rename in the app, restore (M1)', () => {
   )
   assert.equal(merged.order, 5, 'the genuine reorder applies')
   assert.equal(merged.title, 'Snapshot Title', 'tombstone title does not overwrite the snapshot')
-  assert.equal(merged.note, 'meet at the door', 'stripped note is preserved')
+  assert.equal(merged.note, 'meet at the door', 'carried own note survives the write-back')
   assert.equal(merged.place, 'Snapshot Hall, 1 Snapshot St, Fitzroy')
   assert.equal(merged.lat, -37.8)
   assert.equal(merged.lng, 144.97)
@@ -283,6 +286,7 @@ test('write-back preservation: genuine edits apply, judged fields restore', () =
   assert.equal(cleared.note, null, 'clearing a visible note applies')
 
   const [tombstone] = judgeItineraryItems([stored], [], [], NOW)
+  assert.equal(tombstone.note, 'meet at the door', 'tombstone shows the person their note')
   const [noted] = mergeJudgedItineraryWrite(
     [{ ...tombstone, note: 'check if it is back' }],
     storedOf([stored], [tombstone]),
@@ -290,12 +294,19 @@ test('write-back preservation: genuine edits apply, judged fields restore', () =
   )
   assert.equal(noted.note, 'check if it is back', 'a new note on a tombstone applies')
   assert.equal(noted.title, 'Snapshot Title', 'the rest of the snapshot still survives')
+  const [tombCleared] = mergeJudgedItineraryWrite(
+    [{ ...tombstone, note: null }],
+    storedOf([stored], [tombstone]),
+    NOW.getTime(),
+  )
+  assert.equal(tombCleared.note, null,
+    'clearing after seeing the tombstone note applies — null is a genuine clear, not stripped')
 })
 
 test('write-back preservation: custom sanitisation is not resurrected', () => {
   const stored = stop({
     id: 'custom-1', kind: 'custom', title: 'Dinner with Sam',
-    href: 'https://evil.example/phish', imageUrl: 'javascript:alert(1)',
+    href: 'javascript:alert(1)', imageUrl: 'javascript:alert(1)',
     lat: 999, lng: 0,
   })
   const [judged] = judgeItineraryItems([stored], [], [], NOW)
@@ -358,7 +369,8 @@ test('read judgement: held-back/cancelled/hidden/unknown stops tombstone whole',
     assert.equal(judged.lat, null, `${name}: snapshot pin stripped`)
     assert.equal(judged.imageUrl, null, `${name}: snapshot image stripped`)
     assert.equal(judged.href, null, name)
-    assert.equal(judged.note, null, name)
+    assert.equal(judged.note, 'meet at the door',
+      `${name}: the person’s own note rides the tombstone, snapshot fields do not`)
     assert.equal(judged.date, '2027-02-01', `${name}: place in the plan kept for removal`)
     assert.equal(judged.id, 'ev1', name)
   }
@@ -390,7 +402,7 @@ test('read judgement: custom stops ride as the person’s own, sanitised', () =>
   const [judged] = judgeItineraryItems(
     [stop({
       id: 'custom-1', kind: 'custom', title: 'Dinner with Sam',
-      href: 'https://evil.example/phish', imageUrl: 'javascript:alert(1)',
+      href: 'javascript:alert(1)', imageUrl: 'javascript:alert(1)',
       lat: 999, lng: 0,
     })],
     [],
@@ -398,9 +410,10 @@ test('read judgement: custom stops ride as the person’s own, sanitised', () =>
     NOW,
   )
   assert.equal(judged.title, 'Dinner with Sam')
-  assert.equal(judged.href, null, 'off-site href stripped')
+  assert.equal(judged.href, null, 'dangerous-scheme href stripped')
   assert.equal(judged.imageUrl, null, 'non-http image stripped')
   assert.equal(judged.lat, null, 'out-of-range pin stripped')
+  assert.equal(judged.lng, null, 'pin stripped as a pair, never half')
 })
 
 const localStop = (extra: Partial<ItineraryItemLike> = {}): ItineraryItemLike => stop({
@@ -554,9 +567,9 @@ test('the app door delegates to the web handlers and keeps its posture', () => {
 })
 
 /* ------------------------------------------------------------------ */
-/* RED final C1 joint specimen: the app's exact stopWire shapes        */
-/* (copied from app scripts/itinerary-check.mjs M1 fixtures) driven    */
-/* through classify + merge + clean together.                           */
+/* RED final C1 + joint High1/Medium1/Low1 specimens: the app's exact  */
+/* stopWire shapes (copied from app scripts/itinerary-check.mjs        */
+/* fixtures) driven through judge + classify + merge + clean together. */
 /* ------------------------------------------------------------------ */
 
 
@@ -565,9 +578,12 @@ test('the app door delegates to the web handlers and keeps its posture', () => {
 const judgedLiveWire = {
   id: 'ev-judged', kind: 'event', date: '2027-02-01', addedAt: 100, order: null, note: 'meet at 7',
 }
-// Exact stopWire output for a tombstone: no note key, no title key.
+// Exact stopWire output for a tombstone (real app wire): the
+// note key is ALWAYS present — the person's own note the
+// judged tombstone carried ('secret note'), null only when
+// genuinely cleared. No title key, ever.
 const judgedTombWire = {
-  id: 'ev-gone', kind: 'event', date: '2027-02-01', addedAt: 100, order: null,
+  id: 'ev-gone', kind: 'event', date: '2027-02-01', addedAt: 100, order: null, note: 'secret note',
 }
 
 test('C1 joint specimen: judged live minimal stop survives classify + merge + clean', () => {
@@ -634,29 +650,59 @@ test('C1 joint specimen: tombstone minimal stop, removal, rename, undeclared rem
     NOW,
   )
   assert.equal(judged[0].unavailable, true)
+  assert.equal(judged[0].note, 'secret note',
+    'judge -> shape: tombstone carries the person’s own note, so the app wire presents it')
+  assert.equal(judged[0].place, null, 'snapshot place does not ride the tombstone')
   const stored = storedOf([gone, kept], judged)
 
-  // Tombstone minimal (no note key): ungated, stored note and
-  // snapshot survive the whole-list PUT.
-  assert.equal('note' in judgedTombWire, false)
+  // Tombstone minimal, real app wire (note key present with
+  // the carried note): ungated, stored note and snapshot
+  // survive the whole-list PUT.
+  assert.deepEqual(Object.keys(judgedTombWire).sort(),
+    ['addedAt', 'date', 'id', 'kind', 'note', 'order'],
+    'real app wire is exactly {id,kind,date,addedAt,order,note}')
   assert.equal(classifyItineraryWrite({ items: [judgedTombWire, judgedLiveWire] }, stored), 'removal')
   const mergedBoth = mergeJudgedItineraryWrite([judgedTombWire, judgedLiveWire], stored, NOW.getTime())
   assert.deepEqual(mergedBoth.map((item) => item.id), ['ev-gone', 'ev-judged'],
     'neither judged stop is deleted by its minimal wire')
   assert.equal(mergedBoth[0].title, 'Gone Gig', 'tombstone snapshot preserved for a restore')
-  assert.equal(mergedBoth[0].note, 'secret note', 'absent note restores the stored note (Low2)')
+  assert.equal(mergedBoth[0].note, 'secret note', 'carried note survives the whole-list PUT')
   assert.equal(mergedBoth[0].place, 'Snapshot Hall, 1 Snapshot St, Fitzroy')
   assert.equal(cleanItineraryItems(mergedBoth).length, 2)
 
-  // Low2: an explicit note on a tombstone minimal wire is a
-  // genuine edit; explicit null clears; absent restores.
+  // An edited note on a tombstone minimal wire is a genuine
+  // edit; note:null after seeing the carried note is a
+  // genuine clear (the real app wire for a clear is exactly
+  // {id,kind,date,addedAt,order,note:null}); absent (legacy
+  // wire only) restores.
   const [noted] = mergeJudgedItineraryWrite(
     [{ ...judgedTombWire, note: 'check if it is back' }], stored, NOW.getTime(),
   )
   assert.equal(noted.note, 'check if it is back', 'explicit tombstone note edit applies')
   assert.equal(noted.title, 'Gone Gig')
-  const [cleared] = mergeJudgedItineraryWrite([{ ...judgedTombWire, note: null }], stored, NOW.getTime())
-  assert.equal(cleared.note, null, 'explicit tombstone note clear applies')
+  const clearWire = {
+    id: 'ev-gone', kind: 'event', date: '2027-02-01', addedAt: 100, order: null, note: null,
+  }
+  assert.equal(classifyItineraryWrite({ items: [clearWire] }, stored), 'removal',
+    'tombstone note clear is ungated')
+  const [cleared] = mergeJudgedItineraryWrite([clearWire], stored, NOW.getTime())
+  assert.equal(cleared.note, null, 'explicit clear after seeing the note applies')
+  assert.equal(cleared.title, 'Gone Gig', 'clearing the note does not delete the snapshot')
+  const { note: _absent, ...legacyWire } = judgedTombWire
+  const [legacy] = mergeJudgedItineraryWrite([legacyWire], stored, NOW.getTime())
+  assert.equal(legacy.note, 'secret note', 'absent note (legacy wire) restores the stored note')
+
+  // Genuinely no note: judgement presents note:null, the app
+  // wire presents note:null, and the carry stays null — the
+  // one case wire note:null is not a clear of anything.
+  const noNote = stop({ id: 'ev-gone', title: 'Gone Gig', note: null, order: null })
+  const [judgedNoNote] = judgeItineraryItems([noNote], [], [], NOW)
+  assert.equal(judgedNoNote.note, null)
+  const [carriedNoNote] = mergeJudgedItineraryWrite(
+    [clearWire], storedOf([noNote], [judgedNoNote]), NOW.getTime(),
+  )
+  assert.equal(carriedNoNote.note, null)
+  assert.equal(carriedNoNote.title, 'Gone Gig')
   assert.equal(
     classifyItineraryWrite({ items: [{ ...judgedTombWire, note: 'x' }] }, stored),
     'removal',
@@ -794,4 +840,186 @@ test('Low1: every 405 on the itinerary door carries Allow', () => {
   assert.equal(allows.length, 4, 'POST/PATCH/DELETE/OPTIONS 405s all carry Allow')
   assert.match(route, /incomingIds = new Set\(\s*\(body\.items as unknown\[\]\)\.flatMap/,
     'carried ids read from the raw wire so minimal stops are judged (C1)')
+})
+
+test('joint Medium1: a custom external https href survives judge, classify and merge', () => {
+  // Web-created custom stop with the person's own external
+  // link (web clean preserves it). The app shapes href to
+  // null for display and rides the preserved original on the
+  // wire (itinerary-check M-a fixture: https://example.com/place).
+  const storedCustom = stop({
+    id: 'cust-http', kind: 'custom', title: 'My stop', note: 'meet here',
+    href: 'https://example.com/place', order: 0,
+  })
+  const [judged] = judgeItineraryItems([storedCustom], [], [], NOW)
+  assert.equal(judged.href, 'https://example.com/place',
+    'judgedCustom carries the own-custom https href whole')
+  const stored = storedOf([storedCustom], [judged])
+
+  // Real app wire: preserved original rides back verbatim.
+  const wire = { ...storedCustom, href: 'https://example.com/place', note: 'meet inside' }
+  assert.equal(classifyItineraryWrite({ items: [wire], label: 'Friday' }, stored), 'removal',
+    'carrying the external link + note edit is ungated, not a false addition')
+  const [merged] = mergeJudgedItineraryWrite([wire], stored, NOW.getTime())
+  assert.equal(merged.href, 'https://example.com/place', 'https href preserved through merge')
+  assert.equal(merged.note, 'meet inside', 'the genuine note edit still applies')
+
+  // Shaped-null wire (display form, no preserved original):
+  // still not a clear, still preserved.
+  const shapedNull = { ...storedCustom, href: null }
+  assert.equal(classifyItineraryWrite({ items: [shapedNull] }, stored), 'removal',
+    'shaped-null href is shaping, not a gated mutation')
+  const [mergedNull] = mergeJudgedItineraryWrite([shapedNull], stored, NOW.getTime())
+  assert.equal(mergedNull.href, 'https://example.com/place',
+    'shaped-null write-back does not destroy the stored link')
+
+  // A genuine link change is content: gated for the age
+  // gate, applied for an adult; a dangerous replacement is
+  // sanitised to null, never stored, never the old link back.
+  const relinked = { ...storedCustom, href: 'https://example.com/other' }
+  assert.equal(classifyItineraryWrite({ items: [relinked] }, stored), 'addition',
+    'changing the link is a gated content mutation')
+  const [mergedRelink] = mergeJudgedItineraryWrite([relinked], stored, NOW.getTime())
+  assert.equal(mergedRelink.href, 'https://example.com/other', 'genuine https relink applies')
+  const poisoned = { ...storedCustom, href: 'javascript:alert(1)' }
+  assert.equal(classifyItineraryWrite({ items: [poisoned] }, stored), 'addition')
+  const [mergedPoison] = mergeJudgedItineraryWrite([poisoned], stored, NOW.getTime())
+  assert.equal(mergedPoison.href, null, 'javascript: replacement sanitised, never stored')
+
+  // A brand-new custom stop's https link rides; a dangerous
+  // one is sanitised at the door, not stored.
+  const [fresh] = mergeJudgedItineraryWrite(
+    [stop({ id: 'cust-new', kind: 'custom', href: 'https://example.com/new' })],
+    storedOf([]), NOW.getTime(),
+  )
+  assert.equal(fresh.href, 'https://example.com/new')
+  const [freshBad] = mergeJudgedItineraryWrite(
+    [stop({ id: 'cust-bad', kind: 'custom', href: 'data:text/html;base64,PHNjcmlwdD4=' })],
+    storedOf([]), NOW.getTime(),
+  )
+  assert.equal(freshBad.href, null, 'data: href never stored through the app door')
+})
+
+test('joint Medium1: dangerous and non-https custom hrefs judge null and never resurrect', () => {
+  // Declared decision: https only. http is NOT preserved
+  // (unlike the http picture), and neither are javascript:,
+  // data:, bare-domain, protocol-relative, userinfo or
+  // private-host hrefs — however public they look.
+  const refused = [
+    'http://example.com/place',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'example.com/place',
+    '//example.com/place',
+    'https://user:pass@example.com/place',
+    'https://127.0.0.1/place',
+    'https://192.168.1.10/place',
+    'https://[::1]/place',
+    'https://localhost/place',
+    'https://example.com:8080/place',
+    'https:\\\\example.com\\place',
+  ]
+  for (const href of refused) {
+    const storedCustom = stop({ id: 'cust-x', kind: 'custom', title: 'My stop', href })
+    const [judged] = judgeItineraryItems([storedCustom], [], [], NOW)
+    assert.equal(judged.href, null, `${href} judges to null`)
+    const [merged] = mergeJudgedItineraryWrite(
+      [judged], storedOf([storedCustom], [judged]), NOW.getTime(),
+    )
+    assert.equal(merged.href, null, `${href} is not resurrected by write-back`)
+  }
+  // The safe-url family's one allowed alternate port rides.
+  const [judgedPort] = judgeItineraryItems(
+    [stop({ id: 'cust-p', kind: 'custom', href: 'https://example.com:8443/place' })],
+    [], [], NOW,
+  )
+  assert.equal(judgedPort.href, 'https://example.com:8443/place', '8443 is the declared allowed port')
+  // Site links still ride exactly as before.
+  const [judgedSite] = judgeItineraryItems(
+    [stop({ id: 'cust-s', kind: 'custom', href: '/events/gig-ev1' })], [], [], NOW,
+  )
+  assert.equal(judgedSite.href, '/events/gig-ev1')
+})
+
+test('joint Low1: a pin restores as a pair only, never half', () => {
+  // Stored half pin (lat only): judged null/null, write-back
+  // restores null/null — the one coordinate never resurrects.
+  const halfStored = stop({ id: 'cust-half', kind: 'custom', title: 'Half', lat: -37.8, lng: null })
+  const [judgedHalf] = judgeItineraryItems([halfStored], [], [], NOW)
+  assert.equal(judgedHalf.lat, null)
+  assert.equal(judgedHalf.lng, null)
+  const [mergedHalf] = mergeJudgedItineraryWrite(
+    [judgedHalf], storedOf([halfStored], [judgedHalf]), NOW.getTime(),
+  )
+  assert.equal(mergedHalf.lat, null, 'stored half pin does not restore its lat alone')
+  assert.equal(mergedHalf.lng, null)
+
+  const halfLng = stop({ id: 'cust-half2', kind: 'custom', title: 'Half', lat: null, lng: 144.97 })
+  const [judgedHalfLng] = judgeItineraryItems([halfLng], [], [], NOW)
+  const [mergedHalfLng] = mergeJudgedItineraryWrite(
+    [judgedHalfLng], storedOf([halfLng], [judgedHalfLng]), NOW.getTime(),
+  )
+  assert.equal(mergedHalfLng.lat, null)
+  assert.equal(mergedHalfLng.lng, null, 'stored half pin does not restore its lng alone')
+
+  // Stored pair rides judgement whole (app shaping keeps a
+  // valid pair), so a null/null wire against it is a genuine
+  // pin removal: gated, and applies as null/null.
+  const pairStored = stop({ id: 'cust-pair', kind: 'custom', title: 'Pair', lat: -37.8, lng: 144.97 })
+  const [judgedPair] = judgeItineraryItems([pairStored], [], [], NOW)
+  assert.equal(judgedPair.lat, -37.8)
+  assert.equal(judgedPair.lng, 144.97)
+  const nullPin = { ...pairStored, lat: null, lng: null }
+  assert.equal(
+    classifyItineraryWrite({ items: [nullPin] }, storedOf([pairStored], [judgedPair])),
+    'addition', 'removing a visible pin is a content mutation',
+  )
+  const [mergedNullPin] = mergeJudgedItineraryWrite(
+    [nullPin], storedOf([pairStored], [judgedPair]), NOW.getTime(),
+  )
+  assert.equal(mergedNullPin.lat, null)
+  assert.equal(mergedNullPin.lng, null)
+
+  // Half incoming pin against a stored pair: never a
+  // Franken-pin (one restored, one carried) — null/null.
+  const [mergedFranken] = mergeJudgedItineraryWrite(
+    [{ ...pairStored, lat: -33.86, lng: null }],
+    storedOf([pairStored], [judgedPair]), NOW.getTime(),
+  )
+  assert.equal(mergedFranken.lat, null, 'half incoming pin applies as no pin')
+  assert.equal(mergedFranken.lng, null, 'never half restored, never half carried')
+
+  // A genuine new pair applies whole; a genuine half drops.
+  const [mergedNewPair] = mergeJudgedItineraryWrite(
+    [{ ...pairStored, lat: -33.86, lng: 151.21 }],
+    storedOf([pairStored], [judgedPair]), NOW.getTime(),
+  )
+  assert.equal(mergedNewPair.lat, -33.86)
+  assert.equal(mergedNewPair.lng, 151.21)
+
+  // Event tombstone: stored pair restores whole on full-form
+  // write-back; a stored half event pin restores to nothing.
+  const eventPair = stop({ lat: -37.8, lng: 144.97 })
+  const [tombPair] = judgeItineraryItems([eventPair], [], [], NOW)
+  const [mergedEventPair] = mergeJudgedItineraryWrite(
+    [tombPair], storedOf([eventPair], [tombPair]), NOW.getTime(),
+  )
+  assert.equal(mergedEventPair.lat, -37.8)
+  assert.equal(mergedEventPair.lng, 144.97)
+  const eventHalf = stop({ lat: -37.8, lng: null })
+  const [tombHalf] = judgeItineraryItems([eventHalf], [], [], NOW)
+  const [mergedEventHalf] = mergeJudgedItineraryWrite(
+    [tombHalf], storedOf([eventHalf], [tombHalf]), NOW.getTime(),
+  )
+  assert.equal(mergedEventHalf.lat, null, 'event half pin never restores half')
+  assert.equal(mergedEventHalf.lng, null)
+
+  // Minimal wire rehydrating a stored half pin: output is
+  // still pair-or-nothing.
+  const [mergedMinimalHalf] = mergeJudgedItineraryWrite(
+    [{ id: 'ev1', kind: 'event', date: '2027-02-01', addedAt: 100, order: 0, note: 'meet at the door' }],
+    storedOf([eventHalf], [tombHalf]), NOW.getTime(),
+  )
+  assert.equal(mergedMinimalHalf.lat, null)
+  assert.equal(mergedMinimalHalf.lng, null)
 })
