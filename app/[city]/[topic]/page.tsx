@@ -33,8 +33,8 @@ async function resolve(citySlug: string, topicSlug: string): Promise<Resolved | 
   // way; a suburb slug still resolves from whichever read
   // answered.
   const [eventSuburbs, model] = await Promise.all([
-    withReadDeadline(citySuburbs(city, 1), PAGE_RESOLVE_DEADLINE_MS, () => []),
-    withReadDeadline(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] })),
+    withReadDeadline<Awaited<ReturnType<typeof citySuburbs>>>(citySuburbs(city, 1), PAGE_RESOLVE_DEADLINE_MS, () => []),
+    withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] })),
   ])
   // The guide model supplies membership only: its totals count stored
   // rows without the pages' showing collapse, so they are never a
@@ -90,7 +90,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // can never hold the response the page has already answered.
   const [data, model] = await Promise.all([
     timed(metaSeg, 'landingDataMs', landingData(r.city, r.topic, r.suburb ?? undefined)),
-    timed(metaSeg, 'modelMs', withReadDeadline(cityGuideModel(r.city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
+    timed(metaSeg, 'modelMs', withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(r.city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
   ])
   console.info('[guide-meta]', JSON.stringify({ city: r.city.name, topic: r.topic?.key ?? null, suburb: r.suburb, totalMs: Date.now() - metaStartedAt, ...metaSeg }))
   const range = r.topic?.key === 'this-weekend' && data.to ? ` (${formatGuideSpan(data.from, data.to)})` : ''
@@ -129,10 +129,10 @@ export default async function LandingPage({ params }: Props) {
   const pageSeg: Record<string, number> = {}
   const [data, model, refreshed, counts, suburbTotals] = await runWithRenderDeadline(LANDING_RENDER_DEADLINE_MS, () => Promise.all([
     timed(pageSeg, 'landingDataMs', landingData(city, topic, suburb ?? undefined)),
-    timed(pageSeg, 'modelMs', withReadDeadline(cityGuideModel(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
-    timed(pageSeg, 'refreshedMs', withReadDeadline(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null)),
-    timed(pageSeg, 'countsMs', withReadDeadline(cityEventCounts(), LANDING_RENDER_DEADLINE_MS, () => ({}))),
-    timed(pageSeg, 'suburbTotalsMs', withReadDeadline(citySuburbTotals(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, totals: [] }))),
+    timed(pageSeg, 'modelMs', withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))),
+    timed(pageSeg, 'refreshedMs', withReadDeadline<Awaited<ReturnType<typeof lastRefreshAt>>>(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null)),
+    timed(pageSeg, 'countsMs', withReadDeadline<Awaited<ReturnType<typeof cityEventCounts>>>(cityEventCounts(), LANDING_RENDER_DEADLINE_MS, () => ({}))),
+    timed(pageSeg, 'suburbTotalsMs', withReadDeadline<Awaited<ReturnType<typeof citySuburbTotals>>>(citySuburbTotals(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, totals: [] }))),
   ]))
   console.info('[guide-page]', JSON.stringify({ city: city.name, topic: topic?.key ?? null, suburb, resolveMs, dataMs: Date.now() - pageStartedAt - resolveMs, ...pageSeg }))
   const { events, local, total, from, to, degraded } = data

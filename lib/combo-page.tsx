@@ -33,8 +33,8 @@ const loadCombo = cache(async function loadCombo(citySlug: string, a: string, b:
   // Resolve reads race their own budget, as on the topic
   // pages: past it the combo renders from the no-model /
   // no-suburbs forms instead of waiting on a saturated lookup.
-  const model = await withReadDeadline(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))
-  const known = model.ok ? model.suburbs : await withReadDeadline(citySuburbs(city, 1), PAGE_RESOLVE_DEADLINE_MS, () => [])
+  const model = await withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), PAGE_RESOLVE_DEADLINE_MS, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))
+  const known = model.ok ? model.suburbs : await withReadDeadline<Awaited<ReturnType<typeof citySuburbs>>>(citySuburbs(city, 1), PAGE_RESOLVE_DEADLINE_MS, () => [])
   const parsed = parseCombo(city, segments, known)
   if (!parsed) return null
   const spec = specFromParsed(parsed)
@@ -79,9 +79,9 @@ export async function ComboPage({ citySlug, segments }: { citySlug: string; segm
   if (!loaded) notFound()
   const { city, model, path, activity, when, suburb, data, copy } = loaded
   const [refreshed, counts, suburbTotals] = await Promise.all([
-    withReadDeadline(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null),
-    withReadDeadline(cityEventCounts(), LANDING_RENDER_DEADLINE_MS, () => ({})),
-    withReadDeadline(citySuburbTotals(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, totals: [] })),
+    withReadDeadline<Awaited<ReturnType<typeof lastRefreshAt>>>(lastRefreshAt(), LANDING_RENDER_DEADLINE_MS, () => null),
+    withReadDeadline<Awaited<ReturnType<typeof cityEventCounts>>>(cityEventCounts(), LANDING_RENDER_DEADLINE_MS, () => ({})),
+    withReadDeadline<Awaited<ReturnType<typeof citySuburbTotals>>>(citySuburbTotals(city), LANDING_RENDER_DEADLINE_MS, () => ({ ok: false, totals: [] })),
   ])
   // Suburb link counts are the totals the suburb pages themselves
   // print (citySuburbTotals), not the guide model's inventory totals —
