@@ -51,33 +51,62 @@ export function payloadUsableAfterBust(computedAt: number | undefined, bustAt: n
 // racing refill in another process stores 0 (it recorded no
 // bust); the busting process detects that and expires/refills
 // again, bounded, until the stored value is its bust.
-let lastModerationBustAt = 0
-let epochMemo: { at: number; readAt: number } | null = null
+export interface ModerationBustState {
+  /** The bust instant this process itself last recorded. */
+  lastModerationBustAt: number
+  epochMemo: { at: number; readAt: number } | null
+}
+
+const bustState: ModerationBustState = { lastModerationBustAt: 0, epochMemo: null }
 
 const cachedModerationBustAt = unstable_cache(
   // 0 when the filling process recorded no bust: the entry's
   // first fill must not pose as a bust and degrade every guide.
-  async (): Promise<number> => lastModerationBustAt,
+  async (): Promise<number> => bustState.lastModerationBustAt,
   ['moderation-bust-v1'],
   { revalidate: 50 * 3600, tags: [MODERATION_EVENT_TAG] },
 )
+
+/**
+ * Read the bust epoch for one process. Within the 15-second
+ * memo window the memoised value serves (guide renders do not
+ * pay a cache lookup per read); once it lapses the shared
+ * epoch is re-read and the later of this process's own bust
+ * and the stored value wins. The re-read matters for a
+ * process that bust once itself: its own instant must not
+ * blind it forever to a later bust recorded by another
+ * process, or payloads computed between the two busts would
+ * keep serving here. Taking the max also means a racing
+ * refill that stored 0 (or an older instant) can never move
+ * this process's epoch backwards. Pure over the injected
+ * state/reader/clock, so the second-bust reach is
+ * behaviourally testable without the data cache.
+ */
+export async function readModerationBustAt(
+  state: ModerationBustState,
+  readStored: () => Promise<number>,
+  now: number,
+): Promise<number> {
+  if (state.epochMemo && now - state.epochMemo.readAt < 15_000) {
+    return Math.max(state.epochMemo.at, state.lastModerationBustAt)
+  }
+  const stored = await readStored().catch(() => 0)
+  const at = Math.max(state.lastModerationBustAt, stored > 0 ? stored : 0)
+  state.epochMemo = { at, readAt: now }
+  return at
+}
 
 /**
  * The shared instant of the last moderation-class bust, or 0
  * when none has been recorded in this deployment's cache.
  * Memoised in-process for 15 seconds so guide renders do not
  * pay a cache lookup per read; a bust therefore reaches other
- * processes within that window, and the busting process at
- * once.
+ * processes within that window — including a process that
+ * recorded an earlier bust itself — and the busting process
+ * at once.
  */
-
 export async function moderationBustAt(): Promise<number> {
-  if (lastModerationBustAt) return lastModerationBustAt
-  if (epochMemo && Date.now() - epochMemo.readAt < 15_000) return epochMemo.at
-  const stored = await cachedModerationBustAt().catch(() => 0)
-  const at = stored > 0 ? stored : 0
-  epochMemo = { at, readAt: Date.now() }
-  return at
+  return readModerationBustAt(bustState, () => cachedModerationBustAt(), Date.now())
 }
 
 /**
@@ -97,8 +126,8 @@ export async function moderationBustAt(): Promise<number> {
  */
 export async function invalidateModerationEvents(): Promise<void> {
   const { revalidateTag } = await import('next/cache')
-  lastModerationBustAt = Date.now()
-  epochMemo = { at: lastModerationBustAt, readAt: Date.now() }
+  bustState.lastModerationBustAt = Date.now()
+  bustState.epochMemo = { at: bustState.lastModerationBustAt, readAt: Date.now() }
   revalidateTag(PUBLIC_EVENT_TAG, 'max')
   revalidateTag(SUBURB_EVENT_TAG, { expire: 0 })
   revalidateTag(MODERATION_EVENT_TAG, { expire: 0 })
@@ -109,7 +138,7 @@ export async function invalidateModerationEvents(): Promise<void> {
   // this bust, bounded so a broken cache cannot loop here.
   for (let attempt = 0; attempt < 3; attempt++) {
     const stored = await cachedModerationBustAt().catch(() => 0)
-    if (stored >= lastModerationBustAt) break
+    if (stored >= bustState.lastModerationBustAt) break
     revalidateTag(MODERATION_EVENT_TAG, { expire: 0 })
   }
 }

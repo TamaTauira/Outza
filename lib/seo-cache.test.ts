@@ -251,3 +251,40 @@ test('a moderation bust reaches the guide families and refuses pre-bust serves',
   assert.match(seo, /payloadUsableAfterBust\(computedAt, bustAt\)/, 'guide serves judge computations against the bust epoch')
   assert.match(seo, /payloadUsableAfterBust\(hit\.at, bustAt\)/, 'in-process memos judge against the bust epoch too')
 })
+
+test('a second moderation bust reaches a process that bust once itself', async () => {
+  // BLUE Medium: moderationBustAt returned this process's own
+  // bust instant forever once it had bust once, so a later
+  // bust recorded by another process never reached it and
+  // payloads computed between the two busts kept serving
+  // here. After the 15-second memo window the shared epoch
+  // is re-read and the later instant wins.
+  const { readModerationBustAt } = await import('./public-cache')
+  const firstBust = 1_700_000_000_000
+  const secondBust = firstBust + 60_000
+  // This process recorded the first bust itself; the shared
+  // epoch now holds the second bust from another process.
+  const state = { lastModerationBustAt: firstBust, epochMemo: { at: firstBust, readAt: firstBust } }
+  let reads = 0
+  const readStored = async () => { reads++; return secondBust }
+  // Inside the memo window the memo serves, no cache lookup.
+  assert.equal(await readModerationBustAt(state, readStored, firstBust + 14_999), firstBust)
+  assert.equal(reads, 0, 'the memo window pays no shared-epoch lookup')
+  // Once the window lapses the shared epoch is re-read and
+  // the second bust is visible to the prior busting process.
+  assert.equal(await readModerationBustAt(state, readStored, firstBust + 15_000), secondBust,
+    'a later bust from another process reaches a process that bust once itself')
+  assert.equal(reads, 1)
+  // A racing refill that stored 0 (or an older instant) never
+  // moves the epoch backwards past this process's own bust.
+  const regressed = { lastModerationBustAt: secondBust, epochMemo: null }
+  assert.equal(await readModerationBustAt(regressed, async () => 0, secondBust + 20_000), secondBust)
+  const stale = { lastModerationBustAt: secondBust, epochMemo: null }
+  assert.equal(await readModerationBustAt(stale, async () => firstBust, secondBust + 20_000), secondBust)
+  // A process that never bust still learns the shared epoch,
+  // and no bust anywhere still reads as 0.
+  const fresh = { lastModerationBustAt: 0, epochMemo: null }
+  assert.equal(await readModerationBustAt(fresh, async () => secondBust, secondBust), secondBust)
+  const none = { lastModerationBustAt: 0, epochMemo: null }
+  assert.equal(await readModerationBustAt(none, async () => 0, secondBust), 0)
+})
