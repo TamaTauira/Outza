@@ -123,6 +123,45 @@ function isInternalRevalidation(request: Request): boolean {
   );
 }
 
+// Minimal HTMLRewriter shape (no @cloudflare/workers-types dep;
+// see tsconfig.cloudflare.json). Only what injectNameShim uses.
+declare const HTMLRewriter: new () => {
+  on(
+    selector: string,
+    handlers: {
+      element(element: {
+        prepend(content: string, options: { html: boolean }): void;
+      }): void;
+    },
+  ): { transform(response: Response): Response };
+};
+
+/** The webpack CF build stringifies next-themes' pre-paint theme
+ *  script from a minified server bundle whose keepNames helper
+ *  (__name) is not part of the extracted function, so the inline
+ *  script threw `ReferenceError: __name is not defined` on every
+ *  staging page and the stored theme was not applied pre-paint
+ *  (found in parity checks 2 Jan 2027; production's Turbopack
+ *  build does not have this). Defining the identity helper at the
+ *  top of <head> restores the script. Staging-wrapper-only: the
+ *  production Worker entrypoint will need the same shim (or a
+ *  bundler fix) at cutover — see docs/cloudflare-phase1-runbook.md
+ *  parity notes. HTML responses only; everything else untouched. */
+function injectNameShim(response: Response): Response {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/html")) return response;
+  return new HTMLRewriter()
+    .on("head", {
+      element(element) {
+        element.prepend(
+          "<script>window.__name=window.__name||function(f){return f};</script>",
+          { html: true },
+        );
+      },
+    })
+    .transform(response);
+}
+
 export default {
   async fetch(request: Request, env: StagingEnv, ctx: unknown): Promise<Response> {
     if (env.VIBEPEEP_ENV !== "staging") {
@@ -152,6 +191,6 @@ export default {
       headers.set("www-authenticate", 'Basic realm="vibepeep-staging"');
       return new Response(response.body, { status: 401, headers });
     }
-    return withNoindex(await handler.fetch(request, env, ctx));
+    return withNoindex(injectNameShim(await handler.fetch(request, env, ctx)));
   },
 };
