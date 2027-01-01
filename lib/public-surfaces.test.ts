@@ -1010,7 +1010,7 @@ function touchesEventSource(src: string): boolean {
   }
   // eval / Function constructor carrying Event access in a
   // folded string (RED 799 P1): eval('prisma.event.findMany()').
-  // Declared boundary (accurate as of RED 805 P1): cast/call/
+  // Declared boundary (accurate as of RED 808 P1): cast/call/
   // non-null receivers, identifier and string escapes,
   // slice/substring, string-method and normalize() folding,
   // as-const/satisfies/paren/non-null wrappers, destructuring
@@ -1030,7 +1030,18 @@ function touchesEventSource(src: string): boolean {
   // default, arithmetic beyond the folder above) is not
   // statically discoverable — this census is a gate on
   // source shapes, not a runtime proof; no live leak of
-  // that class is evidenced.
+  // that class is evidenced. The boundary, explicitly
+  // (RED 808 P1, replacing any "everywhere" reading of
+  // this census): NOT discovered are a delegate reached
+  // through a cross-file alias or imported constant, a
+  // Proxy/Map/WeakMap/class-field/getter indirection, a
+  // re-export chain, a dynamic import with a computed
+  // specifier, or a model name built at runtime by
+  // join/atob/Buffer/decodeURIComponent/env/network. A
+  // file in one of those shapes is outside this gate
+  // until a shape is added here with a specimen; the
+  // classification claim covers exactly the shapes
+  // enumerated above, no wider.
   for (const m of src.matchAll(/\b(?:eval|Function)\s*\(\s*([^)]+)\)/g)) {
     const folded = foldString(m[1], stringVars)
     if (folded && /(?:\bevent\b|\[\s*['"`]event['"`]\s*\])/.test(folded)) return true
@@ -1474,15 +1485,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
 // this list deliberately, with the reason in its report.
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v30'],
-    ['app/api/events/stats/route.ts', 'event-stats-v17'],
-    ['lib/event-detail.ts', 'event-core-v37'],
-    ['lib/board-feed.ts', 'board-events-v34'],
-    ['lib/seo-server.ts', 'landing-data-v16'],
-    ['lib/seo-server.ts', 'city-suburbs-v14'],
-    ['lib/seo-server.ts', 'topic-total-v13'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v14'],
-    ['lib/seo-server.ts', 'guide-model-v17'],
+    ['app/api/featured/route.ts', 'featured-v31'],
+    ['app/api/events/stats/route.ts', 'event-stats-v18'],
+    ['lib/event-detail.ts', 'event-core-v38'],
+    ['lib/board-feed.ts', 'board-events-v35'],
+    ['lib/seo-server.ts', 'landing-data-v17'],
+    ['lib/seo-server.ts', 'city-suburbs-v15'],
+    ['lib/seo-server.ts', 'topic-total-v14'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v15'],
+    ['lib/seo-server.ts', 'guide-model-v18'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -1521,21 +1532,21 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v17',
-    'app/api/featured/route.ts:featured-v30',
+    'app/api/events/stats/route.ts:event-stats-v18',
+    'app/api/featured/route.ts:featured-v31',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v34',
-    'lib/event-detail.ts:event-core-v37',
+    'lib/board-feed.ts:board-events-v35',
+    'lib/event-detail.ts:event-core-v38',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v14',
-    'lib/seo-server.ts:city-suburbs-v14',
-    'lib/seo-server.ts:guide-model-v17',
-    'lib/seo-server.ts:landing-data-v16',
-    'lib/seo-server.ts:topic-total-v13',
+    'lib/seo-server.ts:city-suburb-totals-v15',
+    'lib/seo-server.ts:city-suburbs-v15',
+    'lib/seo-server.ts:guide-model-v18',
+    'lib/seo-server.ts:landing-data-v17',
+    'lib/seo-server.ts:topic-total-v14',
   ].sort(), 'every unstable_cache key is pinned')
 })
 

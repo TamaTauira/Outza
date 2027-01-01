@@ -14,7 +14,7 @@ import { formatPrice } from '@/lib/price'
 import { cityToday } from '@/lib/seo'
 import { csvEscape } from '@/lib/organiser-reach'
 import { isCancelledStatus, CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
-import { bracketMarkerArms, bracketMarkerHeldBack, prefixTitleArms } from '@/lib/title-judgement'
+import { bracketMarkerArms, bracketMarkerHeldBack, prefixTitleArms, qaFixtureArms, qaFixtureHeldBack } from '@/lib/title-judgement'
 
 export const PARTNER_ROLE = 'PARTNER'
 export const PARTNER_PAGE_SIZE = 40
@@ -242,7 +242,17 @@ function vendorSeparatorClass(chars: string[]): string {
   return chars.map((ch) => ('\\[]^-'.includes(ch) ? `\\${ch}` : ch)).join('')
 }
 function vendorPhraseRegex(phrase: string): RegExp {
-  return new RegExp(`(^|[${vendorSeparatorClass(VENDOR_PHRASE_LEADING)}])${phrase}([${vendorSeparatorClass(VENDOR_PHRASE_TRAILING)}]|$)`)
+  // Internal separator RUNS (RED 808 M1): "test\tevent",
+  // "test  event" and "test\u00a0event" are the same vendor
+  // phrase as "test event" — the words join on any run of
+  // whitespace (tab, NBSP, thin/narrow/ideographic spaces
+  // included) or underscore. The SQL arms carry the common
+  // single-separator spellings (tab, double space, NBSP)
+  // with common fences; an exotic internal run or fence is
+  // JS-held/SQL-live, the safe direction.
+  const joined = phrase.split(' ')
+    .join(String.raw`[ \t\n\r\u00a0\u2009\u202f\u3000_]+`)
+  return new RegExp(`(^|[${vendorSeparatorClass(VENDOR_PHRASE_LEADING)}])${joined}([${vendorSeparatorClass(VENDOR_PHRASE_TRAILING)}]|$)`)
 }
 const VENDOR_TEST_PHRASES = VENDOR_TEST_PHRASE_TEXT.map(vendorPhraseRegex)
 const VENDOR_TEST_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']
@@ -260,7 +270,11 @@ export function titleHeldBack(title: string | null | undefined): boolean {
   // exactly as the SQL arms below hold them, and genuine
   // "[Testing] Workshop" / "[QAGOMA] After Dark" stay live.
   if (bracketMarkerHeldBack(title, { includeApp: true })) return true
+  // QA-fixture titles (RED 808 M2), same grammar as the
+  // public surfaces.
+  if (qaFixtureHeldBack(title)) return true
   const text = (title ?? '').trim().toLowerCase()
+    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, ' ')
   if (!text) return false
   return text === 'test'
     || text.startsWith('test ')
@@ -280,6 +294,10 @@ export function titleHeldBack(title: string | null | undefined): boolean {
     || text.startsWith('qa test–')
     || text.startsWith('qa test—')
     || text.includes('private event')
+    // Prefix markers on separator runs (RED 808 M1/L3):
+    // "test\tgig", "qa  test gig", "app\u00a0test gig" hold
+    // exactly as their single-space spellings do.
+    || /^(?:test|qa[\s\u00a0]+test|app[\s\u00a0]+test)(?:[\s\u00a0\-:]|$)/.test(text)
 }
 
 export function titleHeldBackWhere(): Prisma.EventWhereInput {
@@ -299,6 +317,39 @@ export function titleHeldBackWhere(): Prisma.EventWhereInput {
     // Bracket markers wherever positioned (RED 805 M1),
     // app-test vendor extension included.
     ...bracketMarkerArms({ includeApp: true }),
+    // QA-fixture titles (RED 808 M2).
+    ...qaFixtureArms(),
+    // Prefix markers on common separator runs (RED 808
+    // M1/L3), direct startsWith arms; a leading trim on
+    // top of a run spelling is the declared JS-held/
+    // SQL-live residual.
+    ...['test\t', 'test  ', 'test\u00a0', 'qa\ttest', 'qa  test',
+      'qa\u00a0test', 'app\ttest', 'app  test', 'app\u00a0test',
+    ].map((prefix) => ({
+      title: { startsWith: escapeLikePattern(prefix), mode: 'insensitive' as const },
+    })),
+    // Vendor phrases on common internal separators (RED 808
+    // M1): tab, double space and NBSP spellings with the
+    // common fences — whole title, space/bracket-fenced,
+    // title-edge. Other fences stay JS-held/SQL-live.
+    ...VENDOR_TEST_PHRASE_TEXT.flatMap((phrase) =>
+      ['\t', '  ', '\u00a0'].flatMap((sep) => {
+        const variant = phrase.split(' ').join(sep)
+        return [
+          { title: { equals: variant, mode: 'insensitive' as const } },
+          { title: { startsWith: escapeLikePattern(`${variant} `), mode: 'insensitive' as const } },
+          { title: { startsWith: escapeLikePattern(`${variant}]`), mode: 'insensitive' as const } },
+          { title: { startsWith: escapeLikePattern(`${variant})`), mode: 'insensitive' as const } },
+          { title: { endsWith: escapeLikePattern(` ${variant}`), mode: 'insensitive' as const } },
+          { title: { endsWith: escapeLikePattern(`[${variant}`), mode: 'insensitive' as const } },
+          { title: { endsWith: escapeLikePattern(`(${variant}`), mode: 'insensitive' as const } },
+          { title: { contains: escapeLikePattern(` ${variant} `), mode: 'insensitive' as const } },
+          { title: { contains: escapeLikePattern(`[${variant}]`), mode: 'insensitive' as const } },
+          { title: { contains: escapeLikePattern(`(${variant})`), mode: 'insensitive' as const } },
+          { title: { contains: escapeLikePattern(` ${variant}]`), mode: 'insensitive' as const } },
+          { title: { contains: escapeLikePattern(`[${variant} `), mode: 'insensitive' as const } },
+        ]
+      })),
     { title: { contains: escapeLikePattern('test test'), mode: 'insensitive' } },
     { title: { contains: escapeLikePattern('private event'), mode: 'insensitive' } },
     // Vendor test/trial phrases, mirroring titleHeldBack exactly: the phrase is the

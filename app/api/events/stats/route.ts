@@ -55,7 +55,7 @@ const cachedStats = unstable_cache(async (city: string, day: string) => {
     categories: [...byCategory.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     lastRefresh: lastRefresh?.endedAt?.toISOString() ?? null,
   }
-}, ['event-stats-v17'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+}, ['event-stats-v18'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 export async function GET(request: NextRequest) {
   try {

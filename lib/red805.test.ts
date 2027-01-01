@@ -290,7 +290,17 @@ test('L4 census: generated LIKE values escaped across every surface', () => {
   assert.equal(sourcePattern.test('my_source2: held'), false, 'bounded separator: prefix source does not match')
 })
 
-test('L4 source census: every LIKE arm in the codebase is escaped or a literal', () => {
+// Boundary (RED 808 P2): this is a line-shaped source
+// census. It classifies LIKE arms written on one line in
+// lib/app/components/scripts; a multiline arm, a template
+// literal spanning lines, or a value computed into a
+// variable before the arm is outside its shape and is
+// NOT claimed covered — the generated-arm collect above
+// (behavioural, over the built where-objects) is the
+// proof for the builder surfaces, and red808 pins the
+// builder files with a multiline scan. No "everywhere"
+// claim is made for shapes neither census enumerates.
+test('L4 source census: every one-line LIKE arm in the codebase is escaped or a literal', () => {
   const root = new URL('../', import.meta.url).pathname
   const offenders: string[] = []
   let scanned = 0
@@ -323,7 +333,7 @@ test('L4 source census: every LIKE arm in the codebase is escaped or a literal',
     try { walk(join(root, top), top) } catch { /* sparse checkout */ }
   }
   assert.ok(scanned > 60, `LIKE arm lines scanned ${scanned}`)
-  assert.deepEqual(offenders, [], 'no unescaped generated LIKE value anywhere')
+  assert.deepEqual(offenders, [], 'no unescaped generated LIKE value in the one-line shapes this census enumerates')
   // The one named-constant arm carries no wildcard.
   assert.match(read('./images/display-backfill.ts'),
     /HOME_PASSTHROUGH_HANDLE = '[0-9a-f-]+'/, 'passthrough handle is a wildcard-free literal')
@@ -349,13 +359,13 @@ test('L4 source census: every LIKE arm in the codebase is escaped or a literal',
 
 // ---- Cache keys bumped with the judgement change ----
 test('judgement cache keys bumped this slice (RED 805)', () => {
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v30'/, 'featured key')
-  assert.match(read('./board-feed.ts'), /'board-events-v34'/, 'board key')
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v17'/, 'stats key')
-  assert.match(read('./event-detail.ts'), /'event-core-v37'/, 'event core key')
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v31'/, 'featured key')
+  assert.match(read('./board-feed.ts'), /'board-events-v35'/, 'board key')
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v18'/, 'stats key')
+  assert.match(read('./event-detail.ts'), /'event-core-v38'/, 'event core key')
   const seo = read('./seo-server.ts')
-  for (const key of ['landing-data-v16', 'topic-total-v13', 'city-suburbs-v14',
-    'city-suburb-totals-v14', 'guide-model-v17']) {
+  for (const key of ['landing-data-v17', 'topic-total-v14', 'city-suburbs-v15',
+    'city-suburb-totals-v15', 'guide-model-v18']) {
     assert.ok(seo.includes(`'${key}'`), `seo key ${key}`)
   }
 })

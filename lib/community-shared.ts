@@ -11,7 +11,7 @@ import { stripTrackingParams } from '@/lib/listing-link'
 import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHEN_KEYS, type WhenKey } from '@/lib/seo'
 import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 import { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
-import { bracketMarkerArms, bracketMarkerHeldBack } from '@/lib/title-judgement'
+import { bracketMarkerArms, bracketMarkerHeldBack, qaFixtureArms, qaFixtureHeldBack } from '@/lib/title-judgement'
 
 export { isCancelledStatus, isStatusSqlHidden, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER, escapeLikePattern } from '@/lib/status-judgement'
 
@@ -141,6 +141,9 @@ const HELD_BACK_TITLE_ARMS = [
   // Bracket markers (RED 805 M1): [qa]/[test]/[model pending]
   // wherever positioned, generated from lib/title-judgement.
   ...bracketMarkerArms(),
+  // QA-fixture titles (RED 808 M2): "QA Rerun …" and kin,
+  // fixture-shaped so genuine "QA: …" Q&A nights stay live.
+  ...qaFixtureArms(),
   ...['test test', 'private event',
     'private party', 'private parties', 'private function', 'private gathering',
     'invite only', 'invites only', 'invitation only', 'by invitation',
@@ -642,22 +645,32 @@ function splitTeamAgeRemainder(remainder: string): string | null {
       rest = rest.slice(ensemble.length)
       continue
     }
-    const age = rest.match(/^(under|u)(\d{1,2})(s|[a-z])?/)
-    if (age && Number(age[2]) >= 5) {
-      // A division letter (u12a) is consumed only when what
-      // follows it can continue the tail — the end, an
-      // ensemble, another age-grade, a div token or a known
-      // trailing event word — so u12live reads U12 Live and
-      // u12band reads U12 Band, never U12l Ive / U12b And.
-      let tail = age[3] ?? ''
-      if (tail && tail !== 's') {
-        const after = rest.slice(age[0].length)
-        const continues = !after
+    const age = rest.match(/^(under|u)(\d{1,2})(s|[a-z]{1,2})?/)
+    // School ages only (RED 808 L4): u40/under40/u99 joined
+    // forms are adult grades and never split into a school
+    // team; the whole organiser stays public.
+    if (age && Number(age[2]) >= 5 && Number(age[2]) <= 18) {
+      // Division letters (u12a, u12ab — RED 808 L1) are
+      // consumed only when what follows them can continue
+      // the tail — the end, an ensemble, another age-grade,
+      // a div token or a known trailing event word — so
+      // u12live reads U12 Live and u12band reads U12 Band,
+      // never U12l Ive / U12b And. The longest letter tail
+      // that continues wins (u12ab at the end is U12AB).
+      const continuesAfter = (consumed: number) => {
+        const after = rest.slice(consumed)
+        return !after
           || JOINED_ENSEMBLES.some((candidate) => after.startsWith(candidate))
           || /^(?:under|u)\d{1,2}/.test(after)
           || /^div(?:ision)?\d/.test(after)
           || /^(?:live|presents|night|gala|concert|show|party|festival|tour)\d*$/.test(after)
-        if (!continues) tail = ''
+      }
+      let tail = age[3] ?? ''
+      if (tail && tail !== 's') {
+        const base = age[1].length + age[2].length
+        if (!continuesAfter(base + tail.length)) {
+          tail = tail.length === 2 && continuesAfter(base + 1) ? tail.slice(0, 1) : ''
+        }
       }
       const label = age[1] === 'under' ? `Under ${age[2]}` : `U${age[2]}`
       parts.push(tail === 's' ? `${label}s` : tail ? `${label}${tail.toUpperCase()}` : label)
@@ -665,11 +678,42 @@ function splitTeamAgeRemainder(remainder: string): string | null {
       seenAge = true
       continue
     }
-    const div = rest.match(/^div(ision)?(\d{1,2})/)
+    const div = rest.match(/^div(ision)?(\d{1,2})([a-z])?/)
     if (div) {
-      parts.push(div[1] ? `Division ${div[2]}` : `Div ${div[2]}`)
-      rest = rest.slice(div[0].length)
+      // Division letter joined (RED 808 L1): division1a /
+      // div1a split as "Division 1A" / "Div 1A" when the
+      // letter ends or continues the tail; div1live keeps
+      // its letter for the trailing word instead.
+      let letter = div[3] ?? ''
+      if (letter) {
+        const after = rest.slice(div[0].length)
+        const continues = !after
+          || JOINED_ENSEMBLES.some((candidate) => after.startsWith(candidate))
+          || /^(?:under|u)\d{1,2}/.test(after)
+          || /^div(?:ision)?\d/.test(after)
+        if (!continues) letter = ''
+      }
+      parts.push(`${div[1] ? 'Division' : 'Div'} ${div[2]}${letter.toUpperCase()}`)
+      rest = rest.slice(div[1] ? 8 : 3).slice(div[2].length + letter.length)
       continue
+    }
+    // Bare age-grade joined (RED 808 L1): band12a / 12ab
+    // split as "12A" / "12AB" exactly as the spaced forms
+    // judge. 10s is the decade, never an age plural.
+    const bare = rest.match(/^(1[0-8]|[5-9])(s|[a-z]{1,2})/)
+    if (bare && !(bare[1] === '10' && bare[2] === 's')) {
+      const after = rest.slice(bare[0].length)
+      const continues = !after
+        || JOINED_ENSEMBLES.some((candidate) => after.startsWith(candidate))
+        || /^(?:under|u)\d{1,2}/.test(after)
+        || /^div(?:ision)?\d/.test(after)
+        || /^(?:live|presents|night|gala|concert|show|party|festival|tour)\d*$/.test(after)
+      if (continues) {
+        parts.push(`${bare[1]}${bare[2] === 's' ? 's' : bare[2].toUpperCase()}`)
+        rest = after
+        seenAge = true
+        continue
+      }
     }
     if (seenAge) {
       const trailing = rest.match(/^[a-z]{2,}\d{0,4}/)
@@ -837,7 +881,24 @@ const SCHOOL_TEAM_ORGANISER = new RegExp(
 // 80s/90s/70s), and u/under grades start at 5, so
 // "Tigers Band 80s Night" and "Tigers Band U2 Tribute"
 // stay public ensembles while "Tigers Band U12A" judges.
-const AGE_GRADE_TAIL = /\b(?:u[-\s]?(?:0?[5-9]|[1-9]\d)(?:s|[a-z])?|under[-\s]?(?:0?[5-9]|[1-9]\d)(?:s|[a-z])?|(?:[5-9]|1[0-8])(?:s|[a-z])|div(?:ision)?[-\s]?\d{1,2}|division\s+[a-z])\b/i
+// RED 808 L1/L4 rulings on this grammar:
+//  - two division letters judge ("Band U12AB"), a division
+//    number with its letter judges ("Band Division 1A",
+//    "Band Div 1A"), and a spaced division letter judges
+//    ("Band 12 A", "Band U12 A");
+//  - adult grades do NOT judge: u/under grades are school
+//    ages 5-18 only, so "Band U40", "Band Under 40" and
+//    "Band U99" (masters/adult grades) stay public whole.
+//    U19+ is declared adult/youth beyond school age;
+//  - a bare decade does NOT judge: "Band 10s Night" is a
+//    decade ensemble like 80s/90s, so the bare plural arm
+//    excludes 10s (12s/15s age plurals still judge);
+//  - division-only tails ("Band Division 1", "Band Div 1")
+//    still judge — declared accepted trade: division
+//    naming in an institution+team organiser is the school
+//    signal this grammar exists for, and an adult ensemble
+//    billed that way is the cost, as with "QA Test — …".
+const AGE_GRADE_TAIL = /\b(?:(?:u|under)[-\s]?(?:0?[5-9]|1[0-8])(?:s|[a-z]{1,2}|\s[a-z])?|(?:[5-9]|1[0-8])[a-z]{1,2}|(?:[5-9]|1[1-8])s|(?:[5-9]|1[0-8])\s[a-z]|div(?:ision)?[-\s]?\d{1,2}(?:[a-z]|\s[a-z])?|division\s+[a-z])\b/i
 const ENSEMBLE_SHAPED_TAIL = /^\s+(?:band|theatre company|theater company|theatre|theater|company|collective|choir|orchestra|ensemble|society|records|label|tribute band|tribute show)\b/i
 const PRO_TEAM_HEAD = /^st george (?:illawarra )?dragons((?:\s+[\w'’-]+)*)$/
 const PRO_TEAM_TAIL = /^(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra|wollongong|foundation|community|supporters|supporter|charity|junior|group|trust))*$/
@@ -1174,14 +1235,31 @@ export function publicOrganiserName(name: string | null | undefined): string | n
     // Band") — judgement and generalisation agree by
     // construction.
     const HEAD_SEP = String.raw`(?:${BARE_SEP}|${ourLadyHead(SEP)}|(?:st|saint)\.?${SEP}mary${SEP}mac\s?killop|(?:st|saint)\.?${SEP}${SAINT_ALT})(?:${SEP}(?:primary${SEP}school|high${SEP}school|college|primary|school|academy|grammar|secondary|high))?`
-    const extracted = split.match(new RegExp(
+    // Bracket/quote heads (RED 808 L2): "(Holy Cross)
+    // Tigers U12" and quoted heads judge on the normalised
+    // form, so extraction runs on the bracket/quote-stripped
+    // form judgement saw — the raw bracketed head must not
+    // ride out because the anchored head pattern missed it.
+    const cleanSplit = split.replace(/[\[\](){}"'‘’“”«»]/g, ' ')
+      .replace(/\s+/g, ' ').trim()
+    const extracted = cleanSplit.match(new RegExp(
       String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?(${TEAM_ALT.slice(3, -1)})((?:${SEP}[\w'’-]+)*)$`, 'i'))
     if (extracted) return `the school ${capitaliseWord(extracted[1])}${extracted[2] ?? ''}`
-    return split.replace(
+    const generalised = cleanSplit.replace(
       new RegExp(String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?`, 'i'),
       'the school ')
+    // Fail closed (RED 808 L2): judged a school team but
+    // the institution could not be extracted — withhold the
+    // name behind the generic form, never return it raw.
+    return generalised === cleanSplit ? 'the school' : generalised
   }
-  return schoolContentTreatment({ organiserName: joined }) ? redactSchoolNames(joined) : joined
+  if (schoolContentTreatment({ organiserName: joined })) {
+    const redacted = redactSchoolNames(joined)
+    // Fail closed (RED 808 L2): judged, but redaction left
+    // the name untouched — the generic form, never raw.
+    return redacted === joined ? 'the school' : redacted
+  }
+  return joined
 }
 
 /** Ingested listings pass through. Community listings hide the street unless the organiser opted in, and school listings always do. */
@@ -1404,6 +1482,10 @@ export function titleHeldBack(title: string | null | undefined): boolean {
   // "[model" arm was dead and unconfirmed-model rows were
   // reachable by id through every JS-only door.
   if (bracketMarkerHeldBack(raw)) return true
+  // QA-fixture titles (RED 808 M2), same grammar as the SQL
+  // arms, so the detail/image/saved doors hold the fixture
+  // row the board arms hold.
+  if (qaFixtureHeldBack(raw)) return true
   const normalised = normaliseTitleForJudgement(raw)
   const separatorVariant = normaliseTitleSeparatorVariant(raw)
   return HELD_BACK_TITLE_TEXT.test(normalised)

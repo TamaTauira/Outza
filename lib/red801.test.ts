@@ -261,9 +261,9 @@ test('L5 judgement cache keys bumped this slice', () => {
   const featured = readFileSync(new URL('../app/api/featured/route.ts', import.meta.url), 'utf8')
   const board = readFileSync(new URL('./board-feed.ts', import.meta.url), 'utf8')
   const stats = readFileSync(new URL('../app/api/events/stats/route.ts', import.meta.url), 'utf8')
-  assert.match(featured, /'featured-v30'/, 'featured key bumped')
-  assert.match(board, /'board-events-v34'/, 'board key bumped')
-  assert.match(stats, /'event-stats-v17'/, 'stats key bumped')
+  assert.match(featured, /'featured-v31'/, 'featured key bumped')
+  assert.match(board, /'board-events-v35'/, 'board key bumped')
+  assert.match(stats, /'event-stats-v18'/, 'stats key bumped')
 })
 
 // ---- L6 organiser ensemble, both directions ----
