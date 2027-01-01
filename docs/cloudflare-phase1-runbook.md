@@ -15,8 +15,9 @@ revalidation queue + DO sharded tag cache),
 wrapper, the app Worker's entrypoint), `wrangler.jsonc` (app Worker
 `vibepeep-staging`), `wrangler.cron.jsonc` +
 `cloudflare/cron-worker.ts` (26 triggers, all disabled, gated
-`/health`), `cloudflare/prisma-hyperdrive.ts` (adapter wiring ready
-to bind, not yet imported), `lib/sharp-stub.cjs` (CF-build-only),
+`/health`), `cloudflare/prisma-hyperdrive.ts` (pointer to the wired
+adapter leg; implementation in `lib/db-hyperdrive.ts`,
+decision record `docs/cloudflare-prisma.md`), `lib/sharp-stub.cjs` (CF-build-only),
 CF-gated `next.config.js` changes (sharp alias, unoptimized images,
 noindex-everywhere), `cloudflare/assets-headers` (asset noindex),
 `cf:*` package scripts, `tsconfig.cloudflare.json`, tsconfig/
@@ -54,14 +55,15 @@ reachable from a public, indexable hostname.
    not offer the toggle, and an assumed-disabled cache is the
    auth read-after-write hazard this step exists to prevent.
    Nothing binds to the config yet.
-4. **Prisma adapter leg.** Its own PR (version migration +
-   `lib/db.ts` wiring per `cloudflare/prisma-hyperdrive.ts`),
-   exact-head CI green before merge (pre-merge gate below).
-5. **Bind.** Only with 1 verified, 3 readback-verified, and 4
-   landed: uncomment the `hyperdrive` block in `wrangler.jsonc`
-   with the verified config ID, set any secrets the adapter leg
-   proves necessary (see Secrets), redeploy, and run the smoke
-   checks including `/api/health` turning 200.
+4. **Prisma adapter leg.** Landed on this branch 2 Jan 2027
+   (Prisma 6.19.3 dual-generator + adapter-pg wiring,
+   `docs/cloudflare-prisma.md`); exact-head CI green before
+   merge (pre-merge gate below). Prisma 7.x remains its own
+   leg and a production-cutover gate.
+5. **Bind.** Done in config: `wrangler.jsonc` carries the
+   `HYPERDRIVE` binding (verified config ID); no
+   `DATABASE_URL` secret is set or needed. Next deploy runs
+   the smoke checks including `/api/health` turning 200.
 
 Forbidden at every step before 5: binding the Neon clone, setting
 `DATABASE_URL` on either Worker, enabling any cron job, setting

@@ -1,14 +1,26 @@
 import { PrismaClient } from '@prisma/client'
 import { pooledDatabaseUrl } from '@/lib/db-url'
+import { createHyperdriveClient, hyperdriveConnectionString } from '@/lib/db-hyperdrive'
 import { opsReadDatabaseRole } from '@/lib/ops/read-auth'
 
 let client: PrismaClient | null = null
 
 function db(): PrismaClient {
   if (!client) {
-    const raw = process.env.DATABASE_URL_READONLY?.trim() || process.env.DATABASE_URL
-    const url = pooledDatabaseUrl(raw, { connectionLimit: 1, poolTimeoutSeconds: 10 })
-    client = new PrismaClient(url ? { datasources: { db: { url } } } : undefined)
+    // Cloudflare Phase 1 (Prisma adapter leg): on Workers the
+    // HYPERDRIVE binding is the only database route (DATABASE_URL
+    // withheld; the read-only role split does not exist behind
+    // Hyperdrive, whose config carries its own credentials).
+    // Everywhere else the read-only URL selection below is the
+    // pre-leg path, unchanged. See lib/db-hyperdrive.ts.
+    const hyperdrive = hyperdriveConnectionString()
+    if (hyperdrive) {
+      client = createHyperdriveClient(hyperdrive, 1)
+    } else {
+      const raw = process.env.DATABASE_URL_READONLY?.trim() || process.env.DATABASE_URL
+      const url = pooledDatabaseUrl(raw, { connectionLimit: 1, poolTimeoutSeconds: 10 })
+      client = new PrismaClient(url ? { datasources: { db: { url } } } : undefined)
+    }
   }
   return client
 }

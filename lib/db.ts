@@ -2,13 +2,17 @@ import 'server-only'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { PrismaClient } from '@prisma/client'
 import { INTERACTIVE_CONNECTION_LIMIT, JOB_CONNECTION_LIMIT, POOL_TIMEOUT_SECONDS, pooledDatabaseUrl, primaryDatabaseUrl } from './db-url'
-
-const globalForPrisma = globalThis as unknown as {
-  prisma?: PrismaClient
-  jobPrisma?: PrismaClient
-}
+import { createHyperdriveClient, hyperdriveConnectionString } from './db-hyperdrive'
 
 function clientFor(connectionLimit: number): PrismaClient {
+  // Cloudflare Phase 1 (Prisma adapter leg): on Workers with the
+  // HYPERDRIVE binding bound, connect through Hyperdrive via
+  // @prisma/adapter-pg — DATABASE_URL is withheld there and is
+  // neither required nor consulted. Everywhere else (Vercel,
+  // local, build) the binding is absent and construction is the
+  // pre-leg path below, unchanged. See lib/db-hyperdrive.ts.
+  const hyperdrive = hyperdriveConnectionString()
+  if (hyperdrive) return createHyperdriveClient(hyperdrive, connectionLimit)
   // F-13 / B-1 stage 1: prefer DATABASE_URL_RUNTIME (the least-privilege
   // runtime role) when it is set; primaryDatabaseUrl returns
   // DATABASE_URL untouched when it is not, so the fallback path is the
@@ -20,17 +24,51 @@ function clientFor(connectionLimit: number): PrismaClient {
   return new PrismaClient(url ? { datasources: { db: { url } } } : undefined)
 }
 
-// One interactive client and one job client per warm Fluid instance.
-// Refresh, the quality pass and the image pass run for minutes on the same
-// process that serves event pages. They take the job client, via the async
-// context below, so a long ingest cannot hold the connections page reads need.
-// Both clients' sessions carry the database-side statement_timeout set on
-// the role (see SERVER_STATEMENT_TIMEOUT_MS in lib/db-url.ts).
-export const interactivePrisma = globalForPrisma.prisma ?? clientFor(INTERACTIVE_CONNECTION_LIMIT)
-export const jobPrisma = globalForPrisma.jobPrisma ?? clientFor(JOB_CONNECTION_LIMIT)
+// One interactive client and one job client per warm instance
+// (Fluid on Vercel, isolate on Workers). Refresh, the quality pass
+// and the image pass run for minutes on the same process that
+// serves event pages. They take the job client, via the async
+// context below, so a long ingest cannot hold the connections page
+// reads need. Both clients' sessions carry the database-side
+// statement_timeout set on the role (see
+// SERVER_STATEMENT_TIMEOUT_MS in lib/db-url.ts).
+//
+// Construction is lazy (first property access), not at import
+// time: on Workers the Hyperdrive binding only exists inside a
+// request context, so an import-time client could never see it —
+// and constructing the native-engine client there would throw.
+// PrismaClient does not connect in its constructor, so on Vercel
+// deferring construction to first use changes only when the env
+// is read, not connection behaviour. The real clients are cached
+// on globalThis so dev HMR cannot leak pools, as before.
+type ClientSlot = { client?: PrismaClient }
 
-globalForPrisma.prisma = interactivePrisma
-globalForPrisma.jobPrisma = jobPrisma
+const globalForPrisma = globalThis as unknown as {
+  prismaSlot?: ClientSlot
+  jobPrismaSlot?: ClientSlot
+}
+
+const interactiveSlot: ClientSlot = globalForPrisma.prismaSlot ?? {}
+const jobSlot: ClientSlot = globalForPrisma.jobPrismaSlot ?? {}
+globalForPrisma.prismaSlot = interactiveSlot
+globalForPrisma.jobPrismaSlot = jobSlot
+
+function lazyClient(slot: ClientSlot, connectionLimit: number): PrismaClient {
+  return new Proxy({} as PrismaClient, {
+    get(_target, prop) {
+      const client = (slot.client ??= clientFor(connectionLimit))
+      const value = Reflect.get(client, prop, client)
+      return typeof value === 'function' ? value.bind(client) : value
+    },
+    has(_target, prop) {
+      const client = (slot.client ??= clientFor(connectionLimit))
+      return Reflect.has(client, prop)
+    },
+  })
+}
+
+export const interactivePrisma = lazyClient(interactiveSlot, INTERACTIVE_CONNECTION_LIMIT)
+export const jobPrisma = lazyClient(jobSlot, JOB_CONNECTION_LIMIT)
 
 const jobContext = new AsyncLocalStorage<PrismaClient>()
 
