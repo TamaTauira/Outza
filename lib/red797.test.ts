@@ -12,7 +12,7 @@ import {
 } from './community-shared'
 import {
   CANCELLED_NEGATORS, CANCELLED_SEPARATORS, CANCELLED_STEMS,
-  NEGATED_CANCELLED_SPELLINGS, NOT_CANCELLED_STATUS_WHERE,
+  NEGATED_CANCELLED_SPELLINGS, NOT_CANCELLED_STATUS_WHERE_ARMS, isStatusSqlHidden,
 } from './status-judgement'
 import { sourceLabel, statusInfo } from './quality'
 import { publicListingWhere, statusWhere } from './partner-scope'
@@ -29,6 +29,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   if (Array.isArray(w.OR)) return w.OR.some((arm) => evalStatusWhere(arm, status))
   if (Array.isArray(w.AND)) return w.AND.every((arm) => evalStatusWhere(arm, status))
   if (w.NOT) return !evalStatusWhere(w.NOT, status)
+  if ('statusSqlHidden' in w) return isStatusSqlHidden(status) === w.statusSqlHidden
   if (w.status && typeof w.status === 'object') {
     const cond = w.status as Record<string, unknown>
     if (typeof cond.contains === 'string') return status.toLowerCase().includes(cond.contains.toLowerCase())
@@ -39,7 +40,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   }
   return true
 }
-const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE, status)
+const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE_ARMS, status)
 
 // ---- M-a cancelled: one judgement, SQL derived, corpus parity ----
 test('M-a cancelled corpus: JS judgement and SQL arm agree', () => {

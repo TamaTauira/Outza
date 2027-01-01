@@ -3,13 +3,13 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  HELD_BACK_TITLE_NOT, PUBLIC_EVENT_AND, isPublicEventRow,
+  HELD_BACK_TITLE_ARMS, PUBLIC_EVENT_AND, isPublicEventRow,
   isSchoolEnsembleOrganiser, isSchoolTeamOrganiser, publicAddressMatch,
   publicDescriptionMatch, publicImageAllowed, publicOrganiserName,
   publicVenueMatch, redactCommunityPublic, redactSchoolNames,
   savedRowTombstoned, schoolContentTreatment, titleHeldBack,
 } from './community-shared'
-import { CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from './status-judgement'
+import { CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE_ARMS, escapeLikePattern } from './status-judgement'
 import {
   partnerListWhere, partnerScopeWhere, parsePartnerFilters,
   titleHeldBack as partnerTitleHeldBack, titleHeldBackWhere,
@@ -65,7 +65,7 @@ function compileTitleArms(where: unknown): TitleArm[] {
   walk(where)
   return arms
 }
-const communityArms = compileTitleArms(HELD_BACK_TITLE_NOT)
+const communityArms = compileTitleArms({ NOT: { OR: HELD_BACK_TITLE_ARMS } })
 const partnerArms = compileTitleArms(titleHeldBackWhere())
 const sqlHeldBack = (title: string) => communityArms.some((arm) => arm(title))
 const partnerSqlHeldBack = (title: string) => partnerArms.some((arm) => arm(title))
@@ -256,9 +256,9 @@ test('L4 census: generated LIKE values escaped across every surface', () => {
     isFree: false, maxPrice: null, isLGBTI: false, dateFrom: '', dateTo: '',
     sortBy: 'date', city: 'Canberra', promoterId: '',
   }
-  collect(HELD_BACK_TITLE_NOT)
+  collect({ NOT: { OR: HELD_BACK_TITLE_ARMS } })
   collect(PUBLIC_EVENT_AND)
-  collect(NOT_CANCELLED_STATUS_WHERE)
+  collect(NOT_CANCELLED_STATUS_WHERE_ARMS)
   collect(CHEAP_NOT_CANCELLED_PREFILTER)
   collect(titleHeldBackWhere())
   collect(partnerScopeWhere([{ sourceKey: 'x', hostPatterns: ['a_b.example.com'] }]))

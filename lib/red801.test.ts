@@ -7,7 +7,7 @@ import {
 } from './community-shared'
 import {
   CHEAP_NOT_CANCELLED_PREFILTER, NEGATED_CANCELLED_SPELLINGS,
-  NON_CANCELLED_ALLOWLIST_SPELLINGS, NOT_CANCELLED_STATUS_WHERE,
+  NON_CANCELLED_ALLOWLIST_SPELLINGS, NOT_CANCELLED_STATUS_WHERE_ARMS,
   isCancelledStatus,
 } from './status-judgement'
 import {
@@ -49,7 +49,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   }
   return true
 }
-const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE, status)
+const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE_ARMS, status)
 const titleCase = (v: string) => v.split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')
 
 // ---- M1 school-team organiser: every institution form ----
@@ -184,8 +184,10 @@ test('M2 cheap prefilter never hides a JS-live status', () => {
     assert.equal(isCancelledStatus(status), true, `JS cancelled ${status}`)
   }
   const featured = readFileSync(new URL('../app/api/featured/route.ts', import.meta.url), 'utf8')
-  assert.ok(!featured.includes('NOT_CANCELLED_STATUS_WHERE'),
-    'featured loader carries no full status arm')
+  assert.ok(featured.includes('NOT_CANCELLED_STATUS_WHERE'),
+    'featured loader carries the full judgement as the statusSqlHidden flag (saturation fix-forward)')
+  assert.ok(!featured.includes('CHEAP_NOT_CANCELLED_PREFILTER'),
+    'featured loader no longer pays the cheap prefilter arms')
   assert.ok(!featured.includes('PUBLIC_DISCOVERY_AND'),
     'featured loader carries no discovery arm')
   assert.match(featured, /featuredPool/, 'pools refill under JS judgement')

@@ -13,7 +13,7 @@ import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 import { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
 import { bracketMarkerArms, bracketMarkerHeldBack, INVISIBLE_CHARS, qaFixtureArms, qaFixtureHeldBack, qaFixtureRescueArms } from '@/lib/title-judgement'
 
-export { isCancelledStatus, isStatusSqlHidden, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER, escapeLikePattern } from '@/lib/status-judgement'
+export { isCancelledStatus, isStatusSqlHidden, NOT_CANCELLED_STATUS_WHERE, NOT_CANCELLED_STATUS_WHERE_ARMS, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER, escapeLikePattern } from '@/lib/status-judgement'
 
 export const COMMUNITY_SECTIONS = [
   { key: 'garage-sales', label: 'Garage sales', short: 'Garage sale', blurb: 'Driveway treasures, moving sales and the good kind of clutter.', boardCategory: 'Community', subTags: [] as string[] },
@@ -101,21 +101,17 @@ const TITLE_SEPARATORS = [' ', '\t', '_', '-', ':', '.', '|', '/', '(', ')', '\u
 // while JS showed them. RED 809: QA-fixture vocabulary
 // widened in an economical space-separated SQL shape (98
 // arms) and U+034F bracket specimens added; the whole
-// HELD_BACK_TITLE_ARMS list was 499 arms, inside the
-// RED 791 <500 budget the featured cold fill depended on.
-// RED 811 M1: featured no longer carries this list at
-// all (FEATURED_PUBLIC_EVENT_AND below carries a cheap
-// title prefilter + JS judgement + refill, the RED 801 M2
-// status precedent), so the <500 ceiling's binding
-// constraint is gone; the list is 554 arms including the
-// 26 genuine-industry rescue arms (RED 811 L3), after
-// removing 9 arms subsumed by a shorter arm (the
-// duplicate 'qa test ' and the double-space/' - '/dash
-// spellings a plain 'test '/'qa test ' prefix already
-// matches — zero behaviour change, pinned in
-// lib/red811.test.ts). Board/stats/SEO/Local queries
-// still carry the list; staged timings in the RED 811
-// report addendum measure that cost. Unicode-dash
+// HELD_BACK_TITLE_ARMS list is 499 arms. RED 811 M1 took
+// it off the featured loader (FEATURED_PUBLIC_EVENT_AND
+// below carries a cheap title prefilter + JS judgement +
+// refill); saturation leg A then materialised it into
+// heldBackByTitle for every other surface, so no public
+// query evaluates the list per row any more. RED 811's
+// removal of 9 subsumed arms is NOT carried here: it was
+// zero-behaviour economy, and the trigger/generated SQL
+// are pinned to the 499-arm list (drift fails CI). The
+// 26 genuine-industry rescue arms (RED 811 L3) ride the
+// filter shape below, not the flag. Unicode-dash
 // runs, double spaces and ' - ' left the PHRASE separator
 // list only — TITLE_SEPARATORS (the startsWith arms) still
 // carries '  ', ' - ', '\u2014' and '\u2013', because a
@@ -136,20 +132,64 @@ const TITLE_SEPARATORS = [' ', '\t', '_', '-', ':', '.', '|', '/', '(', ')', '\u
 // equals arms are equality, not LIKE, and ride literal.
 const PHRASE_SEPARATORS = [' ', '\t', '-', '_', '.', '|', '/', '\\', ':', ';', '\u00a0', '\u200b']
 const toFullwidth = (value: string) => value.replace(/[!-~]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0xfee0)).replace(/ /g, '\u3000')
-const HELD_BACK_TITLE_ARMS = [
-  // Subsumed-arm economy (RED 811 M1): 'test  '/'test - '
-  // are already matched by the 'test ' prefix arm, 'qa
-  // test  '/'qa test - '/'qa test \u2014'/'qa test \u2013'
-  // by 'qa test ', 'test \u2014'/'test \u2013' by 'test ',
-  // and the second 'qa test ' was an exact duplicate —
-  // those 9 arms are gone with zero behaviour change.
+/**
+ * The arm list is no longer evaluated per row in public queries: it is
+ * the definition the heldBackByTitle trigger is generated from
+ * (lib/held-back-flag-sql.ts -> prisma/sql/20270101_held_back_title_flag.sql).
+ * Changing any arm REQUIRES regenerating that SQL, re-running it
+ * (snapshot first) and re-running its backfill BEFORE deploying code
+ * that relies on the new judgement — lib/held-back-flag.test.ts pins
+ * the generated file to this list so drift fails CI.
+ */
+
+/**
+ * Post-trigger held-back arms (RED 811 L1/L3, merged after the
+ * saturation trigger was generated): 38 arms main added via
+ * lib/title-judgement (QA fixture synonyms mock/fake/canary/
+ * synthetic/lorem/dry-run, bounded 'seed', invisible-char
+ * specimens) that the live heldBackByTitle trigger does NOT
+ * evaluate yet. They ride the filter explicitly below so the
+ * SQL judgement equals main's exactly; HELD_BACK_TITLE_ARMS
+ * stays the 499-arm trigger list (generated SQL pinned to
+ * it). Remove this block only after regenerating the trigger
+ * SQL from the full 537-arm list, re-running it snapshot-first
+ * and re-verifying mismatch counts = 0.
+ */
+export const POST_TRIGGER_HELD_ARMS = (() => {
+  const startsWith = (value: string) =>
+    ({ title: { startsWith: escapeLikePattern(value), mode: 'insensitive' as const } })
+  const contains = (value: string) =>
+    ({ title: { contains: escapeLikePattern(value), mode: 'insensitive' as const } })
+  const arms = []
+  for (const word of ['mock', 'fake', 'canary', 'synthetic', 'lorem', 'dry-run']) {
+    arms.push(startsWith(`qa ${word}`), contains(` qa ${word}`),
+      startsWith(`q a ${word}`), startsWith(`qa\u200b${word}`))
+  }
+  arms.push(startsWith('qa dry run'), contains(' qa dry run'),
+    startsWith('q a dry run'), startsWith('qa\u200bdry run'))
+  arms.push(startsWith('qa\u2063rerun'))
+  arms.push(startsWith('qa seed '), startsWith('qa seed-'),
+    startsWith('qa seeds '), contains(' qa seed '),
+    startsWith('q a seed '), startsWith('qa\u200bseed '))
+  arms.push(contains('[te\u2063st'), contains('[te\ufe00st'),
+    contains('[model pen\u2063ding'))
+  return arms
+})()
+const POST_TRIGGER_KEYS = new Set(
+  POST_TRIGGER_HELD_ARMS.map((arm) => JSON.stringify(arm.title)))
+const withoutPostTrigger = <T extends { title: unknown }>(arms: T[]): T[] =>
+  arms.filter((arm) => !POST_TRIGGER_KEYS.has(JSON.stringify(arm.title)))
+
+export const HELD_BACK_TITLE_ARMS = [
   ...TITLE_SEPARATORS.flatMap((sep) => [
-    ...(sep === '  ' || sep === ' - ' ? [] :
-      [{ title: { startsWith: escapeLikePattern(`test${sep}`), mode: 'insensitive' as const } }]),
+    { title: { startsWith: escapeLikePattern(`test${sep}`), mode: 'insensitive' as const } },
     { title: { startsWith: escapeLikePattern(`qa${sep}test${sep}`), mode: 'insensitive' as const } },
   ]),
-  ...TITLE_SEPARATORS.filter((sep) => sep !== ' ' && sep !== '  ' && sep !== ' - ')
-    .map((sep) => ({ title: { startsWith: escapeLikePattern(`qa test${sep}`), mode: 'insensitive' as const } })),
+  ...TITLE_SEPARATORS.map((sep) => ({ title: { startsWith: escapeLikePattern(`qa test${sep}`), mode: 'insensitive' as const } })),
+  { title: { startsWith: escapeLikePattern('qa test \u2014'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('qa test \u2013'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('test \u2014'), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('test \u2013'), mode: 'insensitive' as const } },
   // Leading-space spellings (RED 791 M7): a stored " Private
   // Event" / " Test Gig" must not walk past the startsWith arms.
   ...[' ', '  ', '\t', '\u00a0'].flatMap((lead) => [
@@ -160,10 +200,10 @@ const HELD_BACK_TITLE_ARMS = [
   { title: { equals: 'qa test', mode: 'insensitive' as const } },
   // Bracket markers (RED 805 M1): [qa]/[test]/[model pending]
   // wherever positioned, generated from lib/title-judgement.
-  ...bracketMarkerArms(),
+  ...withoutPostTrigger(bracketMarkerArms()),
   // QA-fixture titles (RED 808 M2): "QA Rerun …" and kin,
   // fixture-shaped so genuine "QA: …" Q&A nights stay live.
-  ...qaFixtureArms(),
+  ...withoutPostTrigger(qaFixtureArms()),
   ...['test test', 'private event',
     'private party', 'private parties', 'private function', 'private gathering',
     'invite only', 'invites only', 'invitation only', 'by invitation',
@@ -180,17 +220,34 @@ const HELD_BACK_TITLE_ARMS = [
 ]
 
 /**
- * The held-back title rule as a standalone NOT, for public queries on a model
- * PUBLIC_EVENT_AND does not fit (LocalListing has no approval-state fields).
+ * The held-back title rule as a standalone filter, for public queries on
+ * a model PUBLIC_EVENT_AND does not fit (LocalListing has no
+ * approval-state fields). Materialised (saturation leg A): the
+ * held_back_title_flag() trigger evaluates HELD_BACK_TITLE_ARMS once
+ * per title write into heldBackByTitle, so a public read is one boolean
+ * instead of NOT (OR of 499 title ILIKE arms) per candidate row — the
+ * negated substring arms could not use the pg_trgm index and set the
+ * per-statement CPU floor under the 1 Jan 2027 saturation. Semantics
+ * are the old predicate by construction (same arms, same escaping);
+ * titleHeldBack JS shaping still runs on top exactly as before.
+ * HARD ORDERING: the column, trigger and backfill
+ * (prisma/sql/20270101_held_back_title_flag.sql) must be live and
+ * verified before code carrying this filter deploys.
  */
 export const HELD_BACK_TITLE_NOT = {
-  // Genuine-industry rescue (RED 811 L3): NOT(held AND
-  // NOT rescued) — a "QA Automation Workshop" / "QA
-  // Sample Sale" title is not held by the fixture arms,
-  // exactly as JS rescues it. The single NOT key keeps
-  // every spread site safe (a sibling OR key would
-  // overwrite a moderation OR at spread sites).
-  NOT: { OR: HELD_BACK_TITLE_ARMS, NOT: { OR: qaFixtureRescueArms() } },
+  // Genuine-industry rescue (RED 811 L3) preserved over the
+  // flag: NOT(flagged AND NOT rescued) — a "QA Automation
+  // Workshop" / "QA Sample Sale" title is not held by the
+  // fixture arms, exactly as JS rescues it. The single NOT
+  // key keeps every spread site safe (a sibling OR key would
+  // overwrite a moderation OR at spread sites). The 26
+  // rescue arms plus the 38 post-trigger arms are the only
+  // title arms a public read still evaluates; the 499
+  // trigger arms are the boolean.
+  NOT: {
+    OR: [{ heldBackByTitle: true }, ...POST_TRIGGER_HELD_ARMS],
+    NOT: { OR: qaFixtureRescueArms() },
+  },
 }
 
 /**
@@ -200,7 +257,7 @@ export const HELD_BACK_TITLE_NOT = {
  * also holds (titleHeldBack — pinned arm-by-arm in
  * lib/red811.test.ts), so it can never hide a JS-live
  * row; it exists only to keep fixture/test rows from
- * crowding a pool head. The full 554-arm list rode five
+ * crowding a pool head. The full held-back list rode five
  * featured cold queries (~34KB of where JSON each) and
  * the cold fill ran ~30s, past a timeout into a 500
  * (blue 31s 500; staged 30.03s, production 28.66s).

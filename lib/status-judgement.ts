@@ -349,6 +349,16 @@ const PREFILTER_SEPARATORS = [' ', '\t', '\n', '\r', '\v', '\f', '\u00a0',
  */
 export const escapeLikePattern = (value: string): string =>
   value.replace(/[\\%_]/g, '\\$&')
+/**
+ * Superseded as a production filter (saturation fix-forward,
+ * 1 Jan 2027): featured/sponsorship now ride
+ * NOT_CANCELLED_STATUS_WHERE (the statusSqlHidden boolean),
+ * which is cheaper than these 60 arms and hides SQL-hidden
+ * rows at the SQL layer with the same final visible set. Kept
+ * exported because the corpus tests pin its semantics as the
+ * historical boundary; no production consumer may re-adopt it
+ * without re-arguing that trade.
+ */
 export const CHEAP_NOT_CANCELLED_PREFILTER = {
   NOT: {
     OR: CANCELLED_STEMS.flatMap((stem) => [
@@ -397,7 +407,16 @@ export function isStatusSqlHidden(status: string | null | undefined): boolean {
   return false
 }
 
-export const NOT_CANCELLED_STATUS_WHERE = {
+/**
+ * The old per-read arm shape, kept ONLY as the definition the
+ * statusSqlHidden trigger is generated from (lib/held-back-
+ * flag-sql.ts) and as the simulation target for the corpus
+ * tests. No production query may ride it: 131 letter-variant
+ * ILIKE arms + the rescue IN list per candidate row was the
+ * residual per-statement cost after the title flag (RED M2,
+ * saturation fix-forward 1 Jan 2027).
+ */
+export const NOT_CANCELLED_STATUS_WHERE_ARMS = {
   OR: [
     {
       NOT: {
@@ -416,5 +435,21 @@ export const NOT_CANCELLED_STATUS_WHERE = {
   ],
 }
 
-/** The positive arm, for consumers that select cancelled rows. */
-export const CANCELLED_STATUS_WHERE = { NOT: NOT_CANCELLED_STATUS_WHERE }
+/**
+ * Materialised cancelled-status judgement (saturation
+ * fix-forward 1 Jan 2027): statusSqlHidden on Event, maintained
+ * ONLY by the status_sql_hidden_flag() trigger generated from
+ * NOT_CANCELLED_STATUS_WHERE_ARMS above — true exactly when
+ * that arm shape hid the row (isStatusSqlHidden). Public reads
+ * filter the boolean instead of evaluating 131 ILIKE arms + the
+ * rescue IN list per row. Event only: LocalListing.status is
+ * an approval state and no consumer applies this judgement to
+ * it. HARD ORDERING: column, trigger and backfill
+ * (prisma/sql/20270101_held_back_title_flag.sql) live and
+ * verify mismatch = 0 BEFORE code carrying this filter merges
+ * — merge is deploy, code before SQL is a P2022 outage.
+ */
+export const NOT_CANCELLED_STATUS_WHERE = { statusSqlHidden: false }
+
+/** The positive judgement, for consumers that select cancelled rows. */
+export const CANCELLED_STATUS_WHERE = { statusSqlHidden: true }

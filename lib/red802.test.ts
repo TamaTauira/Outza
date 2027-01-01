@@ -6,7 +6,7 @@ import {
   publicOrganiserName, schoolContentTreatment,
 } from './community-shared'
 import {
-  CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE,
+  CHEAP_NOT_CANCELLED_PREFILTER, NOT_CANCELLED_STATUS_WHERE_ARMS,
   isCancelledStatus, isStatusSqlHidden,
 } from './status-judgement'
 import {
@@ -51,7 +51,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   }
   return true
 }
-const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE, status)
+const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE_ARMS, status)
 const prefilterPasses = (status: string) => evalStatusWhere(CHEAP_NOT_CANCELLED_PREFILTER, status)
 
 // ---- M1 institution head: bare Queen of Peace, Help of

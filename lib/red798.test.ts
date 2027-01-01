@@ -7,7 +7,7 @@ import {
 } from './community-shared'
 import {
   CANCELLED_SQL_LETTER_VARIANTS, CANCELLED_STEMS,
-  NOT_CANCELLED_STATUS_WHERE, isCancelledStatus,
+  NOT_CANCELLED_STATUS_WHERE_ARMS, isCancelledStatus,
 } from './status-judgement'
 import { canonicalJson } from './canonical-json'
 import { handleCollectionsGet, handleCollectionsPost } from '../app/api/me/collections/route'
@@ -36,7 +36,7 @@ function evalStatusWhere(where: unknown, status: string): boolean {
   }
   return true
 }
-const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE, status)
+const sqlVisible = (status: string) => evalStatusWhere(NOT_CANCELLED_STATUS_WHERE_ARMS, status)
 
 // ---- M1/L2 cancelled: multi-obfuscation corpus ----
 test('M1 double/triple obfuscations never pass SQL', () => {

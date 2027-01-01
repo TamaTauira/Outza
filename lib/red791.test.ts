@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  HELD_BACK_TITLE_NOT, listingCta, publicSearchWordsMatch, redactCommunityPublic,
+  HELD_BACK_TITLE_ARMS, listingCta, publicSearchWordsMatch, redactCommunityPublic,
   redactSchoolNames, schoolContentTreatment, titleHeldBack,
 } from './community-shared'
 import { isPrivateHost, safeHttpUrl, safeWebsiteUrl } from './safe-url'
@@ -176,12 +176,8 @@ test('M7 title separators, quotes, fullwidth, accent, SQL leading space, HELD ar
     'Prívate Évènt', ' Private Event', 'Test.Gig', 'QA|Test|Gig',
   ]) assert.equal(titleHeldBack(title), true, title)
   assert.equal(titleHeldBack('Jazz at the Enmore'), false)
-  const arms = (HELD_BACK_TITLE_NOT as { NOT: { OR: unknown[] } }).NOT.OR
-  // RED 811 M1: featured carries the 28-arm cheap
-  // prefilter instead of this list, so the <500 ceiling's
-  // binding constraint is gone; 528 held arms + 26 rescue
-  // arms ride board/stats/SEO/Local/partner only.
-  assert.ok(arms.length < 560, `HELD arms optimised from 616, now ${arms.length}`)
+  const arms = ({ NOT: { OR: HELD_BACK_TITLE_ARMS } } as { NOT: { OR: unknown[] } }).NOT.OR
+  assert.ok(arms.length < 500, `HELD arms optimised from 616, now ${arms.length}`)
   const contains = JSON.stringify(arms)
   assert.ok(contains.includes(' test '), 'leading-space SQL arm')
 })

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  HELD_BACK_TITLE_NOT, isPublicEventRow, isSchoolEnsembleOrganiser,
+  HELD_BACK_TITLE_ARMS, POST_TRIGGER_HELD_ARMS, isPublicEventRow, isSchoolEnsembleOrganiser,
   isSchoolTeamOrganiser, publicImageAllowed, publicOrganiserName,
   redactCommunityPublic, savedRowTombstoned, schoolContentTreatment,
   titleHeldBack,
@@ -53,7 +53,8 @@ function compileTitleArms(where: unknown): Array<(title: string) => boolean> {
   walk(where)
   return arms
 }
-const communityArms = compileTitleArms(HELD_BACK_TITLE_NOT)
+// Flag arms + post-trigger delta arms = the SQL judgement.
+const communityArms = compileTitleArms({ OR: [...HELD_BACK_TITLE_ARMS, ...POST_TRIGGER_HELD_ARMS] })
 const partnerArms = compileTitleArms(titleHeldBackWhere())
 const sqlHeldBack = (title: string) => communityArms.some((arm) => arm(title))
 const partnerSqlHeldBack = (title: string) => partnerArms.some((arm) => arm(title))

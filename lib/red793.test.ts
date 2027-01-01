@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  HELD_BACK_TITLE_NOT, isCancelledStatus, listingCta, presentedSuburbMatches,
+  HELD_BACK_TITLE_ARMS, isCancelledStatus, listingCta, presentedSuburbMatches,
   redactSchoolNames, schoolContentTreatment, stripCommunityGateFields, titleHeldBack,
 } from './community-shared'
 import { isPrivateHost, safeHttpUrl, safeSocialUrl } from './safe-url'
@@ -244,7 +244,7 @@ test('M8 SQL/JS parity corpus: separators and word boundaries', () => {
   for (const title of ['Private Partying Live', 'Invitational Only Gig', 'School Formalwear Sale']) {
     assert.equal(titleHeldBack(title), false, title)
   }
-  const arms = JSON.stringify(HELD_BACK_TITLE_NOT)
+  const arms = JSON.stringify(HELD_BACK_TITLE_ARMS)
   assert.ok(arms.includes('private;event'))
   // RED 798 M5: double-space/dash-run separators left the SQL
   // arm list for search latency; titleHeldBack above proves JS

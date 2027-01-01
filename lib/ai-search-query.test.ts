@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { askCandidateTake, askDateBounds, askNotEndedTodayWhere, askPublicVisibilityAnd, askTextWhere } from './ai-search-query'
 import { SANS_BOLD_UPPER, styleLetters } from './search-fold'
+import { HELD_BACK_TITLE_ARMS } from './community-shared'
+import { isStatusSqlHidden } from './status-judgement'
 
 function flagIsRequired(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false
@@ -111,7 +113,7 @@ test('before 1am the ended-today condition admits all of today, like the post-fi
   assert.equal(notEndedMatches(where, at(null)), true)
 })
 
-type VisibilityRow = { deletedAt: Date | null; hidden: boolean; approvalState: string | null; moderationStatus?: string | null; title?: string | null }
+type VisibilityRow = { deletedAt: Date | null; hidden: boolean; approvalState: string | null; moderationStatus?: string | null; title?: string | null; status?: string | null }
 
 /** Interprets the arms askPublicVisibilityAnd builds, the way the SQL would. */
 function visibilityMatches(arms: unknown, row: VisibilityRow): boolean {
@@ -120,17 +122,42 @@ function visibilityMatches(arms: unknown, row: VisibilityRow): boolean {
     const rec = arm as Record<string, unknown>
     if ('deletedAt' in rec) return row.deletedAt === rec.deletedAt
     if ('hidden' in rec) return row.hidden === rec.hidden
-    if ('NOT' in rec) {
-      // The held-back title NOT (E2E-51): the row passes when no arm matches its title.
-      const or = (rec.NOT as Record<string, unknown>).OR as Array<{ title: Record<string, string> }>
+    if ('heldBackByTitle' in rec) {
+      // Materialised flag (saturation fix-forward): the row's flag is
+      // the arm predicate over its title, judged here via the arms.
+      const or = HELD_BACK_TITLE_ARMS as Array<{ title: Record<string, string> }>
       const text = (row.title ?? '').toLowerCase()
-      return !or.some((child) => {
+      const held = or.some((child) => {
         const c = child.title
         if (c.startsWith && text.startsWith(c.startsWith.toLowerCase())) return true
+        if (c.endsWith && text.endsWith(c.endsWith.toLowerCase())) return true
         if (c.equals && text === c.equals.toLowerCase()) return true
         if (c.contains && text.includes(c.contains.toLowerCase())) return true
         return false
       })
+      return held === rec.heldBackByTitle
+    }
+    if ('statusSqlHidden' in rec) return isStatusSqlHidden(row.status) === rec.statusSqlHidden
+    if ('NOT' in rec) {
+      // The held-back title NOT (E2E-51): NOT((flag OR post-trigger
+      // arms) AND NOT rescued). The flag is simulated from the
+      // 499 trigger arms; delta/rescue arms evaluate directly.
+      const not = rec.NOT as Record<string, unknown>
+      const or = not.OR as Array<Record<string, any>>
+      const text = (row.title ?? '').toLowerCase()
+      const titleMatch = (child: Record<string, any>) => {
+        const c = child.title as Record<string, string> | undefined
+        if (!c) return false
+        if (c.startsWith && text.startsWith(c.startsWith.toLowerCase())) return true
+        if (c.equals && text === c.equals.toLowerCase()) return true
+        if (c.contains && text.includes(c.contains.toLowerCase())) return true
+        return false
+      }
+      const flagHeld = (HELD_BACK_TITLE_ARMS as Array<Record<string, any>>).some(titleMatch)
+      const held = or.some((child) =>
+        'heldBackByTitle' in child ? flagHeld === child.heldBackByTitle : titleMatch(child))
+      const rescue = ((not.NOT as Record<string, unknown> | undefined)?.OR ?? []) as Array<Record<string, any>>
+      return !(held && !rescue.some(titleMatch))
     }
     if (Array.isArray(rec.OR)) {
       return rec.OR.some((child) => {
