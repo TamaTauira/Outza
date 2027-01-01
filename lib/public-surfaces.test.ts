@@ -35,8 +35,8 @@ const SURFACES: Array<[string, string[]]> = [
   ['app/local/poster/[id]/page.tsx', ['redactCommunityPublic', 'titleHeldBack', 'isHiddenFromPublic', 'isSchoolTreatmentRow']],
   ['lib/board-feed.ts', ['PUBLIC_EVENT_AND', 'titleHeldBack', 'redactCommunityPublic', 'stripCommunityGateFields', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/event-detail.ts', ['PUBLIC_DISCOVERY_AND', 'redactCommunityPublic', 'stripCommunityGateFields', 'filterPublicEventRows', 'isPublicEventRow', 'titleHeldBack', 'resolveDuplicateChain', 'judgedChainFinal']],
-  ['app/api/featured/route.ts', ['PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'featuredRowLive', 'titleHeldBack', 'redactCommunityPublic']],
-  ['lib/sponsorship-store.ts', ['PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'filterPublicEventRows', 'isStatusSqlHidden']],
+  ['app/api/featured/route.ts', ['FEATURED_PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'featuredRowLive', 'titleHeldBack', 'redactCommunityPublic']],
+  ['lib/sponsorship-store.ts', ['FEATURED_PUBLIC_EVENT_AND', 'CHEAP_NOT_CANCELLED_PREFILTER', 'filterPublicEventRows', 'isStatusSqlHidden']],
   ['app/api/ai-search/route.ts', ['redactCommunityPublic', 'titleHeldBack', 'hasStoredImage', 'publicAddressMatch', 'publicVenueMatch']],
   ['lib/ai-search-query.ts', ['publicAddressMatch', 'publicDescriptionMatch', 'publicVenueMatch']],
   ['app/api/itinerary/locate/route.ts', ['PUBLIC_DISCOVERY_AND', 'filterPublicEventRows', 'redactCommunityPublic', 'chooseFeedPin', 'localSchoolTreatment', 'titleHeldBack']],
@@ -654,7 +654,12 @@ function touchesEventSource(src: string): boolean {
       .replace(/\\u\{([0-9a-fA-F]+)\}/g, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
       .replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
       .replace(/\\x([0-9a-fA-F]{2})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-    if (decoded !== src && touchesEventRegex(decoded)) return true
+    // RED 811 L4: re-run the WHOLE discovery on the
+    // decoded source, not only the regex shapes - an
+    // escaped identifier inside an alias/getter/member
+    // shape (const e = prisma.ev\u0065nt; e.findMany())
+    // is the same statically-visible access.
+    if (decoded !== src && touchesEventSource(decoded)) return true
   }
   // Destructured Event delegate, default included (RED 800
   // P1): const { event: e = null } = prisma; e.findMany()
@@ -1011,9 +1016,41 @@ function touchesEventSource(src: string): boolean {
       || delegateAliases.has(receiver)
     if (isDelegate && folded !== null && methodNames.has(folded)) return true
   }
+  // Member-assignment / getter / defineProperty /
+  // Reflect.set / Object.assign delegate holders
+  // (RED 811 L4): x.e = prisma.event; x.e.findMany(),
+  // const x = { get e() { return prisma.event } };
+  // x.e.findMany(), Object.defineProperty(x, 'e',
+  // { value: prisma.event }), Reflect.set(x, 'e',
+  // prisma.event), Object.assign(x, { e: prisma.event })
+  // - the holder path plus a delegate method call is
+  // statically the same access. prisma.user holders stay
+  // undiscovered (the value must name .event).
+  const holderCalled = (path: string): boolean => {
+    const normalised = path.replace(/\[\s*(['"])(\w+)\1\s*\]/g, '.$2')
+    const escaped = normalised.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(String.raw`\b${escaped}\s*(?:\?\.)?\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)
+      || new RegExp(String.raw`\b${escaped}\s*(?:\?\.)?\s*\[\s*(['"\`])(?:${EVENT_METHODS})\1\s*\]`).test(src)
+  }
+  for (const m of src.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[\s*['"][^'"]+['"]\s*\])+)\s*=(?!=|>)\s*[^;\n]*?(?:\.\s*event\b|\[\s*(['"`])event\2\s*\])/g)) {
+    if (holderCalled(m[1])) return true
+  }
+  for (const m of src.matchAll(/\bget\s+([A-Za-z_$][\w$]*)\s*\(\s*\)\s*\{[^}]*?(?:\.\s*event\b|\[\s*(['"`])event\2\s*\])/g)) {
+    if (new RegExp(String.raw`\.\s*${m[1]}\s*(?:\?\.)?\s*\.\s*(?:${EVENT_METHODS})\b`).test(src)) return true
+  }
+  for (const m of src.matchAll(/Object\s*\.\s*defineProperty\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*(['"`])([A-Za-z_$][\w$]*)\2\s*,\s*\{[^}]*?(?:\.\s*event\b|\[\s*(['"`])event\4\s*\])/g)) {
+    if (holderCalled(`${m[1]}.${m[3]}`)) return true
+  }
+  for (const m of src.matchAll(/Reflect\s*\.\s*set\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*(['"`])([A-Za-z_$][\w$]*)\2\s*,\s*[^)]*?(?:\.\s*event\b|\[\s*(['"`])event\4\s*\])/g)) {
+    if (holderCalled(`${m[1]}.${m[3]}`)) return true
+  }
+  for (const m of src.matchAll(/Object\s*\.\s*assign\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*\{([^}]*)\}/g)) {
+    const entry = m[2].match(/([A-Za-z_$][\w$]*)\s*:\s*[^,]*?(?:\.\s*event\b|\[\s*(['"`])event\2\s*\])/)
+    if (entry && holderCalled(`${m[1]}.${entry[1]}`)) return true
+  }
   // eval / Function constructor carrying Event access in a
   // folded string (RED 799 P1): eval('prisma.event.findMany()').
-  // Declared boundary (accurate as of RED 808 P1): cast/call/
+  // Declared boundary (accurate as of RED 811 L4): cast/call/
   // non-null receivers, identifier and string escapes,
   // slice/substring, string-method and normalize() folding,
   // as-const/satisfies/paren/non-null wrappers, destructuring
@@ -1044,7 +1081,17 @@ function touchesEventSource(src: string): boolean {
   // file in one of those shapes is outside this gate
   // until a shape is added here with a specimen; the
   // classification claim covers exactly the shapes
-  // enumerated above, no wider.
+  // enumerated above, no wider. RED 811 L4 shapes added:
+  // unicode-escaped identifiers anywhere in a shape
+  // (whole-discovery re-run on the decoded source),
+  // concatenated computed keys, and delegate holders via
+  // member assignment, getters, Object.defineProperty,
+  // Reflect.set and Object.assign. This scan is a
+  // TRIPWIRE on source shapes, not a census proof: a
+  // delegate reached through a runtime-constructed key,
+  // a cross-file holder, or a value built in another
+  // file remains outside it, declared here rather than
+  // claimed covered.
   for (const m of src.matchAll(/\b(?:eval|Function)\s*\(\s*([^)]+)\)/g)) {
     const folded = foldString(m[1], stringVars)
     if (folded && /(?:\bevent\b|\[\s*['"`]event['"`]\s*\])/.test(folded)) return true
@@ -1247,6 +1294,17 @@ test('self-check: alias, wrong-source and literal calls do not pass the census',
   assert.equal(touchesEventSource("const rows = await prisma['eve' + 'nt'].findMany({})"), true, "prisma['eve'+'nt'] discovered")
   assert.equal(touchesEventSource('const rows = await prisma[model].findMany({})'), true, 'prisma[model] discovered')
   assert.equal(touchesEventSource('const rows = await prisma.user.findMany({})'), false, 'prisma.user is not Event discovery')
+  // RED 811 L4 shapes, each proven detected, user negatives pinned:
+  assert.equal(touchesEventSource('const e = prisma.ev\\u0065nt; const rows = await e.findMany({})'), true, 'unicode-escaped identifier alias discovered')
+  assert.equal(touchesEventSource("const rows = await prisma['ev' + 'ent']['find' + 'Many']({})"), true, 'concatenated computed keys discovered')
+  assert.equal(touchesEventSource('const x: any = {}; x.e = prisma.event; const rows = await x.e.findMany({})'), true, 'member-assignment holder discovered')
+  assert.equal(touchesEventSource('const x: any = {}; x.e = prisma.user; const rows = await x.e.findMany({})'), false, 'member-assignment user holder is not Event discovery')
+  assert.equal(touchesEventSource('const x = { get e() { return prisma.event } }; const rows = await x.e.findMany({})'), true, 'getter holder discovered')
+  assert.equal(touchesEventSource('const x = { get e() { return prisma.user } }; const rows = await x.e.findMany({})'), false, 'getter user holder is not Event discovery')
+  assert.equal(touchesEventSource("const x: any = {}; Object.defineProperty(x, 'e', { value: prisma.event }); const rows = await x.e.findMany({})"), true, 'defineProperty holder discovered')
+  assert.equal(touchesEventSource("const x: any = {}; Reflect.set(x, 'e', prisma.event); const rows = await x.e.findMany({})"), true, 'Reflect.set holder discovered')
+  assert.equal(touchesEventSource('const x: any = {}; Object.assign(x, { e: prisma.event }); const rows = await x.e.findMany({})'), true, 'Object.assign holder discovered')
+  assert.equal(touchesEventSource("const x: any = {}; Reflect.set(x, 'e', prisma.user); const rows = await x.e.findMany({})"), false, 'Reflect.set user holder is not Event discovery')
   // RED 804 P1 evasions, each proven detected:
   assert.equal(touchesEventSource('const { findMany } = prisma.event; const rows = await findMany({})'), true, 'const {findMany}=prisma.event discovered')
   assert.equal(touchesEventSource('const { findMany: fm } = prisma.event; const rows = await fm({})'), true, 'const {findMany:fm}=prisma.event discovered')
@@ -1488,15 +1546,15 @@ function discoverCacheKeys(src: string, childRel: string): Set<string> {
 // this list deliberately, with the reason in its report.
 test('cache keys moved with the judgement change, in unstable_cache call position', () => {
   const keys: Array<[string, string]> = [
-    ['app/api/featured/route.ts', 'featured-v32'],
-    ['app/api/events/stats/route.ts', 'event-stats-v19'],
-    ['lib/event-detail.ts', 'event-core-v39'],
-    ['lib/board-feed.ts', 'board-events-v36'],
-    ['lib/seo-server.ts', 'landing-data-v18'],
-    ['lib/seo-server.ts', 'city-suburbs-v16'],
-    ['lib/seo-server.ts', 'topic-total-v15'],
-    ['lib/seo-server.ts', 'city-suburb-totals-v16'],
-    ['lib/seo-server.ts', 'guide-model-v19'],
+    ['app/api/featured/route.ts', 'featured-v33'],
+    ['app/api/events/stats/route.ts', 'event-stats-v20'],
+    ['lib/event-detail.ts', 'event-core-v40'],
+    ['lib/board-feed.ts', 'board-events-v37'],
+    ['lib/seo-server.ts', 'landing-data-v19'],
+    ['lib/seo-server.ts', 'city-suburbs-v17'],
+    ['lib/seo-server.ts', 'topic-total-v16'],
+    ['lib/seo-server.ts', 'city-suburb-totals-v17'],
+    ['lib/seo-server.ts', 'guide-model-v20'],
   ]
   for (const [path, key] of keys) {
     const sf = parse(read(path), path)
@@ -1535,21 +1593,21 @@ test('cache keys moved with the judgement change, in unstable_cache call positio
   try { walkDir(join(root, 'components'), 'components') } catch { /* none */ }
   try { walkDir(join(root, 'src'), 'src') } catch { /* no src/ today */ }
   assert.deepEqual([...discovered].sort(), [
-    'app/api/events/stats/route.ts:event-stats-v19',
-    'app/api/featured/route.ts:featured-v32',
+    'app/api/events/stats/route.ts:event-stats-v20',
+    'app/api/featured/route.ts:featured-v33',
     'app/local/listing-load.ts:<react-cache>',
     'lib/combo-page.tsx:<react-cache>',
     'lib/community.ts:<react-cache>',
     'lib/seo-server.ts:<react-cache>',
     'lib/audience-insights.ts:audience-insights-v2',
-    'lib/board-feed.ts:board-events-v36',
-    'lib/event-detail.ts:event-core-v39',
+    'lib/board-feed.ts:board-events-v37',
+    'lib/event-detail.ts:event-core-v40',
     'lib/event-detail.ts:event-resolve-v1',
-    'lib/seo-server.ts:city-suburb-totals-v16',
-    'lib/seo-server.ts:city-suburbs-v16',
-    'lib/seo-server.ts:guide-model-v19',
-    'lib/seo-server.ts:landing-data-v18',
-    'lib/seo-server.ts:topic-total-v15',
+    'lib/seo-server.ts:city-suburb-totals-v17',
+    'lib/seo-server.ts:city-suburbs-v17',
+    'lib/seo-server.ts:guide-model-v20',
+    'lib/seo-server.ts:landing-data-v19',
+    'lib/seo-server.ts:topic-total-v16',
   ].sort(), 'every unstable_cache key is pinned')
 })
 

@@ -117,7 +117,9 @@ test('vendor test and trial records are held back on bounded phrases (P1-026)', 
 })
 
 test('the held-back where clause carries the same vendor phrases (P1-026)', () => {
-  const arms = (titleHeldBackWhere() as { OR: Array<{ title: Record<string, string> }> }).OR
+  // RED 811 L3: held arms ride AND[0].OR, with the
+  // genuine-industry rescue negated beside them.
+  const arms = (titleHeldBackWhere() as { AND: Array<{ OR: Array<{ title: Record<string, string> }> }> }).AND[0].OR
   const matches = (title: string) => {
     const text = title.toLowerCase()
     return arms.some((arm) => {
@@ -192,7 +194,9 @@ test('vendor app-test prefixes and glued test-digit tokens are held back (P1-026
 })
 
 test('the held-back where clause carries the same app-test and test-digit arms (P1-026 residuals)', () => {
-  const arms = (titleHeldBackWhere() as { OR: Array<{ title: Record<string, string> }> }).OR
+  // RED 811 L3: held arms ride AND[0].OR, with the
+  // genuine-industry rescue negated beside them.
+  const arms = (titleHeldBackWhere() as { AND: Array<{ OR: Array<{ title: Record<string, string> }> }> }).AND[0].OR
   const matches = (title: string) => {
     const text = title.toLowerCase()
     return arms.some((arm) => {
@@ -260,7 +264,9 @@ test('the partner default list is primary-scoped and drops held-back titles (P1-
 })
 
 test('the held-back where clause carries the same QA arms (E2E-51)', () => {
-  const arms = (titleHeldBackWhere() as { OR: Array<{ title: Record<string, string> }> }).OR
+  // RED 811 L3: held arms ride AND[0].OR, with the
+  // genuine-industry rescue negated beside them.
+  const arms = (titleHeldBackWhere() as { AND: Array<{ OR: Array<{ title: Record<string, string> }> }> }).AND[0].OR
   const matches = (title: string) => {
     const text = title.toLowerCase()
     return arms.some((arm) => {

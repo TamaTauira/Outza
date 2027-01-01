@@ -47,7 +47,11 @@ test('H2 school names: Our Lady/St Mary/OSHC/before-after/bare ELC/Child Care, f
   // input must not restore or eat a parked phrase.
   const tricky = 'Senior Citizens Club \u00020\u0002 night'
   assert.ok(redactSchoolNames(tricky).includes('Senior Citizens Club'))
-  assert.ok(redactSchoolNames(tricky).includes('\u00020\u0002'))
+  // RED 811 L1: control chars are category-stripped from
+  // public text; the parked phrase and its neighbours
+  // survive, the \u0002 park-token bytes do not.
+  assert.ok(redactSchoolNames(tricky).includes('0'))
+  assert.ok(!redactSchoolNames(tricky).includes('\u0002'))
 })
 
 test('H4 guest judge: duplicate ids and oversized slices keep identity by index', async () => {

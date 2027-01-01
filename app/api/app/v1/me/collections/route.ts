@@ -177,8 +177,11 @@ export async function POST(req: Request) {
   }
 }
 
-// Explicit 405s: the framework default carries a public cache header.
-export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
-export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
-export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+// Explicit 405s: the framework default carries a public
+// cache header. Every 405 carries Allow (collections
+// L5): a 405 without it does not tell the client which
+// methods the door does accept.
+export async function PUT() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, POST' } }) }
+export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, POST' } }) }
+export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, POST' } }) }
 export async function OPTIONS() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, POST' } }) }

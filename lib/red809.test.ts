@@ -213,15 +213,20 @@ test('L4 organiser tail second institution mention sanitised', () => {
 
 // ---- Arm budget + cache keys ----
 test('arm budget inside RED 791 ceiling, cache keys bumped (RED 809)', () => {
-  assert.ok(communityArms.length < 500, `community arms ${communityArms.length}`)
+  // RED 811 M1 supersedes the <500 ceiling: featured no
+  // longer carries this list (cheap title prefilter +
+  // JS judgement + refill), so the binding constraint is
+  // gone. 554 arms including the 26 rescue arms; the
+  // featured where is pinned small in lib/red811.test.ts.
+  assert.ok(communityArms.length < 560, `community arms ${communityArms.length}`)
   assert.ok(partnerArms.length < 3200, `partner arms ${partnerArms.length}`)
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v32'/)
-  assert.match(read('./board-feed.ts'), /'board-events-v36'/)
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v19'/)
-  assert.match(read('./event-detail.ts'), /'event-core-v39'/)
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v33'/)
+  assert.match(read('./board-feed.ts'), /'board-events-v37'/)
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v20'/)
+  assert.match(read('./event-detail.ts'), /'event-core-v40'/)
   const seo = read('./seo-server.ts')
-  for (const key of ['landing-data-v18', 'topic-total-v15', 'city-suburbs-v16',
-    'city-suburb-totals-v16', 'guide-model-v19']) {
+  for (const key of ['landing-data-v19', 'topic-total-v16', 'city-suburbs-v17',
+    'city-suburb-totals-v17', 'guide-model-v20']) {
     assert.ok(seo.includes(`'${key}'`), `seo key ${key}`)
   }
 })
