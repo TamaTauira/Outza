@@ -339,7 +339,7 @@ test('L3 stale serve: age bound, eviction, impression accounting', async () => {
 
 // ---- Cache keys bumped with the judgement change ----
 test('judgement cache keys bumped this slice (RED 802)', () => {
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v32'/, 'featured key')
-  assert.match(read('./board-feed.ts'), /'board-events-v36'/, 'board key')
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v19'/, 'stats key')
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v33'/, 'featured key')
+  assert.match(read('./board-feed.ts'), /'board-events-v37'/, 'board key')
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v20'/, 'stats key')
 })

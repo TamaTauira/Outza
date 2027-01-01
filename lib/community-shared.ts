@@ -11,7 +11,7 @@ import { stripTrackingParams } from '@/lib/listing-link'
 import { addDaysKey, citySlug, cityToday, eventPath, isTonightSlot, slugify, WHEN_KEYS, type WhenKey } from '@/lib/seo'
 import { safeHttpUrl, safeWebsiteUrl } from '@/lib/safe-url'
 import { isCancelledStatus, NOT_CANCELLED_STATUS_WHERE, escapeLikePattern } from '@/lib/status-judgement'
-import { bracketMarkerArms, bracketMarkerHeldBack, INVISIBLE_CHARS, qaFixtureArms, qaFixtureHeldBack } from '@/lib/title-judgement'
+import { bracketMarkerArms, bracketMarkerHeldBack, INVISIBLE_CHARS, qaFixtureArms, qaFixtureHeldBack, qaFixtureRescueArms } from '@/lib/title-judgement'
 
 export { isCancelledStatus, isStatusSqlHidden, NOT_CANCELLED_STATUS_WHERE, CANCELLED_STATUS_WHERE, CHEAP_NOT_CANCELLED_PREFILTER, escapeLikePattern } from '@/lib/status-judgement'
 
@@ -101,8 +101,21 @@ const TITLE_SEPARATORS = [' ', '\t', '_', '-', ':', '.', '|', '/', '(', ')', '\u
 // while JS showed them. RED 809: QA-fixture vocabulary
 // widened in an economical space-separated SQL shape (98
 // arms) and U+034F bracket specimens added; the whole
-// HELD_BACK_TITLE_ARMS list is 499 arms, inside the
-// RED 791 <500 budget the featured cold fill depends on. Unicode-dash
+// HELD_BACK_TITLE_ARMS list was 499 arms, inside the
+// RED 791 <500 budget the featured cold fill depended on.
+// RED 811 M1: featured no longer carries this list at
+// all (FEATURED_PUBLIC_EVENT_AND below carries a cheap
+// title prefilter + JS judgement + refill, the RED 801 M2
+// status precedent), so the <500 ceiling's binding
+// constraint is gone; the list is 554 arms including the
+// 26 genuine-industry rescue arms (RED 811 L3), after
+// removing 9 arms subsumed by a shorter arm (the
+// duplicate 'qa test ' and the double-space/' - '/dash
+// spellings a plain 'test '/'qa test ' prefix already
+// matches — zero behaviour change, pinned in
+// lib/red811.test.ts). Board/stats/SEO/Local queries
+// still carry the list; staged timings in the RED 811
+// report addendum measure that cost. Unicode-dash
 // runs, double spaces and ' - ' left the PHRASE separator
 // list only — TITLE_SEPARATORS (the startsWith arms) still
 // carries '  ', ' - ', '\u2014' and '\u2013', because a
@@ -124,15 +137,19 @@ const TITLE_SEPARATORS = [' ', '\t', '_', '-', ':', '.', '|', '/', '(', ')', '\u
 const PHRASE_SEPARATORS = [' ', '\t', '-', '_', '.', '|', '/', '\\', ':', ';', '\u00a0', '\u200b']
 const toFullwidth = (value: string) => value.replace(/[!-~]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0xfee0)).replace(/ /g, '\u3000')
 const HELD_BACK_TITLE_ARMS = [
+  // Subsumed-arm economy (RED 811 M1): 'test  '/'test - '
+  // are already matched by the 'test ' prefix arm, 'qa
+  // test  '/'qa test - '/'qa test \u2014'/'qa test \u2013'
+  // by 'qa test ', 'test \u2014'/'test \u2013' by 'test ',
+  // and the second 'qa test ' was an exact duplicate —
+  // those 9 arms are gone with zero behaviour change.
   ...TITLE_SEPARATORS.flatMap((sep) => [
-    { title: { startsWith: escapeLikePattern(`test${sep}`), mode: 'insensitive' as const } },
+    ...(sep === '  ' || sep === ' - ' ? [] :
+      [{ title: { startsWith: escapeLikePattern(`test${sep}`), mode: 'insensitive' as const } }]),
     { title: { startsWith: escapeLikePattern(`qa${sep}test${sep}`), mode: 'insensitive' as const } },
   ]),
-  ...TITLE_SEPARATORS.map((sep) => ({ title: { startsWith: escapeLikePattern(`qa test${sep}`), mode: 'insensitive' as const } })),
-  { title: { startsWith: escapeLikePattern('qa test \u2014'), mode: 'insensitive' as const } },
-  { title: { startsWith: escapeLikePattern('qa test \u2013'), mode: 'insensitive' as const } },
-  { title: { startsWith: escapeLikePattern('test \u2014'), mode: 'insensitive' as const } },
-  { title: { startsWith: escapeLikePattern('test \u2013'), mode: 'insensitive' as const } },
+  ...TITLE_SEPARATORS.filter((sep) => sep !== ' ' && sep !== '  ' && sep !== ' - ')
+    .map((sep) => ({ title: { startsWith: escapeLikePattern(`qa test${sep}`), mode: 'insensitive' as const } })),
   // Leading-space spellings (RED 791 M7): a stored " Private
   // Event" / " Test Gig" must not walk past the startsWith arms.
   ...[' ', '  ', '\t', '\u00a0'].flatMap((lead) => [
@@ -166,7 +183,55 @@ const HELD_BACK_TITLE_ARMS = [
  * The held-back title rule as a standalone NOT, for public queries on a model
  * PUBLIC_EVENT_AND does not fit (LocalListing has no approval-state fields).
  */
-export const HELD_BACK_TITLE_NOT = { NOT: { OR: HELD_BACK_TITLE_ARMS } }
+export const HELD_BACK_TITLE_NOT = {
+  // Genuine-industry rescue (RED 811 L3): NOT(held AND
+  // NOT rescued) — a "QA Automation Workshop" / "QA
+  // Sample Sale" title is not held by the fixture arms,
+  // exactly as JS rescues it. The single NOT key keeps
+  // every spread site safe (a sibling OR key would
+  // overwrite a moderation OR at spread sites).
+  NOT: { OR: HELD_BACK_TITLE_ARMS, NOT: { OR: qaFixtureRescueArms() } },
+}
+
+/**
+ * Cheap held-back title prefilter for the featured loader
+ * (RED 811 M1, the RED 801 M2 status precedent applied to
+ * titles): every arm here hides only rows JS judgement
+ * also holds (titleHeldBack — pinned arm-by-arm in
+ * lib/red811.test.ts), so it can never hide a JS-live
+ * row; it exists only to keep fixture/test rows from
+ * crowding a pool head. The full 554-arm list rode five
+ * featured cold queries (~34KB of where JSON each) and
+ * the cold fill ran ~30s, past a timeout into a 500
+ * (blue 31s 500; staged 30.03s, production 28.66s).
+ * Featured now carries these ~26 arms plus
+ * CHEAP_NOT_CANCELLED_PREFILTER and judges fetched rows
+ * in JS (featuredRowLive / filterPublicEventRows) with
+ * the bounded refill every pool already had — composition
+ * is the same bounded equivalence the status prefilter
+ * established, with no held-back/fixture/school leak:
+ * presentCard re-judges titleHeldBack and school
+ * redaction on every card, sponsored included.
+ */
+const CHEAP_HELD_BACK_TITLE_ARMS = [
+  ...['test ', 'test-', 'test:', 'qa test ', 'qa test-', 'qa test:',
+    'qa rerun', 'qa fixture', 'qa lifecycle', 'qa mock', 'qa fake',
+  ].map((prefix) => ({ title: { startsWith: escapeLikePattern(prefix), mode: 'insensitive' as const } })),
+  { title: { equals: 'test', mode: 'insensitive' as const } },
+  { title: { equals: 'qa test', mode: 'insensitive' as const } },
+  ...['[test ', '[test]', '[test-', '[qa ', '[qa]', '[qa-',
+    '[model pending', '[model unconfirmed', '[model-pending',
+    'private event', 'test test',
+  ].map((part) => ({ title: { contains: escapeLikePattern(part), mode: 'insensitive' as const } })),
+  // Private-party boundary shape: JS holds \bprivate
+  // party\b, so the cheap arms carry the boundary too
+  // ("Private Partying" is JS-live and must pass).
+  { title: { startsWith: escapeLikePattern('private party '), mode: 'insensitive' as const } },
+  { title: { startsWith: escapeLikePattern('private party-'), mode: 'insensitive' as const } },
+  { title: { equals: 'private party', mode: 'insensitive' as const } },
+  { title: { contains: escapeLikePattern(' private party '), mode: 'insensitive' as const } },
+]
+export const CHEAP_HELD_BACK_TITLE_NOT = { NOT: { OR: CHEAP_HELD_BACK_TITLE_ARMS } }
 
 /** The fields redactCommunityPublic judges by. Every public select that
  * carries venueAddress/latitude/longitude/description/imageUrl for an
@@ -183,12 +248,25 @@ export const SCHOOL_JUDGEMENT_SELECT = {
   ...COMMUNITY_REDACTION_SELECT,
 } as const
 
-export const PUBLIC_EVENT_AND = [
+const PUBLIC_EVENT_BASE = [
   { deletedAt: null },
   { OR: [{ approvalState: null }, { approvalState: 'APPROVED' }] },
   { hidden: false },
   { OR: [{ moderationStatus: null }, { moderationStatus: { notIn: ['review', 'hidden'] } }] },
+]
+export const PUBLIC_EVENT_AND = [
+  ...PUBLIC_EVENT_BASE,
   HELD_BACK_TITLE_NOT,
+]
+/** Featured-loader public arms (RED 811 M1): the same
+ * base judgement with the cheap title prefilter in place
+ * of the full held-back list; JS judgement + refill on
+ * fetched rows is the other half, exactly as the cheap
+ * cancelled prefilter works. Every other surface keeps
+ * PUBLIC_EVENT_AND. */
+export const FEATURED_PUBLIC_EVENT_AND = [
+  ...PUBLIC_EVENT_BASE,
+  CHEAP_HELD_BACK_TITLE_NOT,
 ]
 
 /**
@@ -537,7 +615,7 @@ const ZERO_WIDTH_JOIN_TERMS = new Set<string>([
 ])
 function joinZeroWidth(value: string): string {
   return value
-    .replace(/([A-Za-z])[\u00ad\u034f\u061c\u180e\u200b-\u200d\u2060\ufe0f\ufeff]+(?=[A-Za-z])/g, (m, a: string, offset: number, whole: string) => {
+    .replace(/([A-Za-z])[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u034f\u115f\u1160\u17b4\u17b5\u180e\u2028\u2029\u3164\ufe00-\ufe0f\uffa0]+(?=[A-Za-z])/gu, (m, a: string, offset: number, whole: string) => {
       const leftWord = (whole.slice(0, offset + 1).match(/[A-Za-z]+$/)?.[0] ?? '')
       const rightWord = (whole.slice(offset + m.length).match(/^[A-Za-z]+/)?.[0] ?? '')
       const joined = `${leftWord}${rightWord}`.toLowerCase()
@@ -648,7 +726,7 @@ function splitTeamAgeRemainder(remainder: string): string | null {
       rest = rest.slice(ensemble.length)
       continue
     }
-    const age = rest.match(/^(under|u)(\d{1,2})(s|[a-z]{1,3}\d?)?/)
+    const age = rest.match(/^(under|u)(\d{1,2})(s|[a-z]{1,4}\d?)?/)
     // School ages only (RED 808 L4): u40/under40/u99 joined
     // forms are adult grades and never split into a school
     // team; the whole organiser stays public.
@@ -669,6 +747,13 @@ function splitTeamAgeRemainder(remainder: string): string | null {
           || /^(?:live|presents|night|gala|concert|show|party|festival|tour)\d*$/.test(after)
       }
       let tail = age[3] ?? ''
+      // Four-letter division tails (RED 811 L5) must not
+      // eat an ensemble/trailing word: u12band reads
+      // U12 Band and u12live reads U12 Live, never
+      // U12BAND/U12LIVE division letters.
+      if (tail && tail !== 's'
+        && new RegExp(`^(?:${JOINED_ENSEMBLE}|live|presents|night|gala|concert|show|party|festival|tour)`)
+          .test(rest.slice(age[1].length + age[2].length))) tail = ''
       if (tail && tail !== 's') {
         // Longest continuing tail wins (RED 809 L3):
         // u12abc / u12a1 at the end keep their full tail,
@@ -677,7 +762,7 @@ function splitTeamAgeRemainder(remainder: string): string | null {
         // A div/year/grade token after the age-grade is
         // its own token, never division letters
         // (u12div1 reads U12 Div 1, not U12DIV1).
-        if (/^(?:div(?:ision)?|year|grade)\d/.test(tail)) tail = ''
+        if (/^(?:div(?:ision)?|year|grade|yr)\d/.test(tail)) tail = ''
         while (tail && !continuesAfter(base + tail.length)) tail = tail.slice(0, -1)
       }
       const label = age[1] === 'under' ? `Under ${age[2]}` : `U${age[2]}`
@@ -686,7 +771,7 @@ function splitTeamAgeRemainder(remainder: string): string | null {
       seenAge = true
       continue
     }
-    const div = rest.match(/^div(ision)?(\d{1,2})([a-z]{1,2})?/)
+    const div = rest.match(/^div(ision)?(\d{1,2})([a-z]{1,3})?/)
     if (div) {
       // Division letter joined (RED 808 L1): division1a /
       // div1a split as "Division 1A" / "Div 1A" when the
@@ -712,7 +797,16 @@ function splitTeamAgeRemainder(remainder: string): string | null {
     // Bare age-grade joined (RED 808 L1): band12a / 12ab
     // split as "12A" / "12AB" exactly as the spaced forms
     // judge. 10s is the decade, never an age plural.
-    const bare = rest.match(/^(1[0-8]|[5-9])(s|[a-z]{1,3}\d?)/)
+    const bare = rest.match(/^(1[0-8]|[5-9])(s|[a-z]{1,4}\d?)/)
+    // Bare number + ensemble (12band) reads "12 Band",
+    // never division letters "12BAND" (RED 811 L5).
+    if (bare && bare[2] !== 's'
+      && JOINED_ENSEMBLES.some((candidate) => rest.startsWith(candidate, bare[1].length))) {
+      parts.push(bare[1])
+      rest = rest.slice(bare[1].length)
+      seenAge = true
+      continue
+    }
     if (bare && !(bare[1] === '10' && bare[2] === 's')) {
       const after = rest.slice(bare[0].length)
       const continues = !after
@@ -730,7 +824,7 @@ function splitTeamAgeRemainder(remainder: string): string | null {
     // School-year joined (RED 809 L3): bandyear7 /
     // tigersgrade7 split as "Year 7" / "Grade 7", an
     // age-grade signal in its own right.
-    const schoolYear = rest.match(/^(year|grade)([0-9]|1[0-2])([a-z])?(?![0-9])/)
+    const schoolYear = rest.match(/^(year|grade|yr)([0-9]|1[0-2])([a-z])?(?![0-9])/)
     if (schoolYear) {
       parts.push(`${capitaliseWord(schoolYear[1])} ${schoolYear[2]}${(schoolYear[3] ?? '').toUpperCase()}`)
       rest = rest.slice(schoolYear[0].length)
@@ -930,7 +1024,17 @@ const SCHOOL_TEAM_ORGANISER = new RegExp(
 // u/under age range is still 5-18 and the bare plural
 // still excludes 10s. "Year 2026" is a year, not a school
 // year (the grade number is 0-12 and word-bounded).
-const AGE_GRADE_TAIL = /\b(?:(?:u|under)[-\s]?(?:0?[5-9]|1[0-8])(?:s|[a-z]{1,3}\d?|\s[a-z]{1,2}\d?)?|(?:[5-9]|1[0-8])(?:[a-rt-z](?:\d|[a-z]{1,2})?|[a-z]{2,3})|(?:[5-9]|1[1-8])s|(?:[5-9]|1[0-8])\s[a-z]{1,2}\d?|div(?:ision)?[-\s]?\d{1,2}(?:[a-z]{1,2}\d?|\s[a-z]{1,2})?|division\s+[a-z]|(?:year|grade)[-\s]?(?:[0-9]|1[0-2])[a-z]?)\b/i
+// RED 811 L5: four division letters (U12ABCD), three
+// after a division number (Division 1ABC), the Yr
+// abbreviation (Yr 7, bandyr7) and the "&Under" shape
+// (12&Under, 12 and Under) judge too, joined forms
+// included; Year 7A / Grade 7B / U-12 / Under 12s /
+// Year 7/8 already judged and are pinned both ways in
+// lib/red811.test.ts. An adult club with no institution
+// head ("Rovers Division 1AB") still does not judge -
+// the tail only wins inside an institution+team
+// organiser, it never generalises a bare club name.
+const AGE_GRADE_TAIL = /\b(?:(?:u|under)[-\s]?(?:0?[5-9]|1[0-8])(?:s|[a-z]{1,4}\d?|\s[a-z]{1,3}\d?)?|(?:[5-9]|1[0-8])(?:[a-rt-z](?:\d|[a-z]{1,3})?|[a-z]{2,4})|(?:[5-9]|1[1-8])s|(?:[5-9]|1[0-8])\s[a-z]{1,3}\d?|div(?:ision)?[-\s]?\d{1,2}(?:[a-z]{1,3}\d?|\s[a-z]{1,3})?|division\s+[a-z]|(?:year|grade|yr)[-\s]?(?:[0-9]|1[0-2])[a-z]?|(?:[5-9]|1[0-8])(?:\s*(?:&|and)\s*|\s+)under)\b/i
 const ENSEMBLE_SHAPED_TAIL = /^\s+(?:band|theatre company|theater company|theatre|theater|company|collective|choir|orchestra|ensemble|society|records|label|tribute band|tribute show)\b/i
 const PRO_TEAM_HEAD = /^st george (?:illawarra )?dragons((?:\s+[\w'’-]+)*)$/
 const PRO_TEAM_TAIL = /^(?:\s+(?:rugby|league|football|club|association|inc|ltd|pty|nrl|sydney|illawarra|wollongong|foundation|community|supporters|supporter|charity|junior|group|trust))*$/
@@ -1172,6 +1276,12 @@ export function publicOrganiserName(name: string | null | undefined): string | n
       const m = rest.match(/\s*[:/@]\s*/)
       if (!m || m.index === undefined) break
       const after = rest.slice(m.index + m[0].length)
+      // School-year slash (RED 811 L5): "Year 7/8" is one
+      // age tail, not an address segment boundary - the
+      // digit after the slash must not split it into
+      // "Year 7, 8".
+      if (m[0].includes('/') && /(?:year|grade|yr)\s*\d{1,2}$/i.test(rest.slice(0, m.index))
+        && /^\d{1,2}\b/.test(after.trim())) break
       if (TAIL.test(after) || UNIT_ONLY.test(after.trim()) || SUBURB_POSTCODE.test(after.trim())
         || NO_NUMBER_STREET.test(after.trim()) || /^\d/.test(after.trim())) {
         segments.push(rest.slice(0, m.index).trim())
@@ -1282,7 +1392,7 @@ export function publicOrganiserName(name: string | null | undefined): string | n
       .replace(/['‘’]+(?=\s|$)/g, ' ')
       .replace(/\s+/g, ' ').trim()
     const extractFrom = (value: string) => value.match(new RegExp(
-      String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?(${TEAM_ALT.slice(3, -1)})((?:${SEP}[\w'’-]+)*[)\]]?)$`, 'i'))
+      String.raw`^(?:the${SEP})?(${HEAD_SEP})(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?(${TEAM_ALT.slice(3, -1)})((?:${SEP}[\w'’-]+)*[)\]]?)$`, 'i'))
     // Second institution mention in the tail (RED 809
     // L4): "Holy Cross Tigers Holy Cross U12" generalised
     // to "the school Tigers Holy Cross U12" — the head
@@ -1291,15 +1401,41 @@ export function publicOrganiserName(name: string | null | undefined): string | n
     // generalised form (the generic "the school" already
     // stands for it), whatever form it takes: bare, saint,
     // Our Lady, with a college/school suffix.
-    const stripTailInstitutions = (value: string) => value
-      .replace(new RegExp(String.raw`(?:${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?(?=${SEP}|$)`, 'gi'), '')
-      .replace(/\s+/g, ' ')
-      .replace(/\s+([)\]])/g, '$1')
-      .trim()
+    // Abbreviated second mention (RED 811 L5): the head
+    // institution's initials in the tail ("Holy Cross
+    // Tigers HC U12", "H.C. U12") name the same school
+    // and strip with it. Initials of two or more letters
+    // only - a single-letter head (Trinity) strips
+    // nothing, and suffix words (College/School/...)
+    // never contribute a letter.
+    const headInitials = (head: string) => head
+      .split(/[^A-Za-z]+/).filter(Boolean)
+      .filter((word) => !/^(?:the|primary|high|school|college|academy|grammar|secondary)$/i.test(word))
+      .map((word) => word[0].toLowerCase()).join('')
+    const stripTailInstitutions = (value: string, initials = '') => {
+      let out = value
+        .replace(new RegExp(String.raw`(?:${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?(?=${SEP}|$)`, 'gi'), '')
+      if (initials.length >= 2) {
+        const dotted = initials.split('').join('\\.?')
+        out = out.replace(new RegExp(String.raw`(?:^|${SEP})${dotted}\.?(?=${SEP}|$)`, 'gi'), '')
+      }
+      return out
+        // Parenthesised second mention (RED 811 L5):
+        // "(Holy Cross)" strips to a stray ")" - an empty
+        // bracket pair or a standalone closing bracket
+        // left behind goes too, while a bracketed tail
+        // that still holds words ("Band (U12)") keeps
+        // its shape.
+        .replace(/\(\s*\)|\[\s*\]/g, '')
+        .replace(/(^|\s)[)\]](?=\s|$)/g, '$1')
+        .replace(/\s+/g, ' ')
+        .replace(/\s+([)\]])/g, '$1')
+        .trim()
+    }
     const extracted = extractFrom(split) ?? extractFrom(cleanSplit)
     if (extracted) {
-      const tail = stripTailInstitutions(extracted[2] ?? '')
-      return `the school ${capitaliseWord(extracted[1])}${tail ? ` ${tail}` : ''}`
+      const tail = stripTailInstitutions(extracted[3] ?? '', headInitials(extracted[1] ?? ''))
+      return `the school ${capitaliseWord(extracted[2])}${tail ? ` ${tail}` : ''}`
     }
     const generaliseFrom = (value: string) => value.replace(
       new RegExp(String.raw`^(?:the${SEP})?${HEAD_SEP}(?:['’]s|['’]|s)?${SEP}(?:illawarra${SEP})?`, 'i'),
@@ -1525,7 +1661,7 @@ export function stripCommunityGateFields<T extends Record<string, unknown>>(ev: 
 
 /** A stored imageUrl that is only whitespace is no image at all. */
 export function hasStoredImage(imageUrl: string | null | undefined): boolean {
-  return typeof imageUrl === 'string' && imageUrl.replace(/[\s\u00ad\u034f\u061c\u180e\u200b-\u200d\u2060\ufe0f\ufeff]/g, '').length > 0
+  return typeof imageUrl === 'string' && imageUrl.replace(/\s/g, '').replace(INVISIBLE_CHARS, '').length > 0
 }
 
 const HELD_BACK_TITLE_TEXT =

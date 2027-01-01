@@ -68,17 +68,30 @@ const APP_INTERNAL_SEPARATORS = [
 /** Glued filler words: [testgig / [qagig are test rows, not words. */
 export const BRACKET_GLUED_FILLERS = ['gig', 'event', 'show', 'night', 'listing'] as const
 
-// Invisible characters stripped before judging (RED 809
-// L2): soft hyphen, zero-width space/joiners, word joiner,
-// BOM, combining grapheme joiner U+034F, variation selector
-// U+FE0F, Mongolian vowel separator U+180E and Arabic
-// letter mark U+061C. "[model pen\u034fding]" and
-// "[te\u034fst]" judge as their plain spellings in JS; the
-// SQL arms below carry the U+034F specimens. The other
-// added characters are JS-held/SQL-live (declared, safe
-// direction) — SQL is the pre-filter, JS shaping runs on
-// every surface, and the detail/image/saved doors are JS.
-export const INVISIBLE_CHARS = /[\u00ad\u034f\u061c\u180e\u200b-\u200d\u2060\ufe0f\ufeff]/g
+// Invisible characters stripped before judging, by
+// CATEGORY not enumeration (RED 811 L1, superseding the
+// RED 809 L2 list): every Unicode format character
+// (\p{Cf} — soft hyphen, zero-width space/joiners, word
+// joiner, BOM, Arabic letter mark, invisible operators
+// U+2061-2064, bidi embeddings/overrides U+202A-202E and
+// isolates U+2066-2069, interlinear annotation anchors,
+// tag characters), every C0/C1 control except tab/LF/CR
+// (separators, judged as separators), combining grapheme
+// joiner U+034F, Khmer inherent aq/aa U+17B4/U+17B5,
+// Mongolian vowel separator U+180E, line/paragraph
+// separators, variation selectors U+FE00-FE0E (U+FE0F is
+// \p{Cf}-adjacent Mn and rides the range), and the
+// Hangul fillers U+115F/U+1160/U+3164/U+FFA0. An
+// enumerative list always lags the next invisible code
+// point a fixture title can carry; the category cannot.
+// "[te\u2063st]", "[model pen\u2063ding]", "QA\u2063Rerun"
+// and "[te\ufe00st]" judge as their plain spellings in
+// JS and hold in SQL via the specimen arms below; other
+// invisible spellings are JS-held/SQL-live (declared,
+// safe direction) — SQL is the pre-filter, JS shaping
+// runs on every surface, and the detail/image/saved
+// doors are JS.
+export const INVISIBLE_CHARS = /[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u034f\u115f\u1160\u17b4\u17b5\u180e\u2028\u2029\u3164\ufe00-\ufe0f\uffa0]/gu
 
 const toFullwidth = (value: string) =>
   value.replace(/[!-~]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0xfee0)).replace(/ /g, '\u3000')
@@ -105,9 +118,15 @@ export function bracketMarkerArms(options: { includeApp?: boolean } = {}): Brack
     arms.push(contains(toFullwidth(`[${marker}]`)), contains(toFullwidth(`[${marker} `)))
   }
   for (let digit = 0; digit <= 9; digit++) arms.push(contains(`[test${digit}`))
-  // Combining grapheme joiner inside the marker (RED 809
-  // L2): "[te\u034fst]" holds in SQL as JS holds it.
-  arms.push(contains('[te\u034fst'))
+  // Invisible characters inside the marker (RED 809 L2,
+  // RED 811 L1 specimens): "[te\u034fst]", "[te\u2063st]"
+  // (invisible separator) and "[te\ufe00st]" (variation
+  // selector) hold in SQL as JS holds them. Other
+  // invisible code points inside a marker are
+  // JS-held/SQL-live, declared in the INVISIBLE_CHARS
+  // header above.
+  arms.push(contains('[te\u034fst'), contains('[te\u2063st'),
+    contains('[te\ufe00st'))
   for (const state of ['pending', 'unconfirmed']) {
     for (const sep of MODEL_SEPARATORS) arms.push(contains(`[model${sep}${state}`))
     for (const run of MODEL_SEPARATOR_RUNS) arms.push(contains(`[model${run}${state}`))
@@ -127,7 +146,8 @@ export function bracketMarkerArms(options: { includeApp?: boolean } = {}): Brack
     // U+034F inside the state word (RED 809 L2), the
     // specimen split: "[model pen\u034fding]". Other splits
     // and the unconfirmed spelling are JS-held/SQL-live.
-    if (state === 'pending') arms.push(contains('[model pen\u034fding'))
+    if (state === 'pending') arms.push(contains('[model pen\u034fding'),
+      contains('[model pen\u2063ding'))
   }
   if (options.includeApp) {
     for (const internal of APP_INTERNAL_SEPARATORS) {
@@ -290,11 +310,32 @@ export const QA_FIXTURE_BARE_WORDS = [
   // RED 809 L1 widened vocabulary, QA-prefixed shape only.
   'smoke', 'dummy', 'placeholder', 'automation', 'uat',
   'sandbox', 'internal', 'playwright', 'staging',
+  // RED 811 L3 fixture synonyms, same QA-prefixed shape:
+  // a bare "Mock Gig" / "Fake Gig" / "Canary Gig" /
+  // "Lorem Ipsum Gig" with no QA marker stays live.
+  'mock', 'fake', 'canary', 'synthetic', 'lorem', 'dry-run',
 ] as const
 /** Bounded fixture words (RED 809 L1): a separator, digit
  * or plural tail must follow, so genuine longer words
- * (Temporary, Deleted) stay live in both layers. */
-export const QA_FIXTURE_BOUNDED_WORDS = ['temp', 'delete', 'sample'] as const
+ * (Temporary, Deleted, Seedling) stay live in both
+ * layers. 'seed' joined RED 811 L3 in bounded shape. */
+export const QA_FIXTURE_BOUNDED_WORDS = ['temp', 'delete', 'sample', 'seed'] as const
+/** Industry words (RED 811 L3): automation/playwright/
+ * uat/staging are a genuine profession's vocabulary, so
+ * "QA Automation Workshop", "QA Playwright Masterclass",
+ * "QA UAT Training" and "QA Staging Workshop" are public
+ * inventory, not fixtures — while "QA Automation Gig"
+ * stays held. The rescue is the plain-space shape only
+ * (qa + industry word + workshop/masterclass/training,
+ * and "QA Sample Sale" for the bounded sample); spaced-Q,
+ * zero-width and non-space-separator spellings of the
+ * genuine shape stay held in BOTH layers, so the rescue
+ * cannot open a SQL/JS parity gap in either direction.
+ * SQL carries the rescue as qaFixtureRescueArms, negated
+ * inside the held-back NOT (community) / ANDed as a
+ * negation (partner) — see lib/community-shared. */
+export const QA_INDUSTRY_WORDS = ['automation', 'uat', 'playwright', 'staging'] as const
+export const QA_GENUINE_NOUNS = ['workshop', 'masterclass', 'training'] as const
 export const QA_FIXTURE_WORDS = [
   ...QA_FIXTURE_BARE_WORDS, ...QA_FIXTURE_BOUNDED_WORDS,
 ] as const
@@ -322,6 +363,15 @@ export function qaFixtureArms(): QaFixtureArm[] {
     arms.push(startsWith(`q a ${word}`))
     arms.push(startsWith(`qa\u200b${word}`))
   }
+  // 'dry run' spelled with a space (RED 811 L3): the JS
+  // grammar reads dry[space/dash/underscore]run; SQL
+  // carries the space and dash spellings (underscore is
+  // JS-held/SQL-live, as with test_run).
+  arms.push(startsWith('qa dry run'), containsArm(' qa dry run'),
+    startsWith('q a dry run'), startsWith('qa\u200bdry run'))
+  // Invisible-separator specimen (RED 811 L1):
+  // "QA\u2063Rerun Gig" holds in SQL as JS holds it.
+  arms.push(startsWith('qa\u2063rerun'))
   for (const word of QA_FIXTURE_BOUNDED_WORDS) {
     // Bounded tails only: separator or plural, never a
     // longer genuine word (Temporary/Deleted stay live).
@@ -334,8 +384,31 @@ export function qaFixtureArms(): QaFixtureArm[] {
   return arms
 }
 
+/**
+ * Genuine-industry rescue arms (RED 811 L3): the plain
+ * space-separated shapes JS rescues, anchored and
+ * non-anchored. Consumers negate these inside the
+ * held-back judgement; they are never held-back arms
+ * themselves.
+ */
+export function qaFixtureRescueArms(): QaFixtureArm[] {
+  const arms: QaFixtureArm[] = []
+  const startsWith = (value: string): QaFixtureArm =>
+    ({ title: { startsWith: escapeLikePattern(value), mode: 'insensitive' } })
+  const containsArm = (value: string): QaFixtureArm =>
+    ({ title: { contains: escapeLikePattern(value), mode: 'insensitive' } })
+  for (const word of QA_INDUSTRY_WORDS) {
+    for (const noun of QA_GENUINE_NOUNS) {
+      arms.push(startsWith(`qa ${word} ${noun}`))
+      arms.push(containsArm(` qa ${word} ${noun}`))
+    }
+  }
+  arms.push(startsWith('qa sample sale'), containsArm(' qa sample sale'))
+  return arms
+}
+
 const QA_BARE_ALT = QA_FIXTURE_BARE_WORDS
-  .map((word) => word.replace(/-/g, '[-_]')).join('|')
+  .map((word) => word === 'dry-run' ? String.raw`dry[\s\-_]run` : word.replace(/-/g, '[-_]')).join('|')
 const QA_BOUNDED_ALT = QA_FIXTURE_BOUNDED_WORDS.join('|')
 // No trailing lookahead on bare words (RED 809 M1); the
 // bounded words require a non-letter or plural tail.
@@ -349,14 +422,26 @@ const QA_FIXTURE_JS = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(?:q[\s\-_.]*a)(?:[\s\-_:./|]+)(?:(?:${QA_BARE_ALT})|(?:${QA_BOUNDED_ALT})(?:s(?![\p{L}])|(?![\p{L}])))`,
   'iu')
 
+const QA_RESCUE_JS = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])qa (?:(?:${QA_INDUSTRY_WORDS.join('|')}) (?:workshops?|masterclass(?:es)?|trainings?)|sample sales?)(?![\p{L}])`,
+  'giu')
+
 /** JS judgement for QA-fixture titles; a superset of the SQL arms. */
 export function qaFixtureHeldBack(title: string | null | undefined): boolean {
   const raw = (title ?? '').normalize('NFKC')
+  // Genuine-industry rescue (RED 811 L3): a plain-space
+  // "QA Automation Workshop" / "QA Sample Sale" occurrence
+  // is removed before judging, so a second fixture
+  // occurrence in the same title still holds
+  // ("QA Automation Workshop QA Rerun Gig"), while the
+  // rescued occurrence alone stays live exactly as the
+  // SQL rescue arms keep it live.
+  const rescued = raw.replace(QA_RESCUE_JS, 'qa session')
   // Two invisible-character readings (RED 809 M1/L1/L2):
   // stripped ("QA Rerun\u200bGig", "QA Re\u200brun Gig",
   // "QA\u034fRerun" once the separator variant below reads
   // it) and as a separator ("QA\u200bRerun Gig").
-  const stripped = raw.replace(INVISIBLE_CHARS, '')
-  const separated = raw.replace(INVISIBLE_CHARS, ' ')
+  const stripped = rescued.replace(INVISIBLE_CHARS, '')
+  const separated = rescued.replace(INVISIBLE_CHARS, ' ')
   return QA_FIXTURE_JS.test(stripped) || QA_FIXTURE_JS.test(separated)
 }

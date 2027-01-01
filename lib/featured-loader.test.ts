@@ -51,7 +51,10 @@ test('the featured loader keeps the board duplicate and deleted-row guards', () 
   // (deletedAt, held-back titles, duplicate) plus the cheap
   // cancelled prefilter, judged in JS on the fetched rows.
   assert.ok(src.includes('...FEATURED_AND'), 'the organic pools apply the shared public judgement')
-  assert.ok(src.includes('PUBLIC_EVENT_AND'), 'FEATURED_AND carries the public event arms')
+  // RED 811 M1: FEATURED_AND carries the cheap title
+  // prefilter form, never the full held-back list.
+  assert.ok(src.includes('FEATURED_PUBLIC_EVENT_AND'), 'FEATURED_AND carries the cheap-prefilter public arms')
+  assert.ok(!src.includes('...PUBLIC_EVENT_AND'), 'featured does not carry the full held-back arm list')
 })
 
 test('rail card selection still drops blocked statuses in the lib', () => {

@@ -223,7 +223,7 @@ test('L3 partner equals arms hold on both-edge trims, app-internal separators', 
 // ---- P1/P2 census boundaries + builder-file multiline scan ----
 test('P1/P2 census boundary declarations present, builder arms escaped multiline', () => {
   const surfaces = read('./public-surfaces.test.ts')
-  assert.match(surfaces, /Declared boundary \(accurate as of RED 808 P1\)/)
+  assert.match(surfaces, /Declared boundary \(accurate as of RED 811 L4\)/)
   assert.match(surfaces, /Proxy\/Map\/WeakMap\/class-field\/getter/)
   assert.match(surfaces, /join\/atob\/Buffer\/decodeURIComponent/)
   const red805 = read('./red805.test.ts')
@@ -281,19 +281,19 @@ test('P1/P2 census boundary declarations present, builder arms escaped multiline
     assert.deepEqual(unescapedLikeValues(read(file)), [], `${file} LIKE values escaped`)
   }
   // Arm-count guard: the generated lists stay bounded.
-  assert.ok(communityArms.length < 700, `community arms ${communityArms.length}`)
+  assert.ok(communityArms.length < 700, `community arms ${communityArms.length}`) // RED 811: 554 incl. rescue arms, featured carries the cheap prefilter instead
   assert.ok(partnerArms.length < 3200, `partner arms ${partnerArms.length}`)
 })
 
 // ---- Cache keys bumped with the judgement change ----
 test('judgement cache keys bumped this slice (RED 809)', () => {
-  assert.match(read('../app/api/featured/route.ts'), /'featured-v32'/)
-  assert.match(read('./board-feed.ts'), /'board-events-v36'/)
-  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v19'/)
-  assert.match(read('./event-detail.ts'), /'event-core-v39'/)
+  assert.match(read('../app/api/featured/route.ts'), /'featured-v33'/)
+  assert.match(read('./board-feed.ts'), /'board-events-v37'/)
+  assert.match(read('../app/api/events/stats/route.ts'), /'event-stats-v20'/)
+  assert.match(read('./event-detail.ts'), /'event-core-v40'/)
   const seo = read('./seo-server.ts')
-  for (const key of ['landing-data-v18', 'topic-total-v15', 'city-suburbs-v16',
-    'city-suburb-totals-v16', 'guide-model-v19']) {
+  for (const key of ['landing-data-v19', 'topic-total-v16', 'city-suburbs-v17',
+    'city-suburb-totals-v17', 'guide-model-v20']) {
     assert.ok(seo.includes(`'${key}'`), `seo key ${key}`)
   }
 })

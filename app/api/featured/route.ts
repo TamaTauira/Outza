@@ -10,7 +10,7 @@ import { CITY_NAMES } from '@/lib/cities'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect, sanitisePublicImage } from '@/lib/images/display-spec'
 import { PUBLIC_EVENT_TAG, PUBLIC_REVALIDATE_SECONDS, PUBLIC_S_MAXAGE_SECONDS, PUBLIC_SWR_SECONDS, publicCacheHeaders } from '@/lib/http-cache'
-import { PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
+import { FEATURED_PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, hasStoredImage, isSchoolTreatmentRow, titleHeldBack, redactCommunityPublic } from '@/lib/community-shared'
 import { dedupeById, featuredPool, featuredRowLive, LastGoodStore, loadSponsoredPools, serveFeatured, type FeaturedBody } from '@/lib/featured-pool'
 import { buildFeaturedRail, type CrowdCard } from '@/lib/featured-rail'
 import { presentListing } from '@/lib/categories'
@@ -56,26 +56,33 @@ const crowdOrder = [
 ]
 
 // Featured cold fill (RED 801 M2, claims corrected RED 802
-// L1/L2): the full status arm (131 letter-variant ILIKE
-// arms + the exact-IN rescue list, ~53KB of where JSON)
-// rode every one of this loader's queries, and a cold fill
-// — first hit after deploy or cache expiry, per city — ran
-// ~31-32s and 500ed, filling only on retry. The loader now
-// carries the cheap status prefilter (separator-bounded
-// stem arms; never hides a JS-live row, stem-prefix forms
-// included) plus PUBLIC_EVENT_AND, and judges fetched rows
-// in JS (featuredRowLive: cancelled, SQL-hidden spellings,
-// held-back titles) with a bounded refill on EVERY pool —
+// L1/L2; title prefilter RED 811 M1): the full status arm
+// (131 letter-variant ILIKE arms + the exact-IN rescue
+// list, ~53KB of where JSON) rode every one of this
+// loader's queries, and a cold fill - first hit after
+// deploy or cache expiry, per city - ran ~31-32s and
+// 500ed, filling only on retry. The loader carries the
+// cheap status prefilter (separator-bounded stem arms;
+// never hides a JS-live row, stem-prefix forms included)
+// and, since RED 811, the cheap held-back TITLE prefilter
+// inside FEATURED_PUBLIC_EVENT_AND in place of the full
+// 554-arm held-back list (~34KB of where JSON on each of
+// the five cold queries; cold fill ~30s, blue 31s 500,
+// staged 30.03s / production 28.66s 200). Both prefilters
+// hide only JS-held rows; fetched rows are judged in JS
+// (featuredRowLive: cancelled, SQL-hidden spellings,
+// held-back titles) with a bounded refill on EVERY pool -
 // promotions and boosts included (RED 802 L1). Composition
-// is bounded equivalence with the full arm, not identity:
+// is bounded equivalence with the full arms, not identity:
 // exact within the refill bound stated in
 // lib/featured-pool, short-and-logged past it, with
 // JS-held/fail-open rows no longer consuming take slots.
 // POSTPONED/SOLD_OUT copies still arrive to price against
 // a showing in buildFeaturedRail (board parity), held-back
 // titles are held again by titleHeldBack in presentCard,
-// and school rows redact in presentCard as before.
-const FEATURED_AND = [...PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }]
+// and school rows redact in presentCard as before - no
+// held-back/fixture/school leak through the prefilter.
+const FEATURED_AND = [...FEATURED_PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }]
 
 function listable(validCity: string, exclude: string[]) {
   return {
@@ -324,7 +331,7 @@ async function queryFeatured(validCity: string, day: string) {
     return JSON.parse(JSON.stringify({ items })) as { items: Record<string, unknown>[] }
 }
 
-const cachedFeatured = unstable_cache(queryFeatured, ['featured-v32'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
+const cachedFeatured = unstable_cache(queryFeatured, ['featured-v33'], { revalidate: PUBLIC_REVALIDATE_SECONDS, tags: [PUBLIC_EVENT_TAG] })
 
 // Last-good stale serve (RED 801 M2, bounded RED 802 L3):
 // if a cold fill fails, an instance that served this

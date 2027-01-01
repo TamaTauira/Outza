@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { ageState } from '@/lib/profile-shared'
 import { imageAssetSelect } from '@/lib/images/spec'
 import { eventPictureSelect } from '@/lib/images/display-spec'
-import { PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, filterPublicEventRows, isStatusSqlHidden } from '@/lib/community-shared'
+import { FEATURED_PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, filterPublicEventRows, isStatusSqlHidden } from '@/lib/community-shared'
 import { featuredPool } from '@/lib/featured-pool'
 import { BOOSTS, ORGANISER_PLANS, type PlanId } from '@/lib/sponsorship'
 import {
@@ -334,7 +334,11 @@ export async function featuredBoosts(city: string, today: Date) {
         // filterPublicEventRows + isStatusSqlHidden drop
         // cancelled/held-back/SQL-hidden/duplicate rows the
         // prefilter passed, exactly as board/stats hold them.
-        AND: [...PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }],
+        // Cheap title prefilter + JS judgement (RED 811
+        // M1): boosts are a featured cold query too, so
+        // they carry FEATURED_PUBLIC_EVENT_AND, not the
+        // full held-back list.
+        AND: [...FEATURED_PUBLIC_EVENT_AND, CHEAP_NOT_CANCELLED_PREFILTER, { duplicateOfId: null }],
       },
       ...(city ? { city } : {}),
     },
