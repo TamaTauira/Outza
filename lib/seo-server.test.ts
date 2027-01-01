@@ -3,7 +3,7 @@ import test from 'node:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { cityCoolingDown, clearFillCooldown, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbFallbackDayKeys, suburbListRows, pickSuburbFallback, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, CADENCE_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
+import { acquireVariantFill, cadencePayloadUsable, guideIndexable, payloadComputedAt, presentLandingData, releaseVariantFill, runBoundedWorkers, trimLandingPayloadForCache, VARIANT_FILL_PER_CITY_CAP, cityCoolingDown, clearFillCooldown, clearNegativeFill, degradedLandingData, guideModelMemoValue, landingFallbackEligible, landingMemoValue, NEGATIVE_FILL_COOLDOWN_MS, negativeFillCoolingDown, noteNegativeFill, PAGE_RESOLVE_DEADLINE_MS, pickCadenceFallback, topicTotalMemoValue, withReadDeadline, degradedLandingResult, eventJsonLd, FILL_SATURATION_COOLDOWN_MS, fillCoolingDown, guideListMode, guideStructuredData, inTotalsWarmContext, LANDING_EVENTS_DEADLINE_MS, LANDING_RENDER_DEADLINE_MS, normTitle, noteCitySaturation, noteFillSaturation, presentLocalListings, renderDeadlineAt, RenderFillRefusedError, runWithRenderDeadline, runWithTotalsScanBudget, scanInChunks, scanTotalsInChunks, scanTotalsInOneStatement, shapeLandingEvents, shapeLandingRows, SuburbScanTruncatedError, SUBURB_TOTALS_MEMO_MAX_AGE_MS, suburbCountsFromRows, suburbGuideTotalsFromRows, suburbLinkCount, totalsScanCursorWhere, totalsScanStatementTimeoutMs, suburbFallbackDayKeys, suburbListRows, pickSuburbFallback, suburbTotalsFallback, suburbTotalsResult, TOTALS_SCAN_STATEMENT_TIMEOUT_MS, TOTALS_WARM_STATEMENT_TIMEOUT_MS, WARMED_READ_REVALIDATE_SECONDS, CADENCE_READ_REVALIDATE_SECONDS, type LandingEvent, type LandingLocal, type LocalRow, type SuburbCountRow, type TotalsScanCursor } from './seo-server'
 import { cityDef } from './cities'
 import { isDbSaturation } from './db-guard'
 import { isLandingSuburb, namesAnotherTown, slugify } from './seo'
@@ -270,8 +270,8 @@ test('landingData drops the printed total when the events gather degraded', () =
   // topicTotal cache pin below does: landingData itself needs the
   // database, so its arithmetic is what can be pinned here.
   const src = readFileSync(new URL('./seo-server.ts', import.meta.url), 'utf8')
-  const start = src.indexOf('export const landingData')
-  assert.notEqual(start, -1, 'seo-server.ts: landingData is where this test expects it')
+  const start = src.indexOf('async function gatherLandingData')
+  assert.notEqual(start, -1, 'seo-server.ts: gatherLandingData is where this test expects it')
   const region = src.slice(start, src.indexOf('export const lastRefreshAt', start))
   assert.match(region, /total: ev\.degraded \? 0 : ev\.total \+ local\.length/, 'a degraded gather drops the combined total; a verified one keeps events + local')
   assert.match(region, /degraded: ev\.degraded/, 'the degraded flag still reaches the page, so robots and the list section keep their failed-read treatment')
@@ -975,7 +975,8 @@ test('the render deadline is set by runWithRenderDeadline, nests to the earlier 
   assert.ok(tightened.inner !== null && tightened.inner >= tightened.before && tightened.inner <= tightened.before + 5_000, 'a nested tighter budget tightens the deadline')
   assert.equal(renderDeadlineAt(), null, 'the context is restored on exit')
   assert.ok(LANDING_EVENTS_DEADLINE_MS < LANDING_RENDER_DEADLINE_MS, 'the gather budget sits inside the whole-read budget, leaving the local arm its room')
-  assert.equal(LANDING_RENDER_DEADLINE_MS, 30_000, 'the whole landing read is bounded in tens of seconds, not by the platform’s 300s kill')
+  assert.equal(LANDING_RENDER_DEADLINE_MS, 3_500, 'a cold guide render waits at most this long on its list, degraded if necessary — not the 30s a saturated gather used to hold it for')
+  assert.ok(PAGE_RESOLVE_DEADLINE_MS + LANDING_RENDER_DEADLINE_MS < 10_000, 'resolve plus the page reads fit the hard page deadline with room to render')
 })
 
 test('the landing gather runs under a deadline and the landing read under the render deadline', () => {
@@ -989,40 +990,61 @@ test('the landing gather runs under a deadline and the landing read under the re
   const start = src.indexOf('export async function landingEvents')
   assert.notEqual(start, -1, 'seo-server.ts: landingEvents is where this test expects it')
   const region = src.slice(start, src.indexOf('export type LandingLocal', start))
-  assert.match(region, /const deadlineAt = Math\.min\(Date\.now\(\) \+ LANDING_EVENTS_DEADLINE_MS/, 'the gather deadline is its own budget or the enclosing render deadline, whichever is first')
+  assert.match(region, /const deadlineAt = warm/, 'the gather deadline distinguishes the warm fill from a render')
+  assert.match(region, /Math\.min\(Date\.now\(\) \+ LANDING_EVENTS_DEADLINE_MS, renderDeadlineAt\(\)/, 'a render gather’s deadline is its own budget or the enclosing render deadline, whichever is first')
+  assert.match(region, /Math\.max\(LANDING_EVENTS_DEADLINE_MS, totalsScanStatementTimeoutMs\(\)\)/, 'the warm’s topic-total gather runs at the warm statement budget, not the render race')
   assert.match(region, /scanTotalsInOneStatement\(/, 'the gather reads its set in one statement, the totals fill’s fetch')
   assert.doesNotMatch(region, /scanInChunks\(/, 'the gather no longer walks its set in offset chunks: under saturation a walk must win every chunk’s race, and each abandoned chunk stays on the shared database')
-  assert.match(region, /Math\.max\(8_000, deadlineAt - Date\.now\(\)\)/, 'the one statement races the gather’s remaining deadline, floored at the 8s a single chunk of the walk always got')
+  assert.match(region, /warm \? Math\.max\(8_000, deadlineAt - Date\.now\(\)\) : Math\.max\(250, Math\.min\(8_000, deadlineAt - Date\.now\(\)\)\)/, 'the one statement races the gather’s remaining deadline: floored at 8s in the warm, capped at the deadline itself in a render')
   assert.match(region, /select: totalsOnly \? totalsScanSelect : landingScanSelect/, 'the scan reads a light select (no sources JSON, no image-manifest relation over the whole set); a totals-only gather reads the totals select, lighter still')
   assert.match(region, /id: \{ in: slice\.map/, 'the displayed slice is re-read with the full select by id')
   assert.match(region, /take > 1 && Date\.now\(\) < deadlineAt/, 'the re-read is gated: not for totals-only callers, and not past the gather deadline')
+  assert.match(region, /warm \? 8_000 : Math\.max\(250, Math\.min\(8_000, deadlineAt - Date\.now\(\)\)\)/, 'the slice re-read’s race is capped at the render deadline too')
   assert.match(region, /if \(Date\.now\(\) >= deadlineAt\) return degradedLandingResult\(from, to\)/, 'a gather whose deadline is already spent issues nothing and degrades')
   assert.match(region, /noteFillSaturation\(cooldownKey/, 'a saturated gather starts the city’s cooldown')
-  assert.match(region, /if \(fillCoolingDown\(cooldownKey, Date\.now\(\)\) \|\| cityCoolingDown\(city\.name, Date\.now\(\)\)\) return degradedLandingResult\(from, to\)/, 'a cooling city’s gather serves the degraded result without walking')
+  assert.match(region, /if \(!warm && \(fillCoolingDown\(cooldownKey, Date\.now\(\)\) \|\| cityCoolingDown\(city\.name, Date\.now\(\)\)\)\) return degradedLandingResult\(from, to\)/, 'a cooling city’s render gather serves the degraded result without walking; the warm’s topic-total fill is exempt, or its own earlier phases’ saturation mark would suppress every total behind them')
   assert.match(region, /noteCitySaturation\(city\.name/, 'a saturated gather marks the city for the other reads')
   assert.doesNotMatch(region, /clearFillCooldown\(cooldownKey\)/, 'a landing success does not clear the shared per-city cooldown: gathers of different sizes share the key, so one success proves nothing about the gather that failed')
   const localStart = src.indexOf('export async function landingLocal')
   assert.notEqual(localStart, -1, 'seo-server.ts: landingLocal is where this test expects it')
-  const localRegion = src.slice(localStart, src.indexOf('export const landingData', localStart))
+  const localRegion = src.slice(localStart, src.indexOf('async function landingDataRead', localStart))
   assert.match(localRegion, /if \(deadline !== null && Date\.now\(\) >= deadline\) \{ markLocalArmCutShort\(\); return \[\] \}/, 'the local arm is skipped, not raced, past the render deadline — and the skip is marked in the same evaluation, so a truncated arm can never slip past the mark')
-  const dataStart = src.indexOf('export const landingData')
+  const dataStart = src.indexOf('async function landingDataRead')
   assert.notEqual(dataStart, -1, 'seo-server.ts: landingData is where this test expects it')
   const dataRegion = src.slice(dataStart, src.indexOf('const totalsCache', dataStart))
   assert.match(dataRegion, /runWithRenderDeadline\(LANDING_RENDER_DEADLINE_MS/, 'the composite landing read sets the render deadline for its arms')
 })
 
-test('topicTotal never caches a degraded total', () => {
-  // Pin at source level: topicTotal carries a 10-minute cache, and a
-  // degraded landingEvents result (saturation, cap, or the cooldown's
-  // degraded answer) must be served to its caller for that request
-  // only — cached, it would print as the guide's exact count for ten
-  // minutes, twenty times the saturation cooldown that produced it.
+test('topicTotal never caches a degraded total, and renders never fill it', () => {
+  // Pin at source level: a degraded landingEvents result
+  // (saturation, cap, or a partial local arm) must never be
+  // memoised or stored — cached, it would print as the guide's
+  // exact count long past the saturation that produced it. The
+  // fill refuses outside the totals warm, so a render serves
+  // last-good forms (memo, fallback-day entries) or no count,
+  // and a no-answer starts the negative-cache window instead of
+  // re-walking the fallback lookups on every render.
   const root = fileURLToPath(new URL('../', import.meta.url))
   const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
-  const start = src.indexOf('export const topicTotal')
+  const fillStart = src.indexOf('async function fillTopicTotal')
+  assert.notEqual(fillStart, -1, 'seo-server.ts: fillTopicTotal is where this test expects it')
+  const fill = src.slice(fillStart, src.indexOf('const cachedTopicTotal', fillStart))
+  assert.ok(fill.includes("if (!inTotalsWarmContext()) throw new RenderFillRefusedError(cityName, 'topic total fill')"), 'the topic-total fill refuses outside the warm')
+  assert.ok(fill.indexOf('RenderFillRefusedError') < fill.indexOf('await gatherTopicTotal'), 'the refusal precedes the fill’s gather, so a refused render issues nothing')
+  assert.match(fill, /computedAt: Date\.now\(\)/, 'the fill stamps its computation time for the age judgement')
+  const start = src.indexOf('async function topicTotalRead')
   assert.notEqual(start, -1, 'seo-server.ts: topicTotal is where this test expects it')
   const region = src.slice(start, src.indexOf('export async function topicTotals', start))
-  assert.match(region, /if \(!ev\.degraded\) totalsCache\.set/, 'only a real (non-degraded) gather is written to the 10-minute totals cache')
+  assert.match(region, /err instanceof RenderFillRefusedError/, 'the wrapper catches the refusal and serves last-good forms')
+  assert.match(region, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback entries (today-1, today-2), so counts survive the off day and the burst morning')
+  assert.match(region, /noteNegativeFill\(k, Date\.now\(\)\)/, 'a no-answer starts the negative-cache window')
+  assert.match(region, /negativeFillCoolingDown\(k, Date\.now\(\)\)/, 'inside that window the wrapper serves memo-or-zero without the lookups')
+  assert.match(region, /deadline !== null && Date\.now\(\) >= deadline/, 'past the render deadline the wrapper serves memo-or-zero: the request path never waits on a totals fill')
+  const degradedAt = region.indexOf('err instanceof DegradedTopicTotal')
+  assert.notEqual(degradedAt, -1, 'the wrapper handles a degraded warm gather')
+  assert.equal(region.slice(degradedAt).includes('totalsCache.set'), false, 'a degraded total is never written to the memo')
+  const totals = src.slice(src.indexOf('export async function topicTotals'), src.indexOf('export const cityEventCounts'))
+  assert.match(totals, /runBoundedWorkers\(TOPICS, renderWalkShouldStop/, 'topicTotals fills two topics at a time and checks the budget/deadline before each next topic')
 })
 
 test('inTotalsWarmContext marks only the warm’s budget context', async () => {
@@ -1078,11 +1100,11 @@ test('the render wrappers serve their fail-safe on a refused fill, and a refusal
   const suburbsRefusal = suburbsRegion.indexOf('err instanceof RenderFillRefusedError')
   assert.notEqual(suburbsRefusal, -1, 'citySuburbs catches the refusal')
   assert.ok(suburbsRefusal < suburbsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
-  assert.match(suburbsRegion, /const memo = suburbMemoRows\(key, Date\.now\(\)\)/, 'a refused suburbs read serves the age-judged memo first')
+  assert.match(suburbsRegion, /const memo = suburbMemoRows\(key, Date\.now\(\), bustAt\)/, 'a refused suburbs read serves the age-judged memo first')
   assert.match(suburbsRegion, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback entries (today-1, today-2), so counts survive the off day and the burst morning')
   assert.match(suburbsRegion, /suburbMemo\.set\(key, \{ at: payload\.computedAt, rows: payload\.rows \}\)/, 'the suburbs memo is stamped with its computation time, like the totals memo — never render time')
   assert.match(suburbsRegion, /return suburbListRows\(payload, Date\.now\(\)\)/, 'a served list is age-judged by computation time, so a stale fill drops instead of printing as current')
-  assert.match(src, /function suburbMemoRows\(key: string, now: number\)/, 'the suburbs memo read is a single age-judged helper')
+  assert.match(src, /function suburbMemoRows\(key: string, now: number, bustAt = 0\)/, 'the suburbs memo read is a single age-judged helper')
   assert.match(src, /now - memo\.at > SUBURB_TOTALS_MEMO_MAX_AGE_MS/, 'the suburbs memo drops entries older than the shared cadence bound')
   const totalsStart = src.indexOf('export const citySuburbTotals')
   assert.notEqual(totalsStart, -1, 'seo-server.ts: citySuburbTotals is where this test expects it')
@@ -1090,7 +1112,7 @@ test('the render wrappers serve their fail-safe on a refused fill, and a refusal
   const totalsRefusal = totalsRegion.indexOf('err instanceof RenderFillRefusedError')
   assert.notEqual(totalsRefusal, -1, 'citySuburbTotals catches the refusal')
   assert.ok(totalsRefusal < totalsRegion.indexOf('err instanceof SuburbScanTruncatedError'), 'the refusal is handled ahead of the other fail-safe branches')
-  assert.match(totalsRegion, /suburbTotalsFallback\(suburbTotalsMemo\.get\(key\), Date\.now\(\)\)/, 'a refused totals read serves the totals fail-safe')
+  assert.match(totalsRegion, /keptFallback\(\)/, 'a refused totals read serves the totals fail-safe')
   assert.match(totalsRegion, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback payloads (today-1, today-2), so counts survive the off day and the burst morning')
 })
 
@@ -1114,7 +1136,7 @@ test('the warmed suburbs, totals and guide model entries stay fresh for the warm
   assert.match(totalsCache, /tags: \[SUBURB_EVENT_TAG\]/, 'the totals entry rides its own tag, invalidated only by the warm that refills it')
   const modelCache = src.slice(src.indexOf('const cachedGuideModel'), src.indexOf('export interface CityGuideModel'))
   assert.match(modelCache, /revalidate: CADENCE_READ_REVALIDATE_SECONDS/, 'the guide model entry uses the cadence window')
-  const topicTotalCache = src.slice(src.indexOf('const cachedTopicTotal'), src.indexOf('export const topicTotal'))
+  const topicTotalCache = src.slice(src.indexOf('const cachedTopicTotal'), src.indexOf('async function topicTotalRead'))
   assert.match(topicTotalCache, /revalidate: CADENCE_READ_REVALIDATE_SECONDS/, 'the topic total entry uses the cadence window')
 })
 
@@ -1184,4 +1206,260 @@ test('suburb fallback: burst-morning today-2 entry serves inside 50 hours, then 
   // Newest in-bound entry wins on the ordinary off day.
   const monday = { rows, computedAt: Date.parse('2027-01-03T20:29:00Z') }
   assert.equal(pickSuburbFallback([monday, listPayload], Date.parse('2027-01-04T12:00:00+11:00')), monday)
+})
+
+test('the negative cache suppresses repeat no-answer lookups, then expires or clears', () => {
+  // The backoff behind the warm-only wrappers: a read that found
+  // no usable value (no memo, no warmed entry in bound, or a
+  // degraded warm fill) must not re-walk its fallback lookups on
+  // every render, and a degraded fill must not make every
+  // request retry at full price. The window sits inside the
+  // reads' ten-minute memo freshness, so a warm fill landing
+  // mid-window is picked up no later than a memo hit allowed.
+  assert.equal(NEGATIVE_FILL_COOLDOWN_MS, 5 * 60_000)
+  const key = 'test|negative-window'
+  const t0 = 1_700_000_000_000
+  assert.equal(negativeFillCoolingDown(key, t0), false, 'no window before any no-answer')
+  noteNegativeFill(key, t0)
+  assert.equal(negativeFillCoolingDown(key, t0), true)
+  assert.equal(negativeFillCoolingDown(key, t0 + NEGATIVE_FILL_COOLDOWN_MS - 1), true, 'still cooling one ms before the window ends')
+  assert.equal(negativeFillCoolingDown(key, t0 + NEGATIVE_FILL_COOLDOWN_MS), false, 'the window ends with its bound')
+  noteNegativeFill(key, t0)
+  clearNegativeFill(key)
+  assert.equal(negativeFillCoolingDown(key, t0 + 1), false, 'a usable value ends the window at once')
+  assert.equal(negativeFillCoolingDown('test|negative-other', t0), false, 'the window is per read')
+})
+
+test('warm-only payloads serve inside the cadence bound, then drop; legacy entries are bounded by day-key start', () => {
+  // The age judgement every warm-only family now carries: a
+  // computation past 50 hours is no answer (a missed burst must
+  // not print as current), a fallback pick skips missing and
+  // aged candidates for the newest usable one, and a legacy
+  // payload with no computedAt is bounded by its day key's
+  // start in the city timezone — never restamped at read time,
+  // which would let it serve unbounded while the site has
+  // traffic.
+  const tz = 'Australia/Sydney'
+  const dayKey = '2027-01-03'
+  const dayStart = payloadComputedAt(undefined, dayKey, tz)
+  assert.equal(new Date(dayStart).toISOString(), '2027-01-02T13:00:00.000Z', 'legacy stamp is the city-zone day start (AEDT), not UTC midnight or read time')
+  assert.equal(cadencePayloadUsable(undefined, dayStart + SUBURB_TOTALS_MEMO_MAX_AGE_MS, dayKey, tz), true, 'a legacy payload serves to the bound from its day start')
+  assert.equal(cadencePayloadUsable(undefined, dayStart + SUBURB_TOTALS_MEMO_MAX_AGE_MS + 1, dayKey, tz), false, 'past the bound a legacy payload drops instead of serving forever')
+  const t0 = dayStart
+  assert.equal(cadencePayloadUsable(t0, t0 + SUBURB_TOTALS_MEMO_MAX_AGE_MS, dayKey, tz), true, 'at the bound it still serves')
+  assert.equal(cadencePayloadUsable(t0, t0 + SUBURB_TOTALS_MEMO_MAX_AGE_MS + 1, dayKey, tz), false, 'past the bound it drops')
+  const aged = { total: 9, local: 0, computedAt: t0 }
+  const fresh = { total: 4, local: 1, computedAt: t0 + SUBURB_TOTALS_MEMO_MAX_AGE_MS }
+  const now = t0 + SUBURB_TOTALS_MEMO_MAX_AGE_MS + 1
+  const cand = (payload: typeof aged | { total: number; local: number; computedAt: undefined } | null, key = dayKey) => ({ payload, dayKey: key })
+  assert.equal(pickCadenceFallback([cand(null), cand(aged)], now, tz), null, 'missing and aged candidates are no answer')
+  assert.equal(pickCadenceFallback([cand(aged), cand(fresh)], now, tz)?.payload, fresh, 'the newest usable computation wins')
+  assert.equal(pickCadenceFallback([cand(fresh), cand(aged)], now, tz)?.payload, fresh, 'an older entry never resurrects a replaced count')
+  const legacy = { total: 7, local: 0, computedAt: undefined }
+  assert.equal(pickCadenceFallback([cand(legacy, '2027-01-05'), cand(fresh)], now, tz)?.payload, legacy, 'a legacy fallback entry inside its day-key bound serves')
+  assert.equal(pickCadenceFallback([cand(legacy), cand(fresh)], now, tz)?.payload, fresh, 'a legacy entry past its day-key bound is skipped for a usable computation')
+})
+
+test('topic-total and guide-model memos are age-judged; tonight never serves another night', () => {
+  const t0 = 1_700_000_000_000
+  const memo = { at: t0, n: 42, day: '2027-01-03' }
+  assert.equal(topicTotalMemoValue(memo, t0 + 60_000, false, '2027-01-04'), 42, 'the off day serves the last good count')
+  assert.equal(topicTotalMemoValue(memo, t0 + SUBURB_TOTALS_MEMO_MAX_AGE_MS + 1, false, '2027-01-05'), null, 'past the bound the count drops rather than printing as current')
+  assert.equal(topicTotalMemoValue(memo, t0 + 60_000, true, '2027-01-03'), 42, 'tonight serves its own day’s memo')
+  assert.equal(topicTotalMemoValue(memo, t0 + 60_000, true, '2027-01-04'), null, 'yesterday’s tonight count is a different night’s number')
+  assert.equal(topicTotalMemoValue(undefined, t0, false, '2027-01-03'), null)
+  const model = { ok: true, decisions: [], suburbs: [], seasons: [] }
+  assert.equal(guideModelMemoValue({ at: t0, model }, t0 + 60_000), model)
+  assert.equal(guideModelMemoValue({ at: t0, model }, t0 + SUBURB_TOTALS_MEMO_MAX_AGE_MS + 1), null, 'a model past the bound drops to the no-model form')
+  assert.equal(guideModelMemoValue(undefined, t0), null)
+})
+
+test('the guide-model fill refuses outside the totals warm, and its wrapper serves last-good forms', () => {
+  // The model fill is a full-city scan plus evaluation; in the
+  // request path beside the page's own gather it was one arm of
+  // the 1 Jan 2027 guide timeouts. Pin the refusal ahead of the
+  // scan and the wrapper's fail-safe wiring at source level,
+  // the way the suburb fills are pinned above.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const cacheStart = src.indexOf('const cachedGuideModel')
+  assert.notEqual(cacheStart, -1, 'seo-server.ts: cachedGuideModel is where this test expects it')
+  const fill = src.slice(cacheStart, src.indexOf('export interface CityGuideModel', cacheStart))
+  assert.ok(fill.includes("if (!inTotalsWarmContext()) throw new RenderFillRefusedError(cityName, 'guide model fill')"), 'the guide-model fill refuses outside the warm')
+  assert.ok(fill.indexOf('RenderFillRefusedError') < fill.indexOf('await queryGuideRows'), 'the refusal precedes the fill’s scan, so a refused render issues nothing')
+  assert.match(fill, /computedAt: Date\.now\(\)/, 'the fill stamps its computation time for the age judgement')
+  const loadStart = src.indexOf('async function loadCityGuideModel')
+  assert.notEqual(loadStart, -1, 'seo-server.ts: loadCityGuideModel is where this test expects it')
+  const region = src.slice(loadStart, src.indexOf('export const cityGuideModel', loadStart))
+  assert.match(region, /err instanceof RenderFillRefusedError/, 'the wrapper catches the refusal and serves last-good forms')
+  assert.match(region, /for \(const dayKey of suburbFallbackDayKeys\(today\)\)/, 'then the warmed fallback models (today-1, today-2), so the model survives the off day and the burst morning')
+  assert.match(region, /noteNegativeFill\(`model\|\$\{key\}`/, 'a no-model answer starts the negative-cache window')
+  assert.match(region, /negativeFillCoolingDown\(`model\|\$\{key\}`/, 'inside that window the wrapper serves memo-or-nothing without the lookups')
+  assert.match(region, /deadline !== null && Date\.now\(\) >= deadline/, 'past the render deadline the wrapper serves memo-or-nothing: the request path never waits on a model fill')
+  assert.match(region, /noteCitySaturation\(city\.name/, 'a saturated warm fill marks the city for renders')
+  const rowsStart = src.indexOf('async function queryGuideRows')
+  const rows = src.slice(rowsStart, src.indexOf('export const GUIDE_CACHE_BYTES', rowsStart))
+  assert.equal(rows.includes('withServerStatementTimeout(8_000'), false, 'the model scan runs at the warm statement budget, not the render race it can no longer run under')
+  assert.match(rows, /withServerStatementTimeout\(totalsScanStatementTimeoutMs\(\)/, 'the model scan takes the threaded warm budget')
+})
+
+test('withReadDeadline serves the fallback past the budget and absorbs a late rejection', async () => {
+  const fast = await withReadDeadline(Promise.resolve('read'), 1_000, () => 'fallback')
+  assert.equal(fast, 'read', 'a read inside the budget is the answer')
+  const startedAt = Date.now()
+  const slow = await withReadDeadline(new Promise<string>(() => {}), 20, () => 'fallback')
+  assert.equal(slow, 'fallback', 'a read past the budget serves the fallback instead of holding the page')
+  assert.ok(Date.now() - startedAt < 1_000, 'the wait was the budget, not the read')
+  const spent = await withReadDeadline(Promise.resolve('read'), 0, () => 'fallback')
+  assert.equal(spent, 'fallback', 'a spent budget issues no wait at all')
+  // A read that rejects after the fallback served must not
+  // surface as an unhandled rejection (the test process would
+  // fail on one): the race absorbs it.
+  let rejectLate: (err: Error) => void = () => {}
+  const late = new Promise<string>((_resolve, reject) => { rejectLate = reject })
+  assert.equal(await withReadDeadline(late, 10, () => 'fallback'), 'fallback')
+  rejectLate(new Error('late saturation'))
+  await new Promise((r) => setTimeout(r, 20))
+})
+
+test('landing last-good serving is age-judged, and dated reads never serve another day', () => {
+  const now = 1_800_000_000_000
+  const data = { events: [], local: [], total: 7, from: '2027-01-01', to: null, degraded: true }
+  const memo = { at: now - 60_000, day: '2027-01-01', data }
+  assert.equal(landingMemoValue(memo, now, false, '2027-01-02'), data, 'an undated last-good list serves inside the cadence bound')
+  assert.equal(landingMemoValue(memo, now, true, '2027-01-02'), null, 'a dated read never serves another day’s list')
+  assert.equal(landingMemoValue(memo, now, true, '2027-01-01'), data, 'a dated read serves its own day’s list')
+  const aged = { ...memo, at: now - SUBURB_TOTALS_MEMO_MAX_AGE_MS - 1 }
+  assert.equal(landingMemoValue(aged, now, false, '2027-01-01'), null, 'past the cadence bound the last-good list drops to the degraded form')
+  assert.equal(landingMemoValue(undefined, now, false, '2027-01-01'), null)
+  // Fallback-day eligibility: undated topics only.
+  assert.equal(landingFallbackEligible('events'), true)
+  assert.equal(landingFallbackEligible('live-music'), true)
+  assert.equal(landingFallbackEligible(null), true, 'a suburb page’s undated list may serve last-good')
+  assert.equal(landingFallbackEligible('tonight'), false, 'yesterday’s tonight is a different night')
+  assert.equal(landingFallbackEligible('this-weekend'), false, 'last weekend’s list is not this weekend’s')
+  assert.equal(landingFallbackEligible('markets', 'saturday'), false, 'a when read names its window')
+  assert.equal(landingFallbackEligible(null, undefined, { from: '2027-01-01', to: '2027-01-31' }), false, 'a range read names its window')
+})
+
+test('the degraded landing form carries the read’s own window and no total', () => {
+  const ranged = degradedLandingData(sydney, null, undefined, { from: '2027-03-01', to: '2027-03-31' })
+  assert.deepEqual(
+    { events: ranged.events, local: ranged.local, total: ranged.total, from: ranged.from, to: ranged.to, degraded: ranged.degraded },
+    { events: [], local: [], total: 0, from: '2027-03-01', to: '2027-03-31', degraded: true },
+  )
+  const undated = degradedLandingData(sydney, null)
+  assert.equal(undated.to, null)
+  assert.equal(undated.degraded, true)
+  assert.equal(guideListMode({ events: undated.events.length, local: undated.local.length, total: undated.total, degraded: undated.degraded }), 'omitted', 'the degraded form omits the list section rather than dressing a failed load as an empty city')
+})
+
+test('city/topic landing fills refuse outside the warm, before any statement', () => {
+  // Pin at source level like the topic-total refusal: the fill
+  // throws before the gather is reached, the wrapper serves
+  // last-good forms and negative-caches a no-answer, and the
+  // variant entry keeps the render fill under the deadline.
+  const root = fileURLToPath(new URL('../', import.meta.url))
+  const src = readFileSync(join(root, 'lib/seo-server.ts'), 'utf8')
+  const fillStart = src.indexOf('async function fillLandingData')
+  assert.notEqual(fillStart, -1, 'seo-server.ts: fillLandingData is where this test expects it')
+  const fill = src.slice(fillStart, src.indexOf('const cachedLandingData', fillStart))
+  assert.ok(fill.includes("if (covered && !inTotalsWarmContext()) throw new RenderFillRefusedError(cityName, 'landing data fill')"), 'the city/topic landing fill refuses outside the warm')
+  assert.ok(fill.indexOf('RenderFillRefusedError') < fill.indexOf('gatherLandingData('), 'the refusal is before the gather — no statement is issued')
+  assert.match(fill, /if \(gathered\.data\.degraded \|\| gathered\.partial\) throw new DegradedLandingData\(gathered\.data\)/, 'a degraded or partial gather is never stored as good')
+  const wrapper = src.slice(src.indexOf('async function landingDataRead'), src.indexOf('export async function warmLandingData'))
+  assert.match(wrapper, /negativeFillCoolingDown\(key/, 'a no-answer negative-caches, so renders stop retrying at full price')
+  assert.match(wrapper, /noteNegativeFill\(key/, 'the fallback and degraded paths start the negative window')
+  assert.match(wrapper, /suburbFallbackDayKeys\(today\)/, 'last-good serving asks the warmed fallback-day entries')
+  assert.match(wrapper, /withReadDeadline<SerializedLandingData \| null>\(\s*cached\(\.\.\.args, today\),\s*remaining\(\),/, 'the cache read itself races the hard deadline')
+  assert.match(wrapper, /degradedLandingData\(city, topic, when, range\)/, 'past the deadline with no last-good, the degraded form serves')
+  assert.match(wrapper, /inTotalsWarmContext\(\)/, 'the warm is exempt from the deadline race and the negative gate')
+})
+
+test('an age-valid fallback-day serve indexes: past and ended rows drop, degraded stays as computed', () => {
+  // Off-day guide: the fallback computation ran yesterday
+  // (inside the 50h bound), its slice leads with yesterday's
+  // rows and a today row that has already ended. Serving it
+  // marked degraded noindexed every guide on the off day;
+  // serving it unfiltered listed ended events. The serve-time
+  // filter drops both, suppresses the now-disagreeing total,
+  // and leaves degraded false so metadata indexes on the
+  // model's decision.
+  const now = Date.parse('2027-01-04T20:00:00+11:00') // Monday evening Sydney
+  const data = {
+    events: [
+      ev({ id: 'yesterday', date: new Date('2027-01-03T00:00:00Z'), time: '19:00', endTime: '22:00' }),
+      ev({ id: 'ended-today', date: new Date('2027-01-04T00:00:00Z'), time: '10:00', endTime: '12:00' }),
+      ev({ id: 'tonight', date: new Date('2027-01-04T00:00:00Z'), time: '19:00', endTime: '23:00' }),
+      ev({ id: 'tomorrow', date: new Date('2027-01-05T00:00:00Z'), time: '19:00', endTime: '22:00' }),
+      ev({ id: 'multi-day', date: new Date('2027-01-02T00:00:00Z'), endDate: new Date('2027-01-10T00:00:00Z'), time: '10:00', endTime: '17:00' }),
+    ],
+    local: [
+      loc({ id: 'local-past', date: '2027-01-03' }),
+      loc({ id: 'local-ended', date: '2027-01-04', startTime: '09:00', endTime: '15:00' }),
+      loc({ id: 'local-late', date: '2027-01-04', startTime: '18:00', endTime: '23:00' }),
+    ],
+    total: 42,
+    from: '2027-01-03',
+    to: null,
+    degraded: false,
+  }
+  const served = presentLandingData(data, sydney, now)
+  assert.deepEqual(served.events.map((e) => e.id), ['tonight', 'tomorrow', 'multi-day'], 'past and ended-today rows never list; ongoing multi-day rows stay')
+  assert.deepEqual(served.local.map((l) => l.id), ['local-late'], 'past and ended local rows drop the same way')
+  assert.equal(served.degraded, false, 'a successful computation serving still-upcoming rows is not degraded')
+  assert.equal(served.total, 0, 'the stored total counted dropped rows, so it suppresses rather than printing as exact')
+  assert.equal(served.from, '2027-01-04', 'the window starts today, not the fallback day')
+  assert.equal(guideIndexable({ degraded: served.degraded, modelOk: true, selfIndex: true, total: served.total, minIndex: 3 }), true, 'the off-day serve indexes on the model decision')
+  assert.equal(guideIndexable({ degraded: true, modelOk: true, selfIndex: true, total: 42, minIndex: 3 }), false, 'a genuinely degraded read still never indexes')
+  // No drops: the data returns untouched, total included.
+  const fresh = { ...data, events: [data.events[3]], local: [], total: 7, from: '2027-01-04' }
+  assert.equal(presentLandingData(fresh, sydney, now), fresh, 'a serve with nothing past keeps its exact total')
+})
+
+test('bounded workers check the stop budget before starting each next item', async () => {
+  // The abandoned-worker rule: once the budget is over, no
+  // worker starts another topic/city gather, however many
+  // remain queued.
+  let stopped = false
+  const started: string[] = []
+  const count = await runBoundedWorkers(['a', 'b', 'c', 'd', 'e'], () => stopped, async (item) => {
+    started.push(item)
+    await new Promise((r) => setTimeout(r, 5))
+    stopped = true
+  })
+  assert.equal(count, 2, 'only the two in-flight workers started work')
+  assert.deepEqual(started.sort(), ['a', 'b'], 'no next item starts after the budget is over')
+  const all: string[] = []
+  await runBoundedWorkers(['a', 'b', 'c'], () => false, async (item) => { all.push(item) })
+  assert.deepEqual(all.sort(), ['a', 'b', 'c'], 'inside the budget every item runs')
+})
+
+test('variant fills are capped per city in-process', () => {
+  const city = 'Testville-variant-cap'
+  assert.equal(acquireVariantFill(city), true)
+  assert.equal(acquireVariantFill(city), true)
+  assert.equal(acquireVariantFill(city), false, `past ${VARIANT_FILL_PER_CITY_CAP} concurrent variant fills, renders serve last-good instead of gathering`)
+  releaseVariantFill(city)
+  assert.equal(acquireVariantFill(city), true, 'a freed slot admits the next fill')
+  releaseVariantFill(city)
+  releaseVariantFill(city)
+})
+
+test('an oversize landing payload trims its slice to store, total intact', () => {
+  const big = 'x'.repeat(400_000)
+  const payload = {
+    events: Array.from({ length: 8 }, (_, i) => ({ id: `e${i}`, description: big })) as never[],
+    local: [] as never[],
+    total: 123,
+    from: '2027-01-04',
+    to: null,
+    degraded: false,
+    computedAt: 1_700_000_000_000,
+  }
+  const trimmed = trimLandingPayloadForCache(payload as never, 1_500_000)
+  assert.ok(trimmed, 'the payload trims instead of becoming a permanent cache miss')
+  assert.ok(JSON.stringify(trimmed).length <= 1_500_000, 'the trimmed payload fits the cache guard')
+  assert.equal(trimmed.total, 123, 'the exact total survives trimming; only the displayed slice shortens')
+  assert.ok(trimmed.events.length < 8 && trimmed.events.length > 0, 'soonest rows are kept')
 })

@@ -1,11 +1,13 @@
 import type { Metadata } from 'next'
+import { unstable_noStore as noStore } from 'next/cache'
 import { notFound } from 'next/navigation'
+import { cache } from 'react'
 import { GuideLanding } from '@/components/guide-landing'
 import { CITIES } from '@/lib/cities'
 import { INDEX_MIN_LISTINGS } from '@/lib/indexability'
 import { seasonFacts, seasonCopy, seasonDef, seasonPath, seasonWindow, type SeasonDecision, type SeasonDef } from '@/lib/seasons'
 import { cityFromSlug, cityPath } from '@/lib/seo'
-import { cityGuideModel, landingData, lastRefreshAt, loadCityGuideModels } from '@/lib/seo-server'
+import { cityGuideModel, landingData, lastRefreshAt, loadCityGuideModels, GUIDE_PAGE_DEADLINE_MS, PAGE_RESOLVE_DEADLINE_MS, renderDeadlineRemainingMs, runWithRenderDeadlineAt, withReadDeadline } from '@/lib/seo-server'
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
@@ -20,12 +22,21 @@ type Loaded = {
   copy: ReturnType<typeof seasonCopy>
 }
 
-async function loadSeason(citySlug: string, seasonSlug: string): Promise<Loaded | null> {
+/**
+ * The one season deadline, minted once per request and
+ * threaded through metadata, the model/landing reads and the
+ * page reads (GUIDE_PAGE_DEADLINE_MS total, as the topic
+ * pages).
+ */
+const seasonDeadlineAt = cache((_citySlug: string, _seasonSlug: string) => Date.now() + GUIDE_PAGE_DEADLINE_MS)
+const remainingMs = () => Math.max(0, renderDeadlineRemainingMs() ?? GUIDE_PAGE_DEADLINE_MS)
+
+async function loadSeasonInner(citySlug: string, seasonSlug: string): Promise<Loaded | null> {
   if (citySlug.includes('.') || seasonSlug.includes('.')) return null
   const season = seasonDef(seasonSlug)
   const city = cityFromSlug(citySlug)
   if (!season || !city) return null
-  const model = await cityGuideModel(city)
+  const model = await withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), Math.min(PAGE_RESOLVE_DEADLINE_MS, remainingMs()), () => ({ ok: false, decisions: [], suburbs: [], seasons: [] }))
   const decision = model.seasons.find((s) => s.key === season.key) ?? null
   if (model.ok && (!decision || decision.total <= 0)) return null
   const window = decision ? { from: decision.from, to: decision.to } : seasonWindow(season.key, city)
@@ -37,6 +48,10 @@ async function loadSeason(citySlug: string, seasonSlug: string): Promise<Loaded 
   const copy = seasonCopy({ city: city.name, season, from: window.from, to: window.to, total: data.total })
   return { city, season, path: seasonPath(city, season.key), window, decision, index, data, copy }
 }
+
+const loadSeason = cache(async function loadSeason(citySlug: string, seasonSlug: string): Promise<Loaded | null> {
+  return runWithRenderDeadlineAt(seasonDeadlineAt(citySlug, seasonSlug), () => loadSeasonInner(citySlug, seasonSlug))
+})
 
 export async function seasonMetadata(citySlug: string, seasonSlug: string): Promise<Metadata> {
   const loaded = await loadSeason(citySlug, seasonSlug)
@@ -56,7 +71,11 @@ export async function SeasonPage({ citySlug, seasonSlug }: { citySlug: string; s
   const loaded = await loadSeason(citySlug, seasonSlug)
   if (!loaded) notFound()
   const { city, season, path, window, data, copy } = loaded
-  const [refreshed, models] = await Promise.all([lastRefreshAt(), loadCityGuideModels()])
+  if (data.degraded) noStore()
+  const [refreshed, models] = await runWithRenderDeadlineAt(seasonDeadlineAt(citySlug, seasonSlug), () => Promise.all([
+    withReadDeadline<Awaited<ReturnType<typeof lastRefreshAt>>>(lastRefreshAt(), remainingMs(), () => null),
+    withReadDeadline<Awaited<ReturnType<typeof loadCityGuideModels>>>(loadCityGuideModels(), remainingMs(), () => []),
+  ]))
   const origin = siteUrl()
   const facts = seasonFacts({ city: city.name, season, from: window.from, to: window.to, total: data.total, degraded: data.degraded })
   const otherCities = models

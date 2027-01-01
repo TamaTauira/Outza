@@ -375,7 +375,7 @@ async function applyManageAction(current: ManageableListing, body: Record<string
       data: { approvalState: next.approvalState, deletedAt: new Date(), organiserEditedAt: new Date() },
     })
     await audit(current.id, next.audit, 'removed by the poster', actorId)
-    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {}) // moderation invalidation (RED #789 Low)
+    await import('@/lib/public-cache').then((m) => m.invalidateModerationEvents()).catch(() => {}) // poster removal: guide pages must drop it promptly, not at the next warm
     return { ok: true as const, status: 200, removed: true }
   }
   const parsed = parseCommunity({
@@ -422,7 +422,15 @@ async function applyManageAction(current: ManageableListing, body: Record<string
   })
   await audit(current.id, 'EDIT', parsed.flags.join(',') || null, actorId)
   if (higher && current.approvalState === 'APPROVED') await audit(current.id, 'HOLD', 'edit raised a review flag', actorId)
-  await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {}) // edit/hold changes public fields or visibility
+  // An edit that holds a live listing is moderation-class: the
+  // guide pages must drop it promptly. A plain edit only
+  // changes public fields, so the public bust suffices and the
+  // warm-only guide families keep serving until the warm.
+  if (higher && current.approvalState === 'APPROVED') {
+    await import('@/lib/public-cache').then((m) => m.invalidateModerationEvents()).catch(() => {})
+  } else {
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+  }
   return { ok: true as const, status: 200, review: higher }
 }
 
@@ -504,7 +512,7 @@ export async function noteCommunityReport(eventId: string) {
     const flags = [...new Set([...(ev.communityFlags ?? []), 'REPORTED'])]
     await prisma.event.update({ where: { id: ev.id }, data: { approvalState: 'PENDING', communityFlags: flags } })
     await audit(ev.id, 'HOLD', `${reporters} distinct identified reporters`)
-    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {}) // report-hold invalidation
+    await import('@/lib/public-cache').then((m) => m.invalidateModerationEvents()).catch(() => {}) // report-hold: guide pages must drop it promptly
   }
 }
 
@@ -526,9 +534,17 @@ export async function moderateCommunity(eventId: string, action: 'approve' | 're
     },
   })
   await audit(ev.id, next.audit, note ?? null, actorId)
-  // Moderation changes public visibility: drop the shared public
-  // cache tag now, not at its revalidate window (RED #788 M5).
-  await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+  // Moderation changes public visibility: drop the shared
+  // public cache tag now, not at its revalidate window
+  // (RED #788 M5). Reject/remove are moderation-class for the
+  // guide pages too (prompt drop, epoch-judged last-good);
+  // approve only adds a listing the warm will pick up, so it
+  // keeps the public bust and does not degrade the guides.
+  if (action === 'approve') {
+    await import('@/lib/public-cache').then((m) => m.invalidatePublicEvents()).catch(() => {})
+  } else {
+    await import('@/lib/public-cache').then((m) => m.invalidateModerationEvents()).catch(() => {})
+  }
   if (action === 'approve') await metric('APPROVED', { city: ev.city, suburb: ev.suburb, category: ev.communityKey })
   if (ev.contactEmail && (action === 'approve' || action === 'reject')) {
     const { sendListingLive, sendListingRejected } = await import('@/lib/customer-mail')

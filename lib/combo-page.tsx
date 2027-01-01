@@ -1,5 +1,6 @@
 import { cache } from 'react'
 import type { Metadata } from 'next'
+import { unstable_noStore as noStore } from 'next/cache'
 import { notFound, redirect } from 'next/navigation'
 import { GuideLanding } from '@/components/guide-landing'
 import { CITIES } from '@/lib/cities'
@@ -8,7 +9,7 @@ import {
 } from '@/lib/local-seo'
 import { seasonDef } from '@/lib/seasons'
 import { MIN_INDEX, TOPICS, cityFromSlug, cityPath, slugify, suburbPath, type TopicDef, type WhenKey } from '@/lib/seo'
-import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, suburbLinkCount, type LandingEvent } from '@/lib/seo-server'
+import { cityEventCounts, cityGuideModel, citySuburbTotals, citySuburbs, landingData, lastRefreshAt, GUIDE_PAGE_DEADLINE_MS, PAGE_RESOLVE_DEADLINE_MS, renderDeadlineRemainingMs, runWithRenderDeadlineAt, suburbLinkCount, withReadDeadline, type LandingEvent } from '@/lib/seo-server'
 import { BRAND_OG_IMAGE } from '@/lib/brand'
 import { siteUrl } from '@/lib/site-url'
 
@@ -25,13 +26,32 @@ function venuesOf(events: LandingEvent[]) {
   return out
 }
 
-const loadCombo = cache(async function loadCombo(citySlug: string, a: string, b: string, c?: string) {
+/**
+ * The one combo deadline, minted once per request on the
+ * segments and threaded through metadata, resolve and the
+ * page reads (GUIDE_PAGE_DEADLINE_MS total, as the topic
+ * pages), instead of each read spending its own budget in
+ * sequence.
+ */
+const comboDeadlineAt = cache((_citySlug: string, _a: string, _b: string, _c?: string) => Date.now() + GUIDE_PAGE_DEADLINE_MS)
+const remainingMs = () => Math.max(0, renderDeadlineRemainingMs() ?? GUIDE_PAGE_DEADLINE_MS)
+
+const loadComboInner = async function loadComboInner(citySlug: string, a: string, b: string, c?: string) {
   const segments = c ? [a, b, c] : [a, b]
   if (citySlug.includes('.') || segments.some((s) => s.includes('.'))) return null
   const city = cityFromSlug(citySlug)
   if (!city) return null
-  const model = await cityGuideModel(city)
-  const known = model.ok ? model.suburbs : await citySuburbs(city, 1)
+  // Resolve reads run in parallel inside the page deadline,
+  // each capped at the resolve budget: past it the combo
+  // renders from the no-model / no-suburbs forms instead of
+  // waiting on a saturated lookup, and the two lookups no
+  // longer spend the resolve budget twice in sequence.
+  const resolveBudget = Math.min(PAGE_RESOLVE_DEADLINE_MS, remainingMs())
+  const [model, suburbs] = await Promise.all([
+    withReadDeadline<Awaited<ReturnType<typeof cityGuideModel>>>(cityGuideModel(city), resolveBudget, () => ({ ok: false, decisions: [], suburbs: [], seasons: [] })),
+    withReadDeadline<Awaited<ReturnType<typeof citySuburbs>>>(citySuburbs(city, 1), resolveBudget, () => []),
+  ])
+  const known = model.ok ? model.suburbs : suburbs
   const parsed = parseCombo(city, segments, known)
   if (!parsed) return null
   const spec = specFromParsed(parsed)
@@ -55,6 +75,10 @@ const loadCombo = cache(async function loadCombo(citySlug: string, a: string, b:
     venues: venuesOf(data.events),
   })
   return { city, model, path, activity, when, suburb, data, copy, index: !!(model.ok && self?.index && !data.degraded) }
+}
+
+const loadCombo = cache(async function loadCombo(citySlug: string, a: string, b: string, c?: string) {
+  return runWithRenderDeadlineAt(comboDeadlineAt(citySlug, a, b, c), () => loadComboInner(citySlug, a, b, c))
 })
 
 export async function comboMetadata(citySlug: string, segments: string[]): Promise<Metadata> {
@@ -75,7 +99,14 @@ export async function ComboPage({ citySlug, segments }: { citySlug: string; segm
   const loaded = await loadCombo(citySlug, segments[0] ?? '', segments[1] ?? '', segments[2])
   if (!loaded) notFound()
   const { city, model, path, activity, when, suburb, data, copy } = loaded
-  const [refreshed, counts, suburbTotals] = await Promise.all([lastRefreshAt(), cityEventCounts(), citySuburbTotals(city)])
+  // A degraded render is not stored in ISR for the route's
+  // hour masking recovery; the next request re-renders.
+  if (data.degraded) noStore()
+  const [refreshed, counts, suburbTotals] = await runWithRenderDeadlineAt(comboDeadlineAt(citySlug, segments[0] ?? '', segments[1] ?? '', segments[2]), () => Promise.all([
+    withReadDeadline<Awaited<ReturnType<typeof lastRefreshAt>>>(lastRefreshAt(), remainingMs(), () => null),
+    withReadDeadline<Awaited<ReturnType<typeof cityEventCounts>>>(cityEventCounts(), remainingMs(), () => ({})),
+    withReadDeadline<Awaited<ReturnType<typeof citySuburbTotals>>>(citySuburbTotals(city), remainingMs(), () => ({ ok: false, totals: [] })),
+  ]))
   // Suburb link counts are the totals the suburb pages themselves
   // print (citySuburbTotals), not the guide model's inventory totals —
   // the same fix as the topic pages. Link membership is unchanged.

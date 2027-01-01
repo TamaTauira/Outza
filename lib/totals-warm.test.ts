@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { CITIES } from './cities'
 import { suburbWarmOrder, warmTotalsCities } from './refresh'
-import { REFRESH_CHUNKS, SUBURB_LIST_WARM_CITY_BUDGET_MS, SUBURB_LIST_WARM_MIN_SLICE_MS, TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
+import { LANDING_WARM_CITY_BUDGET_MS, LANDING_WARM_MIN_SLICE_MS, REFRESH_CHUNKS, SUBURB_LIST_WARM_CITY_BUDGET_MS, SUBURB_LIST_WARM_MIN_SLICE_MS, TOTALS_WARM_BUDGET_MS, TOTALS_WARM_CITY_BUDGET_MS } from './refresh-plan'
 import { CRON_EVERY_MS } from './ops/watchdog'
 
 test('the totals warm budgets fit their own invocation, with nothing else drawing on them', () => {
@@ -220,4 +220,46 @@ test('every refresh chunk has a watchdog heartbeat entry, so a silent chunk rais
   for (const chunk of REFRESH_CHUNKS) {
     assert.equal(CRON_EVERY_MS[`refresh-${chunk.id}`], 48 * 60 * 60 * 1000, `missing 48-hour watchdog entry for refresh-${chunk.id}`)
   }
+})
+
+test('the warm fills the city/topic landing data ahead of the counts and the model', () => {
+  // Renders no longer fill the city/topic landing entry — its
+  // fill refuses outside the totals warm — so the warm is its
+  // only filler. The phase runs after the suburb walks and
+  // ahead of the topic totals and guide models: its absence
+  // degrades the page's primary content (last-good list or
+  // the degraded form) where theirs degrades counts and
+  // navigation only. Pin the wiring at source level like the
+  // phases above; this ordering is the design.
+  const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
+  const warm = src.slice(src.indexOf('async function warmSuburbTotals'), src.indexOf('async function noteVolume'))
+  assert.ok(warm.includes('warmLandingData(city, landingSince)'), 'the warm fills the landing entry the renders read')
+  assert.ok(warm.indexOf('citySuburbs(city, 1)') < warm.indexOf('warmLandingData(city, landingSince)'), 'the landing phase runs after the suburb-list walk')
+  assert.ok(warm.indexOf('warmLandingData(city, landingSince)') < warm.indexOf('return warmTopicTotals(city, topicSince)'), 'the landing phase runs ahead of the topic totals')
+  assert.ok(warm.indexOf('warmLandingData(city, landingSince)') < warm.indexOf('return warmCityGuideModel(city, modelSince)'), 'the landing phase runs ahead of the guide models')
+  assert.ok(warm.includes('LANDING_WARM_MIN_SLICE_MS'), 'a leftover too small to land a city skips the landing phase')
+  assert.ok(warm.includes('landing warm skipped'), 'a skipped landing phase is logged, not silent')
+  assert.ok(warm.includes('[refresh] landing warm: ${landingOutcome'), 'the landing walk reports its own coverage line')
+  // A landing skip must not exit the warm: the topic totals'
+  // smaller slice can still land on wall the landing phase
+  // cannot use, so the phase is an if/else, never a return.
+  const landingPhase = warm.slice(warm.indexOf('phase 3 landing data'), warm.indexOf('phase 4 topic totals'))
+  assert.equal(landingPhase.includes('return\n'), false, 'the landing phase never returns out of the warm')
+  assert.ok(LANDING_WARM_CITY_BUDGET_MS >= 25_000, 'a city\'s landing budget covers one full warm statement race')
+  assert.ok(LANDING_WARM_MIN_SLICE_MS >= LANDING_WARM_CITY_BUDGET_MS, 'a started landing phase funds at least one city its full offer')
+  assert.ok(LANDING_WARM_CITY_BUDGET_MS <= TOTALS_WARM_BUDGET_MS, 'a city can never be offered more than the whole warm')
+})
+
+test('warm phases reserve minimum slices for the phases behind them', async () => {
+  const { WARM_LANDING_RESERVE_MS, WARM_MODEL_RESERVE_MS, WARM_PHASE_ONE_CAP_MS, WARM_TOPIC_RESERVE_MS, warmPhaseSliceMs } = await import('./refresh-plan')
+  assert.equal(WARM_PHASE_ONE_CAP_MS, TOTALS_WARM_BUDGET_MS - WARM_LANDING_RESERVE_MS - WARM_TOPIC_RESERVE_MS - WARM_MODEL_RESERVE_MS)
+  assert.ok(WARM_PHASE_ONE_CAP_MS > 0 && WARM_PHASE_ONE_CAP_MS < TOTALS_WARM_BUDGET_MS, 'phase one is capped so landing/topic/model minimums survive the 240s envelope')
+  assert.equal(warmPhaseSliceMs(240_000, 150_000), 90_000)
+  assert.equal(warmPhaseSliceMs(100_000, 150_000), 0, 'a slice never goes negative')
+  const src = readFileSync(new URL('./refresh.ts', import.meta.url), 'utf8')
+  const warm = src.slice(src.indexOf('async function warmSuburbTotals'), src.indexOf('async function noteVolume'))
+  assert.match(warm, /budgetMs: WARM_PHASE_ONE_CAP_MS/, 'phase one runs under its reserve cap')
+  assert.match(warm, /warmPhaseSliceMs\(TOTALS_WARM_BUDGET_MS - \(Date\.now\(\) - startedAt\), WARM_TOPIC_RESERVE_MS \+ WARM_MODEL_RESERVE_MS\)/, 'the landing slice reserves topic + model minimums')
+  assert.match(warm, /warmPhaseSliceMs\(TOTALS_WARM_BUDGET_MS - \(Date\.now\(\) - startedAt\), WARM_MODEL_RESERVE_MS\)/, 'the topic slice reserves the model minimum')
+  assert.match(warm, /topics covered/, 'landing/topic coverage reports per-topic covered counts, not a bare >0')
 })
