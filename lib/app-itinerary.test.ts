@@ -6,12 +6,14 @@ import {
   itineraryAgeGate,
   judgeItineraryItems,
   mergeJudgedItineraryWrite,
+  minimalItineraryStopId,
+  rehydrateMinimalItineraryStop,
   visibleStoredItineraryIds,
   type ItineraryLiveEvent,
   type ItineraryLiveLocal,
   type StoredItineraryForWrite,
 } from './app-itinerary'
-import type { ItineraryItemLike } from './itinerary-sync'
+import { cleanItineraryItem, cleanItineraryItems, type ItineraryItemLike } from './itinerary-sync'
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -549,4 +551,247 @@ test('the app door delegates to the web handlers and keeps its posture', () => {
   assert.match(web, /export async function handleItineraryGet/)
   assert.match(web, /export async function handleItineraryPut/)
   assert.match(web, /readJsonBodyCharCapped\(req, MAX_BODY_CHARS\)/)
+})
+
+/* ------------------------------------------------------------------ */
+/* RED final C1 joint specimen: the app's exact stopWire shapes        */
+/* (copied from app scripts/itinerary-check.mjs M1 fixtures) driven    */
+/* through classify + merge + clean together.                           */
+/* ------------------------------------------------------------------ */
+
+
+// Exact stopWire output for a judged live stop (itinerary-check:
+// stopWire(judged) deep-equals this — no title/venue/place/pin/image).
+const judgedLiveWire = {
+  id: 'ev-judged', kind: 'event', date: '2027-02-01', addedAt: 100, order: null, note: 'meet at 7',
+}
+// Exact stopWire output for a tombstone: no note key, no title key.
+const judgedTombWire = {
+  id: 'ev-gone', kind: 'event', date: '2027-02-01', addedAt: 100, order: null,
+}
+
+test('C1 joint specimen: judged live minimal stop survives classify + merge + clean', () => {
+  const storedStop = stop({
+    id: 'ev-judged', title: 'Snapshot Gig', note: 'meet at 7', order: null,
+    href: '/events/snapshot-gig-ev-judged', adId: 'ad-1', stopCategory: 'sponsored',
+  })
+  const [judged] = judgeItineraryItems([storedStop], [live({ id: 'ev-judged' })], [], NOW)
+  const stored = storedOf([storedStop], [judged])
+
+  // The minimal wire alone is not a clean stop — that was C1:
+  // clean dropped it and the whole-list PUT deleted it.
+  assert.equal(cleanItineraryItem(judgedLiveWire), null, 'minimal wire has no title for clean')
+  assert.equal(minimalItineraryStopId(judgedLiveWire), 'ev-judged')
+  assert.equal(
+    rehydrateMinimalItineraryStop(judgedLiveWire, new Map([[storedStop.id, storedStop]]))?.title,
+    'Snapshot Gig',
+    'rehydrated from the stored row by id before clean',
+  )
+
+  assert.equal(
+    classifyItineraryWrite({ items: [judgedLiveWire], label: 'Friday' }, stored),
+    'removal',
+    'carrying a judged live stop minimally is ungated, never a false addition',
+  )
+  const [merged] = mergeJudgedItineraryWrite([judgedLiveWire], stored, NOW.getTime())
+  assert.equal(merged.title, 'Snapshot Gig', 'stored snapshot title preserved, not deleted')
+  assert.equal(merged.note, 'meet at 7')
+  assert.equal(merged.place, 'Snapshot Hall, 1 Snapshot St, Fitzroy')
+  assert.equal(merged.lat, -37.8)
+  assert.equal(merged.imageUrl, 'https://images.example.com/snapshot.jpg')
+  assert.equal(merged.href, '/events/snapshot-gig-ev-judged')
+  assert.equal(merged.adId, 'ad-1')
+  assert.equal(cleanItineraryItems([merged]).length, 1, 'merged stop cleans whole for the web handler')
+
+  // Note/order on the minimal wire are genuine edits; every
+  // other wire field is ignored in favour of the stored stop.
+  const [edited] = mergeJudgedItineraryWrite(
+    [{ ...judgedLiveWire, note: 'meet at 8', order: 4, date: '2027-03-01', kind: 'custom', addedAt: 999 }],
+    stored,
+    NOW.getTime(),
+  )
+  assert.equal(edited.note, 'meet at 8', 'minimal note edit applies')
+  assert.equal(edited.order, 4, 'minimal reorder applies')
+  assert.equal(edited.date, '2027-02-01', 'wire date cannot repurpose a minimal stop')
+  assert.equal(edited.kind, 'event')
+  assert.equal(edited.addedAt, 100, 'stored addedAt wins over the wire')
+  assert.equal(
+    classifyItineraryWrite({ items: [{ ...judgedLiveWire, note: null, order: 2 }] }, stored),
+    'removal',
+    'note clear + reorder on a minimal stop stays ungated',
+  )
+  const [cleared] = mergeJudgedItineraryWrite([{ ...judgedLiveWire, note: null }], stored, NOW.getTime())
+  assert.equal(cleared.note, null, 'note present as null clears (Low2 definition)')
+})
+
+test('C1 joint specimen: tombstone minimal stop, removal, rename, undeclared removal', () => {
+  const gone = stop({ id: 'ev-gone', title: 'Gone Gig', note: 'secret note', order: null })
+  const kept = stop({ id: 'ev-judged', title: 'Kept Gig', note: 'meet at 7', order: null })
+  const judged = judgeItineraryItems(
+    [gone, kept],
+    [live({ id: 'ev-gone', status: 'CANCELLED' }), live({ id: 'ev-judged' })],
+    [],
+    NOW,
+  )
+  assert.equal(judged[0].unavailable, true)
+  const stored = storedOf([gone, kept], judged)
+
+  // Tombstone minimal (no note key): ungated, stored note and
+  // snapshot survive the whole-list PUT.
+  assert.equal('note' in judgedTombWire, false)
+  assert.equal(classifyItineraryWrite({ items: [judgedTombWire, judgedLiveWire] }, stored), 'removal')
+  const mergedBoth = mergeJudgedItineraryWrite([judgedTombWire, judgedLiveWire], stored, NOW.getTime())
+  assert.deepEqual(mergedBoth.map((item) => item.id), ['ev-gone', 'ev-judged'],
+    'neither judged stop is deleted by its minimal wire')
+  assert.equal(mergedBoth[0].title, 'Gone Gig', 'tombstone snapshot preserved for a restore')
+  assert.equal(mergedBoth[0].note, 'secret note', 'absent note restores the stored note (Low2)')
+  assert.equal(mergedBoth[0].place, 'Snapshot Hall, 1 Snapshot St, Fitzroy')
+  assert.equal(cleanItineraryItems(mergedBoth).length, 2)
+
+  // Low2: an explicit note on a tombstone minimal wire is a
+  // genuine edit; explicit null clears; absent restores.
+  const [noted] = mergeJudgedItineraryWrite(
+    [{ ...judgedTombWire, note: 'check if it is back' }], stored, NOW.getTime(),
+  )
+  assert.equal(noted.note, 'check if it is back', 'explicit tombstone note edit applies')
+  assert.equal(noted.title, 'Gone Gig')
+  const [cleared] = mergeJudgedItineraryWrite([{ ...judgedTombWire, note: null }], stored, NOW.getTime())
+  assert.equal(cleared.note, null, 'explicit tombstone note clear applies')
+  assert.equal(
+    classifyItineraryWrite({ items: [{ ...judgedTombWire, note: 'x' }] }, stored),
+    'removal',
+    'tombstone note edit is ungated',
+  )
+
+  // Removal: omitting the tombstone while carrying the live
+  // stop minimally — ungated even for an undeclared-age
+  // account (the gate only refuses additions).
+  const removalBody = { items: [judgedLiveWire], label: 'Renamed plan' }
+  assert.equal(classifyItineraryWrite(removalBody, stored), 'removal', 'removal + rename ungated')
+  assert.ok(itineraryAgeGate(null, NOW), 'undeclared account would be refused an addition')
+  assert.equal(
+    classifyItineraryWrite(removalBody, stored) === 'addition',
+    false,
+    'undeclared removal/rename never reaches the age gate',
+  )
+  assert.deepEqual(
+    mergeJudgedItineraryWrite(removalBody.items, stored, NOW.getTime()).map((item) => item.id),
+    ['ev-judged'],
+    'the omitted stop is removed, the carried minimal stop is not',
+  )
+  assert.equal(classifyItineraryWrite({ items: [], label: null }, stored), 'removal', 'clear ungated')
+})
+
+test('C1: an unknown minimal id is malformed and fail-closed', () => {
+  const stored = storedOf([stop({ id: 'ev-judged', note: 'meet at 7', order: null })])
+  const unknown = { id: 'ev-unknown', kind: 'event', date: '2027-02-01', addedAt: 100, order: null, note: null }
+  assert.equal(classifyItineraryWrite({ items: [unknown] }, stored), 'addition',
+    'unknown minimal id gates as an addition, never reads as a removal')
+  assert.deepEqual(mergeJudgedItineraryWrite([unknown], stored, NOW.getTime()), [],
+    'unknown minimal id is dropped by the merge, never invented')
+  assert.equal(
+    classifyItineraryWrite({ items: [judgedLiveWire, judgedLiveWire] }, stored),
+    'addition',
+    'duplicate minimal ids fail closed',
+  )
+  assert.equal(
+    classifyItineraryWrite({ items: [{ ...judgedLiveWire, note: 42 }] }, stored),
+    'addition',
+    'a minimal stop with a malformed note is malformed, not rehydrated',
+  )
+  assert.deepEqual(
+    mergeJudgedItineraryWrite([{ ...judgedLiveWire, note: 42 }], stored, NOW.getTime()),
+    [],
+  )
+  // A minimal stop for a removal-tombstoned stored stop is a
+  // re-add: gated, and the stored addedAt rides so the web
+  // handler's tombstone still kills it if it lands.
+  const tombstoned = storedOf(
+    [stop({ id: 'ev-judged', note: 'meet at 7', order: null })],
+    undefined,
+    { 'ev-judged': 200 },
+  )
+  assert.equal(classifyItineraryWrite({ items: [judgedLiveWire] }, tombstoned), 'addition',
+    're-adding a tombstoned stop minimally is still an addition')
+})
+
+test('M-a: custom shaping canonicalisation is not a mutation and destroys nothing', () => {
+  // A web-created custom stop in unshaped form; the app shapes
+  // it before sending it whole (trim, 8:00pm -> 20:00, http
+  // picture dropped by https-only shaping).
+  const storedCustom = stop({
+    id: 'custom-1', kind: 'custom', title: ' Dinner ', time: '8:00pm', endTime: '10:30pm',
+    venueName: ' Bar ', suburb: ' Fitzroy ', note: ' meet here ', place: ' Bar, Fitzroy ',
+    href: null, imageUrl: 'http://images.example.com/dinner.jpg', order: 0,
+  })
+  const [judged] = judgeItineraryItems([storedCustom], [], [], NOW)
+  const shapedWire = {
+    ...storedCustom, title: 'Dinner', time: '20:00', endTime: '22:30',
+    venueName: 'Bar', suburb: 'Fitzroy', note: 'meet here', place: 'Bar, Fitzroy',
+    imageUrl: null,
+  }
+  const stored = storedOf([storedCustom], [judged])
+  assert.equal(classifyItineraryWrite({ items: [shapedWire], label: 'Friday' }, stored), 'removal',
+    'shaped custom write-back (rename/reorder) is ungated, not a false addition')
+  const [merged] = mergeJudgedItineraryWrite([{ ...shapedWire, order: 3 }], stored, NOW.getTime())
+  assert.equal(merged.order, 3, 'the genuine reorder applies')
+  assert.equal(merged.imageUrl, 'http://images.example.com/dinner.jpg',
+    'stored http picture shaping nulled is preserved, not destroyed')
+  assert.equal(merged.time, '8:00pm', 'stored time form preserved under canonical shaping')
+  assert.equal(merged.title, ' Dinner ', 'stored title preserved under trim shaping')
+  assert.equal(merged.note, ' meet here ')
+
+  // A genuine content change still gates and applies.
+  assert.equal(
+    classifyItineraryWrite({ items: [{ ...shapedWire, time: '21:00' }] }, stored),
+    'addition',
+    'a real time change on a custom stop is still a gated mutation',
+  )
+  const [retimed] = mergeJudgedItineraryWrite([{ ...shapedWire, time: '21:00' }], stored, NOW.getTime())
+  assert.equal(retimed.time, '21:00')
+  assert.equal(retimed.imageUrl, 'http://images.example.com/dinner.jpg',
+    'the http picture survives even a genuine edit elsewhere')
+  const [renoted] = mergeJudgedItineraryWrite([{ ...shapedWire, note: 'meet inside' }], stored, NOW.getTime())
+  assert.equal(renoted.note, 'meet inside', 'a genuine note edit applies')
+  assert.equal(classifyItineraryWrite({ items: [{ ...shapedWire, note: null }] }, stored), 'removal')
+})
+
+test('M-b: a gated event stop rides an opaque listing href, never the snapshot slug', () => {
+  const snapshot = stop({
+    href: '/events/fete-at-example-primary-school-ev1',
+    title: 'Fete at Example Primary School',
+  })
+  const [school] = judgeItineraryItems(
+    [snapshot],
+    [live({
+      title: 'Fete at Example Primary School',
+      venueName: 'Example Primary School',
+      venueAddress: '9 Secret St',
+      communityKey: 'schools',
+      communityFlags: ['SCHOOL'],
+    })],
+    [],
+    NOW,
+  )
+  assert.equal(school.href, '/events/listing-ev1', 'school row: listing-<id> href like the snapshot judge')
+  assert.equal(school.href?.includes('example'), false, 'snapshot slug never leaks the school name')
+
+  const [community] = judgeItineraryItems(
+    [stop({ href: '/events/community-secret-slug-ev1' })],
+    [live({ communityKey: 'community', locationVisibility: 'SUBURB' })],
+    [],
+    NOW,
+  )
+  assert.equal(community.href, '/events/listing-ev1', 'any gated row rides the opaque href')
+
+  const [publicRow] = judgeItineraryItems([stop()], [live()], [], NOW)
+  assert.equal(publicRow.href, '/events/gig-ev1', 'an ungated row keeps its snapshot href')
+})
+
+test('Low1: every 405 on the itinerary door carries Allow', () => {
+  const route = read('../app/api/app/v1/me/itinerary/route.ts')
+  const allows = route.match(/status: 405, headers: \{ Allow: 'GET, HEAD, PUT' \}/g) ?? []
+  assert.equal(allows.length, 4, 'POST/PATCH/DELETE/OPTIONS 405s all carry Allow')
+  assert.match(route, /incomingIds = new Set\(\s*\(body\.items as unknown\[\]\)\.flatMap/,
+    'carried ids read from the raw wire so minimal stops are judged (C1)')
 })

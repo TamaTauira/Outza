@@ -24,16 +24,33 @@
  *   clear, rename (label), reorder and note edits of visible
  *   stored stops pass without the gate — a preference can
  *   always be taken back. Reads are never gated.
- * - Write-back preservation (RED itinerary M1): the app PUTs
- *   the judged projection it was shown. Where an incoming
- *   field still equals the judged form of the stored stop,
- *   the stored snapshot field is preserved, so a rename or
- *   reorder while a listing is cancelled/redacted cannot
- *   destroy the title/note/place/pin/image/href/adId/
- *   stopCategory that a later restore would paint again.
- *   A field that differs from the judged form is a genuine
- *   edit and applies. addedAt is clamped to now on every
- *   write, so a future stamp cannot defeat a tombstone.
+ * - Write-back preservation (RED itinerary M1, final C1):
+ *   a judged event stop rides back MINIMALLY — id/kind/date/
+ *   addedAt/order plus the person's note, no title — so the
+ *   redacted projection can never overwrite the snapshot.
+ *   A minimal stop (id present, title absent) is rehydrated
+ *   from the stored row by id BEFORE clean/classify/merge:
+ *   note/order on the wire are genuine edits (a note field
+ *   present, null included, edits/clears; absent restores
+ *   the stored note — the tombstone form sends none), every
+ *   other field is the stored one, whatever the wire claims.
+ *   A minimal stop naming no stored stop is malformed and
+ *   fail-closed: an addition for the gate, dropped by the
+ *   merge, never invented. Full-form write-backs of the
+ *   judged projection likewise restore stored fields that
+ *   still equal the judged form. addedAt is clamped to now
+ *   on every write, so a future stamp cannot defeat a
+ *   tombstone.
+ * - Custom-stop shaping (RED final M-a): the app shapes a
+ *   person's own stop before sending it whole — times
+ *   canonicalise ('8:00pm' -> '20:00'), strings trim, an
+ *   http picture drops (https-only shaping). Classification
+ *   and merge compare canonicalised forms on both sides for
+ *   custom stops, so shaping alone never reads as a gated
+ *   mutation and never destroys the stored form: a stored
+ *   http picture the wire nulls through shaping is preserved
+ *   (a picture/link/pin the server itself judges unsafe is
+ *   still never resurrected).
  * - Rate: every authenticated PUT attempt counts against the
  *   per-person hourly write cap (below), invalid and
  *   stale-owner attempts included (RED itinerary L1).
@@ -169,6 +186,178 @@ function sameField(a: unknown, b: unknown): boolean {
   return a === b
 }
 
+/* ------------------------------------------------------------------ */
+/* Minimal judged stops (RED final C1)                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The id of a minimal stop, or null when `raw` is not one.
+ * Minimal is exactly what the app's stopWire sends for a
+ * judged event stop: an id with NO title (absent or null).
+ * A present-but-unusable title, a missing/non-string id, or
+ * a note/order of the wrong type is not minimal — it is
+ * malformed, and clean/classify/merge treat it fail-closed.
+ */
+export function minimalItineraryStopId(raw: unknown): string | null {
+  const r = record(raw)
+  if (!r) return null
+  if (typeof r.id !== 'string' || !r.id) return null
+  if ('title' in r && r.title !== null && r.title !== undefined) return null
+  if ('note' in r && r.note !== null && typeof r.note !== 'string') return null
+  if ('order' in r && r.order !== null
+    && (typeof r.order !== 'number' || !Number.isFinite(r.order))) return null
+  return r.id
+}
+
+/**
+ * Rehydrate a minimal stop from the stored row (C1), before
+ * any clean/classify/merge sees it: cleanItineraryItem
+ * requires a title, so an unrehydrated minimal stop would
+ * drop out of the whole-list PUT and delete the judged stop
+ * server-side. Note/order on the wire apply as genuine
+ * edits — note present (null included) edits or clears,
+ * note absent restores the stored note (RED final Low2:
+ * the tombstone wire sends no note, so it cannot erase one;
+ * an explicit note on a tombstone minimal wire is honoured).
+ * Every other field is the stored one, whatever kind/date/
+ * addedAt the wire claims, so a minimal stop cannot
+ * repurpose its id. An unknown id rehydrates to null:
+ * malformed, fail-closed, never invented.
+ */
+export function rehydrateMinimalItineraryStop(
+  raw: unknown,
+  storedById: Map<string, ItineraryItemLike>,
+): ItineraryItemLike | null {
+  const id = minimalItineraryStopId(raw)
+  if (!id) return null
+  const before = storedById.get(id)
+  if (!before) return null
+  const r = record(raw) as Record<string, unknown>
+  return cleanItineraryItem({
+    ...before,
+    ...('note' in r
+      ? { note: typeof r.note === 'string' ? r.note.slice(0, 300) : null }
+      : {}),
+    ...('order' in r ? { order: r.order } : {}),
+  })
+}
+
+/** One incoming stop resolved for classify/merge: minimal
+ *  stops rehydrate from stored first (C1); everything else
+ *  cleans exactly as the web handler cleans it. Null is
+ *  malformed (unknown minimal included) — fail-closed. */
+function resolveIncomingStop(
+  raw: unknown,
+  storedById: Map<string, ItineraryItemLike>,
+): ItineraryItemLike | null {
+  if (minimalItineraryStopId(raw)) return rehydrateMinimalItineraryStop(raw, storedById)
+  return cleanItineraryItem(raw)
+}
+
+/* ------------------------------------------------------------------ */
+/* Custom-stop shaping canonicalisation (RED final M-a)                */
+/* ------------------------------------------------------------------ */
+
+/** The app's anchored clock parse (itineraryCore
+ *  parseStopClock), mirrored so '8:00pm' and '20:00' compare
+ *  as the same time. An unparseable stored time keeps its
+ *  trimmed spelling: shaping drops such a stop whole, it
+ *  never nulls the time, so null is a genuine difference. */
+function canonicalClock(value: string | null | undefined, allowMidnightEnd: boolean): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const m = value.trim().match(/^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*([aA][mM]|[pP][mM])?$/)
+  if (!m) return value.trim()
+  const [, hhRaw, mmRaw, ssRaw, meridiem] = m
+  if (ssRaw !== undefined && ssRaw !== '00') return value.trim()
+  if (mmRaw === undefined && !meridiem) return value.trim()
+  let hh = Number(hhRaw)
+  const mm = mmRaw === undefined ? 0 : Number(mmRaw)
+  if (mm > 59) return value.trim()
+  if (meridiem) {
+    if (hh < 1 || hh > 12) return value.trim()
+    const pm = meridiem.toLowerCase() === 'pm'
+    if (pm && hh !== 12) hh += 12
+    if (!pm && hh === 12) hh = 0
+  } else {
+    if (hh === 24 && mm === 0 && allowMidnightEnd) return '24:00'
+    if (hh > 23) return value.trim()
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+
+const CANONICAL_STRING_LIMITS: Partial<Record<ContentField, number>> = {
+  kind: 60, title: 300, date: 10, venueName: 200, suburb: 120,
+  place: 400, city: 60, adId: 120, stopCategory: 60,
+}
+
+function canonicalTrimmed(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed ? trimmed.slice(0, max) : null
+}
+
+/** The app's https-only picture shaping: an http picture, a
+ *  userinfo/port spelling or junk canonicalises to null —
+ *  the wire null that shaping produced, not an edit. */
+function canonicalImage(value: string | null | undefined): string | null {
+  const raw = canonicalTrimmed(value, 1000)
+  if (!raw || /[\\\s\u0000-\u001f\u007f]/.test(raw)) return null
+  if (!/^https:\/\//i.test(raw)) return null
+  try {
+    const parsed = new URL(raw)
+    if (parsed.username || parsed.password || parsed.port || !parsed.hostname) return null
+    return raw
+  } catch {
+    return null
+  }
+}
+
+function canonicalHref(value: string | null | undefined): string | null {
+  const raw = canonicalTrimmed(value, 500)
+  if (!raw || raw.includes('\\') || /[\s\u0000-\u001f\u007f]/.test(raw)) return null
+  return /^\/(events|local)\//.test(raw) ? raw : null
+}
+
+function isRealYmd(value: string | null): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false
+  const d = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value
+}
+
+/** A custom stop field in the form the app's shaping would
+ *  send it, so stored, judged and wire forms compare alike
+ *  (M-a). Only custom stops shape this way on the wire;
+ *  judged event stops ride minimal and rehydrate instead. */
+function canonicalCustomField(item: ItineraryItemLike, field: ContentField): unknown {
+  switch (field) {
+    case 'time': return canonicalClock(item.time, false)
+    case 'endTime': return canonicalClock(item.endTime, true)
+    case 'imageUrl': return canonicalImage(item.imageUrl)
+    case 'href': return canonicalHref(item.href)
+    case 'lat':
+    case 'lng': {
+      // Shaping keeps a pin only as a valid pair.
+      const { lat, lng } = item
+      const pairOk = typeof lat === 'number' && Number.isFinite(lat) && lat >= -90 && lat <= 90
+        && typeof lng === 'number' && Number.isFinite(lng) && lng >= -180 && lng <= 180
+      return pairOk ? item[field] : null
+    }
+    case 'endDate': {
+      const endDate = canonicalTrimmed(item.endDate, 10)
+      const date = canonicalTrimmed(item.date, 10)
+      return isRealYmd(endDate) && date && endDate >= date ? endDate : null
+    }
+    case 'addedAt': return item.addedAt
+    case 'geoFailed': return item.geoFailed === true
+    case 'okWith': return item.okWith?.length ? item.okWith : null
+    default: return canonicalTrimmed(item[field], CANONICAL_STRING_LIMITS[field] ?? 300)
+  }
+}
+
+function canonicalCustomNote(item: ItineraryItemLike): string | null {
+  return canonicalTrimmed(item.note, 300)
+}
+
 /** The stored side of a write, as the route read it: cleaned
  *  stored stops, removal markers, and the judged projection
  *  of those stops (what the app was last shown). */
@@ -209,9 +398,14 @@ export function classifyItineraryWrite(
     if (!isTombstoned(item, stored.tombstones)) visible.set(item.id, item)
   }
   const judgedById = new Map(stored.judged.map((item) => [item.id, item]))
+  const storedById = new Map(stored.items.map((item) => [item.id, item]))
   const seen = new Set<string>()
   for (const raw of b.items) {
-    const item = cleanItineraryItem(raw)
+    // Minimal judged stops rehydrate from stored before
+    // clean (C1); an unknown minimal id resolves null and
+    // classifies addition, fail-closed — never a removal
+    // that silently deletes, never an invented stop.
+    const item = resolveIncomingStop(raw, storedById)
     if (!item || seen.has(item.id)) return 'addition'
     seen.add(item.id)
     const before = visible.get(item.id)
@@ -221,6 +415,14 @@ export function classifyItineraryWrite(
       const incoming = fieldValue(item, field)
       if (sameField(incoming, fieldValue(before, field))) continue
       if (judged && sameField(incoming, fieldValue(judged, field))) continue
+      // Custom shaping is not a mutation (M-a): '8:00pm'
+      // shaped to '20:00', a trimmed title, an http picture
+      // shaped to null — canonical forms compare alike.
+      if (before.kind === 'custom'
+        && (sameField(canonicalCustomField(item, field), canonicalCustomField(before, field))
+          || (judged && sameField(canonicalCustomField(item, field), canonicalCustomField(judged, field))))) {
+        continue
+      }
       return 'addition'
     }
   }
@@ -253,12 +455,19 @@ export function visibleStoredItineraryIds(items: unknown, tombstones: unknown): 
  * included. A field that differs from the judged form is a
  * genuine edit (a new note, a cleared visible note, a
  * reorder, an adult's content change) and applies as sent.
- * The one exception is a custom stop's href/image/pin: the
- * judged form sanitises those, and write-back keeps the
- * sanitised value rather than resurrecting what read
- * judgement stripped. New stops ride as sent. Malformed
- * entries drop and duplicate ids keep the first, exactly as
- * the web handler's clean would. addedAt is clamped to `now`
+ * Minimal judged stops rehydrate from stored first (C1):
+ * note/order apply, everything else is the stored stop, and
+ * an unknown minimal id drops as malformed. A custom stop
+ * compares canonicalised (M-a), so shaping — a canonical
+ * time, a trim, an http picture nulled by https-only
+ * shaping — preserves the stored form instead of destroying
+ * it; the one exception is a custom href/image/pin the
+ * server itself judges unsafe (a javascript: picture, an
+ * off-site href, an out-of-range pin): write-back keeps
+ * the sanitised value rather than resurrecting it. New
+ * stops ride as sent. Malformed entries drop and duplicate
+ * ids keep the first, exactly as the web handler's clean
+ * would. addedAt is clamped to `now`
  * on every stop, stored or new, so a future stamp can never
  * outrun a removal tombstone (RED itinerary M3).
  */
@@ -272,17 +481,49 @@ export function mergeJudgedItineraryWrite(
   const out: ItineraryItemLike[] = []
   const seen = new Set<string>()
   for (const raw of incomingItems) {
-    const item = cleanItineraryItem(raw)
+    const item = resolveIncomingStop(raw, storedById)
     if (!item || seen.has(item.id)) continue
     seen.add(item.id)
     const before = storedById.get(item.id)
     const judged = judgedById.get(item.id)
     let merged: ItineraryItemLike = item
-    if (before && judged) {
+    // A minimal stop already IS the stored stop plus its
+    // note/order edits (C1/Low2): the judged-restore below
+    // must not second-guess it — an explicit note:null clear
+    // equals the tombstone's stripped note, and restoring
+    // over it would undo the person's clear.
+    if (before && !minimalItineraryStopId(raw) && (judged || before.kind === 'custom')) {
       merged = { ...item }
-      const restore = <K extends keyof ItineraryItemLike>(field: K) => {
-        if (sameField(item[field] ?? null, judged[field] ?? null)) {
-          merged[field] = before[field]
+      const custom = before.kind === 'custom'
+      const unchanged = (field: ContentField): boolean => {
+        if (judged && sameField(fieldValue(item, field), fieldValue(judged, field))) return true
+        // Custom shaping canonicalisation (M-a) is unchanged
+        // content, against the stored form and the judged
+        // form alike.
+        return custom
+          && (sameField(canonicalCustomField(item, field), canonicalCustomField(before, field))
+            || (!!judged
+              && sameField(canonicalCustomField(item, field), canonicalCustomField(judged, field))))
+      }
+      const restore = (field: ContentField) => {
+        if (!unchanged(field)) return
+        if (custom && field === 'href') {
+          // Preserve a stored link shaping nulled only when
+          // the server itself judges it a safe site link;
+          // an off-site href stays sanitised away.
+          merged.href = safeHref(before.href) ? before.href : null
+        } else if (custom && field === 'imageUrl') {
+          // Preserve the stored http picture shaping nulled
+          // (M-a); a picture the server judges unsafe
+          // (javascript:, userinfo, private host) stays gone.
+          merged.imageUrl = safeHttpUrl(before.imageUrl ?? null) ? before.imageUrl : null
+        } else if (custom && (field === 'lat' || field === 'lng')) {
+          const value = before[field]
+          const limit = field === 'lat' ? 90 : 180
+          merged[field] = typeof value === 'number' && Number.isFinite(value)
+            && value >= -limit && value <= limit ? value : null
+        } else {
+          Object.assign(merged, { [field]: before[field] })
         }
       }
       restore('kind')
@@ -293,25 +534,29 @@ export function mergeJudgedItineraryWrite(
       restore('endTime')
       restore('venueName')
       restore('suburb')
-      restore('note')
+      if (judged && sameField(item.note ?? null, judged.note ?? null)) {
+        merged.note = before.note
+      } else if (custom && canonicalCustomNote(item) === canonicalCustomNote(before)) {
+        merged.note = before.note
+      }
       restore('addedAt')
       restore('place')
       restore('city')
       restore('adId')
       restore('stopCategory')
-      restore('order')
-      if (before.kind !== 'custom') {
-        restore('href')
-        restore('lat')
-        restore('lng')
-        restore('imageUrl')
+      if (judged && sameField(item.order ?? null, judged.order ?? null)) {
+        merged.order = before.order
       }
+      restore('href')
+      restore('lat')
+      restore('lng')
+      restore('imageUrl')
       // Flags the tombstone form drops entirely: absence in
       // the judged projection is not a user edit.
-      if (judged.geoFailed !== true && item.geoFailed !== true && before.geoFailed) {
+      if (judged?.geoFailed !== true && item.geoFailed !== true && before.geoFailed) {
         merged.geoFailed = true
       }
-      if (!judged.okWith?.length && !item.okWith?.length && before.okWith?.length) {
+      if (!judged?.okWith?.length && !item.okWith?.length && before.okWith?.length) {
         merged.okWith = before.okWith
       }
     }
@@ -457,7 +702,12 @@ function judgedEvent(item: ItineraryItemLike, live: ItineraryLiveEvent): JudgedI
     suburb: opened.suburb,
     note: item.note,
     addedAt: item.addedAt,
-    href: safeHref(item.href),
+    // A gated row's snapshot href is a slug saved before
+    // redaction and can carry the school/community name the
+    // redacted title no longer shows (RED final M-b): gated
+    // rows ride the opaque listing-<id> href, exactly as the
+    // snapshot judge builds it, never the snapshot slug.
+    href: gated ? `/events/listing-${item.id}` : safeHref(item.href),
     place,
     city: live.city,
     ...pin,

@@ -49,7 +49,13 @@ function json(body: unknown, init?: { status?: number; headers?: Record<string, 
  * projection, so repurposing an existing id is an addition
  * (RED itinerary M3), and a write-back of the judged
  * projection preserves the stored snapshot fields underneath
- * it instead of destroying them (M1). Reads additionally
+ * it instead of destroying them (M1). Judged event stops ride
+ * back minimally — id/kind/date/addedAt/order plus note, no
+ * title — and are rehydrated from the stored row by id
+ * before clean/classify/merge (final C1), so a whole-list
+ * PUT carrying them can never delete them server-side; an
+ * unknown minimal id is malformed and fail-closed. Reads
+ * additionally
  * judge every event stop against its live row
  * (lib/app-itinerary): held-back, cancelled, hidden,
  * duplicate and unknown listings collapse to tombstones
@@ -211,8 +217,16 @@ export async function PUT(req: Request) {
         select: { items: true, tombstones: true },
       })
       const items = cleanItineraryItems(row?.items)
+      // Carried ids come from the raw wire, not the clean:
+      // a minimal judged stop has no title for clean to keep
+      // (C1), and its stored stop must still be read and
+      // judged so classify/merge can rehydrate it by id.
       const incomingIds = new Set(
-        cleanItineraryItems(body.items).map((item) => item.id),
+        (body.items as unknown[]).flatMap((raw) =>
+          raw && typeof raw === 'object' && !Array.isArray(raw)
+            && typeof (raw as Record<string, unknown>).id === 'string'
+            ? [(raw as Record<string, unknown>).id as string]
+            : []),
       )
       const carried = items.filter((item) => incomingIds.has(item.id))
       const eventIds = [...new Set(carried.filter((item) => item.kind === 'event').map((item) => item.id))]
@@ -265,7 +279,7 @@ export async function PUT(req: Request) {
 }
 
 // Explicit 405s: the framework default carries a public cache header.
-export async function POST() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
-export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
-export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405 }) }
+export async function POST() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, PUT' } }) }
+export async function PATCH() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, PUT' } }) }
+export async function DELETE() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, PUT' } }) }
 export async function OPTIONS() { return json({ error: 'Method not allowed', code: 'method_not_allowed' }, { status: 405, headers: { Allow: 'GET, HEAD, PUT' } }) }
