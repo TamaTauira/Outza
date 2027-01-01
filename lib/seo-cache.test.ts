@@ -132,7 +132,7 @@ test('the landing variant shares the public tag and its one invalidation chain; 
   const fill = src.slice(src.indexOf('async function fillLandingData'), src.indexOf('export const topicTotal'))
   assert.match(fill, /tags: \[PUBLIC_EVENT_TAG\]/, 'the variant gather tags with the same constant the invalidation chain drops')
   assert.match(fill, /tags: \[SUBURB_EVENT_TAG\]/, 'the warm-only city/topic gather rides the tag only the warm invalidates, so an off-day public invalidation cannot mark it stale with no render able to refill')
-  assert.match(httpCache, /landing\s*\n \* data/, 'the tag comment names the landing data among the warm-only families')
+  assert.match(httpCache, /city\/topic\n \* landing data/, 'the tag comment names the landing data among the warm-only families')
 })
 
 test('a deadline- or saturation-truncated gather is marked partial, never stored as complete', () => {
