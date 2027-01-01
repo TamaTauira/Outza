@@ -22,9 +22,13 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
 
-  // The 26 vercel.json schedules, verbatim (UTC). Refresh chunks stay
-  // DAILY here: the app epoch-gates them to 48-hourly
-  // (lib/refresh-cadence.ts). Do not add ?force=1 anywhere.
+  // The 26 vercel.json schedules (UTC), with one translation:
+  // Cloudflare cron rejects numeric day-of-week 0, so Sunday jobs
+  // use SUN (proven at deploy, 1 Jan 2027 — "22 21 * * 0" and
+  // "0 22 * * 0" failed validation; cloudflare/cron-worker.ts
+  // maps the SUN expressions back to the same paths). Refresh
+  // chunks stay DAILY here: the app epoch-gates them to
+  // 48-hourly (lib/refresh-cadence.ts). Do not add ?force=1.
   "triggers": {
     "crons": [
       "22 16 * * *",
@@ -47,10 +51,10 @@
       "29 20 * * *",
       "31 20 * * *",
       "22 21 * * *",
-      "22 21 * * 0",
+      "22 21 * * SUN",
       "31 17 1 * *",
       "24 * * * *",
-      "0 22 * * 0",
+      "0 22 * * SUN",
       "31 * * * *",
       "22 * * * *"
     ]

@@ -73,7 +73,11 @@ interface MessageBatchLike {
   messages: QueueMessageLike[];
 }
 
-/** Cron expression (UTC, verbatim from vercel.json) -> app path. */
+/** Cron expression (UTC, from vercel.json) -> app path. Keys must
+ *  match wrangler.cron.jsonc triggers exactly, because lookup is by
+ *  the fired expression string: Sunday jobs are SUN there
+ *  (Cloudflare rejects numeric day-of-week 0), so they are SUN
+ *  here too, not vercel.json's 0. */
 export const CRON_MAP: Record<string, string> = {
   "22 16 * * *": "/api/cron/intel",
   "22 17 * * *": "/api/cron/quality",
@@ -95,10 +99,10 @@ export const CRON_MAP: Record<string, string> = {
   "29 20 * * *": "/api/cron/refresh/totals-warm",
   "31 20 * * *": "/api/cron/price-enrich",
   "22 21 * * *": "/api/cron/digest",
-  "22 21 * * 0": "/api/cron/promoter-reports",
+  "22 21 * * SUN": "/api/cron/promoter-reports",
   "31 17 1 * *": "/api/cron/venue-monthly",
   "24 * * * *": "/api/cron/owner-alerts",
-  "0 22 * * 0": "/api/cron/ops-digest",
+  "0 22 * * SUN": "/api/cron/ops-digest",
   "31 * * * *": "/api/cron/synthetic",
   "22 * * * *": "/api/cron/sponsorships",
 };

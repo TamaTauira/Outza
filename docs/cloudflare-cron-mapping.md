@@ -102,10 +102,10 @@ There is deliberately no manual-trigger HTTP door.
 | `/api/cron/refresh/totals-warm` | `29 20 * * *` | db-write/cache-warm (48h-gated) | disabled |
 | `/api/cron/price-enrich` | `31 20 * * *` | ingest/db-write | disabled |
 | `/api/cron/digest` | `22 21 * * *` | email | disabled |
-| `/api/cron/promoter-reports` | `22 21 * * 0` | email | disabled |
+| `/api/cron/promoter-reports` | `22 21 * * SUN` | email | disabled |
 | `/api/cron/venue-monthly` | `31 17 1 * *` | email | disabled |
 | `/api/cron/owner-alerts` | `24 * * * *` | email/alerts | disabled |
-| `/api/cron/ops-digest` | `0 22 * * 0` | email | disabled |
+| `/api/cron/ops-digest` | `0 22 * * SUN` | email | disabled |
 | `/api/cron/synthetic` | `31 * * * *` | probe | disabled — probes PRODUCTION URLs; do not enable on staging (see probe class above) |
 | `/api/cron/sponsorships` | `22 * * * *` | db-write | disabled |
 
