@@ -74,6 +74,7 @@ const ROUTE_REGISTRY = new Set<string>([
   'app/api/app/v1/events/[id]/reactions/route.ts',
   'app/api/app/v1/me/birth-year/route.ts',
   'app/api/app/v1/me/close/route.ts',
+  'app/api/app/v1/me/collections/route.ts',
   'app/api/app/v1/me/following/route.ts',
   'app/api/app/v1/me/password/route.ts',
   'app/api/app/v1/me/profile/route.ts',
@@ -606,7 +607,7 @@ test('every route door: explicit OPTIONS Allow/status/no-store, or a declared GE
       `${rel} Allow names exactly the exported methods incl. HEAD`,
     )
   }
-  assert.equal(explicit, 187, 'explicit OPTIONS doors')
+  assert.equal(explicit, 188, 'explicit OPTIONS doors')
   assert.equal(DECLARED_PUBLIC_READ.size, 8, 'declared public read doors')
   // Census arithmetic (RED #789 Low): explicit + declared
   // accounts for every registered route exactly once.

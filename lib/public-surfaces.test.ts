@@ -67,6 +67,7 @@ const NON_PUBLIC = new Map<string, string>([
   ['app/admin/sources/page.tsx', 'admin/ops surface, authenticated, not public payload'],
   ['app/api/admin/images/route.ts', 'admin/ops surface, authenticated, not public payload'],
   ['app/api/admin/trust/route.ts', 'admin/ops surface, authenticated, not public payload'],
+  ['app/api/app/v1/me/collections/route.ts', 'owner/partner-scoped surface, own rows only'],
   ['app/api/app/v1/promoter/events/route.ts', 'owner/partner-scoped surface, own rows only'],
   ['app/api/contact/route.ts', 'write/beacon door, no event payload returned'],
   ['app/api/cron/synthetic/route.ts', 'ingest/pipeline internal, no public payload'],
