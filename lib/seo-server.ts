@@ -927,6 +927,23 @@ export function degradedLandingData(city: CityDef, topic: TopicDef | null, when?
 const landingMemo = new Map<string, { at: number; day: string; data: LandingData }>()
 
 /**
+ * Memoise a landing result, bounded: variant keys (suburb,
+ * combo, season) are unbounded in principle, and each entry
+ * holds a displayed slice, so the memo keeps the most recent
+ * entries and drops the oldest past the cap instead of
+ * growing with every distinct guide a process serves.
+ */
+function memoiseLanding(key: string, entry: { at: number; day: string; data: LandingData }): void {
+  landingMemo.delete(key)
+  landingMemo.set(key, entry)
+  while (landingMemo.size > 200) {
+    const oldest = landingMemo.keys().next().value
+    if (oldest === undefined) break
+    landingMemo.delete(oldest)
+  }
+}
+
+/**
  * Everything a city/topic page shows: board events plus matching
  * VibePeep Local listings, as the shaped result the warm (or,
  * for the variants below, a bounded render fill) computed —
@@ -971,7 +988,7 @@ export const landingData = cache(async function landingData(city: CityDef, topic
       try {
         const filled = await cached(...args, today)
         const data = reviveLandingData(filled)
-        landingMemo.set(key, { at: filled.computedAt ?? Date.now(), day: today, data })
+        memoiseLanding(key, { at: filled.computedAt ?? Date.now(), day: today, data })
         clearNegativeFill(key)
         return data
       } catch (err) {
@@ -980,7 +997,7 @@ export const landingData = cache(async function landingData(city: CityDef, topic
           noteNegativeFill(key, Date.now())
           return err.data
         }
-        landingMemo.set(key, { at: Date.now(), day: today, data: err.data })
+        memoiseLanding(key, { at: Date.now(), day: today, data: err.data })
         clearNegativeFill(key)
         return err.data
       }
@@ -1006,8 +1023,22 @@ export const landingData = cache(async function landingData(city: CityDef, topic
     // is last-good, and metadata must not index it as fresh.
     const serve = (payload: SerializedLandingData, dayKey: string, lastGood = false): LandingData | null => {
       if (!cadencePayloadUsable(payload.computedAt, Date.now())) return null
-      const data = { ...reviveLandingData(payload), degraded: lastGood || payload.degraded }
-      landingMemo.set(key, { at: payload.computedAt ?? Date.parse(`${dayKey}T00:00:00.000Z`), day: dayKey, data })
+      const revived = reviveLandingData(payload)
+      // A fallback day's slice leads with that day's listings:
+      // drop the ones already past, so last-good serving never
+      // opens with ended events. The printed total stays the
+      // computation's own (marked degraded, so metadata does
+      // not index it as fresh) — the same stale-count trade
+      // the topic totals' fallback already makes.
+      const data = lastGood
+        ? {
+            ...revived,
+            events: revived.events.filter((e) => (e.endDate ?? e.date).toISOString().slice(0, 10) >= today),
+            local: revived.local.filter((l) => l.date >= today),
+            degraded: true,
+          }
+        : { ...revived, degraded: payload.degraded }
+      memoiseLanding(key, { at: payload.computedAt ?? Date.parse(`${dayKey}T00:00:00.000Z`), day: dayKey, data })
       return data
     }
     // The last-good forms, or null when this process and the
@@ -1071,7 +1102,7 @@ export const landingData = cache(async function landingData(city: CityDef, topic
         // Oversize but complete: served to this caller and
         // memoised, never stored — the next render in this
         // process reads the memo instead of re-gathering.
-        landingMemo.set(key, { at: Date.now(), day: today, data: err.data })
+        memoiseLanding(key, { at: Date.now(), day: today, data: err.data })
         clearNegativeFill(key)
         return err.data
       }
