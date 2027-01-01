@@ -63,7 +63,8 @@ async function read(userId: string, deps: ItineraryDeps) {
 }
 
 export async function handleItineraryGet(req: Request, deps: ItineraryDeps = defaultDeps) {
-  const me = await deps.getSessionUser()
+  const { getSessionUser } = deps
+  const me = await getSessionUser()
   if (!me) return unauthorized()
   const owner = new URL(req.url).searchParams.get('owner')
   if (owner !== me.id) return NextResponse.json({ error: 'stale-owner', available: false, items: [] }, { status: 409 })
@@ -75,7 +76,8 @@ export async function GET(req: Request) {
 }
 
 export async function handleItineraryPut(req: Request, deps: ItineraryDeps = defaultDeps) {
-  const me = await deps.getSessionUser()
+  const { getSessionUser } = deps
+  const me = await getSessionUser()
   if (!me) return unauthorized()
   // Streaming char cap, as collections: the character limit is
   // preserved exactly, counted while streaming, parse only on a
