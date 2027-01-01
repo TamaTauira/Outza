@@ -24,6 +24,13 @@
  * version leg lands; binding it before then would ship an unproven
  * combination (6.7 client + adapter) to staging.
  *
+ * Sequence gate (RED H1/H2): binding is the LAST step of the
+ * runbook sequence — access gate verified on the DB-less deploy,
+ * Neon branch created, Hyperdrive cache-disabled verified by API
+ * readback, adapter leg landed, then bind. DATABASE_URL stays
+ * withheld from the staging Worker until this leg proves whether
+ * it is still needed alongside the Hyperdrive binding.
+ *
  * To bind (after the Prisma >=6.16 / 7.x leg, in that leg's PR):
  *   1. yarn add @prisma/adapter-pg@<same version as prisma> pg
  *      (and @types/pg as a devDependency if types are wanted).

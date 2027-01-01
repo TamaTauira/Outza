@@ -21,12 +21,13 @@ before enabling:
   credentials must never be set on the staging Worker. The Yahoo
   SMTP-from-Workers question is still unproven (spike leg 3:
   transport proven, send NOT TESTED, owner say-so pending).
-- **probe** — read-mostly checks. First candidate to enable, but
-  note the synthetic route probes the canonical (production) site
-  URLs, not its own hostname (observed in local preview, leg A):
-  enabling it on staging would probe production hourly and may
-  raise production-shaped alerts. Enable only after its targets
-  and alert destination are made staging-aware.
+- **probe** — read-mostly checks, and still NOT safe to enable:
+  the synthetic route probes the canonical (production) site
+  URLs, not its own hostname (observed in local preview, leg A).
+  Enabling it on staging would probe production hourly and may
+  raise production-shaped alerts. It is not a first-enable
+  candidate; enable only after its targets and alert destination
+  are made staging-aware, in that change's own review.
 
 ## 48-hour source-refresh parity
 
@@ -41,6 +42,23 @@ Do not convert the daily triggers into a 48-hour cron expression:
 cron cannot express it, and the in-app gate is the single source of
 truth (reverting to the tiered/hourly cadence at the live-domain
 move is an app-side change that must not require touching triggers).
+
+## Pre-enable gate: idempotency per job class (RED M1)
+
+The queue retries a failed delivery up to 3 times and the consumer
+re-GETs the app route each time. A job that completes its side
+effect (mail sent, rows written) and then 5xx/times out WILL run
+again. Before any path joins `CRON_ENABLED_PATHS`, that job's
+idempotency under a forced retry must be proven — email class
+first and strictest: digest/watchlist/trial-reminders/
+promoter-reports/venue-monthly/owner-alerts/ops-digest must dedupe
+on their sent-logs, proven by a double-fire test against the
+Neon staging branch (same message delivered twice, one email),
+not by reading code. Ingest and db-write classes need the same
+double-fire proof for their write paths. One job at a time;
+evidence lands in the enable change. Until then every row below
+stays disabled, and `IN_PROCESS_SCHEDULER` stays unset on staging
+so nothing bypasses this allowlist from inside the app Worker.
 
 ## Queue design
 
@@ -88,7 +106,7 @@ There is deliberately no manual-trigger HTTP door.
 | `/api/cron/venue-monthly` | `31 17 1 * *` | email | disabled |
 | `/api/cron/owner-alerts` | `24 * * * *` | email/alerts | disabled |
 | `/api/cron/ops-digest` | `0 22 * * 0` | email | disabled |
-| `/api/cron/synthetic` | `31 * * * *` | probe | disabled (first enable candidate) |
+| `/api/cron/synthetic` | `31 * * * *` | probe | disabled — probes PRODUCTION URLs; do not enable on staging (see probe class above) |
 | `/api/cron/sponsorships` | `22 * * * *` | db-write | disabled |
 
 Not scheduled in `vercel.json` and therefore not registered here:

@@ -31,9 +31,13 @@ derivative:
 - **Upload routes:** `app/api/local/image/route.ts` and
   `app/api/promoter/events/image/route.ts` import sharp directly.
   Under the CF build they receive the throwing stub
-  (`lib/sharp-stub.cjs`); their error handling must be verified to
-  degrade cleanly before staging accepts real uploads. NOT TESTED
-  in Phase 1 leg A.
+  (`lib/sharp-stub.cjs`). **Uploads are OFF on staging until that
+  degradation is proven** (RED M3 pre-enable gate): do not set
+  `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` on the staging
+  Worker and do not accept or test uploads there until a
+  dedicated leg verifies, with real files against a staging
+  bucket, that both routes degrade cleanly (no 500s, no partial
+  writes, manifest left `pending`). NOT TESTED in Phase 1 leg A.
 
 ## The sharp stub and its removal
 

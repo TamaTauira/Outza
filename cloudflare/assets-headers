@@ -1,0 +1,9 @@
+# Cloudflare Phase 1 — staging static-asset headers.
+# Copied to .open-next/assets/_headers by the cf:build script.
+# Static assets bypass the Worker (ASSETS binding), so the staging
+# gate wrapper cannot stamp them; this file gives asset responses
+# the same X-Robots-Tag the wrapper puts on dynamic responses.
+# Assets are code/images only — no application data — but staging
+# must not be indexable at any path.
+/*
+  X-Robots-Tag: noindex, nofollow

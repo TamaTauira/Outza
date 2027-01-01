@@ -10,10 +10,15 @@
   //   wrangler queues create vibepeep-staging-cron
   //   wrangler queues create vibepeep-staging-cron-dlq
   //   wrangler secret put CRON_SECRET --config wrangler.cron.jsonc
+  //   wrangler secret put STAGING_GATE_SECRET --config wrangler.cron.jsonc
+  //     (same value as the app Worker: gates /health here and
+  //     authenticates this Worker's calls through the app gate)
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "vibepeep-staging-cron",
   "main": "cloudflare/cron-worker.ts",
-  "compatibility_date": "2026-01-01",
+  // Matches wrangler.jsonc (newest locally-supported date);
+  // bump both together, with a preview pass.
+  "compatibility_date": "2026-12-31",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
 
@@ -82,6 +87,9 @@
     "CRON_ENABLED_PATHS": ""
   },
 
+  // Full-rate here, unlike the app Worker: volume is a handful of
+  // firings a day and the disabled/no-op log lines are the Phase 1
+  // evidence that nothing ran.
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1

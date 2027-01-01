@@ -133,12 +133,22 @@ const nextConfig = {
       '/unsubscribe',
       '/saved',
     ];
+    // Cloudflare Phase 1 (RED H1): a CF_BUILD is the staging
+    // Worker, which will hold a clone of production data behind
+    // the access gate. It must never be indexable at ANY path —
+    // including sitemap/robots, which production marks index.
+    // Vercel never sets CF_BUILD, so production headers are
+    // unchanged. The gate wrapper (cloudflare/staging-worker.ts)
+    // stamps the same header on every Worker response; this is
+    // the Next-layer belt to that braces.
+    const cfStaging = process.env.CF_BUILD === '1';
+    const indexTag = cfStaging ? noindex : { key: 'X-Robots-Tag', value: 'index, follow' };
     const rules = [
       ...privatePaths.map((source) => ({ source, headers: [noindex] })),
-      { source: '/:path*', headers: security },
-      { source: '/sitemap.xml', headers: [{ key: 'Cache-Control', value: 'public, s-maxage=3600, stale-while-revalidate=86400' }, { key: 'X-Robots-Tag', value: 'index, follow' }] },
-      { source: '/sitemaps/:path*', headers: [{ key: 'Cache-Control', value: 'public, s-maxage=3600, stale-while-revalidate=86400' }, { key: 'X-Robots-Tag', value: 'index, follow' }] },
-      { source: '/robots.txt', headers: [{ key: 'Cache-Control', value: 'public, s-maxage=3600' }, { key: 'X-Robots-Tag', value: 'index, follow' }] },
+      { source: '/:path*', headers: cfStaging ? [...security, noindex] : security },
+      { source: '/sitemap.xml', headers: [{ key: 'Cache-Control', value: 'public, s-maxage=3600, stale-while-revalidate=86400' }, indexTag] },
+      { source: '/sitemaps/:path*', headers: [{ key: 'Cache-Control', value: 'public, s-maxage=3600, stale-while-revalidate=86400' }, indexTag] },
+      { source: '/robots.txt', headers: [{ key: 'Cache-Control', value: 'public, s-maxage=3600' }, indexTag] },
       // The service worker script itself must never be HTTP-cached: a stale
       // /sw.js would hold back every worker update (registration also uses
       // updateViaCache: 'none' in lib/pwa.ts, belt and braces).

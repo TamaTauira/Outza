@@ -4,8 +4,18 @@
   // Vercel. Deploy sequence + prerequisites: docs/cloudflare-phase1-runbook.md
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "vibepeep-staging",
-  "main": ".open-next/worker.js",
-  "compatibility_date": "2026-01-01",
+  // Staging gate wrapper (access gate + noindex, fail-closed)
+  // around the OpenNext worker. Never point production at this
+  // entrypoint; see cloudflare/staging-worker.ts.
+  "main": "cloudflare/staging-worker.ts",
+  // Current at Phase 1 (newest date the pinned wrangler/workerd
+  // supports, verified in local preview), not the spike's
+  // year-old 2026-01-01: the date pins runtime behaviour, so
+  // staging proves the runtime production would actually get. nodejs_compat is
+  // default-on for dates >= 2026-08-04; the flag stays explicit
+  // because OpenNext expects it and it is harmless if redundant.
+  // Bump deliberately, with a preview pass, never by drift.
+  "compatibility_date": "2026-12-31",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "workers_dev": true,
 
@@ -39,19 +49,26 @@
     { "binding": "WORKER_SELF_REFERENCE", "service": "vibepeep-staging" }
   ],
 
-  // TODO(owner, Phase 1): Hyperdrive -> Neon staging branch.
-  // 1. Create a Neon branch (e.g. cloudflare-staging) off production.
-  // 2. In the Cloudflare dashboard create a Hyperdrive config pointing
-  //    at that branch's DIRECT connection string, with query caching
-  //    DISABLED (the default 60s read cache is not invalidated on
-  //    writes — auth/read-after-write hazard; see investigation report).
-  // 3. Uncomment the block below and paste the config ID it gives you.
-  //    There is deliberately NO placeholder ID: a fake ID that deploys
-  //    would silently bind the wrong (or no) database.
-  // 4. Then wire lib/db.ts per cloudflare/prisma-hyperdrive.ts.
-  // Until then the app reads DATABASE_URL from Worker secrets
-  // (wrangler secret put DATABASE_URL) — staging branch URL only,
-  // never the production URL.
+  // Hyperdrive -> Neon staging branch: LAST step of the runbook
+  // sequence, never first. The branch is a clone of production
+  // data (password hashes included), so binding it before the
+  // access gate is verified would publish that clone. Order:
+  //   1. Gate + noindex verified on the DB-less deploy.
+  //   2. Neon branch created; Hyperdrive config created against
+  //      its DIRECT connection string with query caching DISABLED
+  //      (default 60s read cache is not invalidated on writes —
+  //      auth/read-after-write hazard) and caching-disabled
+  //      VERIFIED by API readback, not assumed from the form.
+  //   3. Prisma adapter leg lands (own PR; see
+  //      cloudflare/prisma-hyperdrive.ts).
+  //   4. Only then: uncomment the block below with the verified
+  //      config ID and bind. There is deliberately NO placeholder
+  //      ID: a fake ID that deploys would silently bind the wrong
+  //      (or no) database.
+  // DATABASE_URL is WITHHELD from this Worker until step 3/4 —
+  // there is no secret-URL fallback path on staging, and never a
+  // production URL. DB-less boot is the expected Phase 1 state
+  // (/api/health answers 503 unhealthy until the bind).
   //
   // "hyperdrive": [
   //   { "binding": "HYPERDRIVE", "id": "<paste-cache-disabled-config-id-here>" }
@@ -64,18 +81,33 @@
 
   // Non-secret markers only. Every real value goes through
   // `wrangler secret put <NAME>` — inventory: docs/cloudflare-env-inventory.md
+  // VIBEPEEP_ENV=staging arms the gate wrapper: any other value
+  // (or a missing var) makes it refuse every request. The gate
+  // secret itself is a Worker secret, never a var:
+  //   wrangler secret put STAGING_GATE_SECRET
   "vars": {
     "VIBEPEEP_ENV": "staging"
   },
 
-  // Workers Paid required: bundle > Free 3 MiB gzip, SSR CPU >> Free
-  // 10 ms, and 26 cron triggers on the companion cron Worker.
-  // cpu_ms ceiling matches the 300s maxDuration the cron routes
-  // declare on Vercel.
-  "limits": { "cpu_ms": 300000 },
+  // Workers Paid required — for CPU, crons and env vars, NOT
+  // bundle size: the Worker size limit is 64 MiB on all plans
+  // (raised Sep 2026), so the ~24 MB bundle fits Free too. Free
+  // still fails staging: 10 ms CPU/request (sign-in hashing alone
+  // is ~68 ms), 5 cron triggers (26 needed), 64 env vars (~90
+  // settings), 100k requests/day.
+  // cpu_ms: the Paid default (30s CPU), set explicitly. The old
+  // 300000 copied Vercel's 300s maxDuration, but that is WALL time;
+  // as a CPU ceiling on a public hostname it let one request burn
+  // five CPU-minutes. Raise only on measured evidence from an
+  // enabled job class, in that job's enable change.
+  "limits": { "cpu_ms": 30000 },
 
+  // Sampled: staging is gated but public-facing, and full-rate
+  // log storage on every asset/API hit is cost without signal.
+  // Raise temporarily during parity debugging, then put it back.
+  // (Cron Worker stays at 1: tiny volume, job evidence matters.)
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 0.1
   }
 }
